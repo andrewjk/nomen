@@ -1,0 +1,269 @@
+import System
+import check::utils
+import runtime
+
+pub var call_frame_on = false
+pub const STP_FRAME__build_aarch64_asm_call_frame = "stp x29, x30, [sp, #-16]!"
+pub const LDP_FRAME__build_aarch64_asm_call_frame = "ldp x29, x30, [sp], #16"
+pub var LABEL_RE__build_aarch64_asm_call_frame = 0
+pub var BRANCH_RE = 0
+pub var CALL_RE = 0
+
+pub func init_build_aarch64_asm_call_frame = () {
+	call_frame_on = true
+	LABEL_RE__build_aarch64_asm_call_frame = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	BRANCH_RE = regex(
+		316,
+		"^(b|b\\.\\w+|b(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbn?z \\w+,|tbn?z \\w+, #\\d+,) ([A-Za-z_.$][\\w.$]*)$",
+		"",
+	)
+	CALL_RE = regex(317, "^(?:bl [\\w.$]+|blr x\\d+)$", "")
+}
+
+pub func call_frame_enabled = (out bool) {
+	return call_frame_on
+}
+
+pub func set_call_frame_enabled = (bool enabled_) {
+	call_frame_on = enabled_
+}
+
+pub func code__build_aarch64_asm_call_frame = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+// The plan for the function whose frame-record push is line `p`, or null
+//  when its frame has to stay where it is.
+pub func call_frame_plan = (int lines, int p, int names_, out int) {
+	const end = function_end(lines, p, names_)
+	var labels = Dict()
+	var branches = List<int>()
+	var calls_ = List<int>()
+	var fp = -1
+	var pop = -1
+	var ret = -1
+	{
+		var i = p + 1
+		while i < end; i += 1 {
+			if strs.at(lines, i).contains("\n") {
+				return 0
+			}
+			const t = code__build_aarch64_asm_call_frame(strs.at(lines, i))
+			if t == "" {
+				continue
+			}
+			if fp < 0 {
+				if t != "mov x29, sp" {
+					return 0
+				}
+				fp = i
+				continue
+			}
+			const label = regexes.exec(LABEL_RE__build_aarch64_asm_call_frame, t)
+			const lent_label = LentStrs(id = label)
+			if label != 0 {
+				if labels.has_id(strs.place_at(label, 1)) {
+					return 0
+				}
+				labels.set_id(strs.place_at(label, 1), i)
+				continue
+			}
+			// Past the epilogue only labels and data may follow.
+			if ret >= 0 {
+				if t.starts_with(".") {
+					continue
+				}
+				return 0
+			}
+			if pop >= 0 {
+				if t != "ret" {
+					return 0
+				}
+				ret = i
+				continue
+			}
+			if t == LDP_FRAME__build_aarch64_asm_call_frame {
+				pop = i
+				continue
+			}
+			if t.starts_with(".") || t == "ret" || regexes.test(
+				regex(318, "\\b(?:sp|[xw]29|[xw]30)\\b", ""),
+				t,
+			) {
+				return 0
+			}
+			if regexes.test(CALL_RE, t) {
+				calls_.push(i)
+				continue
+			}
+			const branch = regexes.exec(BRANCH_RE, t)
+			const lent_branch = LentStrs(id = branch)
+			switch {
+				case branch != 0 {
+					branches.push(make_at_to_rec_at_to(at = i, to = strs.place_at(branch, 2)))
+				}
+				case regexes.test(regex(319, "^(?:b(?!ic|f|sl|it|if)|cb|tb|svc|ret)", ""), t) {
+					return 0
+				}
+			}
+
+		}
+	}
+	if ret < 0 || calls_.length == 0 {
+		return 0
+	}
+	const first_call = calls_.at_or(0, NO_INT)
+	const last_call = calls_.at_or(calls_.length - 1, NO_INT)
+	// Straight-line from the first call to the last.
+	if call_frame_plan__some(branches, first_call, last_call) {
+		return 0
+	}
+	var entry = labels.next(-1)
+	while entry >= 0; entry = labels.next(entry) {
+		const at_ = labels.number(entry)
+		if at_ > first_call && at_ < last_call {
+			return 0
+		}
+	}
+	// A push right after a label would read as a function's entry.
+	var before = first_call - 1
+	while code__build_aarch64_asm_call_frame(strs.at(lines, before)) == "" {
+		before -= 1
+	}
+	if before <= fp || regexes.test(
+		LABEL_RE__build_aarch64_asm_call_frame,
+		code__build_aarch64_asm_call_frame(strs.at(lines, before)),
+	) {
+		return 0
+	}
+	var passes = false
+	const exits = ints.brief(ints.new())
+	var i2 = 0
+	while i2 < branches.length; i2 += 1 {
+		const b = branches.at_or(i2, 0)
+		const to = labels.number_id(at_to_rec_pool.at(b).to)
+		if to == NO_INT {
+			return 0
+		}
+		if at_to_rec_pool.at(b).at > last_call && to < first_call {
+			return 0
+		}
+		if at_to_rec_pool.at(b).at < first_call && to > last_call {
+			passes = true
+		}
+		if !code__build_aarch64_asm_call_frame(strs.at(
+			lines,
+			at_to_rec_pool.at(b).at,
+		)).starts_with("b ") {
+			continue
+		}
+		var next = to
+		while next < pop && (code__build_aarch64_asm_call_frame(strs.at(
+			lines,
+			next,
+		)) == "" || regexes.test(LABEL_RE__build_aarch64_asm_call_frame, code__build_aarch64_asm_call_frame(strs.at(lines, next)))) {
+			next += 1
+		}
+		if next == pop {
+			ints.push(exits, at_to_rec_pool.at(b).at)
+		}
+	}
+	return (if passes -> make_call_frame_plan(
+		push = p,
+		fp = fp,
+		first_call = first_call,
+		last_call = last_call,
+		pop = pop,
+		exits = exits,
+	) else -> 0)
+}
+
+pub func call_frame_plan__some = (List<int> list, int first_call, int last_call, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const b = list.at_or(i, 0)
+		if at_to_rec_pool.at(b).at > first_call && at_to_rec_pool.at(b).at < last_call {
+			return true
+		}
+	}
+	return false
+}
+
+// Set the frame up around a function's calls, when most paths make none.
+pub func call_frame_lines = (int input, out int) {
+	if !call_frame_on {
+		return input
+	}
+	const names_ = function_names(input)
+	const lent_names_ = LentDict(id = names_)
+	var out_ = 0
+	var drop = Dict()
+	const list = function_entries(input)
+	var i = 0
+	while i < list.length; i += 1 {
+		const p = list.at_or(i, NO_INT)
+		const plan = call_frame_plan(input, p, names_)
+		if plan == 0 {
+			continue
+		}
+		if out_ == 0 {
+			out_ = strs.renew(out_, strs.duplicate(input))
+		}
+		const list2 = list_of(
+			call_frame_plan_pool.at(plan).push,
+			call_frame_plan_pool.at(plan).fp,
+			call_frame_plan_pool.at(plan).pop,
+		)
+		var i2 = 0
+		while i2 < list2.length; i2 += 1 {
+			const i3 = list2.at_or(i2, NO_INT)
+			drop.add_id(i3)
+		}
+		const int list3 = call_frame_plan_pool.at(plan).exits
+		var i4 = 0
+		while i4 < ints.length(list3); i4 += 1 {
+			const i5 = ints.number_at(list3, i4)
+			strs.set_place(out_, i5, N_ret)
+		}
+		strs.set(
+			out_,
+			call_frame_plan_pool.at(plan).first_call,
+			"\{STP_FRAME__build_aarch64_asm_call_frame}\nmov x29, sp\n\{strs.at(out_, call_frame_plan_pool.at(plan).first_call)}",
+		)
+		strs.set(
+			out_,
+			call_frame_plan_pool.at(plan).last_call,
+			"\{strs.at(out_, call_frame_plan_pool.at(plan).last_call)}\n\{LDP_FRAME__build_aarch64_asm_call_frame}",
+		)
+	}
+	if out_ == 0 {
+		return input
+	}
+	var brief1 = LentStrs(id = 0)
+	return call_frame_lines__flat_map(brief1.hold(call_frame_lines__filter(out_, drop)))
+}
+
+pub func call_frame_lines__filter = (int list, Dict drop, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const _ = strs.at(list, i).copy()
+		const i2 = i
+		if !drop.has_id(i2) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+pub func call_frame_lines__flat_map = (int list, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		var brief1 = LentStrs(id = 0)
+		const more = strs.extend(made, brief1.hold(text_split(l, "\n")))
+	}
+	return made
+}

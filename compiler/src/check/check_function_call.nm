@@ -1,0 +1,4186 @@
+import System
+import build_aarch64
+import build_common
+import check::utils
+import nodes
+import parse
+import runtime
+
+// Regex entry points whose FIRST parameter is the pattern. When that argument
+// is a static string literal, flag engine escapes outside the known set as
+// probable typos (see regex_pattern_lint.ts) — a dynamic runtime pattern
+// can't be validated this way.
+pub var REGEX_PATTERN_ENTRY_POINTS = 0
+// Lint a static string-literal pattern passed to a Regex entry point. Only
+// the library's own `Regex` struct qualifies (a user struct of the same name
+// with a same-named method is left alone), and only when the first argument
+// is a literal — anything else is a runtime value.
+// Deprecated System methods: a call from user code warns with what to use
+// instead (library bodies may still call them).
+pub var DEPRECATED_METHODS = 0
+// What the entry for an argument is called while a constraint is checked. The
+// entry says which caller values it stands for by name, so it can't have the
+// parameter's own name: in `f(b, a)`, called with parameters `a` and `b`, a fact
+// about the caller's `a` would be read off the argument for `a`.
+pub const ARGUMENT_PREFIX = "__arg_"
+// Names a receiver nothing is known about any more.
+pub const SAVED_RECEIVER = "__saved_self"
+
+pub func init_check_function_call = () {
+	var brief1 = LentStrs(id = 0)
+	REGEX_PATTERN_ENTRY_POINTS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_compile,
+			N_compile_ci,
+			N_test,
+			N_match,
+			N_count,
+			N_find,
+			N_replace_all,
+			N_captures,
+			N_test_ci,
+			N_match_ci,
+			N_find_ci,
+			N_captures_ci,
+			N_count_ci,
+			N_replace_all_ci,
+		)),
+	)
+	DEPRECATED_METHODS = dicts.set_id(dicts.new(), N_1253, N_1254)
+}
+
+// Whether a call sits inside System-library code. Library internals maintain
+// length<=cap invariants and use computed indices that flow analysis can't
+// always prove, so unverifiable Buffer constraints are silently allowed
+// there (trusted to maintain their own invariants). Monomorphized clones
+// keep the flag (clone_node copies `is_library`), so core monos
+// (`Buffer_int`'s methods) are trusted through it too. Deliberately NOT
+// keyed on the enclosing struct's NAME: a name match (prefix `Buffer_…` /
+// `BigInt_…`, or an exact shadow) let user structs opt into the trusted
+// treatment by naming alone, shipping unverified runtime indices as
+// unchecked loads/stores.
+pub func is_inside_core_method = (int status, out bool) {
+	{
+		var i = ints.length(status_pool.at(status).stack) - 1
+		while i >= 0; i -= 1 {
+			const node = ints.at(status_pool.at(status).stack, i)
+			if (node_pool.at(node).node_type as int) == N_func {
+				return (node_shared_pool.at(node).is_library as int) == TRI_TRUE
+			}
+
+		}
+	}
+	return false
+}
+
+// Whether `type` is a heap `Array<T>`. `Array<T>` is parse-rewritten to
+// `{name: T, storage_kind: "heap_array"}` — the storage discriminant
+// distinguishes it deterministically from a raw `T[]`/`T[N]` stack array and
+// from an array-literal VALUE (both `storage_kind: "stack_array"`). A
+// length-bearing type is a stack array, not a heap Array. Used to (a) avoid
+// stamping a caller's literal length onto a dynamic `Array<T>` param, and
+// (b) decide whether a hoisted array-literal/range/stack-var arg must be
+// materialised as a heap array.
+pub func is_heap_array_type = (int type_, out bool) {
+	return (type_pool.at(type_).storage_kind as int) == N_heap_array
+}
+
+// Whether a value struct has a `string` field (or a nested mv value struct
+// with one) — the "mv element" case for containers. Mirrors the build's
+// `struct_needs_auto_destroy` / `has_string_fields` (owning_buffer_specialize).
+pub func struct_has_string_fields = (int node, int status, out bool) {
+	const int list = node_extra_pool.at(node).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if type_pool.at(node_pool.at(field).type_).is_ref {
+			continue
+		}
+		if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(field).type_) != TRI_TRUE {
+			return true
+		}
+		const field_struct = (if has_name(type_pool.at((node_pool.at(field).type_ as int)).name) -> has_string_fields__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((node_pool.at(field).type_ as int)).name,
+		)) else -> 0)
+		if field_struct != 0 && !node_extra_pool.at(field_struct).is_class && struct_has_string_fields(
+			field_struct,
+			status,
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a call argument is a stack-array VARIABLE (a value reference whose
+// type carries a compile-time `length`) bound to a heap `Array<T>` param. Such
+// args are copied into a heap `Array_<T>` temp at the call site — the param
+// promotes to `struct Array_<T>*`, so passing the stack array directly would
+// misalign `.length`/`.at`/iteration. Three shapes are excluded (the first two
+// rejected with a dedicated diagnostic, the third — mv value structs —
+// also rejected; see the heap-array param checks in check_function_call):
+// `ref` params (mutation must propagate to the caller's variable, which a
+// copy can't do), class-element arrays (the copy would share the instances —
+// double-free), and mv value-struct elements (string fields — the copy
+// would share the strings; List<T> deep-copies those soundly instead).
+pub func is_heap_array_var_copy = (
+	int param,
+	int func_param,
+	int param_type,
+	int status,
+	out bool
+) {
+	if (node_pool.at(param).node_type as int) != N_value {
+		return false
+	}
+	if !is_heap_array_type(node_pool.at(func_param).type_) {
+		return false
+	}
+	// A heap `Array<T>` arg (is_array_heap) is already a `struct Array_<T>*`
+	// and is forwarded directly — only a raw stack-array var (plain `is_array`
+	// with a compile-time `length`) needs a copy.
+	if type_is_array(param_type) != TRI_TRUE || type_pool.at(param_type).length == 0 || type_is_array_heap(param_type) == TRI_TRUE {
+		return false
+	}
+	const elem_struct = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(param_type).name,
+	).at_or(0, 0)
+	if node_extra_pool.at(elem_struct).is_class {
+		return false
+	}
+	if elem_struct != 0 && !struct_node_pool.at(elem_struct).is_simple_type && struct_has_string_fields(
+		elem_struct,
+		status,
+	) {
+		return false
+	}
+	const int name_place = node_pool.at(param).value_text
+	const name = strs.text(name_place).copy()
+	// A bare literal / null cannot be a stack-array variable; a value node
+	// with an array type and a compile-time length is a stack-array local or
+	// a `const` array global reference.
+	return name_place != N_null && !regexes.test(
+		regex(66, "^[+-]?\\d+$", ""),
+		name,
+	) && !name.starts_with("\"") && !name.starts_with("'")
+}
+
+// Whether `node` — or the `access` node wrapping it — is one of a statement
+// list's statements. The checker stack's top at a method call is the
+// access_func itself; the statement list owning it sits below the
+// intermediate expression frames. The in-place push emission is a
+// multi-statement splice — it must only engage for a bare statement-position
+// call, never for a call nested in a larger expression (`let f()`, a
+// condition, an argument).
+pub func in_statement_position = (int node, int status, out bool) {
+	{
+		var s = ints.length(status_pool.at(status).stack) - 1
+		while s >= 0; s -= 1 {
+			const frame = ints.at(status_pool.at(status).stack, s)
+			if frame == 0 || node_shared_pool.at(frame).statements == 0 {
+				continue
+			}
+			return in_statement_position__some(node_shared_pool.at(frame).statements, node)
+
+		}
+	}
+	return false
+}
+
+pub func in_statement_position__some = (int list, int node, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const st = ints.at(list, i)
+		if st == node || ((node_pool.at(st).node_type as int) == N_access && (node_pool.at(st).access as int) == node) {
+			return true
+		}
+	}
+	return false
+}
+
+// The statement immediately before `node` in the statement list that hosts
+// it (the in-place donor form's adjacency requirement), or undefined.
+pub func preceding_statement = (int node, int status, out int) {
+	{
+		var s = ints.length(status_pool.at(status).stack) - 1
+		while s >= 0; s -= 1 {
+			const frame = ints.at(status_pool.at(status).stack, s)
+			if frame == 0 || node_shared_pool.at(frame).statements == 0 {
+				continue
+			}
+			const idx = preceding_statement__find_index(node_shared_pool.at(frame).statements, node)
+			return (if idx > 0 -> ints.at(node_shared_pool.at(frame).statements, idx - 1) else -> 0)
+
+		}
+	}
+	return 0
+}
+
+pub func preceding_statement__find_index = (int list, int node, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const st = ints.at(list, i)
+		if st == node || ((node_pool.at(st).node_type as int) == N_access && (node_pool.at(st).access as int) == node) {
+			return i
+		}
+	}
+	return -1
+}
+
+// The nearest enclosing function node on the checking stack.
+pub func enclosing_function_node = (int status, out int) {
+	{
+		var s = ints.length(status_pool.at(status).stack) - 1
+		while s >= 0; s -= 1 {
+			if (node_pool.at(ints.at(status_pool.at(status).stack, s)).node_type as int) == N_func {
+				return ints.at(status_pool.at(status).stack, s)
+			}
+
+		}
+	}
+	return 0
+}
+
+// Whether `name` is a `ref` binding. Its slot holds a POINTER (the backends
+//  deref it on every use), so the slot's address isn't the receiver's.
+pub func binds_ref = (int name, int status, out bool) {
+	const value = ultimate_owner__find_last(status_pool.at(status).values, name)
+	return !(!(type_pool.at(stack_value_pool.at(value).type_).is_ref || stack_value_pool.at(value).is_ref_binding))
+}
+
+// The in-place lowering's receiver gate. A BARE LOCAL's name, or — the
+// field-path tranche — a `root.<field>...` chain of field hops ending at
+// the container, where the root is the method receiver (`self`) or a
+// non-param local, and every hop's field type is a materialized struct
+// the addressing can spell (an inline value struct, or a class instance —
+// including a `Box<T>` field post-rewrite). Both spellings re-derive the
+// receiver's address after any call (a frame slot or register-held
+// receiver plus per-hop addressing), which is exact because nothing the
+// splice runs can rebind the root: a callee cannot see a method's `self`
+// or a caller's local (functions don't close over them; lambdas and
+// `ref`-argument callees are rejected by in_place_arg_tree_ok /
+// in_place_call_ok), so the container can't move between the slot capture
+// and the length bump.
+pub func in_place_receiver_ok = (
+	string self_value,
+	string self_path_,
+	int self_target,
+	int status,
+	bool allow_field_path,
+	out bool
+) {
+	if !has_text(self_value) {
+		return false
+	}
+	if self_path_ == self_value {
+		// A bare local receiver: reserve and the slot math address it by
+		// name in both backends (a param's spelling differs).
+		const vi = in_place_receiver_ok__find_index(
+			status_pool.at(status).values,
+			strs.find_place(self_value),
+		)
+		return vi >= status_pool.at(status).function_value_base && !binds_ref(
+			strs.find_place(self_value),
+			status,
+		)
+	}
+	if !allow_field_path {
+		return false
+	}
+	// `root.<field>...`: the root is the method receiver or a non-param
+	// local (globals sit below `function_value_base` — a callee could
+	// reassign a global's field, stranding the captured slot). Every
+	// intermediate hop reads its stamped access type, monomorphized: a
+	// generic template hop is an unmaterialized layout, and a nullable
+	// non-class hop has no pointer slot to load — the addressing is only
+	// defined for the rest. A `Box<T>` field hop arrives post-rewrite
+	// (the checker's transparent access spells `__value`): the wrapper
+	// mono is a class (pointer hop), `__value` itself is inline in the
+	// pointee. The final hop's type is the container itself, gated by the
+	// container contract clauses at the call sites.
+	const path = in_place_receiver_path(self_target)
+	if path == 0 || strs.length(in_place_receiver_path_pool.at(path).fields) == 0 {
+		return false
+	}
+	if (in_place_receiver_path_pool.at(path).root as int) != N_self {
+		const vi2 = in_place_receiver_ok__find_index_2(status_pool.at(status).values, path)
+		if !(vi2 >= status_pool.at(status).function_value_base) {
+			return false
+		}
+		if binds_ref(in_place_receiver_path_pool.at(path).root, status) {
+			return false
+		}
+	}
+	{
+		var i = 0
+		while i < (ints.length(in_place_receiver_path_pool.at(path).nodes) - 1); i += 1 {
+			const int hop_type = node_pool.at((node_pool.at(ints.at(
+				in_place_receiver_path_pool.at(path).nodes,
+				i,
+			)).access as int)).type_
+			if !has_name(type_pool.at(hop_type).name) || type_is_view(hop_type) == TRI_TRUE || type_pool.at(hop_type).is_ref || type_is_array(hop_type) == TRI_TRUE {
+				return false
+			}
+			const hop_mono = mono_type_name(mixed.object(hop_type, REC_TYPE))
+			const hop_struct = structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(hop_mono),
+			).at_or(0, 0)
+			if hop_struct == 0 || struct_node_pool.at(hop_struct).is_simple_type || node_extra_pool.at(hop_struct).is_generic {
+				return false
+			}
+			if type_pool.at(hop_type).is_nullable && !node_extra_pool.at(hop_struct).is_class {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+pub func in_place_receiver_ok__find_index = (int list, int self_value, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if self_value == (stack_value_pool.at(v).name as int) && !stack_value_pool.at(v).is_param {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func in_place_receiver_ok__find_index_2 = (int list, int path, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (in_place_receiver_path_pool.at(path).root as int) && !stack_value_pool.at(v).is_param {
+			return i
+		}
+	}
+	return -1
+}
+
+// Walk the checking stack to find the nearest enclosing FunctionNode and check
+// whether its scope is a method of a core data structure.
+pub func check_function_call = (
+	int node,
+	int status,
+	int func_,
+	int target_type = 0,
+	string self_value = NO_STR,
+	string self_path_ = NO_STR,
+	int self_target = 0,
+	out bool
+) {
+	var kept2 = NO_INT
+	var kept4 = NO_INT
+	// Stamp the resolved callee so build-time passes can consult the exact
+	// FunctionNode (overloads, monos) — used for the hidden string-length
+	// companion params (`ParameterNode.hidden_len`). Non-enumerable by
+	// design (see set_resolved_function).
+	// Named arguments (`f(1, timeout = 500)`) move into parameter order
+	// before anything reads the arguments by position.
+	if !bind_named_args(node, func_, status) {
+		return false
+	}
+	set_resolved_function(node, func_)
+	// Read before the checks below move arguments to temporaries.
+	const places = check_function_call__map(node_shared_pool.at(node).params)
+	const lent_places = LentInts(id = places)
+	const written = ints.brief(ints.duplicate(node_shared_pool.at(node).params))
+	const list = list_joined(list_of(self_target), ints.to_list(written))
+	var i = 0
+	while i < list.length; i += 1 {
+		const given = list.at_or(i, 0)
+		const unused = reject_stale_views(given, status)
+	}
+	// A `ref out T` callee lends its result: the one signal every backend's
+	// ownership classification reads (never the method's name or body).
+	if function_node_pool.at(func_).returns_borrow {
+		put_node_borrow_return(node, true)
+	}
+	lint_regex_entry_pattern(node, func_, status)
+	lint_deprecated_call(node, func_, status)
+	// A nullable or array type argument's instantiation binds `T` to a wrapper
+	// struct: wrap the arguments that feed one (generic_arg_wrap.ts).
+	wrap_generic_call_args(node, func_)
+	// A library call that hands back a fresh array of the elements it reads
+	// copies them: `Array.copy()`, `+` / `*` (`add` / `mul`) deep-copy
+	// strings, nested rows, and struct elements through their own `copy()`.
+	// Any other element that owns heap memory (a class, a struct without a
+	// `copy()`) would be shared between the arrays and freed twice. The
+	// signature says so — a plain `out` array of the receiver's own element
+	// type — not the method's name.
+	const fresh_array = (node_shared_pool.at(func_).is_library as int) == TRI_TRUE && (type_is_array(node_shared_pool.at(func_).return_type) == TRI_TRUE || (type_pool.at((node_shared_pool.at(func_).return_type as int)).storage_kind as int) == N_heap_array) && !type_pool.at(node_shared_pool.at(func_).return_type).is_ref && type_is_view(node_shared_pool.at(func_).return_type) != TRI_TRUE
+	if fresh_array && (node_pool.at(node).node_type as int) == N_access_func && type_is_array(target_type) == TRI_TRUE && (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) == (type_pool.at(target_type).name as int) && (type_pool.at((node_shared_pool.at(func_).return_type as int)).elem != 0) == (type_pool.at(target_type).elem != 0) && !array_elements_copyable(
+		target_type,
+		status,
+	) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"copy_shares_elements",
+			"\{strs.text(node_pool.at(func_).name)}() would share the elements' heap memory --> \{strs.text(node_pool.at(func_).name)}() supports plain values, strings, arrays, and structs with a copy()",
+			node_pool.at(node).start,
+		)
+	}
+	// A static one that fills a fresh array from an argument of its element
+	// type (`Array.with(v, n)`) copies that seed into every slot, so the
+	// element needs the same copy story.
+	if fresh_array && !parse_function__some(node_shared_pool.at(func_).params) && check_function_call__some(
+		node_shared_pool.at(func_).params,
+		func_,
+	) && !array_elements_copyable(node_shared_pool.at(func_).return_type, status) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"array_fill_shares_seed",
+			"Array.\{strs.text(node_pool.at(func_).name)}() would share the seed's heap memory between slots --> give '\{strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name)}' a copy(), or fill the slots with set()",
+			node_pool.at(node).start,
+		)
+	}
+	// Scope gate (docs/SCOPING.md): the calling file must reach the callee's
+	// namespace — its own, an ancestor (parent namespaces are accessible), or
+	// an import. `internal` functions resolve only from inside the declaring
+	// package; unmarked functions only from the namespace and its descendants.
+	// Trusted (`allow_internal`) builds keep pre-scoping access to library
+	// internals.
+	// A monomorphized body's METHOD calls go through the substituted type
+	// (gated at the instantiation site — the generated body is compiler
+	// glue), as do its constructions (`T()`, or a synthesized default);
+	// its other free-function calls name the same callee in every
+	// specialization, so they are gated like any other body's.
+	// (An enum's method is a function by now, but it was called through its type.)
+	const free_call = (node_pool.at(node).node_type as int) == N_func_call && target_type == 0 && (node_pool.at(func_).name as int) != N_983 && !has_name(function_node_pool.at(func_).enum_method_of)
+	if !status_pool.at(status).allow_internal && !node_extra_pool.at(node).synthesized_access && (!status_pool.at(status).is_mono_body_recheck || free_call) {
+		const ctx = accessor_context(status)
+		if ctx != 0 {
+			const accessor_ns = strs.text(ns_imports_file_id_rec_pool.at(ctx).ns).copy()
+			const int imports = ns_imports_file_id_rec_pool.at(ctx).imports
+			const int roots = ns_imports_file_id_rec_pool.at(ctx).roots
+			// Returns whether resolution may continue. A `pub` callee only
+			// lacks its import: reported once per file, then the call keeps
+			// resolving so later uses don't cascade.
+			if (node_pool.at(func_).name as int) == N_983 {
+				// Constructing a struct checks the STRUCT's visibility: `Foo()`
+				// names the type as much as the constructor.
+				const struct_name = (if has_name(type_pool.at(target_type).name) -> strs.text(type_pool.at(target_type).name).copy() else -> strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name).copy())
+				const struct_ = structs_named(
+					status_pool.at(status).structs,
+					strs.find_place(struct_name),
+				).at_or(0, 0)
+				const struct_ns = (if struct_ != 0 -> decl_namespace(mixed.node(struct_)) else -> NO_STR.copy())
+				const struct_vis = (if node_shared_pool.at(struct_).visibility != 0 -> strs.text(node_shared_pool.at(struct_).visibility).copy() else -> "pub")
+				if struct_ != 0 && struct_ns != NO_STR && !is_visible(
+					struct_ns,
+					strs.find_place(struct_vis),
+					accessor_ns,
+					imports,
+					roots,
+				) && !dicts.has_id(status_pool.at(status).reported_scope_errors, strs.find_place("\{struct_name}@\{accessor_ns}")) {
+					if !check_function_call__report(
+						status,
+						ctx,
+						node,
+						accessor_ns,
+						struct_vis,
+						struct_ns,
+						(if struct_vis == "pub" -> user_type_name(
+							struct_name,
+							status,
+						) else -> strs.text(node_pool.at(node).name).copy()),
+					) {
+						return false
+					}
+				}
+			} else {
+				const func_ns = decl_namespace(mixed.node(func_))
+				const func_vis = (if node_shared_pool.at(func_).visibility != 0 -> strs.text(node_shared_pool.at(func_).visibility).copy() else -> "pub")
+				// Built-in scalar methods (int/string's to_string, the string
+				// operators, ...) are language surface — string interpolation
+				// desugars to `to_string` calls — never namespace-gated. The
+				// receiver is the owner when the callee's own scope is not yet
+				// assigned.
+				const receiver_builtin = target_type != 0 && strs.includes_place(
+					built_in_types,
+					type_pool.at(target_type).name,
+				)
+				if func_ns != NO_STR && !decl_is_builtin_scoped(mixed.node(func_)) && !receiver_builtin && !is_visible(
+					func_ns,
+					strs.find_place(func_vis),
+					accessor_ns,
+					imports,
+					roots,
+				) {
+					const owner = (if node_pool.at((node_shared_pool.at(func_).scope as int)).name != 0 -> strs.text(node_pool.at((node_shared_pool.at(func_).scope as int)).name).copy() else -> strs.text(type_pool.at(target_type).name).copy())
+					const shown_ = (if has_text(owner) && func_vis == "pub" -> "\{user_type_name(owner, status)}.\{strs.text(node_pool.at(node).name)}" else -> strs.text(node_pool.at(node).name).copy())
+					if !check_function_call__report(
+						status,
+						ctx,
+						node,
+						accessor_ns,
+						func_vis,
+						func_ns,
+						shown_,
+					) {
+						return false
+					}
+				}
+			}
+		}
+	}
+	node_pool.edit(node).type_ = ((node_shared_pool.at(func_).return_type as int)) as int32
+	put_node_is_static(node, node_shared_pool.at(func_).is_static)
+	// A method on a GENERIC receiver: rebind the callee's return-type params
+	// (`Buffer<T>.copy -> out Buffer<T>`) through the receiver's concrete
+	// type args (`keys: Buffer<TK>` -> `Buffer<TK>`). Without this the
+	// callee's OWN param name (`T`) leaks into the caller's context — the
+	// generic-instantiation flow below then fails to recognize it as an
+	// unresolved param of THIS body (a `T` inside a `TK`-param body) and
+	// materializes a phantom `Buffer_T` mono.
+	if has_number(ints.length_or_none(type_pool.at(target_type).type_args)) && has_number(ints.length_or_none(type_pool.at((node_pool.at(node).type_ as int)).type_args)) {
+		const int owner2 = node_shared_pool.at(func_).scope
+		if owner2 != 0 && (node_pool.at(owner2).node_type as int) == N_struct && node_extra_pool.at(owner2).is_generic && strs.length(node_shared_pool.at(owner2).type_params) == ints.length(type_pool.at(target_type).type_args) {
+			const rebind = dicts.new()
+			const lent_rebind = LentDict(id = rebind)
+			var i2 = -1
+			const int list2 = node_shared_pool.at(owner2).type_params
+			var i3 = 0
+			while i3 < strs.length(list2); i3 += 1 {
+				i2 += 1
+				const tp = strs.place_at(list2, i3)
+				const unused2 = dicts.set_id(
+					rebind,
+					tp,
+					type_pool.at(wrap_type_arg(
+						node_pool.at(owner2).name,
+						ints.at(type_pool.at(target_type).type_args, i2),
+						status,
+					)).name,
+				)
+			}
+			node_pool.edit(node).type_ = substitute_type(node_pool.at(node).type_, rebind) as int32
+		}
+	}
+	// Flow a generic return type's monomorphized instantiation at
+	// call-resolution time. A cross-file callee checked later in the merge
+	// order still carries its bare return annotation (`out List<Diff>`) here:
+	// the root gather's instantiate_generic_type ran in a single
+	// statement-order pass, before the generic's own struct was registered.
+	// Materializing the mono now lets every consumer of this call's type
+	// (the LHS binding, member access, the build) see the concrete
+	// instantiation regardless of merge order. No-op for non-generic types,
+	// already-materialized monos (monomorphize reuses them), and unresolved
+	// type params inside generic bodies (deferred to monomorphization).
+	if has_number(ints.length_or_none(type_pool.at((node_pool.at(node).type_ as int)).type_args)) {
+		instantiate_generic_type(node_pool.at(node).type_, status)
+	}
+	// Deep-const: a method dispatched on a const receiver yields a read-only
+	// (`is_const_ref`) class reference. The flag propagates through all
+	// downstream uses — field writes, ref/mv forwarding, and mutating
+	// (`ref self`) dispatch are rejected at their respective check sites.
+	// Only applies when the return type is a class (value types are returned
+	// by copy and need no const-ification). See FOLLOWUP.md "Deep-const".
+	if node_pool.at(node).type_ != 0 && has_name(type_pool.at((node_pool.at(node).type_ as int)).name) && has_text(self_value) && is_class_type(
+		type_pool.at((node_pool.at(node).type_ as int)).name,
+		status,
+	) && receiver_is_const(target_type, strs.find_place(self_value), status) {
+		node_pool.edit(node).type_ = clone_type__clone_node(node_pool.at(node).type_) as int32
+		type_pool.edit(node_pool.at(node).type_).is_const_ref = true
+	}
+	// A null-preserving `.copy()` on a `string?` receiver yields `string?`
+	// (null in → null out — both backends lower the call with a null guard
+	// that produces a zero pair for a null receiver). The signature's return
+	// type is cloned so the shared `string.copy` return type is never
+	// mutated for subsequent non-nullable call sites.
+	if (node_pool.at(func_).name as int) == N_copy && parse_function__some(node_shared_pool.at(func_).params) && (type_pool.at(target_type).name as int) == N_string && type_pool.at(target_type).is_nullable && type_is_view(target_type) != TRI_TRUE && type_is_array(target_type) != TRI_TRUE && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && !type_pool.at(node_pool.at(node).type_).is_nullable {
+		node_pool.edit(node).type_ = clone_type__clone_node(node_pool.at(node).type_) as int32
+		type_pool.edit(node_pool.at(node).type_).is_nullable = true
+	}
+	const variadic_param_index = check_function_call__find_index(node_shared_pool.at(func_).params)
+	const self_offset = (if parameter_node_pool.at(ints.at(
+		node_shared_pool.at(func_).params,
+		0,
+	)).is_self_param -> 1 else -> 0)
+	var required_param_count = 0
+	const int list3 = node_shared_pool.at(func_).params
+	var i4 = 0
+	while i4 < ints.length(list3); i4 += 1 {
+		const param = ints.at(list3, i4)
+		if parameter_node_pool.at(param).is_variadic {
+			continue
+		}
+		if parameter_node_pool.at(param).default_value == 0 {
+			required_param_count += 1
+		}
+	}
+	if parameter_node_pool.at(ints.at(node_shared_pool.at(func_).params, 0)).is_self_param {
+		required_param_count -= 1
+	}
+	// Count non-variadic params EXCLUDING self: the call site doesn't pass
+	// self, so its arg list aligns with func params minus the self slot.
+	const non_variadic_param_count = check_function_call__filter(node_shared_pool.at(func_).params).length
+	const variadic_arg_count = (if variadic_param_index >= 0 -> ints.length(node_shared_pool.at(node).params) - non_variadic_param_count else -> 0)
+	switch {
+		case variadic_param_index >= 0 && variadic_arg_count < 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"missing_arguments",
+				"Parameters missing for function: \{strs.text(node_pool.at(node).name)}",
+				node_pool.at(node).start,
+			)
+			return false
+		}
+		case variadic_param_index < 0 && ints.length(node_shared_pool.at(node).params) > (ints.length(node_shared_pool.at(func_).params) - self_offset) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"too_many_arguments",
+				"Too many parameters for function: \{strs.text(node_pool.at(node).name)}",
+				node_pool.at(node).start,
+			)
+			return false
+		}
+		case ints.length(node_shared_pool.at(node).params) < required_param_count {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"missing_arguments",
+				"Parameters missing for function: \{strs.text(node_pool.at(node).name)}",
+				node_pool.at(node).start,
+			)
+			return false
+		}
+	}
+	if variadic_param_index >= 0 {
+		const int variadic_elem_type = node_pool.at(ints.at(
+			node_shared_pool.at(func_).params,
+			variadic_param_index,
+		)).type_
+		// Variadic args begin at variadic_param_index - self_offset in the
+		// call's param list (self is implicit, not passed by the caller).
+		const variadic_start = variadic_param_index - self_offset
+		const variadic_args = ints.splice(
+			node_shared_pool.at(node).params,
+			variadic_start,
+			variadic_arg_count,
+			0,
+		)
+		// The parser records `mv x` by argument POSITION; packing folds the
+		// variadic arguments into one array, so carry each move onto its
+		// element (the array literal's ownership rule reads it there) and
+		// renumber: the packed array takes the first variadic slot, and
+		// passes with `mv` when any element did (an `mv ...` parameter).
+		const int moves = node_extra_pool.at(node).move_param_indices
+		if has_number(ints.length_or_none(moves)) {
+			var any_moved = false
+			{
+				var k = 0
+				while k < ints.length(variadic_args); k += 1 {
+					if !ints.includes(moves, variadic_start + k) {
+						continue
+					}
+					any_moved = true
+					const arg = ints.at(variadic_args, k)
+					if (node_pool.at(arg).node_type as int) == N_value {
+						put_node_is_moved(arg, true)
+					}
+
+				}
+			}
+			var kept = check_function_call__filter_2(moves, variadic_start, variadic_arg_count)
+			if any_moved {
+				kept.push(variadic_start)
+			}
+			put_node_move_param_indices(
+				node,
+				ints.from_list(check_function_call__map_2(
+					kept,
+					variadic_start,
+					variadic_arg_count,
+				)),
+			)
+		}
+		const array_node = new_array_values_node(
+			(if keep(
+				ref kept2,
+				node_pool.at(ints.at(variadic_args, 0)).start,
+			) != NO_INT -> kept2 else -> 0),
+			variadic_args,
+		)
+		node_pool.edit(array_node).type_ = new_type(type_pool.at(variadic_elem_type).name) as int32
+		type_pool.edit((node_pool.at(array_node).type_ as int)).type_args = ((type_pool.at(variadic_elem_type).type_args as int)) as int32
+		type_set_is_array(node_pool.at(array_node).type_, true)
+		array_values_node_pool.edit(array_node).borrows_elements = !node_shared_pool.at(ints.at(
+			node_shared_pool.at(func_).params,
+			variadic_param_index,
+		)).is_moved
+		var brief1 = LentInts(id = 0)
+		const unused3 = ints.splice(
+			node_shared_pool.at(node).params,
+			variadic_start,
+			0,
+			brief1.hold(ints.with(ints.new(), array_node)),
+		)
+		put_node_variadic_param_name(
+			node,
+			node_pool.at(ints.at(node_shared_pool.at(func_).params, variadic_param_index)).name,
+		)
+		put_node_variadic_param_index(node, variadic_start)
+	}
+	// Fill in defaults for trailing params the caller omitted. The call's
+	// arg list (`node.params`) aligns with `func.params` MINUS the implicit
+	// `self` slot, so both the bound and the index must skip `self` — otherwise
+	// a method call that omits a defaulted param pushes one default too many
+	// and the later per-arg pass indexes past the end of `func.params`.
+	const non_self_param_count = ints.length(node_shared_pool.at(func_).params) - self_offset
+	while ints.length(node_shared_pool.at(node).params) < non_self_param_count {
+		const missing_param = ints.at(
+			node_shared_pool.at(func_).params,
+			ints.length(node_shared_pool.at(node).params) + self_offset,
+		)
+		if parameter_node_pool.at(missing_param).default_value != 0 {
+			ints.push(
+				node_shared_pool.at(node).params,
+				parameter_node_pool.at(missing_param).default_value,
+			)
+		} else {
+			break
+		}
+	}
+	ints.push(status_pool.at(status).stack, node)
+	// Collect argument values for constraint evaluation (all params, not just current)
+	// Collect argument values for constraint evaluation
+	// (all params, since constraints can reference other params like source.length)
+	var constraint_args = List<int>()
+	const constraint_nodes = dicts.brief(dicts.new())
+	const receiver = make_constraint_receiver(
+		id = (if self_path_ != NO_STR -> strs.place(self_path_) else -> strs.place(self_value)),
+		type_ = (if target_type != 0 -> target_type else -> (node_pool.at(ints.at(
+			node_shared_pool.at(func_).params,
+			0,
+		)).type_ as int)),
+		start = node_pool.at(node).start,
+	)
+	const has_constraint = check_function_call__some_2(node_shared_pool.at(func_).params)
+	var given2 = List<int>()
+	var proven = List<int>()
+	if self_offset != 0 && node_shared_pool.at(ints.at(
+		node_shared_pool.at(func_).params,
+		0,
+	)).constraint != 0 {
+		check_function_call__check_constraint(
+			node,
+			constraint_args,
+			constraint_nodes,
+			receiver,
+			status,
+			ref proven,
+			ints.at(node_shared_pool.at(func_).params, 0),
+			node_shared_pool.at(ints.at(node_shared_pool.at(func_).params, 0)).constraint,
+		)
+	}
+	// Writer-form interpolation kinds (see interp_arg_kinds.ts): collected
+	// per argument as the loop unwraps numeric `.to_string()` wraps; the
+	// node's name gains the suffix after the loop when any numeric kind
+	// was recorded.
+	var interp_kinds = List<int>()
+	// Named arguments are checked, and so run, in the order written; the
+	// trailing defaults come last.
+	var arg_order = ints.to_list(node_extra_pool.at(node).written_order)
+	{
+		var i5 = 0
+		while i5 < ints.length(node_shared_pool.at(node).params); i5 += 1 {
+			if !arg_order.contains(i5) {
+				arg_order.push(i5)
+			}
+
+		}
+	}
+	var i6 = 0
+	while i6 < arg_order.length; i6 += 1 {
+		const position = i6
+		const i7 = arg_order.at_or(i6, NO_INT)
+		var param2 = ints.at(node_shared_pool.at(node).params, i7)
+		const func_param = ints.at(node_shared_pool.at(func_).params, i7 + self_offset)
+		// Record which arguments correspond to a nullable struct value
+		// parameter (`T? p`, T a non-class struct) or a nullable scalar
+		// parameter (`bool?`/`int?`/…). The build backends use this to emit
+		// a companion `_has` flag alongside the value (see ROADBLOCKS
+		// "Nullable structs"). Self-params (`ref self` / bare `self`) are
+		// skipped — the receiver is never a nullable value.
+		if func_param != 0 && type_pool.at(node_pool.at(func_param).type_).is_nullable && !parameter_node_pool.at(func_param).is_self_param && !type_pool.at(node_pool.at(func_param).type_).is_ref && type_is_array(node_pool.at(func_param).type_) != TRI_TRUE {
+			const s = detect_inline_containment_cycle__find(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at((node_pool.at(func_param).type_ as int)).name,
+			))
+			if s != 0 || is_nullable_scalar_type(node_pool.at(func_param).type_, status) {
+				if node_extra_pool.at(node).nullable_param_indices == 0 {
+					put_node_nullable_param_indices(node, ints.new())
+				}
+				if !ints.includes(node_extra_pool.at(node).nullable_param_indices, i7) {
+					ints.push(node_extra_pool.at(node).nullable_param_indices, i7)
+				}
+			}
+		}
+		// Record which arguments correspond to a `view T` parameter (notably
+		// `view string`). The build passes a view as a (ptr, len) pair across
+		// the call boundary: a view-typed argument passes through, while an
+		// owned `string` argument is wrapped with its strlen (an implicit
+		// owned→view borrow conversion — the caller keeps ownership).
+		if func_param != 0 && type_is_view(node_pool.at(func_param).type_) == TRI_TRUE && !parameter_node_pool.at(func_param).is_self_param {
+			if node_extra_pool.at(node).view_param_indices == 0 {
+				put_node_view_param_indices(node, ints.new())
+			}
+			if !ints.includes(node_extra_pool.at(node).view_param_indices, i7) {
+				ints.push(node_extra_pool.at(node).view_param_indices, i7)
+			}
+		}
+		// Set expected_type to the function parameter's type so that
+		// untyped values (e.g. array literals) are inferred correctly,
+		// rather than leaking the outer declaration's expected_type.
+		// A lambda argument to a func-typed parameter infers its parameter
+		// and return types from the parameter's signature — the same merge a
+		// func-typed declaration/assignment does. Without it the lambda's
+		// params are untyped ("Unknown value: x"). Covers both a func-typed
+		// parameter and a func-typed struct FIELD's ctor param (both carry
+		// func_params/func_return_type).
+		//
+		// An anonymous lambda has no name to emit under; both backends lower
+		// a lambda value to a file-scope function, so synthesize a unique
+		// emission name first (named functions keep theirs).
+		if node_extra_pool.at(func_param).func_params != 0 {
+			param2 = ints.keep(
+				node_shared_pool.at(node).params,
+				i7,
+				wrap_func_argument(
+					param2,
+					node_extra_pool.at(func_param).func_params,
+					node_extra_pool.at(func_param).func_return_type,
+					status,
+				),
+			)
+		}
+		if (node_pool.at(param2).node_type as int) == N_func && !has_name(node_pool.at(param2).name) {
+			const unused4 = synthesize_lambda_name(param2, status)
+		}
+		if (node_pool.at(param2).node_type as int) == N_func && has_number(ints.length_or_none(node_extra_pool.at(func_param).func_params)) {
+			const rhs_func = param2
+			take_lambda_param_types(rhs_func, node_extra_pool.at(func_param).func_params, status)
+			if node_extra_pool.at(func_param).func_return_type != 0 && !has_name(type_pool.at((node_shared_pool.at(rhs_func).return_type as int)).name) {
+				put_node_return_type(rhs_func, node_extra_pool.at(func_param).func_return_type)
+				check_merged_missing_return(rhs_func, status)
+			}
+		}
+		const int old_expected_type = status_pool.at(status).expected_type
+		// Permit passing a nullable var — or the `null` literal — when the
+		// parameter itself is nullable. Mirrors the save/restore pattern used
+		// in check_operation_node for == / != / ??.
+		const old_allow_null = tri(status_pool.at(status).allow_null_value)
+		const old_variadic_arg = tri(status_pool.at(status).checking_variadic_arg)
+		// A function whose own check comes later (a library method, one declared
+		// further down) still has its variadic tuple as written; give it the
+		// type check_function_parameter_node will.
+		if parameter_node_pool.at(func_param).is_variadic && (type_pool.at((node_pool.at(func_param).type_ as int)).name as int) == N_tuple && !has_number(strs.length_or_none(node_shared_pool.at(func_).type_params)) && !check_function_call__some_3(
+			status_pool.at(status).structs,
+			func_,
+		) {
+			node_pool.edit(func_param).type_ = materialize_type(
+				node_pool.at(func_param).type_,
+				status,
+			) as int32
+			type_set_is_array(node_pool.at(func_param).type_, true)
+			parameter_node_pool.edit(func_param).is_variadic_tuple = true
+		}
+		if func_param != 0 {
+			status_pool.edit(status).expected_type = ((node_pool.at(func_param).type_ as int)) as int32
+			if type_pool.at(node_pool.at(func_param).type_).is_nullable || type_pool.at(node_pool.at(func_param).type_).is_nullable_array {
+				status_pool.edit(status).allow_null_value = true
+			}
+			// A variadic-tuple parameter (`...[TK, TV] pairs`): the argument
+			// array is packed by the variadic machinery, whose seeding records
+			// make owning elements sound. Marked so array-of-tuples gates
+			// stand down (Map(["a", 1]) is an established-sound shape).
+			if parameter_node_pool.at(func_param).is_variadic {
+				status_pool.edit(status).checking_variadic_arg = true
+			}
+		}
+		const hoisted_before_param = ints.length(status_pool.at(status).allocations)
+		// What is known of the scalars passed so far has to survive this one.
+		const kept3 = check_function_call__map_3(
+			check_function_call__filter_3(given2),
+			constraint_args,
+		)
+		var brief2 = LentInts(id = 0)
+		const unused5 = ints.extend(
+			status_pool.at(status).values,
+			brief2.hold(ints.from_list(kept3)),
+		)
+		const is_valid = check_node(param2, status)
+		var i8 = 0
+		while i8 < kept3.length; i8 += 1 {
+			const entry = kept3.at_or(i8, 0)
+			const index = ints.last_index_of(status_pool.at(status).values, entry)
+			if index >= 0 {
+				ints.remove(status_pool.at(status).values, index, 1)
+			}
+		}
+		if !is_valid {
+			status_pool.edit(status).expected_type = old_expected_type as int32
+			status_pool.edit(status).allow_null_value = old_allow_null == TRI_TRUE
+			status_pool.edit(status).checking_variadic_arg = old_variadic_arg == TRI_TRUE
+			continue
+		}
+		status_pool.edit(status).expected_type = old_expected_type as int32
+		status_pool.edit(status).allow_null_value = old_allow_null == TRI_TRUE
+		status_pool.edit(status).checking_variadic_arg = old_variadic_arg == TRI_TRUE
+		if parameter_node_pool.at(func_param).is_variadic && (node_pool.at(param2).node_type as int) == N_array {
+			hoist_variadic_values(param2, node_shared_pool.at(func_param).is_moved, status)
+		}
+		// This argument runs before the callee does, so whatever was proved about
+		// the ones before it must still hold (`at(xs, 0, drop(ref xs))`).
+		if has_constraint && (ints.length(status_pool.at(status).allocations) > hoisted_before_param || calls(param2)) {
+			var i9 = 0
+			while i9 < given2.length; i9 += 1 {
+				const g = given2.at_or(i9, 0)
+				const parts_ = constraint_args.at_or(given_argument_pool.at(g).at, 0)
+				const int name_place = stack_value_pool.at(parts_).name
+				const name = strs.text(name_place).copy()
+				switch {
+					case !given_argument_pool.at(g).is_copy {
+						list_set(
+							ref constraint_args,
+							given_argument_pool.at(g).at,
+							value_facts(
+								given_argument_pool.at(g).arg,
+								given_argument_pool.at(g).type_,
+								name,
+								status,
+							),
+						)
+					}
+					case writes_place(param2, given_argument_pool.at(g).arg, status) {
+						// The variable isn't what was passed any more.
+						const unused6 = dicts.delete_id(constraint_nodes, name_place)
+					}
+				}
+			}
+			// The callee gets the receiver as it was, not as this argument left it.
+			if self_target != 0 && can_save(constraint_receiver_pool.at(receiver).type_) && writes_place(
+				param2,
+				self_target,
+				status,
+			) {
+				constraint_receiver_pool.edit(receiver).id = strs.place(SAVED_RECEIVER) as int32
+			}
+			const list4 = list_splice(ref proven, 0, proven.length, ints.to_list(0))
+			var i10 = 0
+			while i10 < list4.length; i10 += 1 {
+				const p = list4.at_or(i10, 0)
+				check_function_call__check_constraint(
+					node,
+					constraint_args,
+					constraint_nodes,
+					receiver,
+					status,
+					ref proven,
+					proven_constraint_pool.at(p).param,
+					proven_constraint_pool.at(p).constraint,
+					proven_constraint_pool.at(p).arg,
+				)
+			}
+		}
+		// Format specs (`\{expr:spec}`): validate the spec against the
+		// argument's checked type and rewrite the argument into its
+		// `Format.*` rendering call. Runs BEFORE the writer-form rewrite —
+		// the replacement is an ordinary call-produced string, so the
+		// classification below (and the all-string helper) is untouched.
+		// Index 0 is the pattern literal — never spec'd.
+		const spec = (if i7 > 0 && is_interp_name(strs.text(node_pool.at(node).name)) && (node_pool.at(node).node_type as int) == N_func_call -> ints.at(
+			function_call_node_pool.at(node).format_specs,
+			i7 - 1,
+		) else -> 0)
+		if spec != 0 {
+			const lowered = check_format_spec_arg(param2, spec, status)
+			if lowered != 0 {
+				ints.set(node_shared_pool.at(node).params, i7, lowered)
+				param2 = lowered
+				// The synthesized `Format.*` call is NEW AST — check it here so
+				// its type stamps (and the arg stamps the outer call needs:
+				// view/borrow marking on the `.to_string()` wrap passed to
+				// `Format.pad`) are in place before the kinds pass below.
+				const unused7 = check_node(lowered, status)
+			}
+		}
+		// Writer-form interpolation (PERF_PLAN items 10/8 remainder): an
+		// interpolation argument the parse layer wrapped in `.to_string()`
+		// whose expression is a NUMERIC scalar drops the wrap — the argument
+		// passes raw (the mixed helper renders it into its own buffer), so
+		// the per-argument `to_string` malloc disappears. The wrap was
+		// already checked (its target chain ran above, types stamped), so
+		// unwrapping to the target is check-neutral; the node's name gains
+		// the kinds suffix after the loop below. All-string arguments (and
+		// already-`.to_string()`-spelled sources over strings) keep the
+		// unsuffixed lowering untouched. Index 0 is the pattern literal —
+		// never rewritten.
+		if i7 > 0 && is_interp_name(strs.text(node_pool.at(node).name)) && arity_kinds_rec_pool.at(parse_interp_name(strs.text(node_pool.at(node).name).copy())).kinds == 0 {
+			const rewrite_ = interp_arg_rewrite(param2, status)
+			if has_name(interp_arg_rewrite_pool.at(rewrite_).kind) && interp_arg_rewrite_pool.at(rewrite_).target != 0 {
+				ints.set(
+					node_shared_pool.at(node).params,
+					i7,
+					interp_arg_rewrite_pool.at(rewrite_).target,
+				)
+				param2 = (interp_arg_rewrite_pool.at(rewrite_).target as int)
+				interp_kinds.push(interp_arg_rewrite_pool.at(rewrite_).kind)
+			} else {
+				interp_kinds.push(N_s)
+			}
+		}
+		// A capturing closure is a heap env + descriptor. A func-typed FIELD
+		// of a VALUE struct cannot own it: value structs are copyable, so the
+		// copies would share (and double-free) the descriptor, and the
+		// non-mv func-field contract leaves it un-destroyed. Reject at the
+		// constructor (CLOSURE.md Phase 2c). Class func fields own it via
+		// `<Class>_destroy`.
+		if func_param != 0 && (node_pool.at(func_).name as int) == N_983 && value_owns_closure(
+			param2,
+			status,
+		) {
+			const ctor_struct = structs_named(
+				status_pool.at(status).structs,
+				node_pool.at(node).name,
+			).at_or(0, 0)
+			// An OWNING struct is move-only — the descriptor moves with the
+			// struct and is never shared — so a capturing closure in its func
+			// field is sound. Only a COPYABLE value struct shares descriptors.
+			if ctor_struct != 0 && !node_extra_pool.at(ctor_struct).is_class && !node_extra_pool.at(ctor_struct).is_owning {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"capturing_closure_in_value_struct",
+					"cannot store a capturing closure in a func field of value struct '\{strs.text(node_pool.at(ctor_struct).name)}' — value structs are copyable and would share the descriptor; use a class instead",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		// A `null` literal arg to a nullable struct VALUE parameter (`T? p`,
+		// T a non-class struct) carries `Type("null")` from check_value_node,
+		// which doesn't expose the param's struct name. The build backends
+		// need that name to size the combined `[struct | flag]` storage they
+		// materialise for a nullable-struct call site. Rewrite the arg's type
+		// to the param's declared type so `get_struct_size` resolves
+		// correctly. Narrow to non-class structs — nullable CLASS params
+		// (`Box?`) have their own (pre-existing) call convention that doesn't
+		// need this. A nullable `string` param is rewritten too: the fat
+		// pair ABI needs the arg to carry the param's type so both backends
+		// recognize it as a two-slot string arg (and lower the literal to
+		// the zero pair instead of a bare 0).
+		if func_param != 0 && type_pool.at(node_pool.at(func_param).type_).is_nullable && !type_pool.at(node_pool.at(func_param).type_).is_ref && type_is_array(node_pool.at(func_param).type_) != TRI_TRUE && type_is_view(node_pool.at(func_param).type_) != TRI_TRUE && (node_pool.at(param2).node_type as int) == N_value && (node_pool.at(param2).value_text as int) == N_null {
+			const s2 = (if has_name(type_pool.at((node_pool.at(func_param).type_ as int)).name) -> detect_inline_containment_cycle__find(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at((node_pool.at(func_param).type_ as int)).name,
+			)) else -> 0)
+			if s2 != 0 || (type_pool.at((node_pool.at(func_param).type_ as int)).name as int) == N_string {
+				node_pool.edit(param2).type_ = ((node_pool.at(func_param).type_ as int)) as int32
+			}
+		}
+		const param_type = type_from_value_node(param2, status)
+		// A struct with `view` fields borrows from this frame's storage, so a
+		// callee may only read it (can_borrow_view_struct). A `mv` or `ref`
+		// parameter, a constructor or a container could keep it for longer.
+		if param_type != 0 && type_is_view(param_type) != TRI_TRUE && !type_pool.at(param_type).is_ref && has_name(type_pool.at(param_type).name) && !status_pool.at(status).is_library_instance && struct_has_view_fields(
+			type_pool.at(param_type).name,
+			status,
+		) && !can_borrow_view_struct(func_, func_param, param_type) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_pass_view_struct",
+				"cannot pass a '\{strs.text(type_pool.at(param_type).name)}' here — structs with 'view' fields are scope-local, so a function can only read one, through a plain parameter; pass the fields (the views) instead",
+				node_pool.at(param2).start,
+			)
+		}
+		const param_value = value_from_value_node(param2)
+		const has_ref_keyword = ints.includes(node_extra_pool.at(node).ref_param_indices, i7)
+		// A `ref` argument hands the callee a mutable alias: any offset fact
+		// referencing this variable (e.g. `j < n - d` from an enclosing loop
+		// condition) is stale the moment the callee writes through the
+		// reference — sweep it conservatively.
+		if has_ref_keyword {
+			var args = Dict()
+			if has_text(self_path_) && self_path_ != "?" {
+				args.set_id(N_self, path_to_node(self_path_))
+			}
+			const int list5 = node_shared_pool.at(node).params
+			var i11 = 0
+			while i11 < ints.length(list5); i11 += 1 {
+				const k2 = i11
+				const arg2 = ints.at(list5, i11)
+				const int name2 = node_pool.at(ints.at(
+					node_shared_pool.at(func_).params,
+					k2 + self_offset,
+				)).name
+				if has_name(name2) {
+					args.set_id(name2, arg2)
+				}
+			}
+			check_ref_argument_constraints(param2, func_param, func_, args, status)
+		}
+		// What the callee is given, before that is forgotten. (Unless a later
+		// argument writes it first.)
+		const passed = (if has_ref_keyword && node_shared_pool.at(func_param).constraint != 0 && !check_function_call__some_4(
+			node_shared_pool.at(node).params,
+			i7,
+			param2,
+			status,
+		) -> value_facts(param2, param_type, argument_name(strs.text(node_pool.at(func_param).name)), status) else -> 0)
+		if has_ref_keyword && (node_pool.at(param2).node_type as int) == N_value {
+			invalidate_token_facts(strs.text(node_pool.at(param2).value_text).copy(), status)
+			// Its own value may be anything too. (A container's length facts
+			// are left to the callee's declared effects.)
+			forget_scalar_facts(node_pool.at(param2).value_text, status)
+		}
+		// A `ref` argument is the sanctioned callee-mutates shape: the callee
+		// may pop/push/set (or rebind) the argument through the alias, so any
+		// live ELEMENT borrow rooted at it (`ref r = xs.at(0)` before
+		// `consume(ref xs)`) is stale afterwards — a pop's backward shift
+		// reads the wrong slot, a growth realloc frees the slab. Mirror the
+		// `ref self` receiver path (check_access_node): hoisted alias temps
+		// revert to their owning copy, borrows rooted at the ultimate owner
+		// (field-path arguments root at the base variable) are poisoned.
+		// The StableIndexable keep-alive exemption does not apply here — the
+		// callee's body is opaque at the call site, so the pass must assume
+		// the full mutator family.
+		if has_ref_keyword {
+			const ref_owner = receiver_owner_of(param2, status)
+			switch {
+				case dicts.has_id(
+					status_pool.at(status).hoisted_element_borrows,
+					strs.find_place(param_value),
+				) {
+					revert_hoisted_element_borrows(status, 1, param_value)
+				}
+				case has_text(ref_owner) {
+					revert_hoisted_element_borrows(status, strs.find_place(ref_owner))
+				}
+			}
+			if has_text(ref_owner) {
+				// A for-of body may not hand its iterated container out
+				// mutably (`grow(ref xs)` inside `for x of xs`).
+				const unused10 = enforce_not_iterated(
+					strs.find_place(ref_owner),
+					status,
+					node_pool.at(param2).start,
+					root_path_advice_rec_pool.at(root_and_path_of(param2)).path,
+				)
+				// Only a method's receiver can declare what it replaces
+				// (FIELD_EFFECTS.md), so every borrow from the argument ends.
+				invalidate_borrows_of(status, ref_owner)
+				// The callee may also WRITE a scalar ref argument (`ref int i`);
+				// a place stamp naming it (`items[i]`) and its `!=` facts die.
+				if has_text(param_value) {
+					downgrade_place_stamps(param_value, status)
+				}
+			}
+			// Nor may it hand out what a task is using. (A spawned call's own
+			// arguments are lent once it is resolved.)
+			if (status_pool.at(status).spawned_call as int) != node && !is_self_synchronised(
+				param_type,
+				status,
+			) {
+				enforce_place_not_frozen(param2, status)
+			}
+			// Declared field effects rule 3: forwarding the current function's
+			// clause-bound parameter (or a field path into it) must stay inside
+			// the caller's declared set.
+			if type_pool.at(node_pool.at(func_param).type_).is_ref {
+				verify_field_effects_at_ref_arg(
+					param2,
+					func_param,
+					func_,
+					status,
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		// OWNED value-struct parameter: the callee fully owns a normalized
+		// copy of the argument (pass-by-value — see the build-side
+		// materialization + param record seeding). Stamped when the callee
+		// has a body (it frees the param's string fields at its scope exit),
+		// the parameter is a concrete value struct with direct string
+		// fields, and it is not the receiver / a ref / nullable / variadic
+		// parameter (those keep their existing conventions).
+		//
+		// A `mv T` parameter of that same shape gets the TRANSFER row of
+		// the ownership table instead: no boundary copy, the argument's
+		// string ownership moves into the callee (whose seeded records free
+		// it) — stamped as move_owned_param_indices so the builds drop the
+		// donor's records rather than freeing them.
+		if func_ != 0 && func_param != 0 && (function_node_pool.at(func_).has_body as int) == TRI_TRUE && (node_shared_pool.at(func_).scope == 0 || (node_pool.at((node_shared_pool.at(func_).scope as int)).node_type as int) != N_struct) && !parse_function__some(node_shared_pool.at(func_).params) && !function_node_pool.at(func_).address_escaped && !parameter_node_pool.at(func_param).is_self_param && !parameter_node_pool.at(func_param).is_variadic && !type_pool.at(node_pool.at(func_param).type_).is_ref && !type_pool.at(node_pool.at(func_param).type_).is_nullable && has_name(type_pool.at((node_pool.at(func_param).type_ as int)).name) && !is_owning_struct_type_requiring_move(
+			node_pool.at(func_param).type_,
+			status,
+		) {
+			const owned_struct = borrowed_param_transfer_error__find(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at((node_pool.at(func_param).type_ as int)).name,
+			))
+			var brief3 = LentStrs(id = 0)
+			var brief4 = LentInts(id = 0)
+			if owned_struct != 0 && !(strs.length((if node_extra_pool.at(owned_struct).traits != 0 -> (node_extra_pool.at(owned_struct).traits as int) else -> brief3.hold(strs.new()))) != 0) && ints.length(brief4.hold(direct_string_fields(owned_struct))) > 0 && !struct_needs_destroy__build_common_destroy_analysis(
+				owned_struct,
+				status,
+			) {
+				const transfer = tri(node_shared_pool.at(func_param).is_moved)
+				const indices = (if transfer == TRI_TRUE -> (if node_extra_pool.at(node).move_owned_param_indices != 0 -> (node_extra_pool.at(node).move_owned_param_indices as int) else -> keep_id(
+					ref node_extra_pool.edit(node).move_owned_param_indices,
+					ints.new(),
+				)) else -> (if function_call_node_pool.at(node).owned_value_param_indices != 0 -> (function_call_node_pool.at(node).owned_value_param_indices as int) else -> keep_id(ref function_call_node_pool.edit(node).owned_value_param_indices, ints.new())))
+				if !ints.includes(indices, i7) {
+					ints.push(indices, i7)
+				}
+			}
+		}
+		const has_mov_keyword = ints.includes(node_extra_pool.at(node).move_param_indices, i7)
+		if (node_pool.at(param2).node_type as int) == N_value && check_function_call__some_5(
+			status_pool.at(status).static_array_candidates,
+			param2,
+		) && !has_mov_keyword && !node_shared_pool.at(func_param).is_moved && !type_pool.at(node_pool.at(func_param).type_).is_ref && !dicts.has_id(node_extra_pool.at(node).swap_params, i7) && !ints.includes(node_extra_pool.at(node).ref_param_indices, i7) && (node_pool.at(func_).name as int) != N_983 {
+			// Only borrowed: a static array literal stays valid (see
+			// static_array_literals.ts).
+			if status_pool.at(status).static_array_borrows != 0 {
+				const unused11 = dicts.add_id(status_pool.at(status).static_array_borrows, param2)
+			}
+		}
+		// A `view string` argument cannot cross into an owned `string`
+		// parameter: the callee expects a heap-owned pair it may free or
+		// return, and the backends diverge today (aarch64 silently aliases
+		// the borrow; C fails to compile — `passing 'nomen_view' to
+		// parameter of incompatible type 'nomen_string'`). Materialize at
+		// the call site with `.to_string()`. (A `view string` PARAM — the
+		// reverse direction — is the supported implicit owned→view borrow,
+		// handled by view_param_indices below.) A container's lookup only
+		// compares its key, so that may be a view.
+		if func_param != 0 && (type_pool.at((node_pool.at(func_param).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(func_param).type_) != TRI_TRUE && type_is_array(node_pool.at(func_param).type_) != TRI_TRUE && (type_pool.at(param_type).name as int) == N_string && type_is_view(param_type) == TRI_TRUE && !is_lookup_key(
+			func_,
+			func_param,
+			status,
+		) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_pass_view",
+				"cannot pass a 'view string' to string parameter '\{strs.text(node_pool.at(func_param).name)}' — call .to_string() to materialize an owned copy",
+				node_pool.at(param2).start,
+			)
+		}
+		switch {
+			case type_pool.at(node_pool.at(func_param).type_).is_ref && !has_ref_keyword {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"missing_ref_keyword",
+					"Missing 'ref' keyword for ref parameter '\{strs.text(node_pool.at(func_param).name)}'",
+					node_pool.at(param2).start,
+				)
+			}
+			case !type_pool.at(node_pool.at(func_param).type_).is_ref && has_ref_keyword {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"unexpected_ref_keyword",
+					"Unexpected 'ref' keyword for non-ref parameter '\{strs.text(node_pool.at(func_param).name)}'",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		// A `ref` parameter receives a mutable borrow, so the argument must be
+		// a mutable lvalue. A bare `const` variable is immutable and cannot be
+		// borrowed mutably — passing one would let the callee silently mutate
+		// the caller's supposedly-constant value. (`var` locals and existing
+		// `ref`/borrow values are mutable; temporaries are non-`value` nodes
+		// and are skipped here.)
+		if type_pool.at(node_pool.at(func_param).type_).is_ref && has_ref_keyword && (node_pool.at(param2).node_type as int) == N_value {
+			// The callee may mutate a `ref` argument, so the caller's binding is
+			// not safely `const` — record it so the warning pass doesn't
+			// recommend `const` for it.
+			if status_pool.at(status).mutated_local_names != 0 {
+				const unused12 = dicts.add_id(
+					status_pool.at(status).mutated_local_names,
+					strs.place(param_value),
+				)
+			}
+			const arg_decl = check_function_call__find_last(
+				status_pool.at(status).values,
+				strs.find_place(param_value),
+			)
+			switch {
+				case arg_decl != 0 && (stack_value_pool.at(arg_decl).declaration as int) == N_const && !type_pool.at(stack_value_pool.at(arg_decl).type_).is_ref {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_pass_const_ref",
+						"Cannot pass const '\{param_value}' to ref parameter '\{strs.text(node_pool.at(func_param).name)}' — declare it 'var' or pass a mutable value",
+						node_pool.at(param2).start,
+					)
+				}
+				case has_name(stack_value_pool.at(arg_decl).ref_source) {
+					// A `ref` alias is as read-only as what it was taken from.
+					const unused13 = reject_read_only_change(
+						param2,
+						status,
+						node_pool.at(param2).start,
+					)
+				}
+			}
+		}
+		// A container accessor (`ref xs.at(i)`, `ref buf.load(i)`) hands its
+		// element back by value, so the callee would change a copy.
+		if type_pool.at(node_pool.at(func_param).type_).is_ref && has_ref_keyword {
+			const found_ = container_accessor_call(param2, status)
+			if found_ != 0 {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_pass_ref",
+					"Cannot pass '.\{strs.text(node_pool.at((call_struct_rec_pool.at(found_).call as int)).name)}(...)' to ref parameter '\{strs.text(node_pool.at(func_param).name)}': it returns a copy of the element; pass a 'var' holding it, then store it back with '.set(...)'",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		if type_pool.at(node_pool.at(func_param).type_).is_ref && has_ref_keyword && type_pool.at(node_pool.at(func_param).type_).is_nullable {
+			stamp_null_wrapper(func_param, status)
+			put_node_ref_nullable_args(
+				node,
+				(if node_extra_pool.at(node).ref_nullable_args != 0 -> ints.from_list(check_function_call__filter_4(
+					node_extra_pool.at(node).ref_nullable_args,
+					i7,
+				)) else -> 0),
+			)
+			if type_is_array(node_pool.at(func_param).type_) != TRI_TRUE && !place_holds_null(
+				param2,
+				status,
+			) && (has_name(parameter_node_pool.at(func_param).null_wrapper) || may_store_param(func_, node_pool.at(func_param).name, status)) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_pass_ref",
+					"Cannot pass '\{place_name(param2)}' to ref parameter '\{strs.text(node_pool.at(func_param).name)}': it can be set to null, so it needs to be declared nullable",
+					node_pool.at(param2).start,
+				)
+			}
+			if has_name(parameter_node_pool.at(func_param).null_wrapper) {
+				ints.push(
+					(if node_extra_pool.at(node).ref_nullable_args != 0 -> (node_extra_pool.at(node).ref_nullable_args as int) else -> keep_id(
+						ref node_extra_pool.edit(node).ref_nullable_args,
+						ints.new(),
+					)),
+					make_ref_nullable_arg_index_param(index = i7, param = func_param),
+				)
+			}
+		}
+		// A `ref` argument lets the callee write the field, so a `const` field,
+		// or a `readonly` one outside its declaring type, cannot be passed by
+		// ref — the same rule as assigning it directly (check_assignment_node).
+		// Without this, `set(ref buf.cap)` could store a negative capacity that
+		// the verifier and the aarch64 bounds fold both assume can't exist.
+		if type_pool.at(node_pool.at(func_param).type_).is_ref && has_ref_keyword && (node_pool.at(param2).node_type as int) == N_access {
+			const access = param2
+			if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+				const int field_access_ = node_pool.at(access).access
+				const target_type2 = type_from_value_node(node_pool.at(access).target, status)
+				const struct_2 = list_last(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at(target_type2).name,
+				))
+				const field = readonly_field_on_path__find(
+					node_extra_pool.at(struct_2).fields,
+					field_access_,
+				)
+				if (node_pool.at(field).declaration as int) == N_const && !declaration_node_pool.at(field).is_view_keyword {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_pass_const_field",
+						"Cannot pass const field '\{strs.text(node_pool.at(field_access_).name)}' to ref parameter '\{strs.text(node_pool.at(func_param).name)}'",
+						node_pool.at(param2).start,
+					)
+				}
+			}
+			// Part of a const local, a plain parameter or plain `self`.
+			// (A const reference is reported below.)
+			if !type_pool.at(param_type).is_const_ref {
+				const unused14 = reject_read_only_change(param2, status, node_pool.at(param2).start)
+			}
+			// A readonly field anywhere on the path (`ref c.count`, or
+			// `ref h.ro.inner`, which writes `ro`'s storage).
+			const readonly_segment = readonly_field_on_path(param2, status)
+			if readonly_segment != 0 {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_pass_readonly",
+					"Cannot pass readonly field '\{strs.text(readonly_segment_pool.at(readonly_segment).field)}' to ref parameter '\{strs.text(node_pool.at(func_param).name)}' from outside \{strs.text(readonly_segment_pool.at(readonly_segment).struct_name)}",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		// A `ref` argument must be a mutable LVALUE — a named variable or an
+		// access chain rooted at one (`ref p.f`). Literals (`ref 5`) and
+		// computed expressions (`ref a * 2`) have no caller storage to borrow:
+		// both backends materialized an address for them anyway (aarch64
+		// emitted `adr x0, 5`; C emitted `&(a * 2L)`, an rvalue address —
+		// clang rejects it), producing builds that cannot compile or that
+		// crash. Mutations to a hoisted temporary would also be silently
+		// discarded, so the hoist path the non-ref computed args take is not
+		// an option here.
+		if type_pool.at(node_pool.at(func_param).type_).is_ref && has_ref_keyword {
+			const is_name_arg = (node_pool.at(param2).node_type as int) == N_value && regexes.test(
+				regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+				value_from_value_node(param2),
+			)
+			const is_access_arg = (node_pool.at(param2).node_type as int) == N_access
+			if !is_name_arg && !is_access_arg {
+				const kind = (if (node_pool.at(param2).node_type as int) == N_value -> "literal" else -> "computed")
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_pass_value",
+					"Cannot pass a \{kind} value to ref parameter '\{strs.text(node_pool.at(func_param).name)}' — a mutable borrow requires a mutable value; assign it to a 'var' first",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		// Deep-const: a const_ref (read-only class reference extracted from a
+		// const source) cannot be forwarded to a `ref` (mutable borrow) or
+		// `mv` (ownership-transferring) parameter — either would let the
+		// callee mutate the const object. This catches forwarded method-call
+		// results (e.g. `f(const_list.at(0))`) that the bare-name check above
+		// misses (it only fires for `param.node_type === "value"`). See
+		// FOLLOWUP.md "Deep-const".
+		// (Moving a match payload has its own error.)
+		const moves_payload = !type_pool.at(node_pool.at(func_param).type_).is_ref && (node_pool.at(param2).node_type as int) == N_value && !(!has_name(stack_value_pool.at(check_function_call__find_last_2(
+			status_pool.at(status).values,
+			param2,
+		)).case_binding_of))
+		if type_pool.at(param_type).is_const_ref && (type_pool.at(node_pool.at(func_param).type_).is_ref || node_shared_pool.at(func_param).is_moved) && !moves_payload {
+			const kind2 = (if type_pool.at(node_pool.at(func_param).type_).is_ref -> "ref" else -> "mv")
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_pass_const_reference",
+				"Cannot pass a const reference to \{kind2} parameter '\{strs.text(node_pool.at(func_param).name)}' — extract from a non-const source or use a plain (copy) parameter",
+				node_pool.at(param2).start,
+			)
+		}
+		// A heap `Array<T>` param promotes to `struct Array_<T>*`, so a raw
+		// stack-array argument (`T[]`/`T[N]`/literal-inferred var, or a
+		// literal/range value) must be materialised into a heap copy at the
+		// call site. Three shapes cannot be materialised soundly and are
+		// rejected outright (previously they silently fell through to the raw
+		// element-pointer codegen, which read/wrote the wrong memory):
+		//   1. `ref Array<T>` params — the callee's `.set` mutations must
+		//      propagate to the caller's variable, which a copy cannot do.
+		//   2. class-element stack-array variables — the heap copy would
+		//      share the instances with the caller's array (whose cleanup
+		//      frees each element) — a double-free.
+		//   3. mv value-struct elements (string fields) of a stack-array
+		//      VARIABLE — the copy would share the caller's strings (List<T>'s
+		//      Buffer deep-copies them). A literal's elements are fresh
+		//      instances, so its heap materialisation owns them outright.
+		if func_param != 0 && is_heap_array_type(node_pool.at(func_param).type_) && type_is_array(param_type) == TRI_TRUE && type_is_array_heap(param_type) != TRI_TRUE {
+			const arg_is_stack_array_var = (node_pool.at(param2).node_type as int) == N_value && type_is_view(param_type) != TRI_TRUE && type_pool.at(param_type).length != 0
+			const arg_is_literal = (node_pool.at(param2).node_type as int) == N_array || (node_pool.at(param2).node_type as int) == N_range
+			const elem_struct = structs_named(
+				status_pool.at(status).structs,
+				type_pool.at(param_type).name,
+			).at_or(0, 0)
+			// The element as written (`string?` for a nullable-element slot).
+			const elem_shown = regexes.replace(
+				regex(147, "^Array<(.*)>\\??$", ""),
+				type_name(param_type),
+				"$1",
+			)
+			switch {
+				case type_pool.at(node_pool.at(func_param).type_).is_ref && (arg_is_stack_array_var || arg_is_literal) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_pass_stack_array_ref",
+						"Cannot pass a stack array to 'ref Array<\{elem_shown}>' parameter '\{strs.text(node_pool.at(func_param).name)}' — " + "it would be materialised into a heap copy whose mutation cannot propagate back. " + "Use a 'ref \{elem_shown}[]' parameter, or pass a heap 'Array<\{elem_shown}>' variable",
+						node_pool.at(param2).start,
+					)
+				}
+				case !type_pool.at(node_pool.at(func_param).type_).is_ref && arg_is_stack_array_var && elem_struct != 0 && (node_extra_pool.at(elem_struct).is_class || !(!node_extra_pool.at(elem_struct).is_owning)) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_pass_stack_array_mv",
+						"Cannot pass a stack array of mv '\{elem_shown}' instances to 'Array<\{elem_shown}>' parameter '\{strs.text(node_pool.at(func_param).name)}' — " + "the materialised heap copy would share the instances with the caller's array (double free). " + "Build the heap array from fresh instances: pass an array literal, or use 'var Array<\{elem_shown}>'",
+						node_pool.at(param2).start,
+					)
+				}
+				case !type_pool.at(node_pool.at(func_param).type_).is_ref && arg_is_stack_array_var && elem_struct != 0 && !struct_node_pool.at(elem_struct).is_simple_type && !node_extra_pool.at(elem_struct).is_class && struct_has_string_fields(
+					elem_struct,
+					status,
+				) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_pass_array",
+						"Cannot pass an array of mv value struct '\{elem_shown}' (string fields) to 'Array<\{elem_shown}>' parameter '\{strs.text(node_pool.at(func_param).name)}' — " + "the materialised heap copy would share the element strings. " + "Use 'List<\{elem_shown}>' instead: its Buffer deep-copies mv elements soundly",
+						node_pool.at(param2).start,
+					)
+				}
+			}
+		}
+		// Only require explicit 'mv' keyword at the call site when the
+		// parameter is a class type OR a mv value struct (List/Map/…,
+		// whose auto-init/mv param semantics byte-copy the argument into a
+		// field) AND the argument is an OWNED variable (has a name to
+		// invalidate). For temporaries (function call results, literals),
+		// non-mv types, and BORROW variables (which cannot be moved
+		// soundly — see the shared-ownership check below), mv is implicit, a
+		// no-op, or the borrow check below fires first.
+		const param_is_class = !(!has_name(type_pool.at((node_pool.at(func_param).type_ as int)).name)) && (is_class_type(
+			type_pool.at((node_pool.at(func_param).type_ as int)).name,
+			status,
+		) || check_function_call__find(status_pool.at(status).traits, func_param) != 0)
+		// TRANSFER applies only where the callee actually seeds (a registered
+		// free function — the move_owned stamp): for methods and mono
+		// container clones the plain mv convention (callee deep-copies)
+		// still governs, so their `mv T` params don't demand the keyword
+		// for value-struct args.
+		const param_transfers = !(!ints.includes(
+			node_extra_pool.at(node).move_owned_param_indices,
+			i7,
+		))
+		const param_is_owning_struct = (if node_shared_pool.at(func_param).is_moved && !type_pool.at(node_pool.at(func_param).type_).is_nullable && !(!has_name(type_pool.at((node_pool.at(func_param).type_ as int)).name)) -> tri(is_owning_struct_type_requiring_move(
+			node_pool.at(func_param).type_,
+			status,
+		) || param_transfers) else -> TRI_FALSE)
+		const arg_is_variable = (node_pool.at(param2).node_type as int) == N_value
+		const arg_is_owned_value = arg_is_variable && borrow_depth_of(param2, status) == NO_INT
+		// A literal `null` aliases nothing — moving it is vacuous, so the
+		// missing-mv demand does not apply (STRUCT_PLAN_3 B5/B6: a mv
+		// struct's nullable class/Box field param is a `mv` param, and
+		// `Node(1, null)` stays the sanctioned construction form). D3: a
+		// string literal is likewise a fresh value with no donor to
+		// invalidate — `Config("x")` must not demand `mv "x"`.
+		const arg_is_fresh_literal = arg_is_variable && ((node_pool.at(param2).value_text as int) == N_null || (node_pool.at(param2).value_text != 0 && strs.text(node_pool.at(param2).value_text).starts_with("\"") && strs.text(node_pool.at(param2).value_text).ends_with("\"")))
+		// A method call on a GENERIC instantiation (`map.set(...)` on a
+		// `Map<string, int>`) resolves to the generic template with the type
+		// args substituted in place — the callee body was checked against `T`
+		// and keeps the copy convention (see function_is_generic_mono). The
+		// resolved FunctionNode carries no scope back-pointer at check time,
+		// so the receiver's instantiation is the signal.
+		const param_is_mv_string = param_is_string_transfer(
+			func_,
+			func_param,
+		) && !((if keep(ref kept4, ints.length_or_none(type_pool.at(target_type).type_args)) != NO_INT -> kept4 else -> 0) != 0)
+		// A generic body is spelled once for every T, and checked again for each
+		// one it is used with. Passing on a T that owns memory would empty the
+		// caller's variable, so it has to be spelled `mv` there too; a string is
+		// copied instead. The library's own containers are written for this. A
+		// bounded body's own check demands it for its stand-ins, which own
+		// memory (type_bounds.ts).
+		const in_instance = !(!status_pool.at(status).is_mono_body_recheck) && !is_stand_in(strs.text(type_pool.at((node_pool.at(func_param).type_ as int)).name))
+		const demand_mv = !in_instance || (!status_pool.at(status).is_library_instance && ((type_pool.at((node_pool.at(func_param).type_ as int)).name as int) != N_string || type_is_array(node_pool.at(func_param).type_) == TRI_TRUE))
+		const generic_note = (if in_instance -> " — this generic is used with \{strs.text(type_pool.at(type_from_value_node(param2, status)).name)}, which is moved, not copied, so the call would leave '\{strs.text(node_pool.at(param2).value_text)}' empty: declare it 'mv' and pass 'mv \{strs.text(node_pool.at(param2).value_text)}', or pass a copy" else -> "")
+		switch {
+			case demand_mv && node_shared_pool.at(func_param).is_moved && !has_mov_keyword && (param_is_class || param_is_owning_struct == TRI_TRUE || (param_is_mv_string && !arg_is_fresh_literal && (node_pool.at(param2).node_type as int) == N_value)) && arg_is_owned_value && !arg_is_fresh_literal {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"missing_mv_keyword",
+					"Missing 'mv' keyword for mv parameter '\{strs.text(node_pool.at(func_param).name)}'\{generic_note}",
+					node_pool.at(param2).start,
+				)
+			}
+			case demand_mv && node_shared_pool.at(func_param).is_moved && !has_mov_keyword && arg_is_owned_value && arg_is_owning_enum(
+				param2,
+				status,
+			) {
+				// A `mv enum` owns its payloads: handing one to a `mv` parameter
+				// (`list.push(ev)`, `channel.send(ev)`) moves it or copies it, and
+				// the caller spells which.
+				const name3 = strs.text(node_pool.at(param2).value_text).copy()
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"missing_mv_keyword",
+					"Missing 'mv' keyword for mv parameter '\{strs.text(node_pool.at(func_param).name)}' — pass 'mv \{name3}' to move the enum in, or '\{name3}.copy()' to keep it",
+					node_pool.at(param2).start,
+				)
+			}
+			case demand_mv && node_shared_pool.at(func_param).is_moved && !has_mov_keyword && arg_is_owned_value && param_is_mv_array(node_pool.at(func_param).type_) && arg_is_owned_heap_array(
+				param2,
+				status,
+			) {
+				// The callee owns and frees a `mv Array<T>` parameter, and the
+				// caller frees its array at scope exit: a bare argument would hand
+				// over the caller's buffer and free it twice. (A literal, a call
+				// result or a fixed-size array is copied to a fresh heap array.)
+				const name4 = strs.text(node_pool.at(param2).value_text).copy()
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"missing_mv_keyword",
+					"Missing 'mv' keyword for mv parameter '\{strs.text(node_pool.at(func_param).name)}' — pass 'mv \{name4}' to move the array in, or '\{name4}.copy()' to keep it",
+					node_pool.at(param2).start,
+				)
+			}
+			case !node_shared_pool.at(func_param).is_moved && has_mov_keyword {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"unexpected_mv_keyword",
+					"Unexpected 'mv' keyword for non-mv parameter '\{strs.text(node_pool.at(func_param).name)}'",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		// The callee only borrows it, and nothing has it afterwards.
+		if !node_shared_pool.at(func_param).is_moved {
+			report_dropped_temporary(param2, status)
+		}
+		// mv is allowed on any type at the call site. The caller's variable is
+		// invalidated when the parameter type is a class, a mv value struct,
+		// or a `mv string` (the D3 transfer — see the branch below); for the
+		// remaining non-mv types (int, plain struct, etc.), mv is a no-op.
+		// `f(mv p)` of a borrowed `Array<T>` parameter: the caller still owns
+		// (and frees) the buffer, so the callee taking it would double-free.
+		if has_mov_keyword && has_text(param_value) && node_shared_pool.at(func_param).is_moved {
+			const donor_param = enclosing_function_param(status, strs.find_place(param_value))
+			if donor_param != 0 && !node_shared_pool.at(donor_param).is_moved && !parameter_node_pool.at(donor_param).is_self_param && (type_pool.at((node_pool.at(donor_param).type_ as int)).storage_kind as int) == N_heap_array && !type_pool.at(node_pool.at(donor_param).type_).is_ref && type_is_view(node_pool.at(donor_param).type_) != TRI_TRUE {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_move_borrowed_parameter",
+					"'\{param_value}' is borrowed from the caller and cannot be moved --> declare the parameter `mv`",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		// `f(mv res)` of a match case binding: the scrutinee still owns the
+		// payload and frees it at its own scope exit, so the callee would
+		// free it a second time. (A bare `return res` transfers or copies.)
+		if has_mov_keyword && has_text(param_value) {
+			const binding = check_function_call__find_last(
+				status_pool.at(status).values,
+				strs.find_place(param_value),
+			)
+			if has_name(stack_value_pool.at(binding).case_binding_of) && type_owns_heap(
+				stack_value_pool.at(binding).type_,
+				status,
+			) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"borrows_payload_still",
+					"'\{param_value}' borrows its payload from \{strs.text(stack_value_pool.at(binding).case_binding_of)}, which still owns it, so it cannot be moved --> pass '\{param_value}.copy()'",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		const is_borrowed_string = has_mov_keyword && (node_pool.at(param2).node_type as int) == N_value && reject_borrowed_string_move(
+			param2,
+			status,
+		)
+		// `f(mv r)` of a `ref` binding (an element borrow, a `with` binding):
+		// the alias is not the owner — the slot still holds the value and its
+		// owner frees it — so nothing can transfer through it.
+		if has_mov_keyword && has_text(param_value) && node_shared_pool.at(func_param).is_moved {
+			const binding2 = check_function_call__find_last(
+				status_pool.at(status).values,
+				strs.find_place(param_value),
+			)
+			if stack_value_pool.at(binding2).is_ref_binding && !is_borrowed_string {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"mv_of_ref",
+					"'\{param_value}' is a ref — mv the owner instead",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		if has_mov_keyword && has_text(param_value) && !dicts.has_id(
+			node_extra_pool.at(node).swap_params,
+			i7,
+		) {
+			switch {
+				case param_is_mv_string && (node_pool.at(param2).node_type as int) == N_value {
+					const int raw_place = node_pool.at(param2).value_text
+					const raw = strs.text(raw_place).copy()
+					const is_fresh_literal = raw_place != 0 && raw.starts_with("\"") && raw.ends_with("\"")
+					const is_hoisted_temp = raw_place != 0 && raw.starts_with("_param_")
+					if !is_fresh_literal && !is_hoisted_temp {
+						// A bare (non-`mv`) string parameter of the enclosing
+						// function is a borrow of the caller's buffer: there is
+						// nothing to transfer, and the copy must be spelled.
+						const donor_param2 = enclosing_function_param(
+							status,
+							strs.find_place(param_value),
+						)
+						switch {
+							case donor_param2 != 0 && !node_shared_pool.at(donor_param2).is_moved && !parameter_node_pool.at(donor_param2).is_self_param && (type_pool.at((node_pool.at(donor_param2).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(donor_param2).type_) != TRI_TRUE && !type_pool.at(node_pool.at(donor_param2).type_).is_ref && type_is_array(node_pool.at(donor_param2).type_) != TRI_TRUE {
+								add_error(
+									mixed.object(status, REC_STATUS),
+									"borrowed_parameter_transfer",
+									"cannot transfer ownership out of parameter '\{param_value}' — a bare string parameter is a borrow; declare it 'mv' (and pass it with 'mv' at the call site), or use '\{param_value}.copy()'",
+									node_pool.at(param2).start,
+								)
+							}
+							case !is_moved(param_value, status) {
+								const unused15 = enforce_root_not_frozen(
+									param_value,
+									status,
+									node_pool.at(param2).start,
+								)
+								move_variable(param_value, status)
+							}
+						}
+					}
+				}
+				case has_name(type_pool.at((node_pool.at(func_param).type_ as int)).name) && !((node_pool.at(param2).node_type as int) == N_access && (node_pool.at((node_pool.at(param2).access as int)).node_type as int) == N_access_field) && (is_class_type(
+					type_pool.at((node_pool.at(func_param).type_ as int)).name,
+					status,
+				) || check_function_call__find(status_pool.at(status).traits, func_param) != 0 || (node_shared_pool.at(func_param).is_moved && (is_owning_struct_type(node_pool.at(func_param).type_, status) || arg_is_owning_enum(param2, status)))) {
+					// B3: a bare (non-`mv`) parameter of an owning mv struct type is
+					// a borrow — moving it into an owning parameter has no ownership
+					// to give.
+					const transfer_error = borrowed_whole_move_error(
+						enclosing_param_or_self(status, strs.find_place(param_value)),
+						status,
+					)
+					if has_text(transfer_error) {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"borrowed_parameter_transfer",
+							transfer_error,
+							node_pool.at(param2).start,
+						)
+					} else {
+						// R3: a frozen root (borrowed by a spawned task until the
+						// `async` block exits) cannot be mutable-passed — the callee
+						// could write through it mid-task.
+						const unused16 = enforce_root_not_frozen(
+							param_value,
+							status,
+							node_pool.at(param2).start,
+						)
+						move_variable(param_value, status)
+					}
+				}
+			}
+		}
+		if has_mov_keyword && !dicts.has_id(
+			node_extra_pool.at(node).swap_params,
+			i7,
+		) && (node_pool.at(param2).node_type as int) == N_access && (node_pool.at((node_pool.at(param2).access as int)).node_type as int) == N_access_field {
+			const access2 = param2
+			const field_type = type_from_value_node(node_pool.at(access2).access, status)
+			switch {
+				case has_name(type_pool.at(field_type).name) && is_class_type(
+					type_pool.at(field_type).name,
+					status,
+				) {
+					const field_name = strs.text(node_pool.at((node_pool.at(access2).access as int)).name).copy()
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_mv_class_field_out",
+						"cannot mv '\{field_name}' out of struct — struct owns its class fields",
+						node_pool.at(param2).start,
+					)
+				}
+				case has_name(type_pool.at(field_type).name) && !type_pool.at(field_type).is_nullable && (is_owning_struct_type_requiring_move(
+					field_type,
+					status,
+				) || (param_transfers && is_pass_by_value_owning_struct(field_type, status))) {
+					// The mv-struct counterpart of the class rule above: a
+					// bare `mv obj.field` leaves the field moved-out (its
+					// backing storage now owned by the destination) — the field
+					// must be revalidated with a swap.
+					const field_name2 = strs.text(node_pool.at((node_pool.at(access2).access as int)).name).copy()
+					const partial = (if node_shared_pool.at(func_param).is_moved -> check_partial_move(
+						param2,
+						status,
+					) else -> 0)
+					switch {
+						case error_rec_pool.at(partial).error_ != 0 {
+							const int parts_2 = error_rec_pool.at(partial).error_
+							const code_ = code_message_rec_pool.at(parts_2).code.copy()
+							const message = code_message_rec_pool.at(parts_2).message.copy()
+							add_error(
+								mixed.object(status, REC_STATUS),
+								code_,
+								message,
+								node_pool.at(param2).start,
+							)
+						}
+						case partial == 0 {
+							add_error(
+								mixed.object(status, REC_STATUS),
+								"cannot_mv_owning_field_out",
+								"cannot mv '\{field_name2}' out of struct by value — it owns heap resources; use 'mv ... swap <replacement>' to revalidate the field",
+								node_pool.at(param2).start,
+							)
+						}
+					}
+				}
+				case func_param != 0 && check_function_call__find(
+					status_pool.at(status).traits,
+					func_param,
+				) != 0 && node_shared_pool.at(func_param).is_moved && is_value_struct_conformer(strs.text(type_pool.at(field_type).name), strs.text(type_pool.at((node_pool.at(func_param).type_ as int)).name), status) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"boxing_owns_instance",
+						"boxing owns its instance — mv the value, or copy it ('.copy()')",
+						node_pool.at(param2).start,
+					)
+				}
+			}
+		}
+		// Copying a mv value struct OUT of a field into a byte-copying
+		// (`mv`) parameter without the mv machinery would leave the field
+		// and the destination co-mv the backing storage — the same
+		// double-free the declaration-level field-copy check rejects. The
+		// mv keyword alone doesn't help (a bare `mv obj.field` leaves the
+		// field moved-out — rejected above), so the escape hatches are the
+		// swap form and a deep `.copy()`. (The old temp-rooted read
+		// exemption — `pairs.at(i)._1` into an mv param riding the dying
+		// temp — is RETIRED: Map's pairs init, its one user, now
+		// mv-destructures each pair into bindings, an explicit chain whose
+		// string bindings lower as the borrow-copy convention.)
+		//
+		// The synthesized `copy` body's shell-ctor call is exempt
+		// (`synthesized_copy_ctor`): it constructs a FRESH instance —
+		// there is no displaced value to double-free and no source field
+		// loses ownership (string ctor params strdup; container/struct
+		// params alias into the fresh seed only until the per-field stores
+		// below overwrite them).
+		if node_shared_pool.at(func_param).is_moved && !has_mov_keyword && !dicts.has_id(
+			node_extra_pool.at(node).swap_params,
+			i7,
+		) && param_is_owning_struct == TRI_TRUE && !function_call_node_pool.at(node).synthesized_copy_ctor && (node_pool.at(param2).node_type as int) == N_access && (node_pool.at((node_pool.at(param2).access as int)).node_type as int) == N_access_field {
+			const field_name3 = strs.text(node_pool.at((node_pool.at(param2).access as int)).name).copy()
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_copy_field",
+				"cannot copy field '\{field_name3}' into parameter '\{strs.text(node_pool.at(func_param).name)}' by value — it owns heap resources; use 'mv ... swap <replacement>' or .copy()",
+				node_pool.at(param2).start,
+			)
+		}
+		// Storing a BORROWED class/trait value into a `mv T` slot would
+		// create shared ownership: the destination container's `#destroy`
+		// (HandleBuffer-backed for class/trait element types) frees the
+		// pointer per-element, but the borrow's source still references the
+		// same instance — a runtime double-free (SIGABRT) when the source
+		// is later destroyed. The same holds for a `mv` VALUE-STRUCT
+		// parameter: the argument's bytes alias resources the source owner
+		// still destroys (the `List<Own>.at()` pure borrow). Reject at check
+		// time — the argument must be an OWNED value: an owned local, a
+		// constructor call, or a `mv out T` accessor result (e.g. `.pop()`,
+		// `Buffer.move_T(i)`). `swap` is exempt — the swap expression
+		// replaces the source in scope, so the mv is sound even when the
+		// lvalue reads as a borrow (e.g. `dst.push(mv src.field swap fresh)`).
+		const param_struct_ = (if has_name(type_pool.at((node_pool.at(func_param).type_ as int)).name) -> has_string_fields__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((node_pool.at(func_param).type_ as int)).name,
+		)) else -> 0)
+		const param_takes_ownership = (has_name(type_pool.at((node_pool.at(func_param).type_ as int)).name) && is_owning_ref_type(
+			type_pool.at((node_pool.at(func_param).type_ as int)).name,
+			status,
+		)) || (param_struct_ != 0 && !node_extra_pool.at(param_struct_).is_class && node_extra_pool.at(param_struct_).is_owning)
+		if node_shared_pool.at(func_param).is_moved && !dicts.has_id(
+			node_extra_pool.at(node).swap_params,
+			i7,
+		) && param_takes_ownership {
+			const arg_borrow_depth = borrow_depth_of(param2, status)
+			if arg_borrow_depth != NO_INT {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_mv_borrowed",
+					"Cannot mv a borrowed value into mv parameter '\{strs.text(node_pool.at(func_param).name)}' — " + "it would create shared ownership (the destination frees the pointer on destroy, " + "leaving the borrow's source dangling). Pass an owned value: a fresh constructor, " + "an owned local, or a 'mv out T' accessor result (e.g. .pop() or items.move_T(i)).",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		const swap_expr = dicts.get_id(node_extra_pool.at(node).swap_params, i7)
+		if swap_expr != 0 {
+			if !has_mov_keyword {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"swap_requires_mv",
+					"swap requires mv keyword",
+					node_pool.at(swap_expr).start,
+				)
+			} else {
+				// B3: a bare (non-`mv`) parameter of an owning mv struct type is
+				// a borrow — the swap cannot revalidate the CALLER's original,
+				// so the transfer is unsound whatever it spells.
+				const swap_param_error = borrowed_param_transfer_error(
+					enclosing_function_param(status, strs.find_place(param_value)),
+					status,
+				)
+				if has_text(swap_param_error) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"borrowed_parameter_transfer",
+						swap_param_error,
+						node_pool.at(param2).start,
+					)
+				}
+				if (node_pool.at(param2).node_type as int) == N_access {
+					const unused17 = reject_read_only_change(
+						param2,
+						status,
+						node_pool.at(param2).start,
+					)
+				}
+				reject_swapped_field(param2, status, node_pool.at(param2).start)
+				const unused18 = check_node(swap_expr, status)
+				const swap_type = type_from_value_node(swap_expr, status)
+				check_type_and_value_match(
+					param_type,
+					swap_type,
+					NO_STR,
+					status,
+					node_pool.at(swap_expr).start,
+					"swap",
+				)
+			}
+		}
+		// For variadic params, the packed array type is T[] but func_param.type is T
+		var int expected_type = node_pool.at(func_param).type_
+		if parameter_node_pool.at(func_param).is_variadic {
+			expected_type = new_type(type_pool.at((node_pool.at(func_param).type_ as int)).name)
+			type_set_is_array(expected_type, true)
+		}
+		// A func-typed parameter accepts a lambda: the merge above filled its
+		// signature, and `check_type_and_value_match` can't compare func
+		// signatures anyway (`type_from_value_node` of a func node is its
+		// RETURN type, so it would report "int (expected func)").
+		// The same false mismatch applies to a VALUE naming a func-typed
+		// binding (`apply(f)` where `var func (out int) f = ...`): the
+		// binding's StackValue.type is its return type — the signature rides
+		// `func_params` — so skip the scalar comparison for it too. The
+		// build passes the descriptor uniformly either way.
+		const func_binding_name = (if (node_pool.at(param2).node_type as int) == N_value && node_pool.at(param2).value_text != 0 -> strs.text(node_pool.at(param2).value_text).copy() else -> NO_STR.copy())
+		const arg_is_func_binding = !(!has_text(func_binding_name)) && stack_value_pool.at(check_function_call__find_last_3(
+			status_pool.at(status).values,
+			strs.find_place(func_binding_name),
+		)).func_params != 0
+		if !((type_pool.at(expected_type).name as int) == N_func && ((node_pool.at(param2).node_type as int) == N_func || arg_is_func_binding)) {
+			lift_literal_arms(param2, expected_type)
+			check_type_and_value_match(
+				expected_type,
+				(if is_branch_expression(param2) -> type_from_value_node(
+					param2,
+					status,
+				) else -> param_type),
+				coercion_value(param2, status, expected_type),
+				status,
+				node_pool.at(param2).start,
+				"param",
+			)
+			if node_shared_pool.at(func_param).is_moved {
+				const unused19 = reject_borrowed_coalesce(param2, status)
+			}
+			// `f(if c -> 1 else -> null)`: an arm can be null.
+			var value = param2
+			while (node_pool.at(value).node_type as int) == N_grouped {
+				value = (node_pool.at(value).value as int)
+			}
+			if is_branch_expression(value) && (type_pool.at(param_type).is_nullable || type_pool.at(param_type).is_nullable_array) && !type_pool.at(expected_type).is_nullable && !type_pool.at(expected_type).is_nullable_array && (type_pool.at(expected_type).name as int) == (type_pool.at(param_type).name as int) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"type_mismatch",
+					"Type mismatch in param: \{type_name(param_type)} (expected \{type_name(expected_type)})",
+					node_pool.at(param2).start,
+				)
+			}
+		}
+		// A func-typed parameter's signature is compared against the
+		// argument's (lambda, named function, or func-typed value) — the
+		// scalar comparison above cannot do it (`type_from_value_node` of a
+		// lambda is its RETURN type). An unresolvable argument signature is
+		// skipped, never guessed.
+		if (type_pool.at(expected_type).name as int) == N_func {
+			check_func_argument_signature(
+				mixed.node(func_param),
+				param2,
+				status,
+				node_pool.at(param2).start,
+			)
+		}
+		// A bare function name passed to a func-typed parameter: stamp the
+		// resolution so the build materializes the closure descriptor at
+		// this value site (CLOSURE.md). A func-typed LOCAL or PARAMETER of
+		// the same name shadows the function table (methods are in it too) —
+		// the arg must read its own descriptor, so no static materialization
+		// is stamped.
+		if (type_pool.at(expected_type).name as int) == N_func && (node_pool.at(param2).node_type as int) == N_value && !arg_is_func_binding && !check_function_call__some_6(
+			status_pool.at(status).values,
+			strs.find_place(param_value),
+		) && node_pool.at(param2).resolved_function == 0 {
+			var brief5 = LentInts(id = 0)
+			const named_ = ints.last(brief5.hold(functions_named(
+				status,
+				strs.find_place(param_value),
+			)))
+			if named_ != 0 {
+				set_resolved_function(param2, named_)
+			}
+		}
+		// A RAW `T[]` param given an array with no compile-time length (a heap
+		// array) reads its length from the heap header on C, while a
+		// length-stamped param bakes the stamp in. One param can't serve both
+		// kinds of caller: the stamp would misread the heap array's length (or
+		// the header read would run off a stack array). Reject the mix in
+		// either order.
+		const raw_array_param = (if type_is_array(node_pool.at(func_param).type_) == TRI_TRUE && !is_heap_array_type(node_pool.at(func_param).type_) -> tri(!parameter_node_pool.at(func_param).is_variadic) else -> TRI_FALSE)
+		if raw_array_param == TRI_TRUE && type_is_array(param_type) == TRI_TRUE && type_pool.at(param_type).length == 0 {
+			if type_pool.at((node_pool.at(func_param).type_ as int)).length != 0 {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"array_parameter_unknown_length",
+					"Call passes an array of unknown length to array parameter '\{strs.text(node_pool.at(func_param).name)}' " + "whose compile-time length is " + "\{strs.text(node_pool.at((type_pool.at((node_pool.at(func_param).type_ as int)).length as int)).value_text)} — the raw array ABI " + "carries no runtime length, so one parameter serves one compile-time length; " + "use Array<\{strs.text(type_pool.at((node_pool.at(func_param).type_ as int)).name)}> for varying lengths",
+					node_pool.at(param2).start,
+				)
+			} else {
+				parameter_node_pool.edit(func_param).unsized_array_caller = true
+			}
+		}
+		switch {
+			case raw_array_param == TRI_TRUE && type_is_array(param_type) == TRI_TRUE && type_pool.at(param_type).length != 0 && parameter_node_pool.at(func_param).unsized_array_caller {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"array_parameter_length_mismatch",
+					"Call passes \{strs.text(node_pool.at((type_pool.at(param_type).length as int)).value_text)} elements to array " + "parameter '\{strs.text(node_pool.at(func_param).name)}', which another call passes an array of unknown " + "length — the raw array ABI carries no runtime length, so one parameter serves " + "one compile-time length; use Array<\{strs.text(type_pool.at((node_pool.at(func_param).type_ as int)).name)}> for varying lengths",
+					node_pool.at(param2).start,
+				)
+			}
+			case type_is_array(param_type) == TRI_TRUE && type_pool.at(param_type).length != 0 && !parameter_node_pool.at(func_param).is_variadic {
+				// Stamp the caller's compile-time `length` onto the callee param so
+				// field/constructor length knowledge propagates (e.g. `c.items`
+				// after `Container(Array("a","b"))` → `c.items.length == 2`, which
+				// discharges `.at(i)` bounds). Variadic params are excluded: their
+				// count legitimately varies per call (the hidden `_<name>_len`
+				// carries the runtime length).
+				//
+				// For a HEAP `Array<T>` param the stamp is a BOUND-DISCHARGE HINT
+				// only: the `Array_<T>` ABI carries the runtime length, so the
+				// builds never bake the stamp into codegen (the for-of desugar
+				// explicitly refuses it; `.length`/`.at` dispatch runtime). A
+				// second call site passing a DIFFERENT literal length therefore
+				// doesn't reject the call — it DROPS the hint (the param's length
+				// is no longer known), so later `.at(i)` proofs fall back to
+				// runtime-checked alternatives. The FIRST call site keeps its
+				// discharged proofs, which is sound: its argument's length equaled
+				// the stamp when they were made.
+				//
+				// A RAW `T[]` param is different: the raw array ABI carries no
+				// runtime length, so the builds bake the stamp into the callee's
+				// loops, bounds checks and per-call materializations. A conflicting
+				// length would run the callee with a stale bound — reading past a
+				// shorter caller's array (the `_platform_memmove` SIGSEGV class) or
+				// truncating it silently. Reject the conflict: one unsized `T[]`
+				// param serves exactly one compile-time length across its call
+				// graph; runtime-varying lengths need `Array<T>`.
+				if type_pool.at((node_pool.at(func_param).type_ as int)).length == 0 {
+					type_pool.edit((node_pool.at(func_param).type_ as int)).length = ((type_pool.at(param_type).length as int)) as int32
+				} else {
+					const stamped = strs.text(node_pool.at((type_pool.at((node_pool.at(func_param).type_ as int)).length as int)).value_text).copy()
+					const incoming = strs.text(node_pool.at((type_pool.at(param_type).length as int)).value_text).copy()
+					if stamped != incoming {
+						if is_heap_array_type(node_pool.at(func_param).type_) {
+							type_pool.edit((node_pool.at(func_param).type_ as int)).length = 0
+						} else {
+							add_error(
+								mixed.object(status, REC_STATUS),
+								"array_parameter_length_mismatch",
+								"Call passes \{incoming} elements to array parameter '\{strs.text(node_pool.at(func_param).name)}' " + "whose compile-time length is \{stamped} — the raw array ABI carries no " + "runtime length, so one parameter serves one compile-time length; " + "use Array<\{strs.text(type_pool.at((node_pool.at(func_param).type_ as int)).name)}> for varying lengths",
+								node_pool.at(param2).start,
+							)
+						}
+					}
+				}
+			}
+		}
+		// Collect argument for constraint evaluation
+		const unused20 = dicts.set_id(
+			constraint_nodes,
+			strs.place(argument_name(strs.text(node_pool.at(func_param).name))),
+			param2,
+		)
+		constraint_args.push((if passed != 0 -> passed else -> value_facts(
+			param2,
+			param_type,
+			argument_name(strs.text(node_pool.at(func_param).name)),
+			status,
+		)))
+		if has_constraint {
+			given2.push(make_given_argument(
+				at = constraint_args.length - 1,
+				arg = param2,
+				type_ = param_type,
+				is_copy = passed != 0 || can_save(param_type),
+			))
+		}
+		// Evaluate constraints that reference this or earlier parameters
+		// (skipped for array-destructuring `.at(i)` calls — the index is a
+		// compile-time constant the programmer chose positionally).
+		if node_shared_pool.at(func_param).constraint != 0 && !access_function_call_node_pool.at(node).skip_bounds_check {
+			check_function_call__check_constraint(
+				node,
+				constraint_args,
+				constraint_nodes,
+				receiver,
+				status,
+				ref proven,
+				func_param,
+				node_shared_pool.at(func_param).constraint,
+				param2,
+			)
+		}
+		// Borrow-position `to_string()` elision (STRING_PLAN tranche 3): when
+		// the argument is `X.to_string()` on an owned string, this parameter is
+		// a plain `string` (a borrow), and the interprocedural scan proves the
+		// callee can't reach the bytes through it, mark the call and keep the
+		// argument inline — the backends pass the receiver's pair straight
+		// through, skipping the strdup and the hoisted temporary's free.
+		if (node_pool.at(param2).node_type as int) == N_access && maybe_mark_borrow_to_string_arg(
+			param2,
+			func_param,
+			func_,
+			i7,
+			node,
+			status,
+		) {
+			continue
+		}
+		// STRUCT_PLAN_3 B4 — trait objects box at the boundary. A value-struct
+		// conformer argument is accepted at every trait position:
+		//   - a BARE `Trait` param (a read-only borrow, B3) takes a pointer to
+		//     a caller-side stack copy for the call (T3: zero malloc) — the
+		//     hoisted temp below keeps the CONCRETE type so it lowers as a
+		//     stack struct;
+		//   - a `mv Trait` param takes ownership of a HEAP box (T2) — the
+		//     hoisted temp keeps the trait type so it lowers as a box, and the
+		//     arg is stamped mv-owned below (the box owns the transferred
+		//     string records);
+		//   - a `ref Trait` param (HANDLERS.md Stage 3, the up-call owner) is
+		//     a borrow OF THE CONFORMER INSTANCE: the instance's first word is
+		//     its vtable — exactly the trait handle shape — so the caller
+		//     passes the instance's address and the callee dispatches through
+		//     it. No box, no copy, nothing stored; the borrow's obligations
+		//     are the ordinary `ref` ones (mutable access for the call, no
+		//     escape), enforced by the shared ref-argument checks below.
+		const callee_param_is_trait = func_param != 0 && check_function_call__find(
+			status_pool.at(status).traits,
+			func_param,
+		) != 0
+		if callee_param_is_trait && type_is_array(node_pool.at(func_param).type_) != TRI_TRUE && is_value_struct_conformer(
+			strs.text(type_pool.at(param_type).name),
+			strs.text(type_pool.at((node_pool.at(func_param).type_ as int)).name),
+			status,
+		) {
+			if node_shared_pool.at(func_param).is_moved {
+				// A `mv Trait` param owns the box: transfer semantics. Stamp
+				// mv-owned so the builds drop the donor's string records
+				// (the box owns them now) and invalidate the donor.
+				if node_extra_pool.at(node).move_owned_param_indices == 0 {
+					put_node_move_owned_param_indices(node, ints.new())
+				}
+				if !ints.includes(node_extra_pool.at(node).move_owned_param_indices, i7) {
+					ints.push(node_extra_pool.at(node).move_owned_param_indices, i7)
+				}
+			}
+		}
+		// The in-place construction guarantee (container-push
+		// tranche): an `items.push(<call>)` argument — a direct call of the
+		// element type — is constructed directly into the container's fresh
+		// slot (`List_reserve`, then the result written at `items.data[
+		// length]`, then `length += 1`), so no `_param_N` temp home, no
+		// callee-side slot copy, and no temp free. The donor form —
+		// `var p = <call of T>` immediately followed by `items.push(mv p)`,
+		// p otherwise unused — constructs the DECLARATION's initializer into
+		// the slot the same way and lowers the push to the length bump
+		// alone: the two spellings of the idiom converge on identical code.
+		// The stamps carry the decision to both backends, which re-derive
+		// the mechanical facts through build_common/in_place_push.ts so the
+		// lowers can't drift from this decision. Every clause below closes a
+		// hole documented in in_place_push.ts.
+		// The count push's `out: self.<field> += 1` names; the lowering bumps it.
+		const push_bump_field = (if (node_pool.at(func_).name as int) == N_push -> bumped_count_field(func_) else -> NO_STR.copy())
+		const in_place_container = (if (node_pool.at(func_).name as int) == N_push && ints.length(node_shared_pool.at(func_).params) == 2 && func_param == ints.at(
+			node_shared_pool.at(func_).params,
+			1,
+		) && node_shared_pool.at(func_param).is_moved && conforms_to(type_pool.at(target_type).name, N_Appendable, status) && !(!has_text(push_bump_field)) && !(!check_function_call__some_7(node_extra_pool.at(structs_named(status_pool.at(status).structs, type_pool.at(target_type).name).at_or(0, 0)).fields, strs.find_place(push_bump_field))) && in_statement_position(node, status) -> tri(in_place_receiver_ok(self_value, self_path_, self_target, status, true)) else -> TRI_FALSE)
+		// The in-place STORE siblings (`lst.set(i, f(x))`, `buf.set(i, f(x))`,
+		// `map.set(k, f(x))`): the value parameter is the LAST parameter, the
+		// earlier arguments (the index / the key) keep their ordinary lowering
+		// and precede the value in evaluation order, and the receiver's type
+		// declares the slot primitive the splice calls:
+		// - `slot_ptr` — a List/Buffer-shaped container: the splice computes
+		//   element i's address, reclaims the displaced value through it (the
+		//   destroy half of replace), and constructs straight into the slot.
+		// - `set_slot_ptr` — a Map-shaped container: the primitive runs the
+		//   whole set preamble + probe with the KEY, does the insert
+		//   bookkeeping (or reclaims the displaced value via
+		//   `values.destroy_at`), and returns the value slot's address.
+		// The bounds proof the ordinary `set` call carries (List.set's
+		// `i < self.length` constraint) was discharged for THIS call site
+		// earlier in the argument loop, so the raw splice keeps it. The
+		// displaced value is reclaimed before the constructing call runs —
+		// the same accepted window the push splice opened for aliased
+		// re-entry through a bare-value argument.
+		const in_place_store_struct = (if has_name(type_pool.at(target_type).name) -> structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(target_type).name,
+		).at_or(0, 0) else -> 0)
+		// An `Array<T>` receiver (`Array.with(...)` results, array literals,
+		// and `T[N]` locals) parses to the ELEMENT type with `is_array` — there
+		// is no `Array` struct instance to look methods up on, so the slot
+		// contract is the builtin element-slot one (the backends compute the
+		// element's address inline; heap and inline array storage both
+		// supported). This is the same in-place store contract as the
+		// List/Buffer families: `set(i, f(x))` constructs the value argument
+		// straight into element i, reclaiming the displaced slot first.
+		const in_place_store_is_array = type_is_array(target_type) == TRI_TRUE
+		// A struct container states the slot contract by conforming to a
+		// System trait: `SlotStorable<T>` (its `set(i, v)` stores into
+		// `slot_ptr(i)`: List, StableList, Buffer) or `KeyBorrowable<K, V>`
+		// (its `set(k, v)` stores into `set_slot_ptr(k)`: Map). The call must
+		// be the receiver's implementation of that trait's `set`.
+		const in_place_store_receiver_ok = in_statement_position(
+			node,
+			status,
+		) && in_place_receiver_ok(self_value, self_path_, self_target, status, !in_place_store_is_array)
+		// `set_slot_ptr` borrows the key and copies it in, where `set` takes a
+		// struct key over from its `mv` argument: a struct key goes through `set`.
+		const int key_type = type_pool.at((node_pool.at(ints.at(
+			node_shared_pool.at(func_).params,
+			1,
+		)).type_ as int)).name
+		const struct_key = elements_need_copy__some(structs_named(
+			status_pool.at(status).structs,
+			key_type,
+		))
+		const in_place_store_kind = (if (if in_place_store_is_array -> (node_pool.at(func_).name as int) == N_set else -> true) && func_param == ints.at(
+			node_shared_pool.at(func_).params,
+			ints.length(node_shared_pool.at(func_).params) - 1,
+		) && (node_shared_pool.at(func_param).is_moved || in_place_store_is_array) && !parameter_node_pool.at(func_param).is_variadic && ints.length(node_shared_pool.at(node).params) == (ints.length(node_shared_pool.at(func_).params) - 1) && in_place_store_receiver_ok -> (if in_place_store_is_array -> "slot_ptr" else -> (if check_function_call__in_place_store_trait(in_place_store_struct, func_, status, N_KeyBorrowable, N_set_slot_ptr) -> (if struct_key -> NO_STR.copy() else -> "set_slot_ptr") else -> (if check_function_call__in_place_store_trait(in_place_store_struct, func_, status, N_SlotStorable, N_slot_ptr) -> "slot_ptr" else -> NO_STR.copy()))) else -> NO_STR.copy())
+		// The value-producing call quality gate, shared by the direct form's
+		// argument and the donor declaration's initializer: a body (foreign
+		// callees keep the hoisted path), no by-reference plumbing, no
+		// magic-ctor shape (a VALUE-STRUCT constructor is sanctioned — see
+		// ctor_shape_struct), and every argument an approved tree
+		// (in_place_arg_tree_ok — a `bl` inside the tree is fine, the call
+		// emitter re-presets the spilled sret destination per argument; a
+		// struct-returning nested call or a container-aliasing access is
+		// not).
+		// A constructor-shaped call (`Res(7)` — the name resolves to a value
+		// struct) is the DOMINANT push-argument shape: it lowered as ctor
+		// sret into a `_param_N` temp → push-callee memcpy temp→slot → temp
+		// teardown. The callee is the struct's `#init` (auto-generated or
+		// user-written) and always emits, so the foreign-callee has_body gate
+		// doesn't apply; both backends construct the result straight into the
+		// preset destination — the same mechanism `Box<T>(T(...))` already
+		// uses for the box slot (box_ctor_direct_ctor_arg). Generics are
+		// excluded: `in_place_element_ok` never admits a generic element, so
+		// a generic-body ctor has no in-place destination to match.
+		const in_place_push = (if in_place_container == TRI_TRUE && in_place_element_ok(
+			node_pool.at(func_param).type_,
+			status_pool.at(status).structs,
+		) && (node_pool.at(param2).node_type as int) == N_func_call && in_place_element_ok(param_type, status_pool.at(status).structs) && check_function_call__in_place_call_ok(status, param_type, param2) -> tri(!dicts.has_id(node_extra_pool.at(node).swap_params, i7)) else -> TRI_FALSE)
+		if in_place_push == TRI_TRUE {
+			access_function_call_node_pool.edit(node).in_place_push_index = i7
+			access_function_call_node_pool.edit(node).in_place_push_bump_field = strs.place(push_bump_field) as int32
+		}
+		// The store sibling: same value-argument quality gate, stamped with
+		// the slot primitive kind (see the container gate above).
+		const in_place_store = in_place_store_kind != NO_STR && in_place_element_ok(
+			node_pool.at(func_param).type_,
+			status_pool.at(status).structs,
+		) && (node_pool.at(param2).node_type as int) == N_func_call && in_place_element_ok(param_type, status_pool.at(status).structs) && check_function_call__in_place_call_ok(status, param_type, param2) && !dicts.has_id(node_extra_pool.at(node).swap_params, i7)
+		if in_place_store {
+			access_function_call_node_pool.edit(node).in_place_push_index = i7
+			access_function_call_node_pool.edit(node).in_place_store_kind = strs.place(in_place_store_kind) as int32
+		}
+		// The donor form: a bare `mv p` whose declaration is the immediately
+		// preceding statement and whose initializer passes the same call
+		// gates. The declaration is stamped to construct into the slot; the
+		// push lowers to the length bump. Single use is counted over the
+		// whole enclosing function (name-based, shadowing-conservative —
+		// forward.ts's counting discipline).
+		const in_place_donor = (if in_place_push != TRI_TRUE && in_place_container == TRI_TRUE && in_place_receiver_ok(
+			self_value,
+			self_path_,
+			self_target,
+			status,
+			true,
+		) && !dicts.has_id(node_extra_pool.at(node).swap_params, i7) && has_mov_keyword && (node_pool.at(param2).node_type as int) == N_value && node_pool.at(param2).value_text != 0 && in_place_element_ok(node_pool.at(func_param).type_, status_pool.at(status).structs) && in_place_element_ok(param_type, status_pool.at(status).structs) -> tri(check_function_call__in_place_call_ok(status, param_type, node_pool.at(preceding_statement(node, status)).value)) else -> TRI_FALSE)
+		if in_place_donor == TRI_TRUE {
+			const decl = preceding_statement(node, status)
+			if (node_pool.at(decl).name as int) == (node_pool.at(param2).value_text as int) && ((node_pool.at(decl).declaration as int) == N_var || (node_pool.at(decl).declaration as int) == N_const) && (node_pool.at((node_pool.at(decl).value as int)).node_type as int) == N_func_call && declaration_node_pool.at(decl).in_place_push_slot == 0 && value_use_count(
+				node_pool.at(decl).name,
+				enclosing_function_node(status),
+			) == 1 {
+				const donor_path = in_place_receiver_path(self_target)
+				declaration_node_pool.edit(decl).in_place_push_slot = make_receiver_container_receiver_field_path_rec(
+					receiver = strs.place(self_value),
+					container = (type_pool.at(target_type).name as int),
+					receiver_field_path = (if has_number(strs.length_or_none(in_place_receiver_path_pool.at(donor_path).fields)) -> (in_place_receiver_path_pool.at(donor_path).fields as int) else -> 0),
+				) as int32
+				access_function_call_node_pool.edit(node).in_place_donor_name = ((node_pool.at(decl).name as int)) as int32
+				access_function_call_node_pool.edit(node).in_place_push_bump_field = strs.place(push_bump_field) as int32
+			}
+		}
+		// Any other string pushed: a call the direct form doesn't take (a
+		// method, `+`, an interpolation) is about to be held in a temp, and a
+		// `mv` name gives its bytes up. Either can hand them to the slot.
+		if in_place_push != TRI_TRUE && in_place_container == TRI_TRUE && access_function_call_node_pool.at(node).in_place_donor_name == 0 && (type_pool.at((node_pool.at(func_param).type_ as int)).name as int) == N_string && in_place_element_ok(
+			node_pool.at(func_param).type_,
+			status_pool.at(status).structs,
+		) && (type_pool.at(param_type).name as int) == N_string && in_place_element_ok(param_type, status_pool.at(status).structs) && (has_mov_keyword || (node_pool.at(param2).node_type as int) != N_value) && !dicts.has_id(node_extra_pool.at(node).swap_params, i7) {
+			access_function_call_node_pool.edit(node).string_take_index = i7
+			access_function_call_node_pool.edit(node).in_place_push_bump_field = strs.place(push_bump_field) as int32
+		}
+		// STRUCT_PLAN_3 Box elision: a `Box<T>(T(...))` argument — a direct
+		// constructor of the wrapped type — is built DIRECTLY into the freshly
+		// malloc'd box slot by both backends, so the argument needs no hoisted
+		// `_param_N` storage to take an address of. Skipping the hoist hands
+		// the raw func_call to the builds' construct-in-place path and elides
+		// the intermediate struct copy (the elided temp never exists, so the
+		// destroyed-donor rules are trivially satisfied).
+		// A plain variable (or field read) handed to an owning struct's
+		// `Array<T>` field would share its buffer — both owners free it.
+		if parameter_node_pool.at(func_param).takes_array_buffer && !node_shared_pool.at(param2).is_moved && !ints.includes(
+			node_extra_pool.at(node).move_param_indices,
+			i7,
+		) && (((node_pool.at(param2).node_type as int) == N_value && regexes.test(regex(98, "^[A-Za-z_]\\w*$", ""), strs.text(node_pool.at(param2).value_text))) || ((node_pool.at(param2).node_type as int) == N_access && (node_pool.at((node_pool.at(param2).access as int)).node_type as int) == N_access_field)) && (type_pool.at(type_from_value_node(param2, status)).storage_kind as int) == N_heap_array {
+			const fix_ = (if (node_pool.at(param2).node_type as int) == N_value -> "transfer it with `mv \{strs.text(node_pool.at(param2).value_text)}`" else -> "pass a fresh array (e.g. `Array.with(…)`)")
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"constructor_shares_array",
+				"Passing this array to '\{strs.text(node_pool.at(func_param).name)}' would share its buffer with the new struct --> \{fix_}",
+				node_pool.at(param2).start,
+			)
+		}
+		const box_ctor_in_place_arg = is_box_type(
+			node_pool.at(node).name,
+			status_pool.at(status).structs,
+		) && func_param != 0 && !type_pool.at(node_pool.at(func_param).type_).is_ref && (node_pool.at(param2).node_type as int) == N_func_call && (node_pool.at(param2).name as int) == (type_pool.at((node_pool.at(func_param).type_ as int)).name as int) && check_function_call__find_2(status_pool.at(status).structs, param2) != 0
+		// The sret-call sibling: `Box<T>(make_t(...))` builds the call's
+		// result straight into the box slot through the call emitter's x8
+		// preset window, the mechanism an in-place push uses. Same argument
+		// gates as the push form; the result must be exactly the wrapped
+		// (non-generic) value struct.
+		const box_call_in_place_arg = !box_ctor_in_place_arg && is_box_type(
+			node_pool.at(node).name,
+			status_pool.at(status).structs,
+		) && ints.length(node_shared_pool.at(node).params) == 1 && func_param != 0 && !type_pool.at(node_pool.at(func_param).type_).is_ref && (node_pool.at(param2).node_type as int) == N_func_call && check_function_call__find_3(status_pool.at(status).structs, param2) == 0 && param_type != 0 && (type_pool.at(param_type).name as int) == (type_pool.at((node_pool.at(func_param).type_ as int)).name as int) && !type_pool.at(param_type).is_nullable && type_is_array(param_type) != TRI_TRUE && uniform_branch_conformer__find(structs_named(status_pool.at(status).structs, type_pool.at((node_pool.at(func_param).type_ as int)).name)) != 0 && check_function_call__in_place_call_ok(status, param_type, param2) && !dicts.has_id(node_extra_pool.at(node).swap_params, i7)
+		if box_call_in_place_arg {
+			function_call_node_pool.edit(node).box_in_place_call = true
+		}
+		// A value-struct conformer stored into a TRAIT array's slot
+		// (`shapes.set(i, Rect(4, 4))`): the slot holds a boxed handle and
+		// owns it, so the value is hoisted into a trait-typed temp (a heap
+		// box, as for a `mv Trait` param) that moves into the slot.
+		const trait_slot_box = (node_pool.at(func_).name as int) == N_set && i7 == (ints.length(node_shared_pool.at(node).params) - 1) && type_is_array(target_type) == TRI_TRUE && (type_pool.at(target_type).storage_kind as int) == N_stack_array && type_pool.at(target_type).elem == 0 && type_is_array_heap(target_type) != TRI_TRUE && type_is_view(target_type) != TRI_TRUE && check_function_call__find_4(
+			status_pool.at(status).traits,
+			target_type,
+		) != 0 && !(!has_name(type_pool.at(param_type).name)) && is_value_struct_conformer(strs.text(type_pool.at(param_type).name), strs.text(type_pool.at(target_type).name), status)
+		if ((node_pool.at(param2).node_type as int) != N_value || trait_slot_box || is_heap_array_var_copy(
+			param2,
+			func_param,
+			param_type,
+			status,
+		)) && (node_pool.at(param2).node_type as int) != N_func && !has_ref_keyword && !dicts.has_id(node_extra_pool.at(node).swap_params, i7) && !box_ctor_in_place_arg && !box_call_in_place_arg && in_place_push != TRI_TRUE && !in_place_store && !fixed_array_field_arg(param2, node_pool.at(func_param).type_, status) && !(i7 == node_extra_pool.at(node).variadic_param_index && (node_pool.at(param2).node_type as int) == N_array) {
+			const declaration_name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+			const hoisted = new_declaration_node(
+				node_pool.at(param2).start,
+				N_private,
+				N_const,
+				strs.place(declaration_name),
+				param_type,
+				param2,
+			)
+			if !node_shared_pool.at(func_param).is_moved && borrows_coalesce(param2, status) {
+				declaration_node_pool.edit(hoisted).transferred_to_outer = true
+			}
+			// An array-literal or range-literal argument bound to a heap
+			// `Array<T>` param (mono `Array_<T>` struct exists) must be
+			// materialised as a HEAP array: the build promotes the param to
+			// `struct Array_<T>*`, so the hoisted temp's stack array would
+			// mismatch the expected struct pointer. Mark the temp and drop the
+			// compile-time `length` from its type (the build recomputes the
+			// element count from the literal's values / the range bounds). Raw
+			// `T[]` params keep the stack-array temp.
+			const param_is_heap_array = is_heap_array_type(node_pool.at(func_param).type_)
+			const arg_is_array_like = (node_pool.at(param2).node_type as int) == N_array || (node_pool.at(param2).node_type as int) == N_range
+			// The marked temp is a heap `Array_<T>` at runtime; stamp
+			// `storage_kind: "heap_array"` so the build recognises it
+			// deterministically (the `array_struct_name` gate is now
+			// storage-kind-based, not mono-existence).
+			// A NESTED-array param (`int[][]`, `int[2][]`) keeps its full elem
+			// chain on the hoisted temp — the slots are row pointers, so a
+			// flattened elem type would materialize the rows as scalars.
+			var hoisted_type = param_type
+			// STRUCT_PLAN_3 B4/T2: a value-struct conformer temp bound to a
+			// `mv Trait` param must lower as a HEAP BOX (the callee frees
+			// the pointer), not a stack struct — retype the temp to the trait.
+			// A BARE trait param keeps the concrete type: the T3 stack-copy
+			// convention passes its address, zero malloc.
+			if callee_param_is_trait && node_shared_pool.at(func_param).is_moved && type_is_array(node_pool.at(func_param).type_) != TRI_TRUE && is_value_struct_conformer(
+				strs.text(type_pool.at(param_type).name),
+				strs.text(type_pool.at((node_pool.at(func_param).type_ as int)).name),
+				status,
+			) {
+				hoisted_type = clone_type__clone_node(node_pool.at(func_param).type_)
+				node_pool.edit(hoisted).type_ = hoisted_type as int32
+			}
+			if trait_slot_box {
+				hoisted_type = new_type(type_pool.at(target_type).name)
+				node_pool.edit(hoisted).type_ = hoisted_type as int32
+			}
+			// Static literal/range args (compile-time `length`) bound to a heap
+			// `Array<T>` param are marked for heap materialisation. Dynamic
+			// (runtime-bound) ranges carry no compile-time length and stay on
+			// the stack-array path.
+			switch {
+				case arg_is_array_like && param_is_heap_array && type_pool.at(param_type).length != 0 {
+					declaration_node_pool.edit(hoisted).is_heap_array_literal = true
+					hoisted_type = check_function_call__heap_temp_type_of(param_type)
+					node_pool.edit(hoisted).type_ = hoisted_type as int32
+				}
+				case param_is_heap_array && type_pool.at(param_type).length != 0 {
+					// Only a stack-array source needs the copy temp; an owned
+					// call result already carries a heap buffer (classifying it as
+					// a copy made stack_buffer leak the result). Both strip the
+					// compile-time length from the heap temp type.
+					if !is_owned_array_call(param2) {
+						declaration_node_pool.edit(hoisted).is_heap_array_copy = true
+					}
+					hoisted_type = check_function_call__heap_temp_type_of(param_type)
+					node_pool.edit(hoisted).type_ = hoisted_type as int32
+				}
+			}
+			// A borrowed temp can't outlive the call: its buffer can live in
+			// the caller's frame (no malloc, no free).
+			if (declaration_node_pool.at(hoisted).is_heap_array_literal || declaration_node_pool.at(hoisted).is_heap_array_copy) && !trait_slot_box && stack_array_arg(
+				func_param,
+				param_type,
+			) {
+				declaration_node_pool.edit(hoisted).stack_buffer = true
+			}
+			ints.push(status_pool.at(status).allocations, hoisted)
+			var brief6 = LentInts(id = 0)
+			const unused21 = ints.splice(
+				node_shared_pool.at(node).params,
+				i7,
+				1,
+				brief6.hold(ints.with(
+					ints.new(),
+					new_value_node(node_pool.at(param2).start, declaration_name, hoisted_type),
+				)),
+			)
+			// A temporary (e.g. a class constructor result) passed to a
+			// signature-level `mv` param transfers ownership to the callee,
+			// exactly like an explicit `mv var` argument. Record the index so
+			// the build releases the hoisted temporary's anchor — otherwise the
+			// instance is freed twice (once by the new owner, once by the
+			// temporary's scope-exit cleanup).
+			if node_shared_pool.at(func_param).is_moved || trait_slot_box {
+				// A heap `Array<T>` temp handed to a `mv` param (an owning
+				// struct's auto-init field): the new owner frees the buffer,
+				// so the temp's own scope-exit free is skipped.
+				if param_is_heap_array && !type_pool.at(node_pool.at(func_param).type_).is_ref {
+					declaration_node_pool.edit(hoisted).moved_to_owner = true
+				}
+				if node_extra_pool.at(node).move_param_indices == 0 {
+					put_node_move_param_indices(node, ints.new())
+				}
+				if !ints.includes(node_extra_pool.at(node).move_param_indices, i7) {
+					ints.push(node_extra_pool.at(node).move_param_indices, i7)
+				}
+			}
+		}
+		if position > 0 {
+			const earlier = list_slice(arg_order, 0, position)
+			keep_arguments_first(
+				node_shared_pool.at(node).params,
+				i7,
+				earlier,
+				hoisted_before_param,
+				(
+					int a0,
+					out bool
+				) => check_function_call__is_borrowed(func_, self_offset, node, a0),
+				status,
+			)
+		}
+	}
+	enforce_async_scoped_receiver(node, func_, self_offset, self_target, status)
+	check_param_aliasing(node, func_, places, self_target, status, written)
+	check_global_arguments(node, func_, places, written, self_target, target_type, status)
+	check_relock(node, func_, places, self_target, status)
+	const starts_task_ = (status_pool.at(status).spawned_call as int) == node
+	forget_globals_after_call(
+		func_,
+		node_shared_pool.at(node).params,
+		target_type,
+		status,
+		node_pool.at(node).start,
+		starts_task_,
+	)
+	check_zero_result(func_, node_pool.at(node).start, status)
+	// Record known minimum capacity for Buffer after grow/alloc calls.
+	// This lets subsequent `buf.store_int(0, …)` verify `0 < buf.cap`, and
+	// also lets a hoisted `if i < buf.cap` guard discharge at compile time.
+	// Covers void-style calls where the return value isn't captured. Resolve
+	// the size argument through `numeric_interval` so that a `var` holding a
+	// literal (e.g. `var int slot_count = 10; buf.alloc_int(slot_count)`)
+	// propagates its numeric value — `const_value` is reserved for `const`
+	// declarations, but a `var` initialized with a literal still gets a
+	// point range `[n, n+1)` via `track_assignment_bounds`.
+	// Match the generic `Buffer` (checked pre-mono on generic containers like
+	// List<T>) as well as monomorphized names (Buffer_int, HandleBuffer_Animal)
+	// seen on non-generic structs whose Buffer<T> fields are already rewritten.
+	const is_bufferish = (type_pool.at(target_type).name as int) == N_Buffer || (type_pool.at(target_type).name as int) == N_HandleBuffer || !(!(type_pool.at(target_type).name != 0 && strs.text(type_pool.at(target_type).name).starts_with("Buffer_"))) || !(!(type_pool.at(target_type).name != 0 && strs.text(type_pool.at(target_type).name).starts_with("HandleBuffer_")))
+	if has_text(self_path_) && self_path_ != "?" && is_bufferish && function_node_pool.at(func_).return_constraint != 0 {
+		const size_param = ints.at(node_shared_pool.at(node).params, 0)
+		if size_param != 0 {
+			const from_const = evaluate_numeric_or_bool(size_param, status)
+			const size_val = (if mixed.kind_at(from_const) == N_number -> mixed.as_number(from_const) else -> lower_upper_rec3_pool.at(numeric_interval(
+				size_param,
+				status,
+			)).lower)
+			if size_val != NO_INT && size_val > 0 {
+				record_buffer_cap(self_path_, size_val, status)
+			}
+		}
+	}
+	// `c = buf.copy()`: the copy's capacity EQUALS the source's known minimum
+	// (Buffer.copy's contract), so the copy inherits the source's cap fact and
+	// subsequent indexed accesses verify exactly like the original's —
+	// otherwise a `.copy()`-initialized buffer could not be indexed at all
+	// (no alloc/grow call ever seeded a fact for it).
+	if has_text(self_path_) && self_path_ != "?" && is_bufferish && (node_pool.at(func_).name as int) == N_copy {
+		const source_cap = lookup_buffer_cap(self_path_, status)
+		if source_cap != NO_INT {
+			const lhs_name = find_lhs_var_name(status, node)
+			if has_text(lhs_name) {
+				record_buffer_cap(lhs_name, source_cap, status)
+			}
+		}
+	}
+	// Propagate return contract (`out TYPE: out < cap`) to the caller's LHS.
+	// Walk up the stack to find the enclosing declaration/assignment so we
+	// know which variable to bind.
+	if function_node_pool.at(func_).return_constraint != 0 {
+		const param_to_arg = dicts.new()
+		const lent_param_to_arg = LentDict(id = param_to_arg)
+		// Map `self` onto the caller's receiver path so return contracts that
+		// reference self.X (e.g. `out < self.count`) resolve at the call site
+		// (e.g. `cur < list.count`), giving the LHS variable a tracked bound.
+		if has_text(self_path_) && self_path_ != "?" {
+			const unused22 = dicts.set_id(param_to_arg, N_self, path_to_node(self_path_))
+		}
+		{
+			var i12 = 0
+			while i12 < ints.length(node_shared_pool.at(node).params); i12 += 1 {
+				const fp = ints.at(node_shared_pool.at(func_).params, i12 + self_offset)
+				if has_name(node_pool.at(fp).name) {
+					const unused23 = dicts.set_id(
+						param_to_arg,
+						node_pool.at(fp).name,
+						ints.at(node_shared_pool.at(node).params, i12),
+					)
+				}
+
+			}
+		}
+		// `out` placeholder; the bound expressions are extracted regardless of
+		// the name used for the return value.
+		const substituted = substitute_constraint(
+			function_node_pool.at(func_).return_constraint,
+			"_return",
+			param_to_arg,
+		)
+		// Always resolve the return contract to concrete bound expressions on
+		// the call node, so an enclosing call can verify a parameter constraint
+		// against this call's result even when it isn't captured in a variable
+		// (e.g. `g.at(g.edge_target(e))`).
+		put_node_return_bounds(node, collect_return_bounds(substituted, status))
+		put_node_return_contract(node, substituted)
+		// If the contract pins the result length to a literal (e.g.
+		// `Array.with(elem, 5)` → `out.length == 5`), stash it so the array
+		// method-call type transform can set the result type's `.length` for
+		// the build's inline `to_string` paths. (Bounds checking is handled
+		// separately via exact path facts; this is purely for codegen.)
+		// Arithmetic over other arrays' lengths evaluates too (`copy`:
+		// `out.length == self.length`; `add`: `self.length + other.length`).
+		// `self` there is the receiver expression itself, whose checked type
+		// carries its length even when it has no path (`[1, 2].copy()`).
+		const len_args = dicts.duplicate(param_to_arg)
+		const lent_len_args = LentDict(id = len_args)
+		if self_target != 0 {
+			const unused24 = dicts.set_id(len_args, N_self, self_target)
+		}
+		const ret_len = collect_return_length(
+			substitute_constraint(
+				function_node_pool.at(func_).return_constraint,
+				"_return",
+				len_args,
+			),
+			brief_held(hold(0, ints.list(self_target, target_type, status), 0)),
+		)
+		if ret_len != NO_STR {
+			put_node_inferred_array_length(node, strs.place(ret_len))
+		}
+		// A free call's result type carries the length here (an access call
+		// stamps it in check_access_node's array-return conversion). Clone
+		// first — node.type may alias the callee's shared return_type.
+		if ret_len != NO_STR && (node_pool.at(node).node_type as int) == N_func_call && type_is_array(node_pool.at(node).type_) == TRI_TRUE {
+			if type_pool.at((node_pool.at(node).type_ as int)).elem == 0 {
+				node_pool.edit(node).type_ = clone_type__clone_node(node_pool.at(node).type_) as int32
+				type_pool.edit((node_pool.at(node).type_ as int)).length = new_value_node(
+					-1,
+					ret_len,
+					new_type(N_int),
+				) as int32
+			}
+		}
+		const lhs_name2 = find_lhs_var_name(status, node)
+		if has_text(lhs_name2) {
+			// Re-substitute with the real LHS name so the bound is keyed to the
+			// variable being assigned/declared.
+			const bound = substitute_constraint(
+				function_node_pool.at(func_).return_constraint,
+				lhs_name2,
+				param_to_arg,
+			)
+			bind_lhs_bound(strs.place(lhs_name2), bound, status)
+		}
+	}
+	// A construction (`var h = H(Array.with(e, 2))`): each argument's return
+	// contract holds for the field it initializes (`h.xs.length == 2`). A
+	// written `#init` may do anything with a parameter named like a field.
+	if (node_pool.at(func_).name as int) == N_983 && (function_node_pool.at(func_).has_body as int) != TRI_TRUE {
+		const lhs_name3 = find_lhs_var_name(status, node)
+		{
+			var i13 = 0
+			while has_text(lhs_name3) && i13 < ints.length(node_shared_pool.at(node).params); i13 += 1 {
+				const fp2 = ints.at(node_shared_pool.at(func_).params, i13 + self_offset)
+				var arg3 = ints.at(node_shared_pool.at(node).params, i13)
+				// An argument the checker hoisted into a `_param_N` temporary:
+				// the call is the temporary's initializer.
+				if (node_pool.at(arg3).node_type as int) == N_value && strs.text(node_pool.at(arg3).value_text).starts_with("_param_") {
+					const temp = check_function_call__find_last_4(
+						status_pool.at(status).allocations,
+						arg3,
+					)
+					if node_pool.at(temp).value != 0 {
+						arg3 = (node_pool.at(temp).value as int)
+					}
+				}
+				const call = (if (node_pool.at(arg3).node_type as int) == N_access -> (node_pool.at(arg3).access as int) else -> arg3)
+				if !has_name(node_pool.at(fp2).name) {
+					continue
+				}
+				const field_path = "\{lhs_name3}.\{strs.text(node_pool.at(fp2).name)}"
+				// `Range(1, n)`: the fields are what was passed, until either changes.
+				if (node_pool.at(arg3).node_type as int) == N_value && is_int_type(type_pool.at((node_pool.at(fp2).type_ as int)).name) && type_is_array(node_pool.at(fp2).type_) != TRI_TRUE && !type_pool.at(node_pool.at(fp2).type_).is_nullable && (int_literal(arg3) != NO_INT || is_plain_local(
+					arg3,
+					status,
+				)) && lhs_name3 != strs.text(node_pool.at(arg3).value_text) && !check_function_call__some_10(status_pool.at(status).values, strs.find_place(lhs_name3)) {
+					const list6 = tuple_ss_as_array(new_tuple_ss(N_989, N_987))
+					var i14 = 0
+					while i14 < list6.length; i14 += 1 {
+						const op = list6.at_or(i14, 0)
+						const bound2 = new_operation_node(
+							0,
+							op,
+							path_to_node(field_path),
+							clone_node(arg3),
+						)
+						bind_lhs_bound(strs.place(lhs_name3), bound2, status)
+					}
+				}
+				if node_extra_pool.at(call).return_contract != 0 {
+					var brief7 = LentDict(id = 0)
+					const bound3 = substitute_constraint(
+						node_extra_pool.at(call).return_contract,
+						"_return",
+						brief7.hold(dicts.set_id(dicts.new(), N__return, path_to_node(field_path))),
+					)
+					bind_lhs_bound(strs.place(lhs_name3), bound3, status)
+				}
+				// A variable argument (including the checker's own `_param_N`
+				// temporaries): its facts at this point hold for the field's
+				// copy of its value.
+				if (node_pool.at(arg3).node_type as int) == N_value {
+					const int name5_place = node_pool.at(arg3).value_text
+					const name5 = strs.text(name5_place).copy()
+					const decl2 = ultimate_owner__find_last(
+						status_pool.at(status).values,
+						name5_place,
+					)
+					const renamed = rename_path_bounds(
+						stack_value_pool.at(decl2).path_bounds,
+						name5,
+						field_path,
+					)
+					var entry2 = dicts.next(renamed, -1)
+					while entry2 >= 0; entry2 = dicts.next(renamed, entry2) {
+						const key = strs.text(dicts.key_id(renamed, entry2)).copy()
+						const entry3 = dicts.value(renamed, entry2)
+						const list7 = path_entry_bounds(key, entry3)
+						var i15 = 0
+						while i15 < list7.length; i15 += 1 {
+							const bound4 = list7.at_or(i15, 0)
+							bind_lhs_bound(strs.place(lhs_name3), bound4, status)
+						}
+					}
+				}
+
+			}
+		}
+	}
+	const unused25 = ints.pop(status_pool.at(status).stack)
+	// Length facts: apply the callee's declared length effects
+	// (`out: self.length += 1`) to the receiver and `ref` arguments; a `ref`
+	// one with no declared effect may change length arbitrarily. A FREE
+	// function receiving an indexed container (a List, any struct whose `at`
+	// is bounded by a count field) can mutate it freely — the exact
+	// fact dies for that receiver too (guard-derived bounds keep today's
+	// behavior).
+	const owed = receiver_constraints(func_, self_target, status)
+	const lent_owed = LentInts(id = owed)
+	apply_length_effects(
+		func_,
+		self_path_,
+		node_shared_pool.at(node).params,
+		self_offset,
+		status,
+		node,
+	)
+	check_receiver_constraints(owed, func_, self_target, node_pool.at(node).start, status)
+	if !parse_function__some(node_shared_pool.at(func_).params) {
+		const int list8 = node_shared_pool.at(node).params
+		var i16 = 0
+		while i16 < ints.length(list8); i16 += 1 {
+			const p2 = ints.at(list8, i16)
+			if (node_pool.at(p2).node_type as int) != N_value {
+				continue
+			}
+			const arg_type = type_from_value_node(p2, status)
+			const shape = enumerable_shape_of(arg_type, status)
+			if shape == 0 {
+				continue
+			}
+			const arg_decl2 = check_function_call__find_last_5(status_pool.at(status).values, p2)
+			if arg_decl2 != 0 {
+				forget_known_path_value(
+					arg_decl2,
+					strs.place("\{strs.text(stack_value_pool.at(arg_decl2).name)}.\{strs.text(enumerable_shape_pool.at(shape).count_field)}"),
+				)
+			}
+		}
+	}
+	// A `string` argument to a `mv string` parameter TRANSFERS ownership
+	// (the D3 mv convention, argument position — the same rule a `var b =
+	// mv a` declaration always had): the callee owns the buffer and frees
+	// it at its exit, so the caller's records are dropped and the donor is
+	// invalidated. A donor that does not itself own heap (a literal alias,
+	// a borrow) is materialized into an owned copy at the call site by the
+	// backends — the name is still given up, exactly as the spelling
+	// promises. (For class/trait args, mv transfers the pointer — that path
+	// is unchanged.)
+	// Writer-form interpolation: when the argument loop unwrapped at least
+	// one numeric `.to_string()` wrap, the helper's name gains the kinds
+	// suffix — the mixed helper both backends emit for exactly this mix.
+	// An all-argument string interpolation keeps the unsuffixed name (the
+	// system TU's pre-emitted arities 1..7 keep resolving). The kinds cover
+	// the ARGUMENTS (param 0 is the pattern literal).
+	if is_interp_name(strs.text(node_pool.at(node).name)) {
+		borrow_interp_string_args(node_shared_pool.at(node).params, status)
+	}
+	if interp_kinds.length == (ints.length(node_shared_pool.at(node).params) - 1) && check_function_call__some_11(interp_kinds) {
+		node_pool.edit(node).name = strs.place(build_interp_name(
+			ints.length(node_shared_pool.at(node).params) - 1,
+			interp_kinds,
+		)) as int32
+		// The builds emit through the resolved FunctionNode's label
+		// (`emission_label(node.resolved_function)`), and the synthesized
+		// helper node was stamped before this rename — retitle it so the
+		// call targets the mixed helper.
+		node_pool.edit(func_).name = ((node_pool.at(node).name as int)) as int32
+	}
+	return true
+}
+
+pub func check_function_call__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, place_of(ints.at(list, i)))
+	}
+	return made
+}
+
+pub func check_function_call__some = (int list, int func_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if type_is_array(node_pool.at(p).type_) != TRI_TRUE && (type_pool.at((node_pool.at(p).type_ as int)).name as int) == (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__report = (
+	int status,
+	int ctx,
+	int node,
+	string accessor_ns,
+	string vis,
+	string decl_ns,
+	string name,
+	out bool
+) {
+	if vis == "pub" {
+		report_not_imported(status, ctx, decl_ns, name, node_pool.at(node).start)
+		return true
+	}
+	const key = "\{name}@\{accessor_ns}"
+	if !dicts.has_id(status_pool.at(status).reported_scope_errors, strs.find_place(key)) {
+		if status_pool.at(status).reported_scope_errors != 0 {
+			const unused = dicts.add_id(
+				status_pool.at(status).reported_scope_errors,
+				strs.place(key),
+			)
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_access_function",
+			"Can't access \{vis} function: \{name}",
+			node_pool.at(node).start,
+		)
+	}
+	return false
+}
+
+pub func check_function_call__find_index = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if parameter_node_pool.at(p).is_variadic {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func check_function_call__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !parameter_node_pool.at(p).is_variadic && !parameter_node_pool.at(p).is_self_param {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_function_call__filter_2 = (
+	int list,
+	int variadic_start,
+	int variadic_arg_count,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.number_at(list, i)
+		if m < variadic_start || m >= (variadic_start + variadic_arg_count) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_function_call__map_2 = (
+	List<int> list,
+	int variadic_start,
+	int variadic_arg_count,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const m = list.at_or(i, NO_INT)
+		made.push((if m >= (variadic_start + variadic_arg_count) -> (m - variadic_arg_count) + 1 else -> m))
+	}
+	return mv made
+}
+
+pub func check_function_call__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if node_shared_pool.at(p).constraint != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__check_constraint = (
+	int node,
+	List<int> constraint_args,
+	int constraint_nodes,
+	int receiver,
+	int status,
+	ref List<int> proven,
+	int param,
+	int constraint,
+	int arg = 0
+) {
+	if is_checked_operand(node) {
+		return
+	}
+	const holds = check_argument_constraint(
+		param,
+		constraint,
+		arg,
+		constraint_args,
+		constraint_nodes,
+		receiver,
+		status,
+	)
+	if holds {
+		proven.push(make_proven_constraint(param = param, constraint = constraint, arg = arg))
+	}
+}
+
+pub func check_function_call__some_3 = (int list, int func_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (if node_extra_pool.at(s).is_generic -> ints.includes(
+			node_extra_pool.at(s).functions,
+			func_,
+		) else -> false) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__filter_3 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const g = list.at_or(i, 0)
+		if given_argument_pool.at(g).is_copy {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func check_function_call__map_3 = (
+	List<int> list,
+	List<int> constraint_args,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const g = list.at_or(i, 0)
+		made.push(constraint_args.at_or(given_argument_pool.at(g).at, 0))
+	}
+	return mv made
+}
+
+pub func check_function_call__some_4 = (int list, int i2, int param, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg = ints.at(list, i)
+		const k = i
+		if k != i2 && writes_place(arg, param, status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__some_5 = (int list, int param, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if (node_pool.at(d).name as int) == (node_pool.at(param).value_text as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__find_last = (int list, int param_value, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if param_value == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__filter_4 = (int list, int i2, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if ref_nullable_arg_pool.at(a).index != i2 {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_function_call__find_last_2 = (int list, int param, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if strs.text(stack_value_pool.at(v).name) == value_from_value_node(param) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__find = (int list, int func_param, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at((node_pool.at(func_param).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__find_last_3 = (int list, int func_binding_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if func_binding_name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__some_6 = (int list, int param_value, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if param_value == (stack_value_pool.at(v).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__some_7 = (int list, int push_bump_field, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if push_bump_field == (node_pool.at(f2).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__some_8 = (int list, int prim, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (if prim == (node_pool.at(f2).name as int) -> (function_node_pool.at(f2).has_body as int) else -> TRI_FALSE) == TRI_TRUE {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__in_place_store_trait = (
+	int in_place_store_struct,
+	int func_,
+	int status,
+	int trait_,
+	int prim,
+	out bool
+) {
+	return implements_trait_method(
+		node_pool.at(in_place_store_struct).name,
+		trait_,
+		node_pool.at(func_).name,
+		status,
+	) && prim != (node_pool.at(func_).name as int) && !(!check_function_call__some_8(node_extra_pool.at(in_place_store_struct).functions, prim))
+}
+
+pub func check_function_call__ctor_shape_struct = (int status, int call, out int) {
+	return uniform_branch_conformer__find(structs_named(
+		status_pool.at(status).structs,
+		node_pool.at(call).name,
+	))
+}
+
+pub func check_function_call__some_9 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (type_pool.at((node_pool.at(f2).type_ as int)).name as int) == N_string {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__in_place_call_ok = (int status, int param_type, int call, out bool) {
+	return call != 0 && (check_function_call__ctor_shape_struct(
+		status,
+		call,
+	) != 0 || (function_node_pool.at((node_pool.at(call).resolved_function as int)).has_body as int) == TRI_TRUE) && !has_number(ints.length_or_none(node_extra_pool.at(call).ref_param_indices)) && !has_number(ints.length_or_none(function_call_node_pool.at(call).field_overrides)) && !function_call_node_pool.at(call).is_thread_ctor && !function_call_node_pool.at(call).is_fiber_ctor && !function_call_node_pool.at(call).is_awaitable_ctor && !(strs.text(node_pool.at(call).name).starts_with("_Tuple_") && check_function_call__some_9(node_extra_pool.at(structs_named(status_pool.at(status).structs, node_pool.at(call).name).at_or(0, 0)).fields)) && (structs_named(status_pool.at(status).structs, node_pool.at(call).name).at_or(0, 0) == 0 || check_function_call__ctor_shape_struct(status, call) != 0) && stamp_in_place_enum_payloads__every(node_shared_pool.at(call).params, status) && ((type_pool.at(param_type).name as int) == N_string || in_place_arg_tree_ok__find(structs_named(status_pool.at(status).structs, type_pool.at(param_type).name)) != 0)
+}
+
+pub func check_function_call__find_2 = (int list, int param, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).name as int) == (node_pool.at(param).name as int) && !struct_node_pool.at(s).is_simple_type && !node_extra_pool.at(s).is_class {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__find_3 = (int list, int param, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).name as int) == (node_pool.at(param).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__find_4 = (int list, int target_type, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at(target_type).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__heap_temp_type = (int name, out int) {
+	const t = new_type(name)
+	type_pool.edit(t).storage_kind = N_heap_array as int32
+	return t
+}
+
+pub func check_function_call__heap_temp_type_of = (int param_t, out int) {
+	return (if type_pool.at(param_t).elem != 0 -> clone_type__clone_node(param_t) else -> check_function_call__heap_temp_type(type_pool.at(param_t).name))
+}
+
+pub func check_function_call__is_borrowed = (
+	int func_,
+	int self_offset,
+	int node,
+	int k,
+	out bool
+) {
+	const other = ints.at(node_shared_pool.at(func_).params, k + self_offset)
+	return !(!ints.includes(
+		node_extra_pool.at(node).ref_param_indices,
+		k,
+	)) || !(!ints.includes(node_extra_pool.at(node).move_param_indices, k)) || !(!dicts.has_id(node_extra_pool.at(node).swap_params, k)) || !(!parameter_node_pool.at(other).is_ref) || !(!type_pool.at(node_pool.at(other).type_).is_ref) || !(!node_shared_pool.at(other).is_moved)
+}
+
+pub func check_function_call__each = (
+	int self_target,
+	int target_type,
+	int status,
+	int n,
+	out int
+) {
+	var kept = NO_INT
+	return (if keep(
+		ref kept,
+		(if n == self_target -> literal_array_length(target_type) else -> NO_INT),
+	) != NO_INT -> kept else -> literal_length_of(n, status))
+}
+
+pub func check_function_call__find_last_4 = (int list, int arg, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const a = ints.at(list, i)
+		if (node_pool.at(a).node_type as int) == N_declare && (node_pool.at(a).name as int) == (node_pool.at(arg).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__some_10 = (int list, int lhs_name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if lhs_name == (stack_value_pool.at(v).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_function_call__find_last_5 = (int list, int p, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at(p).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_function_call__some_11 = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const k = list.at_or(i, 0)
+		if k != N_s {
+			return true
+		}
+	}
+	return false
+}
+
+// Walk the checking stack to find the name of the variable being assigned
+// by the nearest enclosing DeclarationNode or AssignmentNode. Returns
+// undefined if the call's result isn't being captured by a named variable.
+// Apply a bound on the variable being assigned or declared: at once for an
+// assignment, or stashed for check_declaration_node to apply once a
+// declaration in progress has pushed the variable.
+pub func bind_lhs_bound = (int lhs_name, int bound, int status) {
+	if check_function_call__some_10(status_pool.at(status).values, lhs_name) {
+		apply_bounds(bound, status)
+		return
+	}
+	if status_pool.at(status).pending_return_bounds == 0 {
+		status_pool.edit(status).pending_return_bounds = dicts.new() as int32
+	}
+	var arr = dicts.get_id(status_pool.at(status).pending_return_bounds, lhs_name)
+	if arr == 0 {
+		arr = ints.new()
+		const unused = dicts.set_id(status_pool.at(status).pending_return_bounds, lhs_name, arr)
+	}
+	ints.push(arr, bound)
+}
+
+// Whether `node` is an integer variable of this function that `ref` doesn't reach.
+pub func is_plain_local = (int node, int status, out bool) {
+	const decl = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+	return decl != 0 && !stack_value_pool.at(decl).is_global && !stack_value_pool.at(decl).is_ref_binding && !type_pool.at(stack_value_pool.at(decl).type_).is_ref && !type_pool.at(stack_value_pool.at(decl).type_).is_nullable && is_int_type(type_pool.at((stack_value_pool.at(decl).type_ as int)).name)
+}
+
+pub func find_lhs_var_name = (int status, int call, out string) {
+	// The call must BE the value (`var x = f()`, `x = a.f()`): a call nested
+	// inside it (`var h = H(Array.with(e, 2))`) returns a value that is not
+	// the variable's, so its contract says nothing about the variable.
+	{
+		var i = ints.length(status_pool.at(status).stack) - 1
+		while i >= 0; i -= 1 {
+			const node = ints.at(status_pool.at(status).stack, i)
+			if (node_pool.at(node).node_type as int) == N_declare {
+				const decl = node
+				return (if find_lhs_var_name__is_value(
+					call,
+					node_pool.at(decl).value,
+				) -> strs.text(node_pool.at(decl).name).copy() else -> NO_STR.copy())
+			}
+			if (node_pool.at(node).node_type as int) == N_assign {
+				const assign_ = node
+				if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && find_lhs_var_name__is_value(
+					call,
+					node_pool.at(assign_).right_value,
+				) {
+					return strs.text(node_pool.at((node_pool.at(assign_).left_value as int)).value_text).copy()
+				}
+				return NO_STR.copy()
+			}
+			// Don't walk past a function boundary — the LHS belongs to a
+			// different function context.
+			if (node_pool.at(node).node_type as int) == N_func {
+				return NO_STR.copy()
+			}
+
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func find_lhs_var_name__is_value = (int call, int value, out bool) {
+	return value == call || ((node_pool.at(value).node_type as int) == N_access && (node_pool.at(value).access as int) == call)
+}
+
+// Whether a method-call receiver is const, for deep-const purposes. Two paths:
+//
+//  (a) The receiver expression already has `is_const_ref` on its type — this
+//      covers chained calls like `const_list.at(0).foo()`, where `.at(0)`
+//      already stamped the flag on its result.
+//
+//  (b) The root binding is a `const` local (incl. the `view`→`const`
+//      normalization) — the direct case like `const_list.at(0)`. A `var`
+//      binding is mutable, and a `mv` binding owns mutable storage (mv is
+//      about ownership transfer, not immutability), so neither propagates
+//      const_ref. A `ref`-typed binding is a mutable borrow, exempted by
+//      `!type.is_ref`. `self` is exempt: bare-`self` calls are handled by the
+//      existing immutable-self field-write check, not by deep-const.
+pub func receiver_is_const = (int target_type, int self_value, int status, out bool) {
+	if type_pool.at(target_type).is_const_ref {
+		return true
+	}
+	if !has_name(self_value) || self_value == N_self || self_value == N_965 {
+		return false
+	}
+	const binding = receiver_is_const__find_last(status_pool.at(status).values, self_value)
+	return binding != 0 && (stack_value_pool.at(binding).declaration as int) == N_const && !type_pool.at(stack_value_pool.at(binding).type_).is_ref
+}
+
+pub func receiver_is_const__find_last = (int list, int self_value, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if self_value == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func lint_deprecated_call = (int node, int func_, int status) {
+	var kept = ""
+	if (node_shared_pool.at(func_).is_library as int) != TRI_TRUE || is_inside_core_method(status) {
+		return
+	}
+	var brief1 = LentStrs(id = 0)
+	if !lint_deprecated_call__some(strs.places(brief1.hold(dict_keys(DEPRECATED_METHODS))), func_) {
+		return
+	}
+	// User call sites are checked before the struct gather stamps
+	// `func.scope` (see is_library_regex_func), so fall back to the struct
+	// whose methods hold the callee. A generic struct's methods live on its
+	// monos (`Task_uint64`): match the template name.
+	const scope = (if node_shared_pool.at(func_).scope != 0 -> (node_shared_pool.at(func_).scope as int) else -> lint_deprecated_call__find(
+		status_pool.at(status).structs,
+		func_,
+	))
+	if (node_pool.at(scope).node_type as int) != N_struct {
+		return
+	}
+	const message_place = dicts.get_id(
+		DEPRECATED_METHODS,
+		strs.find_place("\{(if keep_some(ref kept, (if struct_node_pool.at(scope).generic_name != 0 -> strs.text(struct_node_pool.at(scope).generic_name).copy() else -> strs.text(node_extra_pool.at(scope).source_name).copy())) -> kept.copy() else -> strs.text(node_pool.at(scope).name).copy())}.\{strs.text(node_pool.at(func_).name)}"),
+	)
+	const message = strs.text(message_place).copy()
+	if !has_name(message_place) {
+		return
+	}
+	if status_pool.at(status).warnings == 0 {
+		status_pool.edit(status).warnings = ints.new() as int32
+	}
+	ints.push(
+		status_pool.at(status).warnings,
+		make_compile_error(
+			code = "deprecated_method",
+			message = message,
+			start = node_pool.at(node).start,
+			line = 0,
+			column = 0,
+		),
+	)
+}
+
+pub func lint_deprecated_call__some = (List<int> list, int func_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const k = strs.text(list.at_or(i, 0)).copy()
+		if k.ends_with(".\{strs.text(node_pool.at(func_).name)}") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func lint_deprecated_call__find = (int list, int func_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (if (node_shared_pool.at(s).is_library as int) == TRI_TRUE -> ints.includes(
+			node_extra_pool.at(s).functions,
+			func_,
+		) else -> false) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func lint_regex_entry_pattern = (int node, int func_, int status) {
+	if !dicts.has_id(REGEX_PATTERN_ENTRY_POINTS, node_pool.at(func_).name) {
+		return
+	}
+	if !is_library_regex_func(func_, status) {
+		return
+	}
+	const pattern = ints.at(node_shared_pool.at(node).params, 0)
+	if pattern == 0 || (node_pool.at(pattern).node_type as int) != N_value {
+		return
+	}
+	const raw = strs.text(node_pool.at(pattern).value_text).copy()
+	if !raw.starts_with("\"") {
+		return
+	}
+	if status_pool.at(status).warnings == 0 {
+		status_pool.edit(status).warnings = ints.new() as int32
+	}
+	const list = lint_regex_pattern(raw)
+	var i = 0
+	while i < list.length; i += 1 {
+		const message = strs.text(list.at_or(i, 0)).copy()
+		ints.push(
+			status_pool.at(status).warnings,
+			make_compile_error(
+				code = "regex_pattern_lint",
+				message = message,
+				start = node_pool.at(pattern).start,
+				line = 0,
+				column = 0,
+			),
+		)
+	}
+}
+
+// Whether `func` is a method of the library's `Regex` struct. Two paths: the
+// method's enclosing struct is stamped on it for calls checked after the
+// struct gather (library bodies, later files), and for user call sites —
+// which are checked BEFORE the gather stamps `func.scope` — the callee is
+// matched against the gathered library struct's own methods.
+pub func is_library_regex_func = (int func_, int status, out bool) {
+	const int scope = node_shared_pool.at(func_).scope
+	if scope != 0 && (node_pool.at(scope).node_type as int) == N_struct && (node_shared_pool.at(scope).is_library as int) == TRI_TRUE && (node_pool.at(scope).name as int) == N_Regex {
+		return true
+	}
+	const regex_struct = spawn_checked_result__find(structs_named(
+		status_pool.at(status).structs,
+		N_Regex,
+	))
+	return regex_struct != 0 && ints.includes(node_extra_pool.at(regex_struct).functions, func_)
+}
+
+// A fixed-size array field read (`h.ps`, `a.b.xs`) passed to a fixed-size
+// array parameter. It is a place like a local array — the backends pass its
+// element pointer directly — so it is not hoisted into a `_param_N` temp:
+// the temp took the element type in C (`struct P _param_4 = h.ps`, a compile
+// error) and an uninitialized data label on aarch64.
+pub func fixed_array_field_arg = (int param, int param_type, int status, out bool) {
+	if type_is_array(param_type) != TRI_TRUE || (type_pool.at(param_type).storage_kind as int) != N_stack_array {
+		return false
+	}
+	if type_pool.at(param_type).elem != 0 || type_is_view(param_type) == TRI_TRUE {
+		return false
+	}
+	if (node_pool.at(param).node_type as int) != N_access {
+		return false
+	}
+	var node = param
+	while (node_pool.at(node).node_type as int) == N_access {
+		const access = node
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+			return false
+		}
+		node = (node_pool.at(access).target as int)
+	}
+	if (node_pool.at(node).node_type as int) != N_value {
+		return false
+	}
+	const t = type_from_value_node(param, status)
+	// Stored inline (the layout's test): an unsized `T[]` field is a pointer.
+	return t != 0 && is_fixed_array(t) && (type_pool.at(t).storage_kind as int) == N_stack_array && type_is_view(t) != TRI_TRUE && !type_pool.at(t).is_nullable_array
+}
+
+// Whether `arg` is a value of a `mv enum` with payloads (it owns them).
+pub func arg_is_owning_enum = (int arg, int status, out bool) {
+	const type_ = type_from_value_node(arg, status)
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable || type_pool.at(type_).is_ref {
+		return false
+	}
+	return mv_type_error__some(status_pool.at(status).enums, type_)
+}
+
+// The facts of one path entry as bound expressions (`key >= 2`, `key < n`).
+pub func path_entry_bounds = (string key, int entry, mv out List<int>) {
+	var out_ = List<int>()
+	const lo = path_bounds_pool.at(entry).range_lower
+	const hi = path_bounds_pool.at(entry).range_upper
+	if lo != NO_INT && hi == (lo + 1) {
+		const unused = path_entry_bounds__add(ref out_, key, N_990, mixed.number(lo))
+	} else {
+		if lo != NO_INT {
+			const unused2 = path_entry_bounds__add(ref out_, key, N_989, mixed.number(lo))
+		}
+		if hi != NO_INT {
+			const unused3 = path_entry_bounds__add(ref out_, key, N_986, mixed.number(hi))
+		}
+	}
+	const int list = path_bounds_pool.at(entry).lower
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.place_at(list, i)
+		const unused4 = path_entry_bounds__add(ref out_, key, N_988, mixed.text_at(e))
+	}
+	const int list2 = path_bounds_pool.at(entry).lower_inclusive
+	var i2 = 0
+	while i2 < strs.length(list2); i2 += 1 {
+		const e2 = strs.place_at(list2, i2)
+		const unused5 = path_entry_bounds__add(ref out_, key, N_989, mixed.text_at(e2))
+	}
+	const int list3 = path_bounds_pool.at(entry).upper
+	var i3 = 0
+	while i3 < strs.length(list3); i3 += 1 {
+		const e3 = strs.place_at(list3, i3)
+		const unused6 = path_entry_bounds__add(ref out_, key, N_986, mixed.text_at(e3))
+	}
+	const int list4 = path_bounds_pool.at(entry).upper_inclusive
+	var i4 = 0
+	while i4 < strs.length(list4); i4 += 1 {
+		const e4 = strs.place_at(list4, i4)
+		const unused7 = path_entry_bounds__add(ref out_, key, N_987, mixed.text_at(e4))
+	}
+	return mv out_
+}
+
+pub func path_entry_bounds__add = (ref List<int> out_, string key, int op, int e, out int) {
+	out_.push(new_operation_node(0, op, path_to_node(key), string_to_node("\{mixed.show(e)}")))
+	return NO_INT
+}
+
+// A `mv Array<T>` parameter: the callee takes the heap buffer and frees it.
+pub func param_is_mv_array = (int type_, out bool) {
+	return (type_pool.at(type_).storage_kind as int) == N_heap_array && !type_pool.at(type_).is_ref && type_is_view(type_) != TRI_TRUE && type_pool.at(type_).elem == 0 && !type_pool.at(type_).is_nullable_array
+}
+
+// A named local holding its own heap array (not a fixed-size array, which
+//  the call copies, nor a compiler temp, which is dying anyway).
+pub func arg_is_owned_heap_array = (int arg, int status, out bool) {
+	if node_pool.at(arg).value_text == 0 || strs.text(node_pool.at(arg).value_text).starts_with("_") {
+		return false
+	}
+	const binding = arg_is_owned_heap_array__find_last(status_pool.at(status).values, arg)
+	const int type_ = stack_value_pool.at(binding).type_
+	return type_ != 0 && (type_pool.at(type_).storage_kind as int) == N_heap_array && !type_pool.at(type_).is_ref && type_is_view(type_) != TRI_TRUE && type_pool.at(type_).elem == 0 && !type_pool.at(type_).is_nullable_array
+}
+
+pub func arg_is_owned_heap_array__find_last = (int list, int arg, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at(arg).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Whether a heap `Array<T>` argument temp bound to `func_param` can keep its
+// buffer in the caller's frame: the parameter borrows it (not `mv`, which
+// hands the buffer to the callee, and not `ref`, through which the callee
+// could replace it), the array is flat with scalar or string elements, and
+// its compile-time length keeps it within STACK_ARRAY_MAX_BYTES.
+pub func stack_array_arg = (int func_param, int param_type, out bool) {
+	if func_param == 0 || node_shared_pool.at(func_param).is_moved || parameter_node_pool.at(func_param).is_ref || type_pool.at(node_pool.at(func_param).type_).is_ref {
+		return false
+	}
+	return stack_array_buffer_eligible(param_type)
+}
+
+// An `AsyncScoped` value (a started `Task`, or a closure capturing one) can't
+// be moved into a container that outlives the `async` block it belongs to:
+// `outer.push(t)` or `stash(ref outer, mv t)` inside the block keeps the task
+// past the join that waits for it, the same escape as `outer = t`. The
+// container is a `ref self` receiver, or a `ref` argument, whose root variable
+// is declared outside the innermost `async` block (a parameter counts) and
+// whose type can hold the value: `wait_on(ref count, mv t)` with an `int` count
+// is fine. The signature alone decides, so an edit to the callee's body can't
+// break its callers; one that only reads the container takes it without `ref`.
+// Library code is trusted (the combinators keep their inputs).
+pub func enforce_async_scoped_receiver = (
+	int node,
+	int func_,
+	int self_offset,
+	int self_target,
+	int status
+) {
+	if !has_number(ints.length_or_none(status_pool.at(status).nursery_scope_depths)) || (node_shared_pool.at((status_pool.at(status).current_function as int)).is_library as int) == TRI_TRUE {
+		return
+	}
+	// The containers this call can store into (`param`: the callee's name for
+	// one passed as an argument).
+	var containers = List<int>()
+	const receiver = root_name(self_target)
+	if self_target != 0 && declared_outside_block(strs.find_place(receiver), status) {
+		const self_param_ = bind_default_clone__find(node_shared_pool.at(func_).params)
+		if self_param_ == 0 || parameter_node_pool.at(self_param_).is_ref || type_pool.at(node_pool.at(self_param_).type_).is_ref {
+			containers.push(make_name_type_param_rec_name_type_(
+				name = strs.place(receiver),
+				type_ = type_from_value_node(self_target, status),
+			))
+		}
+	}
+	const int list = node_shared_pool.at(node).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = i
+		const arg = ints.at(list, i)
+		const func_param = ints.at(node_shared_pool.at(func_).params, i2 + self_offset)
+		if !type_pool.at(node_pool.at(func_param).type_).is_ref || parameter_node_pool.at(func_param).is_self_param {
+			continue
+		}
+		const name = root_name(arg)
+		if declared_outside_block(strs.find_place(name), status) {
+			containers.push(make_name_type_param_rec(
+				name = strs.place(name),
+				type_ = (node_pool.at(func_param).type_ as int),
+				param = (node_pool.at(func_param).name as int),
+			))
+		}
+	}
+	const into = enforce_async_scoped_receiver__find(containers, status)
+	if into == 0 {
+		return
+	}
+	const hint = (if has_name(name_type_param_rec_pool.at(into).param) -> " (if '\{strs.text(node_pool.at(func_).name)}' only reads '\{strs.text(name_type_param_rec_pool.at(into).param)}', declare it without 'ref')" else -> "")
+	const int list2 = node_shared_pool.at(node).params
+	var i3 = 0
+	while i3 < ints.length(list2); i3 += 1 {
+		const i4 = i3
+		const arg2 = ints.at(list2, i3)
+		const func_param2 = ints.at(node_shared_pool.at(func_).params, i4 + self_offset)
+		if !node_shared_pool.at(func_param2).is_moved || !holds_async_scoped(arg2, status) {
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"outlives_async_block",
+			"'\{strs.text(name_type_param_rec_pool.at(into).name)}' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block\{hint}",
+			node_pool.at(arg2).start,
+		)
+	}
+}
+
+pub func enforce_async_scoped_receiver__find = (List<int> list, int status, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		if can_hold_async_scoped(name_type_param_rec_pool.at(c).type_, status) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// Whether the variable or field a `ref T?` argument names is declared `T?`
+//  (whatever it's known to hold here).
+pub func place_holds_null = (int arg, int status, out bool) {
+	if (node_pool.at(arg).node_type as int) == N_value {
+		const int name = node_pool.at(arg).value_text
+		const value = ultimate_owner__find_last(status_pool.at(status).values, name)
+		return value == 0 || !(!type_pool.at(stack_value_pool.at(value).type_).is_nullable)
+	}
+	if (node_pool.at(arg).node_type as int) != N_access {
+		return true
+	}
+	const access = arg
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+		return true
+	}
+	const int field_name = node_pool.at((node_pool.at(access).access as int)).name
+	const owner = mono_type_name(mixed.object(
+		type_from_value_node(node_pool.at(access).target, status),
+		REC_TYPE,
+	))
+	const field = swapped_field__find(
+		node_extra_pool.at(list_last(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(owner),
+		))).fields,
+		field_name,
+	)
+	return field == 0 || !(!type_pool.at(node_pool.at(field).type_).is_nullable)
+}
+
+// The packed arguments of a variadic call are borrowed (but for a `mv` pack's), so a string built in
+// one (`log.info("up", ["port", "\{port}"])`) has no owner: hold it in a
+// `_param_N` temp, as an ordinary string argument is, that frees it.
+pub func hoist_variadic_values = (int pack, bool is_moved_, int status) {
+	{
+		var i = 0
+		while i < ints.length(array_values_node_pool.at(pack).values); i += 1 {
+			const at_ = ints.length(status_pool.at(status).allocations)
+			const element = ints.at(array_values_node_pool.at(pack).values, i)
+			if (node_pool.at(element).node_type as int) == N_func_call && strs.text(node_pool.at(element).name).starts_with("_Tuple_") {
+				{
+					var k = 0
+					while k < ints.length(node_shared_pool.at(element).params); k += 1 {
+						hoist_variadic_values__hoist(
+							status,
+							is_moved_,
+							node_shared_pool.at(element).params,
+							k,
+						)
+
+					}
+				}
+				keep_values_first(array_values_node_pool.at(pack).values, i, at_, status)
+			} else {
+				hoist_variadic_values__hoist(
+					status,
+					is_moved_,
+					array_values_node_pool.at(pack).values,
+					i,
+				)
+			}
+
+		}
+	}
+}
+
+pub func hoist_variadic_values__hoist = (int status, bool is_moved_, int values, int i) {
+	const value = ints.at(values, i)
+	if (node_pool.at(value).node_type as int) == N_value {
+		return
+	}
+	const type_ = type_from_value_node(value, status)
+	if !has_name(type_pool.at(type_).name) || type_is_view(type_) == TRI_TRUE || type_is_array(type_) == TRI_TRUE {
+		return
+	}
+	// So has a struct that a branch makes, or a call in a borrowed pack.
+	const is_made = (node_pool.at(value).node_type as int) == N_if || (node_pool.at(value).node_type as int) == N_match || (node_pool.at(value).node_type as int) == N_switch || (!is_moved_ && (node_pool.at(value).node_type as int) == N_func_call && !type_pool.at(type_).is_ref)
+	const is_struct = is_made && elements_need_copy__some(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono_type_name(mixed.object(type_, REC_TYPE))),
+	))
+	if (if is_moved_ -> !is_struct else -> (type_pool.at(type_).name as int) != N_string && !is_struct) {
+		return
+	}
+	const name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+	const temp = new_declaration_node(
+		node_pool.at(value).start,
+		N_private,
+		N_const,
+		strs.place(name),
+		type_,
+		value,
+	)
+	if borrows_coalesce(value, status) {
+		declaration_node_pool.edit(temp).transferred_to_outer = true
+	}
+	const at_ = ints.length(status_pool.at(status).allocations)
+	ints.push(status_pool.at(status).allocations, temp)
+	const held = new_value_node(node_pool.at(value).start, name, type_)
+	// A `mv` pack's callee frees what it is given.
+	if is_moved_ {
+		put_node_is_moved(held, true)
+	}
+	ints.set(values, i, held)
+	keep_values_first(values, i, at_, status)
+}
+
+pub func argument_name = (string param_name, out string) {
+	return ARGUMENT_PREFIX + param_name
+}
+
+// `constraint` with the caller's own expressions for the parameters it names, or
+// undefined if one has none (it changed since, or was a value with no name).
+pub func in_callers_words = (
+	int constraint,
+	List<int> args,
+	int arg_nodes,
+	string self_id,
+	out int
+) {
+	const names_ = dicts.new()
+	const lent_names_ = LentDict(id = names_)
+	var i = 0
+	while i < args.length; i += 1 {
+		const parts_ = args.at_or(i, 0)
+		const int name_place = stack_value_pool.at(parts_).name
+		const name = strs.text(name_place).copy()
+		const node = dicts.get_id(arg_nodes, name_place)
+		if node != 0 {
+			const unused = dicts.set_id(
+				names_,
+				strs.place(text_slice(name, ARGUMENT_PREFIX.length)),
+				node,
+			)
+		}
+	}
+	if has_text(self_id) && self_id != SAVED_RECEIVER && regexes.test(
+		regex(101, "^[A-Za-z_]\\w*(\\.\\w+)*$", ""),
+		self_id,
+	) {
+		const unused2 = dicts.set_id(names_, N_self, string_to_node(self_id))
+	}
+	return (if in_callers_words__is_known(
+		names_,
+		constraint,
+	) -> substitute_constraint(constraint, "out", names_) else -> 0)
+}
+
+pub func in_callers_words__every = (int list, int names_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(in_callers_words__is_known(names_, ints.at(list, i))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func in_callers_words__is_known = (int names_, int node, out bool) {
+	var brief1 = LentInts(id = 0)
+	return (if (node_pool.at(node).node_type as int) == N_value && regexes.test(
+		regex(61, "^[A-Za-z_]", ""),
+		strs.text(node_pool.at(node).value_text),
+	) -> dicts.has_id(names_, node_pool.at(node).value_text) else -> in_callers_words__every(brief1.hold(child_nodes(node)), names_))
+}
+
+// Report the constraint of `func_param` unless the call proves it. `args` holds
+// the facts of the arguments so far, `arg_nodes` the arguments. `arg` is undefined
+// for a constraint on `self` itself. True if it is proved.
+pub func check_argument_constraint = (
+	int func_param,
+	int constraint,
+	int arg,
+	List<int> args,
+	int arg_nodes,
+	int receiver,
+	int status,
+	out bool
+) {
+	var kept = ""
+	var arg_nodes2 = arg_nodes
+	// A null has nothing to satisfy: the constraint is about the value.
+	if (node_pool.at(arg).node_type as int) == N_value && (node_pool.at(arg).value_text as int) == N_null {
+		return true
+	}
+	const arg_start = (if node_pool.at(arg).start != NO_INT -> node_pool.at(arg).start else -> constraint_receiver_pool.at(receiver).start)
+	const saved_values_length = ints.length(status_pool.at(status).values)
+	const names_ = dicts.new()
+	const lent_names_ = LentDict(id = names_)
+	var i = 0
+	while i < args.length; i += 1 {
+		const facts = args.at_or(i, 0)
+		ints.push(status_pool.at(status).values, copy_stack_value(facts))
+		const unused = dicts.set_id(
+			names_,
+			strs.place(text_slice(
+				strs.text(stack_value_pool.at(facts).name),
+				ARGUMENT_PREFIX.length,
+			)),
+			new_value_node(
+				arg_start,
+				strs.text(stack_value_pool.at(facts).name).copy(),
+				stack_value_pool.at(facts).type_,
+			),
+		)
+	}
+	// Push self so constraints can reference self.length
+	const int self_id_place = constraint_receiver_pool.at(receiver).id
+	const self_id = strs.text(self_id_place).copy()
+	const int self_type = constraint_receiver_pool.at(receiver).type_
+	if has_name(self_id_place) && self_id_place != N_965 && self_type != 0 {
+		// self_path is the full access path (e.g. "self.items" for
+		// `self.items.load_int(...)`), so self.cap resolves correctly
+		// to "self.items.cap" when matching against flow bounds.
+		// Inherit the resolved base's flow bounds: the synthetic self
+		// otherwise SHADOWS the real declaration (findLast hits this
+		// entry first), hiding guard facts recorded on it — e.g. a
+		// method-body `if self.text.length >= 2` fact consulted as
+		// `self.length` at a `self.text.slice(0, 2)` call site.
+		const self_path_or_value = self_id.copy()
+		const self_base = check_argument_constraint__find_last(
+			status_pool.at(status).values,
+			self_path_or_value,
+		)
+		// A string-literal receiver (`"abc".slice(1, 2)`) has no
+		// variable to inherit facts from, but its compile-time byte
+		// length is exactly what `self.length` constraints need.
+		const literal_known_length = (if self_path_or_value.starts_with("\"") -> string_literal_length(self_path_or_value) else -> NO_INT)
+		// A field-path receiver (`f.ships`): the base's path facts are
+		// keyed by the caller-side path (`f.ships.length` — recorded by
+		// `if f.ships.length > 1` guards and narrowed by the modeled
+		// mutators). The substituted constraint asks for `self.length`,
+		// so the synthetic self must see those facts under its OWN path
+		// — otherwise `f.ships.at(0)` can never discharge its contract.
+		// A bare receiver's facts (`xs.length`) are renamed the same way.
+		var synthetic_path_bounds = rename_path_bounds(
+			stack_value_pool.at(self_base).path_bounds,
+			self_path_or_value,
+			"self",
+		)
+		if literal_known_length != NO_INT {
+			synthetic_path_bounds = dicts.duplicate(synthetic_path_bounds)
+			const unused2 = dicts.set_id(
+				synthetic_path_bounds,
+				N_1257,
+				make_path_bounds_range_lower_range_upper(
+					range_lower = literal_known_length,
+					range_upper = literal_known_length + 1,
+				),
+			)
+		}
+		ints.push(
+			status_pool.at(status).values,
+			make_stack_value_14(
+				declaration = N_const,
+				name = N_self,
+				type_ = self_type,
+				is_set = TRI_TRUE,
+				alias_of = strs.place(self_path_or_value),
+				range_lower = stack_value_pool.at(self_base).range_lower,
+				range_upper = stack_value_pool.at(self_base).range_upper,
+				upper_bound_exprs = (if stack_value_pool.at(self_base).upper_bound_exprs != 0 -> strs.duplicate(stack_value_pool.at(self_base).upper_bound_exprs) else -> 0),
+				lower_bound_exprs = (if stack_value_pool.at(self_base).lower_bound_exprs != 0 -> strs.duplicate(stack_value_pool.at(self_base).lower_bound_exprs) else -> 0),
+				upper_bound_inclusive_exprs = (if stack_value_pool.at(self_base).upper_bound_inclusive_exprs != 0 -> strs.duplicate(stack_value_pool.at(self_base).upper_bound_inclusive_exprs) else -> 0),
+				lower_bound_inclusive_exprs = (if stack_value_pool.at(self_base).lower_bound_inclusive_exprs != 0 -> strs.duplicate(stack_value_pool.at(self_base).lower_bound_inclusive_exprs) else -> 0),
+				upper_bound_expr = (stack_value_pool.at(self_base).upper_bound_expr as int),
+				lower_bound_expr = (stack_value_pool.at(self_base).lower_bound_expr as int),
+				path_bounds = synthetic_path_bounds,
+			),
+		)
+		if regexes.test(regex(101, "^[A-Za-z_]\\w*(\\.\\w+)*$", ""), self_id) {
+			const node = string_to_node(self_id)
+			arg_nodes2 = dicts.set_id(dicts.brief(dicts.duplicate(arg_nodes2)), N_self, node)
+			// What a string was declared to hold: `w.name.at(0)` for a `name` with a length.
+			if (type_pool.at(self_type).name as int) == N_string {
+				add_declared_facts(
+					ints.last(status_pool.at(status).values),
+					node,
+					make_lower_upper_rec(),
+					status,
+				)
+			}
+		}
+	}
+	const renamed = substitute_constraint(constraint, "out", names_)
+	// The arguments are the caller's: look their fields up without the names above.
+	const named_ = ints.splice(
+		status_pool.at(status).values,
+		saved_values_length,
+		ints.length(status_pool.at(status).values),
+		0,
+	)
+	const lent_named_ = LentInts(id = named_)
+	const fields = check_argument_constraint__flat_map(
+		tuple_sh_entries(arg_nodes2),
+		named_,
+		renamed,
+		status,
+	)
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	const unused3 = ints.extend(
+		status_pool.at(status).values,
+		brief2.hold(ints.extend(ints.duplicate(named_), brief1.hold(ints.from_list(fields)))),
+	)
+	var satisfied = evaluate_const_condition(renamed, status)
+	var brief3 = LentInts(id = 0)
+	const unproved = if mixed.as_flag(satisfied) -> List<int>() else -> check_argument_constraint__filter(
+		brief3.hold(terms_of(constraint)),
+		names_,
+		status,
+	)
+	ints.truncate(status_pool.at(status).values, saved_values_length)
+	if satisfied == 0 || mixed.says_at(satisfied, N_unsafe) {
+		const actual = in_callers_words(constraint, args, arg_nodes2, self_id)
+		const read = (if actual != 0 -> read_constructed(actual, status) else -> 0)
+		switch {
+			case read != 0 && proves_linearly(read, status) {
+				satisfied = mixed.flag(true)
+			}
+			case read != 0 && read != actual {
+				satisfied = evaluate_const_condition(read, status)
+			}
+		}
+	}
+	const constraint_source = expression_to_source(constraint)
+	const suffix = (if has_text(constraint_source) -> "\n  \{constraint_source}" else -> "")
+	switch {
+		case mixed.same(satisfied, mixed.flag(false)) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"parameter_constraint_not_satisfied",
+				"Parameter constraint not satisfied: \{strs.text(node_pool.at(func_param).name)}\{suffix}\{check_argument_constraint__note(unproved, args, arg_nodes2, self_id, status, constraint)}",
+				arg_start,
+			)
+		}
+		case satisfied == 0 {
+			// Constraint can't be verified at compile time (e.g. runtime variable index).
+			// For ARRAY, STRING, and BUFFER index access, an unverifiable index is a
+			// real out-of-bounds risk — the backends emit UNCHECKED strided loads
+			// (`load_int`/`store_int`/`load`/`store`) — so we REQUIRE the caller
+			// to prove the bound (e.g. a `while i < buf.cap` loop or `if i < buf.cap`
+			// guard). `Buffer.cap` is a normal pub property, so the programmer can
+			// hoist the guard outside the loop when the bound is loop-invariant.
+			// Other unverifiable constraints (e.g. on a List/LinkedList/Graph `.at`
+			// accessor whose bound references `self.count`) also error unless the
+			// call is inside a trusted core library method. This includes calls
+			// to `internal` primitives from non-library code — the carve-out is
+			// keyed on the ENCLOSING function's trust only.
+			const inside_core = is_inside_core_method(status)
+			if !inside_core {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"parameter_constraint_not_verified",
+					"Parameter constraint cannot be verified: \{strs.text(node_pool.at(func_param).name)}\{suffix}\{(if keep_text(ref kept, (if arg != 0 -> overflow_note(arg, status) else -> NO_STR.copy())) -> kept.copy() else -> check_argument_constraint__note(unproved, args, arg_nodes2, self_id, status, constraint))}",
+					arg_start,
+				)
+			}
+		}
+		case mixed.says_at(satisfied, N_unsafe) {
+			// The index is bounded by an INCLUSIVE upper bound that coincides
+			// with the constraint's upper limit (e.g. `while i <= arr.length`
+			// guarding `arr.at(i)`). That bound does NOT guarantee `i < length`,
+			// so the access can read/write one element past the end. This is a
+			// provable off-by-one, so reject it for every type (core or not).
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"parameter_constraint_not_satisfied",
+				"Parameter constraint not satisfied: \{strs.text(node_pool.at(func_param).name)}\{suffix}\{check_argument_constraint__note(unproved, args, arg_nodes2, self_id, status, constraint)}",
+				arg_start,
+			)
+		}
+	}
+	return mixed.as_flag(satisfied)
+}
+
+pub func check_argument_constraint__find_last = (int list, string self_path_or_value, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		if (stack_value_pool.at(v).name as int) == strs.place_at(
+			brief1.hold(text_split(self_path_or_value, ".")),
+			0,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_argument_constraint__flat_map_each = (
+	int named_,
+	int renamed,
+	int status,
+	int given,
+	mv out List<int>
+) {
+	const int name = tuple_sh_pool.at(given).f0
+	const int node = tuple_sh_pool.at(given).f1
+	const entry = ultimate_owner__find_last(named_, name)
+	return if entry != 0 -> field_facts(renamed, node, entry, status) else -> List<int>()
+}
+
+pub func check_argument_constraint__flat_map = (
+	List<int> list,
+	int named_,
+	int renamed,
+	int status,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		list_extend(
+			ref made,
+			check_argument_constraint__flat_map_each(named_, renamed, status, list.at_or(i, 0)),
+		)
+	}
+	return mv made
+}
+
+pub func check_argument_constraint__filter = (int list, int names_, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const term = ints.at(list, i)
+		if !mixed.as_flag(evaluate_const_condition(
+			substitute_constraint(term, "out", names_),
+			status,
+		)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_argument_constraint__map_each = (
+	List<int> args,
+	int arg_nodes,
+	string self_id,
+	int status,
+	int term,
+	out int
+) {
+	const actual = in_callers_words(term, args, arg_nodes, self_id)
+	return (if actual != 0 -> read_constructed(actual, status) else -> 0)
+}
+
+pub func check_argument_constraint__map = (
+	List<int> list,
+	List<int> args,
+	int arg_nodes,
+	string self_id,
+	int status,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(check_argument_constraint__map_each(
+			args,
+			arg_nodes,
+			self_id,
+			status,
+			list.at_or(i, 0),
+		))
+	}
+	return mv made
+}
+
+pub func check_argument_constraint__filter_2 = (List<int> list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const term = list.at_or(i, 0)
+		if term == 0 || !proves_linearly(term, status) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func check_argument_constraint__note = (
+	List<int> unproved,
+	List<int> args,
+	int arg_nodes,
+	string self_id,
+	int status,
+	int constraint,
+	out string
+) {
+	const terms = check_argument_constraint__map(unproved, args, arg_nodes, self_id, status)
+	return proof_note(check_argument_constraint__filter_2(terms, status), constraint, status)
+}

@@ -1,0 +1,1179 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub var SKIP = 0
+
+pub func init_match_patterns = () {
+	SKIP = dicts.of_keys(N_parent, N_scope, N_type, N_resolved_function)
+}
+
+// Whether any arm of `match_node` needs the pattern lowering.
+pub func has_rich_patterns = (int match_node, out bool) {
+	return has_rich_patterns__some(node_extra_pool.at(match_node).cases_list)
+}
+
+pub func has_rich_patterns__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if for_loop_node_pool.at(c).pattern_ref != 0 || node_extra_pool.at(c).guard != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Lower a `match` whose arms use guards, or-patterns, nested/struct patterns
+// or ranges into the plain one-level matches and `if`s the backends already
+// build. A decision tree over the arms (first-row driven, the classic
+// backtracking-free compilation):
+//
+//   - an enum test expands EVERY case the remaining arms mention into one
+//     plain `match` (a `case _` arm holds the arms that don't care), each
+//     case's sub-patterns becoming new columns over the payload bindings;
+//   - a struct pattern expands into its field reads (no test);
+//   - a literal or range tests with an `if` (`v == 1`, `v >= 1 && v < 10`);
+//     a `bool` splits on the value itself;
+//   - an arm whose columns are all settled is a leaf: its body, behind an
+//     `if` when it has a guard (a failed guard falls to the later arms).
+//
+// Bindings are renamed in a clone of each arm body (and guard) to the read
+// of the value they bind, so an arm reached on two paths (or an or-pattern)
+// is checked and built once per path.
+pub func lower_match_patterns = (int match_node, int match_type, int status, bool is_value) {
+	const ctx = make_ctx2(
+		status = status,
+		is_value = is_value,
+		start = node_pool.at(match_node).start,
+		root_type = match_type,
+		failed = false,
+		pristine = dicts.brief(dicts.new()),
+	)
+	const rows = ints.new()
+	const lent_rows = LentInts(id = rows)
+	const int list = node_extra_pool.at(match_node).cases_list
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arm = ints.at(list, i)
+		const pattern = (if for_loop_node_pool.at(arm).pattern_ref != 0 -> (for_loop_node_pool.at(arm).pattern_ref as int) else -> legacy_pattern(arm))
+		var brief1 = LentInts(id = 0)
+		const alts = (if (kind_start_name_rec_pool.at(pattern).kind as int) == N_or -> (kind_start_name_rec_pool.at(pattern).alts as int) else -> brief1.hold(ints.with(
+			ints.new(),
+			pattern,
+		)))
+		if ints.length(alts) > 1 {
+			const names_ = lower_match_patterns__map(alts)
+			const lent_names_ = LentStrs(id = names_)
+			if lower_match_patterns__some(names_, names_) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"or_pattern_bindings_differ",
+					"Every alternative of an or-pattern must bind the same names",
+					kind_start_name_rec_pool.at(pattern).start,
+				)
+				ctx2_pool.edit(ctx).failed = true
+			}
+		}
+		var i2 = 0
+		while i2 < ints.length(alts); i2 += 1 {
+			const alt = ints.at(alts, i2)
+			ints.push(
+				rows,
+				make_row(
+					pats = ints.with(ints.brief(ints.new()), alt),
+					guard = (node_extra_pool.at(arm).guard as int),
+					body = (node_extra_pool.at(arm).branch as int),
+					binds = ints.brief(ints.new()),
+				),
+			)
+		}
+	}
+	if node_shared_pool.at(match_node).else_branch != 0 {
+		ints.push(
+			rows,
+			make_row_2(
+				pats = ints.with(
+					ints.brief(ints.new()),
+					make_kind_start_name_rec_kind_start(
+						kind = N_wild,
+						start = node_pool.at(match_node).start,
+					),
+				),
+				body = (node_shared_pool.at(match_node).else_branch as int),
+				binds = ints.brief(ints.new()),
+			),
+		)
+	}
+	if ctx2_pool.at(ctx).failed {
+		return
+	}
+	// The scrutinee is read once by the root test when that test is the
+	// match itself; any other shape reads it again, so a non-path scrutinee
+	// is bound to a hidden local first.
+	const int value = node_pool.at(match_node).value
+	const pure_ = is_pure_path(value)
+	const root_name_ = "__ms_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+	const root_reads = ints.with(ints.new(), 0)
+	const root = make_occ_make_type_(
+		make = brief_held(hold(
+			0,
+			ints.list(root_reads, if pure_ -> 1 else -> 0, value),
+			strs.with_place(strs.new(), strs.place(root_name_)),
+		)),
+		type_ = match_type,
+	)
+	var brief2 = LentInts(id = 0)
+	const tree = compile(rows, brief2.hold(ints.with(ints.new(), root)), ctx)
+	if ctx2_pool.at(ctx).failed {
+		return
+	}
+	const top = only_statement(tree)
+	const reuses_root = (node_pool.at(top).node_type as int) == N_match && ints.at(
+		root_reads,
+		0,
+	) == 1 && (pure_ || ((node_pool.at((node_pool.at(top).value as int)).node_type as int) == N_value && root_name_ == strs.text(node_pool.at((node_pool.at(top).value as int)).value_text)))
+	if reuses_root {
+		const m = top
+		put_node_cases_list(match_node, node_extra_pool.at(m).cases_list)
+		put_node_else_branch(match_node, node_shared_pool.at(m).else_branch)
+		return
+	}
+	if !pure_ {
+		// const __ms_N = <scrutinee>, declared ahead of the statement.
+		const decl = new_declaration_node(
+			node_pool.at(value).start,
+			N_private,
+			N_const,
+			strs.place(root_name_),
+			clone_type(match_type),
+			value,
+		)
+		ints.push(status_pool.at(status).allocations, decl)
+		ints.push(
+			status_pool.at(status).values,
+			make_stack_value_8(
+				declaration = N_const,
+				name = strs.place(root_name_),
+				type_ = clone_type(match_type),
+				is_set = TRI_TRUE,
+			),
+		)
+		node_pool.edit(match_node).value = new_value_node(
+			node_pool.at(value).start,
+			root_name_,
+		) as int32
+	}
+	put_node_cases_list(match_node, ints.new())
+	put_node_else_branch(match_node, tree)
+}
+
+pub func lower_match_patterns__map = (int list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		strs.push(
+			made,
+			strs.join_places(
+				strs.made_sort_places(strs.places(brief1.hold(dict_keys(bound_names(a))))),
+				",",
+			),
+		)
+	}
+	return made
+}
+
+pub func lower_match_patterns__some = (int list, int names_, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const n = strs.at(list, i).copy()
+		if n != strs.at(names_, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func lower_match_patterns__each = (
+	int root_reads,
+	bool pure_,
+	int value,
+	string root_name_,
+	out int
+) {
+	ints.set(root_reads, 0, ints.at(root_reads, 0) + 1)
+	return (if pure_ -> clone_node(value) else -> new_value_node(
+		node_pool.at(value).start,
+		root_name_,
+	))
+}
+
+// The plain arm's own shape as a pattern (`.x(a, b)` or a value).
+pub func legacy_pattern = (int arm, out int) {
+	const int mv_ = node_extra_pool.at(arm).match_value
+	const start = node_pool.at(mv_).start
+	var case_name = NO_STR.copy()
+	switch {
+		case (node_pool.at(mv_).node_type as int) == N_value && strs.text(node_pool.at(mv_).value_text).starts_with(".") {
+			case_name = text_substring(strs.text(node_pool.at(mv_).value_text), 1)
+		}
+		case (node_pool.at(mv_).node_type as int) == N_access && (node_pool.at((node_pool.at(mv_).access as int)).node_type as int) == N_access_field {
+			case_name = strs.text(node_pool.at((node_pool.at(mv_).access as int)).name).copy()
+		}
+	}
+	if case_name != NO_STR {
+		const args = (if node_shared_pool.at(arm).params_texts != 0 -> legacy_pattern__map(
+			node_shared_pool.at(arm).params_texts,
+			start,
+			arm,
+		) else -> 0)
+		return make_kind_start_name_rec_4(
+			kind = N_case,
+			case_node = mv_,
+			name = strs.place(case_name),
+			args = args,
+			start = start,
+		)
+	}
+	return make_kind_start_name_rec_2(kind = N_value, node = mv_, start = start)
+}
+
+pub func legacy_pattern__map = (int list, int start2, int arm, out int) {
+	var kept = NO_INT
+	const made = ints.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const p = strs.place_at(list, i)
+		const j = i
+		ints.push(
+			made,
+			(if p == N__ -> make_kind_start_name_rec_kind_start(
+				kind = N_wild,
+				start = start2,
+			) else -> make_kind_start_name_rec_5(kind = N_bind, name = p, start = (if keep(ref kept, ints.number_at(node_extra_pool.at(arm).param_starts, j)) != NO_INT -> kept else -> start2))),
+		)
+	}
+	return made
+}
+
+pub func bound_names = (int p, int out_ = 0, out int) {
+	const out_2 = if out_ == 0 -> dicts.brief(dicts.new()) else -> out_
+	match (kind_start_name_rec_pool.at(p).kind as int) {
+		case N_bind {
+			const unused = dicts.add_id(out_2, kind_start_name_rec_pool.at(p).name)
+		}
+		case N_case {
+			const int list = kind_start_name_rec_pool.at(p).args
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const a = ints.at(list, i)
+				const unused2 = bound_names(a, out_2)
+			}
+		}
+		case N_struct {
+			const int list2 = kind_start_name_rec_pool.at(p).fields
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const f = ints.at(list2, i2)
+				const unused3 = bound_names(name_pattern_rec_pool.at(f).pattern, out_2)
+			}
+		}
+		case N_or {
+			const int list3 = kind_start_name_rec_pool.at(p).alts
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const a2 = ints.at(list3, i3)
+				const unused4 = bound_names(a2, out_2)
+			}
+		}
+		case _ {
+		}
+	}
+	return out_2
+}
+
+pub func is_pure_path = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		return regexes.test(
+			regex(98, "^[A-Za-z_]\\w*$", ""),
+			strs.text(node_pool.at(node).value_text),
+		)
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const a = node
+		return (node_pool.at((node_pool.at(a).access as int)).node_type as int) == N_access_field && is_pure_path(node_pool.at(a).target)
+	}
+	return false
+}
+
+pub func only_statement = (int branch, out int) {
+	if ints.length(node_shared_pool.at(branch).statements) != 1 {
+		return 0
+	}
+	const s = ints.at(node_shared_pool.at(branch).statements, 0)
+	return (if (node_pool.at(s).node_type as int) == N_let -> (node_pool.at(s).value as int) else -> s)
+}
+
+pub func wrap = (int node, int ctx, out int) {
+	const branch = new_branch_node(node_pool.at(node).start)
+	ints.push(
+		node_shared_pool.at(branch).statements,
+		(if ctx2_pool.at(ctx).is_value -> new_let_node(
+			node_pool.at(node).start,
+			node,
+		) else -> node),
+	)
+	return branch
+}
+
+pub func is_settled = (int p, out bool) {
+	return (kind_start_name_rec_pool.at(p).kind as int) == N_wild || (kind_start_name_rec_pool.at(p).kind as int) == N_bind
+}
+
+// A copy of `row` with column `i` replaced by `cols` (its sub-columns).
+pub func expand = (int row, int i, int cols, int occ, out int) {
+	const p = ints.at(row_pool.at(row).pats, i)
+	const binds = ints.brief(ints.duplicate(row_pool.at(row).binds))
+	if (kind_start_name_rec_pool.at(p).kind as int) == N_bind {
+		ints.push(
+			binds,
+			new_tuple_shn(
+				kind_start_name_rec_pool.at(p).name,
+				occ_pool.at(occ).make,
+				kind_start_name_rec_pool.at(p).start,
+			),
+		)
+	}
+	var brief1 = LentInts(id = 0)
+	const pats = ints.extend(
+		ints.extend(ints.brief(ints.from_list(ints.slice_list(row_pool.at(row).pats, 0, i))), cols),
+		brief1.hold(ints.slice(row_pool.at(row).pats, i + 1)),
+	)
+	return make_row(
+		pats = pats,
+		guard = (row_pool.at(row).guard as int),
+		body = (row_pool.at(row).body as int),
+		binds = binds,
+	)
+}
+
+pub func compile = (int rows, int occs, int ctx, out int) {
+	if ints.length(rows) == 0 {
+		const statement_scalar = !ctx2_pool.at(ctx).is_value && !compile__some(
+			status_pool.at((ctx2_pool.at(ctx).status as int)).enums,
+			ctx,
+		) && (type_pool.at((ctx2_pool.at(ctx).root_type as int)).name as int) != N_bool
+		if !statement_scalar && !ctx2_pool.at(ctx).failed {
+			add_error(
+				mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+				"non_exhaustive_match_guarded",
+				"Non-exhaustive match: the guarded or refined arms leave values unmatched — add an arm for them (or 'case _')",
+				ctx2_pool.at(ctx).start,
+			)
+			ctx2_pool.edit(ctx).failed = true
+		}
+		return new_branch_node(ctx2_pool.at(ctx).start)
+	}
+	const first = ints.at(rows, 0)
+	const col = compile__find_index(row_pool.at(first).pats)
+	if col == (-1) {
+		// A leaf: every column of the first arm matches. Bind, then run its
+		// body — behind its guard, which falls to the remaining arms.
+		var row = first
+		{
+			var i = 0
+			while i < ints.length(occs); i += 1 {
+				var brief1 = LentInts(id = 0)
+				row = with_row_binds(
+					copy_row(row),
+					row_pool.at(expand(row, i, brief1.hold(ints.new()), ints.at(occs, i))).binds,
+				)
+
+			}
+		}
+		const body = instantiate(row_pool.at(row).body, row_pool.at(row).binds, ctx)
+		if row_pool.at(row).guard == 0 {
+			return body
+		}
+		const guard = instantiate(row_pool.at(row).guard, row_pool.at(row).binds, ctx)
+		var brief2 = LentInts(id = 0)
+		const rest = compile(brief2.hold(ints.slice(rows, 1)), occs, ctx)
+		const if_node = new_if_else_node(node_pool.at(guard).start, guard, body, rest)
+		return wrap(if_node, ctx)
+	}
+	const occ = ints.at(occs, col)
+	const p = ints.at(row_pool.at(first).pats, col)
+	match (kind_start_name_rec_pool.at(p).kind as int) {
+		case N_case {
+			return compile_enum(rows, occs, col, ctx)
+		}
+		case N_struct {
+			return compile_struct(rows, occs, col, ctx)
+		}
+		case N_value, N_range {
+			if (type_pool.at((occ_pool.at(occ).type_ as int)).name as int) == N_bool && (kind_start_name_rec_pool.at(p).kind as int) == N_value && is_bool_literal(kind_start_name_rec_pool.at(p).node) {
+				return compile_bool(rows, occs, col, ctx)
+			}
+			return compile_test(rows, occs, col, ctx)
+		}
+		case _ {
+			add_error(
+				mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+				"or_pattern_not_top_level",
+				"Or-patterns are only supported at the top of an arm",
+				kind_start_name_rec_pool.at(p).start,
+			)
+			ctx2_pool.edit(ctx).failed = true
+			return new_branch_node(ctx2_pool.at(ctx).start)
+		}
+	}
+	return 0
+}
+
+pub func compile__some = (int list, int ctx, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at((ctx2_pool.at(ctx).root_type as int)).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func compile__find_index = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !is_settled(p) {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func compile_enum = (int rows, int occs, int col, int ctx, out int) {
+	const occ = ints.at(occs, col)
+	const enum_node = compile_enum__find_last(
+		status_pool.at((ctx2_pool.at(ctx).status as int)).enums,
+		occ,
+	)
+	if enum_node == 0 {
+		add_error(
+			mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+			"type_not_enum_case",
+			"Type \{(if has_name(type_pool.at((occ_pool.at(occ).type_ as int)).name) -> strs.text(type_pool.at((occ_pool.at(occ).type_ as int)).name).copy() else -> "value")} is not an enum — a case pattern needs one",
+			kind_start_name_rec_pool.at(ints.at(row_pool.at(ints.at(rows, 0)).pats, col)).start,
+		)
+		ctx2_pool.edit(ctx).failed = true
+		return new_branch_node(ctx2_pool.at(ctx).start)
+	}
+	const match_ = new_match_node(ctx2_pool.at(ctx).start, call_held__n(occ_pool.at(occ).make))
+	var names_ = List<int>()
+	var i = 0
+	while i < ints.length(rows); i += 1 {
+		const row = ints.at(rows, i)
+		const p = ints.at(row_pool.at(row).pats, col)
+		if (kind_start_name_rec_pool.at(p).kind as int) == N_case && !names_.contains(kind_start_name_rec_pool.at(p).name) {
+			names_.push(kind_start_name_rec_pool.at(p).name)
+		}
+	}
+	var i2 = 0
+	while i2 < names_.length; i2 += 1 {
+		const name_place = names_.at_or(i2, 0)
+		const name = strs.text(name_place).copy()
+		const enum_case = compile_enum__find(node_extra_pool.at(enum_node).cases_list, name_place)
+		if enum_case == 0 {
+			const at_ = compile_enum__find_2(rows, col, name_place)
+			add_error(
+				mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+				"unknown_enum_case",
+				"Unknown enum case: \{name} on \{strs.text(node_pool.at(enum_node).name)}",
+				kind_start_name_rec_pool.at(ints.at(row_pool.at(at_).pats, col)).start,
+			)
+			ctx2_pool.edit(ctx).failed = true
+			return new_branch_node(ctx2_pool.at(ctx).start)
+		}
+		const arity = ints.length(node_shared_pool.at(enum_case).params)
+		const group = compile_enum__filter(rows, col, name_place)
+		// One payload binding per position: the arms' own name when every
+		// arm binds the same one there, else a hidden name they read.
+		const params = strs.new()
+		const param_starts = ints.new()
+		{
+			var j = 0
+			while j < arity; j += 1 {
+				const at_j = compile_enum__map(group, col, j)
+				const first_bind = at_j.at_or(0, 0)
+				const shared = (kind_start_name_rec_pool.at(first_bind).kind as int) == N_bind && compile_enum__every(
+					at_j,
+					first_bind,
+				)
+				strs.push(
+					params,
+					(if shared -> strs.text(kind_start_name_rec_pool.at(first_bind).name).copy() else -> "__mp_\{bump(ref value_rec_pool.edit(status_pool.at((ctx2_pool.at(ctx).status as int)).var_name_counter).value, 1)}"),
+				)
+				ints.push(
+					param_starts,
+					(if shared -> kind_start_name_rec_pool.at(first_bind).start else -> -1),
+				)
+
+			}
+		}
+		const sub_occs = compile_enum__map_2(params, ctx, enum_case)
+		const sub_rows = ints.new()
+		const lent_sub_rows = LentInts(id = sub_rows)
+		var i3 = 0
+		while i3 < group.length; i3 += 1 {
+			const r = group.at_or(i3, 0)
+			const q = ints.at(row_pool.at(r).pats, col)
+			var cols = 0
+			if (kind_start_name_rec_pool.at(q).kind as int) == N_case {
+				const args = (if kind_start_name_rec_pool.at(q).args != 0 -> (kind_start_name_rec_pool.at(q).args as int) else -> ints.brief(ints.new()))
+				if ints.length(args) > 0 && ints.length(args) != arity {
+					add_error(
+						mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+						"case_binding_count",
+						"Case \{name} expects \{arity} binding(s), got \{ints.length(args)}",
+						kind_start_name_rec_pool.at(q).start,
+					)
+					ctx2_pool.edit(ctx).failed = true
+					return new_branch_node(ctx2_pool.at(ctx).start)
+				}
+				cols = (if ints.length(args) > 0 -> args else -> compile_enum__map_3(params, q))
+			} else {
+				cols = compile_enum__map_3(params, q)
+			}
+			ints.push(sub_rows, expand(r, col, cols, occ))
+		}
+		var brief1 = LentInts(id = 0)
+		var brief2 = LentInts(id = 0)
+		var brief3 = LentInts(id = 0)
+		const branch = compile(
+			sub_rows,
+			brief3.hold(ints.extend(
+				ints.extend(
+					ints.from_list(ints.slice_list(occs, 0, col)),
+					brief1.hold(ints.from_list(sub_occs)),
+				),
+				brief2.hold(ints.slice(occs, col + 1)),
+			)),
+			ctx,
+		)
+		ints.push(
+			node_extra_pool.at(match_).cases_list,
+			make_node_7(
+				match_value = new_value_node(ctx2_pool.at(ctx).start, ".\{name}"),
+				branch = branch,
+				params_texts = params,
+				param_starts = param_starts,
+			),
+		)
+	}
+	if names_.length < ints.length(node_extra_pool.at(enum_node).cases_list) {
+		const rest = compile_enum__map_4(compile_enum__filter_2(rows, col), col, occ)
+		const lent_rest = LentInts(id = rest)
+		if ints.length(rest) > 0 {
+			var brief4 = LentInts(id = 0)
+			var brief5 = LentInts(id = 0)
+			put_node_else_branch(
+				match_,
+				compile(
+					rest,
+					brief5.hold(ints.extend(
+						ints.from_list(ints.slice_list(occs, 0, col)),
+						brief4.hold(ints.slice(occs, col + 1)),
+					)),
+					ctx,
+				),
+			)
+		}
+	}
+	return wrap(match_, ctx)
+}
+
+pub func compile_enum__find_last = (int list, int occ, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at((occ_pool.at(occ).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func compile_enum__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if name == (node_pool.at(c).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func compile_enum__find_2 = (int list, int col, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		if (kind_start_name_rec_pool.at(ints.at(
+			row_pool.at(r).pats,
+			col,
+		)).kind as int) == N_case && name == (kind_start_name_rec_pool.at(ints.at(row_pool.at(r).pats, col)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func compile_enum__filter_each = (int col, int name, int r, out bool) {
+	const q = ints.at(row_pool.at(r).pats, col)
+	return is_settled(q) || ((kind_start_name_rec_pool.at(q).kind as int) == N_case && name == (kind_start_name_rec_pool.at(q).name as int))
+}
+
+pub func compile_enum__filter = (int list, int col, int name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if compile_enum__filter_each(col, name, ints.at(list, i)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func compile_enum__map_each = (int col, int j, int r, out int) {
+	const q = ints.at(row_pool.at(r).pats, col)
+	return (if (kind_start_name_rec_pool.at(q).kind as int) == N_case -> ints.at(
+		kind_start_name_rec_pool.at(q).args,
+		j,
+	) else -> 0)
+}
+
+pub func compile_enum__map = (List<int> list, int col, int j, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(compile_enum__map_each(col, j, list.at_or(i, 0)))
+	}
+	return mv made
+}
+
+pub func compile_enum__every = (List<int> list, int first_bind, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const q = list.at_or(i, 0)
+		if !((kind_start_name_rec_pool.at(q).kind as int) == N_bind && (kind_start_name_rec_pool.at(q).name as int) == (kind_start_name_rec_pool.at(first_bind).name as int)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func compile_enum__each = (int ctx, string param, out int) {
+	return new_value_node(ctx2_pool.at(ctx).start, param)
+}
+
+pub func compile_enum__map_2 = (int list, int ctx, int enum_case, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const param = strs.place_at(list, i)
+		const j = i
+		made.push(make_occ_make_type_(
+			make = brief_held(hold(
+				1,
+				ints.with(ints.new(), ctx),
+				strs.with_place(strs.new(), param),
+			)),
+			type_ = (node_pool.at(ints.at(node_shared_pool.at(enum_case).params, j)).type_ as int),
+		))
+	}
+	return mv made
+}
+
+pub func compile_enum__map_3 = (int list, int q, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		ints.push(
+			made,
+			make_kind_start_name_rec_kind_start(
+				kind = N_wild,
+				start = kind_start_name_rec_pool.at(q).start,
+			),
+		)
+	}
+	return made
+}
+
+pub func compile_enum__filter_2 = (int list, int col, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		if is_settled(ints.at(row_pool.at(r).pats, col)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func compile_enum__map_4 = (List<int> list, int col, int occ, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		var brief1 = LentInts(id = 0)
+		ints.push(made, expand(r, col, brief1.hold(ints.new()), occ))
+	}
+	return made
+}
+
+pub func compile_struct = (int rows, int occs, int col, int ctx, out int) {
+	const occ = ints.at(occs, col)
+	const struct_ = list_last(structs_named(
+		status_pool.at((ctx2_pool.at(ctx).status as int)).structs,
+		type_pool.at((occ_pool.at(occ).type_ as int)).name,
+	))
+	if struct_ == 0 {
+		add_error(
+			mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+			"type_not_struct",
+			"Type \{(if has_name(type_pool.at((occ_pool.at(occ).type_ as int)).name) -> strs.text(type_pool.at((occ_pool.at(occ).type_ as int)).name).copy() else -> "value")} is not a struct — a '[field]' pattern needs one",
+			kind_start_name_rec_pool.at(ints.at(row_pool.at(ints.at(rows, 0)).pats, col)).start,
+		)
+		ctx2_pool.edit(ctx).failed = true
+		return new_branch_node(ctx2_pool.at(ctx).start)
+	}
+	const fields = compile_struct__filter(node_extra_pool.at(struct_).fields)
+	const field_occs = compile_struct__map(fields, ctx, occ)
+	const sub_rows = ints.new()
+	const lent_sub_rows = LentInts(id = sub_rows)
+	var i = 0
+	while i < ints.length(rows); i += 1 {
+		const r = ints.at(rows, i)
+		const q = ints.at(row_pool.at(r).pats, col)
+		const cols = compile_struct__map_2(fields, q)
+		const lent_cols = LentInts(id = cols)
+		switch {
+			case (kind_start_name_rec_pool.at(q).kind as int) == N_struct {
+				const int list = kind_start_name_rec_pool.at(q).fields
+				var i2 = 0
+				while i2 < ints.length(list); i2 += 1 {
+					const f = ints.at(list, i2)
+					const index = compile_struct__find_index(fields, f)
+					if index == (-1) {
+						add_error(
+							mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+							"no_such_field",
+							"Struct \{strs.text(node_pool.at(struct_).name)} has no field '\{strs.text(name_pattern_rec_pool.at(f).name)}'",
+							kind_start_name_rec_pool.at(name_pattern_rec_pool.at(f).pattern).start,
+						)
+						ctx2_pool.edit(ctx).failed = true
+						return new_branch_node(ctx2_pool.at(ctx).start)
+					}
+					ints.set(cols, index, name_pattern_rec_pool.at(f).pattern)
+				}
+			}
+			case !is_settled(q) {
+				add_error(
+					mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+					"struct_pattern_needs_fields",
+					"A struct value is matched by its fields — use '[field = pattern]'",
+					kind_start_name_rec_pool.at(q).start,
+				)
+				ctx2_pool.edit(ctx).failed = true
+				return new_branch_node(ctx2_pool.at(ctx).start)
+			}
+		}
+		ints.push(sub_rows, expand(r, col, cols, occ))
+	}
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	var brief3 = LentInts(id = 0)
+	return compile(
+		sub_rows,
+		brief3.hold(ints.extend(
+			ints.extend(
+				ints.from_list(ints.slice_list(occs, 0, col)),
+				brief1.hold(ints.from_list(field_occs)),
+			),
+			brief2.hold(ints.slice(occs, col + 1)),
+		)),
+		ctx,
+	)
+}
+
+pub func compile_struct__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).node_type as int) == N_declare {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func compile_struct__each = (int ctx, int occ, int f, out int) {
+	return new_access_node(
+		ctx2_pool.at(ctx).start,
+		call_held__n(occ_pool.at(occ).make),
+		new_access_field_node(ctx2_pool.at(ctx).start, node_pool.at(f).name),
+	)
+}
+
+pub func compile_struct__map = (List<int> list, int ctx, int occ, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		made.push(make_occ_make_type_(
+			make = brief_held(hold(2, ints.list(ctx, occ, f2), 0)),
+			type_ = (node_pool.at(f2).type_ as int),
+		))
+	}
+	return mv made
+}
+
+pub func compile_struct__map_2 = (List<int> list, int q, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(
+			made,
+			make_kind_start_name_rec_kind_start(
+				kind = N_wild,
+				start = kind_start_name_rec_pool.at(q).start,
+			),
+		)
+	}
+	return made
+}
+
+pub func compile_struct__find_index = (List<int> list, int f2, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const d = list.at_or(i, 0)
+		if (node_pool.at(d).name as int) == (name_pattern_rec_pool.at(f2).name as int) {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func is_bool_literal = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_value && list_of(
+		N_true,
+		N_false,
+	).contains(node_pool.at(node).value_text)
+}
+
+pub func compile_bool = (int rows, int occs, int col, int ctx, out int) {
+	const occ = ints.at(occs, col)
+	var brief1 = LentInts(id = 0)
+	const rest_occs = ints.extend(
+		ints.from_list(ints.slice_list(occs, 0, col)),
+		brief1.hold(ints.slice(occs, col + 1)),
+	)
+	const lent_rest_occs = LentInts(id = rest_occs)
+	var brief2 = LentInts(id = 0)
+	var brief3 = LentInts(id = 0)
+	const if_node = new_if_else_node(
+		ctx2_pool.at(ctx).start,
+		call_held__n(occ_pool.at(occ).make),
+		compile(brief2.hold(compile_bool__side(rows, col, occ, N_true)), rest_occs, ctx),
+		compile(brief3.hold(compile_bool__side(rows, col, occ, N_false)), rest_occs, ctx),
+	)
+	return wrap(if_node, ctx)
+}
+
+pub func compile_bool__filter_each = (int col, int want, int r, out bool) {
+	const q = ints.at(row_pool.at(r).pats, col)
+	return is_settled(q) || ((kind_start_name_rec_pool.at(q).kind as int) == N_value && is_bool_literal(kind_start_name_rec_pool.at(q).node) && want == (node_pool.at((kind_start_name_rec_pool.at(q).node as int)).value_text as int))
+}
+
+pub func compile_bool__filter = (int list, int col, int want, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if compile_bool__filter_each(col, want, ints.at(list, i)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func compile_bool__side = (int rows, int col, int occ, int want, out int) {
+	return compile_enum__map_4(compile_bool__filter(rows, col, want), col, occ)
+}
+
+pub func pattern_key = (int p, out string) {
+	if (kind_start_name_rec_pool.at(p).kind as int) == N_value {
+		const v = pattern_key__lit(kind_start_name_rec_pool.at(p).node)
+		return (if v == NO_STR -> NO_STR.copy() else -> "=\{v}")
+	}
+	if (kind_start_name_rec_pool.at(p).kind as int) == N_range {
+		const lo = pattern_key__lit(kind_start_name_rec_pool.at(p).low)
+		const hi = pattern_key__lit(kind_start_name_rec_pool.at(p).high)
+		return (if lo == NO_STR || hi == NO_STR -> NO_STR.copy() else -> "\{lo}..\{(if kind_start_name_rec_pool.at(p).inclusive -> "=" else -> "")}\{hi}")
+	}
+	return NO_STR.copy()
+}
+
+pub func pattern_key__lit = (int n, out string) {
+	return (if (node_pool.at(n).node_type as int) == N_value -> strs.text(node_pool.at(n).value_text).copy() else -> NO_STR.copy())
+}
+
+pub func compile_test = (int rows, int occs, int col, int ctx, out int) {
+	const occ = ints.at(occs, col)
+	const p = mixed.object(
+		ints.at(row_pool.at(ints.at(rows, 0)).pats, col),
+		REC_KIND_START_NAME_REC,
+	)
+	const key = pattern_key(mixed.as_object(p, REC_KIND_START_NAME_REC))
+	// Test passed: arms with the same pattern (and arms that don't care)
+	// settle the column; an arm with another test keeps it — that test may
+	// still hold, and is re-tested if the arm is reached.
+	const then_rows = compile_test__map(rows, col, p, occ, key)
+	const lent_then_rows = LentInts(id = then_rows)
+	const then_branch = compile(then_rows, occs, ctx)
+	// Test failed: arms with this exact pattern can't match.
+	const else_rows = compile_test__filter(rows, col, p, key)
+	const lent_else_rows = LentInts(id = else_rows)
+	const else_branch = compile(else_rows, occs, ctx)
+	const if_node = new_if_else_node(
+		ctx2_pool.at(ctx).start,
+		test_condition(p, occ, ctx),
+		then_branch,
+		else_branch,
+	)
+	return wrap(if_node, ctx)
+}
+
+pub func compile_test__same = (int p, string key, int q, out bool) {
+	return mixed.same(
+		mixed.object(q, REC_KIND_START_NAME_REC),
+		p,
+	) || (key != NO_STR && pattern_key(q) == key)
+}
+
+pub func compile_test__map = (int list, int col, int p, int occ, string key, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		ints.push(
+			made,
+			(if is_settled(ints.at(
+				row_pool.at(r).pats,
+				col,
+			)) || compile_test__same(p, key, ints.at(row_pool.at(r).pats, col)) -> expand(r, col, brief1.hold(ints.with(ints.new(), make_kind_start_name_rec_kind_start(kind = N_wild, start = mixed.as_number(any_start(p))))), occ) else -> r),
+		)
+	}
+	return made
+}
+
+pub func compile_test__filter = (int list, int col, int p, string key, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		if !compile_test__same(p, key, ints.at(row_pool.at(r).pats, col)) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func test_condition = (int p, int occ, int ctx, out int) {
+	if mixed.text_place(any_kind(p)) == N_value {
+		return new_operation_node(
+			ctx2_pool.at(ctx).start,
+			N_990,
+			call_held__n(occ_pool.at(occ).make),
+			clone_node(mixed.as_node(any_node(p))),
+		)
+	}
+	const low = new_operation_node(
+		ctx2_pool.at(ctx).start,
+		N_989,
+		call_held__n(occ_pool.at(occ).make),
+		clone_node(mixed.as_node(any_low(p))),
+	)
+	const high = new_operation_node(
+		ctx2_pool.at(ctx).start,
+		(if mixed.as_flag(any_inclusive(p)) -> N_987 else -> N_986),
+		call_held__n(occ_pool.at(occ).make),
+		clone_node(mixed.as_node(any_high(p))),
+	)
+	return new_operation_node(ctx2_pool.at(ctx).start, N_985, low, high)
+}
+
+// A clone of `node` with every bound name replaced by its occurrence read.
+pub func instantiate = (int node, int binds, int ctx, out int) {
+	// The first use of an arm's body (or guard) takes the original node —
+	// the common case of an arm reached on one path is checked and built
+	// exactly as written. Later uses clone a pristine copy taken before the
+	// first use's renames.
+	var copy_ = 0
+	const pristine = dicts.get_id(ctx2_pool.at(ctx).pristine, node)
+	if pristine != 0 {
+		copy_ = clone_node(pristine)
+	} else {
+		const unused = dicts.set_id(ctx2_pool.at(ctx).pristine, node, clone_node(node))
+		copy_ = node
+	}
+	var i = 0
+	while i < ints.length(binds); i += 1 {
+		const parts_ = ints.at(binds, i)
+		const int name_place = tuple_shn_pool.at(parts_).f0
+		const name = strs.text(name_place).copy()
+		const int make = tuple_shn_pool.at(parts_).f1
+		const bind_start = tuple_shn_pool.at(parts_).f2
+		const read = call_held__n(make)
+		if (node_pool.at(read).node_type as int) == N_value && name_place == (node_pool.at(read).value_text as int) {
+			continue
+		}
+		if redeclares(copy_, name_place) {
+			add_error(
+				mixed.object(ctx2_pool.at(ctx).status, REC_STATUS),
+				"pattern_binding_redeclared",
+				"The pattern binding '\{name}' is redeclared inside its arm — rename one of them",
+				node_pool.at(node).start,
+			)
+			ctx2_pool.edit(ctx).failed = true
+			continue
+		}
+		substitute(copy_, name, make, bind_start)
+	}
+	return copy_
+}
+
+pub func substitute = (int node, string name, int make, int bind_start) {
+	// The read takes the reference's place; the editor index (lsp/) still
+	// shows the name there, pointing at the binding.
+	substitute__visit_object(name, make, bind_start, mixed.node(node))
+}
+
+pub func substitute__is_ref = (int name, int v, out bool) {
+	return is_ast_node(v) && mixed.text_place(any_node_type(v)) == N_value && name == (node_pool.at(mixed.as_node(v)).value_text as int)
+}
+
+pub func substitute__read_for = (int make, string name, int bind_start, int v, out int) {
+	const read = call_held__n(make)
+	put_node_source_binding(
+		read,
+		make_name_def_start_ref_start_rec(
+			name = strs.place(name),
+			def_start = bind_start,
+			ref_start = node_pool.at(mixed.as_node(v)).start,
+		),
+	)
+	return read
+}
+
+pub func substitute__visit_object = (string name, int make, int bind_start, int obj) {
+	const keys = object_keys(obj)
+	const lent_keys = LentStrs(id = keys)
+	var i = 0
+	while i < strs.length(keys); i += 1 {
+		const key = strs.place_at(keys, i)
+		if dicts.has_id(SKIP, key) {
+			continue
+		}
+		const v = object_get(obj, key)
+		switch {
+			case mixed.is_array(v) {
+				{
+					var i2 = 0
+					while i2 < mixed.length(v); i2 += 1 {
+						switch {
+							case substitute__is_ref(strs.find_place(name), mixed.item(v, i2)) {
+								mixed.set_item(
+									v,
+									i2,
+									mixed.node(substitute__read_for(
+										make,
+										name,
+										bind_start,
+										mixed.item(v, i2),
+									)),
+								)
+							}
+							case mixed.truthy(mixed.item(
+								v,
+								i2,
+							)) && mixed.kind_at(mixed.item(v, i2)) == N_object {
+								substitute__visit_object(name, make, bind_start, mixed.item(v, i2))
+							}
+						}
+
+					}
+				}
+			}
+			case substitute__is_ref(strs.find_place(name), v) {
+				object_set(obj, key, mixed.node(substitute__read_for(make, name, bind_start, v)))
+			}
+			case mixed.truthy(v) && mixed.kind_at(v) == N_object {
+				substitute__visit_object(name, make, bind_start, v)
+			}
+		}
+	}
+}
+
+// Whether `node` declares `name` anywhere (a local, a parameter, a binding).
+pub func redeclares = (int node, int name, out bool) {
+	var found_ = false
+	redeclares__visit(ref found_, name, mixed.node(node))
+	return found_
+}
+
+pub func redeclares__visit = (ref bool found_, int name, int v) {
+	if found_ || !mixed.truthy(v) || mixed.kind_at(v) != N_object {
+		return
+	}
+	if mixed.is_array(v) {
+		const list = mixed.items(v)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const x = ints.at(list, i)
+			redeclares__visit(ref found_, name, x)
+		}
+		return
+	}
+	const obj = v
+	if is_ast_node(obj) {
+		const n = mixed.as_node(obj)
+		if ((node_pool.at(n).node_type as int) == N_declare || (node_pool.at(n).node_type as int) == N_param) && name == (node_pool.at(n).name as int) {
+			found_ = true
+			return
+		}
+	}
+	if mixed.is_array(any_params(obj)) && ints.includes(
+		mixed.items_of(any_params(obj)),
+		mixed.text_at(name),
+	) {
+		found_ = true
+		return
+	}
+	const keys = object_keys(obj)
+	const lent_keys = LentStrs(id = keys)
+	var i2 = 0
+	while i2 < strs.length(keys); i2 += 1 {
+		const key = strs.place_at(keys, i2)
+		if dicts.has_id(SKIP, key) {
+			continue
+		}
+		redeclares__visit(ref found_, name, object_get(obj, key))
+	}
+}

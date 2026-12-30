@@ -1,0 +1,1575 @@
+import System
+import format
+import nir
+import nodes
+import runtime
+
+// Stage 4 (ASM_PLAN_3): NIR straight-line store-to-load traffic elimination.
+//
+// The per-statement emission model materializes every local through its
+// frame slot: a declaration computes its initializer into x0 and stores it,
+// and each later read loads the slot again. When the register allocator
+// promotes the local, both halves collapse into one register — but a
+// single-read local never earns a register (no read count to justify one),
+// so its slot round trip survives in even the hottest loops. The pidigits
+// `div_to` estimate step carried exactly that shape (`d_hi`, `q_hi`,
+// `sub_lo`): `str x0, [x29, #K]` at the def, `ldr x0, [x29, #K]` at the
+// only read, with the phase-2 asm pass unable to help because the store's
+// source register is clobbered in between. The same loop's carry flags
+// (`p_mc`, `p_lo_c`) are write-only after their reader was commented out —
+// their whole cmp/cset/store tail is dead.
+//
+// Two cursor-level rewrites, both driven by one traffic walk:
+//
+// - SINGLE-USE FORWARDING: a scalar local declared exactly once, read
+//   exactly once, never written/ref/address-taken, whose initializer is a
+//   pure int expression tree, has that initializer re-emitted AT the read
+//   site (the use's NIR expression leaf is rewritten into the declaring
+//   initializer). The def then emits nothing — no store, no load. The same
+//   mechanism `top_level_consts` uses for module constants, scoped to a
+//   same-list straight-line window and gated on value stability (below).
+// - WRITE-ONLY CSET-PAIR ELISION: the tranche-B fuse shape whose flag name
+//   is never read anywhere skips the cmp/cset/store tail — the declare
+//   still builds, preserving every registration semantic.
+//
+// Soundness of forwarding = "every leaf of the re-emitted tree holds its
+// def-time value at the use site". The gates, conservative by design:
+//
+// - the use sits in the SAME statement list, after the declare, within a
+//   bounded distance, and every statement between is a declare whose own
+//   initializer is call-free (calls inline-expand, clear register maps,
+//   and can write ref-arg slots — none may intervene);
+// - no statement in the window redeclares the forwarded name or any leaf
+//   name (shadowing would retarget the use);
+// - the forwarded name occurs as a leaf EXACTLY ONCE in the entire lowered
+//   function — counting every expression position, including the ones
+//   traffic deliberately does not walk (flow arms, spawn calls, swap
+//   exprs) — so no unmodeled read can touch the never-stored slot;
+// - a window declare whose decl-site register collides with a promoted
+//   leaf's register kills the candidate (the div_to receipt: two claim
+//   systems handing one register to two live variables);
+// - the use expression is entirely call-free; the forwarded name is NOT
+//   register-promoted (promoted locals already avoid the slot) and is
+//   never a ref argument, receiver, array, or nullable;
+// - a candidate whose single use sits inside ANOTHER candidate's
+//   initializer (same list) is dropped when that other candidate actually
+//   forwarded into it: composed re-emission would emit the inner tree at
+//   the outer use site — a span the inner candidate's window never
+//   checked. The dropped candidate keeps its plain slot store, which the
+//   outer candidate's slot read needs anyway.
+//
+// Because the rewrite replaces the use's expression leaf with the init
+// subtree BEFORE emission, every downstream consumer — int-tree counting,
+// in-place operand selectors, cset operand homes — sees a plain, deeper
+// expression tree. No read path learns about forwarding at all.
+//
+// Kill-switch: `set_forwarding_enabled` (default ON; OFF restores untouched
+// NIR statements — byte-identical output). Like site promotion and the
+// cset fuse, the pass is cursor-dependent: the byte-identity harness holds
+// it OFF in both arms.
+pub var forwarding_on = false
+// Int ops whose re-emission inside an int expression tree is exact.
+pub var FORWARD_OPS = 0
+// Tree budget: nodes/depth bounds keep re-emission genuinely cheaper than
+//  the store+load pair it replaces under every allocator outcome.
+pub const MAX_FORWARD_NODES = 4
+pub const MAX_FORWARD_DEPTH = 3
+// Maximum distance (statements) between declare and use.
+pub const MAX_FORWARD_DISTANCE = 16
+
+pub func init_build_aarch64_forward = () {
+	forwarding_on = true
+	var brief1 = LentStrs(id = 0)
+	FORWARD_OPS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_840,
+			N_841,
+			N_981,
+			N_992,
+			N_1023,
+			N_1024,
+			N_1025,
+			N_1026,
+			N_1027,
+		)),
+	)
+}
+
+// Kill-switch for A/B byte-identity tests (default: ON).
+pub func forwarding_enabled = (out bool) {
+	return forwarding_on
+}
+
+pub func set_forwarding_enabled = (bool enabled_) {
+	forwarding_on = enabled_
+}
+
+// Pure int expression: FORWARD_OPS binaries over identifier/int-literal
+//  leaves, grouped wrappers. Calls, paths, casts, floats, comparisons —
+//  anything else — fail.
+pub func scan_pure_int_expr = (int node, int depth, out int) {
+	const fail_ = make_pure_int_expr(ok = false, nodes = 0, leaves = strs.brief(strs.new()))
+	if depth > MAX_FORWARD_DEPTH {
+		return fail_
+	}
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		const int inner = node_pool.at(node).value
+		if inner == 0 {
+			return fail_
+		}
+		return scan_pure_int_expr(inner, depth)
+	}
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int val_place = node_pool.at(node).value_text
+		const val = strs.text(val_place).copy()
+		if val_place == 0 {
+			return fail_
+		}
+		// Identifier leaf (traffic filters the same shape), or an int literal.
+		if is_identifier_shape(val) {
+			return make_pure_int_expr(
+				ok = true,
+				nodes = 1,
+				leaves = strs.with_place(strs.brief(strs.new()), val_place),
+			)
+		}
+		if regexes.test(regex(214, "^(\\+|-)?\\d+$", ""), val) {
+			return make_pure_int_expr(ok = true, nodes = 1, leaves = strs.brief(strs.new()))
+		}
+		return fail_
+	}
+	if (node_pool.at(node).node_type as int) == N_op {
+		const op = node
+		if !dicts.has_id(
+			FORWARD_OPS,
+			operation_node_pool.at(op).op,
+		) || node_pool.at(op).left_value == 0 || node_pool.at(op).right_value == 0 {
+			return fail_
+		}
+		const ls = scan_pure_int_expr(node_pool.at(op).left_value, depth + 1)
+		if !pure_int_expr_pool.at(ls).ok {
+			return fail_
+		}
+		const rs = scan_pure_int_expr(node_pool.at(op).right_value, depth + 1)
+		if !pure_int_expr_pool.at(rs).ok {
+			return fail_
+		}
+		const nodes = (1 + pure_int_expr_pool.at(ls).nodes) + pure_int_expr_pool.at(rs).nodes
+		if nodes > MAX_FORWARD_NODES {
+			return fail_
+		}
+		return make_pure_int_expr(
+			ok = true,
+			nodes = nodes,
+			leaves = strs.extend(
+				strs.brief(strs.duplicate(pure_int_expr_pool.at(ls).leaves)),
+				pure_int_expr_pool.at(rs).leaves,
+			),
+		)
+	}
+	return fail_
+}
+
+pub func is_identifier_shape = (string val, out bool) {
+	return val.length > 0 && !regexes.test(
+		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		val,
+	) && !val.starts_with("\"") && !val.starts_with("'") && val != "true" && val != "false" && val != "null" && !val.contains(".")
+}
+
+// True when the NIR expression tree contains any call-shaped node.
+pub func expr_has_call = (int e, out bool) {
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_leaf {
+			return false
+		}
+		case N_binary {
+			return expr_has_call(kind_node_name_rec_pool.at(e).left) || expr_has_call(kind_node_name_rec_pool.at(e).right)
+		}
+		case N_wrap {
+			return (if kind_node_name_rec_pool.at(e).inner != 0 -> expr_has_call(kind_node_name_rec_pool.at(e).inner) else -> false)
+		}
+		case N_path {
+			return expr_has_call(kind_node_name_rec_pool.at(e).receiver)
+		}
+		case N_call, N_method_call, N_spawn, N_flow, N_other {
+			return true
+		}
+		case _ {
+			return true
+		}
+	}
+	return false
+}
+
+// Count EVERY leaf occurrence of `name` in any expression position of the
+//  statement tree — including flow arms, spawn calls, swap exprs and assign
+//  targets, which traffic deliberately does not (or does only via parity).
+//  A forwarded name's slot is never stored, so even one uncounted read
+//  would load garbage.
+pub func count_name_occurrences = (int stmts, int name, out int) {
+	var count_ = 0
+	count_name_occurrences__walk(name, ref count_, stmts)
+	return count_
+}
+
+pub func count_name_occurrences__expr_walk = (int name, ref int count_, int e) {
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_leaf {
+			if name == (kind_node_name_rec_pool.at(e).name as int) {
+				count_ += 1
+			}
+			return
+		}
+		case N_binary {
+			count_name_occurrences__expr_walk(name, ref count_, kind_node_name_rec_pool.at(e).left)
+			count_name_occurrences__expr_walk(name, ref count_, kind_node_name_rec_pool.at(e).right)
+			return
+		}
+		case N_wrap {
+			if kind_node_name_rec_pool.at(e).inner != 0 {
+				count_name_occurrences__expr_walk(
+					name,
+					ref count_,
+					kind_node_name_rec_pool.at(e).inner,
+				)
+			}
+			return
+		}
+		case N_path {
+			count_name_occurrences__expr_walk(
+				name,
+				ref count_,
+				kind_node_name_rec_pool.at(e).receiver,
+			)
+			return
+		}
+		case N_call {
+			const int list = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const a = ints.at(list, i)
+				count_name_occurrences__expr_walk(name, ref count_, a)
+			}
+			return
+		}
+		case N_method_call {
+			count_name_occurrences__expr_walk(
+				name,
+				ref count_,
+				kind_node_name_rec_pool.at(e).receiver,
+			)
+			const int list2 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const a2 = ints.at(list2, i2)
+				count_name_occurrences__expr_walk(name, ref count_, a2)
+			}
+			return
+		}
+		case N_flow {
+			if kind_node_name_rec_pool.at(e).scrutinee != 0 {
+				count_name_occurrences__expr_walk(
+					name,
+					ref count_,
+					kind_node_name_rec_pool.at(e).scrutinee,
+				)
+			}
+			const int list3 = kind_node_name_rec_pool.at(e).arms
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const arm = ints.at(list3, i3)
+				if nir_arm_pool.at(arm).condition != 0 {
+					count_name_occurrences__expr_walk(
+						name,
+						ref count_,
+						nir_arm_pool.at(arm).condition,
+					)
+				}
+				count_ += count_name_occurrences(nir_arm_pool.at(arm).branch, name)
+			}
+			if kind_node_name_rec_pool.at(e).otherwise != 0 {
+				count_ += count_name_occurrences(kind_node_name_rec_pool.at(e).otherwise, name)
+			}
+			return
+		}
+		case N_spawn {
+			count_name_occurrences__expr_walk(name, ref count_, kind_node_name_rec_pool.at(e).call)
+			return
+		}
+		case N_other {
+			return
+		}
+		case _ {
+			return
+		}
+	}
+}
+
+pub func count_name_occurrences__walk = (int name, ref int count_, int list) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		match (nir_stmt_base_pool.at(s).kind as int) {
+			case N_declare {
+				if nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init != 0 {
+					count_name_occurrences__expr_walk(
+						name,
+						ref count_,
+						nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init,
+					)
+				}
+				if nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_ != 0 {
+					count_name_occurrences__expr_walk(
+						name,
+						ref count_,
+						nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_,
+					)
+				}
+			}
+			case N_assign {
+				count_name_occurrences__expr_walk(name, ref count_, nir_stmt_base_pool.at(s).target)
+				count_name_occurrences__expr_walk(name, ref count_, nir_stmt_base_pool.at(s).rhs)
+				if nir_stmt_base_pool.at(s).swap_ != 0 {
+					count_name_occurrences__expr_walk(
+						name,
+						ref count_,
+						nir_stmt_base_pool.at(s).swap_,
+					)
+				}
+			}
+			case N_eval {
+				count_name_occurrences__expr_walk(name, ref count_, nir_stmt_base_pool.at(s).expr)
+			}
+			case N_if {
+				count_name_occurrences__expr_walk(name, ref count_, nir_stmt_base_pool.at(s).cond)
+				count_name_occurrences__walk(name, ref count_, nir_stmt_base_pool.at(s).then_branch)
+				count_name_occurrences__walk(name, ref count_, nir_stmt_base_pool.at(s).else_branch)
+			}
+			case N_while {
+				count_name_occurrences__expr_walk(name, ref count_, nir_stmt_base_pool.at(s).cond)
+				count_name_occurrences__walk(name, ref count_, nir_stmt_base_pool.at(s).body)
+				if nir_stmt_base_pool.at(s).update != 0 {
+					var brief1 = LentInts(id = 0)
+					count_name_occurrences__walk(
+						name,
+						ref count_,
+						brief1.hold(ints.with(ints.new(), nir_stmt_base_pool.at(s).update)),
+					)
+				}
+			}
+			case N_for {
+				if nir_stmt_base_pool.at(s).list != 0 {
+					count_name_occurrences__expr_walk(
+						name,
+						ref count_,
+						nir_stmt_base_pool.at(s).list,
+					)
+				}
+				count_name_occurrences__walk(name, ref count_, nir_stmt_base_pool.at(s).body)
+				if nir_stmt_base_pool.at(s).update != 0 {
+					var brief2 = LentInts(id = 0)
+					count_name_occurrences__walk(
+						name,
+						ref count_,
+						brief2.hold(ints.with(ints.new(), nir_stmt_base_pool.at(s).update)),
+					)
+				}
+			}
+			case N_switch_match {
+				if nir_stmt_base_pool.at(s).scrutinee != 0 {
+					count_name_occurrences__expr_walk(
+						name,
+						ref count_,
+						nir_stmt_base_pool.at(s).scrutinee,
+					)
+				}
+				const int list2 = nir_stmt_base_pool.at(s).arms
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const arm = ints.at(list2, i2)
+					if nir_arm_pool.at(arm).condition != 0 {
+						count_name_occurrences__expr_walk(
+							name,
+							ref count_,
+							nir_arm_pool.at(arm).condition,
+						)
+					}
+					count_name_occurrences__walk(name, ref count_, nir_arm_pool.at(arm).branch)
+				}
+				if nir_stmt_base_pool.at(s).otherwise != 0 {
+					count_name_occurrences__walk(
+						name,
+						ref count_,
+						nir_stmt_base_pool.at(s).otherwise,
+					)
+				}
+			}
+			case N_return {
+				if nir_stmt_base_pool.at(s).value != 0 {
+					count_name_occurrences__expr_walk(
+						name,
+						ref count_,
+						nir_stmt_base_pool.at(s).value,
+					)
+				}
+			}
+			case N_spawn {
+				count_name_occurrences__expr_walk(name, ref count_, nir_stmt_base_pool.at(s).call)
+			}
+			case N_async_block {
+				count_name_occurrences__walk(name, ref count_, nir_stmt_base_pool.at(s).body)
+			}
+			case N_anon_struct {
+				const int list3 = nir_stmt_base_pool.at(s).fields
+				var i3 = 0
+				while i3 < ints.length(list3); i3 += 1 {
+					const f = ints.at(list3, i3)
+					count_name_occurrences__expr_walk(name, ref count_, expr_rec_pool.at(f).expr)
+				}
+			}
+			case N_nested_func {
+				count_name_occurrences__walk(name, ref count_, nir_stmt_base_pool.at(s).body)
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+// The read-bearing expression of a statement, for use-site search. Only
+//  value positions qualify as forward uses.
+pub func use_expr_of = (int stmt_, out int) {
+	match (nir_stmt_base_pool.at(stmt_).kind as int) {
+		case N_declare {
+			return nir_declare_info_pool.at((nir_stmt_base_pool.at(stmt_).decl as int)).init
+		}
+		case N_assign {
+			return nir_stmt_base_pool.at(stmt_).rhs
+		}
+		case N_eval {
+			return nir_stmt_base_pool.at(stmt_).expr
+		}
+		case N_return {
+			return nir_stmt_base_pool.at(stmt_).value
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func arg_step_index = (string step_, out int) {
+	return (if step_.starts_with("arg") && step_.length > 3 -> text_to_number(text_slice(
+		step_,
+		3,
+	)) else -> NO_INT)
+}
+
+// Find the path to a leaf naming `name` inside the expression.
+pub func find_leaf = (int e, int name, out int) {
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_leaf {
+			return (if name == (kind_node_name_rec_pool.at(e).name as int) -> strs.new() else -> 0)
+		}
+		case N_binary {
+			{
+				const l = find_leaf(kind_node_name_rec_pool.at(e).left, name)
+				const lent_l = LentStrs(id = l)
+				if l != 0 {
+					return strs.extend(strs.with_place(strs.new(), N_left), l)
+				}
+				const r = find_leaf(kind_node_name_rec_pool.at(e).right, name)
+				const lent_r = LentStrs(id = r)
+				if r != 0 {
+					return strs.extend(strs.with_place(strs.new(), N_right), r)
+				}
+				return 0
+			}
+		}
+		case N_wrap {
+			{
+				if kind_node_name_rec_pool.at(e).inner == 0 {
+					return 0
+				}
+				const i = find_leaf(kind_node_name_rec_pool.at(e).inner, name)
+				const lent_i = LentStrs(id = i)
+				return (if i != 0 -> strs.extend(strs.with_place(strs.new(), N_inner), i) else -> 0)
+			}
+		}
+		case N_path {
+			{
+				const r2 = find_leaf(kind_node_name_rec_pool.at(e).receiver, name)
+				const lent_r2 = LentStrs(id = r2)
+				return (if r2 != 0 -> strs.extend(
+					strs.with_place(strs.new(), N_receiver),
+					r2,
+				) else -> 0)
+			}
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func child_at = (int e, int step_, out int) {
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_binary {
+			return (if step_ == N_left -> (kind_node_name_rec_pool.at(e).left as int) else -> (if step_ == N_right -> (kind_node_name_rec_pool.at(e).right as int) else -> 0))
+		}
+		case N_wrap {
+			return (if step_ == N_inner -> (if kind_node_name_rec_pool.at(e).inner != 0 -> (kind_node_name_rec_pool.at(e).inner as int) else -> 0) else -> 0)
+		}
+		case N_path {
+			return (if step_ == N_receiver -> (kind_node_name_rec_pool.at(e).receiver as int) else -> 0)
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func child_with = (int e, int step_, int value, out int) {
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_binary {
+			if step_ == N_left {
+				return with_kind_node_name_rec_left(copy_kind_node_name_rec(e), value)
+			}
+			if step_ == N_right {
+				return with_kind_node_name_rec_right(copy_kind_node_name_rec(e), value)
+			}
+			return 0
+		}
+		case N_wrap {
+			if step_ == N_inner {
+				return with_kind_node_name_rec_inner(copy_kind_node_name_rec(e), value)
+			}
+			return 0
+		}
+		case N_path {
+			if step_ == N_receiver {
+				return with_kind_node_name_rec_receiver(copy_kind_node_name_rec(e), value)
+			}
+			return 0
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func expr_with = (int e, int path, int value, out int) {
+	var kept = 0
+	if strs.length(path) == 0 {
+		return value
+	}
+	const head = strs.place_at(path, 0)
+	const rest = strs.slice(path, 1)
+	const lent_rest = LentStrs(id = rest)
+	const child = child_at(e, head)
+	if child == 0 {
+		return e
+	}
+	const new_child_ = expr_with(child, rest, value)
+	return (if keep(ref kept, child_with(e, head, new_child_)) != 0 -> kept else -> e)
+}
+
+pub func ast_child_at = (int node, string step_, out int) {
+	var kept = 0
+	var kept2 = 0
+	match (node_pool.at(node).node_type as int) {
+		case N_op {
+			return (if step_ == "left" -> (node_pool.at(node).left_value as int) else -> (if step_ == "right" -> (node_pool.at(node).right_value as int) else -> 0))
+		}
+		case N_index {
+			return (if step_ == "left" -> (node_pool.at(node).target as int) else -> (if step_ == "right" -> (node_extra_pool.at(node).index as int) else -> 0))
+		}
+		case N_grouped, N_cast, N_let {
+			return (if step_ == "inner" -> (if node_pool.at(node).value != 0 -> (node_pool.at(node).value as int) else -> 0) else -> 0)
+		}
+		case N_access {
+			{
+				if step_ == "receiver" {
+					return node_pool.at(node).target
+				}
+				const ai = arg_step_index(step_)
+				if ai != NO_INT {
+					const int inner = node_pool.at(node).access
+					if inner != 0 && (node_pool.at(inner).node_type as int) == N_access_func {
+						return (if keep(
+							ref kept,
+							ints.at(node_shared_pool.at(inner).params, ai),
+						) != 0 -> kept else -> 0)
+					}
+				}
+				return 0
+			}
+		}
+		case N_func_call {
+			{
+				const ai2 = arg_step_index(step_)
+				return (if ai2 != NO_INT -> (if keep(
+					ref kept2,
+					ints.at(node_shared_pool.at(node).params, ai2),
+				) != 0 -> kept2 else -> 0) else -> 0)
+			}
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func ast_child_set = (int node, string step_, int value) {
+	match (node_pool.at(node).node_type as int) {
+		case N_op {
+			switch {
+				case step_ == "left" {
+					node_pool.edit(node).left_value = value as int32
+				}
+				case step_ == "right" {
+					node_pool.edit(node).right_value = value as int32
+				}
+			}
+			return
+		}
+		case N_index {
+			switch {
+				case step_ == "left" {
+					node_pool.edit(node).target = value as int32
+				}
+				case step_ == "right" {
+					put_node_index(node, value)
+				}
+			}
+			return
+		}
+		case N_grouped, N_cast, N_let {
+			if step_ == "inner" {
+				node_pool.edit(node).value = value as int32
+			}
+			return
+		}
+		case N_access {
+			{
+				if step_ == "receiver" {
+					node_pool.edit(node).target = value as int32
+				}
+				const ai = arg_step_index(step_)
+				if ai != NO_INT {
+					const int inner = node_pool.at(node).access
+					if inner != 0 && (node_pool.at(inner).node_type as int) == N_access_func {
+						const int params = node_shared_pool.at(inner).params
+						if params != 0 && ai < ints.length(params) {
+							ints.set(params, ai, value)
+						}
+					}
+				}
+				return
+			}
+		}
+		case N_func_call {
+			{
+				const ai2 = arg_step_index(step_)
+				const int params2 = node_shared_pool.at(node).params
+				if ai2 != NO_INT && params2 != 0 && ai2 < ints.length(params2) {
+					ints.set(params2, ai2, value)
+				}
+				return
+			}
+		}
+		case _ {
+		}
+	}
+}
+
+// Apply every recorded splice for `host` (the use statement's AST node).
+//  Returns a restore thunk, or null when the host has no plan. Splices are
+//  applied outermost-first along disjoint paths, so each parent lookup sees
+//  the ORIGINAL spine; the restore replays them in reverse.
+pub func apply_forward_use = (int sites, int host, out int) {
+	var kept = NO_INT
+	var kept2 = 0
+	if has_text(environment("VN_SPLICE_DBG")) && host != 0 && has_number(dicts.size_or_none(sites)) {
+		const u = dicts.get_id(sites, host)
+		log_line("SPLICE_APPLY host_start=\{node_pool.at(host).start} found=\{u != 0} splices=\{(if keep(ref kept, ints.length_or_none(forward_use_pool.at(u).splices)) != NO_INT -> kept else -> 0)} paths=\{(if keep(ref kept2, strs.renew(kept2, (if forward_use_pool.at(u).splices != 0 -> strs.from_places(apply_forward_use__map(forward_use_pool.at(u).splices)) else -> 0))) != 0 -> strs.join(kept2, ";") else -> NO_STR)}")
+	}
+	if host == 0 || sites == 0 || dicts.size(sites) == 0 {
+		return 0
+	}
+	const use = dicts.get_id(sites, host)
+	if use == 0 || ints.length(forward_use_pool.at(use).splices) == 0 {
+		return 0
+	}
+	const owner = mixed.node(forward_use_pool.at(use).host)
+	// A whole-root replacement (the use expression IS the forwarded leaf)
+	// is recorded alone — nothing else can splice into the same root.
+	if ints.length(forward_use_pool.at(use).splices) == 1 && strs.length(forward_splice_pool.at(ints.at(
+		forward_use_pool.at(use).splices,
+		0,
+	)).path) == 0 {
+		if forward_use_pool.at(use).field == 0 {
+			return 0
+		}
+		const int field = forward_use_pool.at(use).field
+		const original_root = mixed.as_node(object_get(owner, field))
+		object_set(
+			owner,
+			field,
+			mixed.node(forward_splice_pool.at(ints.at(forward_use_pool.at(use).splices, 0)).init),
+		)
+		return brief_held(hold(
+			23,
+			ints.list(owner, original_root),
+			strs.with_place(strs.new(), field),
+		))
+	}
+	const root = (if forward_use_pool.at(use).field == 0 -> (forward_use_pool.at(use).host as int) else -> mixed.as_node(object_get(
+		owner,
+		forward_use_pool.at(use).field,
+	)))
+	const applied = ints.new()
+	const int list = forward_use_pool.at(use).splices
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const splice = ints.at(list, i)
+		const last_place = strs.place_at(
+			forward_splice_pool.at(splice).path,
+			strs.length(forward_splice_pool.at(splice).path) - 1,
+		)
+		const last = strs.text(last_place).copy()
+		var parent = root
+		{
+			var i2 = 0
+			while i2 < (strs.length(forward_splice_pool.at(splice).path) - 1); i2 += 1 {
+				const next = ast_child_at(parent, strs.at(forward_splice_pool.at(splice).path, i2))
+				if next == 0 {
+					return 0
+				}
+				parent = next
+
+			}
+		}
+		const original = ast_child_at(parent, last)
+		if original == 0 {
+			return 0
+		}
+		ints.push(
+			applied,
+			make_parent_step_original_rec(parent = parent, step = last_place, original = original),
+		)
+		ast_child_set(parent, last, forward_splice_pool.at(splice).init)
+	}
+	return brief_held(hold(24, ints.with(ints.new(), applied), 0))
+}
+
+pub func apply_forward_use__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		made.push(strs.place(strs.join(forward_splice_pool.at(s).path, ",")))
+	}
+	return mv made
+}
+
+pub func apply_forward_use__each = (int owner, int field, int original_root) {
+	object_set(owner, field, mixed.node(original_root))
+}
+
+pub func apply_forward_use__each_ = (int applied) {
+	const list = ints.reverse(applied)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const int parent = parent_step_original_rec_pool.at(parts_).parent
+		const step_ = strs.text(parent_step_original_rec_pool.at(parts_).step).copy()
+		const int original = parent_step_original_rec_pool.at(parts_).original
+		ast_child_set(parent, step_, original)
+	}
+}
+
+pub func stmt_with_use_expr = (int stmt_, int value, out int) {
+	match (nir_stmt_base_pool.at(stmt_).kind as int) {
+		case N_declare {
+			return with_nir_stmt_base_decl(
+				copy_nir_stmt_base(stmt_),
+				with_nir_declare_info_init(
+					copy_nir_declare_info(nir_stmt_base_pool.at(stmt_).decl),
+					value,
+				),
+			)
+		}
+		case N_assign {
+			return with_nir_stmt_base_rhs(copy_nir_stmt_base(stmt_), value)
+		}
+		case N_eval {
+			return with_nir_stmt_base_expr(copy_nir_stmt_base(stmt_), value)
+		}
+		case N_return {
+			return with_nir_stmt_base_value(copy_nir_stmt_base(stmt_), value)
+		}
+		case _ {
+			return stmt_
+		}
+	}
+	return 0
+}
+
+// Every assign target name in the whole statement tree (traffic counts
+//  targets as reads for parity — the actual writes need their own scan).
+pub func collect_assign_targets = (int stmts, ref Dict into) {
+	var i = 0
+	while i < ints.length(stmts); i += 1 {
+		const s = ints.at(stmts, i)
+		match (nir_stmt_base_pool.at(s).kind as int) {
+			case N_assign {
+				{
+					var int e = nir_stmt_base_pool.at(s).target
+					while (kind_node_name_rec_pool.at(e).kind as int) == N_wrap {
+						e = (if kind_node_name_rec_pool.at(e).inner != 0 -> (kind_node_name_rec_pool.at(e).inner as int) else -> e)
+					}
+					switch {
+						case (kind_node_name_rec_pool.at(e).kind as int) == N_leaf && has_name(kind_node_name_rec_pool.at(e).name) {
+							into.add_id(kind_node_name_rec_pool.at(e).name)
+						}
+						case (kind_node_name_rec_pool.at(e).kind as int) == N_path {
+							var int r = kind_node_name_rec_pool.at(e).receiver
+							while (kind_node_name_rec_pool.at(r).kind as int) == N_wrap {
+								r = (if kind_node_name_rec_pool.at(r).inner != 0 -> (kind_node_name_rec_pool.at(r).inner as int) else -> r)
+							}
+							if (kind_node_name_rec_pool.at(r).kind as int) == N_leaf && has_name(kind_node_name_rec_pool.at(r).name) {
+								into.add_id(kind_node_name_rec_pool.at(r).name)
+							}
+						}
+					}
+				}
+			}
+			case N_if {
+				collect_assign_targets(nir_stmt_base_pool.at(s).then_branch, ref into)
+				collect_assign_targets(nir_stmt_base_pool.at(s).else_branch, ref into)
+			}
+			case N_while {
+				collect_assign_targets(nir_stmt_base_pool.at(s).body, ref into)
+			}
+			case N_for {
+				into.add_id(nir_stmt_base_pool.at(s).item_name)
+				collect_assign_targets(nir_stmt_base_pool.at(s).body, ref into)
+			}
+			case N_switch_match {
+				const int list = nir_stmt_base_pool.at(s).arms
+				var i2 = 0
+				while i2 < ints.length(list); i2 += 1 {
+					const a = ints.at(list, i2)
+					collect_assign_targets(nir_arm_pool.at(a).branch, ref into)
+				}
+				if nir_stmt_base_pool.at(s).otherwise != 0 {
+					collect_assign_targets(nir_stmt_base_pool.at(s).otherwise, ref into)
+				}
+			}
+			case N_async_block {
+				collect_assign_targets(nir_stmt_base_pool.at(s).body, ref into)
+			}
+			case N_nested_func {
+				collect_assign_targets(nir_stmt_base_pool.at(s).body, ref into)
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+// Names whose every mention is a write: zero true reads, no address
+//  escape, no ref marshalling. Traffic's parity rule counts assign TARGETS
+//  as reads, so targets are subtracted explicitly — a flag that is only
+//  ever declared-and-assigned (`p_mc = 0; ...; p_mc = 1`) is dead weight.
+//  (Cset-pair elision consults this.)
+pub func compute_write_only_names = (int stmts, int traffic, out int) {
+	var targets = Dict()
+	collect_assign_targets(stmts, ref targets)
+	const dead = dicts.new()
+	const int list = traffic_report_pool.at(traffic).variables
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = dicts.key_id(list, entry)
+		const t = dicts.value(list, entry)
+		if !variable_traffic_pool.at(t).address_taken && !dicts.has_id(
+			traffic_report_pool.at(traffic).ref_arg_names,
+			name,
+		) {
+			const true_reads = variable_traffic_pool.at(t).reads - (if targets.has_id(name) -> 1 else -> 0)
+			if true_reads <= 0 {
+				const unused = dicts.add_id(dead, name)
+			}
+		}
+	}
+	return dead
+}
+
+// Site-promoted register for `name`, if the planner gave the name's only
+//  declaration a decl-site register.
+pub func site_reg_for = (int name, int status, out string) {
+	const int list = status_pool.at(status).nir_site_allocs
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const site = dicts.value(list, entry)
+		if name == (name_reg_rec_pool.at(site).name as int) {
+			return strs.text(name_reg_rec_pool.at(site).reg).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Registers the re-emitted tree will read its leaves from: plain
+//  function-wide bindings plus declare-site bindings.
+pub func leaf_regs = (int leaves, int status, mv out Dict) {
+	var regs = Dict()
+	var i = 0
+	while i < strs.length(leaves); i += 1 {
+		const leaf_name = strs.place_at(leaves, i)
+		const plain_ = dicts.get_id(status_pool.at(status).register_allocations, leaf_name)
+		if has_name(plain_) {
+			regs.add_id(plain_)
+		}
+		const site = site_reg_for(leaf_name, status)
+		if has_text(site) {
+			regs.add_id(strs.place(site))
+		}
+	}
+	return mv regs
+}
+
+// The nested statement lists of one statement, after its own list has
+//  been processed (recursion happens on the REWRITTEN statements).
+pub func nested_lists = (int stmt_, mv out List<int>) {
+	match (nir_stmt_base_pool.at(stmt_).kind as int) {
+		case N_if {
+			return list_of(
+				nir_stmt_base_pool.at(stmt_).then_branch,
+				nir_stmt_base_pool.at(stmt_).else_branch,
+			)
+		}
+		case N_while {
+			return list_of(nir_stmt_base_pool.at(stmt_).body)
+		}
+		case N_for {
+			return list_of(nir_stmt_base_pool.at(stmt_).body)
+		}
+		case N_switch_match {
+			{
+				const lists = if nir_stmt_base_pool.at(stmt_).otherwise != 0 -> list_with(
+					nested_lists__map(nir_stmt_base_pool.at(stmt_).arms),
+					nir_stmt_base_pool.at(stmt_).otherwise,
+				) else -> nested_lists__map(nir_stmt_base_pool.at(stmt_).arms)
+				return mv lists
+			}
+		}
+		case N_async_block {
+			return list_of(nir_stmt_base_pool.at(stmt_).body)
+		}
+		case N_nested_func {
+			return list_of(nir_stmt_base_pool.at(stmt_).body)
+		}
+		case _ {
+			return List<int>()
+		}
+	}
+	return List<int>()
+}
+
+pub func nested_lists__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		made.push(nir_arm_pool.at(a).branch)
+	}
+	return mv made
+}
+
+pub func with_nested_list = (int stmt_, int index, int list, out int) {
+	match (nir_stmt_base_pool.at(stmt_).kind as int) {
+		case N_if {
+			return (if index == 0 -> with_nir_stmt_base_then_branch(
+				copy_nir_stmt_base(stmt_),
+				list,
+			) else -> with_nir_stmt_base_else_branch(copy_nir_stmt_base(stmt_), list))
+		}
+		case N_while {
+			return with_nir_stmt_base_body(copy_nir_stmt_base(stmt_), list)
+		}
+		case N_for {
+			return with_nir_stmt_base_body(copy_nir_stmt_base(stmt_), list)
+		}
+		case N_switch_match {
+			{
+				const arms = ints.duplicate(nir_stmt_base_pool.at(stmt_).arms)
+				if index < ints.length(arms) {
+					ints.set(
+						arms,
+						index,
+						with_nir_arm_branch(copy_nir_arm(ints.at(arms, index)), list),
+					)
+					return with_nir_stmt_base_arms(copy_nir_stmt_base(stmt_), arms)
+				}
+				return with_nir_stmt_base_otherwise(copy_nir_stmt_base(stmt_), list)
+			}
+		}
+		case N_async_block {
+			return with_nir_stmt_base_body(copy_nir_stmt_base(stmt_), list)
+		}
+		case N_nested_func {
+			return with_nir_stmt_base_body(copy_nir_stmt_base(stmt_), list)
+		}
+		case _ {
+			return stmt_
+		}
+	}
+	return 0
+}
+
+// Candidate gates that don't depend on a located use.
+pub func forward_candidate = (
+	int stmt_,
+	int root,
+	int traffic,
+	int write_only,
+	int status,
+	Dict hidden_reads,
+	out int
+) {
+	if (nir_stmt_base_pool.at(stmt_).kind as int) != N_declare {
+		return 0
+	}
+	const int decl = nir_stmt_base_pool.at(stmt_).decl
+	const int name_place = nir_declare_info_pool.at(decl).name
+	const name = strs.text(name_place).copy()
+	if !has_name(name_place) || !is_identifier_shape(name) {
+		return 0
+	}
+	// A write-only flag is the elision path's business, not forwarding's.
+	if dicts.has_id(write_only, name_place) {
+		return 0
+	}
+	// Scalar int-typed, no modifiers. Floats/arrays/refs/nullables stay on
+	// the slot path wholesale.
+	const type_name_ = (if type_pool.at((nir_declare_info_pool.at(decl).type_ as int)).name != 0 -> strs.text(type_pool.at((nir_declare_info_pool.at(decl).type_ as int)).name).copy() else -> "")
+	if !has_text(type_name_) || is_float_type(strs.find_place(type_name_)) || !is_scalar_type(strs.find_place(type_name_)) {
+		return 0
+	}
+	if type_is_array(nir_declare_info_pool.at(decl).modifiers) == TRI_TRUE || type_pool.at(nir_declare_info_pool.at(decl).modifiers).is_ref || type_pool.at(nir_declare_info_pool.at(decl).modifiers).is_nullable || type_is_view(nir_declare_info_pool.at(decl).modifiers) == TRI_TRUE {
+		return 0
+	}
+	if dicts.number_id(traffic_report_pool.at(traffic).decl_counts, name_place) != 1 {
+		return 0
+	}
+	if dicts.has_id(traffic_report_pool.at(traffic).ref_arg_names, name_place) {
+		return 0
+	}
+	const t = dicts.get_id(traffic_report_pool.at(traffic).variables, name_place)
+	if t == 0 || variable_traffic_pool.at(t).address_taken {
+		return 0
+	}
+	// Exactly one read — and NOT promoted (promoted locals already avoid
+	// the slot round trip; reworking the planner's decisions is out of
+	// scope). The traffic parity rule counts assign targets as reads, so a
+	// written local can't sneak through `reads === 1`.
+	if variable_traffic_pool.at(t).reads != 1 {
+		return 0
+	}
+	if dicts.has_id(status_pool.at(status).register_allocations, name_place) {
+		return 0
+	}
+	if has_text(site_reg_for(name_place, status)) {
+		return 0
+	}
+	// The name must occur as a leaf EXACTLY once in the entire lowered
+	// function — every expression position, including flow/spawn/swap
+	// positions traffic skips. One occurrence = the use this pass will
+	// rewrite; any more would read the never-stored slot.
+	if count_name_occurrences(root, name_place) != 1 {
+		return 0
+	}
+	// A hoisted compute reading the name is an uncounted read of the
+	// never-stored slot.
+	if hidden_reads.has_id(name_place) {
+		return 0
+	}
+	// Bounded pure int initializer.
+	if nir_declare_info_pool.at(decl).init == 0 {
+		return 0
+	}
+	const scan_ = scan_pure_int_expr(
+		kind_node_name_rec_pool.at((nir_declare_info_pool.at(decl).init as int)).node,
+		0,
+	)
+	if !pure_int_expr_pool.at(scan_).ok {
+		return 0
+	}
+	return make_name_scan_rec_name_scan(name = name_place, scan = scan_)
+}
+
+// Identifiers read by checker-hoisted allocation computes attached to the
+//  statement ASTs (`_param_N = <expr>` — the lowered exprs only see the
+//  spliced `_param_N` leaf, so these reads are invisible to NIR traffic).
+//  Structural walk over the initializer ASTs: every ValueNode inside one is
+//  an expression read. Over-collection is safe — a spurious name only
+//  shrinks eligibility.
+pub func collect_hidden_reads = (int stmts, ref Dict into) {
+	collect_hidden_reads__walk(ref into, stmts)
+}
+
+pub func collect_hidden_reads__visit = (ref Dict into, int n) {
+	if !mixed.truthy(n) || mixed.kind_at(n) != N_object {
+		return
+	}
+	if mixed.is_array(n) {
+		const list = mixed.items(n)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const item = ints.at(list, i)
+			collect_hidden_reads__visit(ref into, item)
+		}
+		return
+	}
+	const obj = n
+	if mixed.kind_at(any_node_type(obj)) != N_string {
+		return
+	}
+	if mixed.text_place(any_node_type(obj)) == N_value && mixed.kind_at(any_value(obj)) == N_string {
+		if is_identifier_shape(strs.text(mixed.text_place(any_value(obj)))) {
+			into.add_id(mixed.text_place(any_value(obj)))
+		}
+		return
+	}
+	const list2 = object_keys(obj)
+	const lent_list2 = LentStrs(id = list2)
+	var i2 = 0
+	while i2 < strs.length(list2); i2 += 1 {
+		const key = strs.place_at(list2, i2)
+		if key == N_type || key == N_allocations {
+			continue
+		}
+		collect_hidden_reads__visit(ref into, object_get(obj, key))
+	}
+}
+
+pub func collect_hidden_reads__walk = (ref Dict into, int list) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		const allocs = mixed.items_of(mixed.ints(
+			node_shared_pool.at((nir_stmt_base_pool.at(s).node as int)).allocations,
+			KIND_NODE,
+		))
+		if allocs != 0 {
+			var i2 = 0
+			while i2 < ints.length(allocs); i2 += 1 {
+				const alloc = ints.at(allocs, i2)
+				collect_hidden_reads__visit(ref into, any_value(alloc))
+			}
+		}
+		const list2 = nested_lists(s)
+		var i3 = 0
+		while i3 < list2.length; i3 += 1 {
+			const nested = list2.at_or(i3, 0)
+			collect_hidden_reads__walk(ref into, nested)
+		}
+	}
+}
+
+// Whether `path` descends, on the AST, from the use statement's value root
+//  to a node apply_forward_use can replace.
+pub func use_path_resolves = (int use_stmt, int path, out bool) {
+	var kept = 0
+	if strs.length(path) == 0 {
+		return true
+	}
+	var node = 0
+	match (nir_stmt_base_pool.at(use_stmt).kind as int) {
+		case N_declare {
+			node = (if keep(
+				ref kept,
+				node_pool.at((nir_declare_info_pool.at((nir_stmt_base_pool.at(use_stmt).decl as int)).node as int)).value,
+			) != 0 -> kept else -> 0)
+		}
+		case N_assign {
+			node = (if node_pool.at((nir_stmt_base_pool.at(use_stmt).node as int)).right_value != 0 -> (node_pool.at((nir_stmt_base_pool.at(use_stmt).node as int)).right_value as int) else -> 0)
+		}
+		case N_eval {
+			node = (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(use_stmt).expr as int)).node as int)
+		}
+		case N_return {
+			node = (if node_pool.at((nir_stmt_base_pool.at(use_stmt).node as int)).value != 0 -> (node_pool.at((nir_stmt_base_pool.at(use_stmt).node as int)).value as int) else -> 0)
+		}
+		case _ {
+			return false
+		}
+	}
+	var i = 0
+	while i < strs.length(path); i += 1 {
+		const step_ = strs.at(path, i).copy()
+		if node == 0 {
+			return false
+		}
+		node = ast_child_at(node, step_)
+	}
+	return node != 0
+}
+
+// Map the use statement onto the AST node + field that own its value
+//  expression root. Eval positions have no mv field — the host IS the
+//  root — so they require a non-empty descent path.
+pub func record_use_site = (int use_stmt, int path, int init, int use_sites) {
+	var host = 0
+	var field = NO_STR.copy()
+	match (nir_stmt_base_pool.at(use_stmt).kind as int) {
+		case N_declare {
+			host = (nir_declare_info_pool.at((nir_stmt_base_pool.at(use_stmt).decl as int)).node as int)
+			field = "value"
+		}
+		case N_assign {
+			host = (nir_stmt_base_pool.at(use_stmt).node as int)
+			field = "right_value"
+		}
+		case N_eval {
+			if strs.length(path) == 0 {
+				return
+			}
+			host = (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(use_stmt).expr as int)).node as int)
+			field = NO_STR.copy()
+		}
+		case N_return {
+			if nir_stmt_base_pool.at(use_stmt).value == 0 {
+				return
+			}
+			host = (nir_stmt_base_pool.at(use_stmt).node as int)
+			field = "value"
+		}
+		case _ {
+			return
+		}
+	}
+	const existing = dicts.get_id(use_sites, host)
+	if existing != 0 {
+		ints.push(
+			forward_use_pool.at(existing).splices,
+			make_forward_splice_path_init(path = path, init = init),
+		)
+	} else {
+		const unused = dicts.set_id(
+			use_sites,
+			host,
+			make_forward_use(
+				host = host,
+				field = strs.place(field),
+				splices = ints.with(
+					ints.new(),
+					make_forward_splice_path_init(path = path, init = init),
+				),
+			),
+		)
+	}
+}
+
+// Run once per published emission cursor, before any statement emits:
+// rewrite single-use forwards and report write-only names for the cset
+// fuse. Returns the (possibly identical) statement list plus the
+// write-only name set. `vn_hosts` (ASM_PLAN_3 tranche M) lists statement
+// AST nodes hosting a value-numbering splice: a forward whose single USE
+// lands in such a statement keeps its plain slot round trip — the two
+// passes' splices would otherwise walk overlapping paths on one host.
+pub func prepare_nir_forwarding = (int stmts, int status, int vn_hosts = 0, out int) {
+	if !forwarding_enabled() {
+		return make_stmts_write_only_use_sites_rec(
+			stmts = stmts,
+			write_only = dicts.new(),
+			use_sites = dicts.brief(dicts.new()),
+			forward_defs = dicts.new(),
+		)
+	}
+	const traffic = analyze_traffic(make_nir_function(
+		name = 1,
+		label_name = 0,
+		params = ints.brief(ints.new()),
+		body = stmts,
+		unknown_kinds = dicts.brief(dicts.new()),
+	))
+	// Hidden reads (hoisted computes) both kill write-only eligibility and
+	// disqualify themselves as forward candidates — a name they read must
+	// keep its slot stores.
+	const write_only = compute_write_only_names(stmts, traffic)
+	var hidden_reads = Dict()
+	collect_hidden_reads(stmts, ref hidden_reads)
+	var entry = hidden_reads.next(-1)
+	while entry >= 0; entry = hidden_reads.next(entry) {
+		const name = hidden_reads.key_id(entry)
+		const unused = dicts.delete_id(write_only, name)
+	}
+	const use_sites = dicts.brief(dicts.new())
+	const forward_defs = dicts.new()
+	const rewritten = process_list(
+		stmts,
+		stmts,
+		traffic,
+		write_only,
+		status,
+		hidden_reads,
+		use_sites,
+		forward_defs,
+		vn_hosts,
+	)
+	return make_stmts_write_only_use_sites_rec(
+		stmts = rewritten,
+		write_only = write_only,
+		use_sites = use_sites,
+		forward_defs = forward_defs,
+	)
+}
+
+pub func process_list = (
+	int list,
+	int root,
+	int traffic,
+	int write_only,
+	int status,
+	Dict hidden_reads,
+	int use_sites,
+	int forward_defs,
+	int vn_hosts = 0,
+	out int
+) {
+	const out_ = ints.duplicate(list)
+	// Names whose INIT received a forwarded tree: those declares must not
+	// forward themselves (composition guard — see module comment).
+	var composed_inits = Dict()
+	{
+		var i = 0
+		while i < ints.length(out_); i += 1 {
+			const stmt_ = ints.at(out_, i)
+			const cand = forward_candidate(stmt_, root, traffic, write_only, status, hidden_reads)
+			if cand == 0 || (nir_stmt_base_pool.at(stmt_).kind as int) != N_declare {
+				continue
+			}
+			const int name = name_scan_rec_pool.at(cand).name
+			const int scan_ = name_scan_rec_pool.at(cand).scan
+			// Locate the single use in THIS list, after the declare.
+			var use_index = -1
+			var use_path = strs.new()
+			{
+				var j = i + 1
+				while j <= number_min(ints.length(out_) - 1, i + MAX_FORWARD_DISTANCE); j += 1 {
+					const uexpr = use_expr_of(ints.at(out_, j))
+					if uexpr == 0 {
+						continue
+					}
+					const found_ = find_leaf(uexpr, name)
+					if found_ != 0 {
+						use_index = j
+						use_path = found_
+						break
+					}
+
+				}
+			}
+			if use_index < 0 {
+				continue
+			}
+			const use_stmt = ints.at(out_, use_index)
+			// A use inside a value-numbering host statement keeps its slot: the
+			// two passes would splice overlapping paths on one host (see
+			// prepare_nir_forwarding).
+			if dicts.has_id(vn_hosts, mixed.node(nir_stmt_base_pool.at(use_stmt).node)) {
+				continue
+			}
+			// The use expression must be entirely call-free (an intervening
+			// inline expansion or ref write may change what the leaves hold).
+			const uexpr2 = use_expr_of(use_stmt)
+			if uexpr2 == 0 || expr_has_call(uexpr2) {
+				continue
+			}
+			// Window: every intervening statement is a plain declare with a
+			// call-free initializer that redeclares no name in play.
+			var window_ok = true
+			const leaf_names_ = dict_plus_all(
+				Dict(),
+				strs.places(pure_int_expr_pool.at(scan_).leaves),
+			)
+			if leaf_names_.has_id(name) {
+				window_ok = false
+			}
+			const regs = leaf_regs(pure_int_expr_pool.at(scan_).leaves, status)
+			{
+				var k = i + 1
+				while window_ok && k < use_index; k += 1 {
+					const w = ints.at(out_, k)
+					if (nir_stmt_base_pool.at(w).kind as int) != N_declare {
+						window_ok = false
+						break
+					}
+					const int winit = nir_declare_info_pool.at((nir_stmt_base_pool.at(w).decl as int)).init
+					if winit == 0 || expr_has_call(winit) {
+						window_ok = false
+						break
+					}
+					if name == (nir_declare_info_pool.at((nir_stmt_base_pool.at(w).decl as int)).name as int) || leaf_names_.has_id(nir_declare_info_pool.at((nir_stmt_base_pool.at(w).decl as int)).name) {
+						window_ok = false
+						break
+					}
+					// A window declare whose register collides with a promoted
+					// leaf's register would rewrite the leaf mid-window (the div_to
+					// two-claim-systems receipt). Both claim kinds count: a decl-site
+					// register, and a plain function-wide binding — the planner
+					// shares one plain register between names whose live ranges
+					// (computed BEFORE forwarding stretches the leaf's to the use)
+					// don't overlap, so `const r3 = …` may take the register of a
+					// leaf `r1` whose last pre-forwarding read sat before it.
+					const int wreg = name_reg_rec_pool.at(dicts.get_id(
+						status_pool.at(status).nir_site_allocs,
+						nir_declare_info_pool.at((nir_stmt_base_pool.at(w).decl as int)).key,
+					)).reg
+					const wplain = dicts.get_id(
+						status_pool.at(status).register_allocations,
+						nir_declare_info_pool.at((nir_stmt_base_pool.at(w).decl as int)).name,
+					)
+					if (has_name(wreg) && regs.has_id(wreg)) || (has_name(wplain) && regs.has_id(wplain)) {
+						window_ok = false
+						break
+					}
+
+				}
+			}
+			if !window_ok {
+				continue
+			}
+			// Composition guard: if this candidate's OWN init already received a
+			// forwarded tree (an earlier candidate's use lived here), forwarding
+			// would emit that inner tree at THIS candidate's use site — a span
+			// the inner candidate's window never checked. Keep the slot store so
+			// the inner tree stays at this declare's def position.
+			if composed_inits.has_id(name) {
+				continue
+			}
+			// The emission splices through the AST (apply_forward_use): a path it
+			// can't follow would leave the read with no value once the declare is
+			// dropped, so such a use keeps its slot round trip.
+			if !use_path_resolves(use_stmt, use_path) {
+				continue
+			}
+			// Rewrite: the use's leaf becomes the declaring initializer — on the
+			// NIR spine (analysis truth, keeps this pass idempotent) and as an
+			// AST use-site plan (the emission mechanism, applied per statement
+			// build by apply_forward_use).
+			const rewritten = expr_with(
+				uexpr2,
+				use_path,
+				nir_declare_info_pool.at((nir_stmt_base_pool.at(stmt_).decl as int)).init,
+			)
+			ints.set(out_, use_index, stmt_with_use_expr(use_stmt, rewritten))
+			if (nir_stmt_base_pool.at(use_stmt).kind as int) == N_declare {
+				composed_inits.add_id(nir_declare_info_pool.at((nir_stmt_base_pool.at(use_stmt).decl as int)).name)
+			}
+			record_use_site(
+				use_stmt,
+				use_path,
+				kind_node_name_rec_pool.at((nir_declare_info_pool.at((nir_stmt_base_pool.at(stmt_).decl as int)).init as int)).node,
+				use_sites,
+			)
+			const unused2 = dicts.add_id(
+				forward_defs,
+				nir_declare_info_pool.at((nir_stmt_base_pool.at(stmt_).decl as int)).node,
+			)
+			// The declare now emits registration only.
+			ints.set(
+				out_,
+				i,
+				with_nir_stmt_base_decl(
+					copy_nir_stmt_base(stmt_),
+					with_nir_declare_info_init(
+						copy_nir_declare_info(nir_stmt_base_pool.at(stmt_).decl),
+						0,
+					),
+				),
+			)
+
+		}
+	}
+	// Recurse into nested lists of the REWRITTEN statements.
+	{
+		var i2 = 0
+		while i2 < ints.length(out_); i2 += 1 {
+			const lists = nested_lists(ints.at(out_, i2))
+			if lists.length == 0 {
+				continue
+			}
+			const updated = process_list__map(
+				lists,
+				root,
+				traffic,
+				write_only,
+				status,
+				hidden_reads,
+				use_sites,
+				forward_defs,
+				vn_hosts,
+			)
+			var stmt_2 = ints.at(out_, i2)
+			{
+				var n = 0
+				while n < updated.length; n += 1 {
+					stmt_2 = with_nested_list(stmt_2, n, updated.at_or(n, 0))
+
+				}
+			}
+			ints.set(out_, i2, stmt_2)
+
+		}
+	}
+	return out_
+}
+
+pub func process_list__map = (
+	List<int> list,
+	int root,
+	int traffic,
+	int write_only,
+	int status,
+	Dict hidden_reads,
+	int use_sites,
+	int forward_defs,
+	int vn_hosts,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		made.push(process_list(
+			l,
+			root,
+			traffic,
+			write_only,
+			status,
+			hidden_reads,
+			use_sites,
+			forward_defs,
+			vn_hosts,
+		))
+	}
+	return mv made
+}
+
+// Cset-pair elision (stage 4): true when the fuse's flag name is provably
+// never read — the cmp/cset/store tail is dead and must be skipped. The
+// declare itself still builds (registration semantics preserved).
+pub func cset_flag_is_write_only = (int ctx, int name, out bool) {
+	return dicts.has_id(nir_emit_ctx_pool.at(ctx).write_only, name)
+}

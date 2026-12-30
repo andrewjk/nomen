@@ -1,0 +1,51 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub func is_plain_scalar = (int type_, out bool) {
+	if type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_pointer || has_number(ints.length_or_none(type_pool.at(type_).type_args)) || type_pool.at(type_).func_params != 0 || type_pool.at(type_).tuple_types != 0 || type_pool.at(type_).enum_cases != 0 {
+		return false
+	}
+	const int kind = built_in_type_info_pool.at(get_built_in_type(type_pool.at(type_).name)).kind
+	return kind == N_int || kind == N_float || kind == N_bool || kind == N_char
+}
+
+// Whether a container element owns nothing, so zeroing its slot is its whole
+// destroy (`T_IS_PLAIN`): a built-in non-string scalar, or a non-class,
+// non-generic struct with no destroy of its own whose fields are all such
+// scalars. Deliberately narrow — strings, containers, enums, classes, boxes,
+// nullables, arrays and nested structs all answer false, whatever their
+// ownership — so a body that zeroes a range under it never skips a reclaim
+// that Buffer.destroy_at (or its owning specialization) would have run.
+pub func is_plain_element = (int type_, int structs, int tables, out bool) {
+	const int kind = built_in_type_info_pool.at(get_built_in_type(type_)).kind
+	if kind == N_int || kind == N_float || kind == N_bool || kind == N_char {
+		return true
+	}
+	const st = structs_named(structs, type_).at_or(0, 0)
+	if st == 0 || node_extra_pool.at(st).is_class || node_extra_pool.at(st).is_generic || struct_node_pool.at(st).is_simple_type {
+		return false
+	}
+	if ints.length(node_extra_pool.at(st).fields) == 0 {
+		return false
+	}
+	if !is_plain_element__every(node_extra_pool.at(st).fields) {
+		return false
+	}
+	return !struct_needs_destroy__build_common_destroy_analysis(
+		st,
+		with_status_structs(copy_status(tables), structs),
+	)
+}
+
+pub func is_plain_element__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if !(node_pool.at(f2).type_ != 0 && is_plain_scalar(node_pool.at(f2).type_)) {
+			return false
+		}
+	}
+	return true
+}

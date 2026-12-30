@@ -1,0 +1,65 @@
+import System
+import check::utils
+import runtime
+
+// STRUCT_PLAN_3 Box elision: when a `Box<T>(...)` construction's single
+// `__value` argument is a DIRECT constructor call of the wrapped type
+// (`Box<TreeNode>(TreeNode())` — `mv` on the fresh rvalue changes nothing),
+// the argument can build straight into the freshly malloc'd box slot instead
+// of materializing a stack value that the box ctor memcpy's in. Returns the
+// inner constructor call to build in place, or undefined when the call must
+// lower normally (a named donor moves byte-wise; anything else keeps the
+// hoisted-temp + `_init` copy path).
+//
+// The inner call must be a VALUE-struct constructor of exactly the field's
+// (monomorphized) type — a class-typed field rides as a pointer and has no
+// copy to elide, and a non-constructor call result has donor ownership
+// records the in-place shape cannot transfer.
+// The sret-call sibling of box_ctor_direct_ctor_arg: the checker stamped
+// `box_in_place_call` (the argument is a non-constructor call returning the
+// wrapped value struct, through the in-place push's argument gates), so the
+// argument was not hoisted and builds straight into the box slot.
+pub func box_ctor_direct_call_arg = (int node, out int) {
+	if !function_call_node_pool.at(node).box_in_place_call || ints.length(node_shared_pool.at(node).params) != 1 {
+		return 0
+	}
+	const param = ints.at(node_shared_pool.at(node).params, 0)
+	return (if (node_pool.at(param).node_type as int) == N_func_call -> param else -> 0)
+}
+
+pub func box_ctor_direct_ctor_arg = (int node, int structs, out int) {
+	if !is_box_type(node_pool.at(node).name, structs) {
+		return 0
+	}
+	if ints.length(node_shared_pool.at(node).params) != 1 {
+		return 0
+	}
+	const param = ints.at(node_shared_pool.at(node).params, 0)
+	if (node_pool.at(param).node_type as int) != N_func_call {
+		return 0
+	}
+	const inner = param
+	if (node_pool.at(inner).name as int) != (node_pool.at(node).name as int) {
+		// The wrapper's mono name (Box_TreeNode) and the field's type share
+		// the same suffix; compare against the field type directly.
+		const box_struct = structs_named(structs, node_pool.at(node).name).at_or(0, 0)
+		const int field_type = type_pool.at((node_pool.at(ints.at(
+			node_extra_pool.at(box_struct).fields,
+			0,
+		)).type_ as int)).name
+		if field_type != (node_pool.at(inner).name as int) {
+			return 0
+		}
+	}
+	const inner_struct = in_place_arg_tree_ok__find(structs_named(
+		structs,
+		node_pool.at(inner).name,
+	))
+	if inner_struct == 0 {
+		return 0
+	}
+	if has_number(ints.length_or_none(function_call_node_pool.at(inner).field_overrides)) {
+		return 0
+	}
+	return inner
+}

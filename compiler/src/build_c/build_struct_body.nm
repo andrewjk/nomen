@@ -1,0 +1,318 @@
+import System
+import build_c::utils
+import build_common
+import nodes
+import runtime
+
+pub func build_struct_body = (int node, int status) {
+	if node_extra_pool.at(node).is_generic {
+		return
+	}
+	if struct_node_pool.at(node).is_simple_type {
+		return
+	}
+	// A typedef can be needed in two different output streams — the `.m` code
+	// body and the `.h` header. `status.code` is a plain string with no stable
+	// identity, so the destination is threaded explicitly rather than inferred.
+	// When emitting to the HEADER (a method returns the struct by value →
+	// build_struct_node buffer-swaps status.code to status.headers), dedupe is
+	// tracked in a separate, node-identity-keyed set so the header gets its own
+	// full copy of this struct AND its embedded value-struct dependencies, even
+	// when the same structs were already emitted to the code body.
+	const to_header = status_pool.at(status).struct_body_to_header
+	const int code_emitted = status_pool.at(status).emitted_struct_bodies
+	const header_emitted = (if status_pool.at(status).emitted_struct_header_bodies != 0 -> (status_pool.at(status).emitted_struct_header_bodies as int) else -> keep_id(
+		ref status_pool.edit(status).emitted_struct_header_bodies,
+		dicts.new(),
+	))
+	// Central origin guard for the TU split. Every emission path into a struct
+	// typedef — the pass-1 loop, the embedded-dependency recursion, and the
+	// by-value-return buffer-swap in build_struct_node — funnels through here,
+	// so a single check keeps a System typedef out of the user TU (and vice
+	// versa). System typedefs live in system.h, which the user TU `#include`s,
+	// so skipping here doesn't starve the user TU of the type.
+	if (status_pool.at(status).emit_mode as int) == N_user && is_system_definition(
+		node,
+		status_pool.at(status).structs,
+		status_pool.at(status).system_struct_names,
+	) {
+		return
+	}
+	if (status_pool.at(status).emit_mode as int) == N_system && !is_system_definition(
+		node,
+		status_pool.at(status).structs,
+		status_pool.at(status).system_struct_names,
+	) {
+		return
+	}
+	if to_header && dicts.has_id(header_emitted, node) {
+		return
+	}
+	// The code path is name-keyed (it historically ran before monomorphized
+	// node objects existed in `status.structs`).
+	if !to_header && dicts.has_id(code_emitted, node_pool.at(node).name) {
+		return
+	}
+	if to_header {
+		const unused = dicts.add_id(header_emitted, node)
+	} else {
+		if code_emitted != 0 {
+			const unused2 = dicts.add_id(code_emitted, node_pool.at(node).name)
+		}
+	}
+	// A header emission also records the code guard when requested, so the
+	// later `.m` pass skips its own (would-be duplicate) copy.
+	if to_header && status_pool.at(status).struct_body_header_mark_code_emitted {
+		if code_emitted != 0 {
+			const unused3 = dicts.add_id(code_emitted, node_pool.at(node).name)
+		}
+	}
+	// A struct that embeds another value struct by value (e.g. `Outer { Inner
+	// inner }`) needs the embedded struct's full typedef to appear BEFORE its
+	// own, wherever this body is emitted. When this body is emitted to the
+	// HEADER on demand, the embedded struct must be pulled into the HEADER too —
+	// otherwise the header holds `struct Outer { struct Inner inner; }` with
+	// `Inner` only forward-declared, which is an incomplete type. Recursing
+	// BEFORE opening this typedef emits the dependency to the current buffer
+	// first (the destination flag stays set for the nested call).
+	const int list = node_extra_pool.at(node).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		const dep = embedded_value_struct(node_pool.at(field).type_, status)
+		if dep != 0 {
+			build_struct_body(dep, status)
+		}
+	}
+	// Emit the struct typedef (body only, no functions). The struct TAG
+	// (`struct Foo`) stays the plain Nomen name (raw #arch blocks and field
+	// layouts reference it); only the TYPEDEF name is mangled when a GUI build
+	// pulls in MacTypes.h (see set_c_typedef_mangling).
+	const text_75 = "typedef struct \{strs.text(node_pool.at(node).name)}\n{\n"
+	status_pool.edit(status).code += text_75
+	// The Box wrapper is headerless (see layout_header_size).
+	if layout_header_size(node) > 0 {
+		status_pool.edit(status).code += "void *_vt;\n"
+	}
+	// Fields from the struct, in PACKED layout order — the same order the
+	// aarch64 offset walk (`layout_fields`) and the check-side T_SIZE mirror
+	// use, so C's naturally-aligned layout of these members places every
+	// field at the offset the aarch64 backend computes. `struct.fields` keeps
+	// declaration order (the positional #init contract); this is the layout
+	// view only.
+	const packed_fields = packed_own_fields(node)
+	var i2 = 0
+	while i2 < ints.length(packed_fields); i2 += 1 {
+		const field2 = ints.at(packed_fields, i2)
+		if type_is_array(node_pool.at(field2).type_) == TRI_TRUE && type_pool.at((node_pool.at(field2).type_ as int)).length != 0 && type_is_array_heap(node_pool.at(field2).type_) != TRI_TRUE {
+			// Fixed-size stack array field: e.g. char* items[2]
+			const more = "\{field_c_type(node_pool.at(field2).type_, status)} \{c_member_name(strs.text(node_pool.at(field2).name))}["
+			status_pool.edit(status).code += more
+			if type_pool.at((node_pool.at(field2).type_ as int)).length != 0 {
+				build_node(type_pool.at((node_pool.at(field2).type_ as int)).length, status)
+			}
+			status_pool.edit(status).code += "];\n"
+		} else {
+			const more2 = "\{field_c_type(node_pool.at(field2).type_, status)} \{c_member_name(strs.text(node_pool.at(field2).name))};\n"
+			status_pool.edit(status).code += more2
+			// A nullable struct value field or nullable scalar field gets a
+			// companion `<field>_has` flag.
+			if is_nullable_struct_type(
+				node_pool.at(field2).type_,
+				status,
+			) || is_nullable_scalar_type(node_pool.at(field2).type_, status) {
+				const more3 = "unsigned char \{has_flag_name(strs.text(node_pool.at(field2).name))};\n"
+				status_pool.edit(status).code += more3
+			}
+		}
+	}
+	// Default fields from traits (packed among themselves, mirroring the
+	// aarch64 layout_fields trait tail)
+	const list2 = packed_trait_extra_fields(node, status_pool.at(status).traits)
+	var i3 = 0
+	while i3 < ints.length(list2); i3 += 1 {
+		const field3 = ints.at(list2, i3)
+		const more4 = "\{field_c_type(node_pool.at(field3).type_, status)} \{c_member_name(strs.text(node_pool.at(field3).name))};\n"
+		status_pool.edit(status).code += more4
+	}
+	const more5 = "} \{c_typedef_name(strs.text(node_pool.at(node).name))};\n"
+	status_pool.edit(status).code += more5
+}
+
+// Run `build_struct_body` for `node`, forcing emission into the HEADER
+// (`status.headers`) and deduping against the header body set. Restores the
+// previous code buffer and destination state even if the build throws.
+// `mark_code_emitted` additionally records the code-body guard so a later
+// `.m` pass skips its own copy (used by the system-TU split and enum payload
+// hoisting, where the struct lives in the header only).
+pub func build_struct_body_to_header = (int node, int status, bool mark_code_emitted = true) {
+	emit_header_enum_deps(node, status)
+	const swap_ = mv status_pool.edit(status).code swap ""
+	const saved_flag = tri(status_pool.at(status).struct_body_to_header)
+	const saved_mark = tri(status_pool.at(status).struct_body_header_mark_code_emitted)
+	const passed_133 = mv status_pool.edit(status).headers swap ""
+	status_pool.edit(status).code = mv passed_133
+	status_pool.edit(status).struct_body_to_header = true
+	status_pool.edit(status).struct_body_header_mark_code_emitted = mark_code_emitted
+	build_struct_body(node, status)
+	const passed_137 = mv status_pool.edit(status).code swap ""
+	status_pool.edit(status).headers = mv passed_137
+	status_pool.edit(status).code = mv swap_
+	status_pool.edit(status).struct_body_to_header = saved_flag == TRI_TRUE
+	status_pool.edit(status).struct_body_header_mark_code_emitted = saved_mark == TRI_TRUE
+}
+
+// A prototyped function that RETURNS a value struct by value forces that
+// struct's full typedef into the HEADER: the header holds the prototype
+// (`struct Box f(void);`), the `.m` includes the header, and a by-value
+// return/param needs the COMPLETE type wherever the declaration is visible.
+//
+// Emit those typedefs (and their embedded value-struct dependencies, in
+// dependency order) to the header BEFORE any code body is emitted, and record
+// them in the code-body guard so the later `.m` pass does not emit a second,
+// conflicting typedef. A whole-program pre-pass is required because the struct
+// may live nested inside a function body that is built after the by-value
+// method's own struct is built; emitting lazily at signature time races the
+// nested pass that has already written the code copy.
+//
+// Recurses into function bodies and struct methods (a nested struct's method
+// can be the by-value returner).
+pub func emit_by_value_return_type_headers = (int root, int status) {
+	var seen_fns = Dict()
+	emit_by_value_return_type_headers__visit_block(ref seen_fns, status, root)
+}
+
+pub func emit_by_value_return_type_headers__visit_function = (
+	ref Dict seen_fns,
+	int status,
+	int fn
+) {
+	if seen_fns.has_id(fn) {
+		return
+	}
+	seen_fns.add_id(fn)
+	if node_extra_pool.at(fn).is_generic || node_shared_pool.at(fn).return_type == 0 {
+		return
+	}
+	const mono = mono_type_name(mixed.object(node_shared_pool.at(fn).return_type, REC_TYPE))
+	const return_struct = has_string_fields__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono),
+	))
+	if return_struct != 0 && !node_extra_pool.at(return_struct).is_class {
+		emit_enum_deps_for_struct(return_struct, status)
+		build_struct_body_to_header(return_struct, status, true)
+	}
+}
+
+pub func emit_by_value_return_type_headers__visit_block = (
+	ref Dict seen_fns,
+	int status,
+	int block_
+) {
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		const int kind = node_pool.at(child).node_type
+		switch {
+			case kind == N_func {
+				const fn = child
+				emit_by_value_return_type_headers__visit_function(ref seen_fns, status, fn)
+				if has_number(ints.length_or_none(node_shared_pool.at(fn).statements)) {
+					emit_by_value_return_type_headers__visit_block(ref seen_fns, status, fn)
+				}
+			}
+			case kind == N_struct {
+				const struct_ = child
+				const int list2 = node_extra_pool.at(struct_).functions
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const fn2 = ints.at(list2, i2)
+					emit_by_value_return_type_headers__visit_function(ref seen_fns, status, fn2)
+				}
+				const int list3 = node_extra_pool.at(struct_).functions
+				var i3 = 0
+				while i3 < ints.length(list3); i3 += 1 {
+					const fn3 = ints.at(list3, i3)
+					const f = fn3
+					if has_number(ints.length_or_none(node_shared_pool.at(f).statements)) {
+						emit_by_value_return_type_headers__visit_block(ref seen_fns, status, f)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The C type a struct member of `type` is declared with.
+pub func field_c_type = (int type_, int status, out string) {
+	// A `view T` field is the universal non-mv (ptr, len) slice struct —
+	// every view lowers to the same 16-byte nomen_view value regardless of
+	// its element type (mirrors the param/local emission sites).
+	if type_is_view(type_) == TRI_TRUE {
+		return "nomen_view"
+	}
+	// A heap `Array<T>` field is a `struct Array_<T>*` pointer (the value
+	// owns a heap buffer with a length header), not a `char*` element pointer
+	// or an inline stack array.
+	if type_is_array_heap(type_) == TRI_TRUE {
+		return "struct Array_\{strs.text(type_pool.at(type_).name)} *"
+	}
+	// Monomorphize generic field types: `List<Animal>` → `List_Animal`.
+	const mono_name = mono_type_name(mixed.object(type_, REC_TYPE))
+	// Non-simple struct types must use the `struct` tag (the typedef may not
+	// be in scope yet, e.g. forward references between monomorphized structs).
+	const struct_node = has_string_fields__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono_name),
+	))
+	if struct_node != 0 {
+		// Class-typed fields are heap pointers, not embedded structs.
+		return (if node_extra_pool.at(struct_node).is_class -> "struct \{mono_name} *" else -> "struct \{mono_name}")
+	}
+	// A trait-typed field holds a boxed handle: a pointer to a heap instance
+	// whose first word is the conformer's vtable (the parameter shape).
+	if enum_payload_destroy_struct__some(status_pool.at(status).traits, type_) {
+		return "struct \{strs.text(type_pool.at(type_).name)} *"
+	}
+	return c_type(strs.text(type_pool.at(type_).name))
+}
+
+// If `type` is a field type that embeds another value struct BY VALUE (not a
+// class pointer, not an array, not a primitive), return that struct so its
+// typedef can be emitted before the containing struct's. Used to keep struct
+// bodies self-ordering (and to pull embedded structs into the header when the
+// containing struct is emitted there on demand). Returns undefined for class
+// fields (forward-declared pointers), array fields, generics, and primitives.
+pub func embedded_value_struct = (int type_, int status, out int) {
+	if type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_is_array_heap(type_) == TRI_TRUE {
+		return 0
+	}
+	// (A fixed array field holds its elements: `struct P items[3]`.)
+	if type_is_array(type_) == TRI_TRUE && (type_pool.at(type_).length == 0 || type_pool.at(type_).elem != 0) {
+		return 0
+	}
+	const element = clone_type__clone_node(type_)
+	type_set_is_array(element, false)
+	const mono_name = mono_type_name(mixed.object(element, REC_TYPE))
+	const s = embedded_value_struct__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono_name),
+	))
+	if s == 0 || node_extra_pool.at(s).is_class {
+		return 0
+	}
+	return s
+}
+
+pub func embedded_value_struct__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if !struct_node_pool.at(n).is_simple_type && !node_extra_pool.at(n).is_generic {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}

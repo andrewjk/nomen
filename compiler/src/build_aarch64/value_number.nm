@@ -1,0 +1,1914 @@
+import System
+import build_common
+import build_js
+import check::utils
+import nodes
+import runtime
+
+// Loop value numbering (ASM_PLAN_3 tranche M) — the pass the K and L
+// surveys scoped: "cross-block or cross-iteration reuse (clang keeps ~10
+// scalars through the whole loop body) needs the fuller value-numbering /
+// register-coalescing pass, one order larger than the staging tranche".
+//
+// The L tranche collapsed the per-statement `x0` staging inside verified
+// straight-line windows, but its pins die at every label and every loop
+// back-edge: the invariant SUMMANDS of the Knuth-D index chains
+// (`wd_off + u_len + 1` inside `scratch.get_at(..., wd_off + u_len + 1 + si2)`)
+// are re-derived — slot loads and all — on every iteration, because the
+// value they feed changes and nothing register-resident can carry the
+// invariant prefix across the boundary.
+//
+// This pass rewrites the loop at the NIR level, BEFORE the register plan:
+//
+// For every `while` loop, each pure `+` chain appearing in a hosted value
+// position (declare init, assign rhs, eval expr, return value — the same
+// positions the stage-4 forward-splice mechanism hosts, accessor args
+// included) is split into an INVARIANT part (name leaves never written
+// anywhere in the loop, plus literals) and a VARIANT part (the
+// induction-dependent leaves). The invariant sub-sum is hoisted into a
+// fresh `const _vn_N` declared immediately before the loop — a real
+// statement in BOTH the NIR spine and the AST list (the cursor's
+// index-alignment contract), so the register allocator sees its traffic
+// and may promote it (the loop-invariant-hot route), loop promotion may
+// claim it, and its slot is allocated by the ordinary declare builder.
+// Each occurrence's chain is rewritten to read the temp plus its variant
+// leaves. The temp is loop-invariant BY CONSTRUCTION: computed once
+// before the loop, register- or slot-resident across every iteration —
+// the cross-iteration reuse the staging pins could never express.
+//
+// Soundness:
+//
+// - Wrapping regrouping: every NAME leaf of a chain must share one
+//   non-float scalar type (the overwhelmingly common shape: all uint64).
+//   Integer adds are associative under two's-complement wrapping at a
+//   fixed width, so extracting the invariant sub-sum is value-exact for
+//   signed and unsigned alike. Floats are excluded wholesale
+//   (non-associative); `_param_N` temps are excluded (their slots are
+//   written by hoisted allocations INSIDE the loop — a hoisted read would
+//   see the previous iteration's value); `self` is excluded.
+// - Invariance: a name is invariant only when NOTHING in the loop writes
+//   it — every assign target (plain and path roots), every declare, for
+//   item, ref-argument of any call, and every swap-marshalled name in the
+//   whole body + update subtree, nested constructs included. Ref-arg and
+//   swap writes are collected from the NIR call facts, so the
+//   inline-ref-arg-call shapes the staging fences document cannot alias.
+// - The hoisted declares are real statements: built by the ordinary
+//   declare builder (slot allocation, promotion, scope registration), and
+//   removed from the shared AST again after the body build — the AST is
+//   shared with the C backend and re-lowered per inline expansion, and
+//   every build re-runs this pass deterministically and restores.
+// - Occurrences are rewritten through the SAME one-statement splice
+//   mechanism the stage-4 forwarder uses (apply → build → restore keyed
+//   by the host statement), extended with `arg<N>` descent steps so
+//   accessor arguments are reachable. Conditions and updates are NOT
+//   touched (no splice application runs there), and nested loops are left
+//   to their own pass invocation.
+// - The stage-4 forwarder declines single-use candidates whose use lives
+//   in a host statement (overlapping splices on one host would walk stale
+//   paths); every other consumer — allocator, traffic, cset/carry fuses,
+//   staging pins, unroll/vector planners — sees a plain tree through the
+//   standard channels.
+//
+// Kill-switch: `set_value_numbering_enabled` (default ON; OFF returns the
+// untouched spine — byte-identical output). Cursor-dependent like the
+// fuses: the byte-identity harness holds it OFF in both arms.
+pub var value_numbering_on = false
+// Terms per chain (mirrors the staging pass's chain bound).
+pub const MAX_CHAIN_TERMS = 6
+// Hoisted temps per loop / per function.
+pub const MAX_TEMPS_PER_LOOP = 4
+pub const MAX_TEMPS_PER_FUNCTION = 24
+// Occurrence-walk budget per loop body.
+pub const MAX_OCCURRENCES = 96
+
+pub func init_build_aarch64_value_number = () {
+	value_numbering_on = true
+}
+
+// Kill-switch for A/B byte-identity tests (default: ON).
+pub func value_numbering_enabled = (out bool) {
+	return value_numbering_on
+}
+
+pub func set_value_numbering_enabled = (bool enabled_) {
+	value_numbering_on = enabled_
+}
+
+pub func unwrap_grouped__build_aarch64_value_number = (int e, out int) {
+	var cur = e
+	while (kind_node_name_rec_pool.at(cur).kind as int) == N_wrap && (node_pool.at((kind_node_name_rec_pool.at(cur).node as int)).node_type as int) == N_grouped && kind_node_name_rec_pool.at(cur).inner != 0 {
+		cur = (kind_node_name_rec_pool.at(cur).inner as int)
+	}
+	return cur
+}
+
+pub func is_chain_plus = (int e, out bool) {
+	return (kind_node_name_rec_pool.at(e).kind as int) == N_binary && (node_pool.at((kind_node_name_rec_pool.at(e).node as int)).node_type as int) == N_op && (operation_node_pool.at((kind_node_name_rec_pool.at(e).node as int)).op as int) == N_840
+}
+
+// Flatten a pure `+` chain over identifier/int-literal leaves (grouped
+//  wrappers transparent, casts a barrier). Null when the tree is not a
+//  chain, too small, or too large.
+pub func flatten_chain = (int e0, out int) {
+	const terms = ints.brief(ints.new())
+	if !flatten_chain__walk(terms, e0) {
+		return 0
+	}
+	if ints.length(terms) < 2 || ints.length(terms) > MAX_CHAIN_TERMS {
+		return 0
+	}
+	return terms
+}
+
+pub func flatten_chain__walk = (int terms, int e, out bool) {
+	if is_chain_plus(e) {
+		return flatten_chain__walk(
+			terms,
+			kind_node_name_rec_pool.at(e).left,
+		) && flatten_chain__walk(terms, kind_node_name_rec_pool.at(e).right)
+	}
+	const u = unwrap_grouped__build_aarch64_value_number(e)
+	if u != e {
+		return flatten_chain__walk(terms, u)
+	}
+	if (kind_node_name_rec_pool.at(u).kind as int) != N_leaf {
+		return false
+	}
+	if kind_node_name_rec_pool.at(u).name != 0 {
+		if (kind_node_name_rec_pool.at(u).name as int) == N_self || strs.text(kind_node_name_rec_pool.at(u).name).starts_with("_param_") || strs.text(kind_node_name_rec_pool.at(u).name).starts_with("_vn_") {
+			return false
+		}
+		ints.push(
+			terms,
+			make_chain_term(
+				name = (kind_node_name_rec_pool.at(u).name as int),
+				imm = 0,
+				expr = u,
+				node = (kind_node_name_rec_pool.at(u).node as int),
+			),
+		)
+		return true
+	}
+	const int raw_place = node_pool.at((kind_node_name_rec_pool.at(u).node as int)).value_text
+	const raw = strs.text(raw_place).copy()
+	if raw_place == 0 || !is_int_literal(raw) {
+		return false
+	}
+	const parsed = parse_int_literal_bigint(raw)
+	if parsed == 0 {
+		return false
+	}
+	ints.push(
+		terms,
+		make_chain_term(
+			name = 0,
+			imm = strs.place("\{big_text(parsed)}"),
+			expr = u,
+			node = (kind_node_name_rec_pool.at(u).node as int),
+		),
+	)
+	return true
+}
+
+// Descend an expression collecting chain occurrences at value positions.
+//  Eval positions (field null) cannot host a whole-root replacement, so an
+//  occurrence whose path is empty there is skipped.
+pub func collect_expr_occurrences = (
+	int e,
+	int path,
+	int host,
+	string field,
+	int into,
+	int budget
+) {
+	if e == 0 || left_rec_pool.at(budget).left <= 0 {
+		return
+	}
+	left_rec_pool.edit(budget).left -= 1
+	const terms = flatten_chain(e)
+	if terms != 0 {
+		if field != NO_STR || strs.length(path) > 0 {
+			ints.push(
+				into,
+				make_occurrence(
+					host = host,
+					path = path,
+					field = strs.place(field),
+					root = e,
+					terms = terms,
+				),
+			)
+		}
+		return
+	}
+	if is_chain_plus(e) {
+		collect_expr_occurrences(
+			kind_node_name_rec_pool.at(e).left,
+			strs.with_place(strs.duplicate(path), N_left),
+			host,
+			field,
+			into,
+			budget,
+		)
+		collect_expr_occurrences(
+			kind_node_name_rec_pool.at(e).right,
+			strs.with_place(strs.duplicate(path), N_right),
+			host,
+			field,
+			into,
+			budget,
+		)
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_wrap {
+		if (node_pool.at((kind_node_name_rec_pool.at(e).node as int)).node_type as int) == N_grouped && kind_node_name_rec_pool.at(e).inner != 0 {
+			collect_expr_occurrences(
+				kind_node_name_rec_pool.at(e).inner,
+				strs.with_place(strs.duplicate(path), N_inner),
+				host,
+				field,
+				into,
+				budget,
+			)
+		}
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_call {
+		var i = -1
+		const int list = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			i += 1
+			const arg = ints.at(list, i2)
+			collect_expr_occurrences(
+				arg,
+				strs.with(strs.duplicate(path), "arg\{i}"),
+				host,
+				field,
+				into,
+				budget,
+			)
+		}
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_method_call {
+		var i3 = -1
+		const int list2 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+		var i4 = 0
+		while i4 < ints.length(list2); i4 += 1 {
+			i3 += 1
+			const arg2 = ints.at(list2, i4)
+			collect_expr_occurrences(
+				arg2,
+				strs.with(strs.duplicate(path), "arg\{i3}"),
+				host,
+				field,
+				into,
+				budget,
+			)
+		}
+		return
+	}
+}
+
+// Flatten a pure `+` chain over an AST tree (the checker-hoisted
+//  `_param_N` inits — allocations never lower to NIR, so their chains are
+//  analyzed on the AST and the spine terms are synthesized).
+pub func flatten_chain_ast = (int node0, out int) {
+	const terms = ints.brief(ints.new())
+	if !flatten_chain_ast__walk(terms, node0) {
+		return 0
+	}
+	if ints.length(terms) < 2 || ints.length(terms) > MAX_CHAIN_TERMS {
+		return 0
+	}
+	return terms
+}
+
+pub func flatten_chain_ast__leaf = (int terms, int n0, out bool) {
+	var n = n0
+	while (node_pool.at(n).node_type as int) == N_grouped {
+		n = (node_pool.at(n).value as int)
+	}
+	if (node_pool.at(n).node_type as int) != N_value {
+		return false
+	}
+	const int raw_place = node_pool.at(n).value_text
+	const raw = strs.text(raw_place).copy()
+	if raw_place == 0 {
+		return false
+	}
+	if is_int_literal(raw) {
+		const parsed = parse_int_literal_bigint(raw)
+		if parsed == 0 {
+			return false
+		}
+		ints.push(
+			terms,
+			make_chain_term(
+				name = 0,
+				imm = strs.place("\{big_text(parsed)}"),
+				expr = make_kind_node_name_rec(kind = N_leaf, node = n, name = 0),
+				node = n,
+			),
+		)
+		return true
+	}
+	if !regexes.test(regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""), raw) {
+		return false
+	}
+	if raw_place == N_true || raw_place == N_false || raw_place == N_self {
+		return false
+	}
+	if raw.starts_with("_param_") || raw.starts_with("_vn_") {
+		return false
+	}
+	ints.push(
+		terms,
+		make_chain_term(
+			name = raw_place,
+			imm = 0,
+			expr = make_kind_node_name_rec(kind = N_leaf, node = n, name = raw_place),
+			node = n,
+		),
+	)
+	return true
+}
+
+pub func flatten_chain_ast__walk = (int terms, int n, out bool) {
+	if (node_pool.at(n).node_type as int) == N_op {
+		const op = n
+		if (operation_node_pool.at(op).op as int) != N_840 || node_pool.at(op).left_value == 0 || node_pool.at(op).right_value == 0 {
+			return false
+		}
+		return flatten_chain_ast__walk(
+			terms,
+			node_pool.at(op).left_value,
+		) && flatten_chain_ast__walk(terms, node_pool.at(op).right_value)
+	}
+	return flatten_chain_ast__leaf(terms, n)
+}
+
+// Checker-hoisted `_param_N` allocations on the loop body's statements,
+//  whose initializer is a chainable pure `+` tree (the same gates the
+//  staging forwarder applies — the rewrite rides its read-site mechanism).
+pub func collect_alloc_occurrences = (int list, ref List<int> into) {
+	collect_alloc_occurrences__walk(ref into, list)
+}
+
+pub func collect_alloc_occurrences__walk = (ref List<int> into, int stmts) {
+	var i = 0
+	while i < ints.length(stmts); i += 1 {
+		const s = ints.at(stmts, i)
+		const int allocs = node_shared_pool.at((nir_stmt_base_pool.at(s).node as int)).allocations
+		if allocs != 0 {
+			var i2 = 0
+			while i2 < ints.length(allocs); i2 += 1 {
+				const alloc = ints.at(allocs, i2)
+				const init = hoistable_hoisted_param(alloc, nir_stmt_base_pool.at(s).node)
+				if init == 0 {
+					continue
+				}
+				const terms = flatten_chain_ast(init)
+				if terms == 0 {
+					continue
+				}
+				const int name = node_pool.at(alloc).name
+				into.push(make_alloc_occurrence(stmt = s, param_name = name, terms = terms))
+			}
+		}
+		match (nir_stmt_base_pool.at(s).kind as int) {
+			case N_if {
+				collect_alloc_occurrences__walk(ref into, nir_stmt_base_pool.at(s).then_branch)
+				collect_alloc_occurrences__walk(ref into, nir_stmt_base_pool.at(s).else_branch)
+			}
+			case N_switch_match {
+				const int list = nir_stmt_base_pool.at(s).arms
+				var i3 = 0
+				while i3 < ints.length(list); i3 += 1 {
+					const arm = ints.at(list, i3)
+					collect_alloc_occurrences__walk(ref into, nir_arm_pool.at(arm).branch)
+				}
+				if nir_stmt_base_pool.at(s).otherwise != 0 {
+					collect_alloc_occurrences__walk(ref into, nir_stmt_base_pool.at(s).otherwise)
+				}
+			}
+			case N_async_block {
+				collect_alloc_occurrences__walk(ref into, nir_stmt_base_pool.at(s).body)
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+// The NIR leaf expr naming `name` inside an expression tree (the argument
+//  position a hoisted temp occupies).
+pub func find_leaf_expr = (int e, int name, out int) {
+	var kept = 0
+	if e == 0 {
+		return 0
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_leaf {
+		return (if name == (kind_node_name_rec_pool.at(e).name as int) -> e else -> 0)
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_binary {
+		return (if keep(
+			ref kept,
+			find_leaf_expr(kind_node_name_rec_pool.at(e).left, name),
+		) != 0 -> kept else -> find_leaf_expr(kind_node_name_rec_pool.at(e).right, name))
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_wrap {
+		return (if kind_node_name_rec_pool.at(e).inner != 0 -> find_leaf_expr(
+			kind_node_name_rec_pool.at(e).inner,
+			name,
+		) else -> 0)
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_call {
+		const int list = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const a = ints.at(list, i)
+			const f = find_leaf_expr(a, name)
+			if f != 0 {
+				return f
+			}
+		}
+		return 0
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_method_call {
+		const int list2 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const a2 = ints.at(list2, i2)
+			const f2 = find_leaf_expr(a2, name)
+			if f2 != 0 {
+				return f2
+			}
+		}
+		return 0
+	}
+	return 0
+}
+
+// Hosted value positions of one statement: the expr plus the mv field
+//  (null for eval positions — see collect_expr_occurrences).
+pub func hosted_value_expr = (int s, out int) {
+	match (nir_stmt_base_pool.at(s).kind as int) {
+		case N_declare {
+			return make_expr_field_rec_expr_field(
+				expr = (nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init as int),
+				field = N_value,
+			)
+		}
+		case N_assign {
+			return make_expr_field_rec_expr_field(
+				expr = (nir_stmt_base_pool.at(s).rhs as int),
+				field = N_right_value,
+			)
+		}
+		case N_return {
+			return make_expr_field_rec_expr_field(
+				expr = (nir_stmt_base_pool.at(s).value as int),
+				field = N_value,
+			)
+		}
+		case N_eval {
+			return make_expr_field_rec_expr_field(
+				expr = (nir_stmt_base_pool.at(s).expr as int),
+				field = 0,
+			)
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func host_of = (int s, out int) {
+	match (nir_stmt_base_pool.at(s).kind as int) {
+		case N_declare {
+			return nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).node
+		}
+		case N_return {
+			return nir_stmt_base_pool.at(s).node
+		}
+		case N_eval {
+			return kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).expr as int)).node
+		}
+		case _ {
+			return nir_stmt_base_pool.at(s).node
+		}
+	}
+	return 0
+}
+
+// Statements whose value positions may host a chain occurrence. Nested
+//  loops are skipped (each loop processes its own body); arm lists are
+//  walked (cross-block reuse is the point).
+pub func collect_stmt_occurrences = (int list, int into) {
+	const budget = make_left_rec_left(left = MAX_OCCURRENCES)
+	collect_stmt_occurrences__walk(budget, into, list)
+}
+
+pub func collect_stmt_occurrences__walk = (int budget, int into, int stmts) {
+	var i = 0
+	while i < ints.length(stmts); i += 1 {
+		const s = ints.at(stmts, i)
+		if left_rec_pool.at(budget).left <= 0 {
+			return
+		}
+		const hosted = hosted_value_expr(s)
+		if expr_field_rec_pool.at(hosted).expr != 0 {
+			collect_expr_occurrences(
+				expr_field_rec_pool.at(hosted).expr,
+				strs.new(),
+				host_of(s),
+				strs.text(expr_field_rec_pool.at(hosted).field).copy(),
+				into,
+				budget,
+			)
+		}
+		match (nir_stmt_base_pool.at(s).kind as int) {
+			case N_if {
+				collect_stmt_occurrences__walk(budget, into, nir_stmt_base_pool.at(s).then_branch)
+				collect_stmt_occurrences__walk(budget, into, nir_stmt_base_pool.at(s).else_branch)
+			}
+			case N_switch_match {
+				const int list = nir_stmt_base_pool.at(s).arms
+				var i2 = 0
+				while i2 < ints.length(list); i2 += 1 {
+					const arm = ints.at(list, i2)
+					collect_stmt_occurrences__walk(budget, into, nir_arm_pool.at(arm).branch)
+				}
+				if nir_stmt_base_pool.at(s).otherwise != 0 {
+					collect_stmt_occurrences__walk(budget, into, nir_stmt_base_pool.at(s).otherwise)
+				}
+			}
+			case N_async_block {
+				collect_stmt_occurrences__walk(budget, into, nir_stmt_base_pool.at(s).body)
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+// Every name the loop may write: assign targets (plain roots and path
+//  receivers), declares, for items, ref arguments, swap-marshalled names —
+//  over body + update, every nested construct, nested func bodies included
+//  (conservative).
+pub func collect_loop_writes = (int list, ref Dict into) {
+	collect_loop_writes__walk(ref into, list)
+}
+
+pub func collect_loop_writes__leaf_name_of = (int e, out string) {
+	if e == 0 {
+		return NO_STR.copy()
+	}
+	const u = unwrap_grouped__build_aarch64_value_number(e)
+	return (if (kind_node_name_rec_pool.at(u).kind as int) == N_leaf -> strs.text(kind_node_name_rec_pool.at(u).name).copy() else -> NO_STR.copy())
+}
+
+pub func collect_loop_writes__expr_writes = (ref Dict into, int e) {
+	var kept = 0
+	if e == 0 {
+		return
+	}
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_leaf {
+			return
+		}
+		case N_binary {
+			collect_loop_writes__expr_writes(ref into, kind_node_name_rec_pool.at(e).left)
+			collect_loop_writes__expr_writes(ref into, kind_node_name_rec_pool.at(e).right)
+			return
+		}
+		case N_wrap {
+			if kind_node_name_rec_pool.at(e).inner != 0 {
+				collect_loop_writes__expr_writes(ref into, kind_node_name_rec_pool.at(e).inner)
+			}
+			return
+		}
+		case N_path {
+			collect_loop_writes__expr_writes(ref into, kind_node_name_rec_pool.at(e).receiver)
+			return
+		}
+		case N_call, N_method_call {
+			{
+				const int list = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).ref_arg_indices
+				var i = 0
+				while i < ints.length(list); i += 1 {
+					const idx = ints.number_at(list, i)
+					const name = collect_loop_writes__leaf_name_of((if keep(
+						ref kept,
+						ints.at(
+							nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args,
+							idx,
+						),
+					) != 0 -> kept else -> 0))
+					if has_text(name) {
+						into.add_id(strs.place(name))
+					}
+				}
+				const int list2 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).swap_exprs
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const sw = ints.at(list2, i2)
+					const name2 = collect_loop_writes__leaf_name_of(sw)
+					if has_text(name2) {
+						into.add_id(strs.place(name2))
+					}
+				}
+				const int list3 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+				var i3 = 0
+				while i3 < ints.length(list3); i3 += 1 {
+					const arg = ints.at(list3, i3)
+					collect_loop_writes__expr_writes(ref into, arg)
+				}
+				return
+			}
+		}
+		case N_flow {
+			if kind_node_name_rec_pool.at(e).scrutinee != 0 {
+				collect_loop_writes__expr_writes(ref into, kind_node_name_rec_pool.at(e).scrutinee)
+			}
+			const int list4 = kind_node_name_rec_pool.at(e).arms
+			var i4 = 0
+			while i4 < ints.length(list4); i4 += 1 {
+				const arm = ints.at(list4, i4)
+				if nir_arm_pool.at(arm).condition != 0 {
+					collect_loop_writes__expr_writes(ref into, nir_arm_pool.at(arm).condition)
+				}
+				collect_loop_writes(nir_arm_pool.at(arm).branch, ref into)
+			}
+			if kind_node_name_rec_pool.at(e).otherwise != 0 {
+				collect_loop_writes(kind_node_name_rec_pool.at(e).otherwise, ref into)
+			}
+			return
+		}
+		case N_spawn {
+			collect_loop_writes__expr_writes(ref into, kind_node_name_rec_pool.at(e).call)
+			return
+		}
+		case _ {
+			return
+		}
+	}
+}
+
+pub func collect_loop_writes__swap_leaf = (ref Dict into, int e) {
+	const name = collect_loop_writes__leaf_name_of(e)
+	if has_text(name) {
+		into.add_id(strs.place(name))
+	}
+}
+
+pub func collect_loop_writes__target_leaf = (ref Dict into, int e) {
+	const u = unwrap_grouped__build_aarch64_value_number(e)
+	switch {
+		case (kind_node_name_rec_pool.at(u).kind as int) == N_leaf && has_name(kind_node_name_rec_pool.at(u).name) {
+			into.add_id(kind_node_name_rec_pool.at(u).name)
+		}
+		case (kind_node_name_rec_pool.at(u).kind as int) == N_path {
+			var int r = kind_node_name_rec_pool.at(u).receiver
+			while (kind_node_name_rec_pool.at(r).kind as int) == N_wrap {
+				r = (if kind_node_name_rec_pool.at(r).inner != 0 -> (kind_node_name_rec_pool.at(r).inner as int) else -> r)
+			}
+			if (kind_node_name_rec_pool.at(r).kind as int) == N_leaf && has_name(kind_node_name_rec_pool.at(r).name) {
+				into.add_id(kind_node_name_rec_pool.at(r).name)
+			}
+		}
+	}
+}
+
+pub func collect_loop_writes__walk = (ref Dict into, int stmts) {
+	var i = 0
+	while i < ints.length(stmts); i += 1 {
+		const s = ints.at(stmts, i)
+		match (nir_stmt_base_pool.at(s).kind as int) {
+			case N_declare {
+				if has_name(nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name) {
+					into.add_id(nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name)
+				}
+				collect_loop_writes__expr_writes(
+					ref into,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init,
+				)
+				collect_loop_writes__swap_leaf(
+					ref into,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_,
+				)
+			}
+			case N_assign {
+				collect_loop_writes__target_leaf(ref into, nir_stmt_base_pool.at(s).target)
+				collect_loop_writes__expr_writes(ref into, nir_stmt_base_pool.at(s).rhs)
+				collect_loop_writes__swap_leaf(ref into, nir_stmt_base_pool.at(s).swap_)
+			}
+			case N_eval {
+				collect_loop_writes__expr_writes(ref into, nir_stmt_base_pool.at(s).expr)
+			}
+			case N_return {
+				collect_loop_writes__expr_writes(ref into, nir_stmt_base_pool.at(s).value)
+			}
+			case N_if {
+				collect_loop_writes__expr_writes(ref into, nir_stmt_base_pool.at(s).cond)
+				collect_loop_writes__walk(ref into, nir_stmt_base_pool.at(s).then_branch)
+				collect_loop_writes__walk(ref into, nir_stmt_base_pool.at(s).else_branch)
+			}
+			case N_while {
+				collect_loop_writes__expr_writes(ref into, nir_stmt_base_pool.at(s).cond)
+				collect_loop_writes__walk(ref into, nir_stmt_base_pool.at(s).body)
+				if nir_stmt_base_pool.at(s).update != 0 {
+					var brief1 = LentInts(id = 0)
+					collect_loop_writes__walk(
+						ref into,
+						brief1.hold(ints.with(ints.new(), nir_stmt_base_pool.at(s).update)),
+					)
+				}
+			}
+			case N_for {
+				into.add_id(nir_stmt_base_pool.at(s).item_name)
+				if nir_stmt_base_pool.at(s).list != 0 {
+					collect_loop_writes__expr_writes(ref into, nir_stmt_base_pool.at(s).list)
+				}
+				collect_loop_writes__walk(ref into, nir_stmt_base_pool.at(s).body)
+				if nir_stmt_base_pool.at(s).update != 0 {
+					var brief2 = LentInts(id = 0)
+					collect_loop_writes__walk(
+						ref into,
+						brief2.hold(ints.with(ints.new(), nir_stmt_base_pool.at(s).update)),
+					)
+				}
+			}
+			case N_switch_match {
+				if nir_stmt_base_pool.at(s).scrutinee != 0 {
+					collect_loop_writes__expr_writes(ref into, nir_stmt_base_pool.at(s).scrutinee)
+				}
+				{
+					// An arm's payload bindings (`case .small(v) { … }`) are
+					// scoped to the arm but never written by a statement, so
+					// without this they looked hoistable: a `+` chain reading
+					// one was lifted into the loop preheader, where the name
+					// is out of scope (build_value_node's fallback emitted a
+					// bare global symbol — undefined at link time).
+					const int match_node = nir_stmt_base_pool.at(s).node
+					const int list = node_extra_pool.at(match_node).cases_list
+					var i2 = 0
+					while i2 < ints.length(list); i2 += 1 {
+						const match_case = ints.at(list, i2)
+						const int list2 = node_shared_pool.at(match_case).params_texts
+						var i3 = 0
+						while i3 < strs.length(list2); i3 += 1 {
+							const binding = strs.place_at(list2, i3)
+							into.add_id(binding)
+						}
+						// Changing a lent payload changes the matched value.
+						if node_extra_pool.at(match_case).lent_params != 0 {
+							var int root = node_pool.at(match_node).value
+							while (node_pool.at(root).node_type as int) == N_access {
+								root = (node_pool.at(root).target as int)
+							}
+							if (node_pool.at(root).node_type as int) == N_value {
+								into.add_id(node_pool.at(root).value_text)
+							}
+						}
+					}
+				}
+				const int list3 = nir_stmt_base_pool.at(s).arms
+				var i4 = 0
+				while i4 < ints.length(list3); i4 += 1 {
+					const arm = ints.at(list3, i4)
+					if nir_arm_pool.at(arm).condition != 0 {
+						collect_loop_writes__expr_writes(ref into, nir_arm_pool.at(arm).condition)
+					}
+					collect_loop_writes__walk(ref into, nir_arm_pool.at(arm).branch)
+				}
+				if nir_stmt_base_pool.at(s).otherwise != 0 {
+					collect_loop_writes__walk(ref into, nir_stmt_base_pool.at(s).otherwise)
+				}
+			}
+			case N_spawn {
+				collect_loop_writes__expr_writes(ref into, nir_stmt_base_pool.at(s).call)
+			}
+			case N_async_block {
+				collect_loop_writes__walk(ref into, nir_stmt_base_pool.at(s).body)
+			}
+			case N_nested_func {
+				collect_loop_writes__walk(ref into, nir_stmt_base_pool.at(s).body)
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+// The nested AST statement list at `index` for a paired parent AST node
+//  (if arms: then=0/else=1; switch/match: arms then otherwise; loops and
+//  async blocks: their single body).
+pub func ast_statements_of = (int ast, int index, out int) {
+	var kept = NO_INT
+	if ast == 0 {
+		return 0
+	}
+	match (node_pool.at(ast).node_type as int) {
+		case N_if {
+			{
+				const ifn = ast
+				const list = (if index == 0 -> (node_shared_pool.at((if_else_node_pool.at(ifn).if_branch as int)).statements as int) else -> (node_shared_pool.at((node_shared_pool.at(ifn).else_branch as int)).statements as int))
+				return (if list != 0 -> list else -> 0)
+			}
+		}
+		case N_switch, N_match {
+			{
+				const sw = ast
+				if index < (if keep(
+					ref kept,
+					ints.length_or_none(mixed.items_of(any_cases(mixed.node(sw)))),
+				) != NO_INT -> kept else -> 0) {
+					const list2 = mixed.as_array(
+						any_statements(any_branch(ints.at(
+							mixed.items_of(any_cases(mixed.node(sw))),
+							index,
+						))),
+						KIND_NODE,
+					)
+					return (if list2 != 0 -> list2 else -> 0)
+				}
+				const int list3 = node_shared_pool.at((node_shared_pool.at(sw).else_branch as int)).statements
+				return (if list3 != 0 -> list3 else -> 0)
+			}
+		}
+		case N_async_block, N_while, N_for {
+			{
+				const int list4 = node_shared_pool.at(ast).statements
+				return (if list4 != 0 -> list4 else -> 0)
+			}
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func nested_lists__build_aarch64_value_number = (int stmt_, mv out List<int>) {
+	match (nir_stmt_base_pool.at(stmt_).kind as int) {
+		case N_if {
+			return list_of(
+				nir_stmt_base_pool.at(stmt_).then_branch,
+				nir_stmt_base_pool.at(stmt_).else_branch,
+			)
+		}
+		case N_for {
+			return list_of(nir_stmt_base_pool.at(stmt_).body)
+		}
+		case N_switch_match {
+			{
+				const lists = if nir_stmt_base_pool.at(stmt_).otherwise != 0 -> list_with(
+					nested_lists__map(nir_stmt_base_pool.at(stmt_).arms),
+					nir_stmt_base_pool.at(stmt_).otherwise,
+				) else -> nested_lists__map(nir_stmt_base_pool.at(stmt_).arms)
+				return mv lists
+			}
+		}
+		case N_async_block {
+			return list_of(nir_stmt_base_pool.at(stmt_).body)
+		}
+		case _ {
+			return List<int>()
+		}
+	}
+	return List<int>()
+}
+
+pub func with_nested_list__build_aarch64_value_number = (int stmt_, int index, int list, out int) {
+	match (nir_stmt_base_pool.at(stmt_).kind as int) {
+		case N_if {
+			return (if index == 0 -> with_nir_stmt_base_then_branch(
+				copy_nir_stmt_base(stmt_),
+				list,
+			) else -> with_nir_stmt_base_else_branch(copy_nir_stmt_base(stmt_), list))
+		}
+		case N_for {
+			return with_nir_stmt_base_body(copy_nir_stmt_base(stmt_), list)
+		}
+		case N_switch_match {
+			{
+				const arms = ints.duplicate(nir_stmt_base_pool.at(stmt_).arms)
+				if index < ints.length(arms) {
+					ints.set(
+						arms,
+						index,
+						with_nir_arm_branch(copy_nir_arm(ints.at(arms, index)), list),
+					)
+					return with_nir_stmt_base_arms(copy_nir_stmt_base(stmt_), arms)
+				}
+				return with_nir_stmt_base_otherwise(copy_nir_stmt_base(stmt_), list)
+			}
+		}
+		case N_async_block {
+			return with_nir_stmt_base_body(copy_nir_stmt_base(stmt_), list)
+		}
+		case _ {
+			return stmt_
+		}
+	}
+	return 0
+}
+
+// Apply replacement roots to one expression tree (by node identity).
+pub func apply_replacements = (int e, int reps, out int) {
+	const rep = dicts.get_id(reps, e)
+	if rep != 0 {
+		return rep
+	}
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_binary {
+			{
+				const l = apply_replacements(kind_node_name_rec_pool.at(e).left, reps)
+				const r = apply_replacements(kind_node_name_rec_pool.at(e).right, reps)
+				return (if l == (kind_node_name_rec_pool.at(e).left as int) && r == (kind_node_name_rec_pool.at(e).right as int) -> e else -> with_kind_node_name_rec_left_right(
+					copy_kind_node_name_rec(e),
+					l,
+					r,
+				))
+			}
+		}
+		case N_wrap {
+			{
+				if kind_node_name_rec_pool.at(e).inner == 0 {
+					return e
+				}
+				const i = apply_replacements(kind_node_name_rec_pool.at(e).inner, reps)
+				return (if i == (kind_node_name_rec_pool.at(e).inner as int) -> e else -> with_kind_node_name_rec_inner(
+					copy_kind_node_name_rec(e),
+					i,
+				))
+			}
+		}
+		case N_call {
+			{
+				var changed = false
+				const args = apply_replacements__map(
+					nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args,
+					reps,
+					ref changed,
+				)
+				return (if changed -> with_kind_node_name_rec_facts(
+					copy_kind_node_name_rec(e),
+					with_nir_call_facts_args(
+						copy_nir_call_facts(kind_node_name_rec_pool.at(e).facts),
+						args,
+					),
+				) else -> e)
+			}
+		}
+		case N_method_call {
+			{
+				var changed2 = false
+				const args2 = apply_replacements__map_2(
+					nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args,
+					reps,
+					ref changed2,
+				)
+				return (if changed2 -> with_kind_node_name_rec_facts(
+					copy_kind_node_name_rec(e),
+					with_nir_call_facts_args(
+						copy_nir_call_facts(kind_node_name_rec_pool.at(e).facts),
+						args2,
+					),
+				) else -> e)
+			}
+		}
+		case _ {
+			return e
+		}
+	}
+	return 0
+}
+
+pub func apply_replacements__map_each = (int reps, ref bool changed, int a, out int) {
+	const n = apply_replacements(a, reps)
+	if !changed {
+		changed = n != a
+	}
+	return n
+}
+
+pub func apply_replacements__map = (int list, int reps, ref bool changed, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, apply_replacements__map_each(reps, ref changed, ints.at(list, i)))
+	}
+	return made
+}
+
+pub func apply_replacements__map_each_ = (int reps, ref bool changed, int a, out int) {
+	const n = apply_replacements(a, reps)
+	if !changed {
+		changed = n != a
+	}
+	return n
+}
+
+pub func apply_replacements__map_2 = (int list, int reps, ref bool changed, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, apply_replacements__map_each_(reps, ref changed, ints.at(list, i)))
+	}
+	return made
+}
+
+pub func stmt_with_value_expr = (int s, int e, out int) {
+	match (nir_stmt_base_pool.at(s).kind as int) {
+		case N_declare {
+			return with_nir_stmt_base_decl(
+				copy_nir_stmt_base(s),
+				with_nir_declare_info_init(copy_nir_declare_info(nir_stmt_base_pool.at(s).decl), e),
+			)
+		}
+		case N_assign {
+			return with_nir_stmt_base_rhs(
+				copy_nir_stmt_base(s),
+				(if e != 0 -> e else -> (nir_stmt_base_pool.at(s).rhs as int)),
+			)
+		}
+		case N_return {
+			return with_nir_stmt_base_value(copy_nir_stmt_base(s), e)
+		}
+		case N_eval {
+			return with_nir_stmt_base_expr(
+				copy_nir_stmt_base(s),
+				(if e != 0 -> e else -> (nir_stmt_base_pool.at(s).expr as int)),
+			)
+		}
+		case _ {
+			return s
+		}
+	}
+	return 0
+}
+
+pub func process_list__build_aarch64_value_number = (
+	int nir_list,
+	int ast_list,
+	int walk_,
+	out int
+) {
+	if ast_list == 0 || ints.length(ast_list) != ints.length(nir_list) {
+		if has_text(environment("VN_SPLICE_DBG")) {
+			log_line("LIST SKIP nir=\{ints.length(nir_list)} ast=\{mixed.show((if ast_list != 0 -> mixed.number(ints.length(ast_list)) else -> mixed.text_at(N_null)))} first=\{node_pool.at(nir_stmt_base_pool.at(ints.at(nir_list, 0)).node).start}")
+		}
+		return nir_list
+	}
+	const out_ = ints.new()
+	const ast_insertions = ints.new()
+	const lent_ast_insertions = LentInts(id = ast_insertions)
+	var changed = false
+	{
+		var i = 0
+		while i < ints.length(nir_list); i += 1 {
+			const stmt_ = ints.at(nir_list, i)
+			const ast = ints.at(ast_list, i)
+			if (nir_stmt_base_pool.at(stmt_).kind as int) == N_while && ast != 0 && (node_pool.at(ast).node_type as int) == N_while {
+				const body_list = ast_statements_of(ast, 0)
+				const rewritten_body = process_list__build_aarch64_value_number(
+					nir_stmt_base_pool.at(stmt_).body,
+					body_list,
+					walk_,
+				)
+				var while_stmt = (if rewritten_body == (nir_stmt_base_pool.at(stmt_).body as int) -> mixed.object(
+					stmt_,
+					REC_NIR_STMT_BASE,
+				) else -> mixed.object(with_nir_stmt_base_body(copy_nir_stmt_base(stmt_), rewritten_body), REC_NIR_STMT_BASE))
+				const hoisted = hoist_loop_invariants(while_stmt, walk_)
+				if hoisted != 0 {
+					const unused = ints.extend(out_, hoisted_loop_pool.at(hoisted).declares)
+					if vn_walk_pool.at(walk_).mutate {
+						ints.push(
+							ast_insertions,
+							make_index_nodes_rec_index_nodes(
+								index = i,
+								nodes = (hoisted_loop_pool.at(hoisted).ast_declares as int),
+							),
+						)
+					}
+					while_stmt = hoisted_loop_pool.at(hoisted).while_stmt
+				}
+				ints.push(out_, mixed.as_object(while_stmt, REC_NIR_STMT_BASE))
+				if hoisted != 0 || !mixed.same(while_stmt, mixed.object(stmt_, REC_NIR_STMT_BASE)) {
+					changed = true
+				}
+				continue
+			}
+			const lists = nested_lists__build_aarch64_value_number(stmt_)
+			if lists.length > 0 {
+				var updated = stmt_
+				{
+					var n = 0
+					while n < lists.length; n += 1 {
+						const child_ast = ast_statements_of(ast, n)
+						const rewritten = process_list__build_aarch64_value_number(
+							lists.at_or(n, 0),
+							child_ast,
+							walk_,
+						)
+						if rewritten != lists.at_or(n, 0) {
+							updated = with_nested_list__build_aarch64_value_number(
+								updated,
+								n,
+								rewritten,
+							)
+							changed = true
+						}
+
+					}
+				}
+				ints.push(out_, updated)
+				continue
+			}
+			ints.push(out_, stmt_)
+
+		}
+	}
+	// Apply the AST insertions highest-index-first so the recorded indices
+	// stay valid, and remember them for the undo.
+	const unused2 = process_list__build_aarch64_value_number__sort(ast_insertions)
+	var i2 = 0
+	while i2 < ints.length(ast_insertions); i2 += 1 {
+		const ins = ints.at(ast_insertions, i2)
+		const unused3 = ints.splice(
+			ast_list,
+			index_nodes_rec_pool.at(ins).index,
+			0,
+			index_nodes_rec_pool.at(ins).nodes,
+		)
+		ints.push(
+			vn_walk_pool.at(walk_).undo_records,
+			make_arr_nodes_rec_arr_nodes(
+				arr = ast_list,
+				nodes = (index_nodes_rec_pool.at(ins).nodes as int),
+			),
+		)
+		changed = true
+	}
+	return (if changed -> out_ else -> nir_list)
+}
+
+pub func process_list__build_aarch64_value_number__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (index_nodes_rec_pool.at(b).index - index_nodes_rec_pool.at(a).index) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+// Build a left-associated `+` tree in lockstep over the AST and NIR spines.
+//  The LAST op node is the root.
+pub func build_sum = (List<int> ast_leaves, List<int> nir_leaves, int type_, int start, out int) {
+	var ast_acc = ast_leaves.at_or(0, 0)
+	var nir_acc = nir_leaves.at_or(0, 0)
+	{
+		var i = 1
+		while i < ast_leaves.length; i += 1 {
+			const op = new_operation_node(start, N_840, ast_acc, ast_leaves.at_or(i, 0), type_)
+			ast_acc = op
+			nir_acc = make_kind_node_name_rec_2(
+				kind = N_binary,
+				node = op,
+				left = nir_acc,
+				right = nir_leaves.at_or(i, 0),
+			)
+
+		}
+	}
+	return make_ast_nir_rec_ast_nir(ast = ast_acc, nir = nir_acc)
+}
+
+// Split every chain occurrence in the loop into invariant + variant parts,
+//  introduce one temp per distinct invariant multiset, rewrite the
+//  occurrences to read the temps, and return the hoisted declares
+//  (NIR + AST) for insertion before the loop. Chains come from two
+//  collectors: NIR value positions and checker-hoisted `_param_N`
+//  allocation inits.
+pub func hoist_loop_invariants = (int while_stmt, int walk_, out int) {
+	var kept = NO_INT
+	var kept2 = 0
+	var kept3 = NO_INT
+	var kept4 = NO_INT
+	var cond_leaves = List<int>()
+	hoist_loop_invariants__cond_walk(
+		ref cond_leaves,
+		mixed.as_object(any_cond(while_stmt), REC_KIND_NODE_NAME_REC),
+	)
+	var writes_ = Dict()
+	collect_loop_writes(
+		mixed.as_array(any_body(while_stmt), KIND_OBJECT + REC_NIR_STMT_BASE),
+		ref writes_,
+	)
+	if mixed.as_object(any_update(while_stmt), REC_NIR_STMT_BASE) != 0 {
+		var brief1 = LentInts(id = 0)
+		collect_loop_writes(
+			brief1.hold(ints.with(
+				ints.new(),
+				mixed.as_object(any_update(while_stmt), REC_NIR_STMT_BASE),
+			)),
+			ref writes_,
+		)
+	}
+	// Unified chain entries: each knows its terms and how to apply a
+	// replacement (AST side + NIR spine side).
+	var entries = List<int>()
+	const reps_map = dicts.new()
+	const vn_param_map = dicts.new()
+	const occurrences = ints.new()
+	const lent_occurrences = LentInts(id = occurrences)
+	collect_stmt_occurrences(
+		mixed.as_array(any_body(while_stmt), KIND_OBJECT + REC_NIR_STMT_BASE),
+		occurrences,
+	)
+	if has_text(environment("VN_SPLICE_DBG")) {
+		var i = 0
+		while i < ints.length(occurrences); i += 1 {
+			const occ = ints.at(occurrences, i)
+			log_line("OCC cond=[\{strs.join_places(cond_leaves, "+")}] path=[\{strs.join(occurrence_pool.at(occ).path, ".")}] terms=[\{strs.join_places(hoist_loop_invariants__map(occurrence_pool.at(occ).terms), " + ")}]")
+		}
+	}
+	var i2 = 0
+	while i2 < ints.length(occurrences); i2 += 1 {
+		const occ2 = ints.at(occurrences, i2)
+		entries.push(make_chain_entry(
+			terms = (occurrence_pool.at(occ2).terms as int),
+			start = (if keep(
+				ref kept,
+				node_pool.at(kind_node_name_rec_pool.at((occurrence_pool.at(occ2).root as int)).node).start,
+			) != NO_INT -> kept else -> 0),
+			apply = brief_held(hold(5, ints.list(occ2, walk_, reps_map), 0)),
+		))
+	}
+	var alloc_occs = List<int>()
+	collect_alloc_occurrences(
+		mixed.as_array(any_body(while_stmt), KIND_OBJECT + REC_NIR_STMT_BASE),
+		ref alloc_occs,
+	)
+	if has_text(environment("VN_SPLICE_DBG")) {
+		var i3 = 0
+		while i3 < alloc_occs.length; i3 += 1 {
+			const occ3 = alloc_occs.at_or(i3, 0)
+			log_line("ALLOC_OCC cond=[\{strs.join_places(cond_leaves, "+")}] param=\{strs.text(alloc_occurrence_pool.at(occ3).param_name)} terms=[\{strs.join_places(hoist_loop_invariants__map(alloc_occurrence_pool.at(occ3).terms), " + ")}]")
+		}
+	}
+	var i4 = 0
+	while i4 < alloc_occs.length; i4 += 1 {
+		const occ4 = alloc_occs.at_or(i4, 0)
+		// The NIR argument leaf this temp occupies must exist (the spine
+		// replacement is what gives the temp its planner-visible reads).
+		const arg_leaf = find_leaf_expr(
+			(if keep(
+				ref kept2,
+				expr_field_rec_pool.at(hosted_value_expr(alloc_occurrence_pool.at(occ4).stmt)).expr,
+			) != 0 -> kept2 else -> 0),
+			alloc_occurrence_pool.at(occ4).param_name,
+		)
+		if arg_leaf == 0 {
+			continue
+		}
+		entries.push(make_chain_entry(
+			terms = (alloc_occurrence_pool.at(occ4).terms as int),
+			start = (if keep(
+				ref kept3,
+				node_pool.at(chain_term_pool.at(ints.at(
+					alloc_occurrence_pool.at(occ4).terms,
+					0,
+				)).node).start,
+			) != NO_INT -> kept3 else -> 0),
+			apply = brief_held(hold(
+				6,
+				ints.list(reps_map, arg_leaf, walk_, vn_param_map, occ4),
+				0,
+			)),
+		))
+	}
+	if entries.length == 0 {
+		if has_text(environment("VN_SPLICE_DBG")) {
+			log_line("HOIST[\{strs.join_places(cond_leaves, "+")}]: no entries")
+		}
+		return 0
+	}
+	if vn_walk_pool.at(walk_).temps_used >= MAX_TEMPS_PER_FUNCTION {
+		if has_text(environment("VN_SPLICE_DBG")) {
+			log_line("HOIST[\{strs.join_places(cond_leaves, "+")}]: func temp cap")
+		}
+		return 0
+	}
+	var while_out = while_stmt
+	// One temp per distinct invariant multiset, in first-touch order.
+	var groups = Dict()
+	var i5 = 0
+	while i5 < entries.length; i5 += 1 {
+		const occ5 = entries.at_or(i5, 0)
+		const inv = ints.brief(ints.new())
+		var type_name_ = NO_STR.copy()
+		var type_obj = 0
+		var ok = true
+		const int list = chain_entry_pool.at(occ5).terms
+		var i6 = 0
+		while i6 < ints.length(list); i6 += 1 {
+			const term = ints.at(list, i6)
+			if chain_term_pool.at(term).name == 0 {
+				ints.push(inv, term)
+				continue
+			}
+			const int node_type = node_pool.at((chain_term_pool.at(term).node as int)).type_
+			const tn = (if type_pool.at(node_type).name != 0 -> strs.text(type_pool.at(node_type).name).copy() else -> "")
+			if !has_text(tn) || is_float_type(strs.find_place(tn)) || !is_scalar_type(strs.find_place(tn)) {
+				ok = false
+				break
+			}
+			switch {
+				case type_name_ == NO_STR {
+					type_name_ = tn.copy()
+					type_obj = (if node_type != 0 -> node_type else -> 0)
+				}
+				case type_name_ != tn {
+					ok = false
+					break
+				}
+			}
+			if !writes_.has_id(chain_term_pool.at(term).name) {
+				ints.push(inv, term)
+			}
+		}
+		if !ok || type_name_ == NO_STR {
+			if has_text(environment("VN_SPLICE_DBG")) && hoist_loop_invariants__some(chain_entry_pool.at(occ5).terms) {
+				log_line("VNGROUP-SKIP type=\{type_name_} ok=\{ok} terms=[\{strs.join_places(hoist_loop_invariants__map(chain_entry_pool.at(occ5).terms), " + ")}]")
+			}
+			continue
+		}
+		// The temp must compute something: at least one invariant NAME and
+		// a second invariant term. A single-term invariant part is a bare
+		// copy (v + b → copy of b): the temp's read costs what the leaf's
+		// read cost, so the rewrite is pure overhead (and it would disturb
+		// carry-fuse shapes for nothing).
+		if ints.length(inv) < 2 {
+			if has_text(environment("VN_SPLICE_DBG")) && hoist_loop_invariants__some(chain_entry_pool.at(occ5).terms) {
+				log_line("VNGROUP-SKIP inv<2 inv=[\{strs.join_places(hoist_loop_invariants__map_2(inv), ",")}] terms=[\{strs.join_places(hoist_loop_invariants__map(chain_entry_pool.at(occ5).terms), " + ")}]")
+			}
+			continue
+		}
+		if !hoist_loop_invariants__some_2(inv) {
+			continue
+		}
+		const inv_names = strs.made_sort_places(hoist_loop_invariants__map_3(hoist_loop_invariants__filter(inv)))
+		const inv_imms = strs.made_sort_places(hoist_loop_invariants__map_4(hoist_loop_invariants__filter_2(inv)))
+		const key = "inv:\{strs.join_places(inv_names, "+")}|\{strs.join_places(inv_imms, "+")}"
+		const group = groups.get_id(strs.find_place(key))
+		if group != 0 {
+			ints.push(temp_group_pool.at(group).occurrences, occ5)
+		} else {
+			groups.set_id(
+				strs.place(key),
+				make_temp_group(
+					inv_terms = inv,
+					type_ = (if type_obj != 0 -> type_obj else -> new_type(strs.place(type_name_))),
+					type_name = strs.place(type_name_),
+					occurrences = ints.with(ints.brief(ints.new()), occ5),
+				),
+			)
+		}
+	}
+	if groups.size() == 0 {
+		if has_text(environment("VN_SPLICE_DBG")) {
+			log_line("HOIST[\{strs.join_places(cond_leaves, "+")}]: no groups")
+		}
+		return 0
+	}
+	if groups.size() > MAX_TEMPS_PER_LOOP {
+		if has_text(environment("VN_SPLICE_DBG")) {
+			log_line("HOIST[\{strs.join_places(cond_leaves, "+")}]: per-loop cap")
+		}
+		return 0
+	}
+	if (vn_walk_pool.at(walk_).temps_used + groups.size()) > MAX_TEMPS_PER_FUNCTION {
+		if has_text(environment("VN_SPLICE_DBG")) {
+			log_line("HOIST[\{strs.join_places(cond_leaves, "+")}]: func cap (used=\{vn_walk_pool.at(walk_).temps_used})")
+		}
+		return 0
+	}
+	if has_text(environment("NOMEN_VN_DBG")) {
+		var parts_ = List<int>()
+		var entry = groups.next(-1)
+		while entry >= 0; entry = groups.next(entry) {
+			const k = strs.text(groups.key_id(entry)).copy()
+			const g = groups.value(entry)
+			parts_.push(strs.place("\n  \{k} x\{ints.length(temp_group_pool.at(g).occurrences)}"))
+		}
+		log_line("[vn] loop cond=[\{strs.join_places(cond_leaves, "+")}] start=\{node_pool.at(mixed.as_node(any_node(while_stmt))).start}: temps=\{groups.size()}\{strs.join_places(parts_, "")}")
+	}
+	// One hoisted declare per group: the invariant sub-sum, computed before
+	// the loop — a real statement in both spines.
+	const declares_ = ints.brief(ints.new())
+	const ast_declares = ints.new()
+	var temp_for_key = Dict()
+	var entry2 = groups.next(-1)
+	while entry2 >= 0; entry2 = groups.next(entry2) {
+		const key2 = groups.key_id(entry2)
+		const group2 = groups.value(entry2)
+		vn_walk_pool.edit(walk_).temps_used += 1
+		const temp_name = "_vn_\{vn_walk_pool.at(walk_).temps_used}"
+		temp_for_key.set_id(key2, strs.place(temp_name))
+		const unused3 = dicts.add_id(vn_walk_pool.at(walk_).temp_names, strs.place(temp_name))
+		const start = (if keep(
+			ref kept4,
+			chain_entry_pool.at(ints.at(temp_group_pool.at(group2).occurrences, 0)).start,
+		) != NO_INT -> kept4 else -> 0)
+		const sum = build_sum(
+			hoist_loop_invariants__map_5(temp_group_pool.at(group2).inv_terms),
+			hoist_loop_invariants__map_6(temp_group_pool.at(group2).inv_terms),
+			temp_group_pool.at(group2).type_,
+			start,
+		)
+		const ast_decl = new_declaration_node(
+			start,
+			N_private,
+			N_const,
+			strs.place(temp_name),
+			temp_group_pool.at(group2).type_,
+			ast_nir_rec_pool.at(sum).ast,
+		)
+		const unused4 = dicts.set_id(
+			vn_walk_pool.at(walk_).temp_defs,
+			strs.place(temp_name),
+			ast_decl,
+		)
+		ints.push(
+			declares_,
+			make_nir_stmt_base_13(
+				kind = N_declare,
+				node = ast_decl,
+				decl = make_nir_declare_info(
+					name = strs.place(temp_name),
+					key = strs.place("\{temp_name}@vn"),
+					type_ = (temp_group_pool.at(group2).type_ as int),
+					modifiers = make_type_3(),
+					init = (ast_nir_rec_pool.at(sum).nir as int),
+					swap_ = 0,
+					node = ast_decl,
+				),
+			),
+		)
+		ints.push(ast_declares, ast_decl)
+	}
+	// Rewrite the occurrences: AST-side rewrites (build time) + spine
+	// replacement (now), both from the same synthetic trees.
+	var entry3 = groups.next(-1)
+	while entry3 >= 0; entry3 = groups.next(entry3) {
+		const key3 = groups.key_id(entry3)
+		const group3 = groups.value(entry3)
+		const temp_name2_place = temp_for_key.get_id(key3)
+		const temp_name2 = strs.text(temp_name2_place).copy()
+		const int list2 = temp_group_pool.at(group3).occurrences
+		var i7 = 0
+		while i7 < ints.length(list2); i7 += 1 {
+			const entry4 = ints.at(list2, i7)
+			const temp_leaf = new_value_node(
+				chain_entry_pool.at(entry4).start,
+				temp_name2,
+				temp_group_pool.at(group3).type_,
+			)
+			// Replacement chain: temp + (this occurrence's) variant leaves,
+			// in flatten order. Pure-LICM occurrences (no variant terms)
+			// become the bare temp leaf.
+			const variant = hoist_loop_invariants__filter_3(
+				chain_entry_pool.at(entry4).terms,
+				writes_,
+			)
+			const lent_variant = LentInts(id = variant)
+			const built = build_sum(
+				list_joined(list_of(temp_leaf), hoist_loop_invariants__map_5(variant)),
+				list_joined(
+					list_of(make_kind_node_name_rec(
+						kind = N_leaf,
+						node = temp_leaf,
+						name = temp_name2_place,
+					)),
+					hoist_loop_invariants__map_6(variant),
+				),
+				temp_group_pool.at(group3).type_,
+				chain_entry_pool.at(entry4).start,
+			)
+			call_held_n_v(chain_entry_pool.at(entry4).apply, built)
+		}
+	}
+	if dicts.size(reps_map) > 0 {
+		// Rebuild the loop body with the spine replacements applied.
+		const new_body_ = rewrite_spine_list(
+			mixed.as_array(any_body(while_stmt), KIND_OBJECT + REC_NIR_STMT_BASE),
+			reps_map,
+		)
+		const from = while_stmt
+		while_out = mixed.object(
+			make_nir_stmt_base_29(
+				node = mixed.as_node(any_node(from)),
+				hoist_scope = mixed.as_ref(any_hoist_scope(from)),
+				kind = mixed.text_place(any_kind(from)),
+				cond = mixed.as_object(any_cond(from), REC_KIND_NODE_NAME_REC),
+				update = mixed.as_object(any_update(from), REC_NIR_STMT_BASE),
+				body = new_body_,
+			),
+			REC_NIR_STMT_BASE,
+		)
+	} else {
+		while_out = while_stmt
+	}
+	// MERGE, not overwrite: a function's loops each contribute their own
+	// `_param` inits — an assignment would discard every earlier loop's
+	// entries (only the last hoist's rewrites survived at emission, leaving
+	// the earlier loops' index chains rebuilding raw per iteration).
+	var entry5 = dicts.next(vn_param_map, -1)
+	while entry5 >= 0; entry5 = dicts.next(vn_param_map, entry5) {
+		const hostNode = dicts.key_id(vn_param_map, entry5)
+		const inits = dicts.value(vn_param_map, entry5)
+		const existing = dicts.get_id(vn_walk_pool.at(walk_).vn_param_inits, hostNode)
+		if existing != 0 {
+			var entry6 = dicts.next(inits, -1)
+			while entry6 >= 0; entry6 = dicts.next(inits, entry6) {
+				const n = dicts.key_id(inits, entry6)
+				const t = dicts.value(inits, entry6)
+				const unused5 = dicts.set_id(existing, n, t)
+			}
+		} else {
+			const unused6 = dicts.set_id(vn_walk_pool.at(walk_).vn_param_inits, hostNode, inits)
+		}
+	}
+	return make_hoisted_loop(
+		declares = declares_,
+		ast_declares = ast_declares,
+		while_stmt = while_out,
+	)
+}
+
+pub func hoist_loop_invariants__cond_walk = (ref List<int> cond_leaves, int e) {
+	if e == 0 {
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_leaf {
+		if has_name(kind_node_name_rec_pool.at(e).name) {
+			cond_leaves.push(kind_node_name_rec_pool.at(e).name)
+		}
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_binary {
+		hoist_loop_invariants__cond_walk(ref cond_leaves, kind_node_name_rec_pool.at(e).left)
+		hoist_loop_invariants__cond_walk(ref cond_leaves, kind_node_name_rec_pool.at(e).right)
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_call {
+		cond_leaves.push(kind_node_name_rec_pool.at(e).callee)
+		const int list = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const a = ints.at(list, i)
+			hoist_loop_invariants__cond_walk(ref cond_leaves, a)
+		}
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_method_call {
+		cond_leaves.push(kind_node_name_rec_pool.at(e).name)
+		const int list2 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const a2 = ints.at(list2, i2)
+			hoist_loop_invariants__cond_walk(ref cond_leaves, a2)
+		}
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_path {
+		cond_leaves.push(N_1671)
+		return
+	}
+	if (kind_node_name_rec_pool.at(e).kind as int) == N_wrap {
+		hoist_loop_invariants__cond_walk(ref cond_leaves, kind_node_name_rec_pool.at(e).inner)
+		return
+	}
+}
+
+pub func hoist_loop_invariants__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		made.push((if has_name(chain_term_pool.at(t).name) -> (chain_term_pool.at(t).name as int) else -> strs.place("#" + strs.text(chain_term_pool.at(t).imm))))
+	}
+	return mv made
+}
+
+pub func hoist_loop_invariants__each = (int occ, int walk_, int reps_map, int replacement) {
+	if has_text(environment("VN_SPLICE_DBG")) {
+		log_line("APPLY_OCC path=[\{strs.join(occurrence_pool.at(occ).path, ",")}] field=\{strs.text(occurrence_pool.at(occ).field)} mutate=\{vn_walk_pool.at(walk_).mutate}")
+	}
+	const unused = dicts.set_id(
+		reps_map,
+		occurrence_pool.at(occ).root,
+		ast_nir_rec_pool.at(replacement).nir,
+	)
+	record_splice(walk_, occ, ast_nir_rec_pool.at(replacement).ast)
+}
+
+pub func hoist_loop_invariants__each_ = (
+	int reps_map,
+	int arg_leaf,
+	int walk_,
+	int vn_param_map,
+	int occ,
+	int replacement
+) {
+	const unused = dicts.set_id(reps_map, arg_leaf, ast_nir_rec_pool.at(replacement).nir)
+	if !vn_walk_pool.at(walk_).mutate {
+		return
+	}
+	var m = dicts.get_id(
+		vn_param_map,
+		nir_stmt_base_pool.at((alloc_occurrence_pool.at(occ).stmt as int)).node,
+	)
+	if m == 0 {
+		m = dicts.new()
+		const unused2 = dicts.set_id(
+			vn_param_map,
+			nir_stmt_base_pool.at((alloc_occurrence_pool.at(occ).stmt as int)).node,
+			m,
+		)
+	}
+	const unused3 = dicts.set_id(
+		m,
+		alloc_occurrence_pool.at(occ).param_name,
+		ast_nir_rec_pool.at(replacement).ast,
+	)
+}
+
+pub func hoist_loop_invariants__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (chain_term_pool.at(t).name as int) == N_wd_off {
+			return true
+		}
+	}
+	return false
+}
+
+pub func hoist_loop_invariants__map_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		made.push(strs.place((if chain_term_pool.at(t).name != 0 -> strs.text(chain_term_pool.at(t).name).copy() else -> "") + (if chain_term_pool.at(t).imm != 0 -> "+" + strs.text(chain_term_pool.at(t).imm) else -> "")))
+	}
+	return mv made
+}
+
+pub func hoist_loop_invariants__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if chain_term_pool.at(t).name != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func hoist_loop_invariants__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if has_name(chain_term_pool.at(t).name) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func hoist_loop_invariants__map_3 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		made.push(chain_term_pool.at(t).name)
+	}
+	return mv made
+}
+
+pub func hoist_loop_invariants__filter_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if chain_term_pool.at(t).imm != 0 {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func hoist_loop_invariants__map_4 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		made.push(chain_term_pool.at(t).imm)
+	}
+	return mv made
+}
+
+pub func hoist_loop_invariants__map_5 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		made.push(chain_term_pool.at(t).node)
+	}
+	return mv made
+}
+
+pub func hoist_loop_invariants__map_6 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		made.push(chain_term_pool.at(t).expr)
+	}
+	return mv made
+}
+
+pub func hoist_loop_invariants__filter_3 = (int list, Dict writes_, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if chain_term_pool.at(t).name != 0 && writes_.has_id(chain_term_pool.at(t).name) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+// Rebuild a statement list, applying replacement roots to the hosted
+//  value positions of every statement — descending into the same arm lists
+//  the occurrence collectors walk (if / switch arms / async bodies; nested
+//  loops process their own occurrences). The collectors find chains inside
+//  those arms and the AST splice rewrites them at emission, so the spine
+//  must carry the same reads: a temp whose only reads sit in an arm would
+//  otherwise look dead to the register plan, and loop promotion could then
+//  share its register with a variable live across the loop (the
+//  rx_sa_take receipt: `best_end = i + 1` under an `if` read `_vn_1`
+//  from x12, which `s` and `off` also held).
+pub func rewrite_spine_list = (int list, int reps, out int) {
+	var changed = false
+	const out_ = rewrite_spine_list__map(list, reps, ref changed)
+	return (if changed -> out_ else -> list)
+}
+
+pub func rewrite_spine_list__map_each = (int reps, ref bool changed, int s0, out int) {
+	var s = s0
+	const hosted = hosted_value_expr(s)
+	if expr_field_rec_pool.at(hosted).expr != 0 {
+		const rewritten = apply_replacements(expr_field_rec_pool.at(hosted).expr, reps)
+		if rewritten != (expr_field_rec_pool.at(hosted).expr as int) {
+			s = stmt_with_value_expr(s, rewritten)
+		}
+	}
+	if (nir_stmt_base_pool.at(s).kind as int) == N_if || (nir_stmt_base_pool.at(s).kind as int) == N_switch_match || (nir_stmt_base_pool.at(s).kind as int) == N_async_block {
+		const lists = nested_lists__build_aarch64_value_number(s)
+		{
+			var n = 0
+			while n < lists.length; n += 1 {
+				const rewritten2 = rewrite_spine_list(lists.at_or(n, 0), reps)
+				if rewritten2 != lists.at_or(n, 0) {
+					s = with_nested_list__build_aarch64_value_number(s, n, rewritten2)
+				}
+
+			}
+		}
+	}
+	if s != s0 {
+		changed = true
+	}
+	return s
+}
+
+pub func rewrite_spine_list__map = (int list, int reps, ref bool changed, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, rewrite_spine_list__map_each(reps, ref changed, ints.at(list, i)))
+	}
+	return made
+}
+
+pub func record_splice = (int walk_, int occ, int replacement) {
+	if !vn_walk_pool.at(walk_).mutate {
+		return
+	}
+	if has_text(environment("VN_SPLICE_DBG")) {
+		log_line("SPLICE_REC host_start=\{node_pool.at(occurrence_pool.at(occ).host).start} path=[\{strs.join(occurrence_pool.at(occ).path, ",")}] field=\{strs.text(occurrence_pool.at(occ).field)} init_start=\{node_pool.at(replacement).start}")
+	}
+	const unused = dicts.add_id(vn_walk_pool.at(walk_).host_stmts, occurrence_pool.at(occ).host)
+	const splice = make_forward_splice_path_init(
+		path = (occurrence_pool.at(occ).path as int),
+		init = replacement,
+	)
+	const existing = dicts.get_id(vn_walk_pool.at(walk_).use_sites, occurrence_pool.at(occ).host)
+	if existing != 0 {
+		ints.push(forward_use_pool.at(existing).splices, splice)
+	} else {
+		const unused2 = dicts.set_id(
+			vn_walk_pool.at(walk_).use_sites,
+			occurrence_pool.at(occ).host,
+			make_forward_use(
+				host = (occurrence_pool.at(occ).host as int),
+				field = (occurrence_pool.at(occ).field as int),
+				splices = ints.with(ints.new(), splice),
+			),
+		)
+	}
+}
+
+// Run the pass over one function-like body. `mutate_ast` splices the
+// synthetic hoisted declares into the shared AST lists and records the
+// build-time use sites — true for emission builds; the planning-only
+// caller passes false (the spine rewrite still runs, so the plan sees the
+// same traffic the emission will produce).
+pub func value_number_loops = (int body, int ast_list, int status, bool mutate_ast, out int) {
+	if !value_numbering_on {
+		return make_vn_plan(
+			stmts = body,
+			use_sites = dicts.brief(dicts.new()),
+			host_stmts = dicts.brief(dicts.new()),
+			temp_names = dicts.brief(dicts.new()),
+			temp_defs = dicts.new(),
+			undo = hold(27, 0, 0),
+		)
+	}
+	const walk_ = make_vn_walk(
+		mutate = mutate_ast,
+		use_sites = dicts.new(),
+		host_stmts = dicts.new(),
+		temp_names = dicts.new(),
+		temp_defs = dicts.new(),
+		temps_used = 0,
+		vn_param_inits = dicts.new(),
+		undo_records = ints.new(),
+	)
+	const stmts = process_list__build_aarch64_value_number(body, ast_list, walk_)
+	const int old_vn_param_map = status_pool.at(status).vn_param_inits
+	status_pool.edit(status).vn_param_inits = ((vn_walk_pool.at(walk_).vn_param_inits as int)) as int32
+	return make_vn_plan(
+		stmts = stmts,
+		use_sites = (vn_walk_pool.at(walk_).use_sites as int),
+		host_stmts = (vn_walk_pool.at(walk_).host_stmts as int),
+		temp_names = (vn_walk_pool.at(walk_).temp_names as int),
+		temp_defs = (vn_walk_pool.at(walk_).temp_defs as int),
+		undo = brief_held(hold(28, ints.list(status, old_vn_param_map, walk_), 0)),
+	)
+}
+
+pub func value_number_loops__each = () {
+}
+
+pub func value_number_loops__undo = (int status, int old_vn_param_map, int walk_) {
+	status_pool.edit(status).vn_param_inits = old_vn_param_map as int32
+	const list = ints.reverse(vn_walk_pool.at(walk_).undo_records)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const rec = ints.at(list, i)
+		const idx = ints.index_of(
+			arr_nodes_rec_pool.at(rec).arr,
+			ints.at(arr_nodes_rec_pool.at(rec).nodes, 0),
+		)
+		if idx != (-1) {
+			ints.remove(
+				arr_nodes_rec_pool.at(rec).arr,
+				idx,
+				ints.length(arr_nodes_rec_pool.at(rec).nodes),
+			)
+		}
+	}
+}

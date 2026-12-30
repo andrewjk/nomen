@@ -1,0 +1,1237 @@
+import System
+import build_aarch64
+import build_aarch64::utils
+import build_c
+import build_c::utils
+import build_common
+import build_js
+import check
+import check::utils
+import cli
+import nir
+
+mv struct HeldFunction {
+	pub var which = 0
+	pub var numbers = 0
+	pub var texts = 0
+}
+
+pub var held_function_pool = Pool<HeldFunction>()
+
+/** The first are for functions that capture nothing: each needs making only once. **/
+const PLAIN_HELD = 41
+
+pub func init_held = () {
+	const zero = held_function_pool.add(HeldFunction())
+	for which of 0..PLAIN_HELD {
+		const made = held_function_pool.add(HeldFunction())
+		held_function_pool.edit(made).which = which
+	}
+}
+
+/** A function to call later, with what it captured. **/
+pub func hold = (int which, int numbers, int texts, out int) {
+	if numbers == 0 && texts == 0 {
+		return which + 1
+	}
+	const made = held_function_pool.add(HeldFunction())
+	held_function_pool.edit(made).which = which
+	held_function_pool.edit(made).numbers = numbers
+	held_function_pool.edit(made).texts = texts
+	return made
+}
+
+/** Free one that won't be called again. **/
+pub func release_held = (int held) {
+	if held <= PLAIN_HELD {
+		return
+	}
+	ints.release(held_function_pool.at(held).numbers)
+	strs.release(held_function_pool.at(held).texts)
+	if is_poisoned() {
+		held_function_pool.edit(held).which = 0x7FFFFFFF
+		return
+	}
+	held_function_pool.release(held)
+}
+
+var brief_helds = List<int>()
+
+/** One that nothing lasting can hold, to be freed with the region it is made in (with its lists). **/
+pub func brief_held = (int held, out int) {
+	if held > PLAIN_HELD {
+		brief_helds.push(held)
+	}
+	return held
+}
+
+pub func brief_helds_made = (out int) => brief_helds.length
+
+pub func free_brief_helds = (int count) {
+	while brief_helds.length > count {
+		release_held(brief_helds.pop())
+	}
+}
+
+pub func call_held__v = (int held) {
+	if held == 0 {
+		fail("called undefined")
+		return
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			reroot_carried_adds__each()
+		}
+		case 1 {
+			reroot_carried_adds__each_(ints.at(numbers, 0))
+		}
+		case 2 {
+			reroot_chain__each(ints.at(numbers, 0), ints.at(numbers, 1))
+		}
+		case 3 {
+			reroot_chain__each_(ints.at(numbers, 0), ints.at(numbers, 1))
+		}
+		case 4 {
+			reroot_chain__each__(ints.at(numbers, 0), ints.at(numbers, 1), ints.at(numbers, 2))
+		}
+		case 5 {
+			wrap_ref_nullables__each(ints.at(numbers, 0), ints.at(numbers, 1))
+		}
+		case 6 {
+			wrap_ref_nullables__each_(ints.at(numbers, 0))
+		}
+		case 7 {
+			wrap_uses__each(ints.at(numbers, 0), ints.at(numbers, 1))
+		}
+		case 8 {
+			wrap_uses__each_(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				ints.at(numbers, 4),
+			)
+		}
+		case 9 {
+			wrap_uses__each__(ints.at(numbers, 0), strs.place_at(texts, 0), ints.at(numbers, 1))
+		}
+		case 10 {
+			wrap_uses__each___(ints.at(numbers, 0))
+		}
+		case 11 {
+			mark_dead_library_bodies__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				ints.at(numbers, 4),
+				ints.at(numbers, 5),
+				ints.at(numbers, 6),
+				ints.at(numbers, 7),
+				ints.at(numbers, 8),
+				ints.at(numbers, 9),
+			)
+		}
+		case 12 {
+			mark_dead_library_bodies__consider(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2) != 0,
+				ints.at(numbers, 3),
+				ints.at(numbers, 4),
+				ints.at(numbers, 5),
+				ints.at(numbers, 6),
+			)
+		}
+		case 13 {
+			prepare_global_store__each(ints.at(numbers, 0), ints.at(numbers, 1))
+		}
+		case 14 {
+			prepare_global_store__each_(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+			)
+		}
+		case 15 {
+			begin_static_mono_requests__each(ints.at(numbers, 0))
+		}
+		case 16 {
+			begin_ref_string_entries__each(ints.at(numbers, 0), ints.at(numbers, 1))
+		}
+		case 17 {
+			build_match_node__each_(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+			)
+		}
+		case 18 {
+			localize_moved_params__each(ints.at(numbers, 0))
+		}
+		case 19 {
+			const unused = localize__each__(ints.at(numbers, 0), strs.place_at(texts, 0))
+		}
+		case 20 {
+			const unused = localize__each___(ints.at(numbers, 0))
+		}
+		case 21 {
+			const unused = localize__each____(ints.at(numbers, 0), ints.at(numbers, 1))
+		}
+		case 22 {
+			const unused = reset_name_keyed_ownership__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+			)
+		}
+		case 23 {
+			apply_forward_use__each(
+				ints.at(numbers, 0),
+				strs.place_at(texts, 0),
+				ints.at(numbers, 1),
+			)
+		}
+		case 24 {
+			apply_forward_use__each_(ints.at(numbers, 0))
+		}
+		case 25 {
+			open_nullable_array_guard__each()
+		}
+		case 26 {
+			open_nullable_array_guard__each_(ints.at(numbers, 0), strs.at(texts, 0))
+		}
+		case 27 {
+			value_number_loops__each()
+		}
+		case 28 {
+			value_number_loops__undo(ints.at(numbers, 0), ints.at(numbers, 1), ints.at(numbers, 2))
+		}
+		case 29 {
+			begin_ref_string_entries__build_aarch64_ref_string_args__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+			)
+		}
+		case 30 {
+			build_match_node_inner__each(
+				ints.at(numbers, 0),
+				strs.at(texts, 0).copy(),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+			)
+		}
+		case 31 {
+			type_buffer_accesses__each(
+				ints.at(numbers, 0),
+				strs.place_at(texts, 0),
+				ints.at(numbers, 1),
+			)
+		}
+		case 32 {
+			type_buffer_accesses__each_(ints.at(numbers, 0))
+		}
+		case 33 {
+			reorder_minmax_updates__each()
+		}
+		case 34 {
+			reorder_minmax_updates__each_(ints.at(numbers, 0))
+		}
+		case 35 {
+			apply_run__each(ints.at(numbers, 0), ints.at(numbers, 1), ints.at(numbers, 2))
+		}
+		case 36 {
+			const unused = split_computed_globals__restore(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				strs.place_at(texts, 0),
+			)
+		}
+		case 37 {
+			split_computed_globals__each(ints.at(numbers, 0), ints.at(numbers, 1))
+		}
+		case 38 {
+			split_computed_globals__each_(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				strs.place_at(texts, 0),
+			)
+		}
+		case 39 {
+			split_computed_globals__each__(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+			)
+		}
+		case 40 {
+			const unused = hold_in_structs__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				strs.place_at(texts, 0),
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+}
+
+pub func call_held_n_n = (int held, int a0, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return check_function_call__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				a0,
+			)
+		}
+		case 1 {
+			return type_from_value_node__build_c_type_from_value_node(a0)
+		}
+		case 2 {
+			return source_locator__each(
+				strs.at(texts, 0).copy(),
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				a0,
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}
+
+pub func call_held_s_d = (int held, string a0, mv out Dict) {
+	if held == 0 {
+		fail("called undefined")
+		return Dict()
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return build_declaration__each(ints.at(numbers, 0), a0)
+		}
+		case 1 {
+			return emit_owned_tuple_store__each(ints.at(numbers, 0), a0)
+		}
+		case 2 {
+			return build_let_node__each(ints.at(numbers, 0), a0)
+		}
+		case 3 {
+			return build_let_value__each(ints.at(numbers, 0), strs.find_place(a0))
+		}
+		case 4 {
+			return build_declaration__build_aarch64_build_declaration_node__each_(
+				ints.at(numbers, 0),
+				strs.find_place(a0),
+			)
+		}
+		case 5 {
+			return emit_owned_tuple_store__build_aarch64_build_assignment_node__each(
+				ints.at(numbers, 0),
+				strs.find_place(a0),
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return Dict()
+}
+
+pub func call_held_ss_n = (int held, int a0, int a1, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return build_null_chain_value_c__each(ints.at(numbers, 0), a0, a1)
+		}
+		case 1 {
+			return build_operation_node_inner__each(ints.at(numbers, 0), a0, a1)
+		}
+		case 2 {
+			return build_operation_node_inner__each_(ints.at(numbers, 0), a0, a1)
+		}
+		case 3 {
+			return build_operation_node_inner__each__(ints.at(numbers, 0), a0, a1)
+		}
+		case 4 {
+			return build_operation_node_inner__each___(ints.at(numbers, 0), a0, a1)
+		}
+		case 5 {
+			return emit_null_chain_value_a64__each(ints.at(numbers, 0), a0, a1)
+		}
+		case 6 {
+			return build_operation_node_root__each(ints.at(numbers, 0), a0, a1)
+		}
+		case 7 {
+			return build_operation_node_root__each_(ints.at(numbers, 0), a0, a1)
+		}
+		case 8 {
+			return build_operation_node_root__each__(ints.at(numbers, 0), a0, a1)
+		}
+		case 9 {
+			return build_operation_node_root__each___(ints.at(numbers, 0), a0, a1)
+		}
+		case 10 {
+			return build_null_chain__each(ints.at(numbers, 0), a0, a1)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}
+
+pub func call_held_n_b = (int held, int a0, out bool) {
+	if held == 0 {
+		fail("called undefined")
+		return false
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return invalidate_element_borrows_of__hits(
+				ints.at(numbers, 0) != 0,
+				strs.place_at(texts, 0),
+				a0,
+			)
+		}
+		case 1 {
+			return note_owner_changed__each(strs.place_at(texts, 0), ints.at(numbers, 0), a0)
+		}
+		case 2 {
+			return invalidate_view_borrows_of__each(
+				strs.place_at(texts, 0),
+				ints.at(numbers, 0),
+				a0,
+			)
+		}
+		case 3 {
+			return invalidate_string_borrows_of__each(strs.place_at(texts, 0), a0)
+		}
+		case 4 {
+			return invalidate_borrows_of_store__hits(
+				strs.place_at(texts, 0),
+				strs.place_at(texts, 1),
+				strs.place_at(texts, 2),
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				a0,
+			)
+		}
+		case 5 {
+			return invalidate_borrows_of__each(
+				strs.place_at(texts, 0),
+				strs.place_at(texts, 1),
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				a0,
+			)
+		}
+		case 6 {
+			return find_plain_parameters__each_(ints.at(numbers, 0), a0)
+		}
+		case 7 {
+			return find_plain_parameters__each__(ints.at(numbers, 0), ints.at(numbers, 1), a0)
+		}
+		case 8 {
+			return check_return_contract__each(ints.at(numbers, 0), a0)
+		}
+		case 9 {
+			return check_return_contract__each_(ints.at(numbers, 0), a0)
+		}
+		case 10 {
+			return branches_apart__each()
+		}
+		case 11 {
+			return branches_apart__each_(ints.at(numbers, 0), a0)
+		}
+		case 12 {
+			return prove__each()
+		}
+		case 13 {
+			return prove__each_()
+		}
+		case 14 {
+			return check_receiver_constraints__each()
+		}
+		case 15 {
+			return reachable__each()
+		}
+		case 16 {
+			return waits_in__each(ints.at(numbers, 0) != 0, a0)
+		}
+		case 17 {
+			return find_task_writes__each(ints.at(numbers, 0), ints.at(numbers, 1), a0)
+		}
+		case 18 {
+			return find_task_writes__each_(ints.at(numbers, 0), a0)
+		}
+		case 19 {
+			return unlocked_writes__each(a0)
+		}
+		case 20 {
+			return touches_of__skip(strs.place_at(texts, 0), a0)
+		}
+		case 21 {
+			return mentions__shadowed_names__each()
+		}
+		case 22 {
+			return rename__each(strs.at(texts, 0).copy(), strs.at(texts, 1).copy(), a0)
+		}
+		case 23 {
+			return build_function_return__each(ints.at(numbers, 0), a0)
+		}
+		case 24 {
+			return build_declaration__each_(ints.at(numbers, 0), a0)
+		}
+		case 25 {
+			return build_declaration__each__(ints.at(numbers, 0), a0)
+		}
+		case 26 {
+			return build_assignment_inner__each_(ints.at(numbers, 0), a0)
+		}
+		case 27 {
+			return build_assignment_inner__each___(ints.at(numbers, 0), a0)
+		}
+		case 28 {
+			return localize__each(a0)
+		}
+		case 29 {
+			return localize__each_(ints.at(numbers, 0), a0)
+		}
+		case 30 {
+			return moved_at_top__each(a0)
+		}
+		case 31 {
+			return moved_at_top__each_(strs.place_at(texts, 0), a0)
+		}
+		case 32 {
+			return unreachable_slots__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				a0,
+			)
+		}
+		case 33 {
+			return words_read_only_within__each(ints.at(numbers, 0), ints.at(numbers, 1), a0)
+		}
+		case 34 {
+			return eliminate_duplicate_fpr_loads_lines__each(strs.place_at(texts, 0), a0)
+		}
+		case 35 {
+			return eliminate_duplicate_fpr_loads_lines__each_(
+				ints.at(numbers, 0) != 0,
+				ints.at(numbers, 1),
+				a0,
+			)
+		}
+		case 36 {
+			return try_pairs__each(ints.at(numbers, 0), a0)
+		}
+		case 37 {
+			return build_function_call__each__(ints.at(numbers, 0), a0)
+		}
+		case 38 {
+			return build_declaration__build_aarch64_build_declaration_node__each___(
+				ints.at(numbers, 0),
+				a0,
+			)
+		}
+		case 39 {
+			return build_assignment_inner__build_aarch64_build_assignment_node__each_(
+				ints.at(numbers, 0),
+				a0,
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return false
+}
+
+pub func call_held_s_b = (int held, string a0, out bool) {
+	if held == 0 {
+		fail("called undefined")
+		return false
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return constraints_on__is_hidden(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				strs.find_place(a0),
+			)
+		}
+		case 1 {
+			return constraints_on__each(ints.at(numbers, 0), strs.find_place(a0))
+		}
+		case 2 {
+			return list_push_lines__pushes(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				a0,
+			)
+		}
+		case 3 {
+			return narrow_dead_upper_lines__each(ints.at(numbers, 0), a0)
+		}
+		case 4 {
+			return prune_unreachable_functions_lines__each()
+		}
+		case 5 {
+			return rewrite_function__build_aarch64_asm_push_scratch__each(ints.at(numbers, 0), a0)
+		}
+		case 6 {
+			return build_impl__is_user(ints.at(numbers, 0), a0)
+		}
+		case 7 {
+			return build_impl__is_user_(ints.at(numbers, 0), a0)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return false
+}
+
+pub func call_held_nn_v = (int held, int a0, int a1) {
+	if held == 0 {
+		fail("called undefined")
+		return
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			prove_in_arms__each(ints.at(numbers, 0), ints.at(numbers, 1), a0, a1)
+		}
+		case 1 {
+			watch_assigned_arms__each(ints.at(numbers, 0), a0, a1)
+		}
+		case 2 {
+			watch_initial_arms__each(ints.at(numbers, 0), a0, a1)
+		}
+		case 3 {
+			format_errors__each(ints.at(numbers, 0), a0, a1)
+		}
+		case 4 {
+			format_errors__each_(ints.at(numbers, 0), a0, a1)
+		}
+		case 5 {
+			format_errors__each__(ints.at(numbers, 0), a0, a1)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+}
+
+pub func call_held_nan_b = (int held, int a0, int a1, int a2, out bool) {
+	if held == 0 {
+		fail("called undefined")
+		return false
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return out_of_reach(a0, a1, a2)
+		}
+		case 1 {
+			return lend_place__each_(ints.at(numbers, 0), ints.at(numbers, 1), a0, a1, a2)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return false
+}
+
+pub func call_held_n_v = (int held, int a0) {
+	if held == 0 {
+		fail("called undefined")
+		return
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			mark_nulled__each(ints.at(numbers, 0), ints.at(numbers, 1), a0)
+		}
+		case 1 {
+			mark_nullable_assigned__each(ints.at(numbers, 0), ints.at(numbers, 1), a0)
+		}
+		case 2 {
+			emit_warnings__each(ints.at(numbers, 0), strs.at(texts, 0).copy(), a0)
+		}
+		case 3 {
+			emit_string_global_store__each(ints.at(numbers, 0), a0)
+		}
+		case 4 {
+			build_assignment_inner__each(ints.at(numbers, 0), ints.at(numbers, 1), a0)
+		}
+		case 5 {
+			hoist_loop_invariants__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				a0,
+			)
+		}
+		case 6 {
+			hoist_loop_invariants__each_(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				ints.at(numbers, 4),
+				a0,
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+}
+
+pub func call_held_nn_b = (int held, int a0, int a1, out bool) {
+	if held == 0 {
+		fail("called undefined")
+		return false
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return is_channel_element(a0, a1)
+		}
+		case 1 {
+			return is_comparable(a0, a1)
+		}
+		case 2 {
+			return is_copyable(a0, a1)
+		}
+		case 3 {
+			return unset_args__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				a0,
+				a1,
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return false
+}
+
+pub func call_held_sn_s = (int held, string a0, int a1, out string) {
+	if held == 0 {
+		fail("called undefined")
+		return NO_STR
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return channel_element_message(a0, a1)
+		}
+		case 1 {
+			return comparable_message(a0, a1)
+		}
+		case 2 {
+			return copyable_message(a0, a1)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return NO_STR
+}
+
+pub func call_held__n = (int held, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return lower_match_patterns__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1) != 0,
+				ints.at(numbers, 2),
+				strs.at(texts, 0).copy(),
+			)
+		}
+		case 1 {
+			return compile_enum__each(ints.at(numbers, 0), strs.at(texts, 0).copy())
+		}
+		case 2 {
+			return compile_struct__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}
+
+pub func call_held_s_v = (int held, string a0) {
+	if held == 0 {
+		fail("called undefined")
+		return
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			mark_dead_library_bodies__add_name(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				ints.at(numbers, 4),
+				ints.at(numbers, 5),
+				ints.at(numbers, 6),
+				ints.at(numbers, 7),
+				ints.at(numbers, 8),
+				a0,
+			)
+		}
+		case 1 {
+			build_magic_ctor_node__build_aarch64_build_magic_ctor__each(ints.at(numbers, 0), a0)
+		}
+		case 2 {
+			build_fn_value_ctor_a64__each(ints.at(numbers, 0), a0)
+		}
+		case 3 {
+			build_function_call__each(ints.at(numbers, 0), a0)
+		}
+		case 4 {
+			const unused = build_in_place_donor_declaration__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				a0,
+			)
+		}
+		case 5 {
+			build_in_place_donor_declaration__each_(ints.at(numbers, 0), ints.at(numbers, 1), a0)
+		}
+		case 6 {
+			build_constructor_params__each(ints.at(numbers, 0), a0)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+}
+
+pub func call_held_n_a = (int held, int a0, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return merge_scalar_bounds__each(a0)
+		}
+		case 1 {
+			return merge_scalar_bounds__each_(a0)
+		}
+		case 2 {
+			return drop_lost_facts__each_(a0)
+		}
+		case 3 {
+			return drop_lost_facts__each__(a0)
+		}
+		case 4 {
+			return drop_lost_facts__each____(a0)
+		}
+		case 5 {
+			return drop_lost_facts__each_____(a0)
+		}
+		case 6 {
+			return drop_lost_facts__each______(a0)
+		}
+		case 7 {
+			return drop_lost_facts__each_______(a0)
+		}
+		case 8 {
+			return drop_lost_facts__each________(a0)
+		}
+		case 9 {
+			return drop_lost_facts__each_________(a0)
+		}
+		case 10 {
+			return drop_lost_facts__each__________(a0)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}
+
+pub func call_held_n_m = (int held, int a0, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return mixed.number(merge_scalar_bounds__each__(a0))
+		}
+		case 1 {
+			return mixed.number(merge_scalar_bounds__each___(a0))
+		}
+		case 2 {
+			return mixed.strs(merge_scalar_bounds__each____(a0), KIND_TEXT)
+		}
+		case 3 {
+			return mixed.strs(merge_scalar_bounds__each_____(a0), KIND_TEXT)
+		}
+		case 4 {
+			return mixed.strs(merge_scalar_bounds__ceilings(ints.at(numbers, 0), a0), KIND_TEXT)
+		}
+		case 5 {
+			return mixed.strs(merge_scalar_bounds__floors(ints.at(numbers, 0), a0), KIND_TEXT)
+		}
+		case 6 {
+			return mixed.strs(merge_scalar_bounds__each______(a0), KIND_TEXT)
+		}
+		case 7 {
+			return mixed.text_at(strs.place(merge_scalar_bounds__each_______(a0)))
+		}
+		case 8 {
+			return mixed.text_at(strs.place(merge_scalar_bounds__each________(a0)))
+		}
+		case 9 {
+			return mixed.text_at(strs.place(merge_scalar_bounds__each_________(a0)))
+		}
+		case 10 {
+			return mixed.tri(merge_scalar_bounds__each__________(a0))
+		}
+		case 11 {
+			return mixed.text_at(strs.place(drop_lost_facts__each___________(a0)))
+		}
+		case 12 {
+			return mixed.text_at(strs.place(drop_lost_facts__each____________(a0)))
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}
+
+pub func call_held_mm_m = (int held, int a0, int a1, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return mixed.number(union_min(mixed.as_number(a0), mixed.as_number(a1)))
+		}
+		case 1 {
+			return mixed.number(union_max(mixed.as_number(a0), mixed.as_number(a1)))
+		}
+		case 2 {
+			return mixed.strs(intersect_strs(mixed.strings(a0), mixed.strings(a1)), KIND_TEXT)
+		}
+		case 3 {
+			return merge_scalar_bounds__same(a0, a1)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}
+
+pub func call_held_n_s = (int held, int a0, out string) {
+	if held == 0 {
+		fail("called undefined")
+		return NO_STR
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return drop_lost_facts__each(a0)
+		}
+		case 1 {
+			return drop_lost_facts__each___(a0)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return NO_STR
+}
+
+pub func call_held_ns_b = (int held, int a0, string a1, out bool) {
+	if held == 0 {
+		fail("called undefined")
+		return false
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return find_spawn_callee__each(strs.at(texts, 0), a0)
+		}
+		case 1 {
+			return find_spawn_callee__each_(ints.at(numbers, 0), a0, a1)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return false
+}
+
+pub func call_held_ss_s = (int held, string a0, string a1, out string) {
+	if held == 0 {
+		fail("called undefined")
+		return NO_STR
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return reg_probe__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				a0,
+				strs.find_place(a1),
+			)
+		}
+		case 1 {
+			return one_line__each(ints.at(numbers, 0), a0, a1)
+		}
+		case 2 {
+			return flags_probe(a0, a1)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return NO_STR
+}
+
+pub func call_held_s_s = (int held, string a0, out string) {
+	if held == 0 {
+		fail("called undefined")
+		return NO_STR
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return invert_branch_over_branch_lines__each(strs.at(texts, 0), a0)
+		}
+		case 1 {
+			return invert_branch_over_branch_lines__each_(
+				strs.at(texts, 0),
+				ints.at(numbers, 0),
+				a0,
+			)
+		}
+		case 2 {
+			return invert_branch_over_branch_lines__each__(
+				strs.at(texts, 0),
+				ints.at(numbers, 0),
+				a0,
+			)
+		}
+		case 3 {
+			return thread_round__each(a0)
+		}
+		case 4 {
+			return thread_round__each_(ints.at(numbers, 0), a0)
+		}
+		case 5 {
+			return thread_round__each__(ints.at(numbers, 0), a0)
+		}
+		case 6 {
+			return rotate_loops_lines__each(strs.at(texts, 0), a0)
+		}
+		case 7 {
+			return rotate_loops_lines__each_(strs.at(texts, 0), ints.at(numbers, 0), a0)
+		}
+		case 8 {
+			return emit__build_aarch64_asm_vectorize_bytes__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				a0,
+			)
+		}
+		case 9 {
+			return hoisted_facts__each(a0)
+		}
+		case 10 {
+			return hoisted_expr_facts__each(a0)
+		}
+		case 11 {
+			return hoist_resolver__each(ints.at(numbers, 0), a0)
+		}
+		case 12 {
+			return emit_value_slot_alias__each(strs.at(texts, 0), strs.at(texts, 1), a0)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return NO_STR
+}
+
+pub func call_held_s_a = (int held, string a0, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return call_clobbers_lines__each(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				ints.at(numbers, 4),
+				ints.at(numbers, 5),
+				ints.at(numbers, 6),
+				ints.at(numbers, 7),
+				a0,
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}
+
+pub func call_held_ss_v = (int held, string a0, string a1) {
+	if held == 0 {
+		fail("called undefined")
+		return
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			call_clobbers_lines__each_(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				ints.at(numbers, 4),
+				ints.at(numbers, 5),
+				ints.at(numbers, 6),
+				ints.at(numbers, 7),
+				a0,
+				a1,
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+}
+
+pub func call_held_n_d = (int held, int a0, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return fp_units_after__each(ints.at(numbers, 0), ints.at(numbers, 1), a0)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}
+
+pub func call_held_s_n = (int held, string a0, out int) {
+	if held == 0 {
+		fail("called undefined")
+		return 0
+	}
+	const numbers = held_function_pool.at(held).numbers
+	const texts = held_function_pool.at(held).texts
+	match held_function_pool.at(held).which {
+		case 0 {
+			return rewrite_loop__build_aarch64_asm_linear_sums__read(
+				ints.at(numbers, 0),
+				ints.at(numbers, 1),
+				ints.at(numbers, 2),
+				ints.at(numbers, 3),
+				a0,
+			)
+		}
+		case _ {
+			fail("called an unknown function")
+		}
+	}
+	return 0
+}

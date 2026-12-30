@@ -1,0 +1,58 @@
+import System
+import nodes
+import runtime
+
+// The owned result type of a `while` POST-STATEMENT (update) expression whose
+// discarded value must be reclaimed once per iteration.
+//
+// This is the update-position twin of the checker's bare-statement `_disc_N`
+// hoist (`hoist_discarded_class_results`) — but the hoist itself cannot run
+// here: the update re-evaluates on every iteration, so wrapping it in a
+// one-shot declaration would run the call before the first condition check
+// and change loop semantics. Instead, each backend captures the fresh result
+// into a per-iteration temp and frees it in place.
+//
+// Predicate mirrors the hoist's: a free-function call (`func_call`) whose
+// result type is a class or an owning value struct (`string` included), or a
+// method call whose callee stamps `owned_return` (`mv out T`). A view / ref /
+// array result is a borrow — never an owner — and a nullable VALUE struct's
+// sret-plus-flag shape has no in-place free, so both stay out.
+pub func discarded_owned_result_type = (int node, int table, out int) {
+	var expr_ = node
+	while (node_pool.at(expr_).node_type as int) == N_grouped {
+		expr_ = (node_pool.at(expr_).value as int)
+	}
+	const is_call_ = (node_pool.at(expr_).node_type as int) == N_func_call
+	const is_method = (node_pool.at(expr_).node_type as int) == N_access && (node_pool.at((node_pool.at(expr_).access as int)).node_type as int) == N_access_func
+	if !is_call_ && !is_method {
+		return 0
+	}
+	const access_func = (if is_method -> (node_pool.at(expr_).access as int) else -> 0)
+	if access_func != 0 && !access_function_call_node_pool.at(access_func).owned_return {
+		return 0
+	}
+	const t = (if is_call_ -> (node_pool.at(expr_).type_ as int) else -> (node_pool.at(access_func).type_ as int))
+	if !has_name(type_pool.at(t).name) || type_is_view(t) == TRI_TRUE || type_pool.at(t).is_ref || type_is_array(t) == TRI_TRUE {
+		return 0
+	}
+	// `string` is the mv struct the backends lower as a primitive fat pair —
+	// it keeps a built-in `is_simple_type` stamp the generic resolver
+	// excludes, so it resolves by name (D3: the pair owns its bytes).
+	if (type_pool.at(t).name as int) == N_string {
+		return t
+	}
+	const struct_ = resolve_struct_type(t, table)
+	if struct_ == 0 {
+		return 0
+	}
+	if node_extra_pool.at(struct_).is_class {
+		return t
+	}
+	if type_pool.at(t).is_nullable {
+		return 0
+	}
+	if struct_needs_destroy__build_common_destroy_analysis(struct_, table) {
+		return t
+	}
+	return 0
+}

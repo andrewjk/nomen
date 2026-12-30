@@ -1,0 +1,551 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+// On-demand lowering of System-library code written in plain Nomen.
+//
+// The JS runtime natively models the containers (List/Map/Set/Box/…) and I/O,
+// but much of the library — `Text.Regex`, `Text.Chars`, `Json`, … — is
+// ordinary Nomen over strings, arrays, and ints. Rather than hand-port those,
+// the backend emits the checked body of each referenced method, exactly like
+// user code. A library body that needs raw memory (`#arch`, `unsafe`, pointer
+// indexing, foreign calls, threads) becomes a loud `__unsupported` stub
+// instead of silently wrong code.
+// Library types the JS runtime models directly; their code is never lowered
+//  generically (the native mapping handles their supported surface).
+pub var NATIVE_TYPES = 0
+pub var UNSUPPORTED_NODE_TYPES = 0
+
+pub func init_build_js_library_queue = () {
+	var brief1 = LentStrs(id = 0)
+	NATIVE_TYPES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_Array,
+			N_Atomic,
+			N_Box,
+			N_Buffer,
+			N_Channel,
+			N_Console,
+			N_ConsoleOs,
+			N_CryptoOs,
+			N_Coroutine,
+			N_Format,
+			N_List,
+			N_Locked,
+			N_Map,
+			N_Mutex,
+			N_MutexHold,
+			N_Nursery,
+			N_ProcessOs,
+			N_TtyOs,
+			N_SignalOs,
+			N_Set,
+			N_StableList,
+			N_String,
+			N_StringBuilder,
+			N_Task,
+			N_Thread,
+			N_TimeOs,
+		)),
+	)
+	UNSUPPORTED_NODE_TYPES = dicts.of_keys(
+		N_raw,
+		N_unsafe,
+		N_spawn,
+		N_async_block,
+		N_class,
+		N_index,
+	)
+}
+
+// Is this a library type we must not lower generically?
+pub func is_native_library_type = (string name, out bool) {
+	if dicts.has_id(NATIVE_TYPES, strs.find_place(name)) {
+		return true
+	}
+	// A monomorphized clone (Buffer_int, List_JsonNode, …) is as native as
+	// its bare generic.
+	if dicts.has_id(NATIVE_TYPES, strs.find_place(library_base_name(name))) {
+		return true
+	}
+	if is_buffer_type(name) {
+		return true
+	}
+	return get_built_in_type(strs.find_place(name)) != 0
+}
+
+// Queue a specific library method (only the one that is called).
+pub func queue_library_method = (int struct_, int func_, int status) {
+	if dicts.has_id(status_pool.at(status).emitted_library, mixed.node(func_)) {
+		return
+	}
+	if queue_library_method__some(status_pool.at(status).library_method_queue, func_) {
+		return
+	}
+	ints.push(
+		status_pool.at(status).library_method_queue,
+		make_struct_func_rec_struct__func_(struct_ = struct_, func_ = func_),
+	)
+}
+
+pub func queue_library_method__some = (int list, int func_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const entry = ints.at(list, i)
+		if (struct_func_rec_pool.at(entry).func_ as int) == func_ {
+			return true
+		}
+	}
+	return false
+}
+
+// Queue a library struct's constructor factory.
+pub func queue_library_init = (int struct_, int status) {
+	if dicts.has_id(status_pool.at(status).emitted_library, mixed.node(struct_)) {
+		return
+	}
+	if ints.includes(status_pool.at(status).library_init_queue, struct_) {
+		return
+	}
+	ints.push(status_pool.at(status).library_init_queue, struct_)
+}
+
+// Queue a library free function.
+pub func queue_library_function = (int func_, int status) {
+	if node_extra_pool.at(func_).is_generic {
+		return
+	}
+	if dicts.has_id(status_pool.at(status).emitted_library, mixed.node(func_)) {
+		return
+	}
+	if ints.includes(status_pool.at(status).library_function_queue, func_) {
+		return
+	}
+	ints.push(status_pool.at(status).library_function_queue, func_)
+}
+
+// Find a struct method by name: the overload the checker resolved
+//  (`mangled_name`) when it says, else the one that fits the argument count.
+pub func library_method = (
+	int struct_,
+	int name,
+	int arg_count,
+	bool is_static,
+	string mangled_name = NO_STR,
+	out int
+) {
+	var kept = 0
+	var kept2 = 0
+	var kept3 = 0
+	const arity = (if is_static -> arg_count else -> arg_count + 1)
+	const candidates = library_method__filter(node_extra_pool.at(struct_).functions, name)
+	return (if keep(
+		ref kept3,
+		(if keep(
+			ref kept2,
+			(if keep(
+				ref kept,
+				(if has_text(mangled_name) && candidates.length > 1 -> library_method__find(
+					candidates,
+					struct_,
+					mangled_name,
+				) else -> 0),
+			) != 0 -> kept else -> library_method__find_2(candidates, arity)),
+		) != 0 -> kept2 else -> library_method__find_3(candidates, arity)),
+	) != 0 -> kept3 else -> candidates.at_or(0, 0))
+}
+
+pub func library_method__filter = (int list, int name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (if name == (node_pool.at(f2).name as int) -> (function_node_pool.at(f2).has_body as int) else -> TRI_FALSE) == TRI_TRUE {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func library_method__find = (List<int> list, int struct_, string mangled_name, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		if mangled_label(f2, strs.text(node_pool.at(struct_).name)) == mangled_name {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func library_method__find_2 = (List<int> list, int arity, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		if ints.length(node_shared_pool.at(f2).params) == arity {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func library_method__find_3 = (List<int> list, int arity, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		if ints.length(node_shared_pool.at(f2).params) >= arity {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// The emitted JS label for a library method. Overloads get an arity suffix so
+//  the declarations stay distinct, or their type-mangled label when another one
+//  takes as many arguments.
+pub func library_method_label = (int struct_, int func_, out string) {
+	// `#init` bodies run from the construction IIFE; give them a label that
+	// cannot collide with the `<Struct>_init` factory.
+	if (node_pool.at(func_).name as int) == N_983 {
+		return js_name("\{strs.text(node_pool.at(struct_).name)}_lib_init_\{ints.length(node_shared_pool.at(func_).params)}")
+	}
+	const overloads = library_method_label__filter(node_extra_pool.at(struct_).functions, func_)
+	if overloads.length <= 1 {
+		return method_label(
+			strs.text(node_pool.at(struct_).name),
+			strs.text(node_pool.at(func_).name),
+		)
+	}
+	if library_method_label__some(overloads, func_) {
+		return user_method_label(struct_, func_)
+	}
+	return js_name("\{strs.text(node_pool.at(struct_).name)}_\{strs.text(node_pool.at(func_).name)}_\{ints.length(node_shared_pool.at(func_).params)}")
+}
+
+pub func library_method_label__filter = (int list, int func_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (if (node_pool.at(f2).name as int) == (node_pool.at(func_).name as int) -> (function_node_pool.at(f2).has_body as int) else -> TRI_FALSE) == TRI_TRUE {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func library_method_label__some = (List<int> list, int func_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		if f2 != func_ && ints.length(node_shared_pool.at(f2).params) == ints.length(node_shared_pool.at(func_).params) {
+			return true
+		}
+	}
+	return false
+}
+
+// Emit every queued library declaration into `status.library_code`. The
+//  queue grows while bodies are emitted (a library body calls other library
+//  code), so this drains it to a fixed point.
+pub func emit_library_queue = (int status) {
+	const outer_code = mv status_pool.edit(status).code swap ""
+	const outer_indent = status_pool.at(status).indent
+	status_pool.edit(status).code = ""
+	status_pool.edit(status).indent = 0
+	status_pool.edit(status).in_library_code = true
+	while ints.length(status_pool.at(status).library_init_queue) != 0 || ints.length(status_pool.at(status).library_method_queue) != 0 || ints.length(status_pool.at(status).library_function_queue) != 0 {
+		const init = ints.shift(status_pool.at(status).library_init_queue)
+		if init != 0 {
+			if !dicts.has_id(status_pool.at(status).emitted_library, mixed.node(init)) {
+				const unused = dicts.add_id(
+					status_pool.at(status).emitted_library,
+					mixed.node(init),
+				)
+				emit_library_init(init, status)
+			}
+			continue
+		}
+		const entry = ints.shift(status_pool.at(status).library_method_queue)
+		if entry != 0 {
+			if !dicts.has_id(
+				status_pool.at(status).emitted_library,
+				mixed.node(struct_func_rec_pool.at(entry).func_),
+			) {
+				const unused2 = dicts.add_id(
+					status_pool.at(status).emitted_library,
+					mixed.node(struct_func_rec_pool.at(entry).func_),
+				)
+				emit_library_method(
+					struct_func_rec_pool.at(entry).struct_,
+					struct_func_rec_pool.at(entry).func_,
+					status,
+				)
+			}
+			continue
+		}
+		const func_ = ints.shift(status_pool.at(status).library_function_queue)
+		if func_ == 0 {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).emitted_library, mixed.node(func_)) {
+			continue
+		}
+		const unused3 = dicts.add_id(status_pool.at(status).emitted_library, mixed.node(func_))
+		emit_library_function(func_, status)
+	}
+	status_pool.edit(status).in_library_code = false
+	status_pool.edit(status).library_code += status_pool.at(status).code
+	status_pool.edit(status).code = mv outer_code
+	status_pool.edit(status).indent = outer_indent
+}
+
+pub func emit_library_method = (int struct_, int func_, int status) {
+	const label = library_method_label(struct_, func_)
+	if needs_raw_memory(func_) {
+		emit_library_stub(label, func_, status)
+		return
+	}
+	const int old_ref_params = status_pool.at(status).ref_params
+	// Slot aliases (`ref v = xs.at(i)`) name the temps of the body that
+	// declared them: another function's body must not read them.
+	const int old_slot_aliases = status_pool.at(status).slot_aliases
+	status_pool.edit(status).ref_params = dicts.new() as int32
+	status_pool.edit(status).slot_aliases = 0
+	const params = strs.join_places(
+		build_function_node__build_js_build_function_node__map(
+			node_shared_pool.at(func_).params,
+			status,
+		),
+		", ",
+	)
+	emit(status, "function \{label}(\{params}) {")
+	status_pool.edit(status).indent += 1
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		emit_ref_prologue(param, status)
+	}
+	emit_function_statements(node_shared_pool.at(func_).statements, status, func_)
+	status_pool.edit(status).indent -= 1
+	emit(status, "}")
+	status_pool.edit(status).ref_params = old_ref_params as int32
+	status_pool.edit(status).slot_aliases = old_slot_aliases as int32
+}
+
+pub func emit_library_function = (int func_, int status) {
+	const label = function_label(func_)
+	if needs_raw_memory(func_) {
+		emit_library_stub(label, func_, status)
+		return
+	}
+	const int old_ref_params = status_pool.at(status).ref_params
+	// Slot aliases (`ref v = xs.at(i)`) name the temps of the body that
+	// declared them: another function's body must not read them.
+	const int old_slot_aliases = status_pool.at(status).slot_aliases
+	status_pool.edit(status).ref_params = dicts.new() as int32
+	status_pool.edit(status).slot_aliases = 0
+	const params = strs.join_places(
+		build_function_node__build_js_build_function_node__map(
+			node_shared_pool.at(func_).params,
+			status,
+		),
+		", ",
+	)
+	emit(status, "function \{label}(\{params}) {")
+	status_pool.edit(status).indent += 1
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		emit_ref_prologue(param, status)
+	}
+	emit_function_statements(node_shared_pool.at(func_).statements, status, func_)
+	status_pool.edit(status).indent -= 1
+	emit(status, "}")
+	status_pool.edit(status).ref_params = old_ref_params as int32
+	status_pool.edit(status).slot_aliases = old_slot_aliases as int32
+}
+
+// Emit a library struct's constructor factory (no methods, no `$type`).
+pub func emit_library_init = (int struct_, int status) {
+	const fields = emit_library_init__filter(node_extra_pool.at(struct_).fields)
+	// Positional arguments fill the required fields only; a defaulted field
+	// takes its default (see build_struct_node).
+	const params = build_struct_node__build_js_build_struct_node__map(build_struct_node__build_js_build_struct_node__filter_2(fields))
+	const properties = emit_library_init__map(fields)
+	emit(
+		status,
+		"function \{init_label(strs.text(node_pool.at(struct_).name))}(\{strs.join_places(params, ", ")}) {",
+	)
+	status_pool.edit(status).indent += 1
+	var i = 0
+	while i < fields.length; i += 1 {
+		const field = fields.at_or(i, 0)
+		if node_pool.at(field).value != 0 {
+			emit(
+				status,
+				"const \{js_name(strs.text(node_pool.at(field).name))} = \{expr(node_pool.at(field).value, status)};",
+			)
+		}
+	}
+	emit(status, "return { \{strs.join_places(properties, ", ")} };")
+	status_pool.edit(status).indent -= 1
+	emit(status, "}")
+}
+
+pub func emit_library_init__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if !(!has_name(node_pool.at(field).name)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func emit_library_init__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const field = list.at_or(i, 0)
+		made.push(strs.place("\{strs.text(node_pool.at(field).name)}: \{js_name(strs.text(node_pool.at(field).name))}"))
+	}
+	return mv made
+}
+
+// Emit a library body the JS backend cannot lower as a warning stub: the
+//  program keeps running without it (the call site sees a zero value).
+pub func emit_library_stub = (string label, int func_, int status) {
+	const int old_ref_params = status_pool.at(status).ref_params
+	// Slot aliases (`ref v = xs.at(i)`) name the temps of the body that
+	// declared them: another function's body must not read them.
+	const int old_slot_aliases = status_pool.at(status).slot_aliases
+	status_pool.edit(status).ref_params = dicts.new() as int32
+	status_pool.edit(status).slot_aliases = 0
+	const params = strs.join_places(
+		build_function_node__build_js_build_function_node__map(
+			node_shared_pool.at(func_).params,
+			status,
+		),
+		", ",
+	)
+	const returned = (if node_shared_pool.at(func_).return_type != 0 -> " return \{zero_js_value(node_shared_pool.at(func_).return_type)};" else -> "")
+	emit(
+		status,
+		"function \{label}(\{params}) { __skip(\{json_text(mixed.text_at(strs.place("library \{label}")))});\{returned} }",
+	)
+	status_pool.edit(status).ref_params = old_ref_params as int32
+	status_pool.edit(status).slot_aliases = old_slot_aliases as int32
+}
+
+// The JS value a skipped library body yields for its declared return type.
+pub func zero_js_value = (int type_, out string) {
+	if type_ == 0 {
+		return "undefined"
+	}
+	if !has_name(type_pool.at(type_).name) || (type_pool.at(type_).name as int) == N_void || (type_pool.at(type_).name as int) == N_965 {
+		return "undefined"
+	}
+	const info = get_built_in_type(type_pool.at(type_).name)
+	match (built_in_type_info_pool.at(info).kind as int) {
+		case N_int {
+			return "0n"
+		}
+		case N_float {
+			return "0"
+		}
+		case N_bool {
+			return "false"
+		}
+		case N_string, N_char {
+			return "\"\""
+		}
+		case _ {
+		}
+	}
+	if type_is_array(type_) == TRI_TRUE || type_is_view(type_) == TRI_TRUE {
+		return "[]"
+	}
+	return "null"
+}
+
+// Does this library body rely on constructs the JS backend cannot express
+//  (raw asm/C, unsafe pointer work, foreign functions, threads)?
+pub func needs_raw_memory = (int node, out bool) {
+	var kept = ""
+	if dicts.has_id(UNSUPPORTED_NODE_TYPES, node_pool.at(node).node_type) {
+		return true
+	}
+	// A raw-only body whose every arm targets a native backend: the arms fold
+	// away for JS (folded_away_raws) and leave nothing to lower.
+	if (node_pool.at(node).node_type as int) == N_func {
+		const func_ = node
+		if has_number(function_node_pool.at(func_).folded_away_raws) && !has_number(ints.length_or_none(node_shared_pool.at(func_).statements)) {
+			return true
+		}
+	}
+	// A foreign call: the callee is a body-less `foreign func` declaration
+	// (and the emitter would call the `foreign_*` C adapter, which JS lacks).
+	if (node_pool.at(node).node_type as int) == N_func_call {
+		const call = node
+		if (node_pool.at(call).name != 0 && strs.text(node_pool.at(call).name).starts_with("foreign_")) {
+			return true
+		}
+		if function_node_pool.at(node_pool.at(call).resolved_function).is_foreign {
+			return true
+		}
+		if node_pool.at(call).resolved_function != 0 && (function_node_pool.at((node_pool.at(call).resolved_function as int)).has_body as int) == TRI_FALSE {
+			return true
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const access = mixed.node(node_pool.at(node).access)
+		const target = mixed.node(node_pool.at(node).target)
+		if (mixed.text_place(any_name(access)) != 0 && strs.text(mixed.text_place(any_name(access))).starts_with("foreign_")) {
+			return true
+		}
+		// A struct-scoped foreign func (`FileOs.fopen`), unless JS maps that
+		// struct's calls itself (`ProcessOs.setenv` is `__proc_setenv`,
+		// `Math.round` is `__math_round`).
+		var brief1 = LentStrs(id = 0)
+		if mixed.as_tri(any_is_foreign(any_resolved_function(access))) == TRI_TRUE && !(mixed.kind_at(any_value(target)) == N_string && is_native_library_type(strs.text(mixed.text_place(any_value(target))))) && !(mixed.says_at(
+			any_value(target),
+			N_Math,
+		) && math_method((if keep_some(ref kept, strs.text(mixed.text_place(any_name(access)))) -> kept.copy() else -> ""), brief1.hold(strs.new())) != NO_STR) {
+			return true
+		}
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if needs_raw_memory(child) {
+			return true
+		}
+	}
+	return false
+}
+
+// The call text for a library method (used by the access builder).
+pub func library_method_call = (
+	int struct_,
+	int func_,
+	int target,
+	int args,
+	int status,
+	out string
+) {
+	queue_library_method(struct_, func_, status)
+	const label = library_method_label(struct_, func_)
+	if target == 0 {
+		return "\{label}(\{strs.join(args, ", ")})"
+	}
+	return "\{label}(\{strs.join_places(list_joined(list_of(strs.place(expr(target, status))), strs.places(args)), ", ")})"
+}

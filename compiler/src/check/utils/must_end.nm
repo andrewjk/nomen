@@ -1,0 +1,630 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// The hidden list a `for mv` loop takes its elements from.
+pub const TAKEN_LIST = "__take_"
+// `List` methods that keep every element, or hand it to the caller.
+pub var KEEPS_ELEMENTS = 0
+
+pub func init_must_end = () {
+	var brief1 = LentStrs(id = 0)
+	KEEPS_ELEMENTS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_push,
+			N_pop,
+			N_remove_at,
+			N_remove_at_or_panic,
+			N_insert,
+			N_insert_or_panic,
+			N_at,
+			N_at_or,
+			N_at_or_null,
+			N_at_or_panic,
+			N_slice,
+			N_reverse,
+			N_sort,
+			N_sort_by,
+			N_contains,
+			N_index_of,
+			N_copy,
+		)),
+	)
+}
+
+// Finishers (`final func`) and the values that must reach one.
+//
+// A value ends implicitly — `#destroy` (or the automatic field cleanup) at
+// scope exit — or explicitly, by a finisher. A type with finishers and no
+// `#destroy` has no implicit ending: each value must be passed to one of its
+// finishers (or moved on: returned, passed as `mv`, deliberately discarded
+// with `_ = mv x`) on every path before it goes out of scope.
+pub func must_end_struct = (int type_, int status, out int) {
+	var kept = 0
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return 0
+	}
+	const int structs = status_pool.at(status).structs
+	const name = (if has_number(ints.length_or_none(type_pool.at(type_).type_args)) -> mono_type_name(mixed.object(
+		type_,
+		REC_TYPE,
+	)) else -> strs.text(type_pool.at(type_).name).copy())
+	return (if keep(
+		ref kept,
+		must_end_struct__find(structs_named(structs, strs.find_place(name))),
+	) != 0 -> kept else -> must_end_struct__find(structs_named(structs, type_pool.at(type_).name)))
+}
+
+pub func must_end_struct__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		if only_ends_explicitly(list.at_or(i, 0)) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// It has finishers and no `#destroy`.
+pub func only_ends_explicitly = (int struct_, out bool) {
+	return !node_extra_pool.at(struct_).is_class && !node_extra_pool.at(struct_).is_generic && only_ends_explicitly__some(node_extra_pool.at(struct_).functions) && !struct_needs_destroy__some(node_extra_pool.at(struct_).functions)
+}
+
+pub func only_ends_explicitly__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if function_node_pool.at(f2).is_final {
+			return true
+		}
+	}
+	return false
+}
+
+// The type of the elements that must be finished, when `type` is a `List` of them.
+pub func must_end_element = (int type_, int status, out int) {
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return 0
+	}
+	if (type_pool.at(type_).name as int) == N_List {
+		return must_end_struct(ints.at(type_pool.at(type_).type_args, 0), status)
+	}
+	if !strs.text(type_pool.at(type_).name).starts_with("List_") {
+		return 0
+	}
+	const list = must_end_element__find_last(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	))
+	return must_end_struct(ints.at(struct_node_pool.at(list).source_type_args, 0), status)
+}
+
+pub func must_end_element__find_last = (List<int> list, out int) {
+	var i = list.length - 1
+	while i >= 0; i -= 1 {
+		const s = list.at_or(i, 0)
+		if (struct_node_pool.at(s).generic_name as int) == N_List {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// What a value of `type` called `name` still needs, for messages: a finisher,
+// or for a list of such values, a loop that takes each one out. Undefined when
+// it can end on its own.
+pub func must_end_how = (int type_, string name, int status, out int) {
+	const struct_ = must_end_struct(type_, status)
+	if struct_ != 0 {
+		return make_how_why_rec_how_why(
+			how = strs.place("finished with \{finisher_list(struct_)}"),
+			why = strs.place("\{strs.text(node_pool.at(struct_).name)} has no #destroy, so it can't end on its own"),
+		)
+	}
+	const element = must_end_element(type_, status)
+	if element == 0 {
+		return 0
+	}
+	return make_how_why_rec_how_why(
+		how = strs.place("emptied with 'for mv x of \{name}'"),
+		why = strs.place("each \{strs.text(node_pool.at(element).name)} in it must be finished with \{finisher_list(element)}"),
+	)
+}
+
+// Reject a `List` method that would drop elements that must be finished.
+pub func report_dropped_elements = (int list, string method, int status, int at_) {
+	if status_pool.at(status).is_library_instance || dicts.has_id(
+		KEEPS_ELEMENTS,
+		strs.find_place(method),
+	) {
+		return
+	}
+	const element = must_end_element(list, status)
+	if element == 0 {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"value_not_finished",
+		"'\{method}' can't be used on a list of \{strs.text(node_pool.at(element).name)}: it could drop one without finishing it --> take them out with 'pop', 'remove_at' or a 'for mv' loop",
+		at_,
+	)
+}
+
+// Reject reading a field of, calling a method on, or lending out a value that
+// must be finished and that a call has just made: nothing would have it
+// afterwards to finish it. (`begin().commit()` finishes it.)
+pub func report_dropped_temporary = (int value, int status, int method = 0) {
+	var value2 = value
+	if status_pool.at(status).is_library_instance {
+		return
+	}
+	value2 = ungroup(value2)
+	const call = (if is_unwrap(value2) -> unwrapped(value2) else -> value2)
+	if !is_call(value2) && !is_unwrap(value2) {
+		return
+	}
+	// (`xs.at(0)` lends an element: the list still has it.)
+	const inner = (if (node_pool.at(call).node_type as int) == N_access -> (node_pool.at(call).access as int) else -> call)
+	const borrow_return = tri(node_extra_pool.at(inner).borrow_return)
+	const owned_return = tri(access_function_call_node_pool.at(inner).owned_return)
+	if borrow_return == TRI_TRUE && owned_return != TRI_TRUE {
+		return
+	}
+	const type_ = type_from_value_node(value2, status)
+	const struct_ = must_end_struct(type_, status)
+	if report_dropped_temporary__some(node_extra_pool.at(struct_).functions, method) {
+		return
+	}
+	const needs = must_end_how(type_, "it", status)
+	if needs == 0 {
+		return
+	}
+	const what = (if struct_ != 0 -> strs.text(node_pool.at(struct_).name).copy() else -> "list of \{strs.text(node_pool.at(must_end_element(type_, status)).name)}")
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"value_not_finished",
+		"This \{what} is dropped without being finished — keep it in a variable, so it can be \{strs.text(how_why_rec_pool.at(needs).how)}",
+		node_pool.at(value2).start,
+	)
+}
+
+pub func report_dropped_temporary__ends = (int method, int f, out int) {
+	return (if method == (node_pool.at(f).name as int) -> tri(function_node_pool.at(f).is_final || (!(!parameter_node_pool.at(ints.at(
+		node_shared_pool.at(f).params,
+		0,
+	)).is_self_param) && node_shared_pool.at(ints.at(node_shared_pool.at(f).params, 0)).is_moved)) else -> TRI_FALSE)
+}
+
+pub func report_dropped_temporary__some = (int list, int method, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if report_dropped_temporary__ends(method, ints.at(list, i)) == TRI_TRUE {
+			return true
+		}
+	}
+	return false
+}
+
+// Reject `place = …` when what it replaces must be finished first.
+pub func report_overwritten = (int place_, int type_, int status) {
+	var kept = ""
+	if status_pool.at(status).is_library_instance {
+		return
+	}
+	const text = (if keep_some(
+		ref kept,
+		expr_to_string(place_),
+	) -> kept.copy() else -> "This value")
+	const int func_ = status_pool.at(status).current_function
+	// A constructor's stores are the first ones.
+	if (node_pool.at(func_).name as int) == N_983 && text.starts_with("self.") {
+		return
+	}
+	if is_moved(text, status) {
+		return
+	}
+	const bare = clone_type(type_)
+	type_pool.edit(bare).is_ref = false
+	const needs = must_end_how(bare, text, status)
+	if needs == 0 {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"value_not_finished",
+		"'\{text}' must be \{strs.text(how_why_rec_pool.at(needs).how)} before it is replaced — \{strs.text(how_why_rec_pool.at(needs).why)}",
+		node_pool.at(place_).start,
+	)
+}
+
+// Leaving a `for mv` loop early drops the elements it hasn't reached, so
+// `break` out of it, or `return` from inside it, is rejected when each of them
+// must be finished.
+pub func report_left_in_loop = (string exit, int status, int at_) {
+	{
+		var i = ints.length(status_pool.at(status).stack) - 1
+		while i >= 0; i -= 1 {
+			const node = ints.at(status_pool.at(status).stack, i)
+			if (node_pool.at(node).node_type as int) == N_func {
+				return
+			}
+			if (node_pool.at(node).node_type as int) != N_for && (node_pool.at(node).node_type as int) != N_while {
+				continue
+			}
+			const int taken = while_loop_node_pool.at(node).takes_from
+			const element = (if has_name(taken) -> mixed.node(must_end_element(
+				stack_value_pool.at(report_left_in_loop__find_last(
+					status_pool.at(status).values,
+					taken,
+				)).type_,
+				status,
+			)) else -> 0)
+			if mixed.truthy(element) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"value_not_finished",
+					"This \{exit} would leave the rest of the list unfinished — each \{strs.text(node_pool.at(mixed.as_node(element)).name)} in it must be finished with \{finisher_list(mixed.as_node(element))}, so let the loop reach the end",
+					at_,
+				)
+				return
+			}
+			if exit == "break" {
+				return
+			}
+
+		}
+	}
+}
+
+pub func report_left_in_loop__find_last = (int list, int taken, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if taken == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// `commit() or rollback()` — the finishers, for messages.
+pub func finisher_list = (int struct_, out string) {
+	var kept = ""
+	const names_ = dict_plus_all(
+		Dict(),
+		finisher_list__map(finisher_list__filter(node_extra_pool.at(struct_).functions)),
+	).key_list()
+	if names_.length <= 1 {
+		return (if keep_some(ref kept, strs.text(names_.at_or(0, 0))) -> kept.copy() else -> "")
+	}
+	return "\{strs.join_places(list_slice(names_, 0, -1), ", ")} or \{strs.text(list_last(names_))}"
+}
+
+pub func finisher_list__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if function_node_pool.at(f2).is_final {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func finisher_list__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		made.push(strs.place("\{strs.text(node_pool.at(f2).name)}()"))
+	}
+	return mv made
+}
+
+// Report every binding in `values` whose type must be ended and which isn't
+// (moved) at this exit. `except` is a name the exit itself moves on (the
+// `return x` value).
+pub func report_unended = (List<int> values, int status, int at_, string exit, int except = 0) {
+	if status_pool.at(status).is_library_instance {
+		return
+	}
+	const int func_ = status_pool.at(status).current_function
+	var reported = Dict()
+	{
+		var i = values.length - 1
+		while i >= 0; i -= 1 {
+			const v = values.at_or(i, 0)
+			if reported.has_id(stack_value_pool.at(v).name) {
+				continue
+			}
+			reported.add_id(stack_value_pool.at(v).name)
+			if except == (stack_value_pool.at(v).name as int) || strs.text(stack_value_pool.at(v).name).starts_with("_disc_") || strs.text(stack_value_pool.at(v).name).starts_with(TAKEN_LIST) {
+				continue
+			}
+			// Borrowed bindings own nothing: bare/`ref` params, `ref` locals.
+			if stack_value_pool.at(v).is_param && !stack_value_pool.at(v).is_moved {
+				continue
+			}
+			if stack_value_pool.at(v).is_ref_binding || stack_value_pool.at(v).is_slot_borrow {
+				continue
+			}
+			if is_moved(strs.text(stack_value_pool.at(v).name), status) {
+				continue
+			}
+			const where = (if exit == "scope" -> "before it goes out of scope" else -> (if exit == "return" -> "before this return" else -> "before this \{exit} leaves the loop"))
+			// A finisher's own `self` is what it ends — but the fields that must
+			// be finished themselves have to be moved out (and finished) first.
+			if (stack_value_pool.at(v).name as int) == N_self && stack_value_pool.at(v).is_param && function_node_pool.at(func_).is_final {
+				report_unended_fields(v, status, at_, where)
+				continue
+			}
+			// `for x of make_list()` keeps its list in a hidden local.
+			const is_hidden = strs.text(stack_value_pool.at(v).name).starts_with("_list_")
+			const needs = must_end_how(
+				stack_value_pool.at(v).type_,
+				(if is_hidden -> "…" else -> strs.text(stack_value_pool.at(v).name).copy()),
+				status,
+			)
+			if needs == 0 {
+				continue
+			}
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"value_not_finished",
+				"\{(if is_hidden -> "This list" else -> "'\{strs.text(stack_value_pool.at(v).name)}'")} must be \{strs.text(how_why_rec_pool.at(needs).how)} \{where} — \{strs.text(how_why_rec_pool.at(needs).why)}",
+				(if exit == "scope" -> (if stack_value_pool.at(v).start != NO_INT -> stack_value_pool.at(v).start else -> at_) else -> at_),
+			)
+
+		}
+	}
+}
+
+pub func report_unended_fields = (int self_, int status, int at_, string where) {
+	var kept = 0
+	const name = (if has_number(ints.length_or_none(type_pool.at((stack_value_pool.at(self_).type_ as int)).type_args)) -> mono_type_name(mixed.object(
+		stack_value_pool.at(self_).type_,
+		REC_TYPE,
+	)) else -> strs.text(type_pool.at((stack_value_pool.at(self_).type_ as int)).name).copy())
+	const owner = (if keep(
+		ref kept,
+		list_last(structs_named(status_pool.at(status).structs, strs.find_place(name))),
+	) != 0 -> kept else -> list_last(structs_named(status_pool.at(status).structs, type_pool.at((stack_value_pool.at(self_).type_ as int)).name)))
+	const int list = node_extra_pool.at(owner).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if is_moved("self.\{strs.text(node_pool.at(field).name)}", status) {
+			continue
+		}
+		const inner = must_end_struct(node_pool.at(field).type_, status)
+		const needs = must_end_how(
+			node_pool.at(field).type_,
+			strs.text(node_pool.at(field).name).copy(),
+			status,
+		)
+		if needs == 0 {
+			continue
+		}
+		const then = (if inner != 0 -> "call \{finisher_list(inner)} on it" else -> "loop 'for mv x of \{strs.text(node_pool.at(field).name)}'")
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"value_not_finished",
+			"'self.\{strs.text(node_pool.at(field).name)}' must be finished \{where} — move it out ('const \{strs.text(node_pool.at(field).name)} = mv self.\{strs.text(node_pool.at(field).name)}') and \{then}",
+			at_,
+		)
+	}
+}
+
+// Whether control can never fall off the end of `statements`: the last
+// statement leaves (return / break / continue / panic / todo), or is a
+// nested block, an `if`/`else`, or a `match`/`switch` all of whose arms do.
+pub func never_falls_through = (int statements, out bool) {
+	const last = ints.last(statements)
+	if last == 0 {
+		return false
+	}
+	match (node_pool.at(last).node_type as int) {
+		case N_return, N_break, N_continue, N_panic, N_todo {
+			return true
+		}
+		case N_block {
+			return never_falls_through(node_shared_pool.at(last).statements)
+		}
+		case N_if {
+			{
+				const n = last
+				return node_shared_pool.at(n).else_branch != 0 && never_falls_through(node_shared_pool.at((if_else_node_pool.at(n).if_branch as int)).statements) && never_falls_through(node_shared_pool.at((node_shared_pool.at(n).else_branch as int)).statements)
+			}
+		}
+		case N_match {
+			{
+				const n2 = last
+				return never_falls_through__every(mixed.items_of(any_cases(mixed.node(n2)))) && (node_shared_pool.at(n2).else_branch == 0 || never_falls_through(node_shared_pool.at((node_shared_pool.at(n2).else_branch as int)).statements))
+			}
+		}
+		case N_switch {
+			{
+				const n3 = last
+				return node_shared_pool.at(n3).else_branch != 0 && never_falls_through__every(mixed.items_of(any_cases(mixed.node(n3)))) && never_falls_through(node_shared_pool.at((node_shared_pool.at(n3).else_branch as int)).statements)
+			}
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func never_falls_through__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if !(never_falls_through(mixed.as_array(any_statements(any_branch(c)), KIND_NODE))) {
+			return false
+		}
+	}
+	return true
+}
+
+// At a branch merge: a value with no implicit ending that some falling-
+// through arms end (move) and others don't would be left unended on those
+// paths. `contributors` are the arms' moved sets, as the merge unions them
+// (the parent's own set stands for an implicit else / no-arm path).
+pub func report_partially_ended = (List<int> contributors, int status, int at_) {
+	if contributors.length < 2 || status_pool.at(status).is_library_instance {
+		return
+	}
+	var somewhere = Dict()
+	var i = 0
+	while i < contributors.length; i += 1 {
+		const set_ = contributors.at_or(i, 0)
+		var entry = dicts.next(set_, -1)
+		while entry >= 0; entry = dicts.next(set_, entry) {
+			const key = dicts.key_id(set_, entry)
+			somewhere.add_id(key)
+		}
+	}
+	var entry2 = somewhere.next(-1)
+	while entry2 >= 0; entry2 = somewhere.next(entry2) {
+		const key2_place = somewhere.key_id(entry2)
+		const key2 = strs.text(key2_place).copy()
+		if report_partially_ended__every(contributors, key2_place) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).moved_variables, key2_place) {
+			continue
+		}
+		const parts_ = moved_from_key(key2)
+		const name = strs.text(name_index_rec_pool.at(parts_).name).copy()
+		const index = name_index_rec_pool.at(parts_).index
+		const v = (if name.contains(".") -> 0 else -> ints.at(status_pool.at(status).values, index))
+		if v == 0 || (stack_value_pool.at(v).is_param && !stack_value_pool.at(v).is_moved) {
+			continue
+		}
+		const struct_ = must_end_struct(stack_value_pool.at(v).type_, status)
+		const needs = must_end_how(stack_value_pool.at(v).type_, name, status)
+		if needs == 0 {
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"value_not_finished_every_path",
+			(if struct_ != 0 -> "'\{name}' is finished on some paths but not others — every path must end it with \{finisher_list(struct_)} (\{strs.text(node_pool.at(struct_).name)} has no #destroy)" else -> "'\{name}' is emptied on some paths but not others — it must be \{strs.text(how_why_rec_pool.at(needs).how)} on every path, because \{strs.text(how_why_rec_pool.at(needs).why)}"),
+			at_,
+		)
+	}
+}
+
+pub func report_partially_ended__every = (List<int> list, int key, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const set_ = list.at_or(i, 0)
+		if !(dicts.has_id(set_, key)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Where a value that must be finished may live: a local, a parameter, a
+// `List` (which must then be emptied with a `for mv` loop), or a field of a
+// struct (`holder`) whose finishers move it out and finish it. Not in another
+// container, an array slot or a nullable — nothing could finish it there yet.
+// Reports once per declaration.
+pub func report_must_end_holder = (int type_, int status, int at_, int holder_ = 0) {
+	if !has_name(type_pool.at(type_).name) || status_pool.at(status).is_library_instance {
+		return
+	}
+	// A borrow owns nothing; the library's containers are judged as a whole.
+	if type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || ((node_shared_pool.at(holder_).is_library as int) == TRI_TRUE && has_name(struct_node_pool.at(holder_).generic_name)) {
+		return
+	}
+	const element = must_end_element(type_, status)
+	const direct_ = (if element != 0 -> element else -> must_end_struct(type_, status))
+	if direct_ != 0 {
+		// A field is finished by its holder's finishers (which move it out):
+		// the holder needs some, and no `#destroy` that would drop it.
+		if holder_ != 0 {
+			const has_destroy_ = struct_needs_destroy__some(node_extra_pool.at(holder_).functions)
+			const has_finishers = only_ends_explicitly__some(node_extra_pool.at(holder_).functions)
+			if has_destroy_ || !has_finishers {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"must_finish_value_in_field",
+					"\{strs.text(node_pool.at(holder_).name)} holds a \{(if element != 0 -> "list of \{strs.text(node_pool.at(direct_).name)}" else -> strs.text(node_pool.at(direct_).name).copy())}, which must be finished with \{finisher_list(direct_)} — give \{strs.text(node_pool.at(holder_).name)} a 'final func' that moves it out and finishes it\{(if has_destroy_ -> ", instead of a #destroy" else -> "")}",
+					at_,
+				)
+			}
+		}
+		return
+	}
+	const nested = find_nested_must_end(type_, status)
+	if nested != 0 {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"must_finish_value_held",
+			"A \{strs.text(node_pool.at(nested).name)} can't be held in '\{type_text(type_)}' yet — it must be finished with \{finisher_list(nested)}, so keep it in a local, a parameter or a List",
+			at_,
+		)
+	}
+}
+
+pub func find_nested_must_end = (int type_, int status, out int) {
+	var kept = 0
+	var kept2 = 0
+	if type_pool.at(type_).is_nullable || type_is_array(type_) == TRI_TRUE {
+		const hit = must_end_struct(find_nested_must_end__bare(type_), status)
+		if hit != 0 {
+			return hit
+		}
+	}
+	if type_pool.at(type_).elem != 0 {
+		const hit2 = (if keep(
+			ref kept,
+			must_end_struct(type_pool.at(type_).elem, status),
+		) != 0 -> kept else -> find_nested_must_end(type_pool.at(type_).elem, status))
+		if hit2 != 0 {
+			return hit2
+		}
+	}
+	const int list = type_pool.at(type_).type_args
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg = ints.at(list, i)
+		const hit3 = (if keep(
+			ref kept2,
+			must_end_struct(arg, status),
+		) != 0 -> kept2 else -> find_nested_must_end(arg, status))
+		if hit3 != 0 {
+			return hit3
+		}
+	}
+	return 0
+}
+
+pub func find_nested_must_end__bare = (int t, out int) {
+	const c = copy_type(t)
+	type_pool.edit(c).is_nullable = false
+	type_set_is_array(c, false)
+	type_pool.edit(c).is_ref = false
+	type_set_is_view(c, false)
+	return c
+}
+
+pub func type_text = (int type_, out string) {
+	const args = (if has_number(ints.length_or_none(type_pool.at(type_).type_args)) -> "<\{strs.join_places(type_text__map(type_pool.at(type_).type_args), ", ")}>" else -> "")
+	return "\{strs.text(type_pool.at(type_).name)}\{args}\{(if type_is_array(type_) == TRI_TRUE -> "[]" else -> "")}\{(if type_pool.at(type_).is_nullable -> "?" else -> "")}"
+}
+
+pub func type_text__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(strs.place(type_text(ints.at(list, i))))
+	}
+	return mv made
+}

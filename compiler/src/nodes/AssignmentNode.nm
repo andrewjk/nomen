@@ -1,0 +1,27 @@
+import System
+import runtime
+
+pub func new_assignment_node = (
+	int start,
+	int left_value,
+	int right_value,
+	int operator = 0,
+	out int
+) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "assign"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	node_pool.edit(built).left_value = left_value as int32
+	node_pool.edit(built).right_value = right_value as int32
+	// A plain `=` is represented as `undefined` (the parser strips it). A
+	// programmatically-built AST (a synthesized method body) may pass the
+	// literal `"="` — normalize it here so the backends' `!operator`
+	// compound-vs-plain branches treat such a node as a plain assignment
+	// instead of falling through to their compound/scalar stores.
+	assignment_node_pool.edit(built).operator = ((if operator == N_843 -> 0 else -> operator)) as int32
+	return built
+}

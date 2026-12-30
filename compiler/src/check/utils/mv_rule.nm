@@ -1,0 +1,181 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// The mv-ownership rule (the ownership-spelling rule, enforced at every
+// declaration site): `mv` is legal only for OWNING types — the built-in
+// `string`, class and trait handles, mv structs (declared `mv struct` or
+// inferred, the pass-by-value string-field structs included), and type
+// parameters (ownership unknown until monomorphization). Anything else —
+// ints, plain (Copyable) structs, … — has nothing to transfer, so the
+// marker is rejected with the parameter rule's message. Parameters, struct
+// fields, bindings, and stores all share this predicate.
+//
+// Returns the error message, or undefined when `mv` is legal on the type.
+pub func mv_type_error = (int type_, int status, out string) {
+	if !has_name(type_pool.at(type_).name) {
+		return NO_STR.copy()
+	}
+	// The built-in `string` is an owner (the fat pair owns its bytes) even
+	// outside the appended System library — see check_function_parameter_node.
+	if (type_pool.at(type_).name as int) == N_string {
+		return NO_STR.copy()
+	}
+	// A dynamic `Array<T>` owns its heap buffer whatever its elements are.
+	if (type_pool.at(type_).storage_kind as int) == N_heap_array && !type_pool.at(type_).is_ref && type_is_view(type_) != TRI_TRUE {
+		return NO_STR.copy()
+	}
+	if is_class_type(type_pool.at(type_).name, status) {
+		return NO_STR.copy()
+	}
+	if is_trait_type(type_pool.at(type_).name, status) {
+		return NO_STR.copy()
+	}
+	if is_owning_struct_type_requiring_move(type_, status) {
+		return NO_STR.copy()
+	}
+	if is_pass_by_value_owning_struct(type_, status) {
+		return NO_STR.copy()
+	}
+	// A `mv enum` with payloads owns them.
+	if mv_type_error__some(status_pool.at(status).enums, type_) {
+		return NO_STR.copy()
+	}
+	// A type parameter is legal: the actual type isn't known until
+	// monomorphization (when a generic is instantiated with a non-mv type,
+	// mv silently becomes a no-op).
+	if strs.includes_place(status_pool.at(status).type_params, type_pool.at(type_).name) {
+		return NO_STR.copy()
+	}
+	if is_struct_type_param(status_pool.at(status).structs, type_pool.at(type_).name) {
+		return NO_STR.copy()
+	}
+	return "mv is only allowed for class, trait, mv struct or mv enum types, not '\{strs.text(type_pool.at(type_).name)}'"
+}
+
+pub func mv_type_error__some = (int list, int type_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (if (node_pool.at(e).name as int) == (type_pool.at(type_).name as int) && node_extra_pool.at(e).is_owning -> enum_node_has_associated_data(e) else -> false) {
+			return true
+		}
+	}
+	return false
+}
+
+// The ownership-spelling requirement (the flip side of `mv_type_error`):
+// whether a slot of `type` must SPELL `mv` — true for the same owning domain
+// (`string`, class/trait handles, mv structs) minus the implicit cases.
+// Type parameters stay implicit (`var T item` — ownership is unknown until
+// monomorphization, and a substituted `mv T` whose binding owns nothing
+// degrades to a no-op); `ref`/`view` spellings are borrows, not owners;
+// fixed-length arrays own their storage as a unit (the element rule does not
+// apply); func-typed slots carry a return type and the marker there
+// transfers a closure descriptor, which is its own contract.
+pub func slot_requires_mv = (int type_, int status, out bool) {
+	if !has_name(type_pool.at(type_).name) || (type_pool.at(type_).name as int) == N_func {
+		return false
+	}
+	if type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_is_array(type_) == TRI_TRUE {
+		return false
+	}
+	if strs.includes_place(status_pool.at(status).type_params, type_pool.at(type_).name) {
+		return false
+	}
+	if is_struct_type_param(status_pool.at(status).structs, type_pool.at(type_).name) {
+		return false
+	}
+	// A generic instantiation whose ARGUMENTS are still parameters
+	// (`Buffer<T>` inferred inside a generic body) is param-dependent too —
+	// the head type may be a declared-mv struct while the substituted
+	// element decides what the slot actually owns — so it stays implicit
+	// like a bare param.
+	if slot_requires_mv__has_param(status, type_) {
+		return false
+	}
+	// A `mv enum` slot MAY spell `mv` (a parameter that takes the value),
+	// but fields and bindings of one keep their unmarked spelling.
+	if layout_type_size__some(status_pool.at(status).enums, type_) {
+		return false
+	}
+	return mv_type_error(type_, status) == NO_STR
+}
+
+pub func slot_requires_mv__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if slot_requires_mv__has_param(status, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func slot_requires_mv__has_param = (int status, int t, out bool) {
+	if has_name(type_pool.at(t).name) && strs.includes_place(
+		status_pool.at(status).type_params,
+		type_pool.at(t).name,
+	) {
+		return true
+	}
+	if has_name(type_pool.at(t).name) && is_struct_type_param(
+		status_pool.at(status).structs,
+		type_pool.at(t).name,
+	) {
+		return true
+	}
+	return !(!slot_requires_mv__some(type_pool.at(t).type_args, status))
+}
+
+// Whether a type's DECLARATION alone says mv — the shallow form of
+// `slot_requires_mv` for GENERATED fields (tuples, anon structs): it reads
+// only the declared flag (`mv struct`), string-ness, and trait/class
+// registration, not the mono-resolved ownership walk, so it stays correct
+// when a generic instantiation (`List<string>`) has not been monomorphized
+// yet. The generated field must satisfy the requirement when the struct's
+// own check runs later, against the then-registered mono.
+pub func declares_mv_shallow = (int type_, int status, out bool) {
+	if !has_name(type_pool.at(type_).name) {
+		return false
+	}
+	if (type_pool.at(type_).name as int) == N_string {
+		return true
+	}
+	if strs.includes_place(status_pool.at(status).type_params, type_pool.at(type_).name) {
+		return false
+	}
+	if is_class_type(type_pool.at(type_).name, status) {
+		return true
+	}
+	if is_trait_type(type_pool.at(type_).name, status) {
+		return true
+	}
+	var candidates = list_of(type_pool.at(type_).name)
+	if has_number(ints.length_or_none(type_pool.at(type_).type_args)) {
+		candidates.push(strs.place(mono_type_name(mixed.object(type_, REC_TYPE))))
+	}
+	var i = 0
+	while i < candidates.length; i += 1 {
+		const name = candidates.at_or(i, 0)
+		const s = declares_mv_shallow__find(structs_named(status_pool.at(status).structs, name))
+		if node_extra_pool.at(s).is_owning {
+			return true
+		}
+	}
+	// Not registered yet: the library's declared-ownership bit answers for
+	// the template (`mv struct List<T>` ⇒ every instantiation is owning).
+	return !(!dicts.has_id(status_pool.at(status).owning_library_types, type_pool.at(type_).name))
+}
+
+pub func declares_mv_shallow__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const x = list.at_or(i, 0)
+		if !struct_node_pool.at(x).is_simple_type {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}

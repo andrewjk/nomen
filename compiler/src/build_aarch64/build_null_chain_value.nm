@@ -1,0 +1,243 @@
+import System
+import build_aarch64::utils
+import build_c
+import build_common
+import check
+import check::utils
+import nodes
+import runtime
+
+pub var chain_label_counter = NO_INT
+
+pub func init_build_aarch64_build_null_chain_value = () {
+	chain_label_counter = 0
+}
+
+// Lower a nullable chain as a nullable VALUE (ERRORS_PLAN v2 growth): hop
+// tests branch over the guarded value path or the null carrier, writing the
+// destination exactly once per arm. Strings carry null IN BAND (the fat
+// zero pair); scalars and structs write the companion `_has` flag — the
+// same per-slot representations a nullable call result uses. The string
+// value arm is strdup'd into an owned copy unless it is a producer (a call
+// — its fresh result transfers), mirroring the `??` arm convention.
+pub func emit_null_chain_value_a64 = (int node, int status, int dest) {
+	var kept = NO_INT
+	const flat = flatten_null_chain(node, brief_held(hold(5, ints.with(ints.new(), status), 0)))
+	if flat == 0 {
+		return
+	}
+	const t = chain_value_type(node)
+	const is_str = (type_pool.at(t).name as int) == N_string && type_is_view(t) != TRI_TRUE
+	const struct_name = (if has_name(type_pool.at(t).name) -> (if borrowed_param_transfer_error__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(t).name,
+	)) != 0 -> strs.text(type_pool.at(t).name).copy() else -> NO_STR.copy()) else -> NO_STR.copy())
+	// A nullable inline struct member (`h?.p`, `p: P?`): its `_has` flag is
+	// already a hop (flatten_null_chain), so the guarded read is the plain
+	// struct — read through its address, not as a nullable field word.
+	if has_text(struct_name) && (node_pool.at((hops_value_rec_pool.at(flat).value as int)).node_type as int) == N_access {
+		const int an = hops_value_rec_pool.at(flat).value
+		const field_t = (if (node_pool.at((node_pool.at(an).access as int)).node_type as int) == N_access_field -> (node_pool.at((node_pool.at(an).access as int)).type_ as int) else -> 0)
+		if type_pool.at(field_t).is_nullable && type_is_array(field_t) != TRI_TRUE && !type_pool.at(field_t).is_ref {
+			const plain_ = with_type_is_nullable(
+				assign_type(new_type(type_pool.at(field_t).name), field_t),
+				false,
+			)
+			hops_value_rec_pool.edit(flat).value = new_access_node(
+				node_pool.at(an).start,
+				node_pool.at(an).target,
+				new_access_field_node(
+					node_pool.at(node_pool.at(an).access).start,
+					node_pool.at((node_pool.at(an).access as int)).name,
+					plain_,
+				),
+			) as int32
+		}
+	}
+	const value_is_producer = is_producer_call(mixed.node(hops_value_rec_pool.at(flat).value))
+	const done_label = ".Lnull_chain_done_\{bump(ref chain_label_counter, 1)}"
+	const null_label = ".Lnull_chain_null_\{bump(ref chain_label_counter, 1)}"
+	if type_pool.at(t).is_nullable_array {
+		// An array member (`xs?.copy()`, `p?.xs`): the heap-array pointer in
+		// x0, or the null pointer (ownership is the binding's).
+		emit_null_hop_tests(hops_value_rec_pool.at(flat).hops, null_label, status)
+		build_operand(hops_value_rec_pool.at(flat).value, "x0", status)
+		ensure_newline(status)
+		emit_asm(status, "b \{done_label}\n")
+		emit_asm(status, "\{null_label}:\n")
+		emit_asm(status, "mov x0, xzr\n")
+		emit_asm(status, "\{done_label}:\n")
+		return
+	}
+	if is_str && (kind_name_rec_pool.at(dest).kind as int) == N_expression {
+		// In-band null: guarded owned pair or the fat zero pair, yielded in
+		// x0/x1 (the same convention every string consumer reads).
+		const slot = allocate_stack_space(status, 16)
+		emit_null_hop_tests(hops_value_rec_pool.at(flat).hops, null_label, status)
+		build_operand(hops_value_rec_pool.at(flat).value, "x0", status)
+		ensure_newline(status)
+		if !value_is_producer {
+			emit_strdup(status)
+		}
+		ensure_newline(status)
+		emit_asm(status, "stp x0, x1, [x29, #\{slot}]\n")
+		emit_asm(status, "b \{done_label}\n")
+		emit_asm(status, "\{null_label}:\n")
+		emit_asm(status, "stp xzr, xzr, [x29, #\{slot}]\n")
+		emit_asm(status, "\{done_label}:\n")
+		emit_asm(status, "ldp x0, x1, [x29, #\{slot}]\n")
+		// The value arm is owned (strdup'd or a producer's fresh buffer) and
+		// the null arm is a free no-op — the consumer may record the binding
+		// as heap-owned (check_heap keys on this flag).
+		status_pool.edit(status).last_result_is_heap = true
+		return
+	}
+	if is_str {
+		// String into a slot destination (local or sret): same pair shape,
+		// stored straight into the destination.
+		emit_null_hop_tests(hops_value_rec_pool.at(flat).hops, null_label, status)
+		build_operand(hops_value_rec_pool.at(flat).value, "x0", status)
+		ensure_newline(status)
+		if !value_is_producer {
+			emit_strdup(status)
+		}
+		ensure_newline(status)
+		if (kind_name_rec_pool.at(dest).kind as int) == N_local {
+			// A string local's slot is the 16-byte fat pair (emit_var_store
+			// stores the pair through the string_pair helpers' layout).
+			emit_var_store(status, "x0", strs.text(kind_name_rec_pool.at(dest).name), 16)
+			ensure_newline(status)
+			emit_asm(status, "mov x9, #1\n")
+			emit_var_store(status, "x9", "\{strs.text(kind_name_rec_pool.at(dest).name)}_has", 8)
+		} else {
+			emit_asm(
+				status,
+				"ldr x8, [x29, #\{(if status_pool.at(status).return_buffer_stack_offset != NO_INT -> status_pool.at(status).return_buffer_stack_offset else -> 0)}]\n",
+			)
+			emit_asm(status, "stp x0, x1, [x8]\n")
+			emit_asm(status, "mov x9, #1\n")
+			emit_asm(status, "str x9, [x8, #16]\n")
+		}
+		emit_asm(status, "b \{done_label}\n")
+		emit_asm(status, "\{null_label}:\n")
+		if (kind_name_rec_pool.at(dest).kind as int) == N_local {
+			emit_asm(status, "mov x9, xzr\n")
+			emit_var_store(status, "x9", "\{strs.text(kind_name_rec_pool.at(dest).name)}_has", 8)
+		} else {
+			emit_asm(
+				status,
+				"ldr x8, [x29, #\{(if status_pool.at(status).return_buffer_stack_offset != NO_INT -> status_pool.at(status).return_buffer_stack_offset else -> 0)}]\n",
+			)
+			emit_asm(status, "str xzr, [x8, #16]\n")
+		}
+		emit_asm(status, "\{done_label}:\n")
+		return
+	}
+	const is_scalar_ = !has_text(struct_name)
+	const scalar_size = (if is_scalar_ -> number_max(
+		aarch64_size((if type_pool.at(t).name != 0 -> (type_pool.at(t).name as int) else -> N_long)),
+		1,
+	) else -> 0)
+	const struct_size = (if has_text(struct_name) -> get_struct_size(
+		strs.find_place(struct_name),
+		status,
+	) else -> 0)
+	const flag_size_off = (if is_scalar_ -> 8 else -> struct_size)
+	if (kind_name_rec_pool.at(dest).kind as int) == N_local {
+		// Write the guarded value straight into the local's slot; the flag
+		// word records the arm taken.
+		emit_null_hop_tests(hops_value_rec_pool.at(flat).hops, null_label, status)
+		build_operand(hops_value_rec_pool.at(flat).value, "x0", status)
+		ensure_newline(status)
+		if is_scalar_ {
+			emit_var_store(status, "x0", strs.text(kind_name_rec_pool.at(dest).name), scalar_size)
+		} else {
+			// A struct value path yields its ADDRESS in x0 (a field chain
+			// build loads through the hops; a call result arrives as the
+			// sret/temp address already).
+			const dst_offset = (if keep(
+				ref kept,
+				dicts.number_id(
+					status_pool.at(status).stack_offsets,
+					kind_name_rec_pool.at(dest).name,
+				),
+			) != NO_INT -> kept else -> 0)
+			emit_struct_copy("x0", "x29", dst_offset, struct_size, status)
+		}
+		emit_asm(status, "mov x9, #1\n")
+		emit_var_store(status, "x9", "\{strs.text(kind_name_rec_pool.at(dest).name)}_has", 8)
+		emit_asm(status, "b \{done_label}\n")
+		emit_asm(status, "\{null_label}:\n")
+		emit_asm(status, "mov x9, xzr\n")
+		emit_var_store(status, "x9", "\{strs.text(kind_name_rec_pool.at(dest).name)}_has", 8)
+		emit_asm(status, "\{done_label}:\n")
+		return
+	}
+	if (kind_name_rec_pool.at(dest).kind as int) == N_sret {
+		// The caller's buffer: value at +0, flag at +size (the layout the
+		// nullable-return path writes for every non-null return).
+		emit_null_hop_tests(hops_value_rec_pool.at(flat).hops, null_label, status)
+		build_operand(hops_value_rec_pool.at(flat).value, "x0", status)
+		ensure_newline(status)
+		emit_asm(
+			status,
+			"ldr x8, [x29, #\{(if status_pool.at(status).return_buffer_stack_offset != NO_INT -> status_pool.at(status).return_buffer_stack_offset else -> 0)}]\n",
+		)
+		if is_scalar_ {
+			emit_typed_store(status, "x0", "x8", 0, scalar_size)
+		} else {
+			emit_struct_copy("x0", "x8", 0, struct_size, status)
+		}
+		emit_asm(status, "mov x9, #1\n")
+		emit_asm(status, "str x9, [x8, #\{flag_size_off}]\n")
+		emit_asm(status, "b \{done_label}\n")
+		emit_asm(status, "\{null_label}:\n")
+		emit_asm(
+			status,
+			"ldr x8, [x29, #\{(if status_pool.at(status).return_buffer_stack_offset != NO_INT -> status_pool.at(status).return_buffer_stack_offset else -> 0)}]\n",
+		)
+		emit_asm(status, "str xzr, [x8, #\{flag_size_off}]\n")
+		emit_asm(status, "\{done_label}:\n")
+		return
+	}
+	// Generic expression: a temp whose ADDRESS lands in x0 — value @0, flag
+	// @+size — the same shape a nullable call result leaves for its
+	// consumers (declaration/assignment sites read [x0] and [x0, #8]).
+	const slot2 = allocate_stack_space(status, (if is_scalar_ -> 16 else -> struct_size + 8), 8)
+	emit_null_hop_tests(hops_value_rec_pool.at(flat).hops, null_label, status)
+	build_operand(hops_value_rec_pool.at(flat).value, "x0", status)
+	ensure_newline(status)
+	if is_scalar_ {
+		emit_asm(status, "str x0, [x29, #\{slot2}]\n")
+	} else {
+		emit_struct_copy("x0", "x29", slot2, struct_size, status)
+	}
+	emit_asm(status, "mov x9, #1\n")
+	emit_asm(status, "str x9, [x29, #\{slot2 + flag_size_off}]\n")
+	emit_asm(status, "b \{done_label}\n")
+	emit_asm(status, "\{null_label}:\n")
+	emit_asm(status, "str xzr, [x29, #\{slot2 + flag_size_off}]\n")
+	emit_asm(status, "\{done_label}:\n")
+	emit_asm(status, "add x0, x29, #\{slot2}\n")
+}
+
+pub func emit_null_chain_value_a64__each = (int status, int t, int f, out int) {
+	const st = lhs_field_access_owning__find_last(structs_named(status_pool.at(status).structs, t))
+	return node_pool.at(build_null_chain_value_c__find(node_extra_pool.at(st).fields, f)).type_
+}
+
+// True when the expression is a nullable chain the builders must lower as
+//  a value.
+pub func has_null_chain_a64 = (int expr_, out bool) {
+	if expr_ == 0 {
+		return false
+	}
+	if (node_pool.at(expr_).node_type as int) == N_null_access {
+		return true
+	}
+	if (node_pool.at(expr_).node_type as int) == N_access {
+		const an = expr_
+		return has_null_chain_a64(node_pool.at(an).target)
+	}
+	return false
+}

@@ -1,0 +1,1903 @@
+import System
+import runtime
+
+// Loops that add something up over bytes, sixteen at a time.
+//
+// asm_vectorize.ts takes loops over 8-byte elements, which fill a register
+// two at a time and never change width. A string's bytes go sixteen to a
+// register, but what is worked out from them needs more room:
+//
+//     L.top:                          ldr q0, [x12, x5]
+//       ldrb w1, [x12, x5]            ldr q1, [x16, x5]
+//       ldrb w0, [x12, x13]           uabd v0.16b, v0.16b, v1.16b
+//       sub x4, x1, x0           →    uaddlp v0.8h, v0.16b
+//       …                             uaddlp v0.4s, v0.8h
+//       csel x3, x15, x3, lt          uadalp v2.2d, v0.4s
+//
+// The body, one straight line once asm_branch_cinc.ts is done with it, is run
+// symbolically. Each value has a range, from the 0–255 of a byte up, which
+// picks the narrowest lanes that hold it: bytes (unsigned), 16 or 32 bits
+// (signed). The new loop goes above the scalar one, which stays as it was and
+// does the rest.
+//
+// Soundness:
+// - The loop stores nothing and leaves only by its last branch, so every
+//   iteration up to the last runs, and reads what the wide loads read.
+// - A value's range is worked out from its operands', so no lane overflows;
+//   one that could need more than 32 bits refuses the loop. Totals are kept
+//   in 64 bits and wrap as the register does.
+// - A register carried round the loop is the index or a total: each iteration
+//   adds to it, and nothing else reads it.
+// - At least one iteration is left for the scalar loop, so every other
+//   register it writes leaves it with the value it always had.
+// - The registers used are free: caller-saved ones holding nothing at the
+//   loop's entry, and FP ones the function never names.
+//
+// Kill-switch: `set_vectorize_bytes_enabled(false)`.
+pub var vectorize_bytes_on = false
+pub var LABEL_RE__build_aarch64_asm_vectorize_bytes = 0
+pub var X_RE__build_aarch64_asm_vectorize_bytes = 0
+// Longer bodies than this aren't tried.
+pub const MAX_BODY__build_aarch64_asm_vectorize_bytes = 60
+pub var ARRANGED = 0
+// The comparison `cond` makes: [op, whether its answer is turned round].
+pub var CONDITIONS = 0
+// Numbers above the real registers'.
+pub const FIRST_NAME = 100
+pub var NAME_RE__build_aarch64_asm_vectorize_bytes = 0
+
+pub func init_build_aarch64_asm_vectorize_bytes = () {
+	vectorize_bytes_on = true
+	LABEL_RE__build_aarch64_asm_vectorize_bytes = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	X_RE__build_aarch64_asm_vectorize_bytes = regex(927, "^x(?:\\d+|zr)$", "")
+	ARRANGED = dicts.of_pairs(8, N_16b, 16, N_8h, 32, N_4s)
+	CONDITIONS = dicts.of_pairs(
+		N_eq,
+		new_tuple_sb(N_eq, false),
+		N_ne,
+		new_tuple_sb(N_eq, true),
+		N_gt,
+		new_tuple_sb(N_gt, false),
+		N_le,
+		new_tuple_sb(N_gt, true),
+		N_ge,
+		new_tuple_sb(N_ge, false),
+		N_lt,
+		new_tuple_sb(N_ge, true),
+		N_hi,
+		new_tuple_sb(N_gt, false),
+		N_ls,
+		new_tuple_sb(N_gt, true),
+		N_hs,
+		new_tuple_sb(N_ge, false),
+		N_lo,
+		new_tuple_sb(N_ge, true),
+	)
+	NAME_RE__build_aarch64_asm_vectorize_bytes = regex(932, "\\b([vqd])(\\d{3,})\\b", "g")
+}
+
+pub func vectorize_bytes_enabled = (out bool) {
+	return vectorize_bytes_on
+}
+
+pub func set_vectorize_bytes_enabled = (bool enabled_) {
+	vectorize_bytes_on = enabled_
+}
+
+pub func refuse__build_aarch64_asm_vectorize_bytes = () {
+	raise("refused")
+	return
+}
+
+pub func width_of = (int low, int high, out int) {
+	if low >= 0 && high <= 255 {
+		return 8
+	}
+	if low >= (-32768) && high <= 32767 {
+		return 16
+	}
+	if low >= (-2147483648) && high <= 2147483647 {
+		return 32
+	}
+	refuse__build_aarch64_asm_vectorize_bytes()
+	return NO_INT
+}
+
+// The body of one loop, run symbolically.
+pub func new_byte_body = (int written, int index, out int) {
+	const built = byte_body_pool.add(ByteBody())
+	byte_body_pool.edit(built).nodes = dicts.new() as int32
+	byte_body_pool.edit(built).regs = dicts.new() as int32
+	byte_body_pool.edit(built).totals = dicts.new() as int32
+	byte_body_pool.edit(built).flags = 0
+	byte_body_pool.edit(built).written = written as int32
+	byte_body_pool.edit(built).index = index as int32
+	const unused = dicts.set_id(
+		byte_body_pool.at(built).regs,
+		byte_body_pool.at(built).index,
+		make_is_total_node_rec_is_by(is = N_index, by = 0),
+	)
+	return built
+}
+
+pub func byte_body_node = (
+	int this,
+	string op,
+	int args,
+	string of_,
+	int low,
+	int high,
+	int width = NO_INT,
+	out int
+) {
+	const key = "\{op}|\{of_}|\{list_join(byte_body_node__map(args, this), ",")}"
+	var n = dicts.get_id(byte_body_pool.at(this).nodes, strs.find_place(key))
+	if n == 0 {
+		var brief1 = LentInts(id = 0)
+		const lanes = number_max(
+			(if width != NO_INT -> width else -> width_of(low, high)),
+			ints_max(brief1.hold(ints.from_list(byte_body_node__map_2(args, this)))),
+		)
+		if failing() {
+			return 0
+		}
+		n = make_node2(
+			id = dicts.size(byte_body_pool.at(this).nodes),
+			op = strs.place(op),
+			args = args,
+			of_ = strs.place(of_),
+			low = low,
+			high = high,
+			width = lanes,
+		)
+		const unused = dicts.set_id(byte_body_pool.at(this).nodes, strs.place(key), n)
+	}
+	if failing() {
+		return 0
+	}
+	return n
+}
+
+pub func byte_body_node__map = (int list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		made.push(node2_pool.at(a).id)
+	}
+	return mv made
+}
+
+pub func byte_body_node__map_2 = (int list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		made.push(node2_pool.at(a).width)
+	}
+	return mv made
+}
+
+pub func byte_body_constant = (int this, int v, out int) {
+	return byte_body_node(this, "const", ints.new(), "\{v}", v, v)
+}
+
+pub func byte_body_add = (int this, int a, int b, out int) {
+	if (node2_pool.at(a).op as int) == N_const && (node2_pool.at(b).op as int) == N_const {
+		return byte_body_constant(this, node2_pool.at(a).low + node2_pool.at(b).low)
+	}
+	if failing() {
+		return 0
+	}
+	if is_zero__build_aarch64_asm_vectorize_bytes(a) {
+		return b
+	}
+	if is_zero__build_aarch64_asm_vectorize_bytes(b) {
+		return a
+	}
+	return byte_body_node(
+		this,
+		"add",
+		ints.list(a, b),
+		"",
+		node2_pool.at(a).low + node2_pool.at(b).low,
+		node2_pool.at(a).high + node2_pool.at(b).high,
+	)
+}
+
+pub func byte_body_sub = (int this, int a, int b, out int) {
+	if a == b {
+		return byte_body_constant(this, 0)
+	}
+	if failing() {
+		return 0
+	}
+	if (node2_pool.at(a).op as int) == N_const && (node2_pool.at(b).op as int) == N_const {
+		return byte_body_constant(this, node2_pool.at(a).low - node2_pool.at(b).low)
+	}
+	if failing() {
+		return 0
+	}
+	if is_zero__build_aarch64_asm_vectorize_bytes(b) {
+		return a
+	}
+	if is_zero__build_aarch64_asm_vectorize_bytes(a) {
+		return byte_body_node(
+			this,
+			"neg",
+			ints.with(ints.new(), b),
+			"",
+			(0 - node2_pool.at(b).high),
+			(0 - node2_pool.at(b).low),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	return byte_body_node(
+		this,
+		"sub",
+		ints.list(a, b),
+		"",
+		node2_pool.at(a).low - node2_pool.at(b).high,
+		node2_pool.at(a).high - node2_pool.at(b).low,
+	)
+}
+
+pub func byte_body_mul = (int this, int a, int b, out int) {
+	const ends = ints.list(
+		node2_pool.at(a).low * node2_pool.at(b).low,
+		node2_pool.at(a).low * node2_pool.at(b).high,
+		node2_pool.at(a).high * node2_pool.at(b).low,
+		node2_pool.at(a).high * node2_pool.at(b).high,
+	)
+	const lent_ends = LentInts(id = ends)
+	return byte_body_node(this, "mul", ints.list(a, b), "", ints_min(ends), ints_max(ends))
+}
+
+// `a` where the last comparison was `cond`, `b` elsewhere.
+pub func byte_body_select = (int this, string cond, int a, int b, out int) {
+	if (is_total_node_rec_pool.at(a).is as int) != N_lane || (is_total_node_rec_pool.at(b).is as int) != N_lane || (is_total_node_rec_pool.at(a).total as int) != (is_total_node_rec_pool.at(b).total as int) {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	return make_is_total_node_rec(
+		is = N_lane,
+		total = (is_total_node_rec_pool.at(a).total as int),
+		node = byte_body_choose(
+			this,
+			cond,
+			is_total_node_rec_pool.at(a).node,
+			is_total_node_rec_pool.at(b).node,
+		),
+	)
+}
+
+pub func byte_body_choose = (int this, string cond, int a, int b, out int) {
+	var kept = 0
+	if a == b {
+		return a
+	}
+	const parts_ = byte_body_choose__map(
+		tuple_hh_as_array((if byte_body_pool.at(this).flags != 0 -> (byte_body_pool.at(this).flags as int) else -> refused_handle())),
+		this,
+	)
+	const l = parts_.at_or(0, 0)
+	const r = parts_.at_or(1, 0)
+	if failing() {
+		return 0
+	}
+	const parts_2 = (if keep(
+		ref kept,
+		dicts.get_id(CONDITIONS, strs.find_place(cond)),
+	) != 0 -> kept else -> refused_handle())
+	const int op_place = tuple_sb_pool.at(parts_2).f0
+	const op = strs.text(op_place).copy()
+	const turned = tuple_sb_pool.at(parts_2).f1
+	if failing() {
+		return 0
+	}
+	// The unsigned conditions agree with the signed ones above zero.
+	if regexes.test(
+		regex(928, "^(?:hi|ls|hs|lo)$", ""),
+		cond,
+	) && (node2_pool.at(l).low < 0 || node2_pool.at(r).low < 0) {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	const parts_3 = (if turned -> new_tuple_hh(b, a) else -> new_tuple_hh(a, b))
+	const int yes = tuple_hh_pool.at(parts_3).f0
+	const int no = tuple_hh_pool.at(parts_3).f1
+	if op_place != N_eq {
+		// `l > r ? l - r : …`, also written as `d = l - r; d > 0 ? d : …`.
+		const d = (if is_zero__build_aarch64_asm_vectorize_bytes(r) -> l else -> dicts.get_id(
+			byte_body_pool.at(this).nodes,
+			strs.find_place("sub||\{node2_pool.at(l).id},\{node2_pool.at(r).id}"),
+		))
+		if d != 0 && yes == d {
+			const bytes = (node2_pool.at(d).op as int) == N_sub && byte_body_choose__every(
+				node2_pool.at(d).args,
+				this,
+			)
+			if is_zero__build_aarch64_asm_vectorize_bytes(no) && bytes {
+				return byte_body_node(
+					this,
+					"uqsub",
+					node2_pool.at(d).args,
+					"",
+					0,
+					number_max(0, node2_pool.at(d).high),
+				)
+			}
+			if failing() {
+				return 0
+			}
+			const back = (node2_pool.at(d).op as int) == N_sub && (node2_pool.at(no).op as int) == N_sub && ints.at(
+				node2_pool.at(no).args,
+				0,
+			) == ints.at(node2_pool.at(d).args, 1)
+			if ((node2_pool.at(no).op as int) == N_neg && ints.at(
+				node2_pool.at(no).args,
+				0,
+			) == d) || (back && ints.at(node2_pool.at(no).args, 1) == ints.at(node2_pool.at(d).args, 0)) {
+				const high = number_max(
+					number_abs(node2_pool.at(d).low),
+					number_abs(node2_pool.at(d).high),
+				)
+				if bytes {
+					return byte_body_node(this, "uabd", node2_pool.at(d).args, "", 0, high)
+				}
+				if failing() {
+					return 0
+				}
+				return (if node2_pool.at(d).low >= 0 -> d else -> byte_body_node(
+					this,
+					"abs",
+					ints.with(ints.new(), d),
+					"",
+					0,
+					high,
+				))
+			}
+			if failing() {
+				return 0
+			}
+		}
+		if failing() {
+			return 0
+		}
+	}
+	if failing() {
+		return 0
+	}
+	const mask = byte_body_node(this, "cm\{op}", ints.list(l, r), "", -1, 0, 8)
+	if failing() {
+		return 0
+	}
+	if is_zero__build_aarch64_asm_vectorize_bytes(no) {
+		return byte_body_node(
+			this,
+			"and",
+			ints.list(yes, mask),
+			"",
+			number_min(0, node2_pool.at(yes).low),
+			number_max(0, node2_pool.at(yes).high),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if is_zero__build_aarch64_asm_vectorize_bytes(yes) {
+		return byte_body_node(
+			this,
+			"bic",
+			ints.list(no, mask),
+			"",
+			number_min(0, node2_pool.at(no).low),
+			number_max(0, node2_pool.at(no).high),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	return byte_body_node(
+		this,
+		"sel",
+		ints.list(mask, yes, no),
+		"",
+		number_min(node2_pool.at(yes).low, node2_pool.at(no).low),
+		number_max(node2_pool.at(yes).high, node2_pool.at(no).high),
+	)
+}
+
+pub func byte_body_choose__map = (List<int> list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		made.push(byte_body_lane(this, v))
+	}
+	return mv made
+}
+
+pub func byte_body_choose__every = (int list, int this, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if !(node2_pool.at(x).low >= 0 && node2_pool.at(x).high <= 255) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func byte_body_read = (int this, string r, out int) {
+	if r == "xzr" {
+		return make_is_total_node_rec(is = N_lane, total = 0, node = byte_body_constant(this, 0))
+	}
+	if failing() {
+		return 0
+	}
+	if !regexes.test(X_RE__build_aarch64_asm_vectorize_bytes, r) {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	const held = dicts.get_id(byte_body_pool.at(this).regs, strs.find_place(r))
+	if held != 0 {
+		return held
+	}
+	if !dicts.has_id(byte_body_pool.at(this).written, strs.find_place(r)) {
+		return make_is_total_node_rec_2(is = N_base, reg = strs.place(r), off = 0)
+	}
+	const unused = dicts.add_id(byte_body_pool.at(this).totals, strs.place(r))
+	return make_is_total_node_rec(
+		is = N_lane,
+		total = strs.place(r),
+		node = byte_body_constant(this, 0),
+	)
+}
+
+pub func byte_body_operand = (int this, string o, out int) {
+	if !o.starts_with("#") {
+		return byte_body_read(this, o)
+	}
+	if failing() {
+		return 0
+	}
+	const v = text_to_number(text_slice(o, 1))
+	if !is_finite_number(v) || number_abs(v) > 65535 {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	return make_is_total_node_rec(is = N_lane, total = 0, node = byte_body_constant(this, v))
+}
+
+// A value no total is part of.
+pub func byte_body_lane = (int this, int v, out int) {
+	return (if (is_total_node_rec_pool.at(v).is as int) == N_lane && is_total_node_rec_pool.at(v).total == 0 -> (is_total_node_rec_pool.at(v).node as int) else -> refused_handle())
+}
+
+pub func byte_body_number = (int this, string r, out int) {
+	return byte_body_lane(this, byte_body_operand(this, r))
+}
+
+pub func byte_body_sum = (int this, int a, int b, int sign, out int) {
+	if (is_total_node_rec_pool.at(a).is as int) == N_lane && (is_total_node_rec_pool.at(b).is as int) == N_lane {
+		if is_total_node_rec_pool.at(b).total != 0 && (is_total_node_rec_pool.at(a).total != 0 || sign < 0) {
+			refuse__build_aarch64_asm_vectorize_bytes()
+			return 0
+		}
+		if failing() {
+			return 0
+		}
+		const node = (if sign > 0 -> byte_body_add(
+			this,
+			is_total_node_rec_pool.at(a).node,
+			is_total_node_rec_pool.at(b).node,
+		) else -> byte_body_sub(this, is_total_node_rec_pool.at(a).node, is_total_node_rec_pool.at(b).node))
+		if failing() {
+			return 0
+		}
+		return make_is_total_node_rec(
+			is = N_lane,
+			total = (if is_total_node_rec_pool.at(a).total != 0 -> (is_total_node_rec_pool.at(a).total as int) else -> (is_total_node_rec_pool.at(b).total as int)),
+			node = node,
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if (is_total_node_rec_pool.at(a).is as int) == N_lane && sign > 0 {
+		return byte_body_sum(this, b, a, 1)
+	}
+	if failing() {
+		return 0
+	}
+	if (is_total_node_rec_pool.at(a).is as int) == N_lane {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	if (is_total_node_rec_pool.at(b).is as int) == N_lane {
+		const by = sign * (if (node2_pool.at(byte_body_lane(
+			this,
+			b,
+		)).op as int) == N_const -> node2_pool.at(is_total_node_rec_pool.at(b).node).low else -> refused_number())
+		if failing() {
+			return 0
+		}
+		return (if (is_total_node_rec_pool.at(a).is as int) == N_index -> make_is_total_node_rec_is_by(
+			is = N_index,
+			by = is_total_node_rec_pool.at(a).by + by,
+		) else -> with_is_total_node_rec_off(copy_is_total_node_rec(a), is_total_node_rec_pool.at(a).off + by))
+	}
+	if failing() {
+		return 0
+	}
+	if sign < 0 {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	if (is_total_node_rec_pool.at(a).is as int) == N_base && (is_total_node_rec_pool.at(b).is as int) == N_index {
+		return make_is_total_node_rec_2(
+			is = N_element,
+			reg = (is_total_node_rec_pool.at(a).reg as int),
+			off = is_total_node_rec_pool.at(a).off + is_total_node_rec_pool.at(b).by,
+		)
+	}
+	if (is_total_node_rec_pool.at(b).is as int) == N_base && (is_total_node_rec_pool.at(a).is as int) == N_index {
+		return make_is_total_node_rec_2(
+			is = N_element,
+			reg = (is_total_node_rec_pool.at(b).reg as int),
+			off = is_total_node_rec_pool.at(b).off + is_total_node_rec_pool.at(a).by,
+		)
+	}
+	refuse__build_aarch64_asm_vectorize_bytes()
+	return 0
+}
+
+pub func byte_body_run = (int this, string line) {
+	const load = regexes.exec(
+		regex(929, "^ldrb w(\\d+), \\[(x\\d+)(?:, (x\\d+|#-?\\d+))?\\]$", ""),
+		line,
+	)
+	const lent_load = LentStrs(id = load)
+	if load != 0 {
+		const base = byte_body_read(this, strs.at(load, 2).copy())
+		if failing() {
+			return
+		}
+		const by = (if strs.place_at(
+			load,
+			3,
+		) == 0 -> 0 else -> byte_body_operand(this, strs.at(load, 3).copy()))
+		if failing() {
+			return
+		}
+		var of_ = NO_STR.copy()
+		var op = "load"
+		if (is_total_node_rec_pool.at(by).is as int) == N_base && (is_total_node_rec_pool.at(base).is as int) == N_base {
+			// The same byte every time.
+			if is_total_node_rec_pool.at(base).off != 0 || is_total_node_rec_pool.at(by).off != 0 {
+				refuse__build_aarch64_asm_vectorize_bytes()
+				if failing() {
+					return
+				}
+			}
+			if failing() {
+				return
+			}
+			of_ = "[\{strs.text(is_total_node_rec_pool.at(base).reg)}, \{strs.text(is_total_node_rec_pool.at(by).reg)}]"
+			op = "splat"
+		} else {
+			const at_ = (if by != 0 -> byte_body_sum(this, base, by, 1) else -> base)
+			if failing() {
+				return
+			}
+			switch {
+				case (is_total_node_rec_pool.at(at_).is as int) == N_element {
+					of_ = "\{strs.text(is_total_node_rec_pool.at(at_).reg)},\{is_total_node_rec_pool.at(at_).off}"
+				}
+				case (is_total_node_rec_pool.at(at_).is as int) == N_base && is_total_node_rec_pool.at(at_).off >= 0 && is_total_node_rec_pool.at(at_).off < 4096 {
+					of_ = "[\{strs.text(is_total_node_rec_pool.at(at_).reg)}, #\{is_total_node_rec_pool.at(at_).off}]"
+					op = "splat"
+				}
+				case _ {
+					refuse__build_aarch64_asm_vectorize_bytes()
+					if failing() {
+						return
+					}
+				}
+			}
+			if failing() {
+				return
+			}
+		}
+		if failing() {
+			return
+		}
+		const node = byte_body_node(this, op, ints.new(), of_, 0, 255)
+		if failing() {
+			return
+		}
+		const unused = dicts.set_id(
+			byte_body_pool.at(this).regs,
+			strs.place("x\{strs.at(load, 1)}"),
+			make_is_total_node_rec(is = N_lane, total = 0, node = node),
+		)
+		return
+	}
+	if failing() {
+		return
+	}
+	const sp = line.index_of(" ")
+	const op2 = text_slice(line, 0, sp)
+	const o = strs.take_places(text_split(text_slice(line, sp + 1), ", "))
+	if op2 == "cmp" && o.length == 2 {
+		byte_body_pool.edit(this).flags = new_tuple_hh(
+			byte_body_operand(this, strs.text(o.at_or(0, 0)).copy()),
+			byte_body_operand(this, strs.text(o.at_or(1, 0)).copy()),
+		) as int32
+		if failing() {
+			return
+		}
+		return
+	}
+	if failing() {
+		return
+	}
+	if !regexes.test(regex(215, "^x\\d+$", ""), strs.text(o.at_or(0, 0))) {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		if failing() {
+			return
+		}
+	}
+	if failing() {
+		return
+	}
+	const unused2 = dicts.set_id(
+		byte_body_pool.at(this).regs,
+		o.at_or(0, 0),
+		byte_body_result(this, op2, o),
+	)
+	if failing() {
+		return
+	}
+}
+
+pub func byte_body_result = (int this, string op, List<int> o, out int) {
+	var kept = ""
+	var kept2 = ""
+	var kept3 = ""
+	const one = byte_body_result__plain(this, byte_body_constant(this, 1))
+	if failing() {
+		return 0
+	}
+	const zero_ = byte_body_result__plain(this, byte_body_constant(this, 0))
+	if failing() {
+		return 0
+	}
+	const shape = "\{op}/\{o.length}"
+	if shape == "mov/2" {
+		return byte_body_operand(this, strs.text(o.at_or(1, 0)).copy())
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "neg/2" {
+		return byte_body_result__plain(
+			this,
+			byte_body_sub(
+				this,
+				(if (is_total_node_rec_pool.at(zero_).is as int) == N_lane -> (is_total_node_rec_pool.at(zero_).node as int) else -> refused_handle()),
+				byte_body_number(this, strs.text(o.at_or(1, 0)).copy()),
+			),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "add/3" || shape == "sub/3" {
+		return byte_body_sum(
+			this,
+			byte_body_read(this, strs.text(o.at_or(1, 0)).copy()),
+			byte_body_operand(this, strs.text(o.at_or(2, 0)).copy()),
+			(if op == "add" -> 1 else -> -1),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "add/4" || shape == "sub/4" {
+		var brief1 = LentStrs(id = 0)
+		const by = text_to_number((if keep_some(
+			ref kept,
+			strs.at(
+				brief1.hold(regexes.exec(
+					regex(930, "^lsl #(\\d)$", ""),
+					strs.text(o.at_or(3, 0)).copy(),
+				)),
+				1,
+			),
+		) -> kept.copy() else -> refused_text().copy()))
+		if failing() {
+			return 0
+		}
+		const b = byte_body_mul(
+			this,
+			byte_body_number(this, strs.text(o.at_or(2, 0)).copy()),
+			byte_body_constant(this, bit_shl(1, by)),
+		)
+		if failing() {
+			return 0
+		}
+		return byte_body_sum(
+			this,
+			byte_body_read(this, strs.text(o.at_or(1, 0)).copy()),
+			byte_body_result__plain(this, b),
+			(if op == "add" -> 1 else -> -1),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "mul/3" {
+		return byte_body_result__plain(
+			this,
+			byte_body_mul(
+				this,
+				byte_body_number(this, strs.text(o.at_or(1, 0)).copy()),
+				byte_body_number(this, strs.text(o.at_or(2, 0)).copy()),
+			),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "madd/4" || shape == "msub/4" {
+		const product = byte_body_result__plain(
+			this,
+			byte_body_mul(
+				this,
+				byte_body_number(this, strs.text(o.at_or(1, 0)).copy()),
+				byte_body_number(this, strs.text(o.at_or(2, 0)).copy()),
+			),
+		)
+		if failing() {
+			return 0
+		}
+		return byte_body_sum(
+			this,
+			byte_body_read(this, strs.text(o.at_or(3, 0)).copy()),
+			product,
+			(if op == "madd" -> 1 else -> -1),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "lsl/3" {
+		var brief2 = LentStrs(id = 0)
+		const by2 = text_to_number((if keep_some(
+			ref kept2,
+			strs.at(
+				brief2.hold(regexes.exec(
+					regex(910, "^#(\\d+)$", ""),
+					strs.text(o.at_or(2, 0)).copy(),
+				)),
+				1,
+			),
+		) -> kept2.copy() else -> refused_text().copy()))
+		if failing() {
+			return 0
+		}
+		const n = byte_body_number(this, strs.text(o.at_or(1, 0)).copy())
+		if failing() {
+			return 0
+		}
+		if by2 > 14 {
+			refuse__build_aarch64_asm_vectorize_bytes()
+			if failing() {
+				return 0
+			}
+		}
+		if failing() {
+			return 0
+		}
+		return byte_body_result__plain(
+			this,
+			byte_body_node(
+				this,
+				"shl",
+				ints.with(ints.new(), n),
+				"\{by2}",
+				node2_pool.at(n).low * bit_power(2, by2),
+				node2_pool.at(n).high * bit_power(2, by2),
+			),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "lsr/3" || shape == "asr/3" {
+		var brief3 = LentStrs(id = 0)
+		const by3 = text_to_number((if keep_some(
+			ref kept3,
+			strs.at(
+				brief3.hold(regexes.exec(
+					regex(910, "^#(\\d+)$", ""),
+					strs.text(o.at_or(2, 0)).copy(),
+				)),
+				1,
+			),
+		) -> kept3.copy() else -> refused_text().copy()))
+		if failing() {
+			return 0
+		}
+		const n2 = byte_body_number(this, strs.text(o.at_or(1, 0)).copy())
+		if failing() {
+			return 0
+		}
+		if by3 < 1 || by3 >= node2_pool.at(n2).width || (op == "lsr" && node2_pool.at(n2).low < 0) {
+			refuse__build_aarch64_asm_vectorize_bytes()
+			if failing() {
+				return 0
+			}
+		}
+		if failing() {
+			return 0
+		}
+		return byte_body_result__plain(
+			this,
+			byte_body_node(
+				this,
+				"shr",
+				ints.with(ints.new(), n2),
+				"\{by3}",
+				bit_sar(node2_pool.at(n2).low, by3),
+				bit_sar(node2_pool.at(n2).high, by3),
+				node2_pool.at(n2).width,
+			),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "and/3" {
+		const parts_ = new_tuple_hh(
+			byte_body_number(this, strs.text(o.at_or(1, 0)).copy()),
+			byte_body_number(this, strs.text(o.at_or(2, 0)).copy()),
+		)
+		const int a = tuple_hh_pool.at(parts_).f0
+		const int b2 = tuple_hh_pool.at(parts_).f1
+		if failing() {
+			return 0
+		}
+		if node2_pool.at(a).low < 0 && node2_pool.at(b2).low < 0 {
+			refuse__build_aarch64_asm_vectorize_bytes()
+			if failing() {
+				return 0
+			}
+		}
+		if failing() {
+			return 0
+		}
+		const high = number_min(
+			(if node2_pool.at(a).low < 0 -> 0x3FFFFFFFFFFFFFFF else -> node2_pool.at(a).high),
+			(if node2_pool.at(b2).low < 0 -> 0x3FFFFFFFFFFFFFFF else -> node2_pool.at(b2).high),
+		)
+		return byte_body_result__plain(
+			this,
+			byte_body_node(this, "and", ints.list(a, b2), "", 0, high),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "csel/4" {
+		return byte_body_select(
+			this,
+			strs.text(o.at_or(3, 0)).copy(),
+			byte_body_read(this, strs.text(o.at_or(1, 0)).copy()),
+			byte_body_read(this, strs.text(o.at_or(2, 0)).copy()),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "cset/2" {
+		return byte_body_select(this, strs.text(o.at_or(1, 0)).copy(), one, zero_)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "cinc/3" {
+		const a2 = byte_body_read(this, strs.text(o.at_or(1, 0)).copy())
+		if failing() {
+			return 0
+		}
+		return byte_body_select(
+			this,
+			strs.text(o.at_or(2, 0)).copy(),
+			byte_body_sum(this, a2, one, 1),
+			a2,
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "csinc/4" {
+		return byte_body_select(
+			this,
+			strs.text(o.at_or(3, 0)).copy(),
+			byte_body_read(this, strs.text(o.at_or(1, 0)).copy()),
+			byte_body_sum(this, byte_body_read(this, strs.text(o.at_or(2, 0)).copy()), one, 1),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	if shape == "cneg/3" {
+		const n3 = byte_body_number(this, strs.text(o.at_or(1, 0)).copy())
+		if failing() {
+			return 0
+		}
+		return byte_body_result__plain(
+			this,
+			byte_body_choose(
+				this,
+				strs.text(o.at_or(2, 0)).copy(),
+				byte_body_sub(this, byte_body_constant(this, 0), n3),
+				n3,
+			),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	refuse__build_aarch64_asm_vectorize_bytes()
+	return 0
+}
+
+pub func byte_body_result__plain = (int this, int node, out int) {
+	return make_is_total_node_rec(is = N_lane, total = 0, node = node)
+}
+
+pub func is_zero__build_aarch64_asm_vectorize_bytes = (int n, out bool) {
+	return (node2_pool.at(n).op as int) == N_const && node2_pool.at(n).low == 0
+}
+
+// The loop's sums as vector code.
+pub func new_byte_emitter = (string temp, int address, out int) {
+	const built = byte_emitter_pool.add(ByteEmitter())
+	byte_emitter_pool.edit(built).before = strs.brief(strs.new()) as int32
+	byte_emitter_pool.edit(built).out_ = strs.brief(strs.new()) as int32
+	byte_emitter_pool.edit(built).at = dicts.brief(dicts.new()) as int32
+	byte_emitter_pool.edit(built).names = 0
+	byte_emitter_pool.edit(built).temp = temp.copy()
+	byte_emitter_pool.edit(built).address = address as int32
+	return built
+}
+
+pub func byte_emitter_take = (int this, int count_, out int) {
+	return byte_emitter_take__map(ints.take_list(ints.of_length(count_, 0)), this)
+}
+
+pub func byte_emitter_take__map = (List<int> list, int this, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(made, FIRST_NAME + bump(ref byte_emitter_pool.edit(this).names, 1))
+	}
+	return made
+}
+
+// `n` in lanes of `width`: sixteen of them, in one register or more.
+pub func byte_emitter_value = (int this, int n, int width, out int) {
+	const key = "\{node2_pool.at(n).id},\{width}"
+	var regs = dicts.get_id(byte_emitter_pool.at(this).at, strs.find_place(key))
+	if regs == 0 {
+		const unused = dicts.set_id(
+			byte_emitter_pool.at(this).at,
+			strs.place(key),
+			keep(ref regs, byte_emitter_make(this, n, width)),
+		)
+		if failing() {
+			return 0
+		}
+	}
+	if failing() {
+		return 0
+	}
+	return regs
+}
+
+pub func byte_emitter_make = (int this, int n, int width, out int) {
+	const count_ = exact_div(width, 8)
+	const kind = strs.text(dicts.get_id(ARRANGED, width)).copy()
+	if (node2_pool.at(n).op as int) == N_const || (node2_pool.at(n).op as int) == N_splat {
+		const parts_ = byte_emitter_take(this, 1)
+		const lent_parts_ = LentInts(id = parts_)
+		const r = ints.number_at(parts_, 0)
+		const w = "w\{text_slice(byte_emitter_pool.at(this).temp, 1)}"
+		if is_zero__build_aarch64_asm_vectorize_bytes(n) {
+			strs.push(byte_emitter_pool.at(this).before, "movi v\{r}.2d, #0")
+		} else {
+			const get = (if (node2_pool.at(n).op as int) == N_const -> "mov \{w}, #\{node2_pool.at(n).low}" else -> "ldrb \{w}, \{strs.text(node2_pool.at(n).of_)}")
+			var brief1 = LentStrs(id = 0)
+			const unused = strs.extend(
+				byte_emitter_pool.at(this).before,
+				brief1.hold(strs.with(
+					strs.with_place(strs.new(), strs.place(get)),
+					"dup v\{r}.\{kind}, \{w}",
+				)),
+			)
+		}
+		return byte_emitter_make__map(ints.take_list(ints.of_length(count_, 0)), this, r)
+	}
+	if node2_pool.at(n).width < width {
+		const half = exact_div(width, 2)
+		const from = byte_emitter_value(this, n, half)
+		const long_ = (if half == 8 && !strs.text(node2_pool.at(n).op).starts_with("cm") -> "ushll" else -> "sshll")
+		const low = (if half == 8 -> "8b" else -> "4h")
+		const regs = byte_emitter_take(this, count_)
+		var i = -1
+		var i2 = 0
+		while i2 < ints.length(regs); i2 += 1 {
+			i += 1
+			const r2 = ints.number_at(regs, i2)
+			const parts_2 = (if modulo(
+				i,
+				2,
+			) != 0 -> new_tuple_ss(strs.place("\{long_}2"), dicts.get_id(ARRANGED, half)) else -> new_tuple_ss(strs.place(long_), strs.place(low)))
+			const name = strs.text(tuple_ss_pool.at(parts_2).f0).copy()
+			const part = strs.text(tuple_ss_pool.at(parts_2).f1).copy()
+			strs.push(
+				byte_emitter_pool.at(this).out_,
+				"\{name} v\{r2}.\{kind}, v\{ints.number_at(from, bit_sar(i, 1))}.\{part}, #0",
+			)
+		}
+		return regs
+	}
+	if (node2_pool.at(n).op as int) == N_load {
+		const parts_3 = byte_emitter_take(this, 1)
+		const lent_parts_3 = LentInts(id = parts_3)
+		const r3 = ints.number_at(parts_3, 0)
+		strs.push(
+			byte_emitter_pool.at(this).out_,
+			"ldr q\{r3}, \{call_held_s_s(byte_emitter_pool.at(this).address, strs.text(node2_pool.at(n).of_).copy())}",
+		)
+		if failing() {
+			return 0
+		}
+		return ints.with(ints.new(), r3)
+	}
+	if failing() {
+		return 0
+	}
+	if (node2_pool.at(n).op as int) == N_mul && width == 32 && byte_emitter_make__every(
+		node2_pool.at(n).args,
+		this,
+	) {
+		const parts_4 = byte_emitter_make__map_2(node2_pool.at(n).args, this)
+		const a = parts_4.at_or(0, 0)
+		const b = parts_4.at_or(1, 0)
+		const regs2 = byte_emitter_take(this, 4)
+		var i3 = -1
+		var i4 = 0
+		while i4 < ints.length(regs2); i4 += 1 {
+			i3 += 1
+			const r4 = ints.number_at(regs2, i4)
+			const parts_5 = (if modulo(
+				i3,
+				2,
+			) != 0 -> new_tuple_ss(N_smull2, N_8h) else -> new_tuple_ss(N_smull, N_4h))
+			const name2 = strs.text(tuple_ss_pool.at(parts_5).f0).copy()
+			const part2 = strs.text(tuple_ss_pool.at(parts_5).f1).copy()
+			strs.push(
+				byte_emitter_pool.at(this).out_,
+				"\{name2} v\{r4}.4s, v\{ints.number_at(a, bit_sar(i3, 1))}.\{part2}, v\{ints.number_at(b, bit_sar(i3, 1))}.\{part2}",
+			)
+		}
+		return regs2
+	}
+	const args = byte_emitter_make__map_3(node2_pool.at(n).args, this, width)
+	const regs3 = byte_emitter_take(this, count_)
+	const bits = (if regexes.test(
+		regex(931, "^(?:and|bic)$", ""),
+		strs.text(node2_pool.at(n).op),
+	) -> "16b" else -> kind.copy())
+	const op = (if (node2_pool.at(n).op as int) == N_shr || (node2_pool.at(n).op as int) == N_cmgt || (node2_pool.at(n).op as int) == N_cmge -> strs.at(
+		mixed.strings(object_get(
+			mixed.object(
+				make_shr_cmgt_cmge_rec(
+					shr = strs.of_places(N_ushr, N_sshr),
+					cmgt = strs.of_places(N_cmhi, N_cmgt),
+					cmge = strs.of_places(N_cmhs, N_cmge),
+				),
+				REC_SHR_CMGT_CMGE_REC,
+			),
+			node2_pool.at(n).op,
+		)),
+		(if width == 8 -> 0 else -> 1),
+	).copy() else -> strs.text(node2_pool.at(n).op).copy())
+	var i5 = -1
+	var i6 = 0
+	while i6 < ints.length(regs3); i6 += 1 {
+		i5 += 1
+		const r5 = ints.number_at(regs3, i6)
+		const list = byte_emitter_make__map_4(args, this, i5)
+		if op == "sel" {
+			const m = list.at_or(0, NO_INT)
+			const a2 = list.at_or(1, NO_INT)
+			const b2 = list.at_or(2, NO_INT)
+			var brief2 = LentStrs(id = 0)
+			const unused2 = strs.extend(
+				byte_emitter_pool.at(this).out_,
+				brief2.hold(strs.list(
+					"mov v\{r5}.16b, v\{m}.16b",
+					"bsl v\{r5}.16b, v\{a2}.16b, v\{b2}.16b",
+				)),
+			)
+			continue
+		}
+		const names_ = strs.join_places(
+			byte_emitter_make__map_5(list_joined(list_of(r5), list), this, bits),
+			", ",
+		)
+		strs.push(
+			byte_emitter_pool.at(this).out_,
+			"\{op} \{names_}\{(if has_name(node2_pool.at(n).of_) -> ", #\{strs.text(node2_pool.at(n).of_)}" else -> "")}",
+		)
+	}
+	return regs3
+}
+
+pub func byte_emitter_make__map = (List<int> list, int this, int r, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(made, r)
+	}
+	return made
+}
+
+pub func byte_emitter_make__every = (int list, int this, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if !(node2_pool.at(a).width <= 16) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func byte_emitter_make__map_2 = (int list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		made.push(byte_emitter_value(this, x, 16))
+	}
+	return mv made
+}
+
+pub func byte_emitter_make__map_3 = (int list, int this, int width, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		made.push(byte_emitter_value(this, a, width))
+	}
+	return mv made
+}
+
+pub func byte_emitter_make__map_4 = (List<int> list, int this, int i2, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const a = list.at_or(i, 0)
+		made.push(ints.number_at(a, i2))
+	}
+	return mv made
+}
+
+pub func byte_emitter_make__map_5 = (List<int> list, int this, string bits, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, NO_INT)
+		made.push(strs.place("v\{v}.\{bits}"))
+	}
+	return mv made
+}
+
+// Give the names in `body` registers out of `free`: one that only the body
+//  uses gives its register up after its last line there.
+pub func place = (int before, int body, int after_, int free, out int) {
+	var at_ = Dict()
+	var last = Dict()
+	var i = -1
+	var i2 = 0
+	while i2 < strs.length(body); i2 += 1 {
+		i += 1
+		const l = strs.at(body, i2).copy()
+		const list = place__names(l)
+		var i3 = 0
+		while i3 < list.length; i3 += 1 {
+			const n = list.at_or(i3, 0)
+			last.set_id(n, i)
+		}
+	}
+	if failing() {
+		return 0
+	}
+	const first = place__map_2(before, ref at_, free)
+	if failing() {
+		return 0
+	}
+	const kept = dict_plus_all(
+		Dict(),
+		place__flat_map(list_joined(strs.places(before), strs.places(after_))),
+	)
+	const middle = place__map_3(body, last, kept, free, ref at_)
+	if failing() {
+		return 0
+	}
+	return new_tuple_hhh(first, middle, place__map_2(after_, ref at_, free))
+}
+
+pub func place__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const m = list.at_or(i, 0)
+		made.push(strs.place_at(m, 2))
+	}
+	return mv made
+}
+
+pub func place__names = (string l, mv out List<int>) {
+	var brief1 = LentInts(id = 0)
+	return place__map(ints.to_list(brief1.hold(regexes.match_all(
+		NAME_RE__build_aarch64_asm_vectorize_bytes,
+		l,
+	))))
+}
+
+pub func place__replace_each = (ref Dict at_, int free, string _, int kind, int n, out string) {
+	var kept = NO_INT
+	if !at_.has_id(mixed.text_place(n)) {
+		at_.set_id(
+			mixed.text_place(n),
+			(if keep(ref kept, ints.shift_number(free)) != NO_INT -> kept else -> refused_number()),
+		)
+		if failing() {
+			return NO_STR.copy()
+		}
+	}
+	if failing() {
+		return NO_STR.copy()
+	}
+	return "\{mixed.show(kind)}\{at_.number_id(mixed.text_place(n))}"
+}
+
+pub func place__replace = (string text, int pattern, ref Dict at_, int free, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		made += text_slice(text, from, match_index(found))
+		made += place__replace_each(
+			ref at_,
+			free,
+			strs.at(found, 0),
+			mixed.text_at(strs.place_at(found, 1)),
+			mixed.text_at(strs.place_at(found, 2)),
+		)
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func place__give = (ref Dict at_, int free, string l, out string) {
+	return place__replace(l, NAME_RE__build_aarch64_asm_vectorize_bytes, ref at_, free)
+}
+
+pub func place__map_2 = (int list, ref Dict at_, int free, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		strs.push(made, place__give(ref at_, free, strs.at(list, i).copy()))
+	}
+	return made
+}
+
+pub func place__flat_map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		list_extend(ref made, place__names(strs.text(list.at_or(i, 0)).copy()))
+	}
+	return mv made
+}
+
+pub func place__map_each = (
+	Dict last,
+	Dict kept,
+	int free,
+	ref Dict at_,
+	string l,
+	int i,
+	out string
+) {
+	const line = place__give(ref at_, free, l)
+	if failing() {
+		return NO_STR.copy()
+	}
+	const list = dict_plus_all(Dict(), place__names(l))
+	var entry = list.next(-1)
+	while entry >= 0; entry = list.next(entry) {
+		const n = list.key_id(entry)
+		if last.number_id(n) == i && !kept.has_id(n) {
+			ints.insert(free, 0, at_.number_id(n))
+		}
+	}
+	return line.copy()
+}
+
+pub func place__map_3 = (int list, Dict last, Dict kept, int free, ref Dict at_, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		strs.push(made, place__map_each(last, kept, free, ref at_, strs.at(list, i).copy(), i))
+	}
+	return made
+}
+
+// The names a straight-line body writes, or null when it isn't one.
+pub func writes_of__build_aarch64_asm_vectorize_bytes = (int t, int loop_, out int) {
+	var brief1 = LentStrs(id = 0)
+	const head_place = strs.place_at(
+		brief1.hold(regexes.exec(
+			LABEL_RE__build_aarch64_asm_vectorize_bytes,
+			strs.at(t, range_pool.at(loop_).head).copy(),
+		)),
+		1,
+	)
+	const head = strs.text(head_place).copy()
+	if !has_name(head_place) || strs.at(t, range_pool.at(loop_).back) != "b.lt \{head}" {
+		return 0
+	}
+	const written = dicts.new()
+	var count_ = 0
+	var loads = false
+	{
+		var i = range_pool.at(loop_).head + 1
+		while i < range_pool.at(loop_).back; i += 1 {
+			if strs.place_at(
+				t,
+				i,
+			) == 1 || regexes.test(LABEL_RE__build_aarch64_asm_vectorize_bytes, strs.at(t, i)) {
+				continue
+			}
+			if (bump(
+				ref count_,
+				1,
+			) + 1) > MAX_BODY__build_aarch64_asm_vectorize_bytes || regexes.test(regex(933, "^(?:b|b\\.\\w+|cbn?z|tbn?z|st\\w+|ret|bl|blr|br) ", ""), strs.at(t, i)) {
+				return 0
+			}
+			if !loads {
+				loads = strs.at(t, i).starts_with("ldrb ")
+			}
+			const m = regexes.exec(regex(934, "^(\\S+) [xw](\\d+)\\b", ""), strs.at(t, i).copy())
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				return 0
+			}
+			if strs.place_at(m, 1) != N_cmp {
+				const unused = dicts.add_id(written, strs.place("x\{strs.at(m, 2)}"))
+			}
+
+		}
+	}
+	return (if loads -> written else -> 0)
+}
+
+pub func rewrite_loop__build_aarch64_asm_vectorize_bytes = (int lines, int loop_, int id, out int) {
+	const t = cold_blocks_lines__map(lines)
+	const lent_t = LentStrs(id = t)
+	const written = writes_of__build_aarch64_asm_vectorize_bytes(t, loop_)
+	if written == 0 {
+		return 0
+	}
+	const body_lines = rewrite_loop__build_aarch64_asm_vectorize_bytes__filter(strs.slice_places(
+		t,
+		range_pool.at(loop_).head + 1,
+		range_pool.at(loop_).back,
+	))
+	var i = 0
+	while i < body_lines.length; i += 1 {
+		const l = strs.text(body_lines.at_or(i, 0)).copy()
+		const step_ = regexes.exec(regex(935, "^add x\\d+, (x\\d+), #1$", ""), l)
+		const lent_step_ = LentStrs(id = step_)
+		if step_ == 0 || !dicts.has_id(written, strs.place_at(step_, 1)) {
+			continue
+		}
+		const body = new_byte_body(written, strs.place_at(step_, 1))
+		var i2 = 0
+		while i2 < body_lines.length; i2 += 1 {
+			const line = strs.text(body_lines.at_or(i2, 0)).copy()
+			byte_body_run(body, line)
+			if failing() {
+				break
+			}
+		}
+		if raised() {
+			continue
+		}
+		const made = emit__build_aarch64_asm_vectorize_bytes(
+			lines,
+			t,
+			loop_,
+			body,
+			id,
+			body_lines.length,
+		)
+		if raised() {
+			continue
+		}
+		return made
+	}
+	if failing() {
+		return 0
+	}
+	return 0
+}
+
+pub func rewrite_loop__build_aarch64_asm_vectorize_bytes__filter = (
+	List<int> list,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l_place = list.at_or(i, 0)
+		const l = strs.text(l_place).copy()
+		if l_place != 1 && !regexes.test(LABEL_RE__build_aarch64_asm_vectorize_bytes, l) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func emit__build_aarch64_asm_vectorize_bytes = (
+	int lines,
+	int t,
+	int loop_,
+	int body,
+	int id,
+	int length,
+	out int
+) {
+	var kept = 0
+	const next = dicts.get_id(byte_body_pool.at(body).regs, byte_body_pool.at(body).index)
+	const parts_ = (if byte_body_pool.at(body).flags != 0 -> (byte_body_pool.at(body).flags as int) else -> refused_handle())
+	const int at_ = tuple_hh_pool.at(parts_).f0
+	const int bound = tuple_hh_pool.at(parts_).f1
+	if failing() {
+		return 0
+	}
+	if (is_total_node_rec_pool.at(next).is as int) != N_index || is_total_node_rec_pool.at(next).by != 1 || (is_total_node_rec_pool.at(at_).is as int) != N_index {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	if (is_total_node_rec_pool.at(bound).is as int) != N_base || is_total_node_rec_pool.at(bound).off != 0 || dicts.size(byte_body_pool.at(body).totals) == 0 {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	var brief1 = LentStrs(id = 0)
+	const terms = emit__build_aarch64_asm_vectorize_bytes__map(
+		strs.places(brief1.hold(dict_keys(byte_body_pool.at(body).totals))),
+		body,
+	)
+	if failing() {
+		return 0
+	}
+	const a = (if keep(
+		ref kept,
+		analyze_cfg(strs.join(lines, "\n")),
+	) != 0 -> kept else -> refused_handle())
+	if failing() {
+		return 0
+	}
+	const spare = spare_registers(a, t, loop_)
+	if strs.length(spare) < 2 {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		if failing() {
+			return 0
+		}
+	}
+	if failing() {
+		return 0
+	}
+	const parts_2 = strs.take_places(strs.splice(spare, 0, 2, 0))
+	const end = strs.text(parts_2.at_or(0, 0)).copy()
+	const temp = strs.text(parts_2.at_or(1, 0)).copy()
+	const setup = strs.new()
+	const bases = dicts.new()
+	const e = new_byte_emitter(temp, brief_held(hold(8, ints.list(bases, spare, setup, body), 0)))
+	if failing() {
+		return 0
+	}
+	const after_ = strs.new()
+	const lent_after_ = LentStrs(id = after_)
+	var clear = List<int>()
+	var i = 0
+	while i < terms.length; i += 1 {
+		const parts_3 = terms.at_or(i, 0)
+		const reg = strs.text(reg_node_rec_pool.at(parts_3).reg).copy()
+		const int node = reg_node_rec_pool.at(parts_3).node
+		// Adding what is taken away needs no negation of its own.
+		const less = (node2_pool.at(node).op as int) == N_neg
+		const n = (if less -> ints.at(node2_pool.at(node).args, 0) else -> node)
+		const width = node2_pool.at(n).width
+		var parts_4 = byte_emitter_value(e, n, width)
+		const signed_ = (if width == 8 -> "u" else -> "s")
+		var wide = width
+		const shapes = dict_with(dicts.to_dict(ARRANGED), 64, N_2d)
+		while wide < 32 {
+			const to = byte_emitter_take(e, ints.length(parts_4))
+			var i2 = -1
+			var i3 = 0
+			while i3 < ints.length(parts_4); i3 += 1 {
+				i2 += 1
+				const p = ints.number_at(parts_4, i3)
+				strs.push(
+					byte_emitter_pool.at(e).out_,
+					"\{signed_}addlp v\{ints.number_at(to, i2)}.\{strs.text(shapes.get_id(wide * 2))}, v\{p}.\{strs.text(shapes.get_id(wide))}",
+				)
+			}
+			parts_4 = to
+			wide *= 2
+		}
+		const sums = byte_emitter_take(e, ints.length(parts_4))
+		const lent_sums = LentInts(id = sums)
+		var i4 = -1
+		var i5 = 0
+		while i5 < ints.length(sums); i5 += 1 {
+			i4 += 1
+			const s = ints.number_at(sums, i5)
+			clear.push(strs.place("movi v\{s}.2d, #0"))
+			strs.push(
+				byte_emitter_pool.at(e).out_,
+				"\{signed_}adalp v\{s}.2d, v\{ints.number_at(parts_4, i4)}.4s",
+			)
+		}
+		{
+			var step_ = 1
+			while step_ < ints.length(sums); step_ *= 2 {
+				{
+					var k = 0
+					while (k + step_) < ints.length(sums); k += step_ * 2 {
+						strs.push(
+							after_,
+							"add v\{ints.number_at(sums, k)}.2d, v\{ints.number_at(sums, k)}.2d, v\{ints.number_at(sums, k + step_)}.2d",
+						)
+
+					}
+				}
+
+			}
+		}
+		var brief2 = LentStrs(id = 0)
+		const unused = strs.extend(
+			after_,
+			brief2.hold(strs.list(
+				"addp d\{ints.number_at(sums, 0)}, v\{ints.number_at(sums, 0)}.2d",
+				"fmov \{temp}, d\{ints.number_at(sums, 0)}",
+			)),
+		)
+		strs.push(after_, "\{(if less -> "sub" else -> "add")} \{reg}, \{reg}, \{temp}")
+	}
+	// Sixteen lanes have to beat the scalar loop well.
+	if (strs.length(byte_emitter_pool.at(e).out_) + 3) > (length * 8) {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		if failing() {
+			return 0
+		}
+	}
+	if failing() {
+		return 0
+	}
+	var brief3 = LentStrs(id = 0)
+	var brief4 = LentStrs(id = 0)
+	const parts_5 = place(
+		brief4.hold(strs.extend(
+			strs.duplicate(byte_emitter_pool.at(e).before),
+			brief3.hold(strs.from_places(clear)),
+		)),
+		byte_emitter_pool.at(e).out_,
+		after_,
+		unnamed_fp(t),
+	)
+	const int first = tuple_hhh_pool.at(parts_5).f0
+	const int middle = tuple_hhh_pool.at(parts_5).f1
+	const int rest = tuple_hhh_pool.at(parts_5).f2
+	if failing() {
+		return 0
+	}
+	const top = "Lbytes_\{id}"
+	const skip = "Lbytes_rest_\{id}"
+	const out_ = strs.brief(strs.duplicate(lines))
+	var brief5 = LentStrs(id = 0)
+	const unused2 = strs.splice(
+		out_,
+		range_pool.at(loop_).head,
+		0,
+		brief5.hold(strs.with(
+			strs.extend(
+				strs.with(
+					strs.with(
+						strs.with(
+							strs.extend(
+								strs.with(
+									strs.extend(
+										strs.extend(
+											strs.list(
+												"sub \{end}, \{strs.text(is_total_node_rec_pool.at(bound).reg)}, #\{15 + is_total_node_rec_pool.at(at_).by}",
+												"cmp \{strs.text(byte_body_pool.at(body).index)}, \{end}",
+												"b.ge \{skip}",
+											),
+											setup,
+										),
+										first,
+									),
+									"\{top}:",
+								),
+								middle,
+							),
+							"add \{strs.text(byte_body_pool.at(body).index)}, \{strs.text(byte_body_pool.at(body).index)}, #16",
+						),
+						"cmp \{strs.text(byte_body_pool.at(body).index)}, \{end}",
+					),
+					"b.lt \{top}",
+				),
+				rest,
+			),
+			"\{skip}:",
+		)),
+	)
+	return out_
+}
+
+pub func emit__build_aarch64_asm_vectorize_bytes__map_each = (int body, string reg, out int) {
+	const end = dicts.get_id(byte_body_pool.at(body).regs, strs.find_place(reg))
+	// Read but never written before the end is a total nothing changes.
+	if (is_total_node_rec_pool.at(end).is as int) != N_lane || reg != strs.text(is_total_node_rec_pool.at(end).total) || (node2_pool.at((is_total_node_rec_pool.at(end).node as int)).op as int) == N_const {
+		refuse__build_aarch64_asm_vectorize_bytes()
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	return make_reg_node_rec_reg_node(
+		reg = strs.place(reg),
+		node = (is_total_node_rec_pool.at(end).node as int),
+	)
+}
+
+pub func emit__build_aarch64_asm_vectorize_bytes__map = (
+	List<int> list,
+	int body,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(emit__build_aarch64_asm_vectorize_bytes__map_each(
+			body,
+			strs.text(list.at_or(i, 0)).copy(),
+		))
+	}
+	return mv made
+}
+
+pub func emit__build_aarch64_asm_vectorize_bytes__each = (
+	int bases,
+	int spare,
+	int setup,
+	int body,
+	string of_,
+	out string
+) {
+	var kept = ""
+	var base = strs.text(dicts.get_id(bases, strs.find_place(of_))).copy()
+	if !has_text(base) {
+		var brief1 = LentStrs(id = 0)
+		var brief2 = LentStrs(id = 0)
+		const parts_ = new_tuple_sn(
+			strs.place_at(brief1.hold(text_split(of_, ",")), 0),
+			text_to_number(strs.at(brief2.hold(text_split(of_, ",")), 1)),
+		)
+		const reg = strs.text(tuple_sn_pool.at(parts_).f0).copy()
+		const off = tuple_sn_pool.at(parts_).f1
+		base = (if off == 0 -> reg.copy() else -> (if keep_some(
+			ref kept,
+			strs.shift(spare),
+		) -> kept.copy() else -> refused_text().copy()))
+		if failing() {
+			return NO_STR.copy()
+		}
+		if number_abs(off) > 4095 {
+			refuse__build_aarch64_asm_vectorize_bytes()
+			if failing() {
+				return NO_STR.copy()
+			}
+		}
+		if failing() {
+			return NO_STR.copy()
+		}
+		if off != 0 {
+			strs.push(
+				setup,
+				"\{(if off < 0 -> "sub" else -> "add")} \{base}, \{reg}, #\{number_abs(off)}",
+			)
+		}
+		const unused = dicts.set_id(bases, strs.place(of_), strs.place(base))
+	}
+	if failing() {
+		return NO_STR.copy()
+	}
+	return "[\{base}, \{strs.text(byte_body_pool.at(body).index)}]"
+}
+
+// vectorize_bytes over lines: returns `input` itself when nothing changed.
+pub func vectorize_bytes_lines = (int input, out int) {
+	if !vectorize_bytes_on {
+		return input
+	}
+	const work = dicts.new()
+	const lent_work = LentDict(id = work)
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		var brief1 = LentStrs(id = 0)
+		const t = cold_blocks_lines__map(brief1.hold(strs.slice(input, start, end)))
+		const lent_t = LentStrs(id = t)
+		if !vectorize_bytes_lines__some(t) {
+			continue
+		}
+		if vectorize_bytes_lines__some_2(call_free_loops(t), t) {
+			const unused = dicts.add_id(work, start)
+		}
+	}
+	if dicts.size(work) == 0 {
+		return input
+	}
+	const ids_ = ints.with(ints.new(), 0)
+	const lent_ids_ = LentInts(id = ids_)
+	return mixed.strings(with_call_reads(
+		input,
+		(out int) => mixed.strs(vectorize_bytes_lines__each(input, work, ids_), KIND_TEXT),
+	))
+}
+
+pub func vectorize_bytes_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if l.starts_with("ldrb ") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func vectorize_bytes_lines__some_2 = (int list, int t, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if writes_of__build_aarch64_asm_vectorize_bytes(t, l) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func vectorize_bytes_lines__find = (int list, Dict tried, int t, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if (if !tried.has_id(strs.place_at(
+			t,
+			range_pool.at(l).head,
+		)) && !strs.at(t, range_pool.at(l).head).starts_with("Lbytes_") -> writes_of__build_aarch64_asm_vectorize_bytes(t, l) else -> 0) != 0 {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func vectorize_bytes_lines__each = (int input, int work, int ids_, out int) {
+	const out_ = strs.new()
+	var changed = false
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		var chunk = strs.brief(strs.slice(input, start, end))
+		var tried = Dict()
+		while dicts.has_id(work, start) {
+			const t = cold_blocks_lines__map(chunk)
+			const lent_t = LentStrs(id = t)
+			const next = vectorize_bytes_lines__find(call_free_loops(t), tried, t)
+			if next == 0 {
+				break
+			}
+			tried.add_id(strs.place_at(t, range_pool.at(next).head))
+			const moved = rewrite_loop__build_aarch64_asm_vectorize_bytes(
+				chunk,
+				next,
+				ints.bump(ids_, 0, 1),
+			)
+			if failing() {
+				return 0
+			}
+			if moved != 0 {
+				chunk = moved
+				changed = true
+			}
+		}
+		if failing() {
+			return 0
+		}
+		var i2 = 0
+		while i2 < strs.length(chunk); i2 += 1 {
+			const l = strs.place_at(chunk, i2)
+			strs.push_place(out_, l)
+		}
+	}
+	if failing() {
+		return 0
+	}
+	return (if changed -> out_ else -> input)
+}

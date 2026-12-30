@@ -1,14 +1,21 @@
 #!/bin/bash
 # compare.sh <c|aarch64|js|all> [list]: what both compilers make of each file, four files at a time. The TypeScript
-# side is kept, in ts_<arch>/, until `REF=1` asks for it again. The binary is $PORT, or the latest build.
+# side takes most of the time, so it is kept in ts_<arch>/ until `src/` or `core/` changes, and made three at a time.
+# The binary is $PORT, or the latest build. After a small change use quick.txt (quick_list.sh); compare every file once
+# per batch of changes.
 . "$(dirname "$0")/env.sh"
-arches=$1; list=${2:-$W/sample.txt}; export PORT=${PORT:-$W/pall/compiler_o2}
+arches=$1; list=${2:-$W/quick.txt}; export PORT=${PORT:-$W/pall/compiler_o2}
 [ "$arches" = all ] && arches="c aarch64 js"
+key=$( (cat "$W/dist/emit_all.mjs"; find core -name '*.nm' | sort | xargs cat) | shasum | cut -c1-40)
 for arch in $arches; do
-	ts=$W/ts_$arch
-	if [ -n "$REF" ] || [ ! -d "$ts" ]; then
-		rm -rf "$ts" "$W/parts"; mkdir -p "$W/parts"; split -l 60 -a 3 "$list" "$W/parts/p"
-		for p in "$W"/parts/p*; do bash "$DEV/cap.sh" 5000 node --max-old-space-size=3500 "$W/dist/emit_all.mjs" "$arch" "$p" "$ts"; done
+	ts=$W/ts_$arch; mkdir -p "$ts"
+	[ "$(cat "$ts/.key" 2>/dev/null)" = "$key" ] || { rm -rf "$ts"; mkdir -p "$ts"; echo "$key" > "$ts/.key"; }
+	rm -rf "$W/parts"; mkdir -p "$W/parts"
+	while read -r f; do [ -f "$ts/${f//\//_}" ] || echo "$f"; done < "$list" > "$W/parts/todo"
+	if [ -s "$W/parts/todo" ]; then
+		split -l 40 -a 3 "$W/parts/todo" "$W/parts/p"
+		ls "$W"/parts/p* | bash "$DEV/cap.sh" 5000 xargs -P "${REF_JOBS:-3}" -I{} \
+			node --max-old-space-size=2000 "$W/dist/emit_all.mjs" "$arch" {} "$ts"
 	fi
 	rm -rf "$W/nm_$arch"; mkdir -p "$W/nm_$arch"
 done

@@ -1,0 +1,133 @@
+import System
+import build_aarch64
+import build_common
+import nodes
+import runtime
+
+// Partial moves: `mv root.field` (no swap) takes one field out of a value the
+// function owns — a local, an `mv` parameter, or the receiver of a consuming
+// method — and the root then frees only its remaining fields.
+//
+// Allowed when:
+//  - the root is owned here (not a borrowed parameter or `ref` binding) and
+//    is a value struct;
+//  - the type has no `#destroy` (which would see a hollow field) and no
+//    finishers (it must be finished instead) — except on `self` inside one
+//    of the type's own finishers, where `#destroy` doesn't run;
+//  - the root is not a module-level global;
+//  - the move happens in the block that declares the root (a parameter: the
+//    function body's top level), so it happens on every path past it and
+//    the backends need no runtime flags.
+//
+// The move is recorded in `moved_variables` as `root.field`.
+pub func check_partial_move = (int value, int status, out int) {
+	var kept = 0
+	if (node_pool.at(value).node_type as int) != N_access {
+		return 0
+	}
+	const access = value
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field || (node_pool.at((node_pool.at(access).target as int)).node_type as int) != N_value {
+		return 0
+	}
+	const int root_place = node_pool.at((node_pool.at(access).target as int)).value_text
+	const root = strs.text(root_place).copy()
+	const int field_place = node_pool.at((node_pool.at(access).access as int)).name
+	const field = strs.text(field_place).copy()
+	// Calls can be checked more than once (overload resolution, re-checks,
+	// sometimes on a throwaway status clone): re-record, don't re-judge.
+	if access_node_pool.at(access).partial_move {
+		record_move("\{root}.\{field}", status)
+		return make_error_rec()
+	}
+	const binding = current_ref_param__find_last(status_pool.at(status).values, root_place)
+	if binding == 0 || type_is_array(stack_value_pool.at(binding).type_) == TRI_TRUE || type_pool.at(stack_value_pool.at(binding).type_).is_nullable || type_pool.at(stack_value_pool.at(binding).type_).is_ref {
+		return 0
+	}
+	const name = (if has_number(ints.length_or_none(type_pool.at((stack_value_pool.at(binding).type_ as int)).type_args)) -> mono_type_name(mixed.object(
+		stack_value_pool.at(binding).type_,
+		REC_TYPE,
+	)) else -> strs.text(type_pool.at((stack_value_pool.at(binding).type_ as int)).name).copy())
+	const struct_ = (if keep(
+		ref kept,
+		list_last(structs_named(status_pool.at(status).structs, strs.find_place(name))),
+	) != 0 -> kept else -> list_last(structs_named(status_pool.at(status).structs, type_pool.at((stack_value_pool.at(binding).type_ as int)).name)))
+	if struct_ == 0 || node_extra_pool.at(struct_).is_class || struct_node_pool.at(struct_).is_simple_type {
+		return 0
+	}
+	if !check_partial_move__some(node_extra_pool.at(struct_).fields, field_place) {
+		return 0
+	}
+	// A module-level binding is a global any function can read: a moved-out
+	// field can't be tracked there (the swap form still works).
+	const int func_ = status_pool.at(status).current_function
+	if func_ == 0 || stack_value_pool.at(binding).decl_depth == 0 {
+		return 0
+	}
+	const in_own_finisher = (if root_place == N_self && !(!function_node_pool.at(func_).is_final) -> tri(stack_value_pool.at(binding).is_param) else -> TRI_FALSE)
+	if stack_value_pool.at(binding).is_param && !stack_value_pool.at(binding).is_moved && in_own_finisher != TRI_TRUE {
+		return 0
+	}
+	if stack_value_pool.at(binding).is_ref_binding || stack_value_pool.at(binding).is_slot_borrow {
+		return 0
+	}
+	const has_destroy_ = struct_needs_destroy__some(node_extra_pool.at(struct_).functions)
+	const has_finishers = only_ends_explicitly__some(node_extra_pool.at(struct_).functions)
+	if (has_destroy_ || has_finishers) && in_own_finisher != TRI_TRUE {
+		return make_error_rec_error_(error_ = make_code_message_rec_code_message(
+			code = "cannot_move_field_out",
+			message = (if has_destroy_ -> "cannot mv '\{field}' out of '\{root}' — \{strs.text(node_pool.at(struct_).name)} has a #destroy, which would run on the rest; take it apart in a 'final func' of \{strs.text(node_pool.at(struct_).name)}, or use 'mv ... swap <replacement>'" else -> "cannot mv '\{field}' out of '\{root}' — \{strs.text(node_pool.at(struct_).name)} must be finished; take it apart in one of its 'final func's"),
+		))
+	}
+	const home_depth = (if stack_value_pool.at(binding).is_param -> status_pool.at(status).function_body_depth else -> stack_value_pool.at(binding).decl_depth)
+	if home_depth == NO_INT || home_depth != status_pool.at(status).scope_depth {
+		return make_error_rec_error_(error_ = make_code_message_rec_code_message(
+			code = "field_move_outside_block",
+			message = "cannot mv '\{field}' out of '\{root}' here — a field can only be moved out in the block that declares '\{root}' (or use 'mv ... swap <replacement>')",
+		))
+	}
+	const key = "\{root}.\{field}"
+	if is_moved(key, status) || is_moved(root, status) {
+		return make_error_rec_error_(error_ = make_code_message_rec_code_message(
+			code = "use_after_mv",
+			message = "Variable '\{key}' used after mv",
+		))
+	}
+	record_move(key, status)
+	access_node_pool.edit(access).partial_move = true
+	return make_error_rec()
+}
+
+pub func check_partial_move__some = (int list, int field, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if field == (node_pool.at(f2).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether any field of `root` has been moved out.
+pub func is_partially_moved = (string root, int status, out bool) {
+	if !has_number(dicts.size_or_none(status_pool.at(status).moved_variables)) {
+		return false
+	}
+	const prefix = "\{move_key(root, status)}."
+	var brief1 = LentStrs(id = 0)
+	return is_partially_moved__some(
+		strs.places(brief1.hold(dict_keys(status_pool.at(status).moved_variables))),
+		prefix,
+	)
+}
+
+pub func is_partially_moved__some = (List<int> list, string prefix, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const key = strs.text(list.at_or(i, 0)).copy()
+		if key.starts_with(prefix) {
+			return true
+		}
+	}
+	return false
+}

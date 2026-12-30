@@ -1,0 +1,28 @@
+import System
+import runtime
+
+// Compiler-synthesized binding names (receiver-hoist `_recv_N`, discard
+// `_disc_N`, destructure `_tuple_dst_N`, call-temp `_param_N`). A "donor"
+// with one of these names is a fresh compiler temp — no user owner, no
+// records to transfer; ownership rows must not fire on it. Shared by both
+// backends' call/declaration ownership paths.
+pub var COMPILER_TEMP_PREFIXES = 0
+
+pub func init_build_common_is_compiler_temp_name = () {
+	COMPILER_TEMP_PREFIXES = strs.of_places(N__recv_, N__disc_, N__tuple_dst_, N__param_)
+}
+
+pub func is_compiler_temp_name = (string name, out bool) {
+	return !(!has_text(name)) && is_compiler_temp_name__some(COMPILER_TEMP_PREFIXES, name)
+}
+
+pub func is_compiler_temp_name__some = (int list, string name, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const p = strs.at(list, i).copy()
+		if name.starts_with(p) {
+			return true
+		}
+	}
+	return false
+}

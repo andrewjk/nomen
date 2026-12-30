@@ -1,0 +1,1318 @@
+import System
+import runtime
+
+// Vector frame slots a loop carries live in registers across it.
+//
+// mandelbrot's kernel keeps three `float[8]` arrays in the frame. The
+// vectorised inner loop runs in registers, but the block loop around it
+// stores each array at the bottom and loads it again at the top, so every
+// block waits on a store-to-load round trip through memory:
+//
+//   L.top:                              ldur q26, [x29, #168]
+//     …                               L.top:
+//     ldr q15, [x9, #0]          →      …
+//     fadd v4.2d, v15.2d, v19.2d        mov v15.16b, v26.16b
+//     …                                 fadd v4.2d, v15.2d, v19.2d
+//     str q15, [x9, #0]                 …
+//     b.lt L.top                        str q15, [x9, #0]
+//                                       mov v26.16b, v15.16b
+//                                       b.lt L.top
+//
+// A carrier register C mirrors the slot: it is loaded before the loop and
+// copied from every store into the slot, and the loop's loads of the slot
+// read C instead. The stores stay, so memory is current at every exit and
+// nothing after the loop changes.
+//
+// Soundness:
+// - The loop is a header label H whose only references are jumps inside
+//   [H, back-edge], with the line before H falling through. Every other
+//   label inside is only jumped to from inside. No call or `svc`
+//   (they clobber vector registers), and x29 is never written but by the
+//   frame pop right before a `ret`.
+// - Every store in the loop resolves to x29 plus a constant: x29 itself,
+//   or a register last set by `add xK, x29, #c` with no label (another
+//   way in) since. So no store reaches the slot's bytes except those
+//   seen, and a store that overlaps a slot is an exact 16-byte `str q`
+//   of it.
+// - C is v16–v31, so no call or tail call takes it as an argument, and the
+//   loop never names it: only the inserted lines touch it there. Either
+//   the function never names it either, or every way out of the loop
+//   writes it whole before reading it, so the value it held before the
+//   loop is never read.
+//
+// When those run out, a callee-saved v8–v15 the function never names
+// carries too: its low half is pushed after the frame record and popped
+// before each frame pop (see callee_frame_ok for when that is safe).
+//
+// Past those, a v16–v31 register the loop names only between the slot's
+// loads and its stores carries it in that gap (see gap_carrier).
+//
+// Slots are promoted while carriers last, those stored latest in the loop
+// first: their reload is the nearest the back-edge. A slot zeroed in the
+// straight run before the loop starts its carrier with `movi` instead of a
+// load (see known_zero), and loop-invariant splats are made once before
+// the loop first (see hoist_broadcasts).
+//
+// Kill-switch: `set_vector_slot_promote_enabled(false)`.
+pub var on__build_aarch64_asm_vector_slot_promote = false
+pub const STP_FRAME__build_aarch64_asm_vector_slot_promote = "stp x29, x30, [sp, #-16]!"
+pub var LABEL_RE__build_aarch64_asm_vector_slot_promote = 0
+pub var BRANCH_RE__build_aarch64_asm_vector_slot_promote = 0
+pub var Q_ACCESS_RE = 0
+pub var STORE_RE__build_aarch64_asm_vector_slot_promote = 0
+pub var MEM_RE__build_aarch64_asm_vector_slot_promote = 0
+pub var ADD_FRAME_RE = 0
+pub var BROADCAST_FMOV_RE = 0
+// Ops whose vector destination is also read (lanes kept, or accumulated).
+pub var DEST_READ = 0
+
+pub func init_build_aarch64_asm_vector_slot_promote = () {
+	on__build_aarch64_asm_vector_slot_promote = true
+	LABEL_RE__build_aarch64_asm_vector_slot_promote = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	BRANCH_RE__build_aarch64_asm_vector_slot_promote = regex(
+		873,
+		"^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\s+(?:[wx]\\d+,\\s*)?(?:#\\d+,\\s*)?([A-Za-z_.$][\\w.$]*)$",
+		"",
+	)
+	Q_ACCESS_RE = regex(874, "^(ldu?r|stu?r) q(\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
+	STORE_RE__build_aarch64_asm_vector_slot_promote = regex(875, "^(?:st[a-z0-9]*)\\s", "")
+	MEM_RE__build_aarch64_asm_vector_slot_promote = regex(
+		880,
+		"\\[(x\\d+|sp)(?:, #(-?\\d+))?\\]",
+		"",
+	)
+	ADD_FRAME_RE = regex(228, "^add (x\\d+), x29, #(\\d+)$", "")
+	BROADCAST_FMOV_RE = regex(492, "^fmov d(\\d+), d(\\d+)$", "")
+	DEST_READ = regex(892, "^(?:fml[as]|ml[as]|bsl|bi[tf]|ins|sri|sli|[su]dot|fcmla|tbx)\\b", "")
+}
+
+pub func vector_slot_promote_enabled = (out bool) {
+	return on__build_aarch64_asm_vector_slot_promote
+}
+
+pub func set_vector_slot_promote_enabled = (bool enabled_) {
+	on__build_aarch64_asm_vector_slot_promote = enabled_
+}
+
+// The x registers an instruction writes: its first operand (when not a
+//  store, compare or branch) and any writeback base.
+pub func written_x__build_aarch64_asm_vector_slot_promote = (string t, mv out List<int>) {
+	var kept = ""
+	var out_ = List<int>()
+	const wb = regexes.exec(regex(876, "\\[(x\\d+)[^\\]]*\\]!|\\[(x\\d+)\\], #", ""), t)
+	const lent_wb = LentStrs(id = wb)
+	if wb != 0 {
+		out_.push((if keep_some(
+			ref kept,
+			strs.at(wb, 1),
+		) -> strs.place(kept) else -> strs.place_at(wb, 2)))
+	}
+	if regexes.test(
+		STORE_RE__build_aarch64_asm_vector_slot_promote,
+		t,
+	) || regexes.test(regex(877, "^(?:cmp|cmn|tst|fcmp|b|cbn?z|tbn?z)\\b", ""), t) {
+		return mv out_
+	}
+	const d = regexes.exec(regex(878, "^\\S+ ([xw])(\\d+)\\b", ""), t)
+	const lent_d = LentStrs(id = d)
+	if d != 0 {
+		out_.push(strs.place("x\{strs.at(d, 2)}"))
+	}
+	const pair = regexes.exec(regex(879, "^ldp ([xw])\\d+, ([xw])(\\d+)\\b", ""), t)
+	const lent_pair = LentStrs(id = pair)
+	if pair != 0 {
+		out_.push(strs.place("x\{strs.at(pair, 3)}"))
+	}
+	return mv out_
+}
+
+pub func code_of__build_aarch64_asm_vector_slot_promote = (string line, out string) {
+	const t = text_trim(line)
+	const c = t.index_of("//")
+	return (if c < 0 -> t.copy() else -> text_trim(text_slice(t, 0, c)))
+}
+
+// Registers named in `t`: their numbers, by family (x/w and vector).
+pub func vector_names = (string t, int out_) {
+	const list = regexes.match_all(regex(414, "\\b[bhsdqv](\\d+)\\b", "g"), t)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		const unused = dicts.add_id(out_, text_to_number(strs.at(m, 1)))
+	}
+}
+
+// Width in bytes of a store, by its register spelling and op.
+pub func store_width = (string t, out int) {
+	if t.starts_with("stp ") {
+		var brief1 = LentStrs(id = 0)
+		const r = strs.place_at(brief1.hold(regexes.exec(regex(881, "^stp ([a-z])", ""), t)), 1)
+		return (if r == N_q -> 32 else -> (if r == N_x || r == N_d -> 16 else -> 8))
+	}
+	if regexes.test(regex(882, "^st(?:u)?rb ", ""), t) {
+		return 1
+	}
+	if regexes.test(regex(883, "^st(?:u)?rh ", ""), t) {
+		return 2
+	}
+	var brief2 = LentStrs(id = 0)
+	const r2 = strs.place_at(brief2.hold(regexes.exec(regex(884, "^stu?r ([a-z])", ""), t)), 1)
+	return (if r2 == N_q -> 16 else -> (if r2 == N_x || r2 == N_d -> 8 else -> (if r2 == N_w || r2 == N_s -> 4 else -> (if r2 == N_h -> 2 else -> 1))))
+}
+
+pub func vector_slot_promote_lines = (int input, out int) {
+	if !on__build_aarch64_asm_vector_slot_promote || !vector_slot_promote_lines__some(input) {
+		return input
+	}
+	var names_ = 0
+	var out_ = 0
+	var lines = input
+	{
+		var p = 0
+		while p < strs.length(lines); p += 1 {
+			if code_of__build_aarch64_asm_vector_slot_promote(strs.at(
+				lines,
+				p,
+			)) != STP_FRAME__build_aarch64_asm_vector_slot_promote {
+				continue
+			}
+			if names_ == 0 {
+				names_ = dicts.renew(names_, function_names(lines))
+			}
+			var end = function_end(lines, p, names_)
+			const hoisted = hoist_broadcasts(lines, p, end)
+			if hoisted != 0 {
+				out_ = (lines_added_rec_pool.at(hoisted).lines as int)
+				lines = out_
+				end += lines_added_rec_pool.at(hoisted).added
+			}
+			const next = promote_function(lines, p, end)
+			if next != 0 {
+				out_ = (lines_added_rec2_pool.at(next).lines as int)
+				lines = out_
+				p = (end + lines_added_rec2_pool.at(next).added) - 1
+			} else {
+				p = end - 1
+			}
+
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func vector_slot_promote_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if l.contains("q") && l.contains("[x") {
+			return true
+		}
+	}
+	return false
+}
+
+// Loop-invariant broadcasts hoisted out of loops. A vectorised body splats
+// a scalar at each use, `fmov dA, dB` then `dup vA.2d, vA.d[0]`, so an
+// unrolled body repeats it:
+//
+//   L.top:                              fmov d9, d16
+//     fmov d9, d16                      dup v9.2d, v9.d[0]
+//     dup v9.2d, v9.d[0]         →    L.top:
+//     fadd v0.2d, v15.2d, v9.2d          fadd v0.2d, v15.2d, v9.2d
+//     …                                  …
+//     fmov d9, d16                       fadd v1.2d, v15.2d, v9.2d
+//     dup v9.2d, v9.d[0]
+//     fadd v1.2d, v15.2d, v9.2d
+//
+// Sound when (in a loop loop_ok accepts) every pair is the same, B is named
+// nowhere else in the loop (so the value splatted never changes), nothing
+// else in the loop writes A, and A is written before it is read on the
+// first way through the loop and on every way out of it: the pairs then
+// only ever rewrite the value A already holds.
+pub func hoist_broadcasts = (int lines, int start, int end, out int) {
+	if !hoist_broadcasts__some(strs.slice_places(lines, start, end)) {
+		return 0
+	}
+	const code_ = strs.new()
+	const lent_code_ = LentStrs(id = code_)
+	{
+		var i = start
+		while i < end; i += 1 {
+			const t = code_of__build_aarch64_asm_vector_slot_promote(strs.at(lines, i))
+			if t.contains("\n") {
+				return 0
+			}
+			strs.push_place(code_, strs.place(t))
+
+		}
+	}
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	const jumps = ints.new()
+	const lent_jumps = LentInts(id = jumps)
+	{
+		var i2 = 0
+		while i2 < strs.length(code_); i2 += 1 {
+			const l = regexes.exec(
+				LABEL_RE__build_aarch64_asm_vector_slot_promote,
+				strs.at(code_, i2).copy(),
+			)
+			const lent_l = LentStrs(id = l)
+			if l != 0 {
+				const unused = dicts.set_id(labels, strs.place_at(l, 1), i2)
+			}
+			const b = regexes.exec(
+				BRANCH_RE__build_aarch64_asm_vector_slot_promote,
+				strs.at(code_, i2).copy(),
+			)
+			const lent_b = LentStrs(id = b)
+			if b != 0 {
+				ints.push(jumps, new_tuple_ns(i2, strs.place_at(b, 1)))
+			}
+
+		}
+	}
+	var drop = Dict()
+	var inserts = Dict()
+	var i3 = 0
+	while i3 < ints.length(jumps); i3 += 1 {
+		const parts_ = ints.at(jumps, i3)
+		const e = tuple_ns_pool.at(parts_).f0
+		const int target = tuple_ns_pool.at(parts_).f1
+		const h = dicts.number_id(labels, target)
+		if h == NO_INT || h >= e || inserts.has_id(h) {
+			continue
+		}
+		if !loop_ok(code_, h, e, labels, jumps) {
+			continue
+		}
+		var pair = 0
+		var at_ = List<int>()
+		var ok = true
+		{
+			var i4 = h + 1
+			while i4 < e && ok; i4 += 1 {
+				const f = regexes.exec(BROADCAST_FMOV_RE, strs.at(code_, i4).copy())
+				const lent_f = LentStrs(id = f)
+				if f == 0 || strs.at(
+					code_,
+					i4 + 1,
+				) != "dup v\{strs.at(f, 1)}.2d, v\{strs.at(f, 1)}.d[0]" {
+					continue
+				}
+				const a = text_to_number(strs.at(f, 1))
+				const b2 = text_to_number(strs.at(f, 2))
+				if a == b2 || (pair != 0 && (tuple_nn_pool.at(pair).f0 != a || tuple_nn_pool.at(pair).f1 != b2)) {
+					ok = false
+				}
+				pair = new_tuple_nn(a, b2)
+				at_.push(i4)
+				i4 += 1
+
+			}
+		}
+		if !ok || pair == 0 || hoist_broadcasts__some_2(at_, drop) {
+			continue
+		}
+		const a2 = tuple_nn_pool.at(pair).f0
+		const b3 = tuple_nn_pool.at(pair).f1
+		const mine = dict_plus_all(Dict(), hoist_broadcasts__flat_map(at_))
+		{
+			var i5 = h
+			while i5 <= e && ok; i5 += 1 {
+				if mine.has_id(i5) {
+					continue
+				}
+				const names_ = dicts.new()
+				const lent_names_ = LentDict(id = names_)
+				vector_names(strs.at(code_, i5).copy(), names_)
+				switch {
+					case dicts.has_id(names_, b3) {
+						ok = false
+					}
+					case dicts.has_id(names_, a2) {
+						// A read is fine; a write (A as the destination) is not.
+						// Any load naming it (ldp's second register, ld1's list)
+						// counts as a write too.
+						const d = regexes.exec(
+							regex(885, "^(\\S+) [bhsdqv](\\d+)\\b", ""),
+							strs.at(code_, i5).copy(),
+						)
+						const lent_d = LentStrs(id = d)
+						switch {
+							case strs.at(
+								code_,
+								i5,
+							).starts_with("ld") || strs.at(code_, i5).contains("{") {
+								ok = false
+							}
+							case d != 0 && text_to_number(strs.at(
+								d,
+								2,
+							)) == a2 && !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, strs.at(code_, i5)) && !regexes.test(regex(886, "^(?:fcmp|fcmpe|cmp|tst)\\b", ""), strs.at(code_, i5)) {
+								ok = false
+							}
+						}
+					}
+				}
+
+			}
+		}
+		if !ok || !written_first__build_aarch64_asm_vector_slot_promote(code_, h + 1, a2, labels) {
+			continue
+		}
+		var exits = List<int>()
+		var i6 = 0
+		while i6 < ints.length(jumps); i6 += 1 {
+			const parts_2 = ints.at(jumps, i6)
+			const from = tuple_ns_pool.at(parts_2).f0
+			const int to = tuple_ns_pool.at(parts_2).f1
+			if from < h || from > e {
+				continue
+			}
+			const x = dicts.number_id(labels, to)
+			if x != NO_INT && (x < h || x > e) {
+				exits.push(x)
+			}
+		}
+		if !regexes.test(regex(887, "^b\\s", ""), strs.at(code_, e)) {
+			exits.push(e + 1)
+		}
+		if !hoist_broadcasts__every(exits, code_, a2, labels) {
+			continue
+		}
+		var entry = mine.next(-1)
+		while entry >= 0; entry = mine.next(entry) {
+			const i7 = mine.key_id(entry)
+			drop.add_id(i7)
+		}
+		inserts.set_id(
+			h,
+			strs.of_places(
+				strs.place_at(code_, at_.at_or(0, NO_INT)),
+				strs.place_at(code_, at_.at_or(0, NO_INT) + 1),
+			),
+		)
+	}
+	if inserts.size() == 0 {
+		return 0
+	}
+	const out_ = strs.brief(strs.slice(lines, 0, start))
+	var added = 0
+	{
+		var i8 = 0
+		while i8 < strs.length(code_); i8 += 1 {
+			const pre = inserts.get_id(i8)
+			if pre != 0 {
+				const unused4 = strs.extend(out_, pre)
+				added += strs.length(pre)
+			}
+			if drop.has_id(i8) {
+				added -= 1
+				continue
+			}
+			strs.push_place(out_, strs.place_at(lines, start + i8))
+
+		}
+	}
+	var brief1 = LentStrs(id = 0)
+	const unused5 = strs.extend(out_, brief1.hold(strs.slice(lines, end)))
+	return make_lines_added_rec_lines_added(lines = out_, added = added)
+}
+
+pub func hoist_broadcasts__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		if l.contains("dup v") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func hoist_broadcasts__some_2 = (List<int> list, Dict drop, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const i2 = list.at_or(i, NO_INT)
+		if drop.has_id(i2) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func hoist_broadcasts__flat_map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const i2 = list.at_or(i, NO_INT)
+		list_extend(ref made, list_of(i2, i2 + 1))
+	}
+	return mv made
+}
+
+pub func hoist_broadcasts__every = (List<int> list, int code_, int a, int labels, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const x = list.at_or(i, NO_INT)
+		if !(written_first__build_aarch64_asm_vector_slot_promote(code_, x, a, labels)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func promote_function = (int lines, int start, int end, out int) {
+	const code_ = strs.new()
+	const lent_code_ = LentStrs(id = code_)
+	const used = dicts.new()
+	const lent_used = LentDict(id = used)
+	{
+		var i = start
+		while i < end; i += 1 {
+			const t = code_of__build_aarch64_asm_vector_slot_promote(strs.at(lines, i))
+			if t.contains("\n") {
+				return 0
+			}
+			strs.push_place(code_, strs.place(t))
+			vector_names(t, used)
+
+		}
+	}
+	var taken = Dict()
+	// Callee-saved registers the function never names, usable once it saves
+	// them (see callee_frame_ok).
+	const callee = if callee_frame_ok(code_) -> promote_function__filter(
+		list_of(8, 9, 10, 11, 12, 13, 14, 15),
+		used,
+	) else -> List<int>()
+	var saved = List<int>()
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	const jumps = ints.new()
+	const lent_jumps = LentInts(id = jumps)
+	{
+		var i2 = 0
+		while i2 < strs.length(code_); i2 += 1 {
+			const l = regexes.exec(
+				LABEL_RE__build_aarch64_asm_vector_slot_promote,
+				strs.at(code_, i2).copy(),
+			)
+			const lent_l = LentStrs(id = l)
+			if l != 0 {
+				const unused = dicts.set_id(labels, strs.place_at(l, 1), i2)
+			}
+			const b = regexes.exec(
+				BRANCH_RE__build_aarch64_asm_vector_slot_promote,
+				strs.at(code_, i2).copy(),
+			)
+			const lent_b = LentStrs(id = b)
+			if b != 0 {
+				ints.push(jumps, new_tuple_ns(i2, strs.place_at(b, 1)))
+			}
+
+		}
+	}
+	var inserts = Dict()
+	var replace = Dict()
+	var i3 = 0
+	while i3 < ints.length(jumps); i3 += 1 {
+		const parts_ = ints.at(jumps, i3)
+		const e = tuple_ns_pool.at(parts_).f0
+		const int target = tuple_ns_pool.at(parts_).f1
+		const h = dicts.number_id(labels, target)
+		if h == NO_INT || h >= e {
+			continue
+		}
+		if !loop_ok(code_, h, e, labels, jumps) {
+			continue
+		}
+		const slots = loop_slots(code_, h, e)
+		const lent_slots = LentInts(id = slots)
+		if slots == 0 || ints.length(slots) == 0 {
+			continue
+		}
+		const unused2 = promote_function__sort(slots)
+		var brief1 = LentInts(id = 0)
+		var free = promote_function__filter_2(
+			list_joined(
+				ints.to_list(brief1.hold(carriers(code_, h, e, used, labels, jumps))),
+				callee,
+			),
+			taken,
+		)
+		const pre = strs.new()
+		var i4 = 0
+		while i4 < ints.length(slots); i4 += 1 {
+			const s = ints.at(slots, i4)
+			// An inner loop took it already.
+			if promote_function__some(
+				list_joined(
+					ints.to_list(slot_pool.at(s).loads),
+					ints.to_list(slot_pool.at(s).stores),
+				),
+				replace,
+			) {
+				continue
+			}
+			const ld = entry_load(slot_pool.at(s).off)
+			if !has_text(ld) {
+				continue
+			}
+			var c = list_shift_number(ref free)
+			if c == NO_INT {
+				{
+					var r = 16
+					while r <= 31 && c == NO_INT; r += 1 {
+						if !taken.has_id(r) && gap_carrier(code_, h, e, s, r, labels, jumps) {
+							c = r
+						}
+
+					}
+				}
+			}
+			if c == NO_INT {
+				continue
+			}
+			taken.add_id(c)
+			if c < 16 {
+				saved.push(c)
+			}
+			strs.push(
+				pre,
+				(if known_zero(
+					code_,
+					h,
+					slot_pool.at(s).off,
+				) -> "movi v\{c}.2d, #0" else -> text_replace(ld, "#", "q\{c}, [x29, #") + "]"),
+			)
+			const int list = slot_pool.at(s).loads
+			var i5 = 0
+			while i5 < ints.length(list); i5 += 1 {
+				const i6 = ints.number_at(list, i5)
+				const m = regexes.exec(Q_ACCESS_RE, strs.at(code_, i6).copy())
+				const lent_m = LentStrs(id = m)
+				replace.set_id(i6, strs.place("mov v\{strs.at(m, 2)}.16b, v\{c}.16b"))
+			}
+			const int list2 = slot_pool.at(s).stores
+			var i7 = 0
+			while i7 < ints.length(list2); i7 += 1 {
+				const i8 = ints.number_at(list2, i7)
+				const m2 = regexes.exec(Q_ACCESS_RE, strs.at(code_, i8).copy())
+				const lent_m2 = LentStrs(id = m2)
+				replace.set_id(
+					i8,
+					strs.place("\{strs.at(code_, i8)}\n__AFTER__mov v\{c}.16b, v\{strs.at(m2, 2)}.16b"),
+				)
+			}
+		}
+		if strs.length(pre) != 0 {
+			inserts.set_id(h, pre)
+		}
+	}
+	if inserts.size() == 0 {
+		return 0
+	}
+	const out_ = strs.brief(strs.slice(lines, 0, start))
+	var added = 0
+	{
+		var i9 = 0
+		while i9 < strs.length(code_); i9 += 1 {
+			const pre2 = inserts.get_id(i9)
+			if pre2 != 0 {
+				const unused7 = strs.extend(out_, pre2)
+				added += strs.length(pre2)
+			}
+			if saved.length != 0 && strs.place_at(code_, i9) == N_1579 {
+				const list3 = list_made_reverse(saved.copy())
+				var i10 = 0
+				while i10 < list3.length; i10 += 1 {
+					const c2 = list3.at_or(i10, NO_INT)
+					strs.push(out_, "ldr d\{c2}, [sp], #16")
+				}
+				added += saved.length
+			}
+			const r2_place = replace.get_id(i9)
+			const r2 = strs.text(r2_place).copy()
+			switch {
+				case r2_place == 0 {
+					strs.push_place(out_, strs.place_at(lines, start + i9))
+				}
+				case r2.contains("\n__AFTER__") {
+					const parts_2 = strs.take_places(text_split(r2, "\n__AFTER__"))
+					const a = parts_2.at_or(0, 0)
+					const b2 = parts_2.at_or(1, 0)
+					var brief2 = LentStrs(id = 0)
+					const unused8 = strs.extend(out_, brief2.hold(strs.of_places(a, b2)))
+					added += 1
+				}
+				case _ {
+					strs.push_place(out_, r2_place)
+				}
+			}
+			if i9 == 0 && saved.length != 0 {
+				var i11 = 0
+				while i11 < saved.length; i11 += 1 {
+					const c3 = saved.at_or(i11, NO_INT)
+					strs.push(out_, "str d\{c3}, [sp, #-16]!")
+				}
+				added += saved.length
+			}
+
+		}
+	}
+	var brief3 = LentStrs(id = 0)
+	const unused9 = strs.extend(out_, brief3.hold(strs.slice(lines, end)))
+	return make_lines_added_rec2_lines_added(lines = out_, added = added)
+}
+
+pub func promote_function__filter = (List<int> list, int used, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, NO_INT)
+		if !dicts.has_id(used, r) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func promote_function__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (ints_max(slot_pool.at(b).stores) - ints_max(slot_pool.at(a).stores)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func promote_function__filter_2 = (List<int> list, Dict taken, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, NO_INT)
+		if !taken.has_id(r) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func promote_function__some = (List<int> list, Dict replace, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const i2 = list.at_or(i, NO_INT)
+		if replace.has_id(i2) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether pushes can go right after the frame record: every frame pop is
+// followed by a `ret` or a jump (it ends the function's way out, so the
+// restores before it run on every exit), the frame is the `sub sp` and
+// `mov x29, sp` the prologue ends with, and nothing reaches past it into
+// the save area or the caller's arguments, which the pushes move.
+pub func callee_frame_ok = (int code_, out bool) {
+	var kept = ""
+	if STP_FRAME__build_aarch64_asm_vector_slot_promote != strs.text(strs.place_at(code_, 0)) {
+		return false
+	}
+	var frame = -1
+	{
+		var i = 1
+		while i < strs.length(code_); i += 1 {
+			const sub = regexes.exec(
+				regex(307, "^sub sp, sp, #(\\d+)$", ""),
+				strs.at(code_, i).copy(),
+			)
+			const lent_sub = LentStrs(id = sub)
+			if sub != 0 && strs.place_at(code_, i + 1) == N_1534 {
+				frame = text_to_number(strs.at(sub, 1))
+				break
+			}
+			if !regexes.test(
+				regex(
+					888,
+					"^(?:str [dx]\\d+, \\[sp, #-16\\]!|stp [dx]\\d+, [dx]\\d+, \\[sp, #-(?:16|32)\\]!|mov x\\d+, x\\d+)$",
+					"",
+				),
+				strs.at(code_, i),
+			) {
+				return false
+			}
+
+		}
+	}
+	if frame < 0 {
+		return false
+	}
+	{
+		var i2 = 0
+		while i2 < strs.length(code_); i2 += 1 {
+			const t_place = strs.place_at(code_, i2)
+			const t = strs.text(t_place).copy()
+			if t_place == N_1579 && !regexes.test(
+				regex(889, "^(?:ret|b\\s)", ""),
+				(if keep_some(ref kept, strs.at(code_, i2 + 1)) -> kept.copy() else -> ""),
+			) {
+				return false
+			}
+			const list = regexes.match_all(regex(890, "\\[(?:x29|sp), #(\\d+)\\]", "g"), t)
+			const lent_list = LentInts(id = list)
+			var i3 = 0
+			while i3 < ints.length(list); i3 += 1 {
+				const m = ints.at(list, i3)
+				if text_to_number(strs.at(m, 1)) >= frame {
+					return false
+				}
+			}
+
+		}
+	}
+	return true
+}
+
+// v16–v31 registers loop [h, e] can carry a slot in: never named in the
+//  function, or not named in the loop and written before any read on every
+//  way out of it (so the value the carrier destroys is never wanted).
+pub func carriers = (int code_, int h, int e, int used, int labels, int jumps, out int) {
+	const in_loop = dicts.new()
+	const lent_in_loop = LentDict(id = in_loop)
+	{
+		var i = h
+		while i <= e; i += 1 {
+			vector_names(strs.at(code_, i).copy(), in_loop)
+
+		}
+	}
+	var exits = List<int>()
+	var i2 = 0
+	while i2 < ints.length(jumps); i2 += 1 {
+		const parts_ = ints.at(jumps, i2)
+		const from = tuple_ns_pool.at(parts_).f0
+		const int target = tuple_ns_pool.at(parts_).f1
+		if from < h || from > e {
+			continue
+		}
+		const at_ = dicts.number_id(labels, target)
+		if at_ != NO_INT && (at_ < h || at_ > e) {
+			exits.push(at_)
+		}
+	}
+	if !regexes.test(regex(887, "^b\\s", ""), strs.at(code_, e)) {
+		exits.push(e + 1)
+	}
+	const out_ = ints.new()
+	{
+		var r = 16
+		while r <= 31; r += 1 {
+			switch {
+				case !dicts.has_id(used, r) {
+					ints.push(out_, r)
+				}
+				case !dicts.has_id(in_loop, r) && carriers__every(exits, code_, r) {
+					ints.push(out_, r)
+				}
+			}
+
+		}
+	}
+	return out_
+}
+
+pub func carriers__every = (List<int> list, int code_, int r, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const x = list.at_or(i, NO_INT)
+		if !(written_first__build_aarch64_asm_vector_slot_promote(code_, x, r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether v16–v31 register `r`, which loop [h, e] names, can still carry
+// slot `s`: the loop uses it only in a straight run that every load of the
+// slot precedes and every store follows. From the run's first line (a
+// whole write, so the value r held is never read there) to the slot's
+// last store there is no label and no branch, so a path that reaches the
+// run (no label a jump names) passes every store after it, and each
+// store's copy restores r. A
+// path that skips the run never touches r. Either way r holds the slot at
+// each load. Every way out writes r before reading it.
+pub func gap_carrier = (int code_, int h, int e, int s, int r, int labels, int jumps, out bool) {
+	var first = -1
+	var last = -1
+	{
+		var i = h
+		while i <= e; i += 1 {
+			const names_ = dicts.new()
+			const lent_names_ = LentDict(id = names_)
+			vector_names(strs.at(code_, i).copy(), names_)
+			if !dicts.has_id(names_, r) {
+				continue
+			}
+			if first < 0 {
+				first = i
+			}
+			last = i
+
+		}
+	}
+	if first < 0 {
+		return false
+	}
+	if gap_carrier__some(
+		slot_pool.at(s).loads,
+		first,
+	) || gap_carrier__some_2(slot_pool.at(s).stores, last) {
+		return false
+	}
+	if !written_first__build_aarch64_asm_vector_slot_promote(code_, first, r) {
+		return false
+	}
+	const end = ints_max(slot_pool.at(s).stores)
+	const targets = dict_plus_all(Dict(), gap_carrier__map(jumps))
+	{
+		var i2 = first
+		while i2 <= end; i2 += 1 {
+			const t = strs.at(code_, i2).copy()
+			const l = regexes.exec(LABEL_RE__build_aarch64_asm_vector_slot_promote, t)
+			const lent_l = LentStrs(id = l)
+			// A label nothing jumps to (an unrolled loop's leftover) is no way in.
+			if (l != 0 && targets.has_id(strs.place_at(
+				l,
+				1,
+			))) || regexes.test(BRANCH_RE__build_aarch64_asm_vector_slot_promote, t) || regexes.test(regex(891, "^(?:br|ret)\\b", ""), t) {
+				return false
+			}
+
+		}
+	}
+	var exits = List<int>()
+	var i3 = 0
+	while i3 < ints.length(jumps); i3 += 1 {
+		const parts_ = ints.at(jumps, i3)
+		const from = tuple_ns_pool.at(parts_).f0
+		const int target = tuple_ns_pool.at(parts_).f1
+		if from < h || from > e {
+			continue
+		}
+		const at_ = dicts.number_id(labels, target)
+		if at_ != NO_INT && (at_ < h || at_ > e) {
+			exits.push(at_)
+		}
+	}
+	if !regexes.test(regex(887, "^b\\s", ""), strs.at(code_, e)) {
+		exits.push(e + 1)
+	}
+	return gap_carrier__every(exits, code_, r, labels)
+}
+
+pub func gap_carrier__some = (int list, int first, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.number_at(list, i)
+		if i2 >= first {
+			return true
+		}
+	}
+	return false
+}
+
+pub func gap_carrier__some_2 = (int list, int last, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.number_at(list, i)
+		if i2 <= last {
+			return true
+		}
+	}
+	return false
+}
+
+pub func gap_carrier__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const int to = tuple_ns_pool.at(parts_).f1
+		made.push(to)
+	}
+	return mv made
+}
+
+pub func gap_carrier__every = (List<int> list, int code_, int r, int labels, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const x = list.at_or(i, NO_INT)
+		if !(written_first__build_aarch64_asm_vector_slot_promote(code_, x, r, labels)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether every path from `at` fully writes vector register `r` before
+//  reading it. Branches to a known label are followed (a line seen before
+//  on the path counts as "yes": a loop back to it reads nothing new); any
+//  other way out is "no". Without `labels`, a branch is "no".
+pub func written_first__build_aarch64_asm_vector_slot_promote = (
+	int code_,
+	int at_,
+	int r,
+	int labels = 0,
+	int seen = 0,
+	out bool
+) {
+	const seen2 = if seen == 0 -> dicts.brief(dicts.new()) else -> seen
+	{
+		var i = at_
+		while i < strs.length(code_); i += 1 {
+			const t_place = strs.place_at(code_, i)
+			const t = strs.text(t_place).copy()
+			if dicts.has_id(seen2, i) {
+				return true
+			}
+			const unused = dicts.add_id(seen2, i)
+			if t_place == 1 || regexes.test(LABEL_RE__build_aarch64_asm_vector_slot_promote, t) {
+				continue
+			}
+			if regexes.test(
+				regex(434, "^ret\\b", ""),
+				t,
+			) || regexes.test(regex(893, "^bl\\s", ""), t) {
+				return true
+			}
+			const names_ = dicts.new()
+			const lent_names_ = LentDict(id = names_)
+			vector_names(t, names_)
+			if dicts.has_id(names_, r) {
+				const m = regexes.exec(
+					regex(894, "^(\\S+) ([bhsdqv])(\\d+)(\\.\\w+)?(\\[)?", ""),
+					t,
+				)
+				const lent_m = LentStrs(id = m)
+				if m == 0 || text_to_number(strs.at(
+					m,
+					3,
+				)) != r || has_name(strs.place_at(m, 5)) || regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t) || regexes.test(DEST_READ, t) {
+					return false
+				}
+				if regexes.test(regex(886, "^(?:fcmp|fcmpe|cmp|tst)\\b", ""), t) {
+					return false
+				}
+				const rest = dicts.new()
+				const lent_rest = LentDict(id = rest)
+				vector_names(text_slice(t, text_length_or_none(strs.at(m, 0))), rest)
+				return !dicts.has_id(rest, r)
+			}
+			if regexes.test(regex(895, "^(?:b|br|cbn?z|tbn?z)\\b|^b\\.", ""), t) {
+				const br = regexes.exec(BRANCH_RE__build_aarch64_asm_vector_slot_promote, t)
+				const lent_br = LentStrs(id = br)
+				const to = (if br != 0 && labels != 0 -> dicts.number_id(
+					labels,
+					strs.place_at(br, 1),
+				) else -> NO_INT)
+				if to == NO_INT {
+					return false
+				}
+				if !written_first__build_aarch64_asm_vector_slot_promote(
+					code_,
+					to,
+					r,
+					labels,
+					seen2,
+				) {
+					return false
+				}
+				if regexes.test(regex(887, "^b\\s", ""), t) {
+					return true
+				}
+			}
+
+		}
+	}
+	return false
+}
+
+// Whether the 16 frame bytes at x29+`off` are known zero on the way into
+// loop header `h`: walking back through the straight run before it
+// (conditional branches fall through into it), the last store to each byte
+// is of `xzr`/`wzr`. A label, a call, a store the frame can't place, or a
+// write to x29 ends the walk; a byte it hasn't settled by then is unknown.
+pub func known_zero = (int code_, int h, int off, out bool) {
+	var settled = Dict()
+	{
+		var i = h - 1
+		while i >= 0; i -= 1 {
+			const t_place = strs.place_at(code_, i)
+			const t = strs.text(t_place).copy()
+			if t_place == 1 {
+				continue
+			}
+			// A conditional branch's fall-through is the run's only way on; a
+			// label is another way in.
+			if regexes.test(regex(896, "^b\\.|^(?:cbn?z|tbn?z)\\b", ""), t) {
+				continue
+			}
+			if regexes.test(
+				LABEL_RE__build_aarch64_asm_vector_slot_promote,
+				t,
+			) || regexes.test(regex(897, "^(?:b|bl|blr|br|ret|svc)\\b", ""), t) {
+				return false
+			}
+			if regexes.test(
+				regex(898, "^\\S+ (?:x29|w29)\\b", ""),
+				t,
+			) && !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t) {
+				return false
+			}
+			if !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t) {
+				continue
+			}
+			const mem = regexes.exec(MEM_RE__build_aarch64_asm_vector_slot_promote, t)
+			const lent_mem = LentStrs(id = mem)
+			if mem == 0 || strs.place_at(
+				mem,
+				1,
+			) != N_x29 || regexes.test(regex(268, "\\]!|\\], #", ""), t) {
+				return false
+			}
+			const at_ = (if strs.place_at(mem, 2) != 0 -> text_to_number(strs.at(mem, 2)) else -> 0)
+			const w = store_width(t)
+			const zero_ = regexes.test(
+				regex(899, "^st(?:u?r[bh]?|p) (?:[xw]zr)(?:, [xw]zr)?, \\[", ""),
+				t,
+			)
+			{
+				var b = number_max(at_, off)
+				while b < number_min(at_ + w, off + 16); b += 1 {
+					if settled.has_id(b) {
+						continue
+					}
+					if !zero_ {
+						return false
+					}
+					settled.add_id(b)
+
+				}
+			}
+			if settled.size() == 16 {
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+// `ldur q?, #off` / `ldr` spelling for the entry load, or null when the
+//  offset fits neither form.
+pub func entry_load = (int off, out string) {
+	if off >= (-256) && off <= 255 {
+		return "ldur #\{off}"
+	}
+	if off >= 0 && modulo(off, 16) == 0 && off <= 65520 {
+		return "ldr #\{off}"
+	}
+	return NO_STR.copy()
+}
+
+pub func loop_ok = (int code_, int h, int e, int labels, int jumps, out bool) {
+	if h == 0 {
+		return false
+	}
+	{
+		var j = h - 1
+		while j >= 0; j -= 1 {
+			if strs.place_at(code_, j) == 1 {
+				continue
+			}
+			if regexes.test(
+				regex(900, "^(?:b|br|ret)\\b", ""),
+				strs.at(code_, j),
+			) && !strs.at(code_, j).starts_with("b.") {
+				return false
+			}
+			break
+
+		}
+	}
+	var i = 0
+	while i < ints.length(jumps); i += 1 {
+		const parts_ = ints.at(jumps, i)
+		const from = tuple_ns_pool.at(parts_).f0
+		const int target = tuple_ns_pool.at(parts_).f1
+		const at_ = dicts.number_id(labels, target)
+		if at_ == NO_INT {
+			continue
+		}
+		const inside_target = at_ >= h && at_ <= e
+		const inside_from = from >= h && from <= e
+		if inside_target && !inside_from {
+			return false
+		}
+	}
+	{
+		var i2 = h
+		while i2 <= e; i2 += 1 {
+			const t_place = strs.place_at(code_, i2)
+			const t = strs.text(t_place).copy()
+			if regexes.test(regex(404, "^(?:bl|blr|svc|br)\\b", ""), t) {
+				return false
+			}
+			// The frame pop on a return path leaves the loop with it.
+			const pops = t_place == N_1579 && strs.place_at(code_, i2 + 1) == N_ret
+			if regexes.test(
+				regex(898, "^\\S+ (?:x29|w29)\\b", ""),
+				t,
+			) && !regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t) && !pops && !regexes.test(regex(901, "^(?:cmp|cmn|tst)\\b", ""), t) {
+				return false
+			}
+			if regexes.test(regex(902, "\\[x29[^\\]]*\\]!|\\[x29\\], #", ""), t) {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+// The loop's 16-byte frame slots read through `ldr q` and written only by
+//  exact `str q`, or null when some store can't be placed in the frame.
+pub func loop_slots = (int code_, int h, int e, out int) {
+	// Frame bases, in program order: what each register holds is known
+	// from its `add xK, x29, #c` until it is written again or a label
+	// (another way in) is reached.
+	var known_ = Dict()
+	var slots = Dict()
+	var stores = List<int>()
+	{
+		var i = h + 1
+		while i <= e; i += 1 {
+			const t = strs.at(code_, i).copy()
+			if regexes.test(LABEL_RE__build_aarch64_asm_vector_slot_promote, t) {
+				known_.clear()
+				continue
+			}
+			const a = regexes.exec(ADD_FRAME_RE, t)
+			const lent_a = LentStrs(id = a)
+			if a != 0 {
+				known_.set_id(strs.place_at(a, 1), text_to_number(strs.at(a, 2)))
+				continue
+			}
+			const mem = regexes.exec(MEM_RE__build_aarch64_asm_vector_slot_promote, t)
+			const lent_mem = LentStrs(id = mem)
+			if mem != 0 {
+				const is_store = regexes.test(STORE_RE__build_aarch64_asm_vector_slot_promote, t)
+				const base = strs.place_at(mem, 1)
+				const resolved = (if base == N_x29 -> 0 else -> known_.number_id(base))
+				if resolved == NO_INT {
+					if is_store {
+						return 0
+					}
+				} else {
+					const off = resolved + (if strs.place_at(
+						mem,
+						2,
+					) != 0 -> text_to_number(strs.at(mem, 2)) else -> 0)
+					if is_store {
+						stores.push(new_tuple_nnn(i, off, store_width(t)))
+					}
+					const q = regexes.exec(Q_ACCESS_RE, t)
+					const lent_q = LentStrs(id = q)
+					if q != 0 {
+						var s = slots.get_id(off)
+						if s == 0 {
+							slots.set_id(
+								off,
+								keep(
+									ref s,
+									make_slot(
+										off = off,
+										loads = ints.brief(ints.new()),
+										stores = ints.brief(ints.new()),
+									),
+								),
+							)
+						}
+						ints.push(
+							(if (strs.place_at(
+								q,
+								1,
+							) != 0 && strs.at(q, 1).starts_with("st")) -> (slot_pool.at(s).stores as int) else -> (slot_pool.at(s).loads as int)),
+							i,
+						)
+					}
+				}
+			}
+			const list = written_x__build_aarch64_asm_vector_slot_promote(t)
+			var i2 = 0
+			while i2 < list.length; i2 += 1 {
+				const d = list.at_or(i2, 0)
+				const unused3 = known_.delete_id(d)
+			}
+
+		}
+	}
+	const out_ = ints.new()
+	var entry = slots.next(-1)
+	while entry >= 0; entry = slots.next(entry) {
+		const s2 = slots.value(entry)
+		if ints.length(slot_pool.at(s2).loads) == 0 || ints.length(slot_pool.at(s2).stores) == 0 {
+			continue
+		}
+		const own = dict_plus_all(Dict(), ints.to_list(slot_pool.at(s2).stores))
+		const clash = loop_slots__some(stores, own, s2)
+		if clash {
+			continue
+		}
+		if loop_slots__some_2(out_, s2) {
+			continue
+		}
+		ints.push(out_, s2)
+	}
+	return out_
+}
+
+pub func loop_slots__some = (List<int> list, Dict own, int s, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const i2 = tuple_nnn_pool.at(parts_).f0
+		const off = tuple_nnn_pool.at(parts_).f1
+		const w = tuple_nnn_pool.at(parts_).f2
+		if !own.has_id(i2) && off < (slot_pool.at(s).off + 16) && slot_pool.at(s).off < (off + w) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func loop_slots__some_2 = (int list, int s, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if slot_pool.at(o).off < (slot_pool.at(s).off + 16) && slot_pool.at(s).off < (slot_pool.at(o).off + 16) {
+			return true
+		}
+	}
+	return false
+}

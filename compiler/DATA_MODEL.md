@@ -94,7 +94,7 @@ step the samples must still match the TypeScript version on all three backends.
 
 ## Evidence
 
-The hand-written tokenizer and parser in `src/` already work this way. On 144,000
+A tokenizer and parser written by hand first (in git at `13ffb7322`) work this way. On 144,000
 lines they take 0.25 s, against 0.46 s for the TypeScript ones once warm.
 
 That is speed only. Its nodes are not compact: ten parses held 5.9 GB, about 770

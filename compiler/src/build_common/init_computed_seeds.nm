@@ -1,0 +1,265 @@
+import System
+import check
+import check::utils
+import nodes
+import runtime
+
+pub func is_plain_string_field = (int field, out bool) {
+	return (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && !type_pool.at(node_pool.at(field).type_).is_ref && type_is_array(node_pool.at(field).type_) != TRI_TRUE && type_is_view(node_pool.at(field).type_) != TRI_TRUE
+}
+
+// The `(field, rhs)` of a `self.<field> = <rhs>` write, or undefined.
+pub func self_string_field_write = (int node, int string_fields, out int) {
+	if (node_pool.at(node).node_type as int) != N_assign {
+		return 0
+	}
+	const int lhs = node_pool.at(node).left_value
+	if (node_pool.at(lhs).node_type as int) != N_access {
+		return 0
+	}
+	const access = lhs
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+		return 0
+	}
+	const int target = node_pool.at(access).target
+	if (node_pool.at(target).node_type as int) != N_value || (node_pool.at(target).value_text as int) != N_self {
+		return 0
+	}
+	const field = (if node_pool.at((node_pool.at(access).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(access).access as int)).name).copy() else -> "")
+	if !dicts.has_id(string_fields, strs.find_place(field)) {
+		return 0
+	}
+	return make_field_rhs_rec_field_rhs(
+		field = strs.place(field),
+		rhs = (node_pool.at(node).right_value as int),
+	)
+}
+
+// Visit every AST node reachable from `value` — through arrays AND
+//  single-node properties — skipping `parent`/`scope` back-references and NOT
+//  descending INTO nested `func`/`struct`/`trait` declarations.
+pub func walk__build_common_init_computed_seeds = (int value, func(int) cb) {
+	if !mixed.truthy(value) || mixed.kind_at(value) != N_object {
+		return
+	}
+	if mixed.is_array(value) {
+		const list = mixed.items(value)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const item = ints.at(list, i)
+			walk__build_common_init_computed_seeds(item, cb)
+		}
+		return
+	}
+	const n = mixed.as_node(value)
+	const is_boundary = (node_pool.at(n).node_type as int) == N_func || (node_pool.at(n).node_type as int) == N_struct || (node_pool.at(n).node_type as int) == N_trait
+	if node_pool.at(n).node_type != 0 {
+		cb(n)
+	}
+	if is_boundary {
+		return
+	}
+	const list2 = object_keys(value)
+	const lent_list2 = LentStrs(id = list2)
+	var i2 = 0
+	while i2 < strs.length(list2); i2 += 1 {
+		const key = strs.place_at(list2, i2)
+		if key == N_parent || key == N_scope || key == N_node_type {
+			continue
+		}
+		walk__build_common_init_computed_seeds(object_get(value, key), cb)
+	}
+}
+
+pub func collect_init_string_writes = (int struct_node, int init, out int) {
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentStrs(id = 0)
+	const string_fields = add_strs(
+		dicts.new(),
+		brief2.hold(validate_field_set__map(brief1.hold(collect_init_string_writes__filter(node_extra_pool.at(struct_node).fields)))),
+	)
+	const lent_string_fields = LentDict(id = string_fields)
+	const top_level = dicts.brief(dicts.new())
+	const nested = dicts.brief(dicts.new())
+	const int list = node_shared_pool.at(init).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		const write_ = self_string_field_write(stmt_, string_fields)
+		if write_ != 0 {
+			collect_init_string_writes__add(
+				top_level,
+				field_rhs_rec_pool.at(write_).field,
+				field_rhs_rec_pool.at(write_).rhs,
+			)
+			continue
+		}
+		walk__build_common_init_computed_seeds(mixed.node(stmt_), func(int a0) {
+				collect_init_string_writes__each(string_fields, nested, a0)
+			})
+	}
+	return make_init_string_writes_top_level_nested(top_level = top_level, nested = nested)
+}
+
+pub func collect_init_string_writes__filter = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if is_plain_string_field(ints.at(list, i)) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func collect_init_string_writes__add = (int m, int field, int rhs) {
+	const list = dicts.get_id(m, field)
+	if list != 0 {
+		ints.push(list, rhs)
+	} else {
+		const unused = dicts.set_id(m, field, ints.with(ints.new(), rhs))
+	}
+}
+
+pub func collect_init_string_writes__each = (int string_fields, int nested, int n) {
+	const nested_write = self_string_field_write(n, string_fields)
+	if nested_write != 0 {
+		collect_init_string_writes__add(
+			nested,
+			field_rhs_rec_pool.at(nested_write).field,
+			field_rhs_rec_pool.at(nested_write).rhs,
+		)
+	}
+}
+
+// The plain string fields of `struct_node` that its custom `#init` COMPUTES as
+// a definitely-heap-mv value: for EVERY `#init` overload, the field is
+// either written at least once as a DIRECT body statement with every write
+// (direct or nested) passing `is_owned_heap` — or never written and its
+// DEFAULT also passes `is_owned_heap` (the overload leaves the default in
+// place). A param-alias seed (`self.a = s`) never qualifies: the seed borrows
+// the caller's argument temp, so it must never be recorded or freed.
+//
+// Binding sites record qualifying fields (scope exit frees the computed seed;
+// a displaced store reclaims it); override sites treat them as displaced (the
+// raw override store orphans the computed buffer). A param-alias seed or a
+// conditional computed write over a rodata default leaves a path holding a
+// non-heap value — such fields stay unqualified (bounded leak on the write
+// path, never an invalid free).
+pub func init_computed_heap_string_fields = (int struct_node, int is_owned_heap, out int) {
+	var kept = 0
+	const result = dicts.new()
+	const inits = check_struct_node__filter(node_extra_pool.at(struct_node).functions)
+	if inits.length == 0 {
+		return result
+	}
+	const int list = node_extra_pool.at(struct_node).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if !is_plain_string_field(field) {
+			continue
+		}
+		const default_is_heap = node_pool.at(field).value != 0 && call_held_n_b(
+			is_owned_heap,
+			node_pool.at(field).value,
+		)
+		var written_somewhere = false
+		var qualifies = true
+		var i2 = 0
+		while i2 < inits.length; i2 += 1 {
+			const init = inits.at_or(i2, 0)
+			const writes_ = collect_init_string_writes(struct_node, init)
+			var brief1 = LentInts(id = 0)
+			const direct_ = (if keep(
+				ref kept,
+				dicts.get_id(
+					init_string_writes_pool.at(writes_).top_level,
+					node_pool.at(field).name,
+				),
+			) != 0 -> kept else -> brief1.hold(ints.new()))
+			const all = list_joined(
+				ints.to_list(direct_),
+				ints.to_list(dicts.get_id(
+					init_string_writes_pool.at(writes_).nested,
+					node_pool.at(field).name,
+				)),
+			)
+			if all.length == 0 {
+				// This overload never writes the field: the default stays — it
+				// must own heap on its own for the field to be definitely heap.
+				if !default_is_heap {
+					qualifies = false
+					break
+				}
+				continue
+			}
+			written_somewhere = true
+			if !init_computed_heap_string_fields__every(all, is_owned_heap) {
+				qualifies = false
+				break
+			}
+			// Every path leaves heap: a DIRECT write dominates (every path
+			// stores a computed heap value), or an unconditional-heap default
+			// covers the no-write paths of nested-only writes.
+			if ints.length(direct_) == 0 && !default_is_heap {
+				qualifies = false
+				break
+			}
+		}
+		if qualifies && written_somewhere {
+			const unused = dicts.add_id(result, node_pool.at(field).name)
+		}
+	}
+	return result
+}
+
+pub func init_computed_heap_string_fields__every = (List<int> list, int is_owned_heap, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const expr_ = list.at_or(i, 0)
+		if !(call_held_n_b(is_owned_heap, expr_)) {
+			return false
+		}
+	}
+	return true
+}
+
+// The write-site half: does THIS custom-`#init` write to `self.<field>`
+// displace a heap-mv DEFAULT seed that must be reclaimed ahead of the
+// store? True only for the field's first write in the body (the displaced
+// value is then statically the default — later writes displace values whose
+// ownership the init cannot know, and keep the status quo). Marks the field
+// reclaimed on true so a second write never frees what the first stored.
+//
+// Sound even for conditional first writes: the free rides in the same branch
+// as the store, and the displaced value is still the default at that point.
+pub func claim_init_default_seed_reclaim = (
+	int status,
+	int field_name,
+	func(int, out bool) is_owned_heap,
+	out bool
+) {
+	if (node_pool.at((status_pool.at(status).current_function as int)).name as int) != N_983 || status_pool.at(status).current_struct == 0 {
+		return false
+	}
+	if dicts.has_id(status_pool.at(status).init_default_reclaimed_fields, field_name) {
+		return false
+	}
+	const field = swapped_field__find(
+		node_extra_pool.at((status_pool.at(status).current_struct as int)).fields,
+		field_name,
+	)
+	if field == 0 || node_pool.at(field).value == 0 || !is_plain_string_field(field) {
+		return false
+	}
+	if !is_owned_heap(node_pool.at(field).value) {
+		return false
+	}
+	if status_pool.at(status).init_default_reclaimed_fields == 0 {
+		status_pool.edit(status).init_default_reclaimed_fields = dicts.new() as int32
+	}
+	const unused = dicts.add_id(status_pool.at(status).init_default_reclaimed_fields, field_name)
+	return true
+}

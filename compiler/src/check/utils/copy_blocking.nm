@@ -1,0 +1,34 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Whether a container instantiated on this type argument can't copy its
+// stored values: copying would share them between the source and the copy,
+// and both would free them (a double free). That's an owning class or trait
+// instance (no clone, unless it's a `Box<T>`, whose wrapper is cloned), or an
+// owning value struct with no deep copy (neither synthesized nor
+// `Copyable`). A `string` gets its own bytes.
+//
+// `name` is the argument as written (`Animal`); `mono` is the struct a
+// container stores (a generic-argument wrapper like `_Opt_string`, or the
+// mono name `List_int`), defaulting to `name`.
+pub func type_arg_blocks_copy = (string name, int status, string mono = NO_STR, out bool) {
+	const mono2 = if mono == NO_STR -> name.copy() else -> mono.copy()
+	if !has_text(name) || name == "string" {
+		return false
+	}
+	if is_box_type(strs.find_place(name), status_pool.at(status).structs) {
+		return false
+	}
+	if has_text(mono2) && element_copy_struct(
+		strs.find_place(mono2),
+		status_pool.at(status).structs,
+	) != 0 {
+		return false
+	}
+	return is_owning_ref_type(
+		strs.find_place(name),
+		status,
+	) || (!(!has_text(mono2)) && is_owning_struct_type_requiring_move(new_type(strs.place(mono2)), status))
+}

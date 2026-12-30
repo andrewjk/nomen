@@ -1,0 +1,60 @@
+import System
+import runtime
+
+// `-Wunused-parameter` hygiene: the casts a function's body starts with. A
+// body that never names a parameter (a monomorph whose `#if` arm folded away
+// for this T, an empty default method, a raw C body that ignores `self`) gets
+// a `(void)p;` for it. The names come from the emitted signature (so hidden
+// params like `_ret_has` and `<p>_has` are covered too); a word-match over the
+// body text is conservative — a stray mention only skips the cast.
+pub func mark_unused_params = (string signature, string emitted, out string) {
+	const open = signature.index_of("(")
+	const close = signature.last_index_of(")")
+	if open < 0 || close <= open {
+		return ""
+	}
+	var parts_ = List<int>()
+	var depth = 0
+	var cur = ""
+	const list = text_slice(signature, open + 1, close)
+	var i = 0
+	while i < list.length; i += 1 {
+		const ch = text_at(list, i)
+		if ch == "(" {
+			depth += 1
+		}
+		if ch == ")" {
+			depth -= 1
+		}
+		if ch == "," && depth == 0 {
+			parts_.push(strs.place(cur))
+			cur = ""
+		} else {
+			cur += ch
+		}
+	}
+	parts_.push(strs.place(cur))
+	// A folded-away `#if 0` arm (a raw block for another target) names the
+	// params without using them.
+	const body = regexes.replace(regex(190, "^#if 0$[\\s\\S]*?^#endif$", "gm"), emitted, "")
+	var casts = ""
+	var i2 = 0
+	while i2 < parts_.length; i2 += 1 {
+		const part = strs.text(parts_.at_or(i2, 0)).copy()
+		const fn_ptr = regexes.match(regex(191, "\\(\\s*\\*\\s*([A-Za-z_]\\w*)\\s*\\)", ""), part)
+		const lent_fn_ptr = LentStrs(id = fn_ptr)
+		const plain_ = regexes.match(
+			regex(192, "([A-Za-z_]\\w*)\\s*(\\[[^\\]]*\\]\\s*)*$", ""),
+			text_trim(part),
+		)
+		const lent_plain_ = LentStrs(id = plain_)
+		const name = (if fn_ptr != 0 -> strs.at(fn_ptr, 1).copy() else -> strs.at(plain_, 1).copy())
+		if !has_text(name) || name == "void" || text_trim(part) == name {
+			continue
+		}
+		if !regexes.test(regexes.compile("\\b\{name}\\b", ""), body) {
+			casts += "(void)\{name};\n"
+		}
+	}
+	return casts.copy()
+}

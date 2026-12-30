@@ -1,0 +1,242 @@
+import System
+import build_c::utils
+import check::utils
+import nodes
+import runtime
+
+pub func check_function_parameter_node = (int param, int status, bool is_library_scope = false) {
+	report_must_end_holder(node_pool.at(param).type_, status, node_pool.at(param).start)
+	// STRUCT_PLAN_3 B2/T2: `Box<T>` is OWNING — a bare Box parameter would
+	// alias the pointee across the boundary. It must be declared `mv`
+	// (transfer) or `ref` (a mutable borrow of the handle itself).
+	if has_name(type_pool.at((node_pool.at(param).type_ as int)).name) && !type_pool.at(node_pool.at(param).type_).is_ref && type_is_array(node_pool.at(param).type_) != TRI_TRUE && is_box_type(
+		type_pool.at((node_pool.at(param).type_ as int)).name,
+		status_pool.at(status).structs,
+	) && !node_shared_pool.at(param).is_moved && !parameter_node_pool.at(param).type_is_inferred && !status_pool.at(status).is_library_instance {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"box_parameter_needs_mv",
+			"Box parameter '\{(if node_pool.at(param).name != 0 -> strs.text(node_pool.at(param).name).copy() else -> strs.text(type_pool.at((node_pool.at(param).type_ as int)).name).copy())}' must be declared `mv` (boxing owns its pointee) or `ref`",
+			(if node_shared_pool.at(param).type_start != NO_INT -> node_shared_pool.at(param).type_start else -> node_pool.at(param).start),
+		)
+	}
+	switch {
+		case parameter_node_pool.at(param).is_variadic {
+			if !has_name(type_pool.at((node_pool.at(param).type_ as int)).name) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"variadic_parameter_requires",
+					"Variadic parameter requires a type",
+					node_pool.at(param).start,
+				)
+				return
+			}
+			const unused = check_type_exists(
+				node_pool.at(param).type_,
+				status,
+				node_shared_pool.at(param).type_start,
+			)
+			// Variadic tuple: `...[int, string]` materializes the tuple struct and
+			// marks the type as an array of that struct (one tuple per arg group)
+			const was_tuple = (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_tuple && !(!has_number(ints.length_or_none(type_pool.at((node_pool.at(param).type_ as int)).tuple_types)))
+			node_pool.edit(param).type_ = materialize_type(
+				node_pool.at(param).type_,
+				status,
+			) as int32
+			if was_tuple {
+				parameter_node_pool.edit(param).is_variadic_tuple = true
+			}
+			type_set_is_array(node_pool.at(param).type_, true)
+		}
+		case has_name(type_pool.at((node_pool.at(param).type_ as int)).name) {
+			const unused2 = check_type_exists(
+				node_pool.at(param).type_,
+				status,
+				node_shared_pool.at(param).type_start,
+			)
+			node_pool.edit(param).type_ = materialize_type(
+				node_pool.at(param).type_,
+				status,
+			) as int32
+			// Lockdown: `ptr T` params are System-library-only. Signatures are
+			// the API boundary, so this keys on the library scope (not the
+			// in_unsafe flag — the library's own convention is plain `func` with
+			// an inner `unsafe { }` block, which does not raise in_unsafe here).
+			if type_pool.at(node_pool.at(param).type_).is_pointer && !is_library_scope {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"ptr_reserved",
+					"'ptr' parameters are reserved for the System library — raw pointer manipulation is not available to user code",
+					(if node_shared_pool.at(param).type_start != NO_INT -> node_shared_pool.at(param).type_start else -> node_pool.at(param).start),
+				)
+			}
+			// A generic container used only as a parameter type (e.g.
+			// `List<string> xs` with no `List<string>()` construction elsewhere)
+			// would never be monomorphized, leaving the signature as a bare
+			// incomplete `struct List`. Materialize it here so build/codegen
+			// resolves `List_string`.
+			instantiate_generic_type(node_pool.at(param).type_, status)
+		}
+	}
+	// `var`/`cp` parameters are not supported: a `var` param mutates the
+	// caller's value (for classes, the shared instance) WITHOUT requiring any
+	// acknowledgment at the call site, so a `const` can be silently mutated
+	// through it. Mutation that the caller observes must go through `ref`,
+	// which forces an explicit `ref` at the call site. For a mutable scratch
+	// copy that the caller never sees, take the param read-only and declare a
+	// local `var` inside the body. (`mv`, `ref`, and `self` params set
+	// declaration="var" too but are distinguished by is_moved / type.is_ref /
+	// is_self_param and are excluded here.)
+	//
+	// EXCEPTION — pass-by-value mv structs: a parameter of a concrete
+	// value struct whose only ownership is its direct string fields is fully
+	// owned by the callee (the call boundary materializes a private,
+	// uniformly heap-owned copy), so a `var` param of that shape can never
+	// reach the caller's storage — the ban's premise is gone and field
+	// writes stay local by construction.
+	if (node_pool.at(param).declaration as int) == N_var && !node_shared_pool.at(param).is_moved && !parameter_node_pool.at(param).is_self_param && !type_pool.at(node_pool.at(param).type_).is_ref && !is_pass_by_value_owning_struct(
+		node_pool.at(param).type_,
+		status,
+	) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"var_parameters_not_allowed",
+			"'var' parameters are not allowed — use 'ref' to mutate the caller's value (with 'ref' at the call site), or take it read-only and make a local 'var' copy",
+			node_pool.at(param).start,
+		)
+	}
+	// mv is for class types, trait types, and mv value structs
+	// (List/Map/Buffer/… — anything whose byte-copy would double-free, so the
+	// mv transfers the backing storage). A trait-typed value is a reference
+	// to a heap instance (a pointer with a vtable), so `mv Trait` transfers
+	// ownership exactly like `mv Class` — the callee destroys it through
+	// the trait's `<Trait>_destroy` shim. Type parameters (T, U, …) are
+	// allowed since the actual type isn't known until monomorphization; when
+	// a generic is instantiated with a non-mv type, mv silently becomes
+	// a no-op. The shared mv_rule predicate enforces the same rule at
+	// fields, bindings, and stores. A monomorphized clone's re-check
+	// (is_mono_body_recheck) stands down: the substituted `mv T` param is
+	// the template's already-validated declaration replayed against a
+	// concrete type, where the no-op degradation governs.
+	if node_shared_pool.at(param).is_moved && !status_pool.at(status).is_mono_body_recheck {
+		const mv_error = mv_type_error(node_pool.at(param).type_, status)
+		if has_text(mv_error) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"mv_not_allowed_for_type",
+				mv_error,
+				node_pool.at(param).start,
+			)
+		}
+	}
+	if parameter_node_pool.at(param).is_variadic && parameter_node_pool.at(param).default_value != 0 {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"variadic_parameter_cannot_default",
+			"Variadic parameter cannot have a default value",
+			node_pool.at(param).start,
+		)
+		return
+	}
+	stamp_null_wrapper(param, status)
+	if parameter_node_pool.at(param).default_value != 0 {
+		if !check_node(parameter_node_pool.at(param).default_value, status) {
+			return
+		}
+		check_type_and_value_match(
+			node_pool.at(param).type_,
+			type_from_value_node(parameter_node_pool.at(param).default_value, status),
+			coercion_value(
+				parameter_node_pool.at(param).default_value,
+				status,
+				node_pool.at(param).type_,
+			),
+			status,
+			parameter_node_pool.at(param).default_value_start,
+			"param default",
+		)
+		if !has_name(type_pool.at((node_pool.at(param).type_ as int)).name) {
+			node_pool.edit(param).type_ = type_from_value_node(
+				parameter_node_pool.at(param).default_value,
+				status,
+			) as int32
+		}
+	}
+	// A parameter may shadow a global, wherever that is declared: whether a
+	// global from another file has been checked yet depends on the order the
+	// files are joined in. So only a clash with a local `var` counts, or a
+	// duplicate parameter.
+	if check_function_parameter_node__some(status_pool.at(status).values, param) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"parameter_already_declared",
+			"Parameter already declared: \{strs.text(node_pool.at(param).name)}",
+			node_pool.at(param).start,
+		)
+	}
+	const bound = make_stack_value_7(
+		declaration = (if (node_pool.at(param).declaration as int) == N_var || parameter_node_pool.at(param).is_variadic || is_pass_by_value_owning_struct(
+			node_pool.at(param).type_,
+			status,
+		) -> N_var else -> (node_pool.at(param).declaration as int)),
+		name = (node_pool.at(param).name as int),
+		type_ = (node_pool.at(param).type_ as int),
+		is_set = TRI_TRUE,
+		is_null = (if type_pool.at(node_pool.at(param).type_).is_nullable -> true else -> false),
+		is_param = true,
+		is_moved = node_shared_pool.at(param).is_moved,
+	)
+	ints.push(status_pool.at(status).values, bound)
+	// Declared field set (FIELD_EFFECTS.md): the named fields must exist on
+	// the aliased struct — a typo would silently narrow nothing.
+	if parameter_node_pool.at(param).field_set != 0 {
+		validate_field_set(param, status)
+	}
+	// Type-check the constraint expression (if any)
+	if node_shared_pool.at(param).constraint != 0 {
+		// (It is about the value: there is nothing to prove of a null.)
+		const is_null_ = tri(stack_value_pool.at(bound).is_null)
+		stack_value_pool.edit(bound).is_null = false
+		const unused3 = check_node(node_shared_pool.at(param).constraint, status)
+		stack_value_pool.edit(bound).is_null = is_null_ == TRI_TRUE
+		const constraint_type = type_from_value_node(node_shared_pool.at(param).constraint, status)
+		if has_name(type_pool.at(constraint_type).name) && (type_pool.at(constraint_type).name as int) != N_bool {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"constraint_not_bool",
+				"Constraint must be a boolean expression, got \{strs.text(type_pool.at(constraint_type).name)}",
+				node_pool.at(node_shared_pool.at(param).constraint).start,
+			)
+		}
+		// Translate the constraint into flow-sensitive bounds on this parameter.
+		// E.g. `int i: i >= 0 && i < self.length` sets i.lower_bound_expr = "0"
+		// and i.upper_bound_expr = "self.length", so calls inside the body can
+		// verify constraints like `i < self.cap` if cap == length is known.
+		apply_bounds(node_shared_pool.at(param).constraint, status)
+		// Writing through a `ref` has to leave the caller a value that satisfies
+		// it. (On `self` it is what the method needs, not what it leaves.)
+		if type_pool.at(node_pool.at(param).type_).is_ref && !parameter_node_pool.at(param).is_self_param {
+			stack_value_pool.edit(bound).constraint = ((node_shared_pool.at(param).constraint as int)) as int32
+		}
+		const int parts_ = node_pool.at(param).type_
+		const int name = type_pool.at(parts_).name
+		const is_plain_ = type_is_array(node_pool.at(param).type_) != TRI_TRUE && (is_scalar_type(name) || name == N_string)
+		if is_plain_ && !type_pool.at(node_pool.at(param).type_).is_ref && (stack_value_pool.at(bound).declaration as int) == N_const {
+			stack_value_pool.edit(bound).known_terms = terms_about(
+				node_shared_pool.at(param).constraint,
+				strs.text(node_pool.at(param).name).copy(),
+			) as int32
+		}
+	}
+}
+
+pub func check_function_parameter_node__some = (int list, int param, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at(param).name as int) && (stack_value_pool.at(v).declaration as int) != N_const && !stack_value_pool.at(v).is_global {
+			return true
+		}
+	}
+	return false
+}

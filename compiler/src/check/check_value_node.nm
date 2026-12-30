@@ -1,0 +1,389 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// Names other languages use for values Nomen spells differently.
+pub var FOREIGN_VALUES = 0
+
+pub func init_check_value_node = () {
+	FOREIGN_VALUES = dicts.of_pairs(
+		N_nil,
+		N_1230,
+		N_None,
+		N_1230,
+		N_NULL,
+		N_1230,
+		N_nullptr,
+		N_1230,
+		N_undefined,
+		N_1230,
+		N_True,
+		N_1236,
+		N_False,
+		N_1238,
+		N_this,
+		N_1240,
+	)
+}
+
+pub func check_value_node = (int node, int status, out bool) {
+	// The checker-synthesized zeroed-struct swap value: `type` already names
+	// the struct — never re-resolve the "0" payload as an int literal.
+	if value_node_pool.at(node).is_struct_zero {
+		return true
+	}
+	if (node_pool.at(node).value_text as int) == N_null {
+		node_pool.edit(node).type_ = new_type(N_null, true) as int32
+		type_pool.edit(node_pool.at(node).type_).is_nullable = true
+		return true
+	}
+	if strs.text(node_pool.at(node).value_text).starts_with(".") && strs.text(node_pool.at(node).value_text).length > 1 && !strs.text(node_pool.at(node).value_text).starts_with("..") {
+		return check_enum_shorthand(node, status)
+	}
+	const resolved = type_from_value(
+		strs.text(node_pool.at(node).value_text).copy(),
+		status,
+		strs.text(node_extra_pool.at(node).qualifier).copy(),
+		node_pool.at(node).start,
+	)
+	switch {
+		case has_name(type_pool.at(resolved).name) {
+			node_pool.edit(node).type_ = resolved as int32
+		}
+		case !has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
+			// A nested function reads an enclosing function's literal const
+			// declared below it, as a root function reads a root const.
+			const outer = (if status_pool.at(status).is_assignment_target -> 0 else -> enclosing_const_declaration(
+				node_pool.at(node).value_text,
+				status,
+			))
+			if outer != 0 {
+				const literal_ = const_literal(outer)
+				node_pool.edit(node).value_text = strs.place(literal_) as int32
+				node_pool.edit(node).type_ = ((if has_name(type_pool.at((node_pool.at(outer).type_ as int)).name) -> (node_pool.at(outer).type_ as int) else -> type_from_value(
+					literal_,
+					status,
+				))) as int32
+				return true
+			}
+			if strs.text(node_pool.at(node).value_text).starts_with("#") && strs.text(node_pool.at(node).value_text).length > 1 {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"unknown_comptime_entry",
+					"Unknown comptime entry '\{strs.text(node_pool.at(node).value_text)}' — comptime bindings come from #for loops",
+					node_pool.at(node).start,
+				)
+				return false
+			}
+			const hint_place = dicts.get_id(FOREIGN_VALUES, node_pool.at(node).value_text)
+			const hint = strs.text(hint_place).copy()
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"unknown_value",
+				(if has_name(hint_place) -> "Unknown value: \{strs.text(node_pool.at(node).value_text)} — \{hint}" else -> "Unknown value: \{strs.text(node_pool.at(node).value_text)}"),
+				node_pool.at(node).start,
+			)
+			return false
+		}
+	}
+	// else: the CHECKER itself stamped this node's type — a hoisted compiler
+	// temp (the `_recv_N` receiver hoist, a `_param_N` call-arg hoist) whose
+	// declaration is attached to the statement for the build pass and is
+	// never entered into status.values. A re-dispatched check (the Box
+	// transparent-access rewrite re-walks the already-checked target chain)
+	// re-visits such a temp here; keep the stamped type. A user identifier
+	// can never arrive pre-stamped (the parser leaves identifiers untyped),
+	// so this cannot mask a genuinely unknown name.
+	// Degenerate string-literal escapes are rejected rather than silently
+	// diverging between the length counter's pair-counting and what
+	// clang/GAS actually decode (see build_common/string_escapes.ts).
+	if strs.text(node_pool.at(node).value_text).starts_with("\"") {
+		const list = scan_string_escapes(strs.text(node_pool.at(node).value_text).copy())
+		const lent_list = LentStrs(id = list)
+		var i = 0
+		while i < strs.length(list); i += 1 {
+			const issue = strs.at(list, i).copy()
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"invalid_string_escape",
+				issue,
+				node_pool.at(node).start,
+			)
+		}
+	}
+	// A function referenced as a VALUE (`apply(multiply, 4)`, `var func f = g`)
+	// resolves through this node in the build's value paths. Stamp the
+	// concrete FunctionNode so emitters can use its emission label (nested
+	// funcs emit under `<parent>_<name>`, not the bare source name).
+	// A parameter or variable of that name holds its own.
+	if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_func && !lent_string_sources__some(
+		status_pool.at(status).values,
+		node,
+	) {
+		var brief1 = LentInts(id = 0)
+		const fn = ints.last(brief1.hold(functions_named(status, node_pool.at(node).value_text)))
+		if has_name(function_node_pool.at(fn).label_name) {
+			set_resolved_function(node, fn)
+		} else {
+			demand_body(fn)
+		}
+		if fn != 0 {
+			reject_constrained_function_value(fn, node_pool.at(node).start, status)
+		}
+	}
+	if is_moved(strs.text(node_pool.at(node).value_text), status) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"use_after_mv",
+			"Variable '\{strs.text(node_pool.at(node).value_text)}' used after mv",
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	// A partially moved root can still be read through its other fields
+	// (the access checks the field), but not used whole.
+	if !mixed.same(
+		status_pool.at(status).access_target,
+		mixed.node(node),
+	) && is_partially_moved(strs.text(node_pool.at(node).value_text).copy(), status) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"use_after_partial_move",
+			"Variable '\{strs.text(node_pool.at(node).value_text)}' used after one of its fields was moved out — only its remaining fields can be used",
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	const decl_index = check_value_node__find_last_index(status_pool.at(status).values, node)
+	const decl_value = (if decl_index >= 0 -> ints.at(
+		status_pool.at(status).values,
+		decl_index,
+	) else -> 0)
+	// A closure lambda's captures are recorded funnel-side (type_from_value →
+	// check/utils/captures.ts), which covers every reference form. This only
+	// rejects the plain nested function case, where there is no enclosing
+	// closure to capture into.
+	if decl_value != 0 && decl_index < status_pool.at(status).function_value_base && !stack_value_pool.at(decl_value).is_global && status_pool.at(status).enclosing_closure == 0 {
+		// A literal const is its value: reading it is no capture. The
+		// reference becomes the literal (typed as the const), which every
+		// backend emits in place.
+		if stack_value_pool.at(decl_value).literal != 0 && (stack_value_pool.at(decl_value).declaration as int) == N_const && !status_pool.at(status).is_assignment_target {
+			node_pool.edit(node).value_text = ((stack_value_pool.at(decl_value).literal as int)) as int32
+			return true
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"nested_function_cannot_capture",
+			"Nested function cannot capture outer local '\{strs.text(node_pool.at(node).value_text)}'; closures are not supported — pass it as a parameter",
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	// `mv p` of a borrowed `Array<T>` parameter: the buffer is still the
+	// caller's (it frees it), so a new owner here would double-free it. A
+	// `mv Array<T>` parameter is the callee's to transfer.
+	if node_shared_pool.at(node).is_moved && stack_value_pool.at(decl_value).is_param && !stack_value_pool.at(decl_value).is_moved && (type_pool.at((stack_value_pool.at(decl_value).type_ as int)).storage_kind as int) == N_heap_array && !type_pool.at(stack_value_pool.at(decl_value).type_).is_ref && type_is_view(stack_value_pool.at(decl_value).type_) != TRI_TRUE {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_move_borrowed_parameter",
+			"'\{strs.text(node_pool.at(node).value_text)}' is borrowed from the caller and cannot be moved --> declare the parameter `mv`",
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	if node_shared_pool.at(node).is_moved && has_name(stack_value_pool.at(decl_value).case_binding_of) && reject_borrowed_payload_move(
+		node,
+		status,
+	) {
+		return false
+	}
+	if node_shared_pool.at(node).is_moved && reject_borrowed_string_move(node, status) {
+		return false
+	}
+	// Assigning the borrow itself replaces it; assigning through it (`e.fuel =
+	// 3`) writes to what it points at.
+	const is_replaced = (if status_pool.at(status).is_assignment_target -> tri(!mixed.same(
+		status_pool.at(status).access_target,
+		mixed.node(node),
+	)) else -> TRI_FALSE)
+	// A payload goes with the matched variable when that is moved.
+	if has_name(stack_value_pool.at(decl_value).case_binding_of) && !stack_value_pool.at(decl_value).borrow_invalidated && is_replaced != TRI_TRUE {
+		var brief2 = LentInts(id = 0)
+		const taken = check_value_node__find(brief2.hold(edges_of(decl_value)), status)
+		if taken != 0 {
+			stack_value_pool.edit(decl_value).borrow_invalidated = true
+			stack_value_pool.edit(decl_value).invalidated_by = ((borrow_edge_pool.at(taken).owner as int)) as int32
+		}
+	}
+	switch {
+		case stack_value_pool.at(decl_value).borrow_invalidated && is_replaced != TRI_TRUE && stack_value_pool.at(decl_value).late_payload_reads != 0 {
+			ints.push(stack_value_pool.at(decl_value).late_payload_reads, node_pool.at(node).start)
+		}
+		case stack_value_pool.at(decl_value).borrow_invalidated && is_replaced != TRI_TRUE {
+			report_invalidated_borrow(decl_value, node_pool.at(node).start, status)
+			return false
+		}
+	}
+	if is_replaced != TRI_TRUE && stack_value_pool.at(decl_value).late_payload_reads == 0 {
+		note_borrow_read(decl_index, node_pool.at(node).start, status)
+	}
+	if !status_pool.at(status).is_assignment_target {
+		enforce_not_lent_by_ref(node, status)
+	}
+	if stack_value_pool.at(decl_value).is_null && !status_pool.at(status).allow_null_value && !status_pool.at(status).is_assignment_target {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"variable_may_be_null",
+			"Variable '\{strs.text(node_pool.at(node).value_text)}' may be null",
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	// Check that var declarations are initialized before use (skip assignment targets)
+	// Arrays are exempt — they have allocated stack space even without an initializer
+	if decl_value != 0 && (stack_value_pool.at(decl_value).is_set as int) == TRI_FALSE && (stack_value_pool.at(decl_value).declaration as int) == N_var && type_is_array(stack_value_pool.at(decl_value).type_) != TRI_TRUE && !status_pool.at(status).is_assignment_target && !status_pool.at(status).allow_null_value {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"variable_not_initialized",
+			"Variable '\{strs.text(node_pool.at(node).value_text)}' is not initialized",
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	node_pool.edit(node).decl_key = stack_value_pool.at(decl_value).decl_key
+	// A read of a `const` with a known integer value carries it, so a
+	// backend can treat `n % group` as `n % 4096` (aarch64 shifts a
+	// power-of-two divisor instead of dividing).
+	value_node_pool.edit(node).const_int = ((if (stack_value_pool.at(decl_value).declaration as int) == N_const && !status_pool.at(status).is_assignment_target -> (stack_value_pool.at(decl_value).const_int as int) else -> 0)) as int32
+	return true
+}
+
+pub func check_value_node__find_last_index = (int list, int node, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at(node).value_text as int) {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func check_value_node__find = (int list, int status, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if is_moved(strs.text(borrow_edge_pool.at(e).owner), status) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_enum_shorthand = (int node, int status, out bool) {
+	const case_name = text_substring(strs.text(node_pool.at(node).value_text), 1)
+	const int expected = status_pool.at(status).expected_type
+	if !has_name(type_pool.at(expected).name) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"enum_case_needs_type",
+			"Cannot resolve .\{case_name} without a type hint",
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	// A rewritten mono annotation may reference an enum that was registered in
+	// a cloned check scope whose enums died with it — find_mono_enum recovers
+	// it from root.statements.
+	var enum_node = find_mono_enum(type_pool.at(expected).name, status)
+	if enum_node == 0 {
+		enum_node = check_enum_shorthand__find(status_pool.at(status).enums, expected)
+	}
+	if node_extra_pool.at(enum_node).is_generic {
+		// A generic enum as the expected type resolves through its concrete
+		// instantiation (`.none` against `Option<int>` → the `Option_int` mono).
+		const mono = (if ints.length_or_none(type_pool.at(expected).type_args) == strs.length(node_shared_pool.at(enum_node).type_params) -> monomorphize_enum(
+			enum_node,
+			type_pool.at(expected).type_args,
+			status,
+		) else -> 0)
+		if mono == 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"generic_enum_needs_type_arguments",
+				"Cannot resolve .\{case_name}: generic enum \{strs.text(node_pool.at(enum_node).name)} requires concrete type arguments",
+				node_pool.at(node).start,
+			)
+			return false
+		}
+		enum_node = mono
+	}
+	if enum_node != 0 {
+		const enum_case = resolve_case_enum_type__find(
+			node_extra_pool.at(enum_node).cases_list,
+			strs.find_place(case_name),
+		)
+		if enum_case != 0 {
+			node_pool.edit(node).type_ = new_type(node_pool.at(enum_node).name) as int32
+			node_pool.edit(node).value_text = strs.place("\{strs.text(node_pool.at(enum_node).name)}_\{case_name}") as int32
+			put_node_is_enum_shorthand(node, true)
+			return true
+		} else {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"unknown_enum_case",
+				"Unknown enum case: .\{case_name} on \{strs.text(node_pool.at(enum_node).name)}",
+				node_pool.at(node).start,
+			)
+			return false
+		}
+	}
+	const bitset_node = check_enum_shorthand__find_2(status_pool.at(status).bitsets, expected)
+	if bitset_node != 0 {
+		if strs.includes_place(node_extra_pool.at(bitset_node).cases, strs.find_place(case_name)) {
+			node_pool.edit(node).type_ = new_type(type_pool.at(expected).name) as int32
+			node_pool.edit(node).value_text = strs.place("\{strs.text(type_pool.at(expected).name)}_\{case_name}") as int32
+			put_node_is_enum_shorthand(node, true)
+			return true
+		} else {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"unknown_bitset_case",
+				"Unknown bitset case: .\{case_name} on \{strs.text(type_pool.at(expected).name)}",
+				node_pool.at(node).start,
+			)
+			return false
+		}
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"type_not_enum_bitset",
+		"Type \{strs.text(type_pool.at(expected).name)} is not an enum or bitset",
+		node_pool.at(node).start,
+	)
+	return false
+}
+
+pub func check_enum_shorthand__find = (int list, int expected, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(expected).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_enum_shorthand__find_2 = (int list, int expected, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if (node_pool.at(b).name as int) == (type_pool.at(expected).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

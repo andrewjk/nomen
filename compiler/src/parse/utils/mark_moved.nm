@@ -1,0 +1,29 @@
+import System
+import runtime
+
+// Apply a leading `mv` to `node`: the whole expression is a transfer.
+pub func mark_moved = (int node) {
+	if !mark_moved_unwrap(node) {
+		put_node_is_moved(node, true)
+	}
+}
+
+// Unwrapping yields a new value, so in `mv r !! x` and `mv r!` what moves is
+// the result `r`. Marks it, or returns false when `node` isn't that.
+pub func mark_moved_unwrap = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) == N_op && (operation_node_pool.at(node).op as int) == N_1057 {
+		operation_node_pool.edit(node).moves_left = true
+	}
+	var operand = node
+	while (node_pool.at(operand).node_type as int) == N_op && list_of(
+		N_982,
+		N_1059,
+	).contains(operation_node_pool.at(operand).op) {
+		operand = (node_pool.at(operand).left_value as int)
+	}
+	if operand == node || (node_pool.at(operand).node_type as int) != N_value {
+		return false
+	}
+	put_node_is_moved(operand, true)
+	return true
+}

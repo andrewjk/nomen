@@ -1,0 +1,67 @@
+import System
+import runtime
+
+// `switch` as a statement: an if/else-if chain over boolean case
+//  expressions (Nomen switch cases are conditions, not values).
+pub func build_switch_statement = (int node, int status) {
+	emit_switch(node, status, false)
+}
+
+// `switch` in expression position: an IIFE whose branches return.
+pub func build_switch_expression = (int node, int status, out string) {
+	return capture_expression(status, func() {
+			build_switch_expression__each(node, status)
+		})
+}
+
+pub func build_switch_expression__each = (int node, int status) {
+	emit_switch(node, status, true)
+}
+
+pub func emit_switch = (int node, int status, bool value_mode) {
+	if ints.length(node_extra_pool.at(node).cases_list) == 0 {
+		if value_mode {
+			emit(status, "return __unsupported(\"empty switch\");")
+		}
+		return
+	}
+	var index = -1
+	const int list = node_extra_pool.at(node).cases_list
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		index += 1
+		const switch_case = ints.at(list, i)
+		const condition = expr(node_shared_pool.at(switch_case).condition, status)
+		emit(status, "\{(if index == 0 -> "if" else -> "else if")} (\{condition}) {")
+		status_pool.edit(status).indent += 1
+		var brief1 = LentInts(id = 0)
+		branch_body(
+			(if node_shared_pool.at((node_extra_pool.at(switch_case).branch as int)).statements != 0 -> (node_shared_pool.at((node_extra_pool.at(switch_case).branch as int)).statements as int) else -> brief1.hold(ints.new())),
+			status,
+			value_mode,
+		)
+		status_pool.edit(status).indent -= 1
+		emit(status, "}")
+	}
+	switch {
+		case node_shared_pool.at(node).else_branch != 0 {
+			emit(status, "else {")
+			status_pool.edit(status).indent += 1
+			var brief2 = LentInts(id = 0)
+			branch_body(
+				(if node_shared_pool.at((node_shared_pool.at(node).else_branch as int)).statements != 0 -> (node_shared_pool.at((node_shared_pool.at(node).else_branch as int)).statements as int) else -> brief2.hold(ints.new())),
+				status,
+				value_mode,
+			)
+			status_pool.edit(status).indent -= 1
+			emit(status, "}")
+		}
+		case value_mode {
+			emit(status, "else {")
+			status_pool.edit(status).indent += 1
+			emit(status, "return __unsupported(\"switch: no matching case\");")
+			status_pool.edit(status).indent -= 1
+			emit(status, "}")
+		}
+	}
+}

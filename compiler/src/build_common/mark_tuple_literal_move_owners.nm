@@ -1,0 +1,31 @@
+import System
+import runtime
+
+// A tuple-literal constructor call (`[mv t, mv c]` lowered to
+// `_Tuple_.._init(&t, &c)`) copies its fields BY POINTER, and a `mv`
+// element transfers ownership: the source local's scope-exit cleanup must
+// be suppressed (the tuple's own field cleanup now owns and frees the
+// buffer). Registers every bare `mv <local>` argument into the build's
+// moved set — the same suppression the mv-assignment path uses. Called
+// from every constructor-call build site (declarations, assignments, and
+// the generic call builder), since monomorphized tuple inits route through
+// each of them.
+pub func mark_tuple_literal_move_owners = (int node, int status, int on_move = 0) {
+	if !(type_pool.at((node_pool.at(node).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).starts_with("_Tuple_")) {
+		return
+	}
+	if status_pool.at(status).moved == 0 {
+		status_pool.edit(status).moved = dicts.new() as int32
+	}
+	const int list = node_shared_pool.at(node).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (node_pool.at(p).node_type as int) == N_value && node_shared_pool.at(p).is_moved && node_pool.at(p).value_text != 0 {
+			const unused = dicts.add_id(status_pool.at(status).moved, node_pool.at(p).value_text)
+			if on_move != 0 {
+				call_held_s_v(on_move, strs.text(node_pool.at(p).value_text).copy())
+			}
+		}
+	}
+}

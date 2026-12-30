@@ -1,0 +1,247 @@
+import System
+import runtime
+
+// Dead local areas in functions that make calls.
+//
+// The prologue reserves a local area (`sub sp, sp, #N`) sized for every
+// frame slot the function had before the slot passes ran. Once those passes
+// have moved every slot into a register, nothing addresses the area, but
+// the `sub` and each epilogue's `add sp, sp, #N` stay. drop_leaf_frames
+// removes the whole frame of a call-free function; a function that calls
+// keeps its frame record and callee-saved pushes, and only the area goes:
+//
+//     stp x29, x30, [sp, #-16]!          stp x29, x30, [sp, #-16]!
+//     str x19, [sp, #-16]!               str x19, [sp, #-16]!
+//     sub sp, sp, #64             →      mov x29, sp
+//     mov x29, sp                        …
+//     …                                  ldr x19, [sp], #16
+//     add sp, sp, #64                    ldp x29, x30, [sp], #16
+//     ldr x19, [sp], #16                 ret
+//     ldp x29, x30, [sp], #16
+//     ret
+//
+// Every address the body forms is then N bytes lower, which is only sound
+// when nothing reaches into the area (or past it, to the saves and the
+// incoming stack arguments). So:
+// - The prologue (from the frame push to `mov x29, sp`, no label) holds
+//   only callee-saved pushes, register moves and exactly one
+//   `sub sp, sp, #N` (N a multiple of 16).
+// - Each epilogue (`ldp x29, x30, [sp], #16`) is preceded by its restore
+//   pops, and the nearest non-pop line before those is `add sp, sp, #N`.
+//   Every `ret` comes straight after an epilogue.
+// - Outside those lines, x29 (and fp/w29) appears nowhere, and sp only in
+//   writeback pushes and pops (`[sp, #-K]!`, `[sp], #K`) and immediate
+//   `add`/`sub sp, sp, #K` (outgoing-argument pushes and their release):
+//   all relative to the current sp, none to the frame. Any other sp use
+//   (`[sp]`, `[sp, #K]`, `mov xK, sp`, `add xK, sp, …`) refuses.
+//
+// `mov x29, sp` stays, so a callee's frame chain is unchanged. Runs after
+// the slot passes and dead-slot elimination (they empty the area), next to
+// drop_leaf_frames. Kill-switch: `set_dead_frame_drop_enabled(false)`.
+pub var dead_frame_on = false
+pub const LDP_FRAME__build_aarch64_asm_dead_frame = "ldp x29, x30, [sp], #16"
+pub const CALLEE = "(?:x19|x2[0-8]|d(?:[89]|1[0-5]))"
+pub var PUSH_RE__build_aarch64_asm_dead_frame = 0
+pub var POP_RE__build_aarch64_asm_dead_frame = 0
+pub var SUB_RE = 0
+pub var ADD_RE__build_aarch64_asm_dead_frame = 0
+// sp uses that are relative to the current sp only.
+pub var SP_WRITEBACK_RE = 0
+pub var SP_ADJUST_RE = 0
+
+pub func init_build_aarch64_asm_dead_frame = () {
+	dead_frame_on = true
+	PUSH_RE__build_aarch64_asm_dead_frame = regexes.compile(
+		"^(?:str \{CALLEE}, \\[sp, #-16\\]!|stp \{CALLEE}, \{CALLEE}, \\[sp, #-(?:16|32)\\]!)$",
+		"",
+	)
+	POP_RE__build_aarch64_asm_dead_frame = regexes.compile(
+		"^(?:ldr \{CALLEE}, \\[sp\\], #16|ldp \{CALLEE}, \{CALLEE}, \\[sp\\], #(?:16|32))$",
+		"",
+	)
+	SUB_RE = regex(307, "^sub sp, sp, #(\\d+)$", "")
+	ADD_RE__build_aarch64_asm_dead_frame = regex(336, "^add sp, sp, #(\\d+)$", "")
+	SP_WRITEBACK_RE = regex(
+		397,
+		"^(?:str|stp|ldr|ldp)[a-z]* [^[]*\\[sp(?:, #-\\d+\\]!|\\], #\\d+)$",
+		"",
+	)
+	SP_ADJUST_RE = regex(398, "^(?:add|sub) sp, sp, #\\d+$", "")
+}
+
+pub func dead_frame_drop_enabled = (out bool) {
+	return dead_frame_on
+}
+
+pub func set_dead_frame_drop_enabled = (bool enabled_) {
+	dead_frame_on = enabled_
+}
+
+pub func code__build_aarch64_asm_dead_frame = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+pub func drop_area = (int lines, int start, int end, out bool) {
+	var fp = -1
+	{
+		var i = start + 1
+		while i < end; i += 1 {
+			const t = code__build_aarch64_asm_dead_frame(strs.at(lines, i))
+			if t == "mov x29, sp" {
+				fp = i
+				break
+			}
+			if regexes.test(regex(2, "^[\\w.$]+:", ""), t) {
+				return false
+			}
+
+		}
+	}
+	if fp < 0 {
+		return false
+	}
+	var sub = -1
+	var size = 0
+	{
+		var i2 = start + 1
+		while i2 < fp; i2 += 1 {
+			const t2 = code__build_aarch64_asm_dead_frame(strs.at(lines, i2))
+			if t2 == "" || regexes.test(
+				PUSH_RE__build_aarch64_asm_dead_frame,
+				t2,
+			) || regexes.test(regex(399, "^mov x\\d+, x\\d+$", ""), t2) {
+				continue
+			}
+			const m = regexes.exec(SUB_RE, t2)
+			const lent_m = LentStrs(id = m)
+			if m == 0 || sub >= 0 {
+				return false
+			}
+			sub = i2
+			size = text_to_number(strs.at(m, 1))
+
+		}
+	}
+	if sub < 0 || size == 0 || modulo(size, 16) != 0 {
+		return false
+	}
+	var drop = dict_plus(Dict(), sub)
+	var frame_lines = dict_plus(dict_plus(Dict(), start), fp)
+	var epilogues = 0
+	{
+		var i3 = fp + 1
+		while i3 < end; i3 += 1 {
+			if code__build_aarch64_asm_dead_frame(strs.at(
+				lines,
+				i3,
+			)) != LDP_FRAME__build_aarch64_asm_dead_frame {
+				continue
+			}
+			epilogues += 1
+			frame_lines.add_id(i3)
+			var k = i3 - 1
+			while k > fp && (code__build_aarch64_asm_dead_frame(strs.at(
+				lines,
+				k,
+			)) == "" || regexes.test(POP_RE__build_aarch64_asm_dead_frame, code__build_aarch64_asm_dead_frame(strs.at(lines, k)))) {
+				if code__build_aarch64_asm_dead_frame(strs.at(lines, k)) != "" {
+					frame_lines.add_id(k)
+				}
+				k -= 1
+			}
+			const m2 = (if k > fp -> regexes.exec(
+				ADD_RE__build_aarch64_asm_dead_frame,
+				code__build_aarch64_asm_dead_frame(strs.at(lines, k)),
+			) else -> 0)
+			const lent_m2 = LentStrs(id = m2)
+			if m2 == 0 || text_to_number(strs.at(m2, 1)) != size {
+				return false
+			}
+			drop.add_id(k)
+
+		}
+	}
+	if epilogues == 0 {
+		return false
+	}
+	{
+		var i4 = fp + 1
+		while i4 < end; i4 += 1 {
+			if code__build_aarch64_asm_dead_frame(strs.at(lines, i4)) != "ret" {
+				continue
+			}
+			var k2 = i4 - 1
+			while k2 > fp && code__build_aarch64_asm_dead_frame(strs.at(lines, k2)) == "" {
+				k2 -= 1
+			}
+			if code__build_aarch64_asm_dead_frame(strs.at(
+				lines,
+				k2,
+			)) != LDP_FRAME__build_aarch64_asm_dead_frame {
+				return false
+			}
+
+		}
+	}
+	{
+		var i5 = start
+		while i5 < end; i5 += 1 {
+			if drop.has_id(i5) || frame_lines.has_id(i5) {
+				continue
+			}
+			const t3 = code__build_aarch64_asm_dead_frame(strs.at(lines, i5))
+			if t3 == "" {
+				continue
+			}
+			if i5 < fp && regexes.test(PUSH_RE__build_aarch64_asm_dead_frame, t3) {
+				continue
+			}
+			if regexes.test(regex(400, "\\b(x29|w29|fp)\\b", ""), t3) {
+				return false
+			}
+			if regexes.test(
+				regex(401, "\\b(sp|wsp)\\b", ""),
+				t3,
+			) && !regexes.test(SP_WRITEBACK_RE, t3) && !regexes.test(SP_ADJUST_RE, t3) {
+				return false
+			}
+
+		}
+	}
+	var entry = drop.next(-1)
+	while entry >= 0; entry = drop.next(entry) {
+		const i6 = drop.key_id(entry)
+		strs.set_place(lines, i6, 1)
+	}
+	return true
+}
+
+// drop_area over every function entry: returns `input` when nothing changed.
+pub func drop_dead_frames_lines = (int input, out int) {
+	if !dead_frame_on {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	const entries = function_entries(lines)
+	var any = false
+	const names_ = (if entries.length > 0 -> function_names(lines) else -> dicts.new())
+	const lent_names_ = LentDict(id = names_)
+	{
+		var c = 0
+		while c < entries.length; c += 1 {
+			// The function's real end (asm_function_extent.ts): an epilogue past
+			// a mid-body `.p2align` must lose its `add sp` too.
+			const hard_end = (if (c + 1) < entries.length -> entries.at_or(
+				c + 1,
+				NO_INT,
+			) else -> strs.length(lines))
+			const end = function_end(lines, entries.at_or(c, NO_INT), names_, hard_end)
+			if drop_area(lines, entries.at_or(c, NO_INT), end) {
+				any = true
+			}
+
+		}
+	}
+	return (if any -> lines else -> input)
+}

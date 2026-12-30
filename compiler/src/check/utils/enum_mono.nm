@@ -1,0 +1,661 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Monomorphize a generic enum (`enum Result<T, E>`) applied to concrete type
+// args, mirroring struct monomorphization: the mono name is derived via
+// `mono_type_name` (`Result<int, string>` → `Result_int_string`), case
+// payload types are substituted and resolved to emitted types (nested
+// generics flattened to their mono names, tuples/anonymous enums
+// materialized), and the result is registered in `status.enums`/
+// `status.types` and appended to the root so the build phase emits it.
+// Reuses an existing mono when one was already created.
+pub func monomorphize_enum = (int generic_enum, int type_args, int status, out int) {
+	var kept = 0
+	if ints.length(type_args) != strs.length(node_shared_pool.at(generic_enum).type_params) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"type_argument_count",
+			"Expected \{strs.length(node_shared_pool.at(generic_enum).type_params)} type arguments for \{strs.text(node_pool.at(generic_enum).name)}, got \{ints.length(type_args)}",
+			node_pool.at(generic_enum).start,
+		)
+		return 0
+	}
+	// A nullable/array argument instantiates the enum on its wrapper struct
+	// (generic_arg_wrap): enum payloads carry structs, not `_has` flags.
+	const flat_args = monomorphize_enum__map(type_args, generic_enum, status)
+	const lent_flat_args = LentInts(id = flat_args)
+	const mono_name = mono_type_name(mixed.text_at(node_pool.at(generic_enum).name), flat_args)
+	const existing = (if keep(
+		ref kept,
+		monomorphize_enum__find(status_pool.at(status).enums, strs.find_place(mono_name)),
+	) != 0 -> kept else -> find_root_enum(status, strs.find_place(mono_name)))
+	if existing != 0 {
+		if !ints.includes(status_pool.at(status).enums, existing) {
+			ints.push(status_pool.at(status).enums, existing)
+		}
+		return existing
+	}
+	var substitution = Dict()
+	{
+		var i = 0
+		while i < strs.length(node_shared_pool.at(generic_enum).type_params); i += 1 {
+			substitution.set_id(
+				strs.place_at(node_shared_pool.at(generic_enum).type_params, i),
+				ints.at(flat_args, i),
+			)
+
+		}
+	}
+	const cases = monomorphize_enum__map_2(
+		node_extra_pool.at(generic_enum).cases_list,
+		substitution,
+		status,
+	)
+	const mono = new_enum_node(
+		node_pool.at(generic_enum).start,
+		node_shared_pool.at(generic_enum).visibility,
+		strs.place(mono_name),
+		cases,
+	)
+	put_node_is_generic(mono, false)
+	// STRUCT_PLAN_3 B1a + B1 full cutover: a mono's ownership is DERIVED from
+	// its substituted payloads — an instantiation with a mv payload
+	// (`Option<Box>`, `Result<int, string>` — string is mv per D3) is
+	// move-only like a spelled `mv enum`. The generated mono cannot be
+	// spelled `mv`, so the derivation IS the declaration (and the
+	// Copyable verifier skips generated monos).
+	put_node_is_owning(
+		mono,
+		node_extra_pool.at(generic_enum).is_owning || monomorphize_enum__some(cases, status),
+	)
+	// A checked generic enum's instantiations stay checked — the discard check
+	// looks the concrete type up by its mono name. The template name/args are
+	// kept so diagnostics can render `Result<int, string>` instead of the
+	// monomorphized spelling.
+	put_node_checked(mono, node_shared_pool.at(generic_enum).checked)
+	enum_node_pool.edit(mono).is_error = enum_node_pool.at(generic_enum).is_error
+	enum_node_pool.edit(mono).template_name = ((node_pool.at(generic_enum).name as int)) as int32
+	enum_node_pool.edit(mono).template_args = monomorphize_enum__map_5(flat_args) as int32
+	// NOTE: deliberately NOT inheriting is_library. A mono enum is
+	// auto-generated per use, so it belongs in the user TU (mirroring
+	// `_Tuple_` structs in is_system_definition) — the precompiled system.o
+	// cannot know which instantiations user code needs.
+	ints.push(status_pool.at(status).enums, mono)
+	if !strs.includes_place(status_pool.at(status).types, strs.find_place(mono_name)) {
+		strs.push_place(status_pool.at(status).types, strs.place(mono_name))
+	}
+	const root = ints.at(status_pool.at(status).stack, 0)
+	if root != 0 && !monomorphize_enum__some_3(
+		node_shared_pool.at(root).statements,
+		strs.find_place(mono_name),
+	) {
+		ints.push(node_shared_pool.at(root).statements, mono)
+	}
+	return mono
+}
+
+pub func monomorphize_enum__map = (int list, int generic_enum, int status, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		ints.push(
+			made,
+			flatten_nested_generic_arg(
+				wrap_type_arg(node_pool.at(generic_enum).name, t, status),
+				status,
+			),
+		)
+	}
+	return made
+}
+
+pub func monomorphize_enum__find = (int list, int mono_name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if mono_name == (node_pool.at(e).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func monomorphize_enum__map_4 = (int list, Dict substitution, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		ints.push(made, substitute_payload(a, substitution))
+	}
+	return made
+}
+
+pub func monomorphize_enum__map_each = (Dict substitution, int status, int p, out int) {
+	const direct_ = substitution.get_id(type_pool.at((node_pool.at(p).type_ as int)).name)
+	// A bare type-param payload (`T value`) becomes the concrete arg.
+	if direct_ != 0 && !has_number(ints.length_or_none(type_pool.at((node_pool.at(p).type_ as int)).type_args)) && !has_number(ints.length_or_none(type_pool.at((node_pool.at(p).type_ as int)).tuple_types)) {
+		return new_parameter_node(node_pool.at(p).start, node_pool.at(p).name, clone_type(direct_))
+	}
+	// Composite payloads: substitute nested param references, then
+	// resolve to a concrete emitted type (mirroring the payload
+	// preparation in get_or_create_anon_enum).
+	const substituted = clone_type(node_pool.at(p).type_)
+	if has_number(ints.length_or_none(type_pool.at(substituted).type_args)) {
+		type_pool.edit(substituted).type_args = monomorphize_enum__map_4(
+			type_pool.at(substituted).type_args,
+			substitution,
+		) as int32
+		return new_parameter_node(
+			node_pool.at(p).start,
+			node_pool.at(p).name,
+			clone_type(flatten_nested_generic_arg(substituted, status)),
+		)
+	}
+	const resolved = substitute_payload(substituted, substitution)
+	if (type_pool.at(resolved).name as int) == N_tuple && has_number(ints.length_or_none(type_pool.at(resolved).tuple_types)) {
+		return new_parameter_node(
+			node_pool.at(p).start,
+			node_pool.at(p).name,
+			materialize_tuple_type(resolved, status),
+		)
+	}
+	if (type_pool.at(resolved).name as int) == N_anon_enum && has_number(ints.length_or_none(type_pool.at(resolved).enum_cases)) {
+		return new_parameter_node(
+			node_pool.at(p).start,
+			node_pool.at(p).name,
+			materialize_anon_enum_type(resolved, status),
+		)
+	}
+	return new_parameter_node(node_pool.at(p).start, node_pool.at(p).name, resolved)
+}
+
+pub func monomorphize_enum__map_3 = (int list, Dict substitution, int status, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, monomorphize_enum__map_each(substitution, status, ints.at(list, i)))
+	}
+	return made
+}
+
+pub func monomorphize_enum__map_2 = (int list, Dict substitution, int status, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		const case_index = i
+		ints.push(
+			made,
+			make_node_3(
+				name = (node_pool.at(c).name as int),
+				tag_index = (if node_extra_pool.at(c).tag_index != NO_INT -> node_extra_pool.at(c).tag_index else -> case_index),
+				params = monomorphize_enum__map_3(
+					node_shared_pool.at(c).params,
+					substitution,
+					status,
+				),
+			),
+		)
+	}
+	return made
+}
+
+pub func monomorphize_enum__some_2 = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if type_owns_heap(node_pool.at(p).type_, status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func monomorphize_enum__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if monomorphize_enum__some_2(node_shared_pool.at(c).params, status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func monomorphize_enum__map_5 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, clone_type(ints.at(list, i)))
+	}
+	return made
+}
+
+pub func monomorphize_enum__some_3 = (int list, int mono_name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) == N_enum && mono_name == (node_pool.at(s).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// Find an enum registered at the root by name — a mono may already have been
+// emitted to root.statements from a different (cloned) check scope whose
+// status.enums copy we don't share.
+pub func find_root_enum = (int status, int name, out int) {
+	const root = ints.at(status_pool.at(status).stack, 0)
+	if root == 0 {
+		return 0
+	}
+	return get_or_create_anon_enum__find_2(node_shared_pool.at(root).statements, name)
+}
+
+// Find a concrete (monomorphized) enum by exact name, recovering monos that
+// were created inside a cloned check scope: a clone's `status.enums` dies with
+// the scope, but the mono node it appended to `root.statements` survives.
+// Re-registers a recovered mono into the current status so downstream lookups
+// (match exhaustiveness, build emission) see it.
+pub func find_mono_enum = (int name, int status, out int) {
+	const in_status = layout_size_of_name__find(status_pool.at(status).enums, name)
+	if in_status != 0 {
+		return in_status
+	}
+	const from_root = find_root_enum(status, name)
+	if from_root != 0 && !node_extra_pool.at(from_root).is_generic && !ints.includes(
+		status_pool.at(status).enums,
+		from_root,
+	) {
+		ints.push(status_pool.at(status).enums, from_root)
+	}
+	return from_root
+}
+
+// Substitute type params inside a composite payload type (recursively through
+// type args, tuple elements, and anonymous enum case payloads).
+pub func substitute_payload = (int t, Dict substitution, out int) {
+	const direct_ = substitution.get_id(type_pool.at(t).name)
+	if direct_ != 0 && !has_number(ints.length_or_none(type_pool.at(t).type_args)) && !has_number(ints.length_or_none(type_pool.at(t).tuple_types)) && !has_number(ints.length_or_none(type_pool.at(t).enum_cases)) {
+		return clone_type(direct_)
+	}
+	if has_number(ints.length_or_none(type_pool.at(t).type_args)) {
+		const copy_ = clone_type(t)
+		type_pool.edit(copy_).type_args = monomorphize_enum__map_4(
+			type_pool.at(t).type_args,
+			substitution,
+		) as int32
+		return copy_
+	}
+	if has_number(ints.length_or_none(type_pool.at(t).tuple_types)) {
+		const copy_2 = clone_type(t)
+		type_pool.edit(copy_2).tuple_types = monomorphize_enum__map_4(
+			type_pool.at(t).tuple_types,
+			substitution,
+		) as int32
+		return copy_2
+	}
+	if has_number(ints.length_or_none(type_pool.at(t).enum_cases)) {
+		const copy_3 = clone_type(t)
+		type_pool.edit(copy_3).enum_cases = ints.from_list(substitute_payload__map(
+			type_pool.at(t).enum_cases,
+			substitution,
+		)) as int32
+		return copy_3
+	}
+	return clone_type(t)
+}
+
+pub func substitute_payload__map = (int list, Dict substitution, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		made.push(make_node_name_types(
+			name = (node_pool.at(c).name as int),
+			types = monomorphize_enum__map_4(node_extra_pool.at(c).types, substitution),
+		))
+	}
+	return mv made
+}
+
+// Enforce the ownership contract for CLASS/TRAIT case payloads at an enum
+// case construction (`Option<Box>.some(x)` / `.some(x)`).
+//
+// A class/trait payload is an OWNING slot: the tagged union stores the
+// instance pointer raw and the enum value's scope exit destroys + frees it —
+// the same single-ownership contract HandleBuffer<T> slots follow. A borrowed
+// argument would leave two owners (the payload and the borrow's source) — a
+// double free — so it is rejected here, mirroring mv-field stores. Fresh
+// constructions transfer soundly; an owned LOCAL is moved implicitly
+// (recorded in the node's move_param_indices so the build suppresses its own
+// scope-exit reclaim); an explicit `mv` arrives already recorded.
+pub func enforce_case_payload_ownership = (
+	string case_name,
+	int case_params,
+	int args,
+	int node,
+	int status
+) {
+	{
+		var i = 0
+		while i < ints.length(args); i += 1 {
+			const case_param = ints.at(case_params, i)
+			if !has_name(type_pool.at((node_pool.at(case_param).type_ as int)).name) || type_is_array(node_pool.at(case_param).type_) == TRI_TRUE {
+				continue
+			}
+			// An OWNING payload slot: a class/trait reference (the tagged union
+			// stores the pointer), a mv-STRUCT value, or a mv-ENUM value (the
+			// payload owns its heap state — the Result/composed-set fail slots are
+			// enum-typed, so this is the common shape). A borrowed argument would
+			// leave two owners — a double free — so it is rejected here,
+			// mirroring mv-field stores.
+			const payload_struct = structs_named(
+				status_pool.at(status).structs,
+				type_pool.at((node_pool.at(case_param).type_ as int)).name,
+			).at_or(0, 0)
+			const payload_enum = enforce_case_payload_ownership__find(
+				status_pool.at(status).enums,
+				case_param,
+			)
+			const is_ref_payload = !(!node_extra_pool.at(payload_struct).is_class) || enforce_case_payload_ownership__find_2(
+				status_pool.at(status).traits,
+				case_param,
+			) != 0 || !(!node_extra_pool.at(payload_struct).is_owning) || !(!node_extra_pool.at(payload_enum).is_owning)
+			if !is_ref_payload {
+				continue
+			}
+			const arg = ints.at(args, i)
+			if (node_pool.at(arg).node_type as int) == N_value && node_shared_pool.at(arg).is_moved {
+				// (An enum records the move in its tag.)
+				if payload_enum == 0 && !ints.includes(
+					node_extra_pool.at(node).move_param_indices,
+					i,
+				) {
+					ints.push(
+						(if node_extra_pool.at(node).move_param_indices != 0 -> (node_extra_pool.at(node).move_param_indices as int) else -> keep_id(
+							ref node_extra_pool.edit(node).move_param_indices,
+							ints.new(),
+						)),
+						i,
+					)
+				}
+				continue
+			}
+			if names_enum_case(arg, payload_enum) {
+				continue
+			}
+			// A bare FIELD READ of a mv payload (`Option.some(self.item)`)
+			// is a copy of the field's value — the payload would share the
+			// field's owned state. Same rule as the declaration side: transfer
+			// with `mv ... swap`, or construct fresh.
+			if (node_pool.at(arg).node_type as int) == N_access && (node_pool.at((node_pool.at(arg).access as int)).node_type as int) == N_access_field {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_pass_field",
+					"cannot pass a field read to case '.\{case_name}' — the case payload takes ownership; construct a fresh instance or mv the field out with a swap",
+					node_pool.at(arg).start,
+				)
+				continue
+			}
+			if borrow_depth_of(arg, status) != NO_INT {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_pass_borrowed",
+					"cannot pass a borrowed value to case '.\{case_name}' — the case payload takes ownership; construct a fresh instance or pass an owned local with 'mv'",
+					node_pool.at(arg).start,
+				)
+				continue
+			}
+			if (node_pool.at(arg).node_type as int) == N_value {
+				if node_extra_pool.at(node).move_param_indices == 0 {
+					put_node_move_param_indices(node, ints.new())
+				}
+				if !ints.includes(node_extra_pool.at(node).move_param_indices, i) {
+					ints.push(node_extra_pool.at(node).move_param_indices, i)
+				}
+			}
+
+		}
+	}
+}
+
+pub func enforce_case_payload_ownership__find = (int list, int case_param, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at((node_pool.at(case_param).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func enforce_case_payload_ownership__find_2 = (int list, int case_param, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at((node_pool.at(case_param).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Whether `arg` is a fresh case value (`E.missing`), not a field of a variable.
+pub func names_enum_case = (int arg, int payload_enum, out bool) {
+	if (node_pool.at(arg).node_type as int) != N_access || payload_enum == 0 {
+		return false
+	}
+	const int target = node_pool.at(arg).target
+	const int access = node_pool.at(arg).access
+	return (node_pool.at(target).node_type as int) == N_value && (node_pool.at(target).value_text as int) == (node_pool.at(payload_enum).name as int) && (node_pool.at(access).node_type as int) == N_access_field && names_enum_case__some(
+		node_extra_pool.at(payload_enum).cases_list,
+		access,
+	)
+}
+
+pub func names_enum_case__some = (int list, int access, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if (node_pool.at(c).name as int) == (node_pool.at(access).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// Hoist a COMPUTED string argument (`s.copy()`, a concat) at an enum
+// case construction into a scoped `_param_N` temp — the same mechanism
+// `check_function_call` applies to ordinary call arguments.
+//
+// A string payload is an OWNED copy: the case ctor strdups the (ptr, len)
+// pair the argument builds (build_enum_node / emit_enum_payload_arg_store),
+// so the argument's own storage stays caller-owned. A bare local/param/field
+// rides that contract directly (its scope-exit free fires); a COMPUTED
+// expression has no owner — inline it leaks. The hoisted const is freed at
+// scope exit, balancing the ctor's strdup. `mv`-spelled args arrive as value
+// nodes with move records and skip this entirely.
+//
+// Indices named by `skip_indices` (the in-place payload stamp — see
+// stamp_in_place_enum_payloads) are NOT hoisted: the case store claims the
+// producing call's fresh buffer directly, so a hoisted temp would both
+// double-free and hide the win.
+pub func hoist_case_string_arg_temp = (
+	int case_params,
+	int args,
+	int status,
+	int skip_indices = 0
+) {
+	{
+		var i = 0
+		while i < ints.length(args); i += 1 {
+			const case_param = ints.at(case_params, i)
+			const int t = node_pool.at(case_param).type_
+			if t == 0 || (type_pool.at(t).name as int) != N_string || type_is_view(t) == TRI_TRUE || type_is_array(t) == TRI_TRUE {
+				continue
+			}
+			if ints.includes(skip_indices, i) {
+				continue
+			}
+			const arg = ints.at(args, i)
+			if (node_pool.at(arg).node_type as int) == N_value {
+				continue
+			}
+			const declaration_name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+			ints.push(
+				status_pool.at(status).allocations,
+				new_declaration_node(
+					node_pool.at(arg).start,
+					N_private,
+					N_const,
+					strs.place(declaration_name),
+					t,
+					arg,
+				),
+			)
+			var brief1 = LentInts(id = 0)
+			const unused = ints.splice(
+				args,
+				i,
+				1,
+				brief1.hold(ints.with(
+					ints.new(),
+					new_value_node(node_pool.at(arg).start, declaration_name, t),
+				)),
+			)
+
+		}
+	}
+}
+
+// Stamp the in-place construction guarantee's enum-payload tranche (PERF_PLAN
+// item 7) on an enum case construction: an argument that is a DIRECT CALL of
+// the payload type constructs straight into the payload slot instead of
+// hoisting a `_param_N` temp and strdup/struct-copying it in.
+//
+// The payload classes the guarantee is for — the ones today's store pays a
+// copy for — are the owned `string` (the case ctor strdups the pair) and the
+// value struct (the case store struct-copies it). A class/trait payload rides
+// as a bare handle (nothing to elide); a scalar stores its width straight
+// from the producing call's register (no temp exists).
+//
+// Soundness rests on the same facts the in-place push stamps against (see
+// build_common/in_place_push.ts): the callee must have a body (a value-struct
+// ctor of the payload type is sanctioned — its emission is unconditional and
+// both backends construct it into the preset destination), no `ref`
+// arguments, no field overrides, no spawn/weak construction flavors, and
+// every argument of the argument call an approved tree (a `bl` inside is
+// fine; a struct-returning nested call or a lambda is not — its own
+// suppressed `_call_ret_`/sret preset would collide with the payload
+// destination window).
+//
+// THE STAMP IS WHOLE-SITE for string payloads: a case whose string payloads
+// are not ALL direct calls is stamped not at all. The C backend lowers a
+// stamped construction with a `_take` variant of the case ctor, which claims
+// EVERY string argument's buffer — a hoisted temp or borrowed string at the
+// same site would be double-owned. Non-string payloads are unconstrained.
+// Both construction spellings (`.case(args)` access calls and the rewritten
+// `Enum_case(args)` shorthand) run this right before
+// `hoist_case_string_arg_temp`, whose skip list is the stamp.
+pub func stamp_in_place_enum_payloads = (int enum_case, int args, int node, int status) {
+	const indices = ints.new()
+	{
+		var i = 0
+		while i < ints.length(node_shared_pool.at(enum_case).params); i += 1 {
+			const int payload_type_ = node_pool.at(ints.at(
+				node_shared_pool.at(enum_case).params,
+				i,
+			)).type_
+			if !stamp_in_place_enum_payloads__is_string_payload(payload_type_) && !stamp_in_place_enum_payloads__is_struct_payload(
+				status,
+				payload_type_,
+			) {
+				continue
+			}
+			const arg = ints.at(args, i)
+			if (node_pool.at(arg).node_type as int) != N_func_call {
+				continue
+			}
+			const call = arg
+			// The argument call's own result type must match the payload type
+			// exactly (a `string` payload takes a string-producing call).
+			if (type_pool.at((node_pool.at(call).type_ as int)).name as int) != (type_pool.at(payload_type_).name as int) {
+				continue
+			}
+			if !stamp_in_place_enum_payloads__in_place_call_ok(status, call) {
+				continue
+			}
+			ints.push(indices, i)
+
+		}
+	}
+	// Whole-site rule: every string payload's argument must have stamped —
+	// the take-variant claims all of them (see the doc comment).
+	{
+		var i2 = 0
+		while i2 < ints.length(node_shared_pool.at(enum_case).params); i2 += 1 {
+			if stamp_in_place_enum_payloads__is_string_payload(node_pool.at(ints.at(
+				node_shared_pool.at(enum_case).params,
+				i2,
+			)).type_) && !ints.includes(indices, i2) {
+				return
+			}
+
+		}
+	}
+	if ints.length(indices) != 0 {
+		put_node_in_place_payload_indices(node, indices)
+	}
+}
+
+pub func stamp_in_place_enum_payloads__is_string_payload = (int t, out bool) {
+	return !(!has_name(type_pool.at(t).name)) && (type_pool.at(t).name as int) == N_string && type_is_view(t) != TRI_TRUE && type_is_array(t) != TRI_TRUE
+}
+
+pub func stamp_in_place_enum_payloads__is_struct_payload = (int status, int t, out bool) {
+	return !(!has_name(type_pool.at(t).name)) && (type_pool.at(t).name as int) != N_string && type_is_view(t) != TRI_TRUE && type_is_array(t) != TRI_TRUE && !type_pool.at(t).is_ref && !type_pool.at(t).is_nullable && uniform_branch_conformer__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(t).name,
+	)) != 0
+}
+
+pub func stamp_in_place_enum_payloads__every = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if !(in_place_arg_tree_ok(a, status_pool.at(status).structs)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func stamp_in_place_enum_payloads__in_place_call_ok = (int status, int call, out bool) {
+	// The callee's result must BE the payload value: a ctor of a
+	// value-struct payload is the sanctioned shape (its `#init` emits
+	// unconditionally); every other callee must have a body — foreign
+	// callees keep the hoisted path.
+	const payload_ctor = uniform_branch_conformer__find(structs_named(
+		status_pool.at(status).structs,
+		node_pool.at(call).name,
+	)) != 0
+	if !payload_ctor && (function_node_pool.at((node_pool.at(call).resolved_function as int)).has_body as int) != TRI_TRUE {
+		return false
+	}
+	if has_number(ints.length_or_none(node_extra_pool.at(call).ref_param_indices)) {
+		return false
+	}
+	if has_number(ints.length_or_none(function_call_node_pool.at(call).field_overrides)) {
+		return false
+	}
+	if function_call_node_pool.at(call).is_thread_ctor || function_call_node_pool.at(call).is_fiber_ctor || function_call_node_pool.at(call).is_awaitable_ctor || function_call_node_pool.at(call).is_weak_ctor {
+		return false
+	}
+	return stamp_in_place_enum_payloads__every(node_shared_pool.at(call).params, status)
+}

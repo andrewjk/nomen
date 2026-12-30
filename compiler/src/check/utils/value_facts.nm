@@ -1,0 +1,946 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Everything the scope proves about `param`, as an entry called `name`: pushed
+// onto the scope, it lets a constraint that says `name` be evaluated against an
+// argument (check_function_call) or a returned value (check_return_contract).
+pub func value_facts = (int param, int type_, string name, int status, out int) {
+	var arg_value = 0
+	if (node_pool.at(param).node_type as int) == N_value {
+		const vn = param
+		if regexes.test(regex(66, "^[+-]?\\d+$", ""), strs.text(node_pool.at(vn).value_text)) {
+			arg_value = mixed.number(digits_value(strs.text(node_pool.at(vn).value_text), 10))
+		}
+		if (node_pool.at(vn).value_text as int) == N_true {
+			arg_value = mixed.flag(true)
+		}
+		if (node_pool.at(vn).value_text as int) == N_false {
+			arg_value = mixed.flag(false)
+		}
+		// Check for const variable references
+		if arg_value == 0 {
+			const decl = fold__find_last(status_pool.at(status).values, vn)
+			if decl != 0 && mixed.kind_at(stack_value_pool.at(decl).const_value) == N_number {
+				arg_value = stack_value_pool.at(decl).const_value
+			}
+		}
+	}
+	if arg_value == 0 {
+		const evaluated = evaluate_numeric_or_bool(param, status)
+		if mixed.kind_at(evaluated) == N_number || mixed.kind_at(evaluated) == N_boolean {
+			arg_value = evaluated
+		}
+	}
+	// Look up range info from the original variable (e.g. for-loop range variables)
+	var range_lower = NO_INT
+	var range_upper = NO_INT
+	var upper_bound_exprs = 0
+	var lower_bound_exprs = 0
+	var upper_bound_inclusive_exprs = 0
+	var lower_bound_inclusive_exprs = 0
+	var upper_bound_expr = NO_STR.copy()
+	var lower_bound_expr = NO_STR.copy()
+	// Carry the argument's alias identity (e.g. `n` aliasing `list.length`),
+	// so the constraint evaluator can prove `n - 1 < self.length` via the
+	// alias-through-arithmetic path. Shifted by the constant for offset args.
+	var alias_of = NO_STR.copy()
+	// Non-zero guard facts on the argument (`if n != 0` before the call).
+	// Transferred under the PARAMETER's name on return — every
+	// fact in the list describes the arg's value, so the identity is the
+	// param's after substitution.
+	var nonzero_exprs = 0
+	switch {
+		case (node_pool.at(param).node_type as int) == N_value {
+			const decl2 = value_facts__find_last(status_pool.at(status).values, param)
+			if decl2 != 0 {
+				range_lower = stack_value_pool.at(decl2).range_lower
+				range_upper = stack_value_pool.at(decl2).range_upper
+				upper_bound_exprs = (stack_value_pool.at(decl2).upper_bound_exprs as int)
+				lower_bound_exprs = (stack_value_pool.at(decl2).lower_bound_exprs as int)
+				upper_bound_inclusive_exprs = (stack_value_pool.at(decl2).upper_bound_inclusive_exprs as int)
+				lower_bound_inclusive_exprs = (stack_value_pool.at(decl2).lower_bound_inclusive_exprs as int)
+				nonzero_exprs = (stack_value_pool.at(decl2).nonzero_exprs as int)
+				upper_bound_expr = strs.text(stack_value_pool.at(decl2).upper_bound_expr).copy()
+				lower_bound_expr = strs.text(stack_value_pool.at(decl2).lower_bound_expr).copy()
+				// Default to the argument's own path when the outer
+				// declaration carries no alias: constraint targets name the
+				// CALLEE params, while guard facts are recorded under the
+				// CALLER's names, and the two meet only through aliases. A
+				// bare `lo` passed for `start` resolves the target to `"lo"`,
+				// matching facts phrased against `lo` — previously this only
+				// worked when both happened to share a name.
+				alias_of = (if stack_value_pool.at(decl2).alias_of != 0 -> strs.text(stack_value_pool.at(decl2).alias_of).copy() else -> expr_to_string(
+					param,
+					status,
+				))
+			}
+		}
+		case subtraction_from_literal(param) {
+			// `5 - i` falls as `i` rises: only the numeric range carries over.
+			const int left_value = node_pool.at(param).left_value
+			const int right_value = node_pool.at(param).right_value
+			const c = digits_value(strs.text(node_pool.at(left_value).value_text), 10)
+			const decl3 = value_facts__find_last_2(status_pool.at(status).values, right_value)
+			if decl3 != 0 {
+				const range = subtracted_range(c, decl3)
+				if stays_in_range(N_up, N_841, left_value, right_value, status) {
+					range_lower = stack_value_pool.at(range).range_lower
+				}
+				if stays_in_range(N_down, N_841, left_value, right_value, status) {
+					range_upper = stack_value_pool.at(range).range_upper
+					if range_upper != NO_INT {
+						upper_bound_exprs = strs.with(strs.new(), "\{decimal_text(range_upper)}")
+					}
+				}
+			}
+		}
+		case (node_pool.at(param).node_type as int) == N_op && !is_float_type((if type_pool.at(type_).name != 0 -> (type_pool.at(type_).name as int) else -> 1)) {
+			// Offset access like `arr.at(i - 1)` / `arr.at(i + 1)`: take the
+			// base variable's proven bounds and shift them by the constant.
+			const pop = param
+			if (operation_node_pool.at(pop).op as int) == N_840 || (operation_node_pool.at(pop).op as int) == N_841 {
+				var base_name = NO_STR.copy()
+				var base_path = NO_STR.copy()
+				var c2 = 0
+				switch {
+					case (node_pool.at((node_pool.at(pop).left_value as int)).node_type as int) == N_value && regexes.test(
+						regex(66, "^[+-]?\\d+$", ""),
+						strs.text(node_pool.at((node_pool.at(pop).left_value as int)).value_text),
+					) {
+						c2 = digits_value(
+							strs.text(node_pool.at((node_pool.at(pop).left_value as int)).value_text),
+							10,
+						)
+						if (node_pool.at((node_pool.at(pop).right_value as int)).node_type as int) == N_value {
+							base_name = strs.text(node_pool.at((node_pool.at(pop).right_value as int)).value_text).copy()
+						}
+					}
+					case (node_pool.at((node_pool.at(pop).right_value as int)).node_type as int) == N_value && regexes.test(
+						regex(66, "^[+-]?\\d+$", ""),
+						strs.text(node_pool.at((node_pool.at(pop).right_value as int)).value_text),
+					) {
+						c2 = digits_value(
+							strs.text(node_pool.at((node_pool.at(pop).right_value as int)).value_text),
+							10,
+						)
+						if (operation_node_pool.at(pop).op as int) == N_841 {
+							c2 = number_difference(0, c2)
+						}
+						switch {
+							case (node_pool.at((node_pool.at(pop).left_value as int)).node_type as int) == N_value {
+								base_name = strs.text(node_pool.at((node_pool.at(pop).left_value as int)).value_text).copy()
+							}
+							case (node_pool.at((node_pool.at(pop).left_value as int)).node_type as int) == N_access {
+								// A dotted-path base (e.g. `list.length - 1`): facts for
+								// the path are recorded on the base VARIABLE ("list"),
+								// so look up the base, and alias to the shifted full
+								// path so alias-through-arithmetic can prove
+								// `arg < list.length`.
+								base_path = expr_to_string(node_pool.at(pop).left_value, status)
+								if has_text(base_path) {
+									var brief1 = LentStrs(id = 0)
+									base_name = strs.at(
+										brief1.hold(text_split(base_path, ".")),
+										0,
+									).copy()
+								}
+							}
+						}
+					}
+				}
+				// VARIABLE offset (`j + d`): the offset form of the base's own
+				// stored facts cancels token-for-token (`j < n - d` + `d` =>
+				// `j + d < n`); facts that don't cancel are dropped, and the
+				// numeric ranges don't transfer (the shift is a runtime
+				// value). Soundness rests on invalidate_token_facts: any
+				// reassignment/shadow/ref-binding of the offset variable
+				// sweeps every stored fact referencing it.
+				var offset_token = NO_STR.copy()
+				var offset_token_sign = 1
+				if !has_text(base_name) && !has_text(base_path) && int_literal(node_pool.at(pop).left_value) == NO_INT {
+					switch {
+						case (node_pool.at((node_pool.at(pop).left_value as int)).node_type as int) == N_value && has_text(value_facts__tok(node_pool.at(pop).right_value)) {
+							base_name = strs.text(node_pool.at((node_pool.at(pop).left_value as int)).value_text).copy()
+							offset_token = value_facts__tok(node_pool.at(pop).right_value)
+							offset_token_sign = (if (operation_node_pool.at(pop).op as int) == N_841 -> -1 else -> 1)
+						}
+						case (node_pool.at((node_pool.at(pop).right_value as int)).node_type as int) == N_value && has_text(value_facts__tok(node_pool.at(pop).left_value)) {
+							base_name = strs.text(node_pool.at((node_pool.at(pop).right_value as int)).value_text).copy()
+							offset_token = value_facts__tok(node_pool.at(pop).left_value)
+							offset_token_sign = (if (operation_node_pool.at(pop).op as int) == N_841 -> -1 else -> 1)
+						}
+					}
+				}
+				if has_text(base_name) {
+					const decl4 = value_facts__find_last_3(
+						status_pool.at(status).values,
+						strs.find_place(base_name),
+					)
+					if decl4 != 0 {
+						// (What the variable's own entry has may be about another of its fields.)
+						const known_ = (if (base_path != NO_STR && base_path.contains(".")) -> facts_of_path(dicts.get_id(
+							stack_value_pool.at(decl4).path_bounds,
+							strs.find_place(base_path),
+						)) else -> decl4)
+						// `i >= 0` carries to `i + 1` only if the sum can't wrap
+						// round to a negative, nor `i < n` to `i - 1` the other way.
+						const int sign = operation_node_pool.at(pop).op
+						const fits_up = stays_in_range(
+							N_up,
+							sign,
+							node_pool.at(pop).left_value,
+							node_pool.at(pop).right_value,
+							status,
+						)
+						const fits_down = stays_in_range(
+							N_down,
+							sign,
+							node_pool.at(pop).left_value,
+							node_pool.at(pop).right_value,
+							status,
+						)
+						range_lower = (if stack_value_pool.at(known_).range_lower != NO_INT -> number_sum(
+							stack_value_pool.at(known_).range_lower,
+							c2,
+						) else -> NO_INT)
+						range_upper = (if stack_value_pool.at(known_).range_upper != NO_INT -> number_sum(
+							stack_value_pool.at(known_).range_upper,
+							c2,
+						) else -> NO_INT)
+						if has_text(offset_token) {
+							// The NUMERIC ranges computed above describe the BARE
+							// base variable; the arg is `base + d` — transferring
+							// them without adding d would UNDERSTATE the arg's
+							// reach (the exact unsoundness this branch exists to
+							// avoid: `i < buf.cap` verifying against j's range
+							// while the real index runs to buf.cap - d + d).
+							// Drop the upper; keep a PROVABLE lower only — for a
+							// `+` token whose own range_lower is >= 0 the arg's
+							// lower is the base's lower (the `i >= 0` half of
+							// every Buffer contract). For `-` tokens the lower
+							// needs d's MAXIMUM — unprovable here — dropped.
+							range_upper = NO_INT
+							range_lower = NO_INT
+							if number_below(
+								0,
+								offset_token_sign,
+							) && stack_value_pool.at(known_).range_lower != NO_INT && fits_up {
+								const tok_decl = value_facts__find_last_4(
+									status_pool.at(status).values,
+									strs.find_place(offset_token),
+								)
+								if stack_value_pool.at(tok_decl).range_lower != NO_INT && number_at_most(
+									0,
+									stack_value_pool.at(tok_decl).range_lower,
+								) {
+									range_lower = stack_value_pool.at(known_).range_lower
+								}
+							}
+							// Token cancellation: keep only facts whose trailing
+							// offset token matches (opposite sign cancels to the
+							// bare base). Literal-tailed and token-tailed facts
+							// with a mismatching token drop; bare facts would
+							// GROW an offset (`x` => `x + d`) — true but useless
+							// for matching `x`-shaped targets, so dropped too.
+							upper_bound_exprs = value_facts__cancel(
+								offset_token,
+								offset_token_sign,
+								stack_value_pool.at(known_).upper_bound_exprs,
+							)
+							lower_bound_exprs = value_facts__cancel(
+								offset_token,
+								offset_token_sign,
+								stack_value_pool.at(known_).lower_bound_exprs,
+							)
+							upper_bound_inclusive_exprs = value_facts__cancel(
+								offset_token,
+								offset_token_sign,
+								stack_value_pool.at(known_).upper_bound_inclusive_exprs,
+							)
+							lower_bound_inclusive_exprs = value_facts__cancel(
+								offset_token,
+								offset_token_sign,
+								stack_value_pool.at(known_).lower_bound_inclusive_exprs,
+							)
+							upper_bound_expr = NO_STR.copy()
+							lower_bound_expr = NO_STR.copy()
+						} else {
+							upper_bound_exprs = value_facts__shift(
+								c2,
+								stack_value_pool.at(known_).upper_bound_exprs,
+							)
+							lower_bound_exprs = value_facts__shift(
+								c2,
+								stack_value_pool.at(known_).lower_bound_exprs,
+							)
+							upper_bound_inclusive_exprs = value_facts__shift(
+								c2,
+								stack_value_pool.at(known_).upper_bound_inclusive_exprs,
+							)
+							lower_bound_inclusive_exprs = value_facts__shift(
+								c2,
+								stack_value_pool.at(known_).lower_bound_inclusive_exprs,
+							)
+							upper_bound_expr = (if has_name(stack_value_pool.at(known_).upper_bound_expr) -> shift_offset_expr(
+								strs.text(stack_value_pool.at(known_).upper_bound_expr).copy(),
+								c2,
+							) else -> NO_STR.copy())
+							lower_bound_expr = (if has_name(stack_value_pool.at(known_).lower_bound_expr) -> shift_offset_expr(
+								strs.text(stack_value_pool.at(known_).lower_bound_expr).copy(),
+								c2,
+							) else -> NO_STR.copy())
+						}
+						if !fits_up {
+							range_lower = NO_INT
+							lower_bound_exprs = 0
+							lower_bound_inclusive_exprs = 0
+							lower_bound_expr = NO_STR.copy()
+						}
+						if !fits_down {
+							range_upper = NO_INT
+							upper_bound_exprs = 0
+							upper_bound_inclusive_exprs = 0
+							upper_bound_expr = NO_STR.copy()
+						}
+						// A plain variable base aliases itself shifted (`q + 1`
+						// is "q + 1"), so a sibling argument passed `q` meets it
+						// through alias-through-arithmetic: `end >= start` in
+						// `s.slice(q, q + 1)`. A variable offset (`j + d`) has
+						// no constant shift to express.
+						alias_of = (if !(fits_up && fits_down) -> NO_STR.copy() else -> (if has_name(stack_value_pool.at(decl4).alias_of) -> shift_offset_expr(
+							strs.text(stack_value_pool.at(decl4).alias_of).copy(),
+							c2,
+						) else -> (if base_path != NO_STR -> shift_offset_expr(base_path, c2) else -> (if offset_token == NO_STR -> shift_offset_expr(base_name, c2) else -> NO_STR.copy()))))
+					}
+				}
+			}
+		}
+		case (node_pool.at(param).node_type as int) == N_access {
+			// A field arg like `xs.length` or `buf.cap` may be declared to be
+			// >= 0, and an equality-style
+			// constraint (`count <= self.length`) can match it directly. Carry
+			// the access string as an alias so the constraint evaluator can
+			// recognise the non-negativity through the parameter name (the
+			// aliasing is also used by the alias-through-arithmetic path for
+			// `end <= self.length` against `end.alias_of = "text.length"`).
+			const access = param
+			// (A field is a place, so facts about `self.xs.length` meet a constraint
+			// on the parameter `self.xs` is passed for.)
+			if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+				alias_of = expr_to_string(param, status)
+			}
+			// A field-path argument like `p.a` carries the bounds recorded for
+			// exactly that path (e.g. from a field-referencing out-contract
+			// `out.a >= 0 && out.a < xs.length` that substituted onto `p`), so
+			// a downstream constraint on this parameter can verify against
+			// them. Only path_bounds is consulted — the base variable's shared
+			// bound arrays may hold bounds for a DIFFERENT field of the same
+			// base, which must not leak across paths.
+			const access_path = expr_to_string(param, status)
+			if has_text(access_path) && access_path.contains(".") {
+				const base_decl = value_facts__find_last_5(
+					status_pool.at(status).values,
+					access_path,
+				)
+				const path_bounds = dicts.get_id(
+					stack_value_pool.at(base_decl).path_bounds,
+					strs.find_place(access_path),
+				)
+				if path_bounds != 0 {
+					upper_bound_exprs = (if path_bounds_pool.at(path_bounds).upper != 0 -> strs.duplicate(path_bounds_pool.at(path_bounds).upper) else -> 0)
+					lower_bound_exprs = (if path_bounds_pool.at(path_bounds).lower != 0 -> strs.duplicate(path_bounds_pool.at(path_bounds).lower) else -> 0)
+					upper_bound_inclusive_exprs = (if path_bounds_pool.at(path_bounds).upper_inclusive != 0 -> strs.duplicate(path_bounds_pool.at(path_bounds).upper_inclusive) else -> 0)
+					lower_bound_inclusive_exprs = (if path_bounds_pool.at(path_bounds).lower_inclusive != 0 -> strs.duplicate(path_bounds_pool.at(path_bounds).lower_inclusive) else -> 0)
+					range_lower = path_bounds_pool.at(path_bounds).range_lower
+					range_upper = path_bounds_pool.at(path_bounds).range_upper
+				}
+			}
+		}
+	}
+	// Compound index shapes the offset path can't summarize (`x % n`,
+	// `x & 7`, `n / 2`, `lo + (hi - lo) / 2`, `n - 1 - i`): derive their
+	// bounds from facts about the operands.
+	const compound = compound_index_bounds(param, status)
+	if compound != 0 {
+		if compound_bounds_pool.at(compound).nonnegative {
+			lower_bound_inclusive_exprs = strs.with_place(
+				strs.duplicate(lower_bound_inclusive_exprs),
+				N_0,
+			)
+			if range_lower == NO_INT {
+				range_lower = (if compound_bounds_pool.at(compound).range_lower != NO_INT -> compound_bounds_pool.at(compound).range_lower else -> 0)
+			}
+		}
+		if strs.length(compound_bounds_pool.at(compound).upper) != 0 {
+			upper_bound_exprs = strs.extend(
+				strs.duplicate(upper_bound_exprs),
+				compound_bounds_pool.at(compound).upper,
+			)
+		}
+		if has_number(strs.length_or_none(compound_bounds_pool.at(compound).upper_inclusive)) {
+			upper_bound_inclusive_exprs = strs.extend(
+				strs.duplicate(upper_bound_inclusive_exprs),
+				compound_bounds_pool.at(compound).upper_inclusive,
+			)
+		}
+		if compound_bounds_pool.at(compound).range_upper != NO_INT && range_upper == NO_INT {
+			range_upper = compound_bounds_pool.at(compound).range_upper
+		}
+	}
+	// Fold in bounds propagated from a nested call's return contract, so a
+	// parameter constraint can verify against an inline call result
+	// (e.g. `g.at(g.edge_target(e))`). Method calls arrive as an AccessNode
+	// wrapping an AccessFunctionCallNode; free calls arrive directly.
+	var nested_rb = 0
+	switch {
+		case (node_pool.at(param).node_type as int) == N_func_call || (node_pool.at(param).node_type as int) == N_access_func {
+			nested_rb = (node_extra_pool.at(param).return_bounds as int)
+		}
+		case (node_pool.at(param).node_type as int) == N_access && (node_pool.at((node_pool.at(param).access as int)).node_type as int) == N_access_func {
+			nested_rb = (node_extra_pool.at((node_pool.at(param).access as int)).return_bounds as int)
+		}
+	}
+	if nested_rb != 0 {
+		upper_bound_exprs = strs.extend(
+			strs.duplicate(upper_bound_exprs),
+			return_bounds_pool.at(nested_rb).upper,
+		)
+		lower_bound_exprs = strs.extend(
+			strs.duplicate(lower_bound_exprs),
+			return_bounds_pool.at(nested_rb).lower,
+		)
+		upper_bound_inclusive_exprs = strs.extend(
+			strs.duplicate(upper_bound_inclusive_exprs),
+			return_bounds_pool.at(nested_rb).upper_inclusive,
+		)
+		lower_bound_inclusive_exprs = strs.extend(
+			strs.duplicate(lower_bound_inclusive_exprs),
+			return_bounds_pool.at(nested_rb).lower_inclusive,
+		)
+	}
+	const facts = brief_value(make_stack_value_4(
+		declaration = N_const,
+		name = strs.place(name),
+		type_ = type_,
+		is_set = TRI_TRUE,
+		const_value = arg_value,
+		literal_text = strs.place(literal_text(param, status)),
+		path_bounds = (if (node_pool.at(param).node_type as int) == N_value -> rename_path_bounds(
+			stack_value_pool.at(value_facts__find_last(
+				status_pool.at(status).values,
+				param,
+			)).path_bounds,
+			strs.text(node_pool.at(param).value_text).copy(),
+			name,
+		) else -> 0),
+		range_lower = range_lower,
+		range_upper = range_upper,
+		is_counter = starts_counter(type_, param, status) || false,
+		upper_bound_exprs = upper_bound_exprs,
+		lower_bound_exprs = lower_bound_exprs,
+		upper_bound_inclusive_exprs = upper_bound_inclusive_exprs,
+		lower_bound_inclusive_exprs = lower_bound_inclusive_exprs,
+		nonzero_exprs = (if nonzero_exprs != 0 -> value_facts__map_2(
+			nonzero_exprs,
+			strs.place(name),
+		) else -> 0),
+		upper_bound_expr = strs.place(upper_bound_expr),
+		lower_bound_expr = strs.place(lower_bound_expr),
+		alias_of = strs.place(alias_of),
+	))
+	if (node_pool.at(param).node_type as int) == N_value && strs.text(node_pool.at(param).value_text).starts_with("\"") {
+		const length = string_literal_length(strs.text(node_pool.at(param).value_text))
+		if length != NO_INT {
+			set_known_path_value(facts, strs.place("\{name}.length"), length)
+		}
+	}
+	if is_int_type((if type_pool.at(type_).name != 0 -> (type_pool.at(type_).name as int) else -> 1)) {
+		stack_value_pool.edit(facts).known_limits = limits_of(param, status) as int32
+	}
+	if (type_pool.at(type_).name as int) == N_string && type_is_array(type_) != TRI_TRUE {
+		stack_value_pool.edit(facts).known_length = make_lower_upper_rec() as int32
+	}
+	add_declared_facts(
+		facts,
+		param,
+		(if stack_value_pool.at(facts).known_limits != 0 -> (stack_value_pool.at(facts).known_limits as int) else -> make_lower_upper_rec()),
+		status,
+	)
+	return facts
+}
+
+pub func value_facts__find_last = (int list, int param, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at(param).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func value_facts__find_last_2 = (int list, int right_value, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at(right_value).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func value_facts__tok = (int n, out string) {
+	return (if (node_pool.at(n).node_type as int) == N_value && regexes.test(
+		regex(98, "^[A-Za-z_]\\w*$", ""),
+		strs.text(node_pool.at(n).value_text),
+	) -> strs.text(node_pool.at(n).value_text).copy() else -> NO_STR.copy())
+}
+
+pub func value_facts__find_last_3 = (int list, int base_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if base_name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func value_facts__find_last_4 = (int list, int offset_token, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if offset_token == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func value_facts__cancel = (
+	string offset_token,
+	int offset_token_sign,
+	int exprs = 0,
+	out int
+) {
+	if exprs == 0 {
+		return 0
+	}
+	const out_ = strs.new()
+	var i = 0
+	while i < strs.length(exprs); i += 1 {
+		const e = strs.at(exprs, i).copy()
+		const m = regexes.match(
+			regexes.compile("^(\\w+(?:\\.\\w+)*)\\s*([+-])\\s*\{offset_token}$", ""),
+			e,
+		)
+		const lent_m = LentStrs(id = m)
+		if m != 0 && strs.at(m, 2) == (if number_below(0, offset_token_sign) -> "-" else -> "+") {
+			strs.push_place(out_, strs.place_at(m, 1))
+		}
+	}
+	return (if strs.length(out_) > 0 -> out_ else -> 0)
+}
+
+pub func value_facts__map = (int list, int c, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		strs.push(made, shift_offset_expr(e, c))
+	}
+	return made
+}
+
+pub func value_facts__shift = (int c, int exprs = 0, out int) {
+	return (if exprs != 0 -> value_facts__map(exprs, c) else -> 0)
+}
+
+pub func value_facts__find_last_5 = (int list, string access_path, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		if (stack_value_pool.at(v).name as int) == strs.place_at(
+			brief1.hold(text_split(access_path, ".")),
+			0,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func value_facts__map_2 = (int list, int name, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		strs.push_place(made, name)
+	}
+	return made
+}
+
+// Bounds that mention a changed variable may be about its old value.
+pub func without_name = (int exprs, string name, out int) {
+	const own = regexes.compile("(^|\\W)\{name}(\\W|$)", "")
+	var brief1 = LentStrs(id = 0)
+	return without_name__filter((if exprs != 0 -> exprs else -> brief1.hold(strs.new())), own)
+}
+
+pub func without_name__filter = (int list, int own, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		if !regexes.test(own, e) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// The path of `target` if it is one of the fields of the struct in `decl`: `p.a`.
+pub func own_field = (int target, int decl, int status, out string) {
+	var kept = 0
+	const path = (if (node_pool.at(target).node_type as int) == N_access -> expr_to_string(target) else -> NO_STR.copy())
+	var brief1 = LentStrs(id = 0)
+	const parts_ = (if keep(
+		ref kept,
+		strs.renew(kept, text_split(path, ".")),
+	) != 0 -> kept else -> brief1.hold(strs.new()))
+	const root = strs.place_at(parts_, 0)
+	const fields = strs.slice_places(parts_, 1)
+	if root != (stack_value_pool.at(decl).name as int) || fields.length != 1 {
+		return NO_STR.copy()
+	}
+	return (if structs_named(
+		status_pool.at(status).structs,
+		type_pool.at((stack_value_pool.at(decl).type_ as int)).name,
+	).length > 0 -> path.copy() else -> NO_STR.copy())
+}
+
+// Forget what other variables' facts say of the place a write to `target`, in
+// `decl`, changes: `n > p.a` once `p.a` is set, but not `n > p.b`.
+pub func forget_written_place = (int target, int decl, int status) {
+	const field = own_field(target, decl, status)
+	invalidate_token_facts(
+		(if field != NO_STR -> field.copy() else -> strs.text(stack_value_pool.at(decl).name).copy()),
+		status,
+	)
+	if !has_text(field) {
+		return
+	}
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if forget_written_place__is_changed(field, stack_value_pool.at(v).alias_of) {
+			stack_value_pool.edit(v).alias_of = 0
+		}
+		if forget_written_place__is_changed(field, stack_value_pool.at(v).defined_as) {
+			stack_value_pool.edit(v).defined_as = 0
+		}
+	}
+}
+
+pub func forget_written_place__is_changed = (string field, int expr_, out bool) {
+	var brief1 = LentStrs(id = 0)
+	return expr_ != 0 && strs.length(brief1.hold(without_name(
+		strs.with_place(strs.brief(strs.new()), expr_),
+		field,
+	))) == 0
+}
+
+// The path facts of a struct variable that a write to `target`, one of its own
+// fields, leaves true: those on its other fields.
+pub func sibling_field_facts = (int target, int decl, int status, out int) {
+	const written = own_field(target, decl, status)
+	if stack_value_pool.at(decl).path_bounds == 0 || !has_text(written) {
+		return 0
+	}
+	const kept = dicts.new()
+	const int list = stack_value_pool.at(decl).path_bounds
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const path_place = dicts.key_id(list, entry)
+		const path = strs.text(path_place).copy()
+		const facts = dicts.value(list, entry)
+		if path == written || path.starts_with("\{written}.") {
+			continue
+		}
+		const unused = dicts.set_id(
+			kept,
+			path_place,
+			make_path_bounds(
+				upper = without_name(path_bounds_pool.at(facts).upper, written),
+				lower = without_name(path_bounds_pool.at(facts).lower, written),
+				upper_inclusive = without_name(path_bounds_pool.at(facts).upper_inclusive, written),
+				lower_inclusive = without_name(path_bounds_pool.at(facts).lower_inclusive, written),
+				range_lower = path_bounds_pool.at(facts).range_lower,
+				range_upper = path_bounds_pool.at(facts).range_upper,
+			),
+		)
+	}
+	return (if dicts.size(kept) > 0 -> kept else -> 0)
+}
+
+// After `p.a = value`, record what is known of an integer `value` on `p.a`.
+pub func record_field_facts = (int target, int value, int status) {
+	const path = expr_to_string(target, status)
+	const type_ = type_from_value_node(value, status)
+	if !(path != NO_STR && path.contains(".")) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable || !is_int_type(type_pool.at(type_).name) {
+		return
+	}
+	var brief1 = LentStrs(id = 0)
+	const root_place = strs.place_at(brief1.hold(text_split(path, ".")), 0)
+	const root = strs.text(root_place).copy()
+	const decl = current_ref_param__find_last(status_pool.at(status).values, root_place)
+	if decl == 0 {
+		return
+	}
+	const facts = value_facts(value, type_, path, status)
+	const exact = (if mixed.kind_at(stack_value_pool.at(facts).const_value) == N_number -> mixed.as_number(stack_value_pool.at(facts).const_value) else -> NO_INT)
+	var same_ = if has_name(stack_value_pool.at(facts).alias_of) -> list_of(stack_value_pool.at(facts).alias_of) else -> List<int>()
+	if exact != NO_INT {
+		same_.push(strs.place("\{decimal_text(exact)}"))
+	}
+	const map = dicts.duplicate(stack_value_pool.at(decl).path_bounds)
+	var brief2 = LentStrs(id = 0)
+	var brief3 = LentStrs(id = 0)
+	const unused = dicts.set_id(
+		map,
+		strs.place(path),
+		make_path_bounds(
+			upper = record_field_facts__about_others(
+				root,
+				stack_value_pool.at(facts).upper_bound_exprs,
+			),
+			lower = record_field_facts__about_others(
+				root,
+				stack_value_pool.at(facts).lower_bound_exprs,
+			),
+			upper_inclusive = record_field_facts__about_others(
+				root,
+				strs.extend(
+					strs.brief(strs.duplicate(stack_value_pool.at(facts).upper_bound_inclusive_exprs)),
+					brief2.hold(strs.from_places(same_)),
+				),
+			),
+			lower_inclusive = record_field_facts__about_others(
+				root,
+				strs.extend(
+					strs.brief(strs.duplicate(stack_value_pool.at(facts).lower_bound_inclusive_exprs)),
+					brief3.hold(strs.from_places(same_)),
+				),
+			),
+			range_lower = (if exact != NO_INT -> exact else -> stack_value_pool.at(facts).range_lower),
+			range_upper = (if exact == NO_INT -> stack_value_pool.at(facts).range_upper else -> number_sum(
+				exact,
+				1,
+			)),
+		),
+	)
+	stack_value_pool.edit(decl).path_bounds = map as int32
+}
+
+pub func record_field_facts__about_others = (string root, int exprs = 0, out int) {
+	const exprs2 = if exprs == 0 -> strs.brief(strs.new()) else -> exprs
+	return without_name(exprs2, root)
+}
+
+// The variable called `name`, or for a path (`r.pos`) the one it starts from, with the
+// bounds of that path. The variable's own may be about another of its fields.
+pub func find_with_bounds = (string name, int status, out int) {
+	const value = ultimate_owner__find_last(status_pool.at(status).values, strs.find_place(name))
+	if value != 0 || !name.contains(".") {
+		return value
+	}
+	const root = find_with_bounds__find_last(status_pool.at(status).values, name)
+	if root == 0 {
+		return 0
+	}
+	const facts = facts_of_path(dicts.get_id(
+		stack_value_pool.at(root).path_bounds,
+		strs.find_place(name),
+	))
+	return with_stack_value_2(
+		copy_stack_value(root),
+		stack_value_pool.at(facts).range_lower,
+		stack_value_pool.at(facts).range_upper,
+		0,
+		0,
+		stack_value_pool.at(facts).upper_bound_exprs,
+		stack_value_pool.at(facts).lower_bound_exprs,
+		stack_value_pool.at(facts).upper_bound_inclusive_exprs,
+		stack_value_pool.at(facts).lower_bound_inclusive_exprs,
+	)
+}
+
+pub func find_with_bounds__find_last = (int list, string name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		if (stack_value_pool.at(v).name as int) == strs.place_at(
+			brief1.hold(text_split(name, ".")),
+			0,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// A path's facts, named as a variable's are.
+pub func facts_of_path = (int facts, out int) {
+	return make_stack_value_5(
+		range_lower = path_bounds_pool.at(facts).range_lower,
+		range_upper = path_bounds_pool.at(facts).range_upper,
+		upper_bound_expr = 0,
+		lower_bound_expr = 0,
+		upper_bound_exprs = (path_bounds_pool.at(facts).upper as int),
+		lower_bound_exprs = (path_bounds_pool.at(facts).lower as int),
+		upper_bound_inclusive_exprs = (path_bounds_pool.at(facts).upper_inclusive as int),
+		lower_bound_inclusive_exprs = (path_bounds_pool.at(facts).lower_inclusive as int),
+	)
+}
+
+// The path facts rooted at `from` (`xs.length`, or `f.ships.length` for a
+// field path), renamed to be rooted at `to` (`self.length`), so a synthetic
+// parameter value sees the caller's facts under its own name. Facts on
+// other paths of the base are left out.
+pub func rename_path_bounds = (int map, string from, string to, out int) {
+	if map == 0 {
+		return 0
+	}
+	const prefix = "\{from}."
+	const renamed = dicts.new()
+	var entry = dicts.next(map, -1)
+	while entry >= 0; entry = dicts.next(map, entry) {
+		const key = strs.text(dicts.key_id(map, entry)).copy()
+		const entry2 = dicts.value(map, entry)
+		switch {
+			case key == from {
+				const unused = dicts.set_id(renamed, strs.place(to), entry2)
+			}
+			case key.starts_with(prefix) {
+				const unused2 = dicts.set_id(
+					renamed,
+					strs.place("\{to}.\{text_slice(key, prefix.length)}"),
+					entry2,
+				)
+			}
+		}
+	}
+	return (if dicts.size(renamed) > 0 -> renamed else -> 0)
+}
+
+// Whether `node` is `5 - i`: a number minus a variable.
+pub func subtraction_from_literal = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) != N_op || (operation_node_pool.at(node).op as int) != N_841 {
+		return false
+	}
+	const int left_value = node_pool.at(node).left_value
+	const int right_value = node_pool.at(node).right_value
+	return (node_pool.at(left_value).node_type as int) == N_value && regexes.test(
+		regex(66, "^[+-]?\\d+$", ""),
+		strs.text(node_pool.at(left_value).value_text),
+	) && (node_pool.at(right_value).node_type as int) == N_value && regexes.test(regex(98, "^[A-Za-z_]\\w*$", ""), strs.text(node_pool.at(right_value).value_text))
+}
+
+// An entry of its own for each field of `value` that `term` names, where
+// `term` calls it `entry.name`. A variable's shared bounds may be about any of
+// its fields, so `if q.b < 10` would otherwise prove `p.a < 10` for a `q`
+// passed as `p`.
+pub func field_facts = (int term, int value, int entry, int status, mv out List<int>) {
+	if (node_pool.at(value).node_type as int) != N_value && (node_pool.at(value).node_type as int) != N_access {
+		return List<int>()
+	}
+	var found_ = Dict()
+	// The rules look a guard up by either name of the path.
+	const path_bounds = dicts.duplicate(stack_value_pool.at(entry).path_bounds)
+	const int list = stack_value_pool.at(entry).path_bounds
+	var entry2 = dicts.next(list, -1)
+	while entry2 >= 0; entry2 = dicts.next(list, entry2) {
+		const path = strs.text(dicts.key_id(list, entry2)).copy()
+		const bounds = dicts.value(list, entry2)
+		if has_name(stack_value_pool.at(entry).alias_of) && path.starts_with("\{strs.text(stack_value_pool.at(entry).name)}.") {
+			const unused = dicts.set_id(
+				path_bounds,
+				strs.place(strs.text(stack_value_pool.at(entry).alias_of) + text_slice(
+					path,
+					strs.text(stack_value_pool.at(entry).name).length,
+				)),
+				bounds,
+			)
+		}
+	}
+	field_facts__visit(entry, ref found_, value, status, path_bounds, term)
+	return found_.value_list()
+}
+
+pub func field_facts__for_each = (
+	int list,
+	int entry,
+	ref Dict found_,
+	int value,
+	int status,
+	int path_bounds
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		field_facts__visit(entry, ref found_, value, status, path_bounds, ints.at(list, i))
+	}
+}
+
+pub func field_facts__visit = (
+	int entry,
+	ref Dict found_,
+	int value,
+	int status,
+	int path_bounds,
+	int node
+) {
+	const path = expr_to_string(node)
+	if (node_pool.at(node).node_type as int) != N_access || !(path != NO_STR && path.starts_with("\{strs.text(stack_value_pool.at(entry).name)}.")) {
+		var brief1 = LentInts(id = 0)
+		field_facts__for_each(
+			brief1.hold(child_nodes(node)),
+			entry,
+			ref found_,
+			value,
+			status,
+			path_bounds,
+		)
+		return
+	}
+	if (node_pool.at((node_pool.at(node).access as int)).node_type as int) != N_access_field || found_.has_id(strs.find_place(path)) {
+		return
+	}
+	const field = clone_node(node)
+	var root = field
+	while (node_pool.at((node_pool.at(root).target as int)).node_type as int) == N_access {
+		root = (node_pool.at(root).target as int)
+	}
+	node_pool.edit(root).target = clone_node(value) as int32
+	const facts = value_facts(field, new_type(N_int), path, status)
+	stack_value_pool.edit(facts).path_bounds = path_bounds as int32
+	stack_value_pool.edit(facts).decl_depth = 0
+	found_.set_id(strs.place(path), facts)
+	// The comparison rules look a field up by the variable `entry` stands for.
+	if has_name(stack_value_pool.at(entry).alias_of) {
+		const alias = strs.text(stack_value_pool.at(entry).alias_of) + text_slice(
+			path,
+			strs.text(stack_value_pool.at(entry).name).length,
+		)
+		found_.set_id(
+			strs.place(alias),
+			with_stack_value_name(copy_stack_value(facts), strs.place(alias)),
+		)
+	}
+}

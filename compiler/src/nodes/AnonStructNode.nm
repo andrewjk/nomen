@@ -1,0 +1,14 @@
+import System
+import runtime
+
+pub func new_anon_struct_node = (int start, int fields, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "anon_struct"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_fields(built, fields)
+	return built
+}

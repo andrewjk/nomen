@@ -1,0 +1,43 @@
+import System
+import runtime
+
+// The trait names a struct's `_<Struct>_traits` table holds, in slot order
+// (after the destroy slot at index 0). Library traits come first, sorted by
+// name, whether or not this program links them; the program's own traits
+// follow in declaration order. Separately compiled objects against the same
+// library (the prebuilt test System objects, a user TU) therefore agree on
+// every library trait's slot — numbering by link order made a `Control`
+// dispatch read another trait's slot when the two sides linked different
+// library files.
+pub func trait_slot_names = (int status, out int) {
+	var brief1 = LentStrs(id = 0)
+	const fixed = (if root_node_pool.at((status_pool.at(status).root as int)).trait_slot_names != 0 -> (root_node_pool.at((status_pool.at(status).root as int)).trait_slot_names as int) else -> brief1.hold(strs.new()))
+	var seen = dict_plus_all(Dict(), strs.places(fixed))
+	const names_ = strs.duplicate(fixed)
+	const int list = status_pool.at(status).traits
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if seen.has_id(node_pool.at(t).name) {
+			continue
+		}
+		seen.add_id(node_pool.at(t).name)
+		strs.push_place(names_, node_pool.at(t).name)
+	}
+	return names_
+}
+
+// The slot index (0-based, before the destroy-slot shift) of `trait`.
+pub func trait_slot = (int status, int trait_, out int) {
+	var kept = NO_INT
+	const int fixed = root_node_pool.at((status_pool.at(status).root as int)).trait_slot_names
+	const i = (if keep(
+		ref kept,
+		strs.index_of_place(fixed, node_pool.at(trait_).name),
+	) != NO_INT -> kept else -> -1)
+	if i >= 0 {
+		return i
+	}
+	var brief1 = LentStrs(id = 0)
+	return strs.index_of_place(brief1.hold(trait_slot_names(status)), node_pool.at(trait_).name)
+}

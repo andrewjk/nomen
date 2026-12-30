@@ -1,0 +1,466 @@
+import System
+import runtime
+
+pub var arith_fuse_on = false
+pub var SHIFT_RE = 0
+pub var AND_RE = 0
+pub var MUL_RE = 0
+pub var MOV_IMM_RE__build_aarch64_asm_arith_fuse = 0
+pub var ADD_SUB_RE = 0
+pub var FREE_REGS = 0
+// A constant load: touches only its own register (movk keeps its other bits).
+pub var CONST_LOAD_RE = 0
+
+pub func init_build_aarch64_asm_arith_fuse = () {
+	arith_fuse_on = true
+	SHIFT_RE = regex(269, "^(asr|lsr) (x\\d+), (x\\d+), #(\\d+)$", "")
+	AND_RE = regex(258, "^and (x\\d+), (x\\d+), #(0x[0-9a-fA-F]+|\\d+)$", "")
+	MUL_RE = regex(270, "^mul (x\\d+), (x\\d+), (x\\d+)$", "")
+	MOV_IMM_RE__build_aarch64_asm_arith_fuse = regex(226, "^mov (x\\d+), #(\\d+)$", "")
+	ADD_SUB_RE = regex(234, "^(add|sub) (x\\d+), (x\\d+), (x\\d+)$", "")
+	FREE_REGS = strs.of_places(
+		N_x9,
+		N_x10,
+		N_x11,
+		N_x12,
+		N_x13,
+		N_x14,
+		N_x15,
+		N_x7,
+		N_x6,
+		N_x5,
+		N_x4,
+		N_x3,
+	)
+	CONST_LOAD_RE = regex(271, "^(?:mov|movz|movn|movk) (x\\d+), #", "")
+}
+
+pub func arith_fuse_enabled = (out bool) {
+	return arith_fuse_on
+}
+
+pub func set_arith_fuse_enabled = (bool enabled_) {
+	arith_fuse_on = enabled_
+}
+
+pub func code__build_aarch64_asm_arith_fuse = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+// `dest = src * c` without a multiply, for `c` one off a power of two:
+// `2^k` is a shift, `2^k + 1` an add of the shifted value, and `2^k - 1` a
+// shift then a subtract (which needs `dest != src`, since the shift
+// overwrites dest before src is read again).
+pub func constant_multiply = (int c, string dest, string src, out int) {
+	var k = constant_multiply__log2(c)
+	if k != NO_INT && k >= 1 && k <= 63 {
+		return strs.with(strs.new(), "lsl \{dest}, \{src}, #\{k}")
+	}
+	k = constant_multiply__log2(big_sub(c, big("1")))
+	if k != NO_INT && k >= 1 && k <= 63 {
+		return strs.with(strs.new(), "add \{dest}, \{src}, \{src}, lsl #\{k}")
+	}
+	k = constant_multiply__log2(big_add(c, big("1")))
+	if k != NO_INT && k >= 2 && k <= 63 && dest != src {
+		return strs.list("lsl \{dest}, \{src}, #\{k}", "sub \{dest}, \{dest}, \{src}")
+	}
+	return 0
+}
+
+pub func constant_multiply__log2 = (int v, out int) {
+	return (if big_compare(
+		v,
+		big("0"),
+	) > 0 && big_compare(big_and(v, big_sub(v, big("1"))), big("0")) == 0 -> big_radix(v, 2).length - 1 else -> NO_INT)
+}
+
+// The width of a low mask `2^w - 1` (w >= 1), or undefined.
+pub func low_mask_width = (string text, out int) {
+	const v = big(text)
+	if big_compare(
+		v,
+		big("0"),
+	) <= 0 || big_compare(big_and(v, big_add(v, big("1"))), big("0")) != 0 {
+		return NO_INT
+	}
+	return big_radix(v, 2).length
+}
+
+// arith_fuse over lines: returns `input` itself when nothing changed.
+pub func arith_fuse_lines = (int input, out int) {
+	var kept = ""
+	var kept2 = ""
+	var kept3 = ""
+	var kept4 = ""
+	var kept5 = ""
+	if !arith_fuse_on {
+		return input
+	}
+	var any = false
+	var i = 0
+	while i < strs.length(input); i += 1 {
+		const line = strs.at(input, i).copy()
+		if line.contains("mul ") || line.contains("asr ") || line.contains("lsr ") {
+			any = true
+			break
+		}
+	}
+	if !any {
+		return input
+	}
+	const lines = strs.duplicate(input)
+	const lent_lines = LentStrs(id = lines)
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	var twice = Dict()
+	{
+		var i2 = 0
+		while i2 < strs.length(lines); i2 += 1 {
+			const m = regexes.exec(LABEL_RE, code__build_aarch64_asm_arith_fuse(strs.at(lines, i2)))
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				continue
+			}
+			if dicts.has_id(labels, strs.place_at(m, 1)) {
+				twice.add_id(strs.place_at(m, 1))
+			}
+			const unused2 = dicts.set_id(labels, strs.place_at(m, 1), i2)
+
+		}
+	}
+	var entry = twice.next(-1)
+	while entry >= 0; entry = twice.next(entry) {
+		const name = twice.key_id(entry)
+		const unused3 = dicts.delete_id(labels, name)
+	}
+	// The intermediate `reg` is not read after line `j` (or `j` rewrites it).
+	var changed = false
+	{
+		var i3 = 0
+		while i3 < strs.length(lines); i3 += 1 {
+			const t = code__build_aarch64_asm_arith_fuse(strs.at(lines, i3))
+			const sh = regexes.exec(SHIFT_RE, t)
+			const lent_sh = LentStrs(id = sh)
+			if sh != 0 {
+				const j = arith_fuse_lines__next_code(lines, i3 + 1)
+				if j >= strs.length(lines) {
+					break
+				}
+				const and = regexes.exec(
+					AND_RE,
+					code__build_aarch64_asm_arith_fuse(strs.at(lines, j)),
+				)
+				const lent_and = LentStrs(id = and)
+				if and == 0 || strs.place_at(and, 2) != strs.place_at(sh, 2) {
+					continue
+				}
+				const s = text_to_number(strs.at(sh, 4))
+				const w = low_mask_width(strs.at(and, 3).copy())
+				if w == NO_INT || s < 1 || (s + w) > 64 {
+					continue
+				}
+				if !arith_fuse_lines__dead_after(
+					lines,
+					labels,
+					j,
+					strs.at(sh, 2).copy(),
+					strs.at(and, 1).copy(),
+				) {
+					continue
+				}
+				var brief1 = LentStrs(id = 0)
+				const indent_ = (if keep_some(
+					ref kept,
+					strs.at(
+						brief1.hold(regexes.match(
+							regex(272, "^\\s*", ""),
+							strs.at(lines, i3).copy(),
+						)),
+						0,
+					),
+				) -> kept.copy() else -> "")
+				strs.set_place(lines, i3, 1)
+				strs.set(
+					lines,
+					j,
+					"\{indent_}ubfx \{strs.at(and, 1)}, \{strs.at(sh, 3)}, #\{s}, #\{w}",
+				)
+				changed = true
+				continue
+			}
+			const mov = regexes.exec(MOV_IMM_RE__build_aarch64_asm_arith_fuse, t)
+			const lent_mov = LentStrs(id = mov)
+			if mov != 0 {
+				const j2 = arith_fuse_lines__next_code(lines, i3 + 1)
+				if j2 >= strs.length(lines) {
+					break
+				}
+				const m2 = regexes.exec(
+					MUL_RE,
+					code__build_aarch64_asm_arith_fuse(strs.at(lines, j2)),
+				)
+				const lent_m2 = LentStrs(id = m2)
+				if m2 == 0 {
+					continue
+				}
+				const k_reg_place = strs.place_at(mov, 1)
+				const k_reg = strs.text(k_reg_place).copy()
+				var src = NO_STR.copy()
+				switch {
+					case k_reg_place == strs.place_at(
+						m2,
+						3,
+					) && k_reg_place != strs.place_at(m2, 2) {
+						src = strs.at(m2, 2).copy()
+					}
+					case k_reg_place == strs.place_at(
+						m2,
+						2,
+					) && k_reg_place != strs.place_at(m2, 3) {
+						src = strs.at(m2, 3).copy()
+					}
+				}
+				if !has_text(src) {
+					continue
+				}
+				const shape = constant_multiply(
+					big(strs.at(mov, 2).copy()),
+					strs.at(m2, 1).copy(),
+					src,
+				)
+				const lent_shape = LentStrs(id = shape)
+				if shape == 0 {
+					continue
+				}
+				var brief2 = LentStrs(id = 0)
+				const indent_2 = (if keep_some(
+					ref kept2,
+					strs.at(
+						brief2.hold(regexes.match(
+							regex(272, "^\\s*", ""),
+							strs.at(lines, i3).copy(),
+						)),
+						0,
+					),
+				) -> kept2.copy() else -> "")
+				if arith_fuse_lines__dead_after(lines, labels, j2, k_reg, strs.at(m2, 1).copy()) {
+					strs.set_place(lines, i3, 1)
+				}
+				strs.set(lines, j2, strs.join_places(arith_fuse_lines__map(shape, indent_2), "\n"))
+				changed = true
+				continue
+			}
+			const mul = regexes.exec(MUL_RE, t)
+			const lent_mul = LentStrs(id = mul)
+			if mul != 0 {
+				const load = arith_fuse_lines__next_code(lines, i3 + 1)
+				const addend = regexes.exec(
+					MOV_IMM_RE__build_aarch64_asm_arith_fuse,
+					code__build_aarch64_asm_arith_fuse((if keep_some(
+						ref kept3,
+						strs.at(lines, load),
+					) -> kept3.copy() else -> "")),
+				)
+				const lent_addend = LentStrs(id = addend)
+				const reused_place = strs.place_at(addend, 1)
+				const reused = strs.text(reused_place).copy()
+				if has_name(reused_place) && reused != strs.at(
+					mul,
+					1,
+				) && (reused == strs.at(mul, 2) || reused == strs.at(mul, 3)) {
+					const at_ = arith_fuse_lines__next_code(lines, load + 1)
+					const sum = regexes.exec(
+						ADD_SUB_RE,
+						code__build_aarch64_asm_arith_fuse((if keep_some(
+							ref kept4,
+							strs.at(lines, at_),
+						) -> kept4.copy() else -> "")),
+					)
+					const lent_sum = LentStrs(id = sum)
+					const pair = list_of(strs.place_at(sum, 3), strs.place_at(sum, 4))
+					const fits_ = strs.place_at(
+						sum,
+						1,
+					) == N_add && pair.contains(strs.place_at(mul, 1)) && pair.contains(reused_place)
+					if sum != 0 && fits_ && arith_fuse_lines__dead_after(
+						lines,
+						labels,
+						at_,
+						strs.at(mul, 1).copy(),
+						strs.at(sum, 2).copy(),
+					) && arith_fuse_lines__dead_after(lines, labels, at_, reused, strs.at(sum, 2).copy()) {
+						const free = arith_fuse_lines__find(FREE_REGS, mul, lines, labels, at_)
+						if has_text(free) {
+							strs.set_place(lines, i3, 1)
+							strs.set(lines, load, "mov \{free}, #\{strs.at(addend, 2)}")
+							strs.set(
+								lines,
+								at_,
+								"madd \{strs.at(sum, 2)}, \{strs.at(mul, 2)}, \{strs.at(mul, 3)}, \{free}",
+							)
+							changed = true
+							continue
+						}
+					}
+				}
+				// Constant loads into other registers may sit between the two
+				// (the addend's `mov x2, #12345` of an LCG step): they write
+				// neither the product nor the multiply's sources, so the fused
+				// instruction, placed at the add, reads the same values.
+				var j3 = arith_fuse_lines__next_code(lines, i3 + 1)
+				{
+					var skips = 0
+					while j3 < strs.length(lines) && skips < 4; skips += 1 {
+						const k = regexes.exec(
+							CONST_LOAD_RE,
+							code__build_aarch64_asm_arith_fuse(strs.at(lines, j3)),
+						)
+						const lent_k = LentStrs(id = k)
+						if k == 0 || strs.place_at(
+							k,
+							1,
+						) == strs.place_at(mul, 1) || strs.place_at(k, 1) == strs.place_at(mul, 2) || strs.place_at(k, 1) == strs.place_at(mul, 3) {
+							break
+						}
+						j3 = arith_fuse_lines__next_code(lines, j3 + 1)
+
+					}
+				}
+				if j3 >= strs.length(lines) {
+					break
+				}
+				const as_ = regexes.exec(
+					ADD_SUB_RE,
+					code__build_aarch64_asm_arith_fuse(strs.at(lines, j3)),
+				)
+				const lent_as_ = LentStrs(id = as_)
+				if as_ == 0 {
+					continue
+				}
+				const op = strs.place_at(as_, 1)
+				const dest = strs.at(as_, 2).copy()
+				const l = strs.at(as_, 3).copy()
+				const r = strs.at(as_, 4).copy()
+				const prod = strs.at(mul, 1).copy()
+				var other = NO_STR.copy()
+				switch {
+					case op == N_add {
+						switch {
+							case l == prod && r != prod {
+								other = r.copy()
+							}
+							case r == prod && l != prod {
+								other = l.copy()
+							}
+						}
+					}
+					case r == prod && l != prod {
+						other = l.copy()
+					}
+				}
+				if !has_text(other) {
+					continue
+				}
+				if !arith_fuse_lines__dead_after(lines, labels, j3, prod, dest) {
+					continue
+				}
+				var brief3 = LentStrs(id = 0)
+				const indent_3 = (if keep_some(
+					ref kept5,
+					strs.at(
+						brief3.hold(regexes.match(
+							regex(272, "^\\s*", ""),
+							strs.at(lines, i3).copy(),
+						)),
+						0,
+					),
+				) -> kept5.copy() else -> "")
+				strs.set_place(lines, i3, 1)
+				strs.set(
+					lines,
+					j3,
+					"\{indent_3}\{(if op == N_add -> "madd" else -> "msub")} \{dest}, \{strs.at(mul, 2)}, \{strs.at(mul, 3)}, \{other}",
+				)
+				changed = true
+			}
+
+		}
+	}
+	if !changed {
+		return input
+	}
+	// Drop the emptied lines; a two-instruction constant multiply spans one
+	// slot and is split back into lines.
+	return arith_fuse_lines__flat_map(lines, input)
+}
+
+pub func arith_fuse_lines__next_code = (int lines, int from, out int) {
+	var j = from
+	while j < strs.length(lines) && code__build_aarch64_asm_arith_fuse(strs.at(lines, j)) == "" {
+		j += 1
+	}
+	return j
+}
+
+pub func arith_fuse_lines__dead_after = (
+	int lines,
+	int labels,
+	int j,
+	string reg,
+	string dest,
+	out bool
+) {
+	const held = reg_probe(reg)
+	return dest == reg || dead_from(
+		lines,
+		labels,
+		j + 1,
+		(string a0, string a1, out string) => call_held_ss_s(held, a0, a1),
+	)
+}
+
+pub func arith_fuse_lines__map = (int list, string indent_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const s = strs.at(list, i).copy()
+		made.push(strs.place("\{indent_}\{s}"))
+	}
+	return mv made
+}
+
+pub func arith_fuse_lines__find = (int list, int mul, int lines, int labels, int at_, out string) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r_place = strs.place_at(list, i)
+		const r = strs.text(r_place).copy()
+		const held = reg_probe(r)
+		if !strs.includes_place(
+			mul,
+			r_place,
+		) && dead_from(lines, labels, at_ + 1, (string a0, string a1, out string) => call_held_ss_s(held, a0, a1)) {
+			return strs.at(list, i).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func arith_fuse_lines__flat_map = (int list, int input, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l_place = strs.place_at(list, i)
+		const l = strs.text(l_place).copy()
+		const k = i
+		var brief1 = LentStrs(id = 0)
+		const more = strs.extend(
+			made,
+			brief1.hold((if l_place == 1 && strs.place_at(
+				input,
+				k,
+			) != 1 -> strs.new() else -> text_split(l, "\n"))),
+		)
+	}
+	return made
+}

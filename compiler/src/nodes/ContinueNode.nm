@@ -1,0 +1,13 @@
+import System
+import runtime
+
+pub func new_continue_node = (int start, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "continue"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	return built
+}

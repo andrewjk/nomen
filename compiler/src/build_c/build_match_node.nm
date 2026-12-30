@@ -1,0 +1,579 @@
+import System
+import build_c::utils
+import build_common
+import build_js
+import check::utils
+import nodes
+import runtime
+
+pub var match_temp_counter = NO_INT
+
+pub func init_build_c_build_match_node = () {
+	match_temp_counter = 0
+}
+
+// Whether a case payload of this type is a class/trait REFERENCE (rides as
+// `struct Tag *` in the tagged union — see build_enum_node). The match
+// binding for such a payload must declare the pointer form, and the mv
+// payload must be reclaimed when the enum value dies.
+pub func payload_is_reference__build_c_build_match_node = (int type_, int status, out bool) {
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE {
+		return false
+	}
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	).at_or(0, 0)
+	if node_extra_pool.at(struct_).is_class {
+		return true
+	}
+	return field_can_displace__find(status_pool.at(status).traits, type_) != 0
+}
+
+// Cases of this enum whose payloads the value OWNS and must reclaim.
+pub func owning_payload_cases = (int enum_node, int status, mv out List<int>) {
+	return owning_payload_cases__filter(node_extra_pool.at(enum_node).cases_list, status)
+}
+
+pub func owning_payload_cases__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_string || payload_is_reference__build_c_build_match_node(
+			node_pool.at(p).type_,
+			status,
+		) || enum_payload_destroy_struct(p, status) != 0 || tuple_join_string_fields(node_pool.at(p).type_, status) != 0 || !(!(if type_is_array(node_pool.at(p).type_) == TRI_TRUE -> false else -> build_tagged_union_enum__find(status_pool.at(status).enums, p) != 0)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func owning_payload_cases__filter = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if owning_payload_cases__some(node_shared_pool.at(c).params, status) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func enum_case_tag_name = (string match_value, string enum_name, out string) {
+	if match_value.starts_with(enum_name + "_") {
+		return text_substring(match_value, enum_name.length + 1)
+	}
+	return NO_STR.copy()
+}
+
+// Extract the case tag from a match pattern node.
+//  Handles `Enum.caseName` (AccessNode) and mangled/bare value forms.
+pub func extract_case_tag = (int match_value, string enum_name, out string) {
+	if (node_pool.at(match_value).node_type as int) == N_access {
+		const int access = node_pool.at(match_value).access
+		if (node_pool.at(access).node_type as int) == N_access_field {
+			return strs.text(node_pool.at(access).name).copy()
+		}
+		return NO_STR.copy()
+	}
+	if (node_pool.at(match_value).node_type as int) == N_value {
+		const v = strs.text(node_pool.at(match_value).value_text).copy()
+		// `.caseName` form
+		if v.starts_with(".") {
+			return text_substring(v, 1)
+		}
+		// `Enum_caseName` mangled form
+		return enum_case_tag_name(v, enum_name)
+	}
+	return NO_STR.copy()
+}
+
+pub func build_match_node = (int node, int status, int nir = 0) {
+	var kept = 0
+	var kept2 = 0
+	var kept3 = NO_INT
+	var kept4 = 0
+	const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+	status_pool.edit(status).scoped_declarations = ints.new() as int32
+	const int match_type = node_pool.at(node).value
+	const saved_code = begin_code_scratch(status)
+	record_moves_in_place(status, func() {
+			build_match_node__each(match_type, status)
+		})
+	const value_expr_raw = mv status_pool.edit(status).code swap ""
+	status_pool.edit(status).code = mv saved_code
+	const enum_name = (if has_name(match_node_pool.at(node).value_type) -> strs.text(match_node_pool.at(node).value_type).copy() else -> NO_STR.copy())
+	const enum_node = (if has_text(enum_name) -> layout_enum_size__find(
+		status_pool.at(status).enums,
+		strs.find_place(enum_name),
+	) else -> 0)
+	const has_associated_data = enum_node != 0 && enum_node_has_associated_data(enum_node)
+	if ints.length(node_extra_pool.at(node).cases_list) == 0 && node_shared_pool.at(node).else_branch != 0 {
+		// A match whose arms were all lowered into its body (rich patterns,
+		// check/utils/match_patterns.ts): the body is the whole match. The
+		// scrutinee may be a struct, which a C `switch` rejects.
+		status_pool.edit(status).code += "{\n"
+		status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+		build_block_with_cursor(
+			node_shared_pool.at(node).else_branch,
+			(if keep(
+				ref kept,
+				mixed.as_array(any_otherwise(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+			) != 0 -> kept else -> 0),
+			status,
+		)
+		build_auto_free(status)
+		leave_c_scope(status)
+		status_pool.edit(status).code += "}\n"
+		status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+		return
+	}
+	if !has_associated_data {
+		// Simple (non-associated) enum: emit a C switch on the tag value.
+		// A `bool` scrutinee switches on an int: clang warns on a switch
+		// over a boolean value (-Wswitch-bool).
+		const is_bool = (type_pool.at(type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)).name as int) == N_bool
+		status_pool.edit(status).code += (if is_bool -> "switch ((int)(" else -> "switch (")
+		status_pool.edit(status).code += value_expr_raw
+		status_pool.edit(status).code += (if is_bool -> ")) {\n" else -> ") {\n")
+		// A `break` in an arm targets the enclosing loop, not this switch.
+		status_pool.edit(status).c_switch_depth = (if status_pool.at(status).c_switch_depth != NO_INT -> status_pool.at(status).c_switch_depth else -> 0) + 1
+		const int list = node_extra_pool.at(node).cases_list
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const match_case_index = i
+			const match_case = ints.at(list, i)
+			status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+			status_pool.edit(status).code += "case "
+			// A `const` is a variable in C, which a `case` can't name.
+			const int known_ = value_node_pool.at((node_extra_pool.at(match_case).match_value as int)).const_int
+			if known_ != 0 {
+				const text_130 = "\{big_text(known_)}L"
+				status_pool.edit(status).code += text_130
+			} else {
+				build_node(node_extra_pool.at(match_case).match_value, status)
+			}
+			status_pool.edit(status).code += ":\n"
+			status_pool.edit(status).code += "{\n"
+			build_block_with_cursor(
+				node_extra_pool.at(match_case).branch,
+				nir_arm_pool.at(ints.at(
+					mixed.as_array(any_arms(nir), KIND_OBJECT + REC_NIR_ARM),
+					match_case_index,
+				)).branch,
+				status,
+			)
+			build_auto_free(status)
+			leave_c_scope(status)
+			status_pool.edit(status).code += "break;\n}\n"
+		}
+		if node_shared_pool.at(node).else_branch != 0 {
+			status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+			status_pool.edit(status).code += "default:\n"
+			status_pool.edit(status).code += "{\n"
+			build_block_with_cursor(
+				node_shared_pool.at(node).else_branch,
+				(if keep(
+					ref kept2,
+					mixed.as_array(any_otherwise(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+				) != 0 -> kept2 else -> 0),
+				status,
+			)
+			build_auto_free(status)
+			leave_c_scope(status)
+			status_pool.edit(status).code += "break;\n}\n"
+		}
+		status_pool.edit(status).c_switch_depth -= 1
+		status_pool.edit(status).code += "}\n"
+		status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+		return
+	}
+	// Associated-data enum: emit if/else-if chains comparing the tag, binding
+	// each case's payload fields to the local names declared in the branch.
+	// A scrutinee that is not a plain identifier (e.g. a call) must be
+	// evaluated ONCE into a temp — reusing the raw expression text in each
+	// case's tag test and payload binding would re-run it per case (triple
+	// evaluation for a two-case match), and an enum-with-string-payload call
+	// result owns heap strings that need a home for the scope-exit free.
+	// (A `ref` parameter reads as `*e`.)
+	var value_expr = (if value_expr_raw.starts_with("*") -> "(\{value_expr_raw})" else -> value_expr_raw.copy())
+	const scrutinee_is_identifier = (node_pool.at(match_type).node_type as int) == N_value && !takes_temp(mixed.node(match_type))
+	// An arm moved the variable scrutinee's tuple payload out
+	// (check_match_node): the variable no longer owns it.
+	if match_node_pool.at(node).scrutinee_payload_moved && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
+		if status_pool.at(status).moved == 0 {
+			status_pool.edit(status).moved = dicts.new() as int32
+		}
+		const unused = dicts.add_id(
+			status_pool.at(status).moved,
+			strs.place("\{mixed.show(any_value(mixed.node(node_pool.at(node).value)))}"),
+		)
+	}
+	// Only CALL-shaped scrutinees become OWNED temps: their result blob would
+	// otherwise point into the callee's dead frame (or be a temporary whose
+	// payloads need a home). A variable/field-access scrutinee is a BORROW of
+	// its owner's storage — the temp copy shares the payload pointers, and
+	// freeing them at scope exit would dangle the owner's field.
+	const scrutinee_is_call = is_owned_scrutinee(match_type)
+	drop_taken_temp(match_type, status)
+	const match_scrutinee_temps = strs.new()
+	// An OWNED temp blob is reclaimed at match end, so arm values that ALIAS
+	// its payloads (a yield rooted at an arm binding) must strdup into the
+	// join INSIDE the arm — force the string-join normalization for the whole
+	// arm build (the consumers' `match_arms_alias_payload_yields` classification
+	// agrees, so the join point does not strdup a second time).
+	const old_join_owned = tri(status_pool.at(status).join_needs_owned_string)
+	if !scrutinee_is_identifier && scrutinee_is_call && match_arms_alias_payload_yields(mixed.node(node)) {
+		status_pool.edit(status).join_needs_owned_string = true
+	}
+	if !scrutinee_is_identifier && scrutinee_is_call && has_text(enum_name) {
+		const temp = "_match_val_\{bump(ref match_temp_counter, 1)}"
+		const more = "\{c_type(enum_name)} \{temp} = \{value_expr_raw};\n"
+		status_pool.edit(status).code += more
+		value_expr = temp.copy()
+		// An array element read (`arr.at(i)`) borrows the slot: the array
+		// still owns those payloads, so the temp must not free them.
+		if owning_payload_cases(
+			enum_node,
+			status,
+		).length != 0 && !is_array_element_read_value(match_type) {
+			strs.push_place(match_scrutinee_temps, strs.place(temp))
+		}
+	}
+	// An exhaustive match (each case once, unguarded, no `else`) ends its
+	// chain with a bare `else`: the tags can't miss, and without it a value
+	// match leaves `_return_val` unset on clang's fall-through path
+	// (-Wsometimes-uninitialized).
+	const arm_tags = build_match_node__map(node_extra_pool.at(node).cases_list, enum_node)
+	const lent_arm_tags = LentStrs(id = arm_tags)
+	const last_tagged = build_match_node__find_last_index(arm_tags)
+	const exhaustive = node_shared_pool.at(node).else_branch == 0 && build_match_node__every(node_extra_pool.at(node).cases_list) && build_match_node__every_2(arm_tags) && dict_plus_all(
+		Dict(),
+		strs.places(arm_tags),
+	).size() == strs.length(arm_tags) && build_match_node__every_3(node_extra_pool.at(enum_node).cases_list, arm_tags)
+	var first = true
+	const int list2 = node_extra_pool.at(node).cases_list
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const match_case_index2 = i2
+		const match_case2 = ints.at(list2, i2)
+		const case_tag_place = strs.place_at(arm_tags, match_case_index2)
+		const case_tag = strs.text(case_tag_place).copy()
+		if !has_name(case_tag_place) {
+			continue
+		}
+		if !first && exhaustive && match_case_index2 == last_tagged {
+			const text_219 = "} else { // \{strs.text(node_pool.at(enum_node).name)}_\{case_tag}\n"
+			status_pool.edit(status).code += text_219
+		} else {
+			status_pool.edit(status).code += (if first -> "if (" else -> "} else if (")
+			const text_222 = "\{value_expr}.tag == \{strs.text(node_pool.at(enum_node).name)}_\{case_tag}) {\n"
+			status_pool.edit(status).code += text_222
+		}
+		first = false
+		// Bind payload fields to the branch's local names.
+		const enum_case = build_match_node__find(
+			node_extra_pool.at(enum_node).cases_list,
+			case_tag_place,
+		)
+		const outer_refs = ints.with(
+			ints.with(
+				ints.with(ints.brief(ints.new()), status_pool.at(status).function_ref_params),
+				status_pool.at(status).ref_local_vars,
+			),
+			status_pool.at(status).ref_slot_vars,
+		)
+		if node_shared_pool.at(match_case2).params_texts != 0 {
+			// The bindings hide any alias of the same name for this arm.
+			const names_ = build_match_node__map_2(node_shared_pool.at(match_case2).params_texts)
+			var brief1 = LentStrs(id = 0)
+			const lent = build_match_node__map_2((if node_extra_pool.at(match_case2).lent_params != 0 -> (node_extra_pool.at(match_case2).lent_params as int) else -> brief1.hold(strs.new())))
+			const arm_refs = build_match_node__map_3(outer_refs, names_, lent)
+			const parts_ = arm_refs
+			status_pool.edit(status).function_ref_params = ints.at(parts_, 0) as int32
+			status_pool.edit(status).ref_local_vars = ints.at(parts_, 1) as int32
+			status_pool.edit(status).ref_slot_vars = ints.at(parts_, 2) as int32
+		}
+		if enum_case != 0 && node_shared_pool.at(match_case2).params_texts != 0 {
+			{
+				var i3 = 0
+				while i3 < strs.length(node_shared_pool.at(match_case2).params_texts); i3 += 1 {
+					const field = ints.at(node_shared_pool.at(enum_case).params, i3)
+					if field == 0 {
+						continue
+					}
+					const is_ref_ = payload_is_reference__build_c_build_match_node(
+						node_pool.at(field).type_,
+						status,
+					)
+					const decl = (if is_ref_ -> "struct \{strs.text(type_pool.at((node_pool.at(field).type_ as int)).name)} *" else -> "\{c_type(strs.text(type_pool.at((node_pool.at(field).type_ as int)).name))} ")
+					// The binding is keyword-mangled like any C variable (`id` is
+					// reserved in ObjC .m) — the block body references the mangled
+					// form (see c_function_name). An arm need not read every
+					// binding (`case .fail(e) { panic(...) }`), so it is marked
+					// `unused` (no -Wunused-variable).
+					const name = c_function_name(strs.at(
+						node_shared_pool.at(match_case2).params_texts,
+						i3,
+					))
+					const payload = "\{value_expr}._data._\{case_tag}.\{strs.text(node_pool.at(field).name)}"
+					if strs.includes_place(
+						node_extra_pool.at(match_case2).lent_params,
+						strs.place_at(node_shared_pool.at(match_case2).params_texts, i3),
+					) {
+						// The arm changes it: name the payload, not a copy.
+						const more2 = "\{c_type(strs.text(type_pool.at((node_pool.at(field).type_ as int)).name))} *\{name} = &\{payload};\n"
+						status_pool.edit(status).code += more2
+						if status_pool.at(status).variable_types == 0 {
+							status_pool.edit(status).variable_types = dicts.new() as int32
+						}
+						const unused2 = dicts.set_id(
+							status_pool.at(status).variable_types,
+							strs.place(name),
+							node_pool.at(field).type_,
+						)
+						continue
+					}
+					status_pool.edit(status).code += "\{decl}\{name} __attribute__((unused)) = \{payload};\n"
+					if is_ref_ {
+						// The binding holds the instance POINTER: track it so a
+						// method call on the binding dispatches through the
+						// vtable with the pointer (not its address) — mirroring
+						// the trait-class local declaration machinery.
+						if status_pool.at(status).class_vars == 0 {
+							status_pool.edit(status).class_vars = dicts.new() as int32
+						}
+						const unused3 = dicts.add_id(
+							status_pool.at(status).class_vars,
+							strs.place_at(node_shared_pool.at(match_case2).params_texts, i3),
+						)
+						if has_name(type_pool.at((node_pool.at(field).type_ as int)).name) {
+							if status_pool.at(status).variable_types == 0 {
+								status_pool.edit(status).variable_types = dicts.new() as int32
+							}
+							const unused4 = dicts.set_id(
+								status_pool.at(status).variable_types,
+								strs.place_at(node_shared_pool.at(match_case2).params_texts, i3),
+								node_pool.at(field).type_,
+							)
+						}
+					}
+
+				}
+			}
+		}
+		status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+		// A jump out of this arm skips the match-end reclaim below: free the
+		// arm's own payload (the only one live under this tag) on the way
+		// out, unless the arm moves it out as its result.
+		const arm_reclaim = (if strs.length(match_scrutinee_temps) != 0 && enum_case != 0 && !strs.includes_place(
+			match_node_pool.at(node).payload_moved_out,
+			case_tag_place,
+		) -> make_emit_loop_depth_owner_rec(emit = hold(17, ints.list(match_scrutinee_temps, enum_case, enum_node, status), 0), loop_depth = (if keep(ref kept3, ints.length_or_none(status_pool.at(status).c_loop_frame_depth)) != NO_INT -> kept3 else -> 0), owner = (status_pool.at(status).current_function_name as int), match_ = match_node_pool.at(node).handover_id) else -> 0)
+		if arm_reclaim != 0 {
+			ints.push(
+				(if status_pool.at(status).exit_reclaims != 0 -> (status_pool.at(status).exit_reclaims as int) else -> keep_id(
+					ref status_pool.edit(status).exit_reclaims,
+					ints.new(),
+				)),
+				arm_reclaim,
+			)
+		}
+		build_block_with_cursor(
+			node_extra_pool.at(match_case2).branch,
+			nir_arm_pool.at(ints.at(
+				mixed.as_array(any_arms(nir), KIND_OBJECT + REC_NIR_ARM),
+				match_case_index2,
+			)).branch,
+			status,
+		)
+		if arm_reclaim != 0 {
+			const unused5 = ints.pop(status_pool.at(status).exit_reclaims)
+		}
+		build_auto_free(status)
+		leave_c_scope(status)
+		const parts_2 = outer_refs
+		status_pool.edit(status).function_ref_params = ints.at(parts_2, 0) as int32
+		status_pool.edit(status).ref_local_vars = ints.at(parts_2, 1) as int32
+		status_pool.edit(status).ref_slot_vars = ints.at(parts_2, 2) as int32
+	}
+	if node_shared_pool.at(node).else_branch != 0 {
+		status_pool.edit(status).code += (if first -> "{\n" else -> "} else {\n")
+		status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+		build_block_with_cursor(
+			node_shared_pool.at(node).else_branch,
+			(if keep(
+				ref kept4,
+				mixed.as_array(any_otherwise(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+			) != 0 -> kept4 else -> 0),
+			status,
+		)
+		build_auto_free(status)
+		leave_c_scope(status)
+	}
+	status_pool.edit(status).code += "}\n"
+	status_pool.edit(status).join_needs_owned_string = old_join_owned == TRI_TRUE
+	// The scrutinee temp dies with the match: free its owned payloads
+	// (tag-guarded), mirroring the enum-local auto-free. The shared
+	// per-payload reclaim covers strings, class/trait references, mv-struct
+	// destroy walks, AND nested enum-with-data payloads (recursed through
+	// their free_payloads helper). A case listed in `payload_moved_out` (the
+	// `try/catch` success arm, or an arm yielding its own binding) transferred
+	// its payload OUT as the match's value — the result owns it now, skip it.
+	var i4 = 0
+	while i4 < strs.length(match_scrutinee_temps); i4 += 1 {
+		const temp2 = strs.at(match_scrutinee_temps, i4).copy()
+		const int list3 = node_extra_pool.at(enum_node).cases_list
+		var i5 = 0
+		while i5 < ints.length(list3); i5 += 1 {
+			const c = ints.at(list3, i5)
+			if strs.includes_place(
+				match_node_pool.at(node).payload_moved_out,
+				node_pool.at(c).name,
+			) {
+				continue
+			}
+			const int list4 = node_shared_pool.at(c).params
+			var i6 = 0
+			while i6 < ints.length(list4); i6 += 1 {
+				const p = ints.at(list4, i6)
+				emit_enum_payload_reclaim(temp2, enum_node, c, p, status)
+			}
+		}
+	}
+	status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+}
+
+pub func build_match_node__each = (int match_type, int status) {
+	build_node(match_type, status)
+}
+
+pub func build_match_node__map = (int list, int enum_node, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		strs.push(
+			made,
+			extract_case_tag(
+				node_extra_pool.at(c).match_value,
+				strs.text(node_pool.at(enum_node).name),
+			),
+		)
+	}
+	return made
+}
+
+pub func build_match_node__find_last_index = (int list, out int) {
+	var i = strs.length(list) - 1
+	while i >= 0; i -= 1 {
+		const tag = strs.place_at(list, i)
+		if !(!has_name(tag)) {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func build_match_node__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if !(node_extra_pool.at(c).guard == 0) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func build_match_node__every_2 = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const tag = strs.place_at(list, i)
+		if !(!(!has_name(tag))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func build_match_node__every_3 = (int list, int arm_tags, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if !(strs.includes_place(arm_tags, node_pool.at(c).name)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func build_match_node__find = (int list, int case_tag, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if case_tag == (node_pool.at(c).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_match_node__map_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		made.push(strs.place(c_function_name(strs.at(list, i))))
+	}
+	return mv made
+}
+
+pub func build_match_node__map_each = (List<int> names_, List<int> lent, int refs, mv out Dict) {
+	var own = dicts.to_dict(refs)
+	var i = 0
+	while i < names_.length; i += 1 {
+		const name = names_.at_or(i, 0)
+		const unused = own.delete_id(name)
+	}
+	var i2 = 0
+	while i2 < lent.length; i2 += 1 {
+		const name2 = lent.at_or(i2, 0)
+		own.add_id(name2)
+	}
+	return mv own
+}
+
+pub func build_match_node__map_3 = (int list, List<int> names_, List<int> lent, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, dicts.from_dict(build_match_node__map_each(names_, lent, ints.at(list, i))))
+	}
+	return made
+}
+
+pub func build_match_node__each_ = (
+	int match_scrutinee_temps,
+	int enum_case,
+	int enum_node,
+	int status
+) {
+	var i = 0
+	while i < strs.length(match_scrutinee_temps); i += 1 {
+		const temp = strs.at(match_scrutinee_temps, i).copy()
+		const int list = node_shared_pool.at(enum_case).params
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const p = ints.at(list, i2)
+			emit_enum_payload_reclaim(temp, enum_node, enum_case, p, status)
+		}
+	}
+}
+
+// Per-build reset: builds must be deterministic per process (the NIR
+//  byte-identity tests build the same program twice).
+pub func reset_match_temp_counter = () {
+	match_temp_counter = 0
+}

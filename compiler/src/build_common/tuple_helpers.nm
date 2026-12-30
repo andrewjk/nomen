@@ -1,0 +1,97 @@
+import System
+import check
+import runtime
+
+// Callable string helpers for a tuple that a generic raw body carries by
+// bytes (Channel's queue nodes), the tuple counterparts of
+// `nomen_enum_copy_<E>` / `nomen_enum_free_<E>`. Both work in place on the
+// tuple at the pointer they get:
+//
+// - `nomen_tuple_copy_<T>`: replace each string field with its own copy (the
+//   source keeps its strings).
+// - `nomen_tuple_free_<T>`: free each string field.
+//
+// The monomorphizer writes them into a raw body (`T_tuple_copy` /
+// `T_tuple_free`) only for a tuple holding strings (`T_TUPLE_OWNS`), and each
+// backend emits each referenced helper once.
+pub var TUPLE_HELPER_REF = 0
+
+pub func init_build_common_tuple_helpers = () {
+	TUPLE_HELPER_REF = regex(63, "\\bnomen_tuple_(?:copy|free)_\\w+", "g")
+}
+
+// The helper's kind and tuple, or undefined when `label` isn't one.
+pub func tuple_helper = (string label, int status, out int) {
+	const m = regexes.exec(regex(64, "^nomen_tuple_(copy|free)_(\\w+)$", ""), label)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return 0
+	}
+	const st = tuple_helper__find(status_pool.at(status).structs, m)
+	if st == 0 {
+		return 0
+	}
+	return make_copy_tuple_fields_rec(
+		copy = strs.place_at(m, 1) == N_copy,
+		tuple = strs.place_at(m, 2),
+		fields = tuple_string_paths(node_pool.at(st).name, status),
+	)
+}
+
+pub func tuple_helper__find = (int list, int m, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).name as int) == strs.place_at(
+			m,
+			2,
+		) && !struct_node_pool.at(s).is_simple_type {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Whether a struct is a tuple holding strings (`T_TUPLE_OWNS`).
+pub func tuple_owns_strings = (int st, int fields, out bool) {
+	return st != 0 && strs.text(node_pool.at(st).name).starts_with("_Tuple_") && ints.length(fields) > 0
+}
+
+// The C definitions of the helpers `code` references that aren't emitted yet.
+// They land in the header, ahead of the prelude's `nomen_str_dup`, so the
+// copy is spelled out (and the allocator routing reaches it there): an empty
+// string becomes the zero pair, which is safe to free.
+pub func tuple_helpers_c = (string code_, int status, out string) {
+	var out_ = ""
+	const emitted = (if status_pool.at(status).tuple_helpers != 0 -> (status_pool.at(status).tuple_helpers as int) else -> keep_id(
+		ref status_pool.edit(status).tuple_helpers,
+		dicts.new(),
+	))
+	const list = regexes.match_all(TUPLE_HELPER_REF, code_)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const label_place = strs.place_at(parts_, 0)
+		const label = strs.text(label_place).copy()
+		if dicts.has_id(emitted, label_place) {
+			continue
+		}
+		const helper = tuple_helper(label, status)
+		if helper == 0 {
+			continue
+		}
+		const unused = dicts.add_id(emitted, label_place)
+		const text_69 = "static void \{label}(struct \{strs.text(copy_tuple_fields_rec_pool.at(helper).tuple)} *v) {\n"
+		out_ += text_69
+		const int list2 = copy_tuple_fields_rec_pool.at(helper).fields
+		var i2 = 0
+		while i2 < strs.length(list2); i2 += 1 {
+			const f = strs.at(list2, i2).copy()
+			const s = "v->\{f}"
+			out_ += (if copy_tuple_fields_rec_pool.at(helper).copy -> "\tif (\{s}.len) { char *p = (char *)malloc(\{s}.len + 1); memcpy(p, \{s}.ptr, \{s}.len); p[\{s}.len] = 0; \{s}.ptr = p; } else { \{s}.ptr = 0; }\n" else -> "\tfree((void *)\{s}.ptr);\n")
+		}
+		out_ += "}\n"
+	}
+	return out_.copy()
+}

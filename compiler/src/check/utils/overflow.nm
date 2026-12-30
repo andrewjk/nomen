@@ -1,0 +1,982 @@
+import System
+import nodes
+import runtime
+
+// Integer arithmetic wraps (SPEC, "Integer Overflow"), so `i >= 0 && j >= 0`
+// says nothing about `i + j` until something keeps the sum in range. The prover
+// asks here before it carries a fact across a `+` or `-` that a wrap would
+// break: up, past the largest value of the type, or down, past the smallest.
+// No array, string or Buffer in memory is longer than this.
+pub var LENGTH_MAX = NO_INT
+// The furthest from zero a counter gets (see StackValue.is_counter).
+pub var COUNTER_MAX = NO_INT
+// Sums are compared as doubles, so stay well inside 64 bits.
+pub var WORD_LIMIT = NO_INT
+// Up to here a double holds every integer, so a product is exact.
+pub var EXACT = NO_INT
+// The biggest step a counter may take and still never reach COUNTER_MAX.
+pub var MAX_STEP = NO_INT
+pub const MAX_DEPTH = 4
+pub var MEMORY_FIELDS = 0
+
+pub func init_overflow = () {
+	LENGTH_MAX = number_power(2, 48)
+	COUNTER_MAX = number_power(2, 61)
+	WORD_LIMIT = number_power(2, 62)
+	EXACT = number_power(2, 52)
+	MAX_STEP = number_power(2, 16)
+	MEMORY_FIELDS = dicts.of_keys(N_length, N_cap, N_count)
+}
+
+// Whether `left op right` is sure not to wrap in the given direction.
+pub func stays_in_range = (
+	int direction,
+	int op,
+	int left,
+	int right,
+	int status,
+	int before = 0,
+	int depth = 0,
+	out bool
+) {
+	const ask = new_asker(status, before, depth)
+	const up = direction == N_up
+	const a = asker_limit(ask, left, up)
+	const b = asker_limit(ask, right, (if op == N_840 -> up else -> !up))
+	// Moving by nothing, or the other way, can't pass this end.
+	if stays_in_range__heads_away(up, b, (if op == N_840 -> 1 else -> -1)) {
+		return true
+	}
+	if op == N_840 && stays_in_range__heads_away(up, a, 1) {
+		return true
+	}
+	const range = asker_range_of(ask, left, right)
+	// `a - b` with `a >= 0` is at least `-b`, which any signed `b` leaves in range.
+	if op == N_841 && !up && a != NO_INT && number_at_most(
+		0,
+		a,
+	) && lower_upper_rec2_pool.at(range).lower == (0 - WORD_LIMIT) {
+		return true
+	}
+	if a != NO_INT && b != NO_INT {
+		const end = (if op == N_840 -> number_sum(a, b) else -> number_difference(a, b))
+		if (if up -> number_at_most(
+			end,
+			lower_upper_rec2_pool.at(range).upper,
+		) else -> number_at_most(lower_upper_rec2_pool.at(range).lower, end)) {
+			return true
+		}
+	}
+	// `i < n` leaves room for `i + 1`, whatever `n` is.
+	const step_ = literal_of(right)
+	if step_ != NO_INT && number_at_most(number_size(step_), asker_room(ask, left, up)) {
+		return true
+	}
+	const flipped = (if op == N_840 -> literal_of(left) else -> NO_INT)
+	if flipped != NO_INT && number_at_most(number_size(flipped), asker_room(ask, right, up)) {
+		return true
+	}
+	// `a <= e - b` with both `e` and `b` non-negative: the sum is at most `e`.
+	return up && op == N_840 && (asker_leaves_room(
+		ask,
+		left,
+		right,
+	) || asker_leaves_room(ask, right, left))
+}
+
+pub func stays_in_range__heads_away = (bool up, int n, int sign, out bool) {
+	return n != NO_INT && (if up -> number_at_most(
+		number_product(n, sign),
+		0,
+	) else -> number_at_most(0, number_product(n, sign)))
+}
+
+// Whether `node` has the value its arithmetic says, so that a comparison with
+// `i + 1` can be read as one about `i`. True for anything but a `+` or `-`.
+pub func offset_stays_in_range = (int node, int status, out bool) {
+	var node2 = node
+	node2 = ungroup__overflow(node2)
+	if (node_pool.at(node2).node_type as int) != N_op {
+		return true
+	}
+	const int op = operation_node_pool.at(node2).op
+	const int left_value = node_pool.at(node2).left_value
+	const int right_value = node_pool.at(node2).right_value
+	if op != N_840 && op != N_841 {
+		return true
+	}
+	return stays_in_range(
+		N_up,
+		op,
+		left_value,
+		right_value,
+		status,
+	) && stays_in_range(N_down, op, left_value, right_value, status)
+}
+
+// The range of `c - v`, from that of `v`. The subtraction turns it round: the
+// bigger `v` is, the smaller the result, so none of the bounds of `v` can just
+// be shifted. The upper end is exclusive.
+pub func subtracted_range = (int c, int v, out int) {
+	return make_stack_value_range_lower_range_upper(
+		range_lower = (if subtracted_range__known(stack_value_pool.at(v).range_upper) -> number_sum(
+			number_difference(c, stack_value_pool.at(v).range_upper),
+			1,
+		) else -> NO_INT),
+		range_upper = (if subtracted_range__known(stack_value_pool.at(v).range_lower) -> number_sum(
+			number_difference(c, stack_value_pool.at(v).range_lower),
+			1,
+		) else -> NO_INT),
+	)
+}
+
+pub func subtracted_range__known = (int n, out bool) {
+	return n != NO_INT && is_finite_number(n)
+}
+
+// Why a sum of two numbers that are both at least zero isn't itself, or a product isn't known.
+pub func overflow_note = (int value, int status, out string) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	var value2 = value
+	value2 = ungroup__overflow(value2)
+	if (node_pool.at(value2).node_type as int) != N_op {
+		return ""
+	}
+	const int op = operation_node_pool.at(value2).op
+	const int left_value = node_pool.at(value2).left_value
+	const int right_value = node_pool.at(value2).right_value
+	const products = overflow_note__filter(list_of(
+		value2,
+		ungroup__overflow(left_value),
+		ungroup__overflow(right_value),
+	))
+	if overflow_note__some(products, status) {
+		return "\n  The product may be too big for its type and wrap --> bound both parts from below and above, as in 'w >= 0 && w <= 10000'"
+	}
+	if op != N_840 {
+		return ""
+	}
+	const ask = new_asker(status, 0, 0)
+	if !number_at_most(
+		0,
+		(if keep(ref kept, asker_limit(ask, left_value, false)) != NO_INT -> kept else -> -1),
+	) {
+		return ""
+	}
+	if !number_at_most(
+		0,
+		(if keep(ref kept2, asker_limit(ask, right_value, false)) != NO_INT -> kept2 else -> -1),
+	) {
+		return ""
+	}
+	if stays_in_range(N_up, op, left_value, right_value, status) {
+		return ""
+	}
+	return "\n  The sum may be too big for its type and wrap to a negative --> bound one part by what the other leaves, as in 'i < n - j'"
+}
+
+pub func overflow_note__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if (node_pool.at(n).node_type as int) == N_op && (operation_node_pool.at(n).op as int) == N_981 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func overflow_note__some = (List<int> list, int status, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if highest(n, status) == NO_INT {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a constant result is one its operands' type can hold.
+pub func result_fits = (int result, int left, int right, int status, out bool) {
+	const range = asker_range_of(new_asker(status, 0, 0), left, right)
+	return number_at_most(
+		lower_upper_rec2_pool.at(range).lower,
+		result,
+	) && number_at_most(result, lower_upper_rec2_pool.at(range).upper)
+}
+
+// Whether a variable holding `value` is a counter: it is near zero now, and
+// steps of up to MAX_STEP could not take it out of a 64-bit range in any
+// time a program runs for.
+pub func starts_counter = (int type_, int value, int status, int before = 0, out bool) {
+	var value2 = value
+	if type_ == 0 || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	if built_in_type_info_pool.at(get_built_in_type(type_pool.at(type_).name)).bits != 64 {
+		return false
+	}
+	value2 = ungroup__overflow(value2)
+	const ask = new_asker(status, before, 0)
+	if (node_pool.at(value2).node_type as int) == N_value && stack_value_pool.at(asker_facts_of(
+		ask,
+		value2,
+	)).is_counter {
+		return true
+	}
+	if (node_pool.at(value2).node_type as int) == N_op {
+		const int op = operation_node_pool.at(value2).op
+		const int left_value = node_pool.at(value2).left_value
+		const int right_value = node_pool.at(value2).right_value
+		const step_ = literal_of(right_value)
+		if (op == N_840 || op == N_841) && step_ != NO_INT && number_at_most(
+			number_size(step_),
+			MAX_STEP,
+		) && stack_value_pool.at(asker_facts_of(ask, ungroup__overflow(left_value))).is_counter {
+			return true
+		}
+	}
+	const upper = asker_limit(ask, value2, true)
+	const lower = asker_limit(ask, value2, false)
+	return upper != NO_INT && lower != NO_INT && number_at_most(
+		upper,
+		2 * LENGTH_MAX,
+	) && number_at_most((-2) * LENGTH_MAX, lower)
+}
+
+// Every `e` with `k < w` and `w <= e - taken` for some `w`: what a guard like
+// `w > xs.length - base` returning says of a `k` that counts up to `w`.
+pub func room_through = (int k, string taken, int status, mv out List<int>) {
+	var kept = 0
+	const ask = new_asker(status, 0, 0)
+	const suffix = " - \{taken}"
+	var brief1 = LentStrs(id = 0)
+	return room_through__flat_map(
+		(if keep(
+			ref kept,
+			stack_value_pool.at(asker_facts_of(ask, k)).upper_bound_exprs,
+		) != 0 -> kept else -> brief1.hold(strs.new())),
+		ask,
+		suffix,
+	)
+}
+
+pub func room_through__filter = (List<int> list, string suffix, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const expr_ = strs.text(list.at_or(i, 0)).copy()
+		if expr_.ends_with(suffix) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func room_through__map = (List<int> list, string suffix, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const expr_ = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place(text_slice(expr_, 0, (0 - suffix.length))))
+	}
+	return mv made
+}
+
+pub func room_through__flat_map_each = (int ask, string suffix, string name, mv out List<int>) {
+	const w = parse_bound(name)
+	const facts = (if w != 0 -> asker_facts_of(ask, w) else -> 0)
+	return room_through__map(
+		room_through__filter(
+			list_joined(
+				strs.places(stack_value_pool.at(facts).upper_bound_exprs),
+				strs.places(stack_value_pool.at(facts).upper_bound_inclusive_exprs),
+			),
+			suffix,
+		),
+		suffix,
+	)
+}
+
+pub func room_through__flat_map = (int list, int ask, string suffix, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		list_extend(ref made, room_through__flat_map_each(ask, suffix, strs.at(list, i).copy()))
+	}
+	return mv made
+}
+
+// The smallest value `node` can have, if known.
+pub func lowest = (int node, int status, int before = 0, out int) {
+	return asker_limit(new_asker(status, before, 0), node, false)
+}
+
+// The largest value `node` can have, if known.
+pub func highest = (int node, int status, int before = 0, out int) {
+	return asker_limit(new_asker(status, before, 0), node, true)
+}
+
+// Reads limits off the facts recorded in one status.
+pub func new_asker = (int status, int before, int depth, out int) {
+	const built = asker_pool.add(Asker())
+	asker_pool.edit(built).status = status as int32
+	asker_pool.edit(built).before = before as int32
+	asker_pool.edit(built).depth = depth
+	return built
+}
+
+pub func asker_facts_of = (int this, int node, out int) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int name = node_pool.at(node).value_text
+		if before_pool.at((asker_pool.at(this).before as int)).facts != 0 && name == (before_pool.at((asker_pool.at(this).before as int)).name as int) {
+			return before_pool.at((asker_pool.at(this).before as int)).facts
+		}
+		return asker_facts_of__find_last(
+			status_pool.at((asker_pool.at(this).status as int)).values,
+			this,
+			name,
+		)
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return 0
+	}
+	const path = expr_to_string(node, asker_pool.at(this).status)
+	const base = (if has_text(path) -> mixed.object(
+		asker_facts_of__find_last_2(
+			status_pool.at((asker_pool.at(this).status as int)).values,
+			this,
+			path,
+		),
+		REC_STACK_VALUE,
+	) else -> 0)
+	if !mixed.truthy(base) {
+		return 0
+	}
+	const entry = dicts.get_id(
+		stack_value_pool.at(mixed.as_object(base, REC_STACK_VALUE)).path_bounds,
+		strs.find_place(path),
+	)
+	return make_stack_value_3(
+		type_ = (node_pool.at(field_at_path(path, asker_pool.at(this).status)).type_ as int),
+		range_lower = path_bounds_pool.at(entry).range_lower,
+		range_upper = path_bounds_pool.at(entry).range_upper,
+		upper_bound_exprs = (path_bounds_pool.at(entry).upper as int),
+		lower_bound_exprs = (path_bounds_pool.at(entry).lower as int),
+		upper_bound_inclusive_exprs = (path_bounds_pool.at(entry).upper_inclusive as int),
+		lower_bound_inclusive_exprs = (path_bounds_pool.at(entry).lower_inclusive as int),
+	)
+}
+
+pub func asker_facts_of__find_last = (int list, int this, int name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func asker_facts_of__find_last_2 = (int list, int this, string path, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		if (stack_value_pool.at(v).name as int) == strs.place_at(
+			brief1.hold(text_split(path, ".")),
+			0,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The largest (`up`) or smallest value `node` can have, if known.
+pub func asker_limit = (int this, int node, bool up, out int) {
+	var node2 = node
+	if asker_pool.at(this).depth > MAX_DEPTH {
+		return NO_INT
+	}
+	node2 = ungroup__overflow(node2)
+	const literal_ = literal_of(node2)
+	if literal_ != NO_INT {
+		return literal_
+	}
+	if is_unwrap(node2) {
+		return asker_limit(this, unwrapped(node2), up)
+	}
+	if (node_pool.at(node2).node_type as int) == N_op {
+		return asker_op_limit(this, node2, up)
+	}
+	if (node_pool.at(node2).node_type as int) == N_cast {
+		return asker_cast_limit(this, node2, up)
+	}
+	const known_ = ints.new()
+	const lent_known_ = LentInts(id = known_)
+	const list = declared_terms(node2, asker_pool.at(this).status)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const int op_place = declared_term_pool.at(parts_).op
+		const op = strs.text(op_place).copy()
+		const limit = declared_term_pool.at(parts_).limit
+		const of_length = declared_term_pool.at(parts_).of_length
+		if of_length || !is_whole_number(limit) || op_place == N_991 || (code_at(
+			op,
+			0,
+		) == 60) != up {
+			continue
+		}
+		asker_limit__note(
+			this,
+			known_,
+			(if op.length == 2 -> limit else -> (if up -> number_difference(
+				limit,
+				1,
+			) else -> number_sum(limit, 1))),
+		)
+	}
+	asker_limit__note(this, known_, asker_path_limit(this, node2, up))
+	const facts = asker_facts_of(this, node2)
+	if facts != 0 {
+		if mixed.kind_at(stack_value_pool.at(facts).const_value) == N_number {
+			return mixed.as_number(stack_value_pool.at(facts).const_value)
+		}
+		asker_limit__note(
+			this,
+			known_,
+			(if up -> minus_one(stack_value_pool.at(facts).range_upper) else -> stack_value_pool.at(facts).range_lower),
+		)
+		if stack_value_pool.at(facts).is_counter {
+			asker_limit__note(this, known_, (if up -> COUNTER_MAX else -> (0 - COUNTER_MAX)))
+		}
+		const own = value_range(stack_value_pool.at(facts).type_)
+		if own != 0 && (bits_lower_upper_rec_pool.at(own).bits < 64 || (!up && bits_lower_upper_rec_pool.at(own).lower == 0)) {
+			asker_limit__note(
+				this,
+				known_,
+				(if up -> bits_lower_upper_rec_pool.at(own).upper else -> bits_lower_upper_rec_pool.at(own).lower),
+			)
+		}
+		if has_name(stack_value_pool.at(facts).alias_of) {
+			var brief1 = LentStrs(id = 0)
+			asker_note_exprs(this, brief1.hold(strs.with_place(
+				strs.new(),
+				stack_value_pool.at(facts).alias_of,
+			)), 0, up, func(int a0) {
+					asker_limit__note(this, known_, a0)
+				})
+		}
+		asker_note_exprs(this, (if up -> (stack_value_pool.at(facts).upper_bound_exprs as int) else -> (stack_value_pool.at(facts).lower_bound_exprs as int)), (if up -> -1 else -> 1), up, func(int a0) {
+				asker_limit__note(this, known_, a0)
+			})
+		asker_note_exprs(this, (if up -> (stack_value_pool.at(facts).upper_bound_inclusive_exprs as int) else -> (stack_value_pool.at(facts).lower_bound_inclusive_exprs as int)), 0, up, func(int a0) {
+				asker_limit__note(this, known_, a0)
+			})
+	}
+	const returned = call_return_bounds(node2)
+	if returned != 0 {
+		asker_note_exprs(this, (if up -> (return_bounds_pool.at(returned).upper as int) else -> (return_bounds_pool.at(returned).lower as int)), (if up -> -1 else -> 1), up, func(int a0) {
+				asker_limit__note(this, known_, a0)
+			})
+		asker_note_exprs(this, (if up -> (return_bounds_pool.at(returned).upper_inclusive as int) else -> (return_bounds_pool.at(returned).lower_inclusive as int)), 0, up, func(int a0) {
+				asker_limit__note(this, known_, a0)
+			})
+	}
+	if ints.length(known_) == 0 {
+		return NO_INT
+	}
+	return (if up -> ints_min(known_) else -> ints_max(known_))
+}
+
+pub func asker_limit__note = (int this, int known_, int n) {
+	if n != NO_INT && is_finite_number(n) {
+		ints.push(known_, n)
+	}
+}
+
+pub func asker_note_exprs = (int this, int exprs, int shift, bool up, func(int) note) {
+	if !has_number(strs.length_or_none(exprs)) {
+		return
+	}
+	const deeper = new_asker(
+		asker_pool.at(this).status,
+		asker_pool.at(this).before,
+		asker_pool.at(this).depth + 1,
+	)
+	var i = 0
+	while i < strs.length(exprs); i += 1 {
+		const expr_ = strs.at(exprs, i).copy()
+		const node = parse_bound(expr_)
+		const limit = (if node != 0 -> asker_limit(deeper, node, up) else -> NO_INT)
+		if limit != NO_INT {
+			note(number_sum(limit, shift))
+		}
+	}
+}
+
+// A cast between integer types keeps the value if the new type can hold it.
+pub func asker_cast_limit = (int this, int node, bool up, out int) {
+	const to = (if is_int_type(type_pool.at((cast_node_pool.at(node).target_type as int)).name) -> mixed.object(
+		value_range(cast_node_pool.at(node).target_type),
+		REC_BITS_LOWER_UPPER_REC,
+	) else -> mixed.flag(false))
+	if !mixed.truthy(to) || type_pool.at(cast_node_pool.at(node).target_type).is_nullable {
+		return NO_INT
+	}
+	const from = type_from_value_node(node_pool.at(node).value, asker_pool.at(this).status)
+	const next = new_asker(
+		asker_pool.at(this).status,
+		asker_pool.at(this).before,
+		asker_pool.at(this).depth + 1,
+	)
+	const is_int_ = from != 0 && is_int_type(type_pool.at(from).name) && type_is_array(from) != TRI_TRUE
+	const lower = (if is_int_ -> asker_limit(next, node_pool.at(node).value, false) else -> NO_INT)
+	const upper = (if is_int_ -> asker_limit(next, node_pool.at(node).value, true) else -> NO_INT)
+	// (A 64-bit value of the other sign is a different number here.)
+	const floor = (if lower != NO_INT -> lower else -> (if is_int_ && bits_lower_upper_rec_pool.at(value_range(from)).lower == 0 -> 0 else -> NO_INT))
+	const fits_below = floor != NO_INT && number_at_most(
+		bits_lower_upper_rec_pool.at(mixed.as_object(to, REC_BITS_LOWER_UPPER_REC)).lower,
+		floor,
+	)
+	const fits_above = upper != NO_INT && number_at_most(
+		upper,
+		bits_lower_upper_rec_pool.at(mixed.as_object(to, REC_BITS_LOWER_UPPER_REC)).upper,
+	)
+	if fits_below && fits_above {
+		return (if up -> upper else -> floor)
+	}
+	if bits_lower_upper_rec_pool.at(mixed.as_object(to, REC_BITS_LOWER_UPPER_REC)).bits < 64 {
+		return (if up -> bits_lower_upper_rec_pool.at(mixed.as_object(
+			to,
+			REC_BITS_LOWER_UPPER_REC,
+		)).upper else -> bits_lower_upper_rec_pool.at(mixed.as_object(to, REC_BITS_LOWER_UPPER_REC)).lower)
+	}
+	return (if !up && bits_lower_upper_rec_pool.at(mixed.as_object(
+		to,
+		REC_BITS_LOWER_UPPER_REC,
+	)).lower == 0 -> 0 else -> NO_INT)
+}
+
+pub func asker_op_limit = (int this, int node, bool up, out int) {
+	var kept = NO_INT
+	const int op = operation_node_pool.at(node).op
+	const int a = node_pool.at(node).left_value
+	const int b = node_pool.at(node).right_value
+	if a == 0 || b == 0 {
+		return NO_INT
+	}
+	const next = new_asker(
+		asker_pool.at(this).status,
+		asker_pool.at(this).before,
+		asker_pool.at(this).depth + 1,
+	)
+	if op == N_1057 || (op == N_982 && is_call(a)) {
+		// Either side may be the value.
+		const l = asker_limit(next, a, up)
+		const r = asker_limit(next, b, up)
+		if l == NO_INT || r == NO_INT {
+			return NO_INT
+		}
+		return (if up -> number_larger(l, r) else -> number_smaller(l, r))
+	}
+	if op == N_840 || op == N_841 {
+		const list = tuple_ss_as_array(new_tuple_ss(N_up, N_down))
+		var i = 0
+		while i < list.length; i += 1 {
+			const direction = list.at_or(i, 0)
+			if !stays_in_range(
+				direction,
+				op,
+				a,
+				b,
+				asker_pool.at(this).status,
+				asker_pool.at(this).before,
+				asker_pool.at(this).depth + 1,
+			) {
+				return NO_INT
+			}
+		}
+		const l2 = asker_limit(next, a, up)
+		const r2 = asker_limit(next, b, (if op == N_840 -> up else -> !up))
+		if l2 == NO_INT || r2 == NO_INT {
+			return NO_INT
+		}
+		return (if op == N_840 -> number_sum(l2, r2) else -> number_difference(l2, r2))
+	}
+	if op == N_981 {
+		const ends = asker_op_limit__map(list_of(a, b), this, next)
+		const corners = asker_op_limit__flat_map(ends.at_or(0, 0), this, ends)
+		const lent_corners = LentInts(id = corners)
+		const range = asker_range_of(this, a, b)
+		const fits_ = asker_op_limit__every(corners, this, range)
+		return (if fits_ -> (if up -> ints_max(corners) else -> ints_min(corners)) else -> NO_INT)
+	}
+	const divisor = literal_of(b)
+	if op == N_992 && divisor != NO_INT && number_at_most(1, divisor) {
+		const l3 = asker_limit(next, a, up)
+		return (if l3 == NO_INT -> NO_INT else -> number_quotient(l3, divisor))
+	}
+	if op == N_993 {
+		// The remainder takes the dividend's sign and is nearer zero than it.
+		const lower = asker_limit(next, a, false)
+		if !up {
+			return (if lower != NO_INT && number_at_most(0, lower) -> 0 else -> NO_INT)
+		}
+		const size = asker_limit(next, b, true)
+		const positive = asker_limit(next, b, false)
+		const dividend = asker_limit(next, a, true)
+		if size != NO_INT && positive != NO_INT && number_at_most(0, positive) {
+			return size
+		}
+		return (if dividend != NO_INT && number_at_most(0, dividend) -> dividend else -> NO_INT)
+	}
+	if op == N_1025 {
+		const mask = (if keep(ref kept, literal_of(b)) != NO_INT -> kept else -> literal_of(a))
+		if mask != NO_INT && number_at_most(0, mask) {
+			return (if up -> mask else -> 0)
+		}
+	}
+	return NO_INT
+}
+
+pub func asker_op_limit__map = (List<int> list, int this, int next, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		made.push(ints.list(asker_limit(next, n, false), asker_limit(next, n, true)))
+	}
+	return mv made
+}
+
+pub func asker_op_limit__map_2 = (int list, int this, int x, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const y = ints.number_at(list, i)
+		made.push((if x == NO_INT || y == NO_INT -> NOT_A_NUMBER else -> number_product(x, y)))
+	}
+	return mv made
+}
+
+pub func asker_op_limit__flat_map = (int list, int this, List<int> ends, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.number_at(list, i)
+		var brief1 = LentInts(id = 0)
+		const more = ints.extend(
+			made,
+			brief1.hold(ints.from_list(asker_op_limit__map_2(ends.at_or(1, 0), this, x))),
+		)
+	}
+	return made
+}
+
+pub func asker_op_limit__every = (int list, int this, int range, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.number_at(list, i)
+		if !(number_at_most(
+			number_size(n),
+			EXACT,
+		) && number_at_most(lower_upper_rec2_pool.at(range).lower, n) && number_at_most(n, lower_upper_rec2_pool.at(range).upper)) {
+			return false
+		}
+	}
+	return true
+}
+
+// What a field's constraint says, and that `xs.length` is a length in memory.
+pub func asker_path_limit = (int this, int node, bool up, out int) {
+	var kept = NO_INT
+	if (node_pool.at(node).node_type as int) != N_access {
+		return NO_INT
+	}
+	const path = expr_to_string(node, asker_pool.at(this).status)
+	const dot = (if keep(ref kept, path.last_index_of(".")) != NO_INT -> kept else -> -1)
+	if !has_text(path) || dot < 0 {
+		return NO_INT
+	}
+	const parts_ = declared_range(path, asker_pool.at(this).status)
+	const lower = number_range_pool.at(parts_).lower
+	const upper = number_range_pool.at(parts_).upper
+	if !up {
+		return lower
+	}
+	// A program's own struct may keep any number in a field called `length`.
+	const is_length = dicts.has_id(
+		MEMORY_FIELDS,
+		strs.find_place(text_slice(path, dot + 1)),
+	) && is_container_path(text_slice(path, 0, dot), asker_pool.at(this).status)
+	return (if is_length -> number_smaller(
+		(if upper != NO_INT -> upper else -> LENGTH_MAX),
+		LENGTH_MAX,
+	) else -> upper)
+}
+
+// How far `node` can step in one direction because something lies beyond it.
+pub func asker_room = (int this, int node, bool up, out int) {
+	var node2 = node
+	node2 = ungroup__overflow(node2)
+	const facts = asker_facts_of(this, node2)
+	if facts == 0 || asker_pool.at(this).depth > MAX_DEPTH {
+		return 0
+	}
+	const next = new_asker(
+		asker_pool.at(this).status,
+		asker_pool.at(this).before,
+		asker_pool.at(this).depth + 1,
+	)
+	var best = 0
+	asker_room__consider(
+		this,
+		facts,
+		up,
+		next,
+		ref best,
+		(if up -> (stack_value_pool.at(facts).upper_bound_exprs as int) else -> (stack_value_pool.at(facts).lower_bound_exprs as int)),
+		1,
+	)
+	asker_room__consider(
+		this,
+		facts,
+		up,
+		next,
+		ref best,
+		(if up -> (stack_value_pool.at(facts).upper_bound_inclusive_exprs as int) else -> (stack_value_pool.at(facts).lower_bound_inclusive_exprs as int)),
+		0,
+	)
+	return best
+}
+
+pub func asker_room__consider = (
+	int this,
+	int facts,
+	bool up,
+	int next,
+	ref int best,
+	int exprs,
+	int own
+) {
+	var i = 0
+	while i < strs.length(exprs); i += 1 {
+		const expr_ = strs.at(exprs, i).copy()
+		const bound = parse_bound(expr_)
+		if bound == 0 || !asker_same_type(this, facts, bound) {
+			continue
+		}
+		var beyond = own
+		if (node_pool.at(bound).node_type as int) == N_op {
+			// `n - 2` is two below `n`, unless it wrapped itself.
+			const int op_place = operation_node_pool.at(bound).op
+			const op = strs.text(op_place).copy()
+			const int left_value = node_pool.at(bound).left_value
+			const int right_value = node_pool.at(bound).right_value
+			const k = literal_of(right_value)
+			const inward = op == (if up -> "-" else -> "+")
+			if k != NO_INT && inward {
+				const wraps = (if up -> "down" else -> "up")
+				if stays_in_range(
+					strs.find_place(wraps),
+					op_place,
+					left_value,
+					right_value,
+					asker_pool.at(this).status,
+					asker_pool.at(this).before,
+					asker_pool.at(this).depth + 1,
+				) {
+					beyond = number_sum(beyond, k)
+				}
+			}
+		} else {
+			beyond = number_sum(beyond, asker_room(next, bound, up))
+		}
+		best = number_larger(best, beyond)
+	}
+}
+
+// A bound of a wider type leaves no room: an `int32` may be at its own end.
+pub func asker_same_type = (int this, int facts, int bound, out bool) {
+	const own = value_range(stack_value_pool.at(facts).type_)
+	if own == 0 {
+		return !has_name(type_pool.at((stack_value_pool.at(facts).type_ as int)).name)
+	}
+	const leaf = (if (node_pool.at(bound).node_type as int) == N_op -> (node_pool.at(bound).left_value as int) else -> bound)
+	const int type_ = stack_value_pool.at(asker_facts_of(this, leaf)).type_
+	const is_path = (node_pool.at(leaf).node_type as int) == N_access
+	const other = (if is_path && !has_name(type_pool.at(type_).name) -> value_range_of(N_int) else -> value_range(type_))
+	return other != 0 && bits_lower_upper_rec_pool.at(other).bits == bits_lower_upper_rec_pool.at(own).bits && (bits_lower_upper_rec_pool.at(other).lower == 0) == (bits_lower_upper_rec_pool.at(own).lower == 0)
+}
+
+// Whether a fact says `a <= e - b` with nothing negative on the right.
+pub func asker_leaves_room = (int this, int a, int b, out bool) {
+	var kept = NO_INT
+	const taken = expr_to_string(ungroup__overflow(b), asker_pool.at(this).status)
+	const facts = asker_facts_of(this, ungroup__overflow(a))
+	if !has_text(taken) || facts == 0 || !number_at_most(
+		0,
+		(if keep(ref kept, asker_limit(this, b, false)) != NO_INT -> kept else -> -1),
+	) {
+		return false
+	}
+	const exprs = list_joined(
+		strs.places(stack_value_pool.at(facts).upper_bound_exprs),
+		strs.places(stack_value_pool.at(facts).upper_bound_inclusive_exprs),
+	)
+	const suffix = " - \{taken}"
+	const wholes = asker_leaves_room__map(
+		asker_leaves_room__filter(exprs, this, suffix),
+		this,
+		suffix,
+	)
+	return asker_leaves_room__some(
+		list_joined(
+			wholes.copy(),
+			room_through(ungroup__overflow(a), taken, asker_pool.at(this).status),
+		),
+		this,
+	)
+}
+
+pub func asker_leaves_room__filter = (List<int> list, int this, string suffix, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const expr_ = strs.text(list.at_or(i, 0)).copy()
+		if expr_.ends_with(suffix) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func asker_leaves_room__map = (List<int> list, int this, string suffix, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const expr_ = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place(text_slice(expr_, 0, (0 - suffix.length))))
+	}
+	return mv made
+}
+
+pub func asker_leaves_room__some_each = (int this, string expr_, out bool) {
+	var kept = NO_INT
+	const whole = parse_bound(expr_)
+	return whole != 0 && number_at_most(
+		0,
+		(if keep(ref kept, asker_limit(this, whole, false)) != NO_INT -> kept else -> -1),
+	)
+}
+
+pub func asker_leaves_room__some = (List<int> list, int this, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		if asker_leaves_room__some_each(this, strs.text(list.at_or(i, 0)).copy()) {
+			return true
+		}
+	}
+	return false
+}
+
+// The range the result has to stay in, from the narrower of the operands.
+pub func asker_range_of = (int this, int left, int right, out int) {
+	const range = make_lower_upper_rec2_lower_upper(lower = (0 - WORD_LIMIT), upper = WORD_LIMIT)
+	const list = list_of(ungroup__overflow(left), ungroup__overflow(right))
+	var i = 0
+	while i < list.length; i += 1 {
+		const node = list.at_or(i, 0)
+		const own = value_range(stack_value_pool.at(asker_facts_of(this, node)).type_)
+		if own == 0 {
+			continue
+		}
+		lower_upper_rec2_pool.edit(range).upper = number_smaller(
+			lower_upper_rec2_pool.at(range).upper,
+			bits_lower_upper_rec_pool.at(own).upper,
+		)
+		lower_upper_rec2_pool.edit(range).lower = number_larger(
+			lower_upper_rec2_pool.at(range).lower,
+			bits_lower_upper_rec_pool.at(own).lower,
+		)
+	}
+	return range
+}
+
+pub func value_range = (int type_, out int) {
+	return (if type_ != 0 && type_is_array(type_) != TRI_TRUE -> value_range_of(type_pool.at(type_).name) else -> 0)
+}
+
+pub func value_range_of = (int name, out int) {
+	const info = get_built_in_type(name)
+	const bits = (if (built_in_type_info_pool.at(info).kind as int) == N_char -> 8 else -> built_in_type_info_pool.at(info).bits)
+	if info == 0 || !has_number(bits) {
+		return 0
+	}
+	if bits == 64 {
+		return make_bits_lower_upper_rec(
+			bits = bits,
+			lower = (if (built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE -> (0 - WORD_LIMIT) else -> 0),
+			upper = WORD_LIMIT,
+		)
+	}
+	return (if (built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE -> make_bits_lower_upper_rec(
+		bits = bits,
+		lower = number_difference(0, number_power(2, bits - 1)),
+		upper = number_difference(number_power(2, bits - 1), 1),
+	) else -> make_bits_lower_upper_rec(bits = bits, lower = 0, upper = number_power(2, bits) - 1))
+}
+
+// `n`, `xs.length`, `4`, `n - d`: a recorded bound, as the node it came from.
+pub func parse_bound = (string expr_, out int) {
+	const leaf = regex(85, "^(-?\\d+|[A-Za-z_]\\w*(\\.\\w+)*)$", "")
+	if regexes.test(leaf, expr_) {
+		return string_to_node(expr_)
+	}
+	const parts_ = regexes.exec(regex(86, "^(\\S+) ([+*-]) (\\S+)$", ""), expr_)
+	const lent_parts_ = LentStrs(id = parts_)
+	if parts_ == 0 || !regexes.test(
+		leaf,
+		strs.at(parts_, 1),
+	) || !regexes.test(leaf, strs.at(parts_, 3)) {
+		return 0
+	}
+	return new_operation_node(
+		0,
+		strs.place_at(parts_, 2),
+		string_to_node(strs.at(parts_, 1).copy()),
+		string_to_node(strs.at(parts_, 3).copy()),
+	)
+}
+
+pub func minus_one = (int n, out int) {
+	return (if n == NO_INT -> NO_INT else -> number_difference(n, 1))
+}
+
+pub func literal_of = (int node, out int) {
+	var node2 = node
+	node2 = ungroup__overflow(node2)
+	if (node_pool.at(node2).node_type as int) != N_value {
+		return NO_INT
+	}
+	const value = strs.text(node_pool.at(node2).value_text).copy()
+	return (if regexes.test(
+		regex(66, "^[+-]?\\d+$", ""),
+		value,
+	) -> text_to_decimal(value) else -> NO_INT)
+}
+
+pub func ungroup__overflow = (int node, out int) {
+	var node2 = node
+	while (node_pool.at(node2).node_type as int) == N_grouped {
+		node2 = (node_pool.at(node2).value as int)
+	}
+	return node2
+}

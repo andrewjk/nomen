@@ -1,0 +1,838 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// A name declared in an inner scope whose own value reads the outer binding of
+// that name (`const x = x.next()`) can't keep it: in C and JS the new variable
+// is already in scope inside its initializer, and aarch64 has given it its
+// slot. The same goes for a loop item (`for x of x`), a match binding
+// (`match x { case .some(x) ...`) and a local that redeclares a parameter, item
+// or binding of the block it is in (one scope in C and JS).
+//
+// `rename_shadowing_names` gives each of those a name of its own before
+// anything is checked, so every pass and backend sees two different variables.
+// `source_name` takes the marker off again wherever a name is shown.
+//
+// A local that shares its name with a file-scope variable set at run time gets one
+// too, so the native builds can tell the uses of that variable by its name
+// (build_common/split_computed_globals.ts).
+pub const MARKER = "__shadow_"
+pub var MARKED = 0
+
+pub func init_shadowed_names = () {
+	MARKED = regex(156, "__shadow_\\d+", "g")
+}
+
+// `text` with the names in it as the program wrote them.
+pub func source_name = (string text, out string) {
+	return (if text.contains(MARKER) -> regexes.replace(MARKED, text, "") else -> text.copy())
+}
+
+pub func statements_of = (int node, out int) {
+	const int statements = node_shared_pool.at(node).statements
+	return (if statements != 0 -> statements else -> 0)
+}
+
+pub func rename_shadowing_names = (int root) {
+	const statements = statements_of(root)
+	if statements == 0 {
+		return
+	}
+	const names_ = dicts.brief(dicts.new())
+	const library = dicts.brief(dicts.new())
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const node = ints.at(statements, i)
+		if (node_pool.at(node).node_type as int) != N_declare && (node_pool.at(node).node_type as int) != N_func {
+			continue
+		}
+		const decl = node
+		if (node_shared_pool.at(decl).is_library as int) == TRI_TRUE {
+			const unused = dicts.add_id(library, node_pool.at(decl).name)
+		} else {
+			const unused2 = dicts.add_id(names_, node_pool.at(decl).name)
+		}
+	}
+	var brief1 = LentStrs(id = 0)
+	const computed = add_strs(
+		dicts.brief(dicts.new()),
+		brief1.hold(strs.from_places(rename_shadowing_names__map(rename_shadowing_names__filter(statements)))),
+	)
+	const none = dicts.brief(dicts.new())
+	// Numbered from 1 in each declaration, so a library function's names don't
+	// depend on the program it is compiled with.
+	var i2 = 0
+	while i2 < ints.length(statements); i2 += 1 {
+		const node2 = ints.at(statements, i2)
+		const int is_library_ = node_shared_pool.at(node2).is_library
+		renamer_visit(
+			new_renamer(
+				ints.with(
+					ints.brief(ints.new()),
+					make_scope2_names_library(names = names_, library = library),
+				),
+				(if is_library_ == TRI_TRUE -> none else -> computed),
+			),
+			node2,
+		)
+	}
+}
+
+pub func rename_shadowing_names__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if is_computed_global(s) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func rename_shadowing_names__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		made.push(node_pool.at(s).name)
+	}
+	return mv made
+}
+
+pub func is_computed_global = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) != N_declare {
+		return false
+	}
+	const int is_library_ = node_shared_pool.at(node).is_library
+	const int value = node_pool.at(node).value
+	return is_library_ != TRI_TRUE && value != 0 && (node_pool.at(value).node_type as int) != N_value && (node_pool.at(value).node_type as int) != N_func
+}
+
+pub func new_renamer = (int scopes, int globals, out int) {
+	const built = renamer_pool.add(Renamer())
+	renamer_pool.edit(built).count = 0
+	renamer_pool.edit(built).scopes = scopes as int32
+	renamer_pool.edit(built).globals = globals as int32
+	return built
+}
+
+pub func renamer_visit = (int this, int node) {
+	match (node_pool.at(node).node_type as int) {
+		case N_func {
+			renamer_visit_function(this, node)
+			return
+		}
+		case N_for {
+			renamer_visit_for(this, node)
+			return
+		}
+		case N_match {
+			renamer_visit_match(this, node)
+			return
+		}
+		case N_async_block {
+			{
+				const block_ = node
+				if async_block_node_pool.at(block_).timeout != 0 {
+					renamer_visit(this, async_block_node_pool.at(block_).timeout)
+				}
+				var brief1 = LentStrs(id = 0)
+				const header = add_strs(
+					dicts.brief(dicts.new()),
+					brief1.hold((if has_name(async_block_node_pool.at(block_).nursery_name) -> strs.with_place(
+						strs.new(),
+						async_block_node_pool.at(block_).nursery_name,
+					) else -> strs.new())),
+				)
+				renamer_in_header(this, header, func() {
+						renamer_visit__each(this, block_)
+					})
+				return
+			}
+		}
+		case _ {
+		}
+	}
+	const statements = statements_of(node)
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if !ints.includes(statements, child) {
+			renamer_visit(this, child)
+		}
+	}
+	if statements != 0 {
+		renamer_visit_block(this, statements)
+	}
+}
+
+pub func renamer_visit__each = (int this, int block_) {
+	renamer_visit_block(this, node_shared_pool.at(block_).statements)
+}
+
+pub func renamer_in_header = (int this, int names_, func() body) {
+	ints.push(
+		renamer_pool.at(this).scopes,
+		make_scope2_names_is_header(names = names_, is_header = true),
+	)
+	body()
+	const unused = ints.pop(renamer_pool.at(this).scopes)
+}
+
+pub func renamer_visit_function = (int this, int func_) {
+	const list = child_nodes(func_)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if !ints.includes(node_shared_pool.at(func_).statements, child) {
+			renamer_visit(this, child)
+		}
+	}
+	var brief1 = LentStrs(id = 0)
+	renamer_in_header(this, add_strs(
+		dicts.brief(dicts.new()),
+		brief1.hold(strs.from_places(renamer_visit_function__map(
+			node_shared_pool.at(func_).params,
+			this,
+		))),
+	), func() {
+			renamer_visit_function__each(this, func_)
+		})
+}
+
+pub func renamer_visit_function__map = (int list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		made.push(node_pool.at(p).name)
+	}
+	return mv made
+}
+
+pub func renamer_visit_function__each = (int this, int func_) {
+	renamer_visit_block(this, node_shared_pool.at(func_).statements)
+}
+
+pub func renamer_visit_for = (int this, int loop_) {
+	renamer_visit(this, for_loop_node_pool.at(loop_).list)
+	const bound = loop_names(loop_)
+	var i = 0
+	while i < bound.length; i += 1 {
+		const name_node = bound.at_or(i, 0)
+		const int name_place = node_pool.at(name_node).value_text
+		const name = strs.text(name_place).copy()
+		const reads_ = renamer_is_outer(
+			this,
+			name_place,
+		) && mentions__shadowed_names(for_loop_node_pool.at(loop_).list, name)
+		if name_place == N__ || !(reads_ || dicts.has_id(
+			renamer_pool.at(this).globals,
+			name_place,
+		)) {
+			continue
+		}
+		const to = renamer_fresh(this, name)
+		node_pool.edit(name_node).value_text = strs.place(to) as int32
+		const list = rest_of_scope(node_shared_pool.at(loop_).statements, 0, name_place)
+		const lent_list = LentInts(id = list)
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const s = ints.at(list, i2)
+			rename(s, name, to)
+		}
+		if node_extra_pool.at(loop_).update != 0 {
+			rename(node_extra_pool.at(loop_).update, name, to)
+		}
+	}
+	var brief1 = LentStrs(id = 0)
+	renamer_in_header(this, add_strs(
+		dicts.brief(dicts.new()),
+		brief1.hold(strs.from_places(renamer_visit_for__map(bound, this))),
+	), func() {
+			renamer_visit_for__each(this, loop_)
+		})
+}
+
+pub func renamer_visit_for__map = (List<int> list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		made.push(node_pool.at(n).value_text)
+	}
+	return mv made
+}
+
+pub func renamer_visit_for__each = (int this, int loop_) {
+	if node_extra_pool.at(loop_).update != 0 {
+		renamer_visit(this, node_extra_pool.at(loop_).update)
+	}
+	renamer_visit_block(this, node_shared_pool.at(loop_).statements)
+}
+
+pub func renamer_visit_match = (int this, int match_) {
+	renamer_visit(this, node_pool.at(match_).value)
+	const int list = node_extra_pool.at(match_).cases_list
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arm = ints.at(list, i)
+		const list2 = case_names(arm)
+		const lent_list2 = LentDict(id = list2)
+		var entry = dicts.next(list2, -1)
+		while entry >= 0; entry = dicts.next(list2, entry) {
+			const name_place = dicts.key_id(list2, entry)
+			const name = strs.text(name_place).copy()
+			const reads_ = renamer_is_outer(
+				this,
+				name_place,
+			) && mentions__shadowed_names(node_pool.at(match_).value, name)
+			if name_place == N__ || !(reads_ || dicts.has_id(
+				renamer_pool.at(this).globals,
+				name_place,
+			)) {
+				continue
+			}
+			const to = renamer_fresh(this, name)
+			put_node_params_texts(
+				arm,
+				(if node_shared_pool.at(arm).params_texts != 0 -> strs.from_places(renamer_visit_match__map(
+					node_shared_pool.at(arm).params_texts,
+					this,
+					name,
+					strs.place(to),
+				)) else -> 0),
+			)
+			if for_loop_node_pool.at(arm).pattern_ref != 0 {
+				rename_binding(for_loop_node_pool.at(arm).pattern_ref, name_place, strs.place(to))
+			}
+			if node_extra_pool.at(arm).guard != 0 {
+				rename(node_extra_pool.at(arm).guard, name, to)
+			}
+			rename(node_extra_pool.at(arm).branch, name, to)
+		}
+		renamer_in_header(this, case_names(arm), func() {
+				renamer_visit_match__each(this, arm)
+			})
+	}
+	if node_shared_pool.at(match_).else_branch != 0 {
+		renamer_visit(this, node_shared_pool.at(match_).else_branch)
+	}
+}
+
+pub func renamer_visit_match__map = (int list, int this, string name, int to, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const p_place = strs.place_at(list, i)
+		const p = strs.text(p_place).copy()
+		made.push((if p == name -> to else -> p_place))
+	}
+	return mv made
+}
+
+pub func renamer_visit_match__each = (int this, int arm) {
+	if node_extra_pool.at(arm).guard != 0 {
+		renamer_visit(this, node_extra_pool.at(arm).guard)
+	}
+	renamer_visit(this, node_extra_pool.at(arm).branch)
+}
+
+pub func renamer_visit_block = (int this, int statements) {
+	const names_ = dicts.brief(dicts.new())
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const s = ints.at(statements, i)
+		if (node_pool.at(s).node_type as int) == N_func {
+			const unused = dicts.add_id(names_, node_pool.at(s).name)
+		}
+	}
+	ints.push(renamer_pool.at(this).scopes, make_scope2_names(names = names_))
+	{
+		var i2 = 0
+		while i2 < ints.length(statements); i2 += 1 {
+			const statement = ints.at(statements, i2)
+			if (node_pool.at(statement).node_type as int) == N_declare {
+				renamer_visit_declaration(this, statement, statements, i2)
+			}
+			renamer_visit(this, statement)
+
+		}
+	}
+	const unused2 = ints.pop(renamer_pool.at(this).scopes)
+}
+
+pub func renamer_visit_declaration = (int this, int decl, int statements, int index) {
+	const scope = ints.last(renamer_pool.at(this).scopes)
+	const int name_place = node_pool.at(decl).name
+	const name = strs.text(name_place).copy()
+	// (Declared twice in one block is the checker's error to report.)
+	if has_name(name_place) && name_place != N__ && !dicts.has_id(
+		scope2_pool.at(scope).names,
+		name_place,
+	) {
+		const header = ints.at(
+			renamer_pool.at(this).scopes,
+			from_end(-2, ints.length(renamer_pool.at(this).scopes)),
+		)
+		const redeclares_ = !(!scope2_pool.at(header).is_header) && dicts.has_id(
+			scope2_pool.at(header).names,
+			name_place,
+		)
+		const is_lambda = (node_pool.at((node_pool.at(decl).value as int)).node_type as int) == N_func
+		const reads_ = node_pool.at(decl).value != 0 && renamer_is_outer(
+			this,
+			name_place,
+			is_lambda,
+		) && mentions__shadowed_names(node_pool.at(decl).value, name)
+		if redeclares_ || reads_ || dicts.has_id(renamer_pool.at(this).globals, name_place) {
+			const to = renamer_fresh(this, name)
+			node_pool.edit(decl).name = strs.place(to) as int32
+			if is_lambda && name_place == (node_pool.at((node_pool.at(decl).value as int)).name as int) {
+				node_pool.edit((node_pool.at(decl).value as int)).name = strs.place(to) as int32
+			}
+			if node_shared_pool.at(decl).constraint != 0 {
+				rename(node_shared_pool.at(decl).constraint, name, to)
+			}
+			// `const [x, y] = x` reads one shared `x` node for both.
+			const source = destructured_source(decl)
+			const list = rest_of_scope(statements, index + 1, name_place)
+			const lent_list = LentInts(id = list)
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const s = ints.at(list, i)
+				if source != 0 && destructured_source(s) == source {
+					continue
+				}
+				rename(s, name, to)
+			}
+		}
+	}
+	const unused = dicts.add_id(scope2_pool.at(scope).names, node_pool.at(decl).name)
+}
+
+// Whether a scope outside the current one binds `name`. A lambda may call
+// itself by the name it is bound to, so a library function that happens
+// to share the name doesn't count for one.
+pub func renamer_is_outer = (int this, int name, bool is_lambda = false, out bool) {
+	return renamer_is_outer__some(renamer_pool.at(this).scopes, this, name, is_lambda)
+}
+
+pub func renamer_is_outer__some = (int list, int this, int name, bool is_lambda, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if dicts.has_id(
+			scope2_pool.at(s).names,
+			name,
+		) || (!is_lambda && !(!dicts.has_id(scope2_pool.at(s).library, name))) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func renamer_fresh = (int this, string name, out string) {
+	return "\{source_name(name)}\{MARKER}\{(bump(ref renamer_pool.edit(this).count, 1) + 1)}"
+}
+
+// The names a `for` loop binds: its item (or pattern) and its index.
+pub func loop_names = (int loop_, mv out List<int>) {
+	const nodes = list_joined(
+		list_of(for_loop_node_pool.at(loop_).item, node_extra_pool.at(loop_).index),
+		ints.to_list(for_loop_node_pool.at(loop_).pattern),
+	)
+	return loop_names__filter(nodes)
+}
+
+pub func loop_names__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if (node_pool.at(n).node_type as int) == N_value && !(!has_name(node_pool.at(n).value_text)) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func case_names = (int arm, out int) {
+	const names_ = add_strs(dicts.new(), node_shared_pool.at(arm).params_texts)
+	if for_loop_node_pool.at(arm).pattern_ref != 0 {
+		pattern_names(for_loop_node_pool.at(arm).pattern_ref, names_)
+	}
+	return names_
+}
+
+pub func pattern_names = (int pattern, int names_) {
+	if (kind_start_name_rec_pool.at(pattern).kind as int) == N_bind {
+		const unused = dicts.add_id(names_, kind_start_name_rec_pool.at(pattern).name)
+	}
+	const list = sub_patterns(pattern)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		pattern_names(child, names_)
+	}
+}
+
+pub func rename_binding = (int pattern, int from, int to) {
+	if (kind_start_name_rec_pool.at(pattern).kind as int) == N_bind && from == (kind_start_name_rec_pool.at(pattern).name as int) {
+		kind_start_name_rec_pool.edit(pattern).name = to as int32
+	}
+	const list = sub_patterns(pattern)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		rename_binding(child, from, to)
+	}
+}
+
+pub func sub_patterns = (int pattern, out int) {
+	match (kind_start_name_rec_pool.at(pattern).kind as int) {
+		case N_case {
+			return (if kind_start_name_rec_pool.at(pattern).args != 0 -> (kind_start_name_rec_pool.at(pattern).args as int) else -> ints.brief(ints.new()))
+		}
+		case N_struct {
+			return sub_patterns__map(kind_start_name_rec_pool.at(pattern).fields)
+		}
+		case N_or {
+			return kind_start_name_rec_pool.at(pattern).alts
+		}
+		case _ {
+			return ints.brief(ints.new())
+		}
+	}
+	return 0
+}
+
+pub func sub_patterns__map = (int list, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		ints.push(made, name_pattern_rec_pool.at(f2).pattern)
+	}
+	return made
+}
+
+// The node a destructured name is read from (see parse_destructuring).
+pub func destructured_source = (int node, out int) {
+	const int access = node_pool.at(node).value
+	return (if (node_pool.at(node).node_type as int) == N_declare && access_field_node_pool.at(node_pool.at(access).access).is_destructure -> (node_pool.at(access).target as int) else -> 0)
+}
+
+// The nodes of a block, from statement `start`, where `name` still means what
+// it means at `start`: up to a statement that declares it again, of which only
+// the value counts.
+pub func rest_of_scope = (int statements, int start, int name, out int) {
+	const out_ = ints.new()
+	if rest_of_scope__some(statements, name) {
+		return out_
+	}
+	{
+		var i = start
+		while i < ints.length(statements); i += 1 {
+			const statement = ints.at(statements, i)
+			if (node_pool.at(statement).node_type as int) == N_declare && name == (node_pool.at(statement).name as int) {
+				const decl = statement
+				if node_pool.at(decl).value != 0 {
+					ints.push(out_, node_pool.at(decl).value)
+				}
+				if node_extra_pool.at(decl).swap_ != 0 {
+					ints.push(out_, node_extra_pool.at(decl).swap_)
+				}
+				break
+			}
+			ints.push(out_, statement)
+
+		}
+	}
+	return out_
+}
+
+pub func rest_of_scope__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) == N_func && name == (node_pool.at(s).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func mentions__shadowed_names = (int node, string name, out bool) {
+	return walk_uses(node, name, hold(21, 0, 0))
+}
+
+pub func mentions__shadowed_names__each = (out bool) {
+	return true
+}
+
+pub func rename = (int node, string from, string to) {
+	const unused = walk_uses(
+		node,
+		from,
+		brief_held(hold(22, 0, strs.of_places(strs.place(to), strs.place(from)))),
+	)
+}
+
+pub func rename__each = (string to, string from, int use, out bool) {
+	switch {
+		case (node_pool.at(use).node_type as int) == N_value {
+			node_pool.edit(use).value_text = strs.place(to) as int32
+		}
+		case (node_pool.at(use).node_type as int) == N_func_call {
+			node_pool.edit(use).name = strs.place(to) as int32
+		}
+		case _ {
+			node_pool.edit(use).value_text = strs.place(regexes.replace(
+				raw_use(from),
+				strs.text(node_pool.at(use).value_text),
+				to,
+			)) as int32
+		}
+	}
+	return false
+}
+
+// A use of a variable in raw C: the word, but not as a member.
+pub func raw_use = (string name, out int) {
+	return regexes.compile("(?<![\\w.]|->)\{name}\\b", "g")
+}
+
+// Call `on_use` for each node under `node` that reads or writes the binding
+// `name` stands for there, skipping the scopes that bind the name again.
+// Stops (and returns true) when `on_use` does.
+pub func walk_uses = (int node, string name, int on_use, out bool) {
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			{
+				const value = node
+				if name == strs.text(node_pool.at(value).value_text) && !has_name(node_extra_pool.at(value).qualifier) && call_held_n_b(
+					on_use,
+					value,
+				) {
+					return true
+				}
+			}
+		}
+		case N_func_call {
+			if name == strs.text(node_pool.at(node).name) && call_held_n_b(on_use, node) {
+				return true
+			}
+		}
+		case N_raw {
+			return regexes.test(
+				raw_use(name),
+				strs.text(node_pool.at(node).value_text),
+			) && call_held_n_b(on_use, node)
+		}
+		case N_for {
+			{
+				const loop_ = node
+				var brief1 = LentInts(id = 0)
+				if walk_uses__all(
+					name,
+					on_use,
+					brief1.hold(ints.with(ints.new(), for_loop_node_pool.at(loop_).list)),
+				) {
+					return true
+				}
+				if walk_uses__some_2(loop_names(loop_), strs.find_place(name)) {
+					return false
+				}
+				var brief2 = LentInts(id = 0)
+				var brief3 = LentInts(id = 0)
+				return walk_uses__all(
+					name,
+					on_use,
+					brief3.hold(ints.extend(
+						ints.with(ints.new(), node_extra_pool.at(loop_).update),
+						brief2.hold(rest_of_scope(
+							node_shared_pool.at(loop_).statements,
+							0,
+							strs.find_place(name),
+						)),
+					)),
+				)
+			}
+		}
+		case N_match {
+			{
+				const match_ = node
+				var brief4 = LentInts(id = 0)
+				if walk_uses__all(
+					name,
+					on_use,
+					brief4.hold(ints.list(
+						node_pool.at(match_).value,
+						node_shared_pool.at(match_).else_branch,
+					)),
+				) {
+					return true
+				}
+				return walk_uses__some_3(node_extra_pool.at(match_).cases_list, name, on_use)
+			}
+		}
+		case N_async_block {
+			{
+				const block_ = node
+				var brief5 = LentInts(id = 0)
+				if walk_uses__all(
+					name,
+					on_use,
+					brief5.hold(ints.with(ints.new(), async_block_node_pool.at(block_).timeout)),
+				) {
+					return true
+				}
+				var brief6 = LentInts(id = 0)
+				return name != strs.text(async_block_node_pool.at(block_).nursery_name) && walk_uses__all(
+					name,
+					on_use,
+					brief6.hold(rest_of_scope(
+						node_shared_pool.at(block_).statements,
+						0,
+						strs.find_place(name),
+					)),
+				)
+			}
+		}
+		case N_func {
+			{
+				const func_ = node
+				if wrap_uses__some(node_shared_pool.at(func_).params, strs.find_place(name)) {
+					var brief7 = LentInts(id = 0)
+					return walk_uses__all(
+						name,
+						on_use,
+						brief7.hold(summarize__map_2(node_shared_pool.at(func_).params)),
+					)
+				}
+			}
+		}
+		case _ {
+		}
+	}
+	const statements = statements_of(node)
+	if statements == 0 {
+		var brief8 = LentInts(id = 0)
+		return walk_uses__all(name, on_use, brief8.hold(child_nodes(node)))
+	}
+	var brief9 = LentInts(id = 0)
+	var brief10 = LentInts(id = 0)
+	var brief11 = LentInts(id = 0)
+	return walk_uses__all(
+		name,
+		on_use,
+		brief10.hold(walk_uses__filter(brief9.hold(child_nodes(node)), statements)),
+	) || walk_uses__all(name, on_use, brief11.hold(rest_of_scope(statements, 0, strs.find_place(name))))
+}
+
+pub func walk_uses__some = (int list, string name, int on_use, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if n != 0 && walk_uses(n, name, on_use) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func walk_uses__all = (string name, int on_use, int nodes, out bool) {
+	return walk_uses__some(nodes, name, on_use)
+}
+
+pub func walk_uses__some_2 = (List<int> list, int name, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if name == (node_pool.at(n).value_text as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func walk_uses__some_each = (string name, int on_use, int arm, out bool) {
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	if walk_uses__all(
+		name,
+		on_use,
+		brief2.hold(ints.extend(
+			ints.with(ints.new(), node_extra_pool.at(arm).match_value),
+			brief1.hold(ints.from_list(pattern_nodes(for_loop_node_pool.at(arm).pattern_ref))),
+		)),
+	) {
+		return true
+	}
+	var brief3 = LentDict(id = 0)
+	var brief4 = LentInts(id = 0)
+	return !dicts.has_id(
+		brief3.hold(case_names(arm)),
+		strs.find_place(name),
+	) && walk_uses__all(name, on_use, brief4.hold(ints.list(node_extra_pool.at(arm).guard, node_extra_pool.at(arm).branch)))
+}
+
+pub func walk_uses__some_3 = (int list, string name, int on_use, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if walk_uses__some_each(name, on_use, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func walk_uses__filter = (int list, int statements, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if !ints.includes(statements, n) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func pattern_nodes = (int pattern, mv out List<int>) {
+	if pattern == 0 {
+		return List<int>()
+	}
+	var brief1 = LentInts(id = 0)
+	const own = pattern_nodes__filter(brief1.hold(object_values(mixed.object(
+		pattern,
+		REC_KIND_START_NAME_REC,
+	))))
+	return list_joined(own.copy(), pattern_nodes__flat_map(sub_patterns(pattern)))
+}
+
+pub func pattern_nodes__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if is_ast_node(ints.at(list, i)) {
+			made.push(mixed.as_node(ints.at(list, i)))
+		}
+	}
+	return mv made
+}
+
+pub func pattern_nodes__flat_map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		list_extend(ref made, pattern_nodes(ints.at(list, i)))
+	}
+	return mv made
+}

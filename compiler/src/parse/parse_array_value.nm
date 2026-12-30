@@ -1,0 +1,16 @@
+import System
+import parse::utils
+import runtime
+
+pub func parse_array_value = (int array, int status) {
+	// Get this value
+	const value = parse_expression(status)
+	ints.push(array_values_node_pool.at(array).values, value)
+	// Maybe get another value
+	if accept(",", status) {
+		if peek_current(status) == "]" {
+			return
+		}
+		parse_array_value(array, status)
+	}
+}

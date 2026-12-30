@@ -1,0 +1,161 @@
+import System
+import nodes
+import runtime
+
+// With fewer globals than this, leaving some out isn't worth the search.
+pub const MANY_GLOBALS = 64
+// Links to nodes that belong somewhere else.
+pub var LINKS = 0
+// What a function returns when it can't be a borrow of a global.
+pub var PLAIN_TYPES = 0
+pub var named_outside = 0
+
+pub func init_visible_globals = () {
+	LINKS = dicts.of_keys(N_parent, N_scope, N_resolved_function)
+	var brief1 = LentStrs(id = 0)
+	PLAIN_TYPES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_bool,
+			N_char,
+			N_int,
+			N_int8,
+			N_int16,
+			N_int32,
+			N_int64,
+			N_uint,
+			N_uint8,
+			N_uint16,
+			N_uint32,
+			N_uint64,
+			N_float,
+			N_float32,
+			N_float64,
+			N_string,
+		)),
+	)
+	named_outside = dicts.new()
+}
+
+// The values a top-level function's body starts with: all of them, but for the
+// globals it can have nothing to do with. Every branch copies the list and
+// every name is looked up in it, so in a program with thousands of globals
+// that is most of the time its check takes.
+//
+// A global matters when the function names it, or when it can meet it through
+// something it calls or a type it uses: a contract, a default value, or a
+// function that may return a borrow of it.
+pub func visible_globals = (int func_, int status, out int) {
+	const int values = status_pool.at(status).values
+	if ints.length(values) < MANY_GLOBALS || in_function(status) {
+		return values
+	}
+	const outside = names_outside_bodies(ints.at(status_pool.at(status).stack, 0))
+	const own = dicts.new()
+	const lent_own = LentDict(id = own)
+	add_names(mixed.node(func_), own, true)
+	return visible_globals__filter(values, own, outside)
+}
+
+pub func visible_globals__filter = (int list, int own, int outside, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if !stack_value_pool.at(v).is_global || dicts.has_id(
+			own,
+			stack_value_pool.at(v).name,
+		) || dicts.has_id(outside, stack_value_pool.at(v).name) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func names_outside_bodies = (int root, out int) {
+	var names_ = dicts.get_id(named_outside, mixed.node(root))
+	if names_ == 0 {
+		names_ = dicts.new()
+		const int list = node_shared_pool.at(root).statements
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const node = ints.at(list, i)
+			if (node_pool.at(node).node_type as int) != N_declare {
+				add_names(mixed.node(node), names_, false)
+				continue
+			}
+			// Its own name says nothing.
+			const decl = node
+			add_names(mixed.object(node_pool.at(decl).type_, REC_TYPE), names_, false)
+			add_names(mixed.node(node_pool.at(decl).value), names_, false)
+			add_names(mixed.node(node_shared_pool.at(decl).constraint), names_, false)
+		}
+		const unused = dicts.set_id(named_outside, mixed.node(root), names_)
+	}
+	return names_
+}
+
+// Every word in `node`, which may be a name. Some of what nodes hold isn't a
+//  node itself: a type, a `switch`'s cases, a pattern.
+pub func add_names = (int node, int names_, bool bodies) {
+	if mixed.kind_at(node) == N_string {
+		const list = regexes.match(
+			regex(107, "[A-Za-z_]\\w*", "g"),
+			strs.text(mixed.text_place(node)).copy(),
+		)
+		const lent_list = LentStrs(id = list)
+		var i = 0
+		while i < strs.length(list); i += 1 {
+			const word = strs.place_at(list, i)
+			const unused = dicts.add_id(names_, word)
+		}
+		return
+	}
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return
+	}
+	if mixed.is_array(node) {
+		const list2 = mixed.items(node)
+		const lent_list2 = LentInts(id = list2)
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const item = ints.at(list2, i2)
+			add_names(item, names_, bodies)
+		}
+		return
+	}
+	if !bodies && (node_pool.at(mixed.as_node(node)).node_type as int) == N_func {
+		const func_ = mixed.as_node(node)
+		if !may_lend(func_) {
+			add_names(mixed.ints(node_shared_pool.at(func_).params, KIND_NODE), names_, bodies)
+			add_names(
+				mixed.object(node_shared_pool.at(func_).return_type, REC_TYPE),
+				names_,
+				bodies,
+			)
+			add_names(mixed.node(function_node_pool.at(func_).return_constraint), names_, bodies)
+			return
+		}
+	}
+	const whole = (node)
+	const keys = object_keys(whole)
+	const lent_keys = LentStrs(id = keys)
+	const values = object_values(whole)
+	const lent_values = LentInts(id = values)
+	var i3 = 0
+	while i3 < strs.length(keys); i3 += 1 {
+		const key = strs.place_at(keys, i3)
+		const value = ints.at(values, i3)
+		if !dicts.has_id(LINKS, key) {
+			add_names(value, names_, bodies)
+		}
+	}
+}
+
+pub func may_lend = (int func_, out bool) {
+	const int type_ = node_shared_pool.at(func_).return_type
+	return !(!has_name(type_pool.at(type_).name)) && !(!(type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || !dicts.has_id(
+		PLAIN_TYPES,
+		type_pool.at(type_).name,
+	)))
+}

@@ -1,0 +1,29 @@
+import System
+import build_common
+import runtime
+
+pub func c_char_literal = (string value, out string) {
+	const code_ = decode_char_literal(value)
+	if code_ == NO_INT {
+		return value.copy()
+	}
+	if code_ == 92 {
+		return "'\\\\'"
+	}
+	if code_ == 39 {
+		return "'\\''"
+	}
+	if code_ == 10 {
+		return "'\\n'"
+	}
+	if code_ == 13 {
+		return "'\\r'"
+	}
+	if code_ == 9 {
+		return "'\\t'"
+	}
+	if code_ < 0x20 || code_ > 0x7e {
+		return "'\\x\{number_radix(code_, 16)}'"
+	}
+	return "'\{text_of_code(code_)}'"
+}

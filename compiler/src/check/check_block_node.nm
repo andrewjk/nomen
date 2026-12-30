@@ -1,0 +1,2349 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub func check_block_node = (int node, int status) {
+	var kept = NO_INT
+	const names_ = gather_structs(node, status)
+	// FILE scope: expand declaration-generating `#for` loops NOW, before the
+	// extension merge below. A generated `extend struct #{t.name}` must be in
+	// the statement list when apply_extensions runs — a walk-time expansion
+	// (what body loops do) would leave the target already checked, so the
+	// merged methods would never be checked or emitted. Generated
+	// declarations register in expansion order, so a later loop's reflection
+	// sees an earlier loop's generated types.
+	switch {
+		case (node_pool.at(node).node_type as int) == N_root {
+			expand_file_scope_pragmas(node, status, func(int a0) {
+					check_block_node__each(node, status, names_, a0)
+				})
+		}
+		case check_block_node__some(node_shared_pool.at(node).statements) {
+			// A BODY-scope loop whose arm holds only declarations generates them
+			// just as a file-scope one does (a whole program nested in a function
+			// keeps working): expand it now, flat, so the generated functions and
+			// types register with the body's own and a generated `extend` is
+			// merged below. The declaring function goes on the stack so the
+			// iterable's reflection sees this scope's types; each generated type
+			// is labelled apart from same-named types in other scopes (its name
+			// was a template when the program's type names were counted).
+			const push_ = (node_pool.at(node).node_type as int) == N_func && !ints.includes(
+				status_pool.at(status).stack,
+				node,
+			)
+			if push_ {
+				ints.push(status_pool.at(status).stack, node)
+			}
+			expand_file_scope_pragmas(node, status, func(int a0) {
+					check_block_node__each_(status, node, names_, a0)
+				}, true)
+			if push_ {
+				const unused = ints.pop(status_pool.at(status).stack)
+			}
+		}
+	}
+	// Pre-register root-level `foreign func` declarations so ANY earlier code
+	// (user structs checked before the appended library) can resolve calls to
+	// them. The foreign adapter label (`foreign_<name>`) and the ownership
+	// classifier (a `#destroy` that calls an foreign releases a resource) both
+	// depend on the call's resolved function being findable regardless of
+	// statement order — struct TYPES get the same treatment via
+	// gather_structs. check_function_node still checks each foreign in
+	// statement order; the duplicate registration is harmless (findLast).
+	if (node_pool.at(node).node_type as int) == N_root {
+		const int list = node_shared_pool.at(node).statements
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			if (node_pool.at(child).node_type as int) == N_func && function_node_pool.at(child).is_foreign {
+				add_visible_function(child, status)
+				register_foreign_for_ownership(child)
+			}
+		}
+	}
+	// Merge each `extend struct/class Name { ... }` block's methods into the
+	// named target struct, so the upcoming statement-order walk checks them
+	// (and the build emits them) exactly like methods declared in the body.
+	// Runs after gather_structs so the target is registered regardless of
+	// source order, and regardless of whether the extend sits before or after
+	// the struct (or extends a library type appended after user source).
+	apply_extensions(node, status)
+	// Every trait is known now, and nothing generic has been used yet.
+	const int list2 = node_shared_pool.at(node).statements
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const child2 = ints.at(list2, i2)
+		if (node_pool.at(child2).node_type as int) != N_func && (node_pool.at(child2).node_type as int) != N_struct {
+			continue
+		}
+		const generic = child2
+		reject_comma_bounds(generic, status)
+		const int list3 = node_extra_pool.at(generic).functions
+		var i3 = 0
+		while i3 < ints.length(list3); i3 += 1 {
+			const func_ = ints.at(list3, i3)
+			reject_comma_bounds(func_, status)
+		}
+	}
+	// Every type is registered and labelled now: resolve each signature's
+	// relabelled type names in its own namespace, so a call checked before
+	// its callee sees the declaration the callee means.
+	switch {
+		case (node_pool.at(node).node_type as int) == N_root {
+			resolve_signature_type_names(node, status)
+		}
+		case dicts.size(block_names_pool.at(names_).structs) != 0 || dicts.size(block_names_pool.at(names_).traits) != 0 || dicts.size(block_names_pool.at(names_).enums) != 0 || dicts.size(block_names_pool.at(names_).bitsets) != 0 {
+			// The same for a function body that declares its own types: a local
+			// function's `out List<S>` must name this scope's `S`, which a sibling
+			// scope's struct of the same name relabels apart (`second_S`). Left
+			// bare, the deferred return below specialized a stray `List_S` over a
+			// type C never declares.
+			const push_2 = (node_pool.at(node).node_type as int) == N_func && !ints.includes(
+				status_pool.at(status).stack,
+				node,
+			)
+			if push_2 {
+				ints.push(status_pool.at(status).stack, node)
+			}
+			resolve_signature_type_names(node, status, true)
+			if push_2 {
+				const unused2 = ints.pop(status_pool.at(status).stack)
+			}
+		}
+	}
+	// At the root, pre-register every top-level `const` so its name is visible
+	// to functions compiled earlier in statement order — mirroring how
+	// `gather_structs` exposes types. Without this, a `const` declared in an
+	// imported library (appended after the user source) is unreachable from
+	// `main`, surfacing as "Unknown value: NAME". The full entry (borrow info,
+	// flow bounds, …) is recomputed when the declaration is checked in
+	// statement order; this placeholder only carries the type so the name
+	// resolves.
+	switch {
+		case (node_pool.at(node).node_type as int) == N_root {
+			gather_top_level_consts(node, status)
+			// Resolve inferred struct field types upfront so they're visible to
+			// functions checked before the struct that declares them (notably user
+			// code that runs before the appended System library).
+			resolve_struct_field_types(status)
+		}
+		case dicts.size(block_names_pool.at(names_).structs) != 0 {
+			// A block-local struct (declared in a function body) gets the same
+			// upfront field typing, so a sibling function checked before it
+			// sees its inferred fields and a return type specialized over it
+			// is sized correctly. Selected by emission name, not by
+			// `names.structs`: those are source names, and a struct whose name a
+			// sibling scope shares was relabelled (`run_S`) at gather time. The
+			// declaring function goes on the stack so a field naming a relabelled
+			// sibling resolves to this scope's declaration.
+			const push_3 = (node_pool.at(node).node_type as int) == N_func && !ints.includes(
+				status_pool.at(status).stack,
+				node,
+			)
+			if push_3 {
+				ints.push(status_pool.at(status).stack, node)
+			}
+			resolve_struct_field_types(status, block_names_pool.at(names_).struct_labels, true)
+			if push_3 {
+				const unused3 = ints.pop(status_pool.at(status).stack)
+			}
+		}
+	}
+	const int list4 = block_names_pool.at(names_).deferred_returns
+	var i4 = 0
+	while i4 < ints.length(list4); i4 += 1 {
+		const func_2 = ints.at(list4, i4)
+		if !type_mentions_names(
+			node_shared_pool.at(func_2).return_type,
+			node_shared_pool.at(func_2).type_params,
+		) {
+			instantiate_generic_type(node_shared_pool.at(func_2).return_type, status)
+		}
+	}
+	block_names_pool.edit(names_).deferred_returns = 0
+	// Pre-synthesize every struct's auto `#init` so a constructor call in a
+	// function checked BEFORE the struct resolves (the old synthesis ran at
+	// parse time; the stage-3 move to check_struct_node put it after
+	// expansion, and `Regex`'s forward `RxProg()` calls caught the gap).
+	// check_struct_node re-synthesizes after member expansion when the
+	// member list changed (see build_auto_init).
+	const types_changed = visible_types_changed(status)
+	if types_changed {
+		synthesize_auto_inits(status)
+	}
+	// Bind the trait reflection defaults (`Stringable`/`Equatable`/`Hashable`
+	// — the derive traits' `#for`-based default bodies, utils/trait_defaults.ts)
+	// and synthesize `copy` for eligible mv value structs (utils/copy_synthesis.ts).
+	// Both run in every block (after gather_structs) so structs declared inside
+	// a function body are covered too, and BEFORE the walk so a field whose
+	// type is a later-declared struct resolves against that struct's bound
+	// clone. Like the auto `#init`, a hand-written method always wins, and the
+	// "already has function" guards make both idempotent across nested blocks.
+	if types_changed {
+		synthesize_copy_methods(status)
+	}
+	// Enum methods: hoist body-declared methods to free functions and derive
+	// `copy` / `to_string` / `hash` (utils/enum_methods.ts).
+	if types_changed {
+		synthesize_enum_methods(node, status, func(int a0) {
+				check_block_node__each__(node, status, names_, a0)
+			})
+	}
+	// A function body's own types are visible only while it is on the
+	// stack: the bound defaults' `META.info(#self)` chains (and the body's
+	// own chains below) resolve against them.
+	const push_body = (node_pool.at(node).node_type as int) == N_func && !ints.includes(
+		status_pool.at(status).stack,
+		node,
+	)
+	if push_body {
+		ints.push(status_pool.at(status).stack, node)
+	}
+	if types_changed {
+		bind_trait_defaults_for_all(status)
+	}
+	// Compile-time `META.info(T).name` chains (stage 2) resolve to string
+	// literals before the walk — including inside re-checked specialization
+	// clones, which run their own check_block_node. Unbound generic T is
+	// skipped here; the specialization's pass handles it.
+	rewrite_meta_name_chains(node_shared_pool.at(node).statements, status)
+	if push_body {
+		const unused4 = ints.pop(status_pool.at(status).stack)
+	}
+	if (node_pool.at(node).node_type as int) == N_root {
+		summarize_functions(status)
+		check_global_order(node, status)
+	}
+	// The arm of an if/switch/match EXPRESSION yields its last `let`
+	// statement (a `->` value): that value is used — bound, returned,
+	// passed — not discarded.
+	const parent = ints.at(
+		status_pool.at(status).stack,
+		ints.length(status_pool.at(status).stack) - 1,
+	)
+	// An `async` expression's block yields its final `let` (async_value.ts).
+	const yields_last = (node_pool.at(node).node_type as int) == N_async_block || ((node_pool.at(node).node_type as int) == N_branch && (((node_pool.at(parent).node_type as int) == N_switch && !node_extra_pool.at(parent).is_statement) || (((node_pool.at(parent).node_type as int) == N_if || (node_pool.at(parent).node_type as int) == N_match) && !node_shared_pool.at(parent).in_statement_position)))
+	const last = ints.at(
+		node_shared_pool.at(node).statements,
+		ints.length(node_shared_pool.at(node).statements) - 1,
+	)
+	status_pool.edit(status).scope_depth += 1
+	ints.push(status_pool.at(status).stack, node)
+	// Bindings this block declares start here (a function body's own
+	// parameters start at function_value_base) — see utils/must_end.ts.
+	const block_value_base = ints.length(status_pool.at(status).values)
+	const exit_value_base = (if (node_pool.at(node).node_type as int) == N_func -> status_pool.at(status).function_value_base else -> block_value_base)
+	if (node_pool.at(node).node_type as int) == N_while || (node_pool.at(node).node_type as int) == N_for {
+		status_pool.edit(status).loop_value_base = block_value_base
+	}
+	if (node_pool.at(node).node_type as int) == N_func {
+		status_pool.edit(status).function_body_depth = status_pool.at(status).scope_depth
+	}
+	{
+		if (node_pool.at(node).node_type as int) == N_root {
+			begin_region()
+		}
+		var i5 = 0
+		while i5 < ints.length(node_shared_pool.at(node).statements); i5 += 1 {
+			if (node_pool.at(node).node_type as int) == N_root {
+				free_region()
+			}
+			const pieces = split_append(ints.at(node_shared_pool.at(node).statements, i5), status)
+			if pieces != 0 {
+				const unused5 = ints.splice(node_shared_pool.at(node).statements, i5, 1, pieces)
+			}
+			const child3 = ints.at(node_shared_pool.at(node).statements, i5)
+			// Hoisted ELEMENT-BORROW receiver temps registered by this statement
+			// revert on any mutation inside it (a ref-self call rooted at the
+			// temp or at its container — see revert_hoisted_element_borrows).
+			// The window is the statement: once the child completes, its temps
+			// are dead and their registry entries are dropped here (access nodes
+			// never push onto status.stack, so a nested access's
+			// promote_allocations fires mid-statement and must NOT be the
+			// cleanup point).
+			const borrows_before = (if keep(
+				ref kept,
+				dicts.size_or_none(status_pool.at(status).hoisted_element_borrows),
+			) != NO_INT -> kept else -> 0)
+			const swaps = split_swaps(child3, status)
+			if swaps.length != 0 {
+				var brief1 = LentInts(id = 0)
+				const unused6 = ints.splice(
+					node_shared_pool.at(node).statements,
+					i5,
+					0,
+					brief1.hold(ints.from_list(swaps)),
+				)
+				i5 += swaps.length
+				var i6 = 0
+				while i6 < swaps.length; i6 += 1 {
+					const step_ = swaps.at_or(i6, 0)
+					const unused7 = check_node(step_, status)
+				}
+			}
+			const unused8 = check_node(child3, status)
+			const int hoisted = status_pool.at(status).hoisted_element_borrows
+			if hoisted != 0 && dicts.size(hoisted) > borrows_before {
+				var brief2 = LentStrs(id = 0)
+				const keys = strs.places(brief2.hold(dict_keys(hoisted)))
+				const list5 = list_slice(keys, borrows_before)
+				var i7 = 0
+				while i7 < list5.length; i7 += 1 {
+					const key = list5.at_or(i7, 0)
+					const unused9 = dicts.delete_id(hoisted, key)
+				}
+			}
+			if !(yields_last && child3 == last && (node_pool.at(child3).node_type as int) == N_let) {
+				check_checked_enum_discard(child3, status)
+			}
+			auto_discard_task(node, child3, status)
+
+		}
+		if (node_pool.at(node).node_type as int) == N_root {
+			end_region()
+		}
+	}
+	// Falling off the end: a value with no implicit ending must have reached
+	// a finisher (or been moved on) on every path.
+	if (node_pool.at(node).node_type as int) != N_root && !never_falls_through(node_shared_pool.at(node).statements) {
+		report_unended(
+			ints.slice_list(status_pool.at(status).values, exit_value_base),
+			status,
+			node_pool.at(node).start,
+			"scope",
+		)
+	}
+	const unused10 = ints.pop(status_pool.at(status).stack)
+	status_pool.edit(status).scope_depth -= 1
+	if (node_pool.at(node).node_type as int) != N_root && (node_pool.at(node).node_type as int) != N_func {
+		forget_globals_after_destroy(status)
+	}
+	hoist_discarded_class_results(node, status)
+	scope_owned_discards(node, status)
+}
+
+pub func check_block_node__each = (int node, int status, int names_, int generated) {
+	gather_declarations(generated, node, status, names_)
+}
+
+pub func check_block_node__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) == N_pragma_for {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_block_node__each_ = (int status, int node, int names_, int generated) {
+	var kept = NO_INT
+	const int counts = status_pool.at(status).type_name_counts
+	var i = 0
+	while i < ints.length(generated); i += 1 {
+		const decl = ints.at(generated, i)
+		if !list_of(N_struct, N_enum, N_bitset, N_trait).contains(node_pool.at(decl).node_type) {
+			continue
+		}
+		const int name = node_pool.at(decl).name
+		if counts != 0 {
+			const unused = dicts.set_id(
+				counts,
+				name,
+				(if keep(ref kept, dicts.number_id(counts, name)) != NO_INT -> kept else -> 0) + 2,
+			)
+		}
+	}
+	gather_declarations(generated, node, status, names_)
+	// An `extend` of a type declared OUTSIDE this body would
+	// merge after its target was checked: never emitted.
+	var i2 = 0
+	while i2 < ints.length(generated); i2 += 1 {
+		const decl2 = ints.at(generated, i2)
+		if (node_pool.at(decl2).node_type as int) != N_extend {
+			continue
+		}
+		if dicts.has_id(block_names_pool.at(names_).structs, node_pool.at(decl2).name) {
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"generated_extend_not_merged",
+			"an 'extend' generated by a '#for' at body scope is never merged — put the '#for' at file scope",
+			node_pool.at(decl2).start,
+		)
+	}
+}
+
+pub func check_block_node__each__ = (int node, int status, int names_, int generated) {
+	gather_declarations(generated, node, status, names_)
+}
+
+// A `checked` enum or bitset's values may not be silently discarded: a
+// statement-position call (`f.close()`, `File.write_all(...)`) whose result
+// type is a checked type is a compile error. Bind the value
+// (`var _ = f.close()`) or match on it — ignoring is fine, it just has to be
+// deliberate. Runs after `check_node` so the call's result `type` is
+// resolved. Declarations, assignments, returns and match scrutinees are all
+// uses and never reach this.
+pub func check_checked_enum_discard = (int child, int status) {
+	// Statement-position calls arrive in three shapes: a bare `f(...)` is a
+	// func_call; `a.b(...)` and `File.delete(...)` are an access node wrapping
+	// the call (the "(" tail is folded into parse_access). A `let`-prefixed
+	// expression evaluates and discards, so its wrapped call counts too.
+	var node = child
+	if (node_pool.at(node).node_type as int) == N_let {
+		node = (node_pool.at(node).value as int)
+	}
+	var call = 0
+	switch {
+		case (node_pool.at(node).node_type as int) == N_func_call || (node_pool.at(node).node_type as int) == N_access_func {
+			call = node
+		}
+		case (node_pool.at(node).node_type as int) == N_access {
+			const int inner = node_pool.at(node).access
+			if (node_pool.at(inner).node_type as int) == N_access_func {
+				call = inner
+			}
+		}
+	}
+	if call == 0 {
+		return
+	}
+	// A spawned fallible call drops its error just as surely as a direct one:
+	// a statement `.start()` / `pool.start(...)` discards the Task that holds
+	// the result, and `.detach()` never yields one.
+	if (node_pool.at(call).node_type as int) == N_access_func && (node_pool.at(call).name as int) == N_detach && (node_pool.at(node).node_type as int) == N_access {
+		const int receiver = node_pool.at((node_pool.at(node).target as int)).type_
+		const detached = spawn_checked_result(receiver, status)
+		if detached != 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"detach_discards_result",
+				"`.detach()` discards the task's \{checked_type_display_name(detached, receiver, status)} result; use `.start()` and handle `.result()` instead",
+				node_pool.at(child).start,
+			)
+			return
+		}
+	}
+	const int type_ = node_pool.at(call).type_
+	if !has_name(type_pool.at(type_).name) {
+		return
+	}
+	const dropped = spawn_checked_result(type_, status)
+	if dropped != 0 {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"task_result_discarded",
+			"The task's \{checked_type_display_name(dropped, type_, status)} result is discarded; keep the Task and handle `.result()` (or `var _ = …` to ignore it)",
+			node_pool.at(child).start,
+		)
+		return
+	}
+	const checked_enum = check_checked_enum_discard__find(status_pool.at(status).enums, type_)
+	const checked_bitset = (if checked_enum != 0 -> 0 else -> check_checked_enum_discard__find_2(
+		status_pool.at(status).bitsets,
+		type_,
+	))
+	if checked_enum == 0 && checked_bitset == 0 {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"checked_value_discarded",
+		"Value of checked \{(if checked_enum != 0 -> "enum" else -> "bitset")} \{checked_type_display_name((if checked_enum != 0 -> checked_enum else -> checked_bitset), type_, status)} is discarded; bind it (e.g. `var _ = …`) or match on it",
+		node_pool.at(child).start,
+	)
+}
+
+pub func check_checked_enum_discard__find = (int list, int type_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (if node_shared_pool.at(e).checked -> (node_pool.at(e).name as int) == (type_pool.at(type_).name as int) else -> false) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_checked_enum_discard__find_2 = (int list, int type_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if (if node_shared_pool.at(b).checked -> (node_pool.at(b).name as int) == (type_pool.at(type_).name as int) else -> false) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// `var _ = spawn ...` deliberately ignores a fallible task's error: follow the
+// binding with `_.discard()` so the Task's #destroy won't report a failure
+// nobody read (see Task.discard). The inserted statement is checked by the
+// caller's loop, which walks the live statement list.
+pub func auto_discard_task = (int block_, int child, int status) {
+	if (node_pool.at(child).node_type as int) != N_declare {
+		return
+	}
+	const decl = child
+	if !strs.text(node_pool.at(decl).name).starts_with("_disc_") || node_pool.at(decl).value == 0 {
+		return
+	}
+	const int type_ = node_pool.at(decl).type_
+	if !has_name(type_pool.at(type_).name) {
+		return
+	}
+	const is_task = (type_pool.at(type_).name as int) == N_Task || auto_discard_task__some(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	))
+	if !is_task || spawn_checked_result(type_, status) == 0 {
+		return
+	}
+	const index = ints.index_of(node_shared_pool.at(block_).statements, child)
+	if index < 0 {
+		return
+	}
+	const start = node_pool.at(decl).start
+	var brief1 = LentInts(id = 0)
+	const unused = ints.splice(
+		node_shared_pool.at(block_).statements,
+		index + 1,
+		0,
+		brief1.hold(ints.with(
+			ints.new(),
+			new_access_node(
+				start,
+				new_value_node(start, strs.text(node_pool.at(decl).name).copy()),
+				new_access_function_call_node(start, N_discard, new_type(1), ints.new()),
+			),
+		)),
+	)
+}
+
+pub func auto_discard_task__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if (if (node_shared_pool.at(s).is_library as int) == TRI_TRUE -> (struct_node_pool.at(s).generic_name as int) == N_Task else -> false) {
+			return true
+		}
+	}
+	return false
+}
+
+// The checked result enum (e.g. `Result<int, E>`) carried by a library
+// `Task<T>`, `Thread<T>` or `Coroutine<T>` type, if any. The type arrives
+// either generic with its argument (`Task` + `UnitResult_E`) or as a mono.
+pub func spawn_checked_result = (int type_, int status, out int) {
+	if !has_name(type_pool.at(type_).name) {
+		return 0
+	}
+	const spawn_types = list_of(N_Task, N_Thread, N_Coroutine)
+	var arg = NO_STR.copy()
+	switch {
+		case spawn_types.contains(type_pool.at(type_).name) {
+			arg = strs.text(type_pool.at(ints.at(type_pool.at(type_).type_args, 0)).name).copy()
+		}
+		case spawn_checked_result__some(spawn_types, type_) {
+			const mono = spawn_checked_result__find(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at(type_).name,
+			))
+			if has_name(struct_node_pool.at(mono).generic_name) && spawn_types.contains(struct_node_pool.at(mono).generic_name) {
+				arg = strs.text(type_pool.at(ints.at(
+					struct_node_pool.at(mono).source_type_args,
+					0,
+				)).name).copy()
+			}
+		}
+	}
+	return (if has_text(arg) -> spawn_checked_result__find_2(
+		status_pool.at(status).enums,
+		strs.find_place(arg),
+	) else -> 0)
+}
+
+pub func spawn_checked_result__some = (List<int> list, int type_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = strs.text(list.at_or(i, 0)).copy()
+		if strs.text(type_pool.at(type_).name).starts_with(t + "_") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func spawn_checked_result__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if (node_shared_pool.at(s).is_library as int) == TRI_TRUE {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func spawn_checked_result__find_2 = (int list, int arg, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (if node_shared_pool.at(e).checked -> arg == (node_pool.at(e).name as int) else -> false) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Render a checked enum/bitset result type for the discard error message,
+// preferring the generic template's spelling (`Result<int, string>`) over the
+// monomorphized name (`Result_int_string`). Bitsets are never generic.
+pub func checked_type_display_name = (int en, int type_, int status, out string) {
+	if (node_pool.at(en).node_type as int) == N_enum {
+		const e = en
+		if has_name(enum_node_pool.at(e).template_name) && has_number(ints.length_or_none(enum_node_pool.at(e).template_args)) {
+			return "\{strs.text(enum_node_pool.at(e).template_name)}<\{strs.join_places(checked_type_display_name__map(enum_node_pool.at(e).template_args, status), ", ")}>"
+		}
+	}
+	return type_name(type_)
+}
+
+pub func checked_type_display_name__map = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		made.push(strs.place(shown_errors(a, status)))
+	}
+	return mv made
+}
+
+// Push placeholder `status.values` entries for non-primitive top-level
+// `const` declarations (e.g. geometry-type constants like `DEFAULT_PARAMS`).
+//
+// These are the same declarations the build pass inlines at every use site
+// (see `top_level_consts` in `BuildStatus`); without this pre-registration
+// they would be unreachable from `main`, which is compiled before the
+// library source that declares them. Primitive-typed module-level
+// declarations (ints, floats, …) are left for the normal statement-order walk
+// — they were already reachable as forward-declared file-scope globals, and
+// pre-registering them would falsely trip the "Parameter already declared"
+// guard when a function param shadows the module-level name.
+//
+// `is_set` matches the entry the statement-order walk would later push (true
+// iff the declaration has an initializer) because some lookups
+// (`check_assignment_node`'s const-assignment guard) use `Array.find` rather
+// than `findLast` and would otherwise see the placeholder.
+// Push placeholder `status.values` entries for every top-level `const`
+// declaration (e.g. geometry-type constants like `DEFAULT_PARAMS`, or
+// primitive sentinels like `ALIGN_CENTER` / `INF`), and for every top-level
+// `var` too: a function declared above a root `var` — including one in a
+// child-namespace file, which is joined at its `import` line — must see the
+// global like it sees a root function.
+//
+// These are the same declarations the build pass either inlines at every use
+// site (non-primitives; see `top_level_consts` in `BuildStatus`) or
+// forward-declares as `foreign` file-scope globals (primitives; see
+// `build_block_node`). Without this pre-registration they would be
+// unreachable from `main`, which is compiled before the library source that
+// declares them — surfacing as "Unknown value: NAME". The full entry (borrow
+// info, flow bounds, `const_value`, …) is recomputed when the declaration is
+// checked in statement order; this placeholder only carries the type so the
+// name resolves.
+//
+// A function parameter may shadow a global (`check_function_parameter_node`),
+// so pre-registering them is safe.
+//
+// `is_set` matches the entry the statement-order walk would later push (true
+// iff the declaration has an initializer) because some lookups
+// (`check_assignment_node`'s const-assignment guard) use `Array.find` rather
+// than `findLast` and would otherwise see the placeholder.
+pub func gather_top_level_consts = (int block_, int status) {
+	var seen = Dict()
+	var candidates = List<int>()
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if (node_pool.at(child).node_type as int) != N_declare {
+			continue
+		}
+		const decl = child
+		if (node_pool.at(decl).declaration as int) != N_const && (node_pool.at(decl).declaration as int) != N_var {
+			continue
+		}
+		if !has_name(node_pool.at(decl).name) {
+			continue
+		}
+		if seen.has_id(node_pool.at(decl).name) {
+			continue
+		}
+		seen.add_id(node_pool.at(decl).name)
+		candidates.push(decl)
+	}
+	infer_const_decl_types(candidates, status)
+	var i2 = 0
+	while i2 < candidates.length; i2 += 1 {
+		const decl2 = candidates.at_or(i2, 0)
+		if !has_name(type_pool.at((node_pool.at(decl2).type_ as int)).name) {
+			continue
+		}
+		if type_is_array(node_pool.at(decl2).type_) == TRI_TRUE {
+			continue
+		}
+		ints.push(
+			status_pool.at(status).values,
+			make_stack_value_9(
+				declaration = (node_pool.at(decl2).declaration as int),
+				name = (node_pool.at(decl2).name as int),
+				type_ = (node_pool.at(decl2).type_ as int),
+				is_set = tri(node_pool.at(decl2).value != 0),
+				start = node_pool.at(decl2).start,
+				constraint = (node_shared_pool.at(decl2).constraint as int),
+				is_global = true,
+			),
+		)
+	}
+}
+
+// Give every root-level `const` a declared type BEFORE the statement walk,
+// so a const declared BELOW its first use resolves like a free function
+// (which hoists across the whole file). Parse can only infer the type when
+// the initializer is a bare literal; a composed chain (`const TAG = "<" +
+// TAG_NAME + ">"`, the allmark htmlPatterns shape) stayed typeless and its
+// use-above-declaration failed with "Unknown value".
+//
+// The inference iterates until nothing new is derivable, so a chain may
+// reference consts declared BELOW itself too. Recognized initializers:
+// literals, references to other (typed) consts, arithmetic/concat
+// operations (the result type is the left operand's, mirroring
+// check_operation_node), constructor calls, and a `.copy()` of any of these.
+// Anything else (function calls) keeps today's behavior: annotate the type or
+// declare before use.
+pub func infer_const_decl_types = (List<int> decls, int status) {
+	var known_ = Dict()
+	var i = 0
+	while i < decls.length; i += 1 {
+		const decl = decls.at_or(i, 0)
+		if has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) {
+			known_.set_id(node_pool.at(decl).name, node_pool.at(decl).type_)
+		}
+	}
+	var progress = true
+	while progress {
+		progress = false
+		var i2 = 0
+		while i2 < decls.length; i2 += 1 {
+			const decl2 = decls.at_or(i2, 0)
+			if has_name(type_pool.at((node_pool.at(decl2).type_ as int)).name) {
+				continue
+			}
+			const inferred = infer_const_expr_type(node_pool.at(decl2).value, known_, status)
+			if inferred == 0 {
+				continue
+			}
+			node_pool.edit(decl2).type_ = inferred as int32
+			known_.set_id(node_pool.at(decl2).name, inferred)
+			progress = true
+		}
+	}
+}
+
+pub func infer_const_expr_type = (int node, Dict known_, int status, out int) {
+	var kept = NO_INT
+	if node == 0 {
+		return 0
+	}
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		return infer_const_expr_type(node_pool.at(node).value, known_, status)
+	}
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int raw_place = node_pool.at(node).value_text
+		const raw = strs.text(raw_place).copy()
+		if raw_place == 0 {
+			return 0
+		}
+		if raw.starts_with("\"") {
+			return new_type(N_string, true)
+		}
+		if raw_place == N_true || raw_place == N_false {
+			return new_type(N_bool, true)
+		}
+		if raw.starts_with("'") && raw.ends_with("'") {
+			return new_type(N_char, true)
+		}
+		if is_int_literal(raw) {
+			return new_type(N_int, true)
+		}
+		if regexes.test(
+			regex(75, "^(\\+|-)*\\d+.\\d+([eE](\\+|-)?\\d+)?$", ""),
+			raw,
+		) || regexes.test(regex(76, "^(\\+|-)*\\d+[eE](\\+|-)?\\d+$", ""), raw) {
+			return new_type(N_float, true)
+		}
+		const declared = known_.get_id(raw_place)
+		if declared != 0 {
+			return declared
+		}
+		return 0
+	}
+	if (node_pool.at(node).node_type as int) == N_op {
+		const op = node
+		// A comparison or logical operator yields bool, whatever its operands
+		// (`Version(1) < Version(2)` is not a Version).
+		if list_of(
+			N_990,
+			N_991,
+			N_986,
+			N_987,
+			N_988,
+			N_989,
+			N_985,
+			N_984,
+			N_1028,
+		).contains(operation_node_pool.at(op).op) {
+			return new_type(N_bool)
+		}
+		return infer_const_expr_type(node_pool.at(op).left_value, known_, status)
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const int access = node_pool.at(node).access
+		const int target = node_pool.at(node).target
+		const is_copy = (node_pool.at(access).node_type as int) == N_access_func && (node_pool.at(access).name as int) == N_copy
+		return (if is_copy -> infer_const_expr_type(target, known_, status) else -> 0)
+	}
+	if (node_pool.at(node).node_type as int) == N_func_call {
+		// A constructor call `Name(...)` for a known struct yields that
+		// struct's value. A generic one says which when its type arguments are
+		// written: `Pool<int>()` is what `Pool<int>` before the name declares.
+		const call = node
+		const target2 = branching_join__find_2(structs_named(
+			status_pool.at(status).structs,
+			node_pool.at(call).name,
+		))
+		if target2 == 0 {
+			return 0
+		}
+		const given = (if function_call_node_pool.at(call).type_args_from_expected -> 0 else -> (if keep(
+			ref kept,
+			ints.length_or_none(node_extra_pool.at(call).type_args),
+		) != NO_INT -> kept else -> 0))
+		if strs.length(node_shared_pool.at(target2).type_params) != given {
+			return 0
+		}
+		const type_ = new_type(node_pool.at(target2).name)
+		if given != 0 {
+			type_pool.edit(type_).type_args = ints.from_list(infer_const_expr_type__map(node_extra_pool.at(call).type_args)) as int32
+		}
+		return type_
+	}
+	return 0
+}
+
+pub func infer_const_expr_type__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(clone_type__check_block_node(ints.at(list, i)))
+	}
+	return mv made
+}
+
+// A bare statement that constructs (or obtains) a class instance without
+// binding it to a variable would leak: classes are heap-allocated and freed
+// by the mv variable's scope-exit cleanup, so an unbound instance is
+// never reclaimed. Hoist such a statement into an anonymous
+// `var T _disc_N = <call>` so the existing scope-exit reclamation frees it
+// (running its `#destroy` and field destroys first).
+//
+// STRUCT_PLAN_3 Phase R: the same logic covers OWNING STRUCTS whose
+// ownership a scope-exit destroy actually reclaims (a resource-releasing
+// `#destroy`, or mv fields — e.g. a discarded `Thread(...).start()`
+// Task handle leaks its future reference unless destroyed).
+//
+// Free functions and constructors returning a class always yield an owned
+// value. Method calls are hoisted only when they have an owned (`mv out T`)
+// return — a borrowed return (e.g. `list.at(0)`) is owned by its receiver and
+// must NOT be freed here.
+pub func hoist_discarded_class_results = (int block_, int status) {
+	{
+		var i = 0
+		while i < ints.length(node_shared_pool.at(block_).statements); i += 1 {
+			const child = ints.at(node_shared_pool.at(block_).statements, i)
+			report_discarded_unended(child, status)
+			const result_type = discarded_class_result_type(child, status)
+			if result_type == 0 {
+				continue
+			}
+			const original = child
+			const decl = new_declaration_node(
+				node_pool.at(child).start,
+				N_private,
+				N_var,
+				strs.place("_disc_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"),
+				clone_type__check_block_node(result_type),
+				original,
+			)
+			// The call's hoisted param temporaries (if any) were attached to it by
+			// promote_allocations (its parent was this block). Move them onto the
+			// wrapping declaration so build_node emits them first — the constructor
+			// declaration path doesn't recurse through build_node on its value, so
+			// leaving them on the call would drop them.
+			if node_shared_pool.at(original).allocations != 0 {
+				put_node_allocations(decl, node_shared_pool.at(original).allocations)
+				put_node_allocations(original, 0)
+			}
+			ints.set(node_shared_pool.at(block_).statements, i, decl)
+
+		}
+	}
+}
+
+// A bare statement whose value must be finished (its type has finishers and
+// no `#destroy`) silently drops it: finish it, or discard it on purpose with
+// `_ = …`.
+pub func report_discarded_unended = (int child, int status) {
+	if (node_pool.at(child).node_type as int) != N_func_call && (node_pool.at(child).node_type as int) != N_access {
+		return
+	}
+	if (node_pool.at(child).node_type as int) == N_access && (node_pool.at((node_pool.at(child).access as int)).node_type as int) != N_access_func {
+		return
+	}
+	const t = (if (node_pool.at(child).node_type as int) == N_access -> (node_pool.at((node_pool.at(child).access as int)).type_ as int) else -> (node_pool.at(child).type_ as int))
+	if status_pool.at(status).is_library_instance {
+		return
+	}
+	const element = must_end_element(t, status)
+	if element != 0 {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"value_not_finished",
+			"This list of \{strs.text(node_pool.at(element).name)} is dropped without finishing what is in it — loop over it with 'for mv x of …', or discard it on purpose with '_ = …'",
+			node_pool.at(child).start,
+		)
+		return
+	}
+	const struct_ = must_end_struct(t, status)
+	if struct_ == 0 {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"value_not_finished",
+		"This \{strs.text(node_pool.at(struct_).name)} is dropped without being finished — call \{finisher_list(struct_)} on it, or discard it on purpose with '_ = …'",
+		node_pool.at(child).start,
+	)
+}
+
+pub func discarded_class_result_type = (int child, int status, out int) {
+	// The call's result type lives on the call node itself: a free function
+	// call carries it as `node.type`, while a method call (`access`/access_func)
+	// carries it on the inner `access.type` (the wrapping AccessNode has none).
+	const t = (if (node_pool.at(child).node_type as int) == N_access -> (node_pool.at((node_pool.at(child).access as int)).type_ as int) else -> (node_pool.at(child).type_ as int))
+	if !has_name(type_pool.at(t).name) || (type_pool.at(t).name as int) == N_void {
+		return 0
+	}
+	const struct_ = structs_named(status_pool.at(status).structs, type_pool.at(t).name).at_or(0, 0)
+	const is_class = !(!node_extra_pool.at(struct_).is_class)
+	const is_owning = !is_class && struct_ != 0 && is_owning_struct_type_requiring_move(
+		new_type(node_pool.at(struct_).name),
+		status,
+	)
+	if !is_class && !is_owning {
+		return 0
+	}
+	if (node_pool.at(child).node_type as int) == N_func_call {
+		return t
+	}
+	if (node_pool.at(child).node_type as int) == N_access && (node_pool.at((node_pool.at(child).access as int)).node_type as int) == N_access_func && access_function_call_node_pool.at(node_pool.at(child).access).owned_return {
+		return t
+	}
+	return 0
+}
+
+// A discarded owned value is destroyed where it is discarded, not at the end
+// of the enclosing scope: `var _ = list.remove_at(i)`, `var _ = mv conn` and a
+// bare `make_owned()` statement (hoisted above into `_disc_N`) each run the
+// value's `#destroy` right after the statement. Each such `_disc_N`
+// declaration — with the `.discard()` call `auto_discard_task` put after a
+// discarded fallible Task — is wrapped in a nested block, whose closing brace
+// is the existing block-exit destroy. Values with nothing to release keep
+// their plain declaration.
+pub func scope_owned_discards = (int block_, int status) {
+	if (node_pool.at(block_).node_type as int) == N_root {
+		return
+	}
+	const int statements = node_shared_pool.at(block_).statements
+	{
+		var i = 0
+		while i < ints.length(statements); i += 1 {
+			const child = ints.at(statements, i)
+			if (node_pool.at(child).node_type as int) != N_declare {
+				continue
+			}
+			const decl = child
+			if !strs.text(node_pool.at(decl).name).starts_with("_disc_") || !discard_needs_destroy(
+				node_pool.at(decl).type_,
+				status,
+			) {
+				continue
+			}
+			const inner = ints.with(ints.new(), decl)
+			const next = ints.at(statements, i + 1)
+			if (node_pool.at(next).node_type as int) == N_access && (node_pool.at((node_pool.at(next).target as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(next).target as int)).value_text as int) == (node_pool.at(decl).name as int) {
+				ints.push(inner, next)
+			}
+			var brief1 = LentInts(id = 0)
+			const unused = ints.splice(
+				statements,
+				i,
+				ints.length(inner),
+				brief1.hold(ints.with(
+					ints.new(),
+					new_nested_block_node(node_pool.at(decl).start, inner),
+				)),
+			)
+
+		}
+	}
+}
+
+pub func discard_needs_destroy = (int t, int status, out bool) {
+	if !has_name(type_pool.at(t).name) || (type_pool.at(t).name as int) == N_void || type_pool.at(t).is_ref {
+		return false
+	}
+	const struct_ = structs_named(status_pool.at(status).structs, type_pool.at(t).name).at_or(0, 0)
+	if struct_ == 0 {
+		return false
+	}
+	return !(!node_extra_pool.at(struct_).is_class) || is_owning_struct_type_requiring_move(
+		new_type(node_pool.at(struct_).name),
+		status,
+	)
+}
+
+pub func clone_type__check_block_node = (int t, out int) {
+	const c = new_type(
+		type_pool.at(t).name,
+		type_pool.at(t).is_static,
+		type_is_array(t) == TRI_TRUE,
+		type_pool.at(t).length,
+	)
+	type_pool.edit(c).is_ref = type_pool.at(t).is_ref
+	type_pool.edit(c).is_nullable = type_pool.at(t).is_nullable
+	type_pool.edit(c).type_args = ((type_pool.at(t).type_args as int)) as int32
+	return c
+}
+
+// STRUCT_PLAN_3 R tranche 4 — `Box<T>` is DECLARED as `mv struct` (the
+// `class` keyword is retiring), but its runtime representation is unchanged:
+// one pointer to a heap wrapper holding the value inline (B6's null-pointer
+// lowering for `Box<T>?` rides it). Stamp the wrapper's `is_class` here at
+// gather time — user code is checked before the appended library, and
+// `monomorphize` copies the flag into the `Box_<T>` monos — so every
+// downstream consumer (`is_box_type`, layout, destroy, mv rules) sees the
+// same representation truth the `class` spelling used to declare. The
+// declared `is_owning` flag coexists: it is the move-only marker; `is_class`
+// is the storage shape.
+pub func stamp_box_wrapper_representation = (int struct_) {
+	if !strs.includes_place(node_extra_pool.at(struct_).traits, strs.find_place(BOX_MARKER)) {
+		return
+	}
+	// Stamped whatever the shape: a malformed conformer is an error where it
+	// conforms (check_box_referable_shape), never a silent non-box. The
+	// template keeps the marker so the conformance checks (visibility,
+	// arity, shape) see it; its monos drop it (monomorphize) — a wrapper has
+	// no trait table — and carry the flag instead.
+	put_node_is_class(struct_, true)
+	struct_node_pool.edit(struct_).is_box_wrapper = true
+}
+
+// Per-namespace function tables: whether a free function may share its name
+// with an already-gathered one because the two live in different namespaces
+// (`Neon::report` and `Neon::Sub::report`, or a user `func hex_digit` next to
+// System's unexported helper). Each caller then resolves the nearest one
+// (find_free_function), and the user-side participants — plus any non-`pub`
+// library one — take a namespace-qualified emission label so the symbols
+// don't clash. Two in the SAME namespace are a duplicate.
+pub func separate_namespace_function = (int func_, int status, out bool) {
+	const ns = decl_namespace(mixed.node(func_))
+	if ns == NO_STR {
+		return false
+	}
+	const others = separate_namespace_function__filter(status_pool.at(status).functions, func_)
+	if others.length == 0 {
+		return false
+	}
+	var i = 0
+	while i < others.length; i += 1 {
+		const other = others.at_or(i, 0)
+		const other_ns = decl_namespace(mixed.node(other))
+		if other_ns == NO_STR || other_ns == ns {
+			return false
+		}
+	}
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	const library_count = summarize__filter_4(brief2.hold(ints.extend(
+		ints.with(ints.new(), func_),
+		brief1.hold(ints.from_list(others)),
+	))).length
+	const list = list_joined(list_of(func_), others)
+	var i2 = 0
+	while i2 < list.length; i2 += 1 {
+		const f = list.at_or(i2, 0)
+		if (node_shared_pool.at(f).is_library as int) == TRI_TRUE && (node_shared_pool.at(f).visibility as int) == N_pub {
+			continue
+		}
+		const prefix = "\{namespace_label(decl_namespace(mixed.node(f)))}__"
+		if library_count > 1 {
+			function_node_pool.edit(f).prebuilt_label = 0
+		}
+		if (function_node_pool.at(f).label_name != 0 && strs.text(function_node_pool.at(f).label_name).starts_with(prefix)) {
+			continue
+		}
+		if (node_shared_pool.at(f).is_library as int) == TRI_TRUE && library_count == 1 {
+			function_node_pool.edit(f).prebuilt_label = ((if function_node_pool.at(f).label_name != 0 -> (function_node_pool.at(f).label_name as int) else -> (node_pool.at(f).name as int))) as int32
+		}
+		function_node_pool.edit(f).label_name = strs.place("\{prefix}\{(if function_node_pool.at(f).label_name != 0 -> strs.text(function_node_pool.at(f).label_name).copy() else -> strs.text(node_pool.at(f).name).copy())}") as int32
+	}
+	return true
+}
+
+pub func separate_namespace_function__filter = (int list, int func_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(func_).name as int) && f2 != func_ && !parameter_node_pool.at(ints.at(
+			node_shared_pool.at(f2).params,
+			0,
+		)).is_self_param {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Whether a type argument of `type` (at any depth) names a non-library
+// struct gathered in this block. Only those wait for field typing: deferring
+// library returns would reorder library monomorphizations, which an untyped
+// generic call (`Array.with(x, n)`) falls back on.
+pub func type_names_user_struct = (int type_, int names_, out bool) {
+	if type_ == 0 {
+		return false
+	}
+	// An array of a body's enum (`out Array<Color?>` is a `Color` heap
+	// array) instantiates `Array<Color>` itself.
+	if dicts.has_id(block_names_pool.at(names_).local_types, type_pool.at(type_).name) {
+		return true
+	}
+	var nested = list_joined(
+		ints.to_list(type_pool.at(type_).type_args),
+		ints.to_list(type_pool.at(type_).tuple_types),
+	)
+	if type_pool.at(type_).elem != 0 {
+		nested.push(type_pool.at(type_).elem)
+	}
+	// A type argument may already name the struct's label (`main_ErrorDef`,
+	// resolved at gather when a sibling scope shares the source name).
+	return type_names_user_struct__some(nested, names_)
+}
+
+pub func type_names_user_struct__some = (List<int> list, int names_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if dicts.has_id(
+			block_names_pool.at(names_).user_structs,
+			type_pool.at(t).name,
+		) || !(!dicts.has_id(block_names_pool.at(names_).struct_labels, type_pool.at(t).name)) || !(!dicts.has_id(block_names_pool.at(names_).local_types, type_pool.at(t).name)) || type_names_user_struct(t, names_) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func gather_structs = (int block_, int status, out int) {
+	const names_ = make_block_names(
+		structs = dicts.brief(dicts.new()),
+		traits = dicts.brief(dicts.new()),
+		functions = dicts.brief(dicts.new()),
+		enums = dicts.brief(dicts.new()),
+		bitsets = dicts.brief(dicts.new()),
+		user_structs = dicts.brief(dicts.new()),
+		struct_labels = dicts.brief(dicts.new()),
+		deferred_returns = ints.brief(ints.new()),
+	)
+	// A body's enum or bitset in a signature's type argument
+	// (`out Array<Color?>`) waits too: its name may be relabelled apart from
+	// a sibling scope's `Color`, which resolve_signature_type_names fixes
+	// before the deferred instantiation.
+	if (node_pool.at(block_).node_type as int) != N_root {
+		const int list = node_shared_pool.at(block_).statements
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const stmt_ = ints.at(list, i)
+			if (node_pool.at(stmt_).node_type as int) != N_enum && (node_pool.at(stmt_).node_type as int) != N_bitset {
+				continue
+			}
+			if block_names_pool.at(names_).local_types == 0 {
+				block_names_pool.edit(names_).local_types = dicts.brief(dicts.new()) as int32
+			}
+			const unused = dicts.add_id(
+				block_names_pool.at(names_).local_types,
+				node_pool.at(stmt_).name,
+			)
+		}
+	}
+	gather_declarations(node_shared_pool.at(block_).statements, block_, status, names_)
+	return names_
+}
+
+// Register one statement list's types/functions. Split out of
+// `gather_structs` so FILE-scope `#for` output can be registered in
+// expansion order against the same duplicate-name tracker, with the same
+// labels/scoping the hand-written declarations got.
+pub func gather_declarations = (int statements, int block_, int status, int names_) {
+	var kept = 0
+	var kept2 = 0
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const node = ints.at(statements, i)
+		match (node_pool.at(node).node_type as int) {
+			case N_struct {
+				{
+					const struct_ = node
+					check_reserved_marker_name(struct_, status)
+					if dicts.has_id(
+						block_names_pool.at(names_).structs,
+						strs.find_place(type_key(struct_, block_)),
+					) {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"struct_already_declared",
+							"Struct already declared: \{strs.text(node_pool.at(struct_).name)}",
+							node_pool.at(struct_).start,
+						)
+					} else {
+						const unused = dicts.add_id(
+							block_names_pool.at(names_).structs,
+							strs.place(type_key(struct_, block_)),
+						)
+						assign_namespace_type_label(struct_, block_, status)
+						assign_reserved_type_label(struct_, block_, status)
+						if (node_shared_pool.at(struct_).is_library as int) != TRI_TRUE {
+							const unused2 = dicts.add_id(
+								block_names_pool.at(names_).user_structs,
+								node_pool.at(struct_).name,
+							)
+						}
+						assign_type_label(struct_, block_, status)
+						const unused3 = dicts.add_id(
+							block_names_pool.at(names_).struct_labels,
+							node_pool.at(struct_).name,
+						)
+						put_node_scope(
+							struct_,
+							(if keep(
+								ref kept,
+								ints.last(status_pool.at(status).stack),
+							) != 0 -> kept else -> block_),
+						)
+						// Methods carry their owner from gather time (not first
+						// check): a call resolved before the struct's own check
+						// — user code precedes the library in the unit — needs
+						// `func.scope` for namespace scoping (docs/SCOPING.md).
+						const int list = node_extra_pool.at(struct_).functions
+						var i2 = 0
+						while i2 < ints.length(list); i2 += 1 {
+							const func_ = ints.at(list, i2)
+							if node_shared_pool.at(func_).scope == 0 {
+								put_node_scope(func_, struct_)
+							}
+						}
+						put_node_is_generic(
+							struct_,
+							strs.length(node_shared_pool.at(struct_).type_params) > 0,
+						)
+						stamp_box_wrapper_representation(struct_)
+						strs.push_place(status_pool.at(status).types, node_pool.at(struct_).name)
+						add_visible_struct(struct_, status)
+					}
+				}
+			}
+			case N_trait {
+				{
+					const trait_ = node
+					check_reserved_marker_name(trait_, status)
+					if dicts.has_id(
+						block_names_pool.at(names_).traits,
+						strs.find_place(type_key(trait_, block_)),
+					) {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"trait_already_declared",
+							"Trait already declared: \{strs.text(node_pool.at(trait_).name)}",
+							node_pool.at(trait_).start,
+						)
+					} else {
+						const unused4 = dicts.add_id(
+							block_names_pool.at(names_).traits,
+							strs.place(type_key(trait_, block_)),
+						)
+						assign_namespace_type_label(trait_, block_, status)
+						assign_reserved_type_label(trait_, block_, status)
+						assign_type_label(trait_, block_, status)
+						strs.push_place(status_pool.at(status).types, node_pool.at(trait_).name)
+						ints.push(status_pool.at(status).traits, trait_)
+					}
+				}
+			}
+			case N_func {
+				{
+					const func_2 = node
+					if dicts.has_id(
+						block_names_pool.at(names_).functions,
+						node_pool.at(func_2).name,
+					) && !separate_namespace_function(func_2, status) {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"function_already_declared",
+							"Function already declared: \{strs.text(node_pool.at(func_2).name)}",
+							node_pool.at(func_2).start,
+						)
+					} else {
+						const unused5 = dicts.add_id(
+							block_names_pool.at(names_).functions,
+							node_pool.at(func_2).name,
+						)
+						put_node_scope(
+							func_2,
+							(if keep(
+								ref kept2,
+								ints.last(status_pool.at(status).stack),
+							) != 0 -> kept2 else -> block_),
+						)
+						// Materialize tuple / anonymous enum return types upfront so
+						// callers that are checked before this function (e.g. a
+						// sibling file earlier in the concatenation) see the
+						// resolved generated type, not the unmaterialized
+						// `tuple`/`anon_enum` placeholder. Generic enum return
+						// types (`out Result<int, string>`) are instantiated here
+						// for the same reason — the annotation is rewritten to the
+						// mono name, which callers match against.
+						// ERRORS_PLAN composed sets / anonymous error sets: the
+						// `! E1, E2` and `! [.case, ...]` forms put an anonymous
+						// enum in a result slot (the success side may be one too,
+						// e.g. `out [.ok, .redirect] ! [.notfound]`). Materialize
+						// every anonymous argument BEFORE the signature so the
+						// Result mono is created over the enum monos rather than
+						// the raw placeholders, and stamp the E-side generated
+						// node as the error side (composed vs anonymous).
+						// The `T ! E` sugar's type args and error set name source
+						// types: resolve them to their declarations' labels (a
+						// program `error E` is labelled apart from System's `E`
+						// type parameter, as are same-named types in other
+						// namespaces) before the Result mono is made.
+						// A body's function returning a generic over this body's
+						// types (`out Result<int, FetchError>`) is instantiated
+						// right below too: its arguments must name this scope's
+						// (possibly relabelled) declarations by then.
+						// The function's own type parameters shadow types, and
+						// a generic over them (`out T ! E`) is no instantiation.
+						const int old_type_params = status_pool.at(status).type_params
+						if has_number(strs.length_or_none(node_shared_pool.at(func_2).type_params)) {
+							status_pool.edit(status).type_params = strs.extend(
+								strs.duplicate(old_type_params),
+								node_shared_pool.at(func_2).type_params,
+							) as int32
+						}
+						if function_node_pool.at(func_2).returns_result || ((node_pool.at(block_).node_type as int) == N_func && (has_number(ints.length_or_none(type_pool.at((node_shared_pool.at(func_2).return_type as int)).type_args)) || has_number(ints.length_or_none(type_pool.at((node_shared_pool.at(func_2).return_type as int)).tuple_types)))) {
+							// A sibling nested type is visible only while its
+							// declaring function is on the stack — gathering runs
+							// with the block itself off it.
+							const push_block = (node_pool.at(block_).node_type as int) == N_func
+							if push_block {
+								ints.push(status_pool.at(status).stack, block_)
+							}
+							const int list2 = type_pool.at((node_shared_pool.at(func_2).return_type as int)).type_args
+							var i3 = 0
+							while i3 < ints.length(list2); i3 += 1 {
+								const arg = ints.at(list2, i3)
+								if (type_pool.at(arg).name as int) != N_anon_enum {
+									resolve_type_arg_names(arg, status)
+								}
+							}
+							// A tuple's elements (`out [int, Result<string, FetchError>]`).
+							const int list3 = type_pool.at((node_shared_pool.at(func_2).return_type as int)).tuple_types
+							var i4 = 0
+							while i4 < ints.length(list3); i4 += 1 {
+								const elem = ints.at(list3, i4)
+								if (type_pool.at(elem).name as int) != N_anon_enum {
+									resolve_type_arg_names(elem, status)
+								}
+							}
+							const int list4 = function_node_pool.at(func_2).result_error_types
+							var i5 = 0
+							while i5 < ints.length(list4); i5 += 1 {
+								const member = ints.at(list4, i5)
+								if has_name(type_pool.at(member).name) && (type_pool.at(member).name as int) != N_965 && (type_pool.at(member).name as int) != N_anon_enum {
+									resolve_type_arg_names(member, status)
+								}
+							}
+							if push_block {
+								const unused6 = ints.pop(status_pool.at(status).stack)
+							}
+						}
+						materialize_result_anon_slots(func_2, status)
+						// A generic function's tuple over its own parameters
+						// (`out [A, B]`) materializes per specialization.
+						if !((type_pool.at((node_shared_pool.at(func_2).return_type as int)).name as int) == N_tuple && type_mentions_names(
+							node_shared_pool.at(func_2).return_type,
+							node_shared_pool.at(func_2).type_params,
+						)) {
+							put_node_return_type(
+								func_2,
+								materialize_type(node_shared_pool.at(func_2).return_type, status),
+							)
+						}
+						// A generic return type over a struct declared in this
+						// block (`out List<ErrorDef>`) waits until the
+						// struct field types are resolved: instantiating now would
+						// specialize the raw `T_SIZE` strides against a struct
+						// whose inferred `List<…>` fields are still untyped (each
+						// counted as one word), undersizing every slot.
+						switch {
+							case block_names_pool.at(names_).deferred_returns != 0 && type_names_user_struct(
+								node_shared_pool.at(func_2).return_type,
+								names_,
+							) {
+								ints.push(block_names_pool.at(names_).deferred_returns, func_2)
+							}
+							case !type_mentions_names(
+								node_shared_pool.at(func_2).return_type,
+								node_shared_pool.at(func_2).type_params,
+							) {
+								instantiate_generic_type(
+									node_shared_pool.at(func_2).return_type,
+									status,
+								)
+							}
+						}
+						status_pool.edit(status).type_params = old_type_params as int32
+						assign_function_label(func_2, block_, status)
+						// The generic flag must be set at REGISTRATION, not only
+						// when the function's own statement is checked: a caller
+						// earlier in the source resolves the call through this
+						// pre-registered node, and a falsy is_generic would send
+						// it down the plain-call path (never specialized, then
+						// emitted as a call to a function that is never defined).
+						put_node_is_generic(
+							func_2,
+							strs.length(node_shared_pool.at(func_2).type_params) > 0,
+						)
+						add_visible_function(func_2, status)
+					}
+				}
+			}
+			case N_enum {
+				{
+					const enum_node = node
+					check_reserved_marker_name(enum_node, status)
+					if dicts.has_id(
+						block_names_pool.at(names_).enums,
+						strs.find_place(type_key(enum_node, block_)),
+					) {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"enum_already_declared",
+							"Enum already declared: \{strs.text(node_pool.at(enum_node).name)}",
+							node_pool.at(enum_node).start,
+						)
+					} else {
+						const unused7 = dicts.add_id(
+							block_names_pool.at(names_).enums,
+							strs.place(type_key(enum_node, block_)),
+						)
+						assign_namespace_type_label(enum_node, block_, status)
+						assign_reserved_type_label(enum_node, block_, status)
+						assign_type_label(enum_node, block_, status)
+						put_node_is_generic(
+							enum_node,
+							strs.length(node_shared_pool.at(enum_node).type_params) > 0,
+						)
+						strs.push_place(status_pool.at(status).types, node_pool.at(enum_node).name)
+						ints.push(status_pool.at(status).enums, enum_node)
+					}
+				}
+			}
+			case N_bitset {
+				{
+					const bitset_node = node
+					if dicts.has_id(
+						block_names_pool.at(names_).bitsets,
+						strs.find_place(type_key(bitset_node, block_)),
+					) {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"bitset_already_declared",
+							"Bitset already declared: \{strs.text(node_pool.at(bitset_node).name)}",
+							node_pool.at(bitset_node).start,
+						)
+					} else {
+						const unused8 = dicts.add_id(
+							block_names_pool.at(names_).bitsets,
+							strs.place(type_key(bitset_node, block_)),
+						)
+						assign_namespace_type_label(bitset_node, block_, status)
+						assign_reserved_type_label(bitset_node, block_, status)
+						assign_type_label(bitset_node, block_, status)
+						strs.push_place(
+							status_pool.at(status).types,
+							node_pool.at(bitset_node).name,
+						)
+						ints.push(status_pool.at(status).bitsets, bitset_node)
+					}
+				}
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+// The duplicate-declaration key for a type: per namespace at the root (two
+// namespaces may each declare a `Pair`), the bare name in a nested block.
+pub func type_key = (int node, int block_, out string) {
+	return (if (node_pool.at(block_).node_type as int) == N_root -> "\{(if node_shared_pool.at(node).namespace != 0 -> strs.text(node_shared_pool.at(node).namespace).copy() else -> "")}::\{strs.text(node_pool.at(node).name)}" else -> strs.text(node_pool.at(node).name).copy())
+}
+
+// Per-namespace type tables: a top-level USER type whose name another
+// namespace also declares gets a namespace-qualified emission name
+// (`Neon_Sub__Pair`) and keeps its `source_name`, so the build's flat,
+// name-keyed type table holds both. Lookups (resolve_declared_type) pick the
+// nearest namespace by source name. Library types keep their names: the
+// prebuilt System object refers to them.
+pub func assign_namespace_type_label = (int node, int block_, int status) {
+	if (node_pool.at(block_).node_type as int) != N_root || (node_shared_pool.at(node).is_library as int) == TRI_TRUE || has_name(node_extra_pool.at(node).source_name) {
+		return
+	}
+	const namespaces = dicts.get_id(
+		status_pool.at(status).root_type_namespaces,
+		node_pool.at(node).name,
+	)
+	if namespaces == 0 || dicts.size(namespaces) <= 1 {
+		return
+	}
+	const int taken = status_pool.at(status).type_emission_names
+	const int source_place = node_pool.at(node).name
+	const source = strs.text(source_place).copy()
+	const base = "\{namespace_label((if node_shared_pool.at(node).namespace != 0 -> strs.text(node_shared_pool.at(node).namespace).copy() else -> ""))}__\{source}"
+	var label = base.copy()
+	var suffix = 2
+	while dicts.has_id(
+		taken,
+		strs.find_place(label),
+	) || strs.includes_place(status_pool.at(status).types, strs.find_place(label)) {
+		label = "\{base}_\{bump(ref suffix, 1)}"
+	}
+	put_node_source_name(node, source_place)
+	node_pool.edit(node).name = strs.place(label) as int32
+	if taken != 0 {
+		const unused = dicts.add_id(taken, strs.place(label))
+	}
+}
+
+// Whether the native backends can't emit a user type under its own name.
+pub func has_reserved_name = (int node, int status, out bool) {
+	var kept = 0
+	if (status_pool.at(status).arch as int) == N_js || (node_shared_pool.at(node).is_library as int) == TRI_TRUE {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	const members = has_reserved_name__map((if keep(
+		ref kept,
+		mixed.items_of(any_cases(mixed.node(node))),
+	) != 0 -> kept else -> brief1.hold(ints.new())))
+	return is_reserved_type(strs.text(node_pool.at(node).name).copy(), members)
+}
+
+pub func has_reserved_name__map = (int list, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		strs.push_place(
+			made,
+			(if mixed.kind_at(c) == N_string -> mixed.text_place(c) else -> (node_pool.at(mixed.as_node(c)).name as int)),
+		)
+	}
+	return made
+}
+
+// A top-level user type named like a C type, keyword or function (`struct
+// stat`) gets an escaped emission name and keeps its `source_name`, like the
+// namespace-qualified types above.
+pub func assign_reserved_type_label = (int node, int block_, int status) {
+	if (node_pool.at(block_).node_type as int) != N_root || has_name(node_extra_pool.at(node).source_name) || !has_reserved_name(
+		node,
+		status,
+	) {
+		return
+	}
+	put_node_source_name(node, node_pool.at(node).name)
+	node_pool.edit(node).name = strs.place("\{RESERVED_TYPE_PREFIX}\{strs.text(node_pool.at(node).name)}") as int32
+	if status_pool.at(status).type_emission_names != 0 {
+		const unused = dicts.add_id(
+			status_pool.at(status).type_emission_names,
+			node_pool.at(node).name,
+		)
+	}
+}
+
+// Give a NESTED type declaration a scope-unique emission name when its source
+// name is declared more than once in the program (the build flattens every type
+// into one name-keyed table, so a same-named type in another function scope
+// would otherwise poison init/destroy dispatch and monomorphization), or when
+// C has a use for it. Top-level declarations keep their source name — only nested
+// ones are renamed, and only on an actual collision, so unique nested types (and
+// library types) are unchanged. The label is `<enclosing function label>_<source name>`, uniquified
+// against every assigned type emission name.
+pub func assign_type_label = (int node, int block_, int status) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	const int counts = status_pool.at(status).type_name_counts
+	if (node_pool.at(block_).node_type as int) == N_root || counts == 0 {
+		return
+	}
+	if (if keep(
+		ref kept,
+		dicts.number_id(counts, node_pool.at(node).name),
+	) != NO_INT -> kept else -> 0) <= 1 && !has_reserved_name(node, status) {
+		return
+	}
+	const int taken = status_pool.at(status).type_emission_names
+	if taken == 0 {
+		return
+	}
+	const parent = (if (node_pool.at(block_).node_type as int) == N_func -> block_ else -> enclosing_function_param__find_last(status_pool.at(status).stack))
+	const int source_place = node_pool.at(node).name
+	const source = strs.text(source_place).copy()
+	const scope_key = (if function_node_pool.at(parent).label_name != 0 -> strs.text(function_node_pool.at(parent).label_name).copy() else -> strs.text(node_pool.at(parent).name).copy())
+	const base = (if (if keep(
+		ref kept2,
+		dicts.number_id(counts, source_place),
+	) != NO_INT -> kept2 else -> 0) <= 1 -> "\{RESERVED_TYPE_PREFIX}\{source}" else -> "\{(if scope_key != NO_STR -> scope_key.copy() else -> "nested")}_\{source}")
+	var label = base.copy()
+	var suffix = 2
+	while dicts.has_id(
+		taken,
+		strs.find_place(label),
+	) || strs.includes_place(status_pool.at(status).types, strs.find_place(label)) {
+		label = "\{base}_\{bump(ref suffix, 1)}"
+	}
+	put_node_source_name(node, source_place)
+	node_pool.edit(node).name = strs.place(label) as int32
+	put_node_emission_scope(node, strs.place(scope_key))
+	const unused = dicts.add_id(taken, strs.place(label))
+}
+
+// Assign `label_name` (the unique backend emission label) to a function at
+// gather time. Top-level functions (gathered from the ROOT block) keep their
+// source name — no label. A function declared inside another function body
+// gets `<parent>_<name>`: call resolution is parent-scoped during checking
+// (each body's cloned function table), but both backends hoist nested funcs
+// to file scope, so siblings sharing a bare name — or monomorphized clones
+// of the same generic parent — would emit colliding symbols. The label is
+// uniquified against every function emission name in the program (the shared
+// `function_emission_names` set); `name` stays the source name so calls keep
+// resolving. check_function_node registers the emission name of every
+// function that flows through it (covering clones that skip this gather).
+pub func assign_function_label = (int func_, int block_, int status) {
+	const int taken = status_pool.at(status).function_emission_names
+	if (node_pool.at(block_).node_type as int) == N_root || taken == 0 {
+		if taken != 0 {
+			register_emission_name(func_, taken)
+		}
+		return
+	}
+	// Parent: the body being gathered is the enclosing FunctionNode itself
+	// (its check_block_node runs gather BEFORE pushing anything), or — for a
+	// func declared in a deeper block (if/while/match) — the nearest function
+	// already on the stack (pushed by its check_block_node before walking).
+	const parent = (if (node_pool.at(block_).node_type as int) == N_func -> block_ else -> enclosing_function_param__find_last(status_pool.at(status).stack))
+	const base = "\{(if node_pool.at(parent).name != 0 -> strs.text(node_pool.at(parent).name).copy() else -> "nested")}_\{strs.text(node_pool.at(func_).name)}"
+	var label = base.copy()
+	var suffix = 2
+	while dicts.has_id(taken, strs.find_place(label)) {
+		label = "\{base}_\{bump(ref suffix, 1)}"
+	}
+	function_node_pool.edit(func_).label_name = strs.place(label) as int32
+	register_emission_name(func_, taken)
+}
+
+pub func register_emission_name = (int func_, int taken) {
+	const unused = dicts.add_id(
+		taken,
+		(if function_node_pool.at(func_).label_name != 0 -> (function_node_pool.at(func_).label_name as int) else -> (node_pool.at(func_).name as int)),
+	)
+}
+
+// Merge each top-level `extend struct Name { ... }` block's methods — and
+// any `: Trait1, Trait2` out-of-line conformances — into the named target
+// struct.
+//
+// The target must already be registered (gather_structs ran first), and the
+// extend's `is_class` flag must match the target's — `extend class` retired
+// (STRUCT_PLAN_3 Phase R), so parsing never sets it; the match now only
+// rejects extending a compiler-stamped heap wrapper (`Box<T>`) as a struct.
+// After merging, the methods are indistinguishable from methods declared in
+// the original body: check_struct_node checks them (including its
+// duplicate-name guard, so an extend that redeclares an existing method
+// errors), and the build emits them as `<Struct>_<method>`.
+//
+// Methods added here are also reachable through trait dispatch when the
+// struct conforms — nothing else needs to know they came from an extend.
+//
+// Traits declared on the extend (`extend struct S: Trait { ... }`) are
+// appended to the target's `traits` / `trait_args` arrays. A trait the
+// target already conforms to (whether from its body or a prior extend) is a
+// duplicate error rather than a silent re-merge, since it would otherwise
+// trip duplicate-vtable emission in the build. The merged traits flow into
+// the same conformance check, generic-default synthesis, and vtable build
+// as body-declared traits, so out-of-line conformance is first-class.
+pub func apply_extensions = (int block_, int status) {
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		if (node_pool.at(node).node_type as int) != N_extend {
+			continue
+		}
+		const ext = node
+		// A struct this block declares comes first: one in a function body
+		// may be labelled apart (`main_Box`) from a same-named type elsewhere.
+		const local = apply_extensions__find(node_shared_pool.at(block_).statements, ext)
+		const target = (if local != 0 -> structs_named(
+			status_pool.at(status).structs,
+			node_pool.at(local).name,
+		).at_or(0, 0) else -> structs_named(status_pool.at(status).structs, node_pool.at(ext).name).at_or(0, 0))
+		if target == 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_extend_unknown",
+				"Cannot extend unknown type: \{strs.text(node_pool.at(ext).name)}",
+				node_pool.at(ext).start,
+			)
+			continue
+		}
+		if (!(!node_extra_pool.at(target).is_class)) != (!(!node_extra_pool.at(ext).is_class)) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_extend_with_extend",
+				"Cannot extend \{(if node_extra_pool.at(target).is_class -> "class" else -> "struct")} '\{strs.text(node_pool.at(ext).name)}' with extend struct",
+				node_pool.at(ext).start,
+			)
+			continue
+		}
+		put_node_scope(ext, target)
+		if strs.length(node_shared_pool.at(ext).type_params) != 0 && strs.join(
+			node_shared_pool.at(ext).type_params,
+			",",
+		) != strs.join(node_shared_pool.at(target).type_params, ",") {
+			const declared = (if strs.length(node_shared_pool.at(target).type_params) != 0 -> "<\{strs.join(node_shared_pool.at(target).type_params, ", ")}>" else -> "")
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"extend_type_parameters",
+				"'\{strs.text(node_pool.at(ext).name)}' declares its type parameters differently --> write 'extend struct \{strs.text(node_pool.at(ext).name)}\{declared}'",
+				node_pool.at(ext).start,
+			)
+			continue
+		}
+		const is_outside = node_shared_pool.at(ext).namespace != 0 && node_shared_pool.at(target).namespace != 0 && package_of(
+			strs.text(node_shared_pool.at(ext).namespace).copy(),
+			status_pool.at(status).package_roots,
+		) != package_of(strs.text(node_shared_pool.at(target).namespace).copy(), status_pool.at(status).package_roots)
+		const int list2 = node_extra_pool.at(ext).functions
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const func_ = ints.at(list2, i2)
+			if is_outside {
+				if strs.text(node_pool.at(func_).name).starts_with("#") {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"extend_lifecycle",
+						"'\{strs.text(node_pool.at(func_).name)}' decides how a '\{strs.text(node_pool.at(ext).name)}' is made or destroyed, so another package can't add it --> write a function that makes one",
+						node_pool.at(func_).start,
+					)
+					continue
+				}
+				function_node_pool.edit(func_).is_extension = true
+				const own = apply_extensions__filter(node_extra_pool.at(target).functions, func_)
+				if own.length == 1 {
+					function_node_pool.edit(own.at_or(0, 0)).keeps_plain_label = true
+				}
+			}
+			ints.push(node_extra_pool.at(target).functions, func_)
+		}
+		{
+			var i3 = 0
+			while i3 < strs.length(node_extra_pool.at(ext).traits); i3 += 1 {
+				if strs.includes_place(
+					node_extra_pool.at(target).traits,
+					strs.place_at(node_extra_pool.at(ext).traits, i3),
+				) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"type_already_conforms",
+						"Type '\{strs.text(node_pool.at(ext).name)}' already conforms to trait '\{strs.at(node_extra_pool.at(ext).traits, i3)}'",
+						node_pool.at(ext).start,
+					)
+					continue
+				}
+				strs.push_place(
+					node_extra_pool.at(target).traits,
+					strs.place_at(node_extra_pool.at(ext).traits, i3),
+				)
+				const unused = dicts.set_id(
+					(if struct_node_pool.at(target).extended_traits != 0 -> (struct_node_pool.at(target).extended_traits as int) else -> keep_id(
+						ref struct_node_pool.edit(target).extended_traits,
+						dicts.new(),
+					)),
+					strs.place_at(node_extra_pool.at(ext).traits, i3),
+					ext,
+				)
+				ints.push(
+					node_extra_pool.at(target).trait_args,
+					ints.at(node_extra_pool.at(ext).trait_args, i3),
+				)
+
+			}
+		}
+	}
+}
+
+pub func apply_extensions__find = (int list, int ext, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if (node_pool.at(n).node_type as int) == N_struct && (node_extra_pool.at(n).source_name as int) == (node_pool.at(ext).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func apply_extensions__filter = (int list, int func_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(func_).name as int) && !function_node_pool.at(f2).is_extension {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Resolve the type names in every root function's and method's signature to
+// their declarations' emission labels. A type whose name collides across
+// namespaces (a program `HttpRequest` beside System's) is labelled apart at
+// gather time, but a signature is otherwise only resolved when its function
+// is checked — so a call checked first (an earlier file) compared its
+// argument against the bare source name and reported a mismatch. Only the
+// relabelled source names are touched; type parameters are left alone.
+pub func resolve_signature_type_names = (int block_, int status, bool body_local = false) {
+	var relabelled = Dict()
+	const list = list_of(
+		status_pool.at(status).structs,
+		status_pool.at(status).enums,
+		status_pool.at(status).bitsets,
+		status_pool.at(status).traits,
+	)
+	var i = 0
+	while i < list.length; i += 1 {
+		const list2 = list.at_or(i, 0)
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const decl = ints.at(list2, i2)
+			if has_name(node_extra_pool.at(decl).source_name) && (node_extra_pool.at(decl).source_name as int) != (node_pool.at(decl).name as int) {
+				relabelled.add_id(node_extra_pool.at(decl).source_name)
+			}
+		}
+	}
+	if relabelled.size() == 0 {
+		return
+	}
+	// `func (Pt, out Pt)`: the types a function type spells.
+	const relabelled_traits = dict_plus_all(
+		Dict(),
+		resolve_signature_type_names__map(resolve_signature_type_names__filter(status_pool.at(status).traits)),
+	)
+	const int list3 = node_shared_pool.at(block_).statements
+	var i3 = 0
+	while i3 < ints.length(list3); i3 += 1 {
+		const child = ints.at(list3, i3)
+		// A conformance clause (`struct Dog: Speaker`) names the trait like
+		// any type reference: a relabelled trait (`run_Speaker`, declared in
+		// a function body beside a sibling's `Speaker`) must be the one this
+		// scope declares, so its vtable and default members bind apart.
+		if (node_pool.at(child).node_type as int) == N_struct || (node_pool.at(child).node_type as int) == N_enum {
+			const conformer = child
+			{
+				var i4 = 0
+				while i4 < strs.length(node_extra_pool.at(conformer).traits); i4 += 1 {
+					if !relabelled_traits.has_id(strs.place_at(
+						node_extra_pool.at(conformer).traits,
+						i4,
+					)) {
+						continue
+					}
+					const declared = resolve_declared_type(
+						strs.at(node_extra_pool.at(conformer).traits, i4).copy(),
+						status,
+					)
+					if declared != 0 {
+						strs.set_place(
+							node_extra_pool.at(conformer).traits,
+							i4,
+							node_pool.at(declared).name,
+						)
+					}
+
+				}
+			}
+			resolve_signature_type_names__resolve_bounds(
+				relabelled_traits,
+				status,
+				node_extra_pool.at(conformer).type_param_bounds,
+			)
+		}
+		switch {
+			case (node_pool.at(child).node_type as int) == N_func {
+				resolve_signature_type_names__resolve_function(
+					status,
+					relabelled_traits,
+					relabelled,
+					child,
+				)
+			}
+			case (node_pool.at(child).node_type as int) == N_struct || (node_pool.at(child).node_type as int) == N_trait {
+				const owner = child
+				const owner_params = (if node_shared_pool.at(owner).type_params != 0 -> (node_shared_pool.at(owner).type_params as int) else -> strs.brief(strs.new()))
+				const int list4 = node_extra_pool.at(owner).functions
+				var i5 = 0
+				while i5 < ints.length(list4); i5 += 1 {
+					const func_ = ints.at(list4, i5)
+					resolve_signature_type_names__resolve_function(
+						status,
+						relabelled_traits,
+						relabelled,
+						func_,
+						owner,
+						owner_params,
+					)
+				}
+				var brief1 = LentInts(id = 0)
+				const list5 = (if (node_pool.at(child).node_type as int) == N_struct -> (node_extra_pool.at(owner).fields as int) else -> brief1.hold(ints.new()))
+				var i6 = 0
+				while i6 < ints.length(list5); i6 += 1 {
+					const field = ints.at(list5, i6)
+					resolve_signature_type_names__resolve_signature(
+						relabelled,
+						status,
+						mixed.node(field),
+						owner_params,
+					)
+				}
+				// A local generic's fields are substituted per instantiation
+				// outside this body (`var h = Holder<T>()` in `Wrap<T>`), where
+				// a sibling's relabelled `Holder` no longer resolves: name the
+				// declarations now, while this scope is on the stack.
+				if body_local && (node_pool.at(child).node_type as int) == N_struct && strs.length(owner_params) != 0 {
+					// Its methods are specialized there too (`map<U>`'s clone is
+					// checked per call): their bodies' constructions and declared
+					// types (`return Pair<U>(…)`) name this scope's declarations.
+					const int list6 = node_extra_pool.at(owner).functions
+					var i7 = 0
+					while i7 < ints.length(list6); i7 += 1 {
+						const func_2 = ints.at(list6, i7)
+						const params = strs.extend(
+							strs.duplicate(owner_params),
+							node_shared_pool.at(func_2).type_params,
+						)
+						const lent_params = LentStrs(id = params)
+						var brief2 = LentInts(id = 0)
+						const unused2 = ints.extend(
+							status_pool.at(status).stack,
+							brief2.hold(ints.list(owner, func_2)),
+						)
+						const int list7 = node_shared_pool.at(func_2).statements
+						var i8 = 0
+						while i8 < ints.length(list7); i8 += 1 {
+							const stmt_ = ints.at(list7, i8)
+							resolve_signature_type_names__resolve_body_names(
+								relabelled,
+								status,
+								stmt_,
+								params,
+							)
+						}
+						ints.truncate(
+							status_pool.at(status).stack,
+							ints.length(status_pool.at(status).stack) - 2,
+						)
+					}
+					const int list8 = node_extra_pool.at(owner).fields
+					var i9 = 0
+					while i9 < ints.length(list8); i9 += 1 {
+						const field2 = ints.at(list8, i9)
+						resolve_signature_type_names__resolve(
+							relabelled,
+							status,
+							node_pool.at(field2).type_,
+							owner_params,
+						)
+						if (node_pool.at((node_pool.at(field2).value as int)).node_type as int) != N_func_call {
+							continue
+						}
+						const int call = node_pool.at(field2).value
+						if relabelled.has_id(node_pool.at(call).name) && !strs.includes_place(
+							owner_params,
+							node_pool.at(call).name,
+						) {
+							const declared2 = resolve_declared_type(
+								strs.text(node_pool.at(call).name).copy(),
+								status,
+							)
+							if declared2 != 0 {
+								node_pool.edit(call).name = ((node_pool.at(declared2).name as int)) as int32
+							}
+						}
+						const int list9 = node_extra_pool.at(call).type_args
+						var i10 = 0
+						while i10 < ints.length(list9); i10 += 1 {
+							const arg = ints.at(list9, i10)
+							resolve_signature_type_names__resolve(
+								relabelled,
+								status,
+								arg,
+								owner_params,
+							)
+						}
+					}
+				}
+			}
+			case (node_pool.at(child).node_type as int) == N_enum {
+				// Case payloads too: `case found(Rec rec)` names this scope's
+				// `Rec`, which a sibling scope's `Rec` relabels apart.
+				const owner2 = child
+				const int list10 = node_extra_pool.at(owner2).cases_list
+				var i11 = 0
+				while i11 < ints.length(list10); i11 += 1 {
+					const c = ints.at(list10, i11)
+					const int list11 = node_shared_pool.at(c).params
+					var i12 = 0
+					while i12 < ints.length(list11); i12 += 1 {
+						const p = ints.at(list11, i12)
+						resolve_signature_type_names__resolve(
+							relabelled,
+							status,
+							node_pool.at(p).type_,
+							node_shared_pool.at(owner2).type_params,
+						)
+					}
+				}
+			}
+		}
+	}
+}
+
+pub func resolve_signature_type_names__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (if has_name(node_extra_pool.at(t).source_name) -> (node_extra_pool.at(t).source_name as int) != (node_pool.at(t).name as int) else -> false) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func resolve_signature_type_names__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		made.push(node_extra_pool.at(t).source_name)
+	}
+	return mv made
+}
+
+pub func resolve_signature_type_names__resolve_bounds = (
+	Dict relabelled_traits,
+	int status,
+	int type_param_bounds
+) {
+	var i = 0
+	while i < ints.length(type_param_bounds); i += 1 {
+		const bounds = ints.at(type_param_bounds, i)
+		{
+			var i2 = 0
+			while i2 < strs.length(bounds); i2 += 1 {
+				if !relabelled_traits.has_id(strs.place_at(bounds, i2)) {
+					continue
+				}
+				const declared = resolve_declared_type(strs.at(bounds, i2).copy(), status)
+				if declared != 0 {
+					strs.set_place(bounds, i2, node_pool.at(declared).name)
+				}
+
+			}
+		}
+	}
+}
+
+pub func resolve_signature_type_names__resolve_signature = (
+	Dict relabelled,
+	int status,
+	int of_,
+	int type_params
+) {
+	const list = mixed.as_array(any_func_params(of_), KIND_NODE)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		resolve_signature_type_names__resolve(
+			relabelled,
+			status,
+			node_pool.at(p).type_,
+			type_params,
+		)
+		resolve_signature_type_names__resolve_signature(
+			relabelled,
+			status,
+			mixed.node(p),
+			type_params,
+		)
+	}
+	resolve_signature_type_names__resolve(
+		relabelled,
+		status,
+		mixed.as_object(any_func_return_type(of_), REC_TYPE),
+		type_params,
+	)
+}
+
+pub func resolve_signature_type_names__resolve = (
+	Dict relabelled,
+	int status,
+	int type_,
+	int type_params
+) {
+	if type_ == 0 {
+		return
+	}
+	if has_name(type_pool.at(type_).name) && relabelled.has_id(type_pool.at(type_).name) && !strs.includes_place(
+		type_params,
+		type_pool.at(type_).name,
+	) {
+		const declared = resolve_declared_type(
+			strs.text(type_pool.at(type_).name).copy(),
+			status,
+			strs.text(type_pool.at(type_).qualifier).copy(),
+		)
+		if declared != 0 {
+			type_pool.edit(type_).name = ((node_pool.at(declared).name as int)) as int32
+		}
+	}
+	const int list = type_pool.at(type_).type_args
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg = ints.at(list, i)
+		resolve_signature_type_names__resolve(relabelled, status, arg, type_params)
+	}
+	const int list2 = type_pool.at(type_).tuple_types
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const elem = ints.at(list2, i2)
+		resolve_signature_type_names__resolve(relabelled, status, elem, type_params)
+	}
+	if type_pool.at(type_).elem != 0 {
+		resolve_signature_type_names__resolve(
+			relabelled,
+			status,
+			type_pool.at(type_).elem,
+			type_params,
+		)
+	}
+	resolve_signature_type_names__resolve_signature(
+		relabelled,
+		status,
+		mixed.object(type_, REC_TYPE),
+		type_params,
+	)
+}
+
+pub func resolve_signature_type_names__resolve_function = (
+	int status,
+	Dict relabelled_traits,
+	Dict relabelled,
+	int func_,
+	int owner = 0,
+	int owner_params = 0
+) {
+	const owner_params2 = if owner_params == 0 -> strs.brief(strs.new()) else -> owner_params
+	resolve_signature_type_names__resolve_bounds(
+		relabelled_traits,
+		status,
+		node_extra_pool.at(func_).type_param_bounds,
+	)
+	const type_params = strs.extend(
+		strs.duplicate(owner_params2),
+		node_shared_pool.at(func_).type_params,
+	)
+	const lent_type_params = LentStrs(id = type_params)
+	if owner != 0 {
+		ints.push(status_pool.at(status).stack, owner)
+	}
+	ints.push(status_pool.at(status).stack, func_)
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		resolve_signature_type_names__resolve(
+			relabelled,
+			status,
+			node_pool.at(param).type_,
+			type_params,
+		)
+		resolve_signature_type_names__resolve_signature(
+			relabelled,
+			status,
+			mixed.node(param),
+			type_params,
+		)
+	}
+	resolve_signature_type_names__resolve(
+		relabelled,
+		status,
+		node_shared_pool.at(func_).return_type,
+		type_params,
+	)
+	const unused = ints.pop(status_pool.at(status).stack)
+	if owner != 0 {
+		const unused2 = ints.pop(status_pool.at(status).stack)
+	}
+}
+
+pub func resolve_signature_type_names__rename = (
+	Dict relabelled,
+	int status,
+	string name,
+	int type_params,
+	out string
+) {
+	var kept = ""
+	if !relabelled.has_id(strs.find_place(name)) || strs.includes_place(
+		type_params,
+		strs.find_place(name),
+	) {
+		return name.copy()
+	}
+	return (if keep_some(
+		ref kept,
+		strs.text(node_pool.at(resolve_declared_type(name, status)).name),
+	) -> kept.copy() else -> name.copy())
+}
+
+pub func resolve_signature_type_names__resolve_body_names = (
+	Dict relabelled,
+	int status,
+	int node,
+	int type_params
+) {
+	match (node_pool.at(node).node_type as int) {
+		case N_func_call {
+			{
+				const call = node
+				node_pool.edit(call).name = strs.place(resolve_signature_type_names__rename(
+					relabelled,
+					status,
+					strs.text(node_pool.at(call).name).copy(),
+					type_params,
+				)) as int32
+				const int list = node_extra_pool.at(call).type_args
+				var i = 0
+				while i < ints.length(list); i += 1 {
+					const arg = ints.at(list, i)
+					resolve_signature_type_names__resolve(relabelled, status, arg, type_params)
+				}
+			}
+		}
+		case N_value {
+			{
+				const value = node
+				if has_number(ints.length_or_none(node_extra_pool.at(value).type_args)) {
+					node_pool.edit(value).value_text = strs.place(resolve_signature_type_names__rename(
+						relabelled,
+						status,
+						strs.text(node_pool.at(value).value_text).copy(),
+						type_params,
+					)) as int32
+					const int list2 = node_extra_pool.at(value).type_args
+					var i2 = 0
+					while i2 < ints.length(list2); i2 += 1 {
+						const arg2 = ints.at(list2, i2)
+						resolve_signature_type_names__resolve(relabelled, status, arg2, type_params)
+					}
+				}
+			}
+		}
+		case N_declare {
+			resolve_signature_type_names__resolve(
+				relabelled,
+				status,
+				node_pool.at(node).type_,
+				type_params,
+			)
+			resolve_signature_type_names__resolve_signature(
+				relabelled,
+				status,
+				mixed.node(node),
+				type_params,
+			)
+		}
+		case N_access {
+			{
+				// A type as a receiver: `BoxError.code(i)`.
+				const int target = node_pool.at(node).target
+				if (node_pool.at(target).node_type as int) == N_value {
+					const value2 = target
+					node_pool.edit(value2).value_text = strs.place(resolve_signature_type_names__rename(
+						relabelled,
+						status,
+						strs.text(node_pool.at(value2).value_text).copy(),
+						type_params,
+					)) as int32
+				}
+			}
+		}
+		case _ {
+		}
+	}
+	const list3 = child_nodes(node)
+	const lent_list3 = LentInts(id = list3)
+	var i3 = 0
+	while i3 < ints.length(list3); i3 += 1 {
+		const child = ints.at(list3, i3)
+		resolve_signature_type_names__resolve_body_names(relabelled, status, child, type_params)
+	}
+}

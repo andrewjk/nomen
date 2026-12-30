@@ -1,0 +1,595 @@
+import System
+import build_common
+import runtime
+
+// Tiny leaf call inlining.
+//
+// A synthesized default constructor such as binarytrees' `TreeNode_init`
+// is four stores behind a full frame:
+//
+//     TreeNode_init:
+//     stp x29, x30, [sp, #-16]!
+//     str x19, [sp, #-16]!
+//     mov x29, sp
+//     str xzr, [x0]
+//     mov x9, #1
+//     str x9, [x0]
+//     mov x1, #0
+//     str x1, [x0, #8]
+//     mov x1, #0
+//     str x1, [x0, #16]
+//     .return_TreeNode_init:
+//     ldr x19, [sp], #16
+//     ldp x29, x30, [sp], #16
+//     ret
+//
+// and is reached from some fifteen emitters (`bl ${name}_init`), so
+// splicing at the AST level would mean touching every one of them.
+// Instead, this pass replaces each `bl F` with F's body when the body is
+// straight-line (no label, branch, call or directive), at most
+// MAX_BODY instructions, and names no sp, x29, x30, x18 or callee-saved
+// register (v8–v15 included). The caller already treats the `bl` as clobbering every
+// caller-saved register, the flags and x30, so a body that writes only
+// caller-saved registers is a sound replacement; x0 (the result) is left
+// exactly as the callee's `ret` would leave it.
+//
+// The definition stays: other code may take its address or call it from
+// a function this pass doesn't see.
+pub const MAX_BODY__build_aarch64_asm_leaf_call_inline = 10
+pub const STP_FRAME__build_aarch64_asm_leaf_call_inline = "stp x29, x30, [sp, #-16]!"
+// Prologue lines between the frame-record push and `mov x29, sp`.
+// (A method on a string saves the x19/x20 pair its fat self may use.)
+pub var PROLOGUE_RE = 0
+// Epilogue lines after the body.
+pub var EPILOGUE_RE = 0
+// v8–v15 (d8–d15) are callee-saved too.
+pub var FORBIDDEN_REG_RE = 0
+pub var FRAME_STORE_RE__build_aarch64_asm_leaf_call_inline = 0
+pub var MOV_IMM_RE__build_aarch64_asm_leaf_call_inline = 0
+// A store that writes no register (no pre/post-index writeback).
+pub var PLAIN_STORE_RE__build_aarch64_asm_leaf_call_inline = 0
+pub var STR_X_RE = 0
+pub var leaf_inline_on = false
+pub var leaf_tidy_on = false
+
+pub func init_build_aarch64_asm_leaf_call_inline = () {
+	PROLOGUE_RE = regex(
+		582,
+		"^(str x(19|2[0-8]), \\[sp, #-16\\]!|stp x19, x20, \\[sp, #-16\\]!|sub sp, sp, #\\d+)$",
+		"",
+	)
+	EPILOGUE_RE = regex(
+		583,
+		"^(add sp, sp, #\\d+|ldr x(19|2[0-8]), \\[sp\\], #16|ldp x19, x20, \\[sp\\], #16|ldp x29, x30, \\[sp\\], #16)$",
+		"",
+	)
+	FORBIDDEN_REG_RE = regex(
+		584,
+		"\\b(sp|x29|x30|[xw]18|[xw]19|[xw]2[0-8]|fp|lr|[vqdshb](8|9|1[0-5]))\\b",
+		"",
+	)
+	FRAME_STORE_RE__build_aarch64_asm_leaf_call_inline = regex(
+		585,
+		"^(str|strb|strh|stp|stur)\\s+[^[]*\\[x29(, #\\d+)?\\]$",
+		"",
+	)
+	MOV_IMM_RE__build_aarch64_asm_leaf_call_inline = regex(
+		592,
+		"^(?:mov|ldr) ([xw])(\\d+), [#=](-?\\d+)$",
+		"",
+	)
+	PLAIN_STORE_RE__build_aarch64_asm_leaf_call_inline = regex(
+		593,
+		"^(str|strb|strh|stp|stur)\\s[^!]*\\]$",
+		"",
+	)
+	STR_X_RE = regex(594, "^str (x\\d+|xzr), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
+	leaf_inline_on = true
+	leaf_tidy_on = true
+}
+
+pub func strip__build_aarch64_asm_leaf_call_inline = (string line, out string) {
+	return text_trim(regexes.replace(regex(51, "//.*$", ""), line, ""))
+}
+
+// A parked register → the argument register it was parked from (x19 →
+//  x0 for self, x20 → x1 for a string self's length), when nothing in the
+//  body writes the parked register and nothing reads it after the body
+//  first writes the argument register: then the argument register still
+//  holds the parked value wherever the body reads it. The value left in
+//  the argument register is the body's own (or the parked value, when the
+//  body never writes it), exactly as the standalone call would leave it.
+pub func rename_park = (int body, string parked, string arg, out int) {
+	const parked_re = regexes.compile("\\b[xw]\{parked}\\b", "")
+	var arg_written = false
+	var i = 0
+	while i < strs.length(body); i += 1 {
+		const line = strs.at(body, i).copy()
+		const m = regexes.exec(regex(352, "^(\\w+)\\s+([xw]\\d+)(?:, ([xw]\\d+))?", ""), line)
+		const lent_m = LentStrs(id = m)
+		if arg_written && regexes.test(parked_re, line) {
+			return 0
+		}
+		if m == 0 || regexes.test(
+			regex(586, "^(str\\w*|stp|stur\\w*|cmp|cmn|tst|ccmp|ccmn|prfm)$", ""),
+			strs.at(m, 1),
+		) {
+			continue
+		}
+		const dests = list_of(
+			strs.place_at(m, 2),
+			(if strs.place_at(m, 1) == N_ldp -> strs.place_at(m, 3) else -> 0),
+		)
+		if rename_park__some(dests, parked) {
+			return 0
+		}
+		if rename_park__some_2(dests, arg) {
+			arg_written = true
+		}
+	}
+	return rename_park__map(body, parked, arg)
+}
+
+pub func rename_park__some = (List<int> list, string parked, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const d_place = list.at_or(i, 0)
+		const d = strs.text(d_place).copy()
+		if d_place != 0 && text_slice(d, 1) == parked {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rename_park__some_2 = (List<int> list, string arg, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const d_place = list.at_or(i, 0)
+		const d = strs.text(d_place).copy()
+		if d_place != 0 && text_slice(d, 1) == arg {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rename_park__replace = (string text, int pattern, string arg, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const _m = strs.at(found, 0).copy()
+		const p = strs.at(found, 1).copy()
+		made += text_slice(text, from, match_index(found))
+		made += "\{p}\{arg}"
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func rename_park__map = (int list, string parked, string arg, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		strs.push(made, rename_park__replace(l, regexes.compile("\\b([xw])\{parked}\\b", "g"), arg))
+	}
+	return made
+}
+
+// The straight-line body of the function whose frame push is at `p`, or
+//  undefined when it doesn't qualify.
+pub func leaf_body = (int lines, int p, out int) {
+	var i = p + 1
+	// A method prologue parks self: `mov x19, x0`. The body may then read
+	// x19 as self, which becomes x0 at the call site (checked below).
+	var self_park = false
+	// A string self also parks its length: `mov x20, x1`.
+	var len_park = false
+	while i < strs.length(lines); i += 1 {
+		const t = strip__build_aarch64_asm_leaf_call_inline(strs.at(lines, i))
+		if t == "" {
+			continue
+		}
+		if t == "mov x29, sp" {
+			break
+		}
+		if t == "mov x19, x0" {
+			self_park = true
+			continue
+		}
+		if t == "mov x20, x1" && self_park {
+			len_park = true
+			continue
+		}
+		if !regexes.test(PROLOGUE_RE, t) {
+			return 0
+		}
+
+	}
+	if i >= strs.length(lines) {
+		return 0
+	}
+	const body = strs.new()
+	// After a branch to the return label (a raw block's own return), the
+	// lines up to that label never run: leave them out of the copy.
+	var returned = false
+	{
+		i = i + 1
+		while i < strs.length(lines); i += 1 {
+			const t2 = strip__build_aarch64_asm_leaf_call_inline(strs.at(lines, i))
+			if t2 == "" {
+				continue
+			}
+			if regexes.test(regex(587, "^\\.return_[\\w.$]*:$", ""), t2) {
+				break
+			}
+			if t2.ends_with(":") {
+				return 0
+			}
+			if returned {
+				continue
+			}
+			if regexes.test(regex(588, "^b \\.return_[\\w.$]*$", ""), t2) {
+				returned = true
+				continue
+			}
+			if regexes.test(EPILOGUE_RE, t2) {
+				break
+			}
+			if t2.ends_with(":") || t2.starts_with(".") {
+				return 0
+			}
+			if line_ends_straight_line(t2) {
+				return 0
+			}
+			// A store into the callee's own frame is dead once the frame is gone
+			// (the argument spills the emitter makes before a later pass drops
+			// them); any other use of x29, a load included, is refused below.
+			if regexes.test(FRAME_STORE_RE__build_aarch64_asm_leaf_call_inline, t2) {
+				continue
+			}
+			var probe = t2.copy()
+			if self_park {
+				probe = regexes.replace(regex(589, "\\b[xw]19\\b", "g"), probe, "")
+			}
+			if len_park {
+				probe = regexes.replace(regex(590, "\\b[xw]20\\b", "g"), probe, "")
+			}
+			if regexes.test(FORBIDDEN_REG_RE, probe) {
+				return 0
+			}
+			strs.push_place(body, strs.place(t2))
+			// (The limit applies after zero_stores and tidy_body below; a constructor's
+			// `mov x1, #0` / `str x1, ..` pairs each fold to one store.)
+			if strs.length(body) > (2 * MAX_BODY__build_aarch64_asm_leaf_call_inline) {
+				return 0
+			}
+
+		}
+	}
+	// The rest must be a clean epilogue ending in `ret`.
+	while i < strs.length(lines); i += 1 {
+		const t3 = strip__build_aarch64_asm_leaf_call_inline(strs.at(lines, i))
+		if t3 == "" || regexes.test(regex(587, "^\\.return_[\\w.$]*:$", ""), t3) {
+			continue
+		}
+		if t3 == "ret" {
+			var out_ = body
+			if self_park {
+				out_ = rename_park(out_, "19", "0")
+			}
+			if out_ != 0 && len_park {
+				out_ = rename_park(out_, "20", "1")
+			}
+			if out_ != 0 {
+				out_ = tidy_body(zero_stores(out_))
+			}
+			return (if out_ != 0 && strs.length(out_) <= MAX_BODY__build_aarch64_asm_leaf_call_inline -> out_ else -> 0)
+		}
+		if !regexes.test(EPILOGUE_RE, t3) {
+			return 0
+		}
+
+	}
+	return 0
+}
+
+// The body of a function emitted without a frame (`// no stack needed`):
+//  straight-line instructions from line `i` to its `ret`, under the same
+//  rules as leaf_body; undefined when it doesn't qualify.
+pub func frameless_body = (int lines, int i, out int) {
+	var i2 = i
+	const body = strs.new()
+	const lent_body = LentStrs(id = body)
+	// As in leaf_body: nothing between a branch to the return label and the
+	// label runs.
+	var returned = false
+	while i2 < strs.length(lines); i2 += 1 {
+		const t = strip__build_aarch64_asm_leaf_call_inline(strs.at(lines, i2))
+		if regexes.test(regex(587, "^\\.return_[\\w.$]*:$", ""), t) {
+			returned = false
+			continue
+		}
+		if t.ends_with(":") {
+			return 0
+		}
+		if t == "" || returned {
+			continue
+		}
+		if regexes.test(regex(588, "^b \\.return_[\\w.$]*$", ""), t) {
+			returned = true
+			continue
+		}
+		if t == "ret" {
+			const out_ = tidy_body(zero_stores(body))
+			return (if strs.length(out_) <= MAX_BODY__build_aarch64_asm_leaf_call_inline -> out_ else -> 0)
+		}
+		if t.ends_with(":") || t.starts_with(".") {
+			return 0
+		}
+		if line_ends_straight_line(t) || regexes.test(FORBIDDEN_REG_RE, t) {
+			return 0
+		}
+		strs.push_place(body, strs.place(t))
+		if strs.length(body) > (2 * MAX_BODY__build_aarch64_asm_leaf_call_inline) {
+			return 0
+		}
+
+	}
+	return 0
+}
+
+// Whether register number `n` is read at or after `from`, before a plain
+//  `mov` redefines it.
+pub func read_later = (int body, int from, string n, int reg_re_, out bool) {
+	const redef = regexes.compile("^(mov [xw]\{n}, (#-?\\d+|[xw]zr)|ldr [xw]\{n}, =-?\\d+)$", "")
+	{
+		var k = from
+		while k < strs.length(body); k += 1 {
+			if regexes.test(redef, strs.at(body, k)) {
+				return false
+			}
+			if regexes.test(reg_re_, strs.at(body, k)) {
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+// `mov xN, #0` (or `ldr xN, =0`) straight into `str xN, [..]` stores the zero register
+//  instead, when nothing later in the body reads xN (the call's clobber of
+//  xN covers the missing write).
+pub func zero_stores = (int body, out int) {
+	const out_ = strs.new()
+	{
+		var k = 0
+		while k < strs.length(body); k += 1 {
+			const m = regexes.exec(
+				regex(591, "^(?:mov|ldr) ([xw])(\\d+), [#=]0$", ""),
+				strs.at(body, k).copy(),
+			)
+			const lent_m = LentStrs(id = m)
+			const next_place = strs.place_at(body, k + 1)
+			const next = strs.text(next_place).copy()
+			if m != 0 && next_place != 0 {
+				const reg_re_ = regexes.compile("\\b[xw]\{strs.at(m, 2)}\\b", "")
+				// Either view of the register (`mov x1, #0` / `strb w1, ..`).
+				const st = regexes.exec(
+					regexes.compile("^(str|strb|strh) ([xw])\{strs.at(m, 2)}, (\\[.*)$", ""),
+					next,
+				)
+				const lent_st = LentStrs(id = st)
+				if st != 0 && !regexes.test(
+					reg_re_,
+					strs.at(st, 3),
+				) && !read_later(body, k + 2, strs.at(m, 2), reg_re_) {
+					strs.push(out_, "\{strs.at(st, 1)} \{strs.at(st, 2)}zr, \{strs.at(st, 3)}")
+					k += 1
+					continue
+				}
+			}
+			strs.push_place(out_, strs.place_at(body, k))
+
+		}
+	}
+	return out_
+}
+
+// A body's re-materialized constants and adjacent word stores, tidied: a
+//  `mov xN, #imm` (or `ldr xN, =imm`, the emitter's form for constants a
+//  later pass turns into moves) that repeats the constant xN already holds
+//  goes (only
+//  plain stores and other constant moves since the last one, so nothing
+//  else can have written xN); then two `str`s of whole x registers to
+//  consecutive words off the same base become one `stp`. A constructor
+//  that sets several fields to the same default (`mov x1, #-1` before each
+//  store) shrinks to one move and paired stores, so it fits MAX_BODY. No
+//  register's final value changes.
+pub func tidy_body = (int body, out int) {
+	if !leaf_tidy_on {
+		return body
+	}
+	var deduped = List<int>()
+	var known_ = Dict()
+	var i = 0
+	while i < strs.length(body); i += 1 {
+		const line_place = strs.place_at(body, i)
+		const line = strs.text(line_place).copy()
+		const m = regexes.exec(MOV_IMM_RE__build_aarch64_asm_leaf_call_inline, line)
+		const lent_m = LentStrs(id = m)
+		switch {
+			case m != 0 {
+				const value = "\{strs.at(m, 1)}\{strs.at(m, 3)}"
+				if value == strs.text(known_.get_id(strs.place_at(m, 2))) {
+					continue
+				}
+				known_.set_id(strs.place_at(m, 2), strs.place(value))
+			}
+			case !regexes.test(PLAIN_STORE_RE__build_aarch64_asm_leaf_call_inline, line) {
+				known_.clear()
+			}
+		}
+		deduped.push(line_place)
+	}
+	const out_ = strs.new()
+	{
+		var k = 0
+		while k < deduped.length; k += 1 {
+			const a = regexes.exec(STR_X_RE, strs.text(deduped.at_or(k, 0)).copy())
+			const lent_a = LentStrs(id = a)
+			const b = (if (k + 1) < deduped.length -> regexes.exec(
+				STR_X_RE,
+				strs.text(deduped.at_or(k + 1, 0)).copy(),
+			) else -> 0)
+			const lent_b = LentStrs(id = b)
+			if a != 0 && b != 0 && strs.place_at(a, 2) == strs.place_at(b, 2) {
+				const off = (if strs.place_at(a, 3) != 0 -> text_to_number(strs.at(a, 3)) else -> 0)
+				if (if strs.place_at(
+					b,
+					3,
+				) != 0 -> text_to_number(strs.at(b, 3)) else -> 0) == (off + 8) && modulo(off, 8) == 0 && off >= (-512) && off <= 504 {
+					strs.push(
+						out_,
+						"stp \{strs.at(a, 1)}, \{strs.at(b, 1)}, [\{strs.at(a, 2)}\{(if off == 0 -> "" else -> ", #\{off}")}]",
+					)
+					k += 1
+					continue
+				}
+			}
+			strs.push_place(out_, deduped.at_or(k, 0))
+
+		}
+	}
+	return out_
+}
+
+// Kill-switch for tidy_body (repeated-constant moves and store pairing in
+//  a spliced body).
+pub func set_leaf_body_tidy_enabled = (bool enabled_) {
+	leaf_tidy_on = enabled_
+}
+
+// Kill-switch, for tests that pin a call's marshalling shape.
+pub func set_leaf_call_inline_enabled = (bool enabled_) {
+	leaf_inline_on = enabled_
+}
+
+pub func inline_tiny_leaf_calls = (string code_, out string) {
+	return join_lines(inline_tiny_leaf_calls_lines(split_lines(code_)))
+}
+
+// inline_tiny_leaf_calls over lines: returns `input` itself when nothing changed.
+pub func inline_tiny_leaf_calls_lines = (int input, out int) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	if !leaf_inline_on {
+		return input
+	}
+	if !inline_tiny_leaf_calls_lines__some(input) {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	// Name (and its `_name` alias) → body, for every qualifying function.
+	var bodies = Dict()
+	var defined = Dict()
+	var names_ = List<int>()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			if t == "" {
+				continue
+			}
+			const label = regexes.exec(regex(216, "^([\\w.$]+):$", ""), t)
+			const lent_label = LentStrs(id = label)
+			if label != 0 {
+				names_.push(strs.place_at(label, 1))
+				defined.set_id(
+					strs.place_at(label, 1),
+					(if keep(
+						ref kept,
+						defined.number_id(strs.place_at(label, 1)),
+					) != NO_INT -> kept else -> 0) + 1,
+				)
+				continue
+			}
+			const alias = regexes.exec(regex(299, "^([\\w.$]+) = ([\\w.$]+)$", ""), t)
+			const lent_alias = LentStrs(id = alias)
+			if alias != 0 {
+				names_.push(strs.place_at(alias, 1))
+				continue
+			}
+			if t.starts_with(".globl") || t.starts_with(".p2align") || t.starts_with(".align") {
+				continue
+			}
+			if t.starts_with("//") {
+				continue
+			}
+			if names_.length > 0 {
+				const body = (if t == STP_FRAME__build_aarch64_asm_leaf_call_inline -> leaf_body(
+					lines,
+					i,
+				) else -> frameless_body(lines, i))
+				if body != 0 {
+					var i2 = 0
+					while i2 < names_.length; i2 += 1 {
+						const n = names_.at_or(i2, 0)
+						bodies.set_id(n, body)
+					}
+				}
+			}
+			names_ = List<int>()
+
+		}
+	}
+	if bodies.size() == 0 {
+		return input
+	}
+	var changed = false
+	{
+		var i3 = 0
+		while i3 < strs.length(lines); i3 += 1 {
+			const m = regexes.exec(regex(595, "^bl ([\\w.$]+)$", ""), text_trim(strs.at(lines, i3)))
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				continue
+			}
+			const body2 = bodies.get_id(strs.place_at(m, 1))
+			// A name defined twice (local labels reused per function) is
+			// ambiguous: leave the call.
+			if body2 == 0 || (if keep(
+				ref kept2,
+				defined.number_id(strs.place_at(m, 1)),
+			) != NO_INT -> kept2 else -> 1) > 1 {
+				continue
+			}
+			strs.set(lines, i3, strs.join(body2, "\n"))
+			changed = true
+
+		}
+	}
+	return (if changed -> lines else -> input)
+}
+
+pub func inline_tiny_leaf_calls_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		const i2 = i
+		if i2 > 0 && l.starts_with("bl ") {
+			return true
+		}
+	}
+	return false
+}

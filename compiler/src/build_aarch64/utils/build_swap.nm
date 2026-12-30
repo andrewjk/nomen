@@ -1,0 +1,217 @@
+import System
+import build_c::utils
+import build_common
+import nodes
+import runtime
+
+// Write-back for `f(mv x swap <repl>)` / `Struct(mv x.field swap <repl>)`
+// call arguments: after the call, the replacement must land in the source
+// slot so the donor is revalidated (a moved-out source must never be
+// destroyed in its moved-out state).
+//
+// The write shape follows the SLOT, not the class-era pointer convention:
+// a heap-instance (class-tier) slot stores the replacement's instance
+// pointer; an inline value-struct slot (a mv struct's field, a struct
+// local) struct-copies the replacement's bytes — storing a pointer into an
+// inline slot leaves the VT word holding a stack address and the value
+// stale (the mov_swap ctor/call-argument failures). Field types resolve
+// through the receiver struct's field list — inside a monomorphized generic
+// method the AccessFieldNode's cached type can still name the generic
+// template, whose size lookup is wrong (the Buffer<T> swap-size
+// regression).
+pub func build_swap_params = (int node, int status) {
+	var kept = 0
+	if !has_number(dicts.size_or_none(node_extra_pool.at(node).swap_params)) {
+		return
+	}
+	// The call's result waits in x0/x1 (or d0).
+	emit_asm(status, "stp x0, x1, [sp, #-32]!\n")
+	emit_asm(status, "str d0, [sp, #16]\n")
+	const int list = node_extra_pool.at(node).swap_params
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const idx = dicts.key_id(list, entry)
+		const swap_expr = dicts.value(list, entry)
+		const source = ints.at(node_shared_pool.at(node).params, idx)
+		if source == 0 {
+			continue
+		}
+		if store_string_swap(source, swap_expr, status) {
+			continue
+		}
+		build_node__build_aarch64_build_node(swap_expr, status)
+		ensure_newline(status)
+		// Park the replacement: an inline value-struct expression leaves its
+		// ADDRESS in x0 (the ctor sret temp), a heap instance leaves the
+		// instance pointer — the slot's shape below decides which it was.
+		emit_asm(status, "str x0, [sp, #-16]!\n")
+		switch {
+			case (node_pool.at(source).node_type as int) == N_access && (node_pool.at((node_pool.at(source).access as int)).node_type as int) == N_access_field {
+				const src_access = source
+				const int src_field_place = node_pool.at((node_pool.at(src_access).access as int)).name
+				const src_field = strs.text(src_field_place).copy()
+				const src_target_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(src_access).target)
+				const target_name = (if (node_pool.at((node_pool.at(src_access).target as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(src_access).target as int)).value_text).copy() else -> "")
+				const receiver_struct_ = (if has_name(type_pool.at(src_target_type).name) -> structs_named(
+					status_pool.at(status).structs,
+					type_pool.at(src_target_type).name,
+				).at_or(0, 0) else -> 0)
+				const field_type = (if keep(
+					ref kept,
+					node_pool.at(build_swap_params__find(
+						node_extra_pool.at(receiver_struct_).fields,
+						src_field_place,
+					)).type_,
+				) != 0 -> kept else -> type_from_value_node__build_c_type_from_value_node(node_pool.at(src_access).access))
+				const field_is_pointer_slot = (if has_name(type_pool.at(field_type).name) -> !(!node_extra_pool.at(is_struct_type(
+					type_pool.at(field_type).name,
+					status,
+				)).is_class) else -> false)
+				const src_offset = get_field_offset(
+					type_pool.at(src_target_type).name,
+					src_field,
+					status,
+				)
+				if field_is_pointer_slot {
+					const base_struct = is_struct_type(type_pool.at(src_target_type).name, status)
+					if node_extra_pool.at(base_struct).is_class {
+						emit_var_load(status, "x0", target_name, 8)
+					} else {
+						emit_var_address(status, "x0", target_name)
+					}
+					ensure_newline(status)
+					emit_asm(status, "ldr x1, [sp], #16\n")
+					emit_asm(status, "str x1, [x0, #\{src_offset}]\n")
+				} else {
+					// Inline value-struct (or scalar/string) field: copy the
+					// replacement's bytes over the field slot.
+					emit_address_of(node_pool.at(src_access).target, status)
+					ensure_newline(status)
+					emit_asm(status, "ldr x1, [sp], #16\n")
+					const field_size = (if field_type != 0 -> get_type_size(
+						field_type,
+						status,
+					) else -> 8)
+					{
+						var i = 0
+						while i < ceil_div(field_size, 8); i += 1 {
+							emit_asm(status, "ldr x3, [x1, #\{i * 8}]\n")
+							if (src_offset + (i * 8)) == 0 {
+								emit_asm(status, "str x3, [x0]\n")
+							} else {
+								emit_asm(status, "str x3, [x0, #\{src_offset + (i * 8)}]\n")
+							}
+
+						}
+					}
+				}
+			}
+			case (node_pool.at(source).node_type as int) == N_value {
+				const int src_name_place = node_pool.at(source).value_text
+				const src_name = strs.text(src_name_place).copy()
+				const src_type = type_from_value_node__build_c_type_from_value_node(source)
+				const src_is_pointer_slot = !(!node_extra_pool.at(is_struct_type(
+					type_pool.at(src_type).name,
+					status,
+				)).is_class)
+				if src_is_pointer_slot {
+					emit_var_address(status, "x0", src_name)
+					ensure_newline(status)
+					emit_asm(status, "ldr x1, [sp], #16\n")
+					emit_asm(status, "str x1, [x0]\n")
+					const anchor = find_anchor_slot(status, src_name_place)
+					if anchor != NO_INT {
+						emit_asm(status, "str x1, [x29, #\{anchor}]\n")
+					}
+				} else {
+					// Inline value-struct local: struct-copy the replacement over
+					// the local's slot.
+					emit_var_address(status, "x0", src_name)
+					ensure_newline(status)
+					emit_asm(status, "ldr x1, [sp], #16\n")
+					const src_size = get_type_size(src_type, status)
+					{
+						var i2 = 0
+						while i2 < ceil_div(src_size, 8); i2 += 1 {
+							emit_asm(status, "ldr x3, [x1, #\{i2 * 8}]\n")
+							if i2 == 0 {
+								emit_asm(status, "str x3, [x0]\n")
+							} else {
+								emit_asm(status, "str x3, [x0, #\{i2 * 8}]\n")
+							}
+
+						}
+					}
+				}
+				// The source is revalidated — a moved-out marking must not skip
+				// its scope-exit destroy now that it holds a fresh value.
+				if status_pool.at(status).moved != 0 {
+					const unused = dicts.delete_id(status_pool.at(status).moved, src_name_place)
+				}
+			}
+		}
+	}
+	emit_asm(status, "ldr d0, [sp, #16]\n")
+	emit_asm(status, "ldp x0, x1, [sp], #32\n")
+}
+
+pub func build_swap_params__find = (int list, int src_field, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if src_field == (node_pool.at(f2).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The write-back of a `string` slot, which is a (pointer, length) pair and
+// owns its bytes. Returns false (emitting nothing) for any other source.
+pub func store_string_swap = (int source, int swap_, int status, out bool) {
+	const type_ = type_from_value_node__build_c_type_from_value_node(source)
+	if (type_pool.at(type_).name as int) != N_string || type_is_array(type_) == TRI_TRUE || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	const field = (if (node_pool.at(source).node_type as int) == N_access -> (node_pool.at(source).access as int) else -> 0)
+	if (if field != 0 -> (node_pool.at(field).node_type as int) != N_access_field else -> (node_pool.at(source).node_type as int) != N_value) {
+		return false
+	}
+	status_pool.edit(status).last_result_is_heap = false
+	build_node__build_aarch64_build_node(swap_, status)
+	ensure_newline(status)
+	if !status_pool.at(status).last_result_is_heap {
+		emit_strdup_string(status)
+	}
+	status_pool.edit(status).last_result_is_heap = false
+	if field == 0 {
+		const int name_place = node_pool.at(source).value_text
+		const name = strs.text(name_place).copy()
+		emit_var_store(status, "x0", name, 16)
+		const flag = dicts.number_id(status_pool.at(status).mv_owns_flag, name_place)
+		if flag != NO_INT {
+			emit_asm(status, "str xzr, [x29, #\{flag}]\n")
+		}
+		mark_heap_string(status, name_place)
+		if status_pool.at(status).moved != 0 {
+			const unused = dicts.delete_id(status_pool.at(status).moved, name_place)
+		}
+		return true
+	}
+	const int target = node_pool.at(source).target
+	const offset = get_field_offset(
+		strs.find_place(mono_type_name(mixed.object(
+			type_from_value_node__build_c_type_from_value_node(target),
+			REC_TYPE,
+		))),
+		strs.text(node_pool.at(field).name).copy(),
+		status,
+	)
+	emit_asm(status, "stp x0, x1, [sp, #-16]!\n")
+	emit_address_of(target, status)
+	ensure_newline(status)
+	emit_asm(status, "ldp x2, x3, [sp], #16\n")
+	emit_asm(status, "str x2, [x0, #\{offset}]\n")
+	emit_asm(status, "str x3, [x0, #\{offset + 8}]\n")
+	return true
+}

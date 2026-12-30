@@ -1,0 +1,69 @@
+import System
+import runtime
+
+// Wrapper struct name → the type argument it wraps (generic_arg_wrap.ts).
+pub var WRAPPED = 0
+// Wrappers a body under check is instantiated on (a mono method clone of
+// `List<int?>` binds `T` to `_Wrap_int_opt`): there `T` IS the wrapper, so
+// the user-facing wrap/unwrap rewrites stand down for it. Counted, so nested
+// checks over the same wrapper nest.
+pub var BOUND = 0
+
+pub func init_wrapped_args = () {
+	WRAPPED = dicts.new()
+	BOUND = dicts.new()
+}
+
+// Run `fn` with `names` (those that are wrappers) bound — see BOUND.
+pub func with_bound_wrappers = (int names_, func(out int) fn, out int) {
+	var kept = NO_INT
+	const bound = with_bound_wrappers__filter(strs.places(names_))
+	var i = 0
+	while i < bound.length; i += 1 {
+		const name = bound.at_or(i, 0)
+		const unused = dicts.set_id(
+			BOUND,
+			name,
+			(if keep(ref kept, dicts.number_id(BOUND, name)) != NO_INT -> kept else -> 0) + 1,
+		)
+	}
+	const result = fn()
+	var i2 = 0
+	while i2 < bound.length; i2 += 1 {
+		const name2 = bound.at_or(i2, 0)
+		const n = dicts.number_id(BOUND, name2) - 1
+		if n != 0 {
+			const unused2 = dicts.set_id(BOUND, name2, n)
+		} else {
+			const unused3 = dicts.delete_id(BOUND, name2)
+		}
+	}
+	return result
+}
+
+pub func with_bound_wrappers__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const name = list.at_or(i, 0)
+		if dicts.has_id(WRAPPED, name) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// `type` as the program wrote it. (A named one is written as its wrapper: `type_name`.)
+pub func written_type = (int type_, out int) {
+	const inner = wrapped_type_arg(type_pool.at(type_).name)
+	return (if inner != 0 && !has_name(type_pool.at(inner).named_type) -> inner else -> type_)
+}
+
+// The type argument a wrapper struct stands for, if `name` is one (and the
+//  body under check isn't instantiated on it).
+pub func wrapped_type_arg = (int name, out int) {
+	return (if has_name(name) && !dicts.has_id(
+		BOUND,
+		name,
+	) -> dicts.get_id(WRAPPED, name) else -> 0)
+}

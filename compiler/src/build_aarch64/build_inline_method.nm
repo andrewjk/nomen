@@ -1,0 +1,1138 @@
+import System
+import build_aarch64::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub var inline_counter = NO_INT
+// The stack of method splices currently being emitted (ASM_PLAN_7
+//  tranche 7): a nested call to the method being spliced — recursion —
+//  must take the `bl` path, or the splice would recurse at compile time.
+//  Keyed `Struct.method`; splice discipline is single-entry (a method
+//  never splices into itself transitively either).
+pub var active_splices = 0
+pub var inline_fn_depth = NO_INT
+pub const MAX_INLINE_DEPTH = 2
+
+pub func init_build_aarch64_build_inline_method = () {
+	inline_counter = 0
+	active_splices = dicts.new()
+	inline_fn_depth = 0
+}
+
+// Whether `param` is a mutable (`var`, or a monomorphized `mv T`) param
+// whose value arrives BY VALUE in its ABI register: a scalar, pointer or
+// data-less enum — not a struct/class/trait/enum-with-data (those arrive as
+// an address and keep the callee-saved register path), a `ref`, an array or
+// a nullable/view pair.
+//
+// The read/write emitters treat a name that is both in
+// function_param_regs and function_param_vars as POINTER-TO-STORAGE
+// (`ldr x0, [reg]`), so such a param must not be parked by value in a
+// register: the splice homes it in a frame slot instead, exactly as the
+// standalone prologue (build_function_node) homes every scalar param —
+// reads load the slot and writes stay local to the splice.
+pub func is_by_value_var_param = (int param, int status, out bool) {
+	if (node_pool.at(param).declaration as int) != N_var || parameter_node_pool.at(param).is_self_param || parameter_node_pool.at(param).is_variadic {
+		return false
+	}
+	const int t = node_pool.at(param).type_
+	if t == 0 || type_pool.at(t).is_ref || type_is_array(t) == TRI_TRUE || type_pool.at(t).is_nullable || type_is_view(t) == TRI_TRUE {
+		return false
+	}
+	if (type_pool.at(t).name as int) == N_string {
+		return false
+	}
+	if branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(t).name,
+	)) != 0 {
+		return false
+	}
+	if evaluate_operation__find_2(status_pool.at(status).traits, t) != 0 {
+		return false
+	}
+	if enum_payload_enum__find(status_pool.at(status).enums, t) != 0 {
+		return false
+	}
+	return true
+}
+
+// Home a by-value `var` param (is_by_value_var_param) in a fresh 8-byte
+// frame slot and return its offset. The slot is always a full, aligned
+// word holding the whole register: the body's reads load the declared
+// width, and its writes may store either the declared width or a full word
+// (the assignment emitter sizes a param store without a declaration as 8
+// bytes), so a narrower slot would take a misaligned or overlapping store.
+pub func home_by_value_var_param = (
+	int param,
+	string reg,
+	int status,
+	int inline_reloads,
+	out int
+) {
+	const offset = allocate_stack_space(status, 8, 8)
+	const unused = dicts.set_id(
+		status_pool.at(status).stack_offsets,
+		node_pool.at(param).name,
+		offset,
+	)
+	emit_asm(status, "str \{reg}, [x29, #\{offset}]\n")
+	ints.push(
+		inline_reloads,
+		make_raw_param_reload_line_reg_asm_(
+			reg = strs.place(reg),
+			asm_ = "ldr \{reg}, [x29, #\{offset}]",
+		),
+	)
+	const unused2 = dicts.add_id(
+		status_pool.at(status).function_param_vars,
+		node_pool.at(param).name,
+	)
+	return offset
+}
+
+pub func reset_inline_counter = () {
+	inline_counter = 0
+}
+
+pub func inline_splice_active = (string struct_name, string func_name, out bool) {
+	return dicts.has_id(active_splices, strs.find_place("\{struct_name}.\{func_name}"))
+}
+
+// How many inline splices are currently open (build_access_node passes
+//  this to is_auto_inline_method as the admission depth, so the emit-time
+//  chain cap agrees with the plan-time recursion).
+pub func inline_splice_depth = (out int) {
+	return dicts.size(active_splices)
+}
+
+pub func begin_inline_splice = (string struct_name, string func_name) {
+	const unused = dicts.add_id(active_splices, strs.place("\{struct_name}.\{func_name}"))
+}
+
+pub func end_inline_splice = (string struct_name, string func_name) {
+	const unused = dicts.delete_id(active_splices, strs.find_place("\{struct_name}.\{func_name}"))
+}
+
+pub func is_raw_only = (int func_, out bool) {
+	return check_merged_missing_return__every(node_shared_pool.at(func_).statements)
+}
+
+pub func extract_aarch64_asm = (int func_, out string) {
+	var asm_ = ""
+	const int list = node_shared_pool.at(func_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		const raw = stmt_
+		if has_name(node_pool.at(raw).value_text) {
+			if has_text(asm_) {
+				asm_ += "\n"
+			}
+			asm_ += strs.text(node_pool.at(raw).value_text)
+		}
+	}
+	return asm_.copy()
+}
+
+pub func count_x19_reads = (string asm_, out int) {
+	// Count real instruction operands only — asm comments (e.g. the
+	// `// x19 = self` prologue notes in core raw bodies) mention registers
+	// without reading them.
+	const code_ = strs.join_places(
+		raw_only_asm__map(strs.take_places(text_split(asm_, "\n"))),
+		"\n",
+	)
+	const matches = regexes.match(regex(965, "\\bx19\\b", "g"), code_)
+	const lent_matches = LentStrs(id = matches)
+	return (if matches != 0 -> strs.length(matches) else -> 0)
+}
+
+// Call-site self-marshal elision (ASM_PLAN_2 tranche F): a raw-only
+// inline method whose body never reads self — no `x19`, and `x0` only
+// ever as a write-destination — needs neither the call-site's
+// `str x0, [sp], …` self spill, its restore, nor a receiver in x0 at
+// all (BigInt `mul_wide_hi`/`get_at`/`set_at`/`div128`). Stores keep
+// x0 out of the dest-only treatment (`str x0, [x1]` READS x0); a line
+// mentioning x0 anywhere besides a single leading destination operand
+// counts as a read.
+pub func naked_inline_skips_self = (int func_, out bool) {
+	var kept = 0
+	if !is_raw_only(func_) {
+		return false
+	}
+	const asm_ = extract_aarch64_asm(func_)
+	if regexes.test(regex(966, "\\bx19\\b", ""), asm_) {
+		return false
+	}
+	const list = strs.take_places(text_split(asm_, "\n"))
+	var i = 0
+	while i < list.length; i += 1 {
+		const rawLine = strs.text(list.at_or(i, 0)).copy()
+		const line = text_trim(regexes.replace(regex(51, "//.*$", ""), rawLine, ""))
+		if !has_text(line) || line.ends_with(":") || line.starts_with(".") {
+			continue
+		}
+		var brief1 = LentStrs(id = 0)
+		const count_ = strs.length((if keep(
+			ref kept,
+			strs.brief(regexes.match(regex(967, "\\bx0\\b", "g"), line)),
+		) != 0 -> kept else -> brief1.hold(strs.new())))
+		if count_ == 0 {
+			continue
+		}
+		var brief2 = LentStrs(id = 0)
+		const mnemonic = strs.place_at(
+			brief2.hold(regexes.split(regex(968, "[\\s,]", ""), line)),
+			0,
+		)
+		const first = regexes.replace(regex(969, "^\\w+\\s+", ""), line, "")
+		const dest_only = count_ == 1 && regexes.test(
+			regex(970, "^x0\\b", ""),
+			first,
+		) && mnemonic != N_str && mnemonic != N_stur
+		if !dest_only {
+			return false
+		}
+	}
+	return true
+}
+
+pub func build_naked_inline = (int struct_node, int func_, int status) {
+	var asm_ = extract_aarch64_asm(func_)
+	const standalone_return_label = ".return_\{strs.text(node_pool.at(struct_node).name)}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(func_).name), "")}"
+	asm_ = text_replace_all(asm_, "b \{standalone_return_label}", "")
+	build_naked_inline_from_asm(struct_node, func_, status, asm_)
+}
+
+/// Splice a pre-resolved raw-text body (a hand-written `#arch: aarch64`
+/// block, or a naked-compiled plain-Nomen body from naked_inline.ts).
+pub func build_naked_inline_from_asm = (int struct_node, int func_, int status, string asm_) {
+	var asm_2 = asm_.copy()
+	// The raw body is written for the standalone convention (x19 = self),
+	// but the inline call site holds the receiver in x0. One x19 read can
+	// be rewritten to x0 (cheapest); a body that reads x19 several times
+	// (e.g. Array.at's per-width load arms) cannot — an arm may read x19
+	// after x0 was already clobbered (the struct-element copy arm does
+	// `mov x0, x8` first), so a blanket rewrite is unsound. Instead,
+	// emulate the standalone prologue at the splice site: save the caller's
+	// x19 (callee-saved, possibly holding a live value), install x0 into
+	// x19, run the body, restore. A zero-read body needs neither.
+	const x19_reads = count_x19_reads(asm_2)
+	var prologue = ""
+	var epilogue = ""
+	switch {
+		case x19_reads == 1 {
+			asm_2 = regexes.replace(regex(965, "\\bx19\\b", "g"), asm_2, "x0")
+		}
+		case x19_reads > 1 {
+			prologue = "str x19, [sp, #-16]!\nmov x19, x0\n"
+			epilogue = "ldr x19, [sp], #16\n"
+		}
+	}
+	// Local labels in the raw body (`.L…`) are defined once per emission —
+	// splicing the same body at multiple inline sites would define them
+	// twice and fail to assemble. Rename every `.L…` token with a per-site
+	// suffix (definitions and branch targets alike, consistently).
+	// The suffix is `__ni<N>` (not `_<N>`): a bare numeric suffix collides
+	// with a SIBLING method's mono-renamed width-arm labels — inlined `at`'s
+	// `.L_Array__at_end` at site 1 became `.L_Array__at_end_1`, which is
+	// exactly `at_end`'s own `.L_at_end_1` after rename_local_labels. The
+	// letter-led `__ni` token is compiler-reserved and can't be produced
+	// from a source label by the renamer.
+	const site = bump(ref inline_counter, 1)
+	asm_2 = regexes.replace(regex(971, "(\\.L[A-Za-z0-9_]+)", "g"), asm_2, "$1__ni\{site}")
+	emit_asm(status, prologue + asm_2 + "\n" + epilogue)
+}
+
+pub func build_inline_method = (int struct_node, int func_, int status) {
+	var kept = NO_INT
+	// Array<string>'s at/set/first/at_end return or store the fat (ptr, len)
+	// pair — specialize before the raw T-generic body would splice a
+	// single-word load / sret copy.
+	if has_text(environment("NOMEN_DBG_ARRAY")) {
+		log_line("DBG inline_method struct=\{strs.text(node_pool.at(struct_node).name)} func=\{strs.text(node_pool.at(func_).name)}")
+	}
+	if (node_pool.at(struct_node).name as int) == N_Array_string && list_of(
+		N_at,
+		N_set,
+		N_first,
+		N_at_end,
+	).contains(node_pool.at(func_).name) && emit_owning_array_string_specialize(node_pool.at(func_).name, status, "x0") {
+		return
+	}
+	// Specialize Buffer_<T> store_T / replace_T for mv value struct
+	// elements (deep-copy string fields instead of plain shallow copy).
+	if emit_owning_buffer_inline_aarch64(struct_node, node_pool.at(func_).name, status) {
+		return
+	}
+	const is_self_param = tri(parameter_node_pool.at(ints.at(
+		node_shared_pool.at(func_).params,
+		0,
+	)).is_self_param)
+	const self_is_var = (if is_self_param == TRI_TRUE -> tri((node_pool.at(ints.at(
+		node_shared_pool.at(func_).params,
+		0,
+	)).declaration as int) == N_var) else -> is_self_param)
+	const needs_x19 = (if is_self_param == TRI_TRUE -> tri(self_is_var != TRI_TRUE) else -> is_self_param)
+	// Raw-only inline funcs (e.g. `Math.sqrt`) emit a fixed asm snippet that
+	// references the parameter registers (x0, x1, …) directly — the same
+	// registers `build_access_node` already loaded the args into. The general
+	// inline path below would needlessly shuffle each param into a callee-saved
+	// register (x19/x20/…) that the raw body never reads, adding a
+	// save/mv/restore triple per parameter. `build_naked_inline` just emits
+	// the raw asm verbatim (with an x19→x0 rewrite when the body references
+	// self), so prefer it for every raw-only inline func regardless of whether
+	// it has a self parameter.
+	if is_raw_only(func_) {
+		build_naked_inline(struct_node, func_, status)
+		return
+	}
+	// Naked expansion of allocation-free leaf bodies (CORE_RAW.md revisit
+	// condition): the plain-Nomen body compiles to standalone-convention
+	// asm and splices exactly like a hand-written raw block — no param
+	// parking, no frame, no slots. Null for anything the whitelist refuses;
+	// the general splice below stays the fallback.
+	const nomen_naked = extract_nomen_naked_asm(func_, node_pool.at(struct_node).name, status)
+	if has_text(environment("NAKED_DBG")) && (node_pool.at(func_).name as int) == N_get {
+		log_line("NAKED-DBG")
+	}
+	if nomen_naked != NO_STR {
+		build_naked_inline_from_asm(struct_node, func_, status, nomen_naked)
+		return
+	}
+	const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+	const int old_stack_offsets = status_pool.at(status).stack_offsets
+	const int old_param_regs = status_pool.at(status).function_param_regs
+	const int old_param_vars = status_pool.at(status).function_param_vars
+	// The inline body's locals live in a FRESH name→slot map: sharing the
+	// caller's map let a body local with the same name as a caller local
+	// (e.g. `var JsonNode n` inside the spliced `set_kind` vs the caller's
+	// `var int n` node index) overwrite the caller's binding, so the caller
+	// reloaded the inline local's slot after the splice. Stack space keeps
+	// accumulating through the shared stack_size, so offsets stay unique.
+	status_pool.edit(status).stack_offsets = dicts.new() as int32
+	// The caller's param types must not type-resolve the inlined body's
+	// same-named names (see the function_param_types reset below).
+	const int old_param_types = status_pool.at(status).function_param_types
+	const int old_local_types = status_pool.at(status).function_local_types
+	const int old_return_label = status_pool.at(status).function_return_label
+	const int old_ref_params = status_pool.at(status).function_ref_params
+	const int old_ref_slot_vars = status_pool.at(status).ref_slot_vars
+	const int old_struct_return_buffer = status_pool.at(status).struct_return_buffer
+	const old_return_buffer_offset = status_pool.at(status).return_buffer_stack_offset
+	const int old_function_return_type = status_pool.at(status).function_return_type
+	const old_inline_return_is_float = tri(status_pool.at(status).inline_return_is_float)
+	// The spliced body is a `func` block, but not main's: building it inside
+	// main must not emit main's exit hook (__nomen_daemon_exit) mid-body.
+	const old_entry_main_body = tri(status_pool.at(status).entry_main_body)
+	status_pool.edit(status).entry_main_body = false
+	// A float result rides d0 at every spliced return (as it does for an
+	// inlined free function, below): the return label copies it to x0 too.
+	const int method_rt = node_shared_pool.at(func_).return_type
+	status_pool.edit(status).inline_return_is_float = method_rt != 0 && is_float_type(type_pool.at(method_rt).name) && !type_pool.at(method_rt).is_pointer && type_is_array(method_rt) != TRI_TRUE && !type_pool.at(method_rt).is_nullable
+	const int old_register_allocations = status_pool.at(status).register_allocations
+	// The site-allocation table joins the save/restore set: the splice
+	// clears it (the body must not read the caller's per-site register
+	// bindings), and a LEAKED clear would strip every later statement in
+	// the enclosing function of its planned registers — slot-resident
+	// emission for the rest of the body (pidigits receipt: mul_to/div_to
+	// loops lost register residency after the first spliced call, +40%
+	// at n=20000).
+	const int old_nir_site_allocs = status_pool.at(status).nir_site_allocs
+	// Destination hints are consume-once state owned by the CALL SITE's
+	// assignment/declaration (the target's planned register). The spliced
+	// body must not see them: its root ops would consume the hint and
+	// emit interior temps into the caller's callee-saved target (x23-x28)
+	// — clobbering whatever the enclosing loop planned there AND skipping
+	// the call's own x0->target writeback (the container-grid hang: the
+	// child-walk induction lived in x23; the spliced get's `i + 1`
+	// consumed the hint and destroyed it mid-loop). Clear inside; the
+	// caller's writeback mov runs after the splice as designed.
+	const int old_int_dest_hint = status_pool.at(status).int_dest_hint
+	const int old_float_dest_hint = status_pool.at(status).float_dest_hint
+	status_pool.edit(status).int_dest_hint = 0
+	status_pool.edit(status).float_dest_hint = 0
+	const int old_buffer_data_cache = status_pool.at(status).buffer_data_cache
+	const int old_buffer_fold_cache = status_pool.at(status).buffer_fold_cache
+	const int old_array_ptr_cache = status_pool.at(status).array_ptr_cache
+	// The inline body's returns run emit_heap_slots_cleanup_for_return, which
+	// frees EVERY frame on the cleanup stack. On the shared stack that would
+	// free the OUTER function's live anchors (double-free once a later inline
+	// return walks them again) — an inlined body owns only its own frames, so
+	// swap in a fresh stack. `moved` is swapped for the same reason: marks made
+	// inside the body must not leak out (and vice versa).
+	const int old_heap_cleanup_stack = status_pool.at(status).heap_cleanup_stack
+	const int old_moved = status_pool.at(status).moved
+	// Mirror build_inline_function: hide the outer function's enclosing
+	// scope frames so the inlined method's returns don't destroy the
+	// caller's live locals.
+	const int old_outer_scope_declarations = status_pool.at(status).outer_scope_declarations
+	// The inlined body's returns must be attributed to the INLINED method,
+	// not the caller: build_return_node's string-ownership logic keys on
+	// current_struct/current_function_name (e.g. borrow normalization
+	// strdups a `load_T` borrow when the enclosing function is
+	// heap-returning — an inlined `List<string>.at` inside `at_or` used to
+	// inherit `at_or`'s classification and strdup twice, leaking one copy).
+	// return_assign/join_needs_owned_string belong to the caller's join
+	// slot too — the body's returns must not store through them.
+	const int old_current_struct = status_pool.at(status).current_struct
+	const int old_current_function_name = status_pool.at(status).current_function_name
+	const int old_return_assign = status_pool.at(status).return_assign
+	const old_join_needs_owned_string = tri(status_pool.at(status).join_needs_owned_string)
+	// A hoisted receiver/arg temp (`_recv_N`/`_param_N`) attached to a body
+	// statement is per-SITE state: each inline emission needs its own copy
+	// (own stack slot, own anchor). The per-build dedupe set would emit it
+	// only at the first site (the standalone body or an earlier inline),
+	// leaving later sites referencing a stack offset that isn't in their
+	// swapped stack_offsets map.
+	const int old_emitted_allocations = status_pool.at(status).emitted_allocations
+	// An inlined body's `return` leaves the METHOD, not the caller's
+	// `async { }` block: start the nursery depth at the current stack so
+	// the return path joins none of the caller's nurseries (joining there
+	// waited on — and released — every task spawned so far, each time the
+	// method was called inside the block).
+	const old_function_nursery_depth = status_pool.at(status).function_nursery_depth
+	status_pool.edit(status).function_nursery_depth = (if keep(
+		ref kept,
+		ints.length_or_none(status_pool.at(status).nursery_stack),
+	) != NO_INT -> kept else -> 0)
+	// An unrolled caller's induction constants name the CALLER's locals:
+	// a same-named local in the inlined body (`var int i = pos`) is not
+	// the induction. (Arguments still see the copy's value in its home.)
+	const int old_induction_const = status_pool.at(status).induction_const
+	status_pool.edit(status).induction_const = 0
+	const return_label = ".inline_ret_\{bump(ref inline_counter, 1)}"
+	status_pool.edit(status).function_return_label = strs.place(return_label) as int32
+	status_pool.edit(status).scoped_declarations = ints.new() as int32
+	status_pool.edit(status).outer_scope_declarations = ints.new() as int32
+	status_pool.edit(status).function_return_type = 0
+	status_pool.edit(status).struct_return_buffer = 0
+	status_pool.edit(status).return_buffer_stack_offset = NO_INT
+	status_pool.edit(status).buffer_data_cache = 0
+	status_pool.edit(status).buffer_fold_cache = 0
+	status_pool.edit(status).array_ptr_cache = 0
+	status_pool.edit(status).heap_cleanup_stack = ints.new() as int32
+	status_pool.edit(status).moved = dicts.new() as int32
+	status_pool.edit(status).current_struct = struct_node as int32
+	status_pool.edit(status).current_function_name = ((node_pool.at(func_).name as int)) as int32
+	status_pool.edit(status).return_assign = 0
+	status_pool.edit(status).join_needs_owned_string = false
+	status_pool.edit(status).emitted_allocations = dicts.new() as int32
+	// The caller's whole-function/loop promotions must not be visible inside
+	// the inline body: the body's own params and locals can carry the same
+	// names, and a read (emit_var_load checks register_allocations FIRST)
+	// would grab the caller's register instead of the inline value. Clearing
+	// also stops an inline loop promotion from mutating the caller's map
+	// without a matching prologue save. The caller's CLAIMED registers stay
+	// blocked via callee_saved_regs_used, which the loop pass avoids.
+	status_pool.edit(status).register_allocations = 0
+	status_pool.edit(status).nir_site_allocs = 0
+	if needs_x19 == TRI_TRUE {
+		emit_asm(status, "str x19, [sp, #-16]!\n")
+		emit_asm(status, "mov x19, x0\n")
+	}
+	const param_regs = list_of(N_x0, N_x1, N_x2, N_x3, N_x4, N_x5, N_x6, N_x7)
+	const callee_saved = list_of(N_x19, N_x20, N_x21, N_x22)
+	var callee_idx = 0
+	if needs_x19 == TRI_TRUE {
+		callee_idx = 1
+	}
+	// Raw `#arch: aarch64` reload plan for a MIXED inline body (see
+	// utils/raw_reload.ts): the splice site's x-registers hold the args, and
+	// any control flow between the parking below and a raw statement
+	// clobbers them. Callee-parked params reload from their register; sp-push
+	// params reload from their push slot (statement-level pushes are
+	// balanced, so the offsets are fixed across the body).
+	const inline_reloads = ints.new()
+	var inline_push_slots = List<int>()
+	var inline_push_count = (if needs_x19 == TRI_TRUE -> 1 else -> 0)
+	status_pool.edit(status).function_param_regs = dicts.new() as int32
+	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_ref_params = dicts.new() as int32
+	status_pool.edit(status).ref_slot_vars = dicts.new() as int32
+	// Inline params live in callee-saved registers / spill slots (never
+	// stack_offsets), so an inline body's loops never resolve param types —
+	// swap in a FRESH map so the caller's types can't bleed into a
+	// same-named name here, then record the INLINED function's own param
+	// types: its loop promotion resolves param types through this map, and
+	// a typeless float param falls into the ""→int pool default (the
+	// mandelbrot mbrot ci/cr receipt, re-entering through this door).
+	status_pool.edit(status).function_param_types = dicts.new() as int32
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if node_pool.at(p).type_ != 0 {
+			const unused = dicts.set_id(
+				status_pool.at(status).function_param_types,
+				node_pool.at(p).name,
+				node_pool.at(p).type_,
+			)
+		}
+	}
+	// Same isolation for the local-type registry: the body's declares record
+	// into a fresh map so the caller's same-named locals can't gate this
+	// body's loop promotion (and vice versa).
+	status_pool.edit(status).function_local_types = dicts.new() as int32
+	if needs_x19 == TRI_TRUE {
+		const unused2 = dicts.set_id(status_pool.at(status).function_param_regs, N_self, N_x19)
+	}
+	if has_text(environment("AMI_HOMES")) && (node_pool.at(func_).name as int) == N_get {
+		print_line("HOMES-DBG get: needs_x19=\{needs_x19 == TRI_TRUE} self_is_var=\{self_is_var == TRI_TRUE} code_tail=\{json_text(mixed.text_at(strs.place(text_slice(status_pool.at(status).code, -120))))}")
+	}
+	var saved_stack_slots = List<int>()
+	// Frame slots homing borrowed `string` params, for the splice-slot marker.
+	var homed_slots = List<int>()
+	// ABI register index: a fat `string` param takes two (ptr, len), so the
+	// params after it arrive one register further on.
+	var abi = 0
+	{
+		var pi = 0
+		while pi < ints.length(node_shared_pool.at(func_).params); pi += 1 {
+			const param = ints.at(node_shared_pool.at(func_).params, pi)
+			const i2 = bump(ref abi, 1)
+			if parameter_node_pool.at(param).is_self_param && self_is_var != TRI_TRUE {
+				continue
+			}
+			// A borrowed `string` (or `view string`) is homed in a frame slot,
+			// exactly as the standalone prologue homes it: the body then reads
+			// `s.length` / `s as ptr char` through the slot (the free-function
+			// splice does the same).
+			if (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_string && !type_pool.at(node_pool.at(param).type_).is_ref && type_is_array(node_pool.at(param).type_) != TRI_TRUE {
+				abi += 1
+				const offset = allocate_stack_space(status, 16, 16)
+				const unused3 = dicts.set_id(
+					status_pool.at(status).stack_offsets,
+					node_pool.at(param).name,
+					offset,
+				)
+				emit_asm(status, "str \{strs.text(param_regs.at_or(i2, 0))}, [x29, #\{offset}]\n")
+				emit_asm(
+					status,
+					"str \{strs.text(param_regs.at_or(i2 + 1, 0))}, [x29, #\{offset + 8}]\n",
+				)
+				list_extend(ref homed_slots, list_of(offset, offset + 8))
+				continue
+			}
+			if is_by_value_var_param(param, status) && i2 < param_regs.length {
+				homed_slots.push(home_by_value_var_param(
+					param,
+					strs.text(param_regs.at_or(i2, 0)).copy(),
+					status,
+					inline_reloads,
+				))
+				continue
+			}
+			// Enum-with-data args arrive as a pointer to the tag+payload blob —
+			// same convention as struct args. A class arg is a heap pointer the
+			// body reads as a value, so it stays in the callee-saved register path
+			// (don't exclude it — see build_function_node for the full rationale).
+			const is_struct_type_ = branching_join__find_2(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at((node_pool.at(param).type_ as int)).name,
+			)) != 0 || !(!(if type_is_array(node_pool.at(param).type_) == TRI_TRUE -> false else -> build_function_node__build_aarch64_build_function_node__find(status_pool.at(status).enums, param) != 0))
+			switch {
+				case is_struct_type_ && callee_idx < callee_saved.length {
+					const saved_reg_place = callee_saved.at_or(bump(ref callee_idx, 1), 0)
+					const saved_reg = strs.text(saved_reg_place).copy()
+					if saved_reg_place != N_x19 || needs_x19 != TRI_TRUE {
+						emit_asm(status, "str \{saved_reg}, [sp, #-16]!\n")
+						inline_push_count += 1
+					}
+					emit_asm(status, "mov \{saved_reg}, \{strs.text(param_regs.at_or(i2, 0))}\n")
+					const unused5 = dicts.set_id(
+						status_pool.at(status).function_param_regs,
+						node_pool.at(param).name,
+						saved_reg_place,
+					)
+					if i2 < param_regs.length {
+						ints.push(
+							inline_reloads,
+							make_raw_param_reload_line_reg_asm_(
+								reg = param_regs.at_or(i2, 0),
+								asm_ = "mov \{strs.text(param_regs.at_or(i2, 0))}, \{saved_reg}",
+							),
+						)
+					}
+				}
+				case !is_struct_type_ {
+					if type_pool.at(node_pool.at(param).type_).is_ref || callee_idx >= callee_saved.length {
+						emit_asm(status, "str \{strs.text(param_regs.at_or(i2, 0))}, [sp, #-16]!\n")
+						saved_stack_slots.push(node_pool.at(param).name)
+						if i2 < param_regs.length {
+							inline_push_slots.push(make_reg_push_index_rec_reg_push_index(
+								reg = param_regs.at_or(i2, 0),
+								push_index = inline_push_count,
+							))
+						}
+						inline_push_count += 1
+					} else {
+						const saved_reg2_place = callee_saved.at_or(bump(ref callee_idx, 1), 0)
+						const saved_reg2 = strs.text(saved_reg2_place).copy()
+						if saved_reg2_place != N_x19 || needs_x19 != TRI_TRUE {
+							emit_asm(status, "str \{saved_reg2}, [sp, #-16]!\n")
+							inline_push_count += 1
+						}
+						emit_asm(
+							status,
+							"mov \{saved_reg2}, \{strs.text(param_regs.at_or(i2, 0))}\n",
+						)
+						const unused6 = dicts.set_id(
+							status_pool.at(status).function_param_regs,
+							node_pool.at(param).name,
+							saved_reg2_place,
+						)
+						if i2 < param_regs.length {
+							ints.push(
+								inline_reloads,
+								make_raw_param_reload_line_reg_asm_(
+									reg = param_regs.at_or(i2, 0),
+									asm_ = "mov \{strs.text(param_regs.at_or(i2, 0))}, \{saved_reg2}",
+								),
+							)
+						}
+					}
+				}
+			}
+			if (node_pool.at(param).declaration as int) == N_var {
+				const unused7 = dicts.add_id(
+					status_pool.at(status).function_param_vars,
+					node_pool.at(param).name,
+				)
+			}
+			if type_pool.at(node_pool.at(param).type_).is_ref {
+				const unused8 = dicts.add_id(
+					status_pool.at(status).function_ref_params,
+					node_pool.at(param).name,
+				)
+			}
+
+		}
+	}
+	// An ARRAY-typed return (`out Array<T>`) is a heap buffer POINTER in x0 —
+	// never sret, even when the element type is a struct. An enum-with-data
+	// return uses sret like a struct (see build_function_node).
+	const return_struct = type_is_array(node_shared_pool.at(func_).return_type) != TRI_TRUE && !type_pool.at(node_shared_pool.at(func_).return_type).is_pointer && (in_place_arg_tree_ok__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at((node_shared_pool.at(func_).return_type as int)).name,
+	)) != 0 || get_enum_sret_size(type_pool.at((node_shared_pool.at(func_).return_type as int)).name, status) != NO_INT)
+	if return_struct {
+		status_pool.edit(status).function_return_type = ((node_shared_pool.at(func_).return_type as int)) as int32
+		status_pool.edit(status).struct_return_buffer = N_x8 as int32
+		// x8 (the caller's sret destination) is caller-saved: any struct-
+		// returning call inside the inline body sets its own x8, so spill the
+		// incoming value to a frame slot — the return path reloads it before
+		// the final struct copy (mirrors the standalone-function prologue).
+		const return_buffer_stack_offset = allocate_stack_space(status, 8, 8)
+		emit_asm(status, "str x8, [x29, #\{return_buffer_stack_offset}]\n")
+		status_pool.edit(status).return_buffer_stack_offset = return_buffer_stack_offset
+	}
+	// Snapshot the code length so the raw-body return-label rewrite below
+	// only touches asm emitted for THIS inline body. A whole-buffer
+	// replaceAll used to rewrite the standalone version's own return
+	// branches (emitted earlier, e.g. `b .return_List_int_at` inside
+	// `List_int_at` itself) into jumps to this inline site's label — the
+	// standalone function fell into a random caller's code (segfault) —
+	// and prefix-mangled sibling labels (`b .return_List_int_at_or` became
+	// `b .inline_ret_N_or`, an undefined symbol).
+	const code_length_before_body = asm_code_len(status)
+	// Finalize the sp-push reloads: at any statement boundary in the body,
+	// push #p (0-based) sits at [sp, #16*(total-1-p)].
+	var i3 = 0
+	while i3 < inline_push_slots.length; i3 += 1 {
+		const entry = inline_push_slots.at_or(i3, 0)
+		ints.push(
+			inline_reloads,
+			make_raw_param_reload_line_reg_asm_(
+				reg = (reg_push_index_rec_pool.at(entry).reg as int),
+				asm_ = "ldr \{strs.text(reg_push_index_rec_pool.at(entry).reg)}, [sp, #\{16 * ((inline_push_count - 1) - reg_push_index_rec_pool.at(entry).push_index)}]",
+			),
+		)
+	}
+	if return_struct && status_pool.at(status).return_buffer_stack_offset != NO_INT {
+		ints.push(
+			inline_reloads,
+			make_raw_param_reload_line_reg_asm_(
+				reg = N_x8,
+				asm_ = "ldr x8, [x29, #\{status_pool.at(status).return_buffer_stack_offset}]",
+			),
+		)
+	}
+	const int old_raw_param_reloads = status_pool.at(status).raw_param_reloads
+	const unused9 = install_raw_reload_plan(status, inline_reloads)
+	if homed_slots.length > 0 {
+		emit_asm(status, "// splice_slots \{return_label} \{list_join(homed_slots, " ")}\n")
+	}
+	build_body_with_cursor(func_, status)
+	status_pool.edit(status).raw_param_reloads = old_raw_param_reloads as int32
+	// A raw block inside a (mixed) inline body may still branch to the
+	// function's standalone return label — rewrite those to the inline
+	// label. The trailing newline anchors the match so a method whose name
+	// extends this one (`at` vs `at_or`) is never caught by prefix.
+	const standalone_return_label = ".return_\{strs.text(node_pool.at(struct_node).name)}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(func_).name), "")}"
+	const body = text_slice(status_pool.at(status).code, code_length_before_body)
+	status_pool.edit(status).code = text_slice(
+		status_pool.at(status).code,
+		0,
+		code_length_before_body,
+	) + text_replace_all(body, "b \{standalone_return_label}\n", "b \{return_label}\n")
+	emit_asm(status, "\{return_label}:\n")
+	// Every spliced return left a float result in d0; call sites read x0 or
+	// d0 as they would after a real call, so fill both (`m.kern()` read the
+	// last field load's x0 instead of `cell - advance`).
+	if status_pool.at(status).inline_return_is_float {
+		emit_asm(status, "fmov x0, d0\n")
+	}
+	{
+		var i4 = saved_stack_slots.length - 1
+		while i4 >= 0; i4 -= 1 {
+			emit_asm(status, "add sp, sp, #16\n")
+
+		}
+	}
+	{
+		var ci = callee_idx - 1
+		while ci >= 0; ci -= 1 {
+			if callee_saved.at_or(ci, 0) == N_x19 && needs_x19 == TRI_TRUE {
+				continue
+			}
+			emit_asm(status, "ldr \{strs.text(callee_saved.at_or(ci, 0))}, [sp], #16\n")
+
+		}
+	}
+	if needs_x19 == TRI_TRUE {
+		emit_asm(status, "ldr x19, [sp], #16\n")
+	}
+	status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+	status_pool.edit(status).function_param_regs = old_param_regs as int32
+	status_pool.edit(status).function_param_vars = old_param_vars as int32
+	status_pool.edit(status).function_param_types = old_param_types as int32
+	status_pool.edit(status).function_local_types = old_local_types as int32
+	status_pool.edit(status).function_ref_params = old_ref_params as int32
+	status_pool.edit(status).ref_slot_vars = old_ref_slot_vars as int32
+	status_pool.edit(status).function_return_label = old_return_label as int32
+	status_pool.edit(status).stack_offsets = old_stack_offsets as int32
+	status_pool.edit(status).struct_return_buffer = old_struct_return_buffer as int32
+	status_pool.edit(status).return_buffer_stack_offset = old_return_buffer_offset
+	status_pool.edit(status).function_return_type = old_function_return_type as int32
+	status_pool.edit(status).inline_return_is_float = old_inline_return_is_float == TRI_TRUE
+	status_pool.edit(status).entry_main_body = old_entry_main_body == TRI_TRUE
+	status_pool.edit(status).register_allocations = old_register_allocations as int32
+	status_pool.edit(status).nir_site_allocs = old_nir_site_allocs as int32
+	status_pool.edit(status).int_dest_hint = old_int_dest_hint as int32
+	status_pool.edit(status).float_dest_hint = old_float_dest_hint as int32
+	status_pool.edit(status).buffer_data_cache = old_buffer_data_cache as int32
+	status_pool.edit(status).buffer_fold_cache = old_buffer_fold_cache as int32
+	status_pool.edit(status).array_ptr_cache = old_array_ptr_cache as int32
+	status_pool.edit(status).heap_cleanup_stack = old_heap_cleanup_stack as int32
+	status_pool.edit(status).moved = old_moved as int32
+	status_pool.edit(status).outer_scope_declarations = old_outer_scope_declarations as int32
+	status_pool.edit(status).current_struct = old_current_struct as int32
+	status_pool.edit(status).current_function_name = old_current_function_name as int32
+	status_pool.edit(status).return_assign = old_return_assign as int32
+	status_pool.edit(status).join_needs_owned_string = old_join_needs_owned_string == TRI_TRUE
+	status_pool.edit(status).emitted_allocations = old_emitted_allocations as int32
+	status_pool.edit(status).function_nursery_depth = old_function_nursery_depth
+	status_pool.edit(status).induction_const = old_induction_const as int32
+}
+
+pub func build_inline_function = (int func_, int status, out bool) {
+	var kept = NO_INT
+	if inline_fn_depth >= MAX_INLINE_DEPTH {
+		return false
+	}
+	inline_fn_depth += 1
+	const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+	const int old_stack_offsets = status_pool.at(status).stack_offsets
+	const int old_param_regs = status_pool.at(status).function_param_regs
+	const int old_param_vars = status_pool.at(status).function_param_vars
+	// The inline body's locals live in a FRESH name→slot map: sharing the
+	// caller's map let a body local with the same name as a caller local
+	// (e.g. `var JsonNode n` inside the spliced `set_kind` vs the caller's
+	// `var int n` node index) overwrite the caller's binding, so the caller
+	// reloaded the inline local's slot after the splice. Stack space keeps
+	// accumulating through the shared stack_size, so offsets stay unique.
+	status_pool.edit(status).stack_offsets = dicts.new() as int32
+	// The caller's param types must not type-resolve the inlined body's
+	// same-named names (see the function_param_types reset below).
+	const int old_param_types = status_pool.at(status).function_param_types
+	const int old_local_types = status_pool.at(status).function_local_types
+	const int old_return_label = status_pool.at(status).function_return_label
+	const int old_ref_params = status_pool.at(status).function_ref_params
+	const int old_ref_slot_vars = status_pool.at(status).ref_slot_vars
+	const int old_struct_return_buffer = status_pool.at(status).struct_return_buffer
+	const old_return_buffer_offset = status_pool.at(status).return_buffer_stack_offset
+	const int old_function_return_type = status_pool.at(status).function_return_type
+	const old_inline_return_is_float = tri(status_pool.at(status).inline_return_is_float)
+	// The spliced body is a `func` block, but not main's: building it inside
+	// main must not emit main's exit hook (__nomen_daemon_exit) mid-body.
+	const old_entry_main_body = tri(status_pool.at(status).entry_main_body)
+	status_pool.edit(status).entry_main_body = false
+	const int old_register_allocations = status_pool.at(status).register_allocations
+	// See build_inline_method: the site-allocation table joins the
+	// save/restore set (a leaked clear strips the rest of the enclosing
+	// function of its planned registers).
+	const int old_nir_site_allocs = status_pool.at(status).nir_site_allocs
+	// Destination hints are consume-once state owned by the CALL SITE's
+	// assignment/declaration (the target's planned register). The spliced
+	// body must not see them: its root ops would consume the hint and
+	// emit interior temps into the caller's callee-saved target (x23-x28)
+	// — clobbering whatever the enclosing loop planned there AND skipping
+	// the call's own x0->target writeback (the container-grid hang: the
+	// child-walk induction lived in x23; the spliced get's `i + 1`
+	// consumed the hint and destroyed it mid-loop). Clear inside; the
+	// caller's writeback mov runs after the splice as designed.
+	const int old_int_dest_hint = status_pool.at(status).int_dest_hint
+	const int old_float_dest_hint = status_pool.at(status).float_dest_hint
+	status_pool.edit(status).int_dest_hint = 0
+	status_pool.edit(status).float_dest_hint = 0
+	const int old_buffer_data_cache = status_pool.at(status).buffer_data_cache
+	const int old_buffer_fold_cache = status_pool.at(status).buffer_fold_cache
+	const int old_array_ptr_cache = status_pool.at(status).array_ptr_cache
+	// See build_inline_method: an inlined body's returns must only clean up
+	// anchors the body itself created — swap in a fresh cleanup stack (and a
+	// fresh `moved` set) so the outer function's live anchors survive.
+	const int old_heap_cleanup_stack = status_pool.at(status).heap_cleanup_stack
+	const int old_moved = status_pool.at(status).moved
+	// See build_inline_method: an inlined body's returns must only clean up
+	// anchors the body itself created — swap in a fresh cleanup stack (and a
+	// fresh `moved` set) so the outer function's live anchors survive.
+	const int old_outer_scope_declarations = status_pool.at(status).outer_scope_declarations
+	// See build_inline_method: the body's returns are attributed to the
+	// inlined function (not the caller), and hoisted per-site temps
+	// re-emit at every inline site.
+	const int old_current_struct = status_pool.at(status).current_struct
+	const int old_current_function_name = status_pool.at(status).current_function_name
+	const int old_return_assign = status_pool.at(status).return_assign
+	const old_join_needs_owned_string = tri(status_pool.at(status).join_needs_owned_string)
+	const int old_emitted_allocations = status_pool.at(status).emitted_allocations
+	// An inlined body's `return` leaves the METHOD, not the caller's
+	// `async { }` block: start the nursery depth at the current stack so
+	// the return path joins none of the caller's nurseries (joining there
+	// waited on — and released — every task spawned so far, each time the
+	// method was called inside the block).
+	const old_function_nursery_depth = status_pool.at(status).function_nursery_depth
+	status_pool.edit(status).function_nursery_depth = (if keep(
+		ref kept,
+		ints.length_or_none(status_pool.at(status).nursery_stack),
+	) != NO_INT -> kept else -> 0)
+	// An unrolled caller's induction constants name the CALLER's locals:
+	// a same-named local in the inlined body (`var int i = pos`) is not
+	// the induction. (Arguments still see the copy's value in its home.)
+	const int old_induction_const = status_pool.at(status).induction_const
+	status_pool.edit(status).induction_const = 0
+	const return_label = ".inline_fn_ret_\{bump(ref inline_counter, 1)}"
+	// Free functions have no `current_struct` for the return node to recover
+	// the declared type from: tell it a float result rides d0.
+	const int rt = node_shared_pool.at(func_).return_type
+	status_pool.edit(status).inline_return_is_float = rt != 0 && is_float_type(type_pool.at(rt).name) && !type_pool.at(rt).is_pointer && type_is_array(rt) != TRI_TRUE && !type_pool.at(rt).is_nullable
+	status_pool.edit(status).function_return_label = strs.place(return_label) as int32
+	status_pool.edit(status).scoped_declarations = ints.new() as int32
+	// The inline body's returns clean `all_scope_frames` — the outer
+	// function's enclosing scope frames (pushed by enter_scope_frame around
+	// the call site, e.g. a loop body) must NOT be visible, or the inlined
+	// return destroys the caller's live locals mid-expression (e.g. an
+	// inlined `base_code(c)` inside main's read loop freeing `data` before
+	// the store into it).
+	status_pool.edit(status).outer_scope_declarations = ints.new() as int32
+	status_pool.edit(status).function_return_type = 0
+	status_pool.edit(status).struct_return_buffer = 0
+	status_pool.edit(status).return_buffer_stack_offset = NO_INT
+	status_pool.edit(status).buffer_data_cache = 0
+	status_pool.edit(status).buffer_fold_cache = 0
+	status_pool.edit(status).array_ptr_cache = 0
+	status_pool.edit(status).heap_cleanup_stack = ints.new() as int32
+	status_pool.edit(status).moved = dicts.new() as int32
+	status_pool.edit(status).current_struct = 0
+	status_pool.edit(status).current_function_name = ((node_pool.at(func_).name as int)) as int32
+	status_pool.edit(status).return_assign = 0
+	status_pool.edit(status).join_needs_owned_string = false
+	status_pool.edit(status).emitted_allocations = dicts.new() as int32
+	// See build_inline_method: the caller's register promotions must not leak
+	// into the inline body (same-named params/locals would read the caller's
+	// register; an inline loop would mutate the caller's map unsaved).
+	status_pool.edit(status).register_allocations = 0
+	status_pool.edit(status).nir_site_allocs = 0
+	const param_regs = list_of(N_x0, N_x1, N_x2, N_x3, N_x4, N_x5, N_x6, N_x7)
+	const callee_saved = list_of(N_x19, N_x20, N_x21, N_x22)
+	var callee_idx = 0
+	status_pool.edit(status).function_param_regs = dicts.new() as int32
+	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_ref_params = dicts.new() as int32
+	status_pool.edit(status).ref_slot_vars = dicts.new() as int32
+	// Inline params live in callee-saved registers / spill slots (never
+	// stack_offsets), so an inline body's loops never resolve param types —
+	// swap in a FRESH map so the caller's types can't bleed into a
+	// same-named name here, then record the INLINED function's own param
+	// types: its loop promotion resolves param types through this map, and
+	// a typeless float param falls into the ""→int pool default (the
+	// mandelbrot mbrot ci/cr receipt, re-entering through this door).
+	status_pool.edit(status).function_param_types = dicts.new() as int32
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if node_pool.at(p).type_ != 0 {
+			const unused = dicts.set_id(
+				status_pool.at(status).function_param_types,
+				node_pool.at(p).name,
+				node_pool.at(p).type_,
+			)
+		}
+	}
+	// Same isolation for the local-type registry (see build_inline_method).
+	status_pool.edit(status).function_local_types = dicts.new() as int32
+	var saved_stack_slots = List<int>()
+	// Raw `#arch: aarch64` reload plan for the inline body (see the method
+	// path above): callee-parked params reload from their register, sp-push
+	// params from their fixed push slot.
+	const inline_reloads = ints.new()
+	var inline_push_slots = List<int>()
+	var inline_push_count = 0
+	// Frame slots homing string/ref params, for the splice-slot marker
+	// (asm_splice_slots.ts moves them into spare registers).
+	var homed_slots = List<int>()
+	// ABI register index: a fat `string` param takes two (ptr, len).
+	var abi = 0
+	{
+		var pi = 0
+		while pi < ints.length(node_shared_pool.at(func_).params); pi += 1 {
+			const param = ints.at(node_shared_pool.at(func_).params, pi)
+			if parameter_node_pool.at(param).is_self_param {
+				continue
+			}
+			const i2 = bump(ref abi, 1)
+			// A borrowed `string` and a `ref` scalar are homed in frame slots,
+			// exactly as the standalone prologue homes them (build_function_node):
+			// the body then reads them as it would there — `s.at(i)` through the
+			// slot (string_at_inline_base), `pos` through the stored address
+			// (function_ref_params). Both regs are below 8 (the scanner caps the
+			// ABI count).
+			if (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_string && !type_pool.at(node_pool.at(param).type_).is_ref && type_is_array(node_pool.at(param).type_) != TRI_TRUE {
+				abi += 1
+				const offset = allocate_stack_space(status, 16, 16)
+				const unused2 = dicts.set_id(
+					status_pool.at(status).stack_offsets,
+					node_pool.at(param).name,
+					offset,
+				)
+				emit_asm(status, "str \{strs.text(param_regs.at_or(i2, 0))}, [x29, #\{offset}]\n")
+				emit_asm(
+					status,
+					"str \{strs.text(param_regs.at_or(i2 + 1, 0))}, [x29, #\{offset + 8}]\n",
+				)
+				list_extend(ref homed_slots, list_of(offset, offset + 8))
+				continue
+			}
+			if type_pool.at(node_pool.at(param).type_).is_ref && type_is_array(node_pool.at(param).type_) != TRI_TRUE {
+				const offset2 = allocate_stack_space(status, 8, 8)
+				const unused4 = dicts.set_id(
+					status_pool.at(status).stack_offsets,
+					node_pool.at(param).name,
+					offset2,
+				)
+				emit_asm(status, "str \{strs.text(param_regs.at_or(i2, 0))}, [x29, #\{offset2}]\n")
+				const unused5 = dicts.add_id(
+					status_pool.at(status).function_ref_params,
+					node_pool.at(param).name,
+				)
+				homed_slots.push(offset2)
+				continue
+			}
+			if is_by_value_var_param(param, status) && i2 < param_regs.length {
+				homed_slots.push(home_by_value_var_param(
+					param,
+					strs.text(param_regs.at_or(i2, 0)).copy(),
+					status,
+					inline_reloads,
+				))
+				continue
+			}
+			const is_struct_type_ = branching_join__find_2(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at((node_pool.at(param).type_ as int)).name,
+			)) != 0
+			switch {
+				case is_struct_type_ && callee_idx < callee_saved.length {
+					const saved_reg_place = callee_saved.at_or(bump(ref callee_idx, 1), 0)
+					const saved_reg = strs.text(saved_reg_place).copy()
+					emit_asm(status, "str \{saved_reg}, [sp, #-16]!\n")
+					inline_push_count += 1
+					emit_asm(status, "mov \{saved_reg}, \{strs.text(param_regs.at_or(i2, 0))}\n")
+					const unused6 = dicts.set_id(
+						status_pool.at(status).function_param_regs,
+						node_pool.at(param).name,
+						saved_reg_place,
+					)
+					if i2 < param_regs.length {
+						ints.push(
+							inline_reloads,
+							make_raw_param_reload_line_reg_asm_(
+								reg = param_regs.at_or(i2, 0),
+								asm_ = "mov \{strs.text(param_regs.at_or(i2, 0))}, \{saved_reg}",
+							),
+						)
+					}
+				}
+				case !is_struct_type_ {
+					if type_pool.at(node_pool.at(param).type_).is_ref || callee_idx >= callee_saved.length {
+						emit_asm(status, "str \{strs.text(param_regs.at_or(i2, 0))}, [sp, #-16]!\n")
+						saved_stack_slots.push(node_pool.at(param).name)
+						if i2 < param_regs.length {
+							inline_push_slots.push(make_reg_push_index_rec2_reg_push_index(
+								reg = param_regs.at_or(i2, 0),
+								push_index = inline_push_count,
+							))
+						}
+						inline_push_count += 1
+					} else {
+						const saved_reg2_place = callee_saved.at_or(bump(ref callee_idx, 1), 0)
+						const saved_reg2 = strs.text(saved_reg2_place).copy()
+						emit_asm(status, "str \{saved_reg2}, [sp, #-16]!\n")
+						inline_push_count += 1
+						emit_asm(
+							status,
+							"mov \{saved_reg2}, \{strs.text(param_regs.at_or(i2, 0))}\n",
+						)
+						const unused7 = dicts.set_id(
+							status_pool.at(status).function_param_regs,
+							node_pool.at(param).name,
+							saved_reg2_place,
+						)
+						if i2 < param_regs.length {
+							ints.push(
+								inline_reloads,
+								make_raw_param_reload_line_reg_asm_(
+									reg = param_regs.at_or(i2, 0),
+									asm_ = "mov \{strs.text(param_regs.at_or(i2, 0))}, \{saved_reg2}",
+								),
+							)
+						}
+					}
+				}
+			}
+			if (node_pool.at(param).declaration as int) == N_var {
+				const unused8 = dicts.add_id(
+					status_pool.at(status).function_param_vars,
+					node_pool.at(param).name,
+				)
+			}
+			if type_pool.at(node_pool.at(param).type_).is_ref {
+				const unused9 = dicts.add_id(
+					status_pool.at(status).function_ref_params,
+					node_pool.at(param).name,
+				)
+			}
+
+		}
+	}
+	// An ARRAY-typed return is a heap buffer POINTER in x0 — never sret. An
+	// enum-with-data return uses sret like a struct (see build_function_node).
+	const return_struct = type_is_array(node_shared_pool.at(func_).return_type) != TRI_TRUE && !type_pool.at(node_shared_pool.at(func_).return_type).is_pointer && (in_place_arg_tree_ok__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at((node_shared_pool.at(func_).return_type as int)).name,
+	)) != 0 || get_enum_sret_size(type_pool.at((node_shared_pool.at(func_).return_type as int)).name, status) != NO_INT)
+	if return_struct {
+		status_pool.edit(status).function_return_type = ((node_shared_pool.at(func_).return_type as int)) as int32
+		status_pool.edit(status).struct_return_buffer = N_x8 as int32
+		// See build_inline_method: spill the caller's x8 sret pointer so an
+		// inner struct-returning call can't clobber it before the return copy.
+		const return_buffer_stack_offset = allocate_stack_space(status, 8, 8)
+		emit_asm(status, "str x8, [x29, #\{return_buffer_stack_offset}]\n")
+		status_pool.edit(status).return_buffer_stack_offset = return_buffer_stack_offset
+	}
+	// Finalize the sp-push reloads: at any statement boundary in the body,
+	// push #p (0-based) sits at [sp, #16*(total-1-p)].
+	var i3 = 0
+	while i3 < inline_push_slots.length; i3 += 1 {
+		const entry = inline_push_slots.at_or(i3, 0)
+		ints.push(
+			inline_reloads,
+			make_raw_param_reload_line_reg_asm_(
+				reg = (reg_push_index_rec2_pool.at(entry).reg as int),
+				asm_ = "ldr \{strs.text(reg_push_index_rec2_pool.at(entry).reg)}, [sp, #\{16 * ((inline_push_count - 1) - reg_push_index_rec2_pool.at(entry).push_index)}]",
+			),
+		)
+	}
+	if return_struct && status_pool.at(status).return_buffer_stack_offset != NO_INT {
+		ints.push(
+			inline_reloads,
+			make_raw_param_reload_line_reg_asm_(
+				reg = N_x8,
+				asm_ = "ldr x8, [x29, #\{status_pool.at(status).return_buffer_stack_offset}]",
+			),
+		)
+	}
+	const int old_raw_param_reloads = status_pool.at(status).raw_param_reloads
+	const unused10 = install_raw_reload_plan(status, inline_reloads)
+	if homed_slots.length > 0 {
+		emit_asm(status, "// splice_slots \{return_label} \{list_join(homed_slots, " ")}\n")
+	}
+	// The body's own loop claims on the caller-saved extension pool die
+	// with the splice (their values are stored back to the splice's dead
+	// locals): release them so the host's later loops can claim them again
+	// instead of falling back to callee-saved registers.
+	const old_caller_claimed = (if status_pool.at(status).nir_caller_saved_claimed != 0 -> dicts.duplicate(status_pool.at(status).nir_caller_saved_claimed) else -> 0)
+	status_pool.edit(status).free_splice_depth = (if status_pool.at(status).free_splice_depth != NO_INT -> status_pool.at(status).free_splice_depth else -> 0) + 1
+	build_body_with_cursor(func_, status)
+	status_pool.edit(status).free_splice_depth -= 1
+	status_pool.edit(status).nir_caller_saved_claimed = old_caller_claimed as int32
+	status_pool.edit(status).raw_param_reloads = old_raw_param_reloads as int32
+	emit_asm(status, "\{return_label}:\n")
+	// Every spliced return left a float result in d0 (inline_return_is_float
+	// below); call sites read x0 or d0 as they would after a real call, so
+	// fill both.
+	if status_pool.at(status).inline_return_is_float {
+		emit_asm(status, "fmov x0, d0\n")
+	}
+	{
+		var i4 = saved_stack_slots.length - 1
+		while i4 >= 0; i4 -= 1 {
+			emit_asm(status, "add sp, sp, #16\n")
+
+		}
+	}
+	{
+		var ci = callee_idx - 1
+		while ci >= 0; ci -= 1 {
+			emit_asm(status, "ldr \{strs.text(callee_saved.at_or(ci, 0))}, [sp], #16\n")
+
+		}
+	}
+	status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+	status_pool.edit(status).function_param_regs = old_param_regs as int32
+	status_pool.edit(status).function_param_vars = old_param_vars as int32
+	status_pool.edit(status).function_param_types = old_param_types as int32
+	status_pool.edit(status).function_local_types = old_local_types as int32
+	status_pool.edit(status).function_ref_params = old_ref_params as int32
+	status_pool.edit(status).ref_slot_vars = old_ref_slot_vars as int32
+	status_pool.edit(status).function_return_label = old_return_label as int32
+	status_pool.edit(status).stack_offsets = old_stack_offsets as int32
+	status_pool.edit(status).struct_return_buffer = old_struct_return_buffer as int32
+	status_pool.edit(status).return_buffer_stack_offset = old_return_buffer_offset
+	status_pool.edit(status).function_return_type = old_function_return_type as int32
+	status_pool.edit(status).inline_return_is_float = old_inline_return_is_float == TRI_TRUE
+	status_pool.edit(status).entry_main_body = old_entry_main_body == TRI_TRUE
+	status_pool.edit(status).register_allocations = old_register_allocations as int32
+	status_pool.edit(status).nir_site_allocs = old_nir_site_allocs as int32
+	status_pool.edit(status).int_dest_hint = old_int_dest_hint as int32
+	status_pool.edit(status).float_dest_hint = old_float_dest_hint as int32
+	status_pool.edit(status).buffer_data_cache = old_buffer_data_cache as int32
+	status_pool.edit(status).buffer_fold_cache = old_buffer_fold_cache as int32
+	status_pool.edit(status).array_ptr_cache = old_array_ptr_cache as int32
+	status_pool.edit(status).heap_cleanup_stack = old_heap_cleanup_stack as int32
+	status_pool.edit(status).moved = old_moved as int32
+	status_pool.edit(status).outer_scope_declarations = old_outer_scope_declarations as int32
+	status_pool.edit(status).current_struct = old_current_struct as int32
+	status_pool.edit(status).current_function_name = old_current_function_name as int32
+	status_pool.edit(status).return_assign = old_return_assign as int32
+	status_pool.edit(status).join_needs_owned_string = old_join_needs_owned_string == TRI_TRUE
+	status_pool.edit(status).emitted_allocations = old_emitted_allocations as int32
+	status_pool.edit(status).function_nursery_depth = old_function_nursery_depth
+	status_pool.edit(status).induction_const = old_induction_const as int32
+	inline_fn_depth -= 1
+	return true
+}

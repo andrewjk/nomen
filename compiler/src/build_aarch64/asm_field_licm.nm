@@ -1,0 +1,1014 @@
+import System
+import runtime
+
+// Loop-invariant loads: struct fields read through a parameter, and float
+// literals.
+//
+// A loop over lists reads each list's length and data pointer from its
+// header every iteration, because the emitter can't tell that storing an
+// element leaves the header alone:
+//
+//   L.top:                              ldr x4, [x15, #16]
+//     ldr x2, [x15, #16]                ldr x5, [x15, #32]
+//     cmp x12, x2                     L.top:
+//     b.ge L.end                        cmp x12, x4
+//     ldr x0, [x15, #32]          →     b.ge L.end
+//     ldr d0, [x0, x12, lsl #3]         ldr d0, [x5, x12, lsl #3]
+//     fadd d0, d0, d1                   fadd d0, d0, d1
+//     str d0, [x0, x12, lsl #3]         str d0, [x5, x12, lsl #3]
+//     …                                 …
+//
+// The load moves before the loop and the body's load becomes a `mov` from
+// the register (the copy passes after this one fold it). A float literal's
+// `adr xN, _float_op_K` + `ldr dM, [xN]` moves the same way.
+//
+// Loop: a label only jumped to from below, up to its last back-edge, with
+// every label inside reached only from inside, no call, and a line above
+// that falls into it. Outermost loops first.
+//
+// Soundness of moving `ldr xD, [xB, #k]`:
+// - xB holds parameter xA from the entry on: its last write is a
+//   `mov xB, xA` (or `add xB, xA, #n`, whose offsets are n less) above every
+//   label and call (epilogue reloads aside), and
+//   `// param_fields` (param_fields.ts) says offset k of what xA points at
+//   is a plain 8-byte field. The parameter is never null, so reading it
+//   early can't fault. Writes and calls below the loop don't count when
+//   nothing there jumps back above it.
+// - Nothing in the loop writes the field. Stores narrower than 8 bytes
+//   never write an 8-byte field. Stores to the function's own frame can't:
+//   the parameter points outside it. Other 8-byte stores must be indexed by
+//   8 (`[xB, xI, lsl #3]`, or the same address computed just above): they
+//   write a list or array element of at most 8 bytes, and a struct that has
+//   a field is at least 16 bytes (the header word), so no element that small
+//   contains one. An array's length is not one of its elements either. A
+//   pointer asm_pointer_walk.ts walks over the elements counts as indexed. Any other store (pairs, `[xN, #imm]`, vectors, atomics)
+//   leaves the loop alone.
+// - The register is caller-saved, not named in the loop and not live into
+//   it, so nothing else reads or writes it there.
+//
+// Literals live in read-only data, so no store matters; their register is
+// one the function never names.
+//
+// Kill-switch: `set_field_licm_enabled(false)`.
+pub var field_licm_on = false
+pub var LABEL_RE__build_aarch64_asm_field_licm = 0
+pub var JUMP_RE__build_aarch64_asm_field_licm = 0
+pub var CALL_RE__build_aarch64_asm_field_licm = 0
+pub var ENDS_RE = 0
+pub var FIELD_LOAD_RE = 0
+pub var LITERAL_ADR_RE = 0
+pub var STORE_RE = 0
+pub var SMALL_STORE_RE = 0
+pub var FRAME_STORE_RE = 0
+pub var INDEXED_STORE_RE = 0
+pub var PLAIN_STORE_RE = 0
+pub var WALKED_STORE_RE = 0
+pub var FP_NAME_RE = 0
+pub var FP_SPARES = 0
+// How far above a store its address may be computed.
+pub const ADDRESS_LINES = 8
+pub var FP_OP_RE = 0
+
+pub func init_build_aarch64_asm_field_licm = () {
+	field_licm_on = true
+	LABEL_RE__build_aarch64_asm_field_licm = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	JUMP_RE__build_aarch64_asm_field_licm = regex(
+		363,
+		"^(?:b|b\\.\\w+|cbn?z|tbn?z)\\b.*?([A-Za-z_.$][\\w.$]*)$",
+		"",
+	)
+	CALL_RE__build_aarch64_asm_field_licm = regex(404, "^(?:bl|blr|svc|br)\\b", "")
+	ENDS_RE = regex(405, "^(?:b|br|ret|brk)(?: |$)", "")
+	FIELD_LOAD_RE = regex(406, "^ldu?r (x\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
+	LITERAL_ADR_RE = regex(407, "^adr (x\\d+), (_float_(?:op|lit|const)_\\d+)$", "")
+	STORE_RE = regex(408, "^(st\\w+|ldaddal|swpal|cas\\w*)\\b", "")
+	SMALL_STORE_RE = regex(409, "^(?:strb|strh|sturb|sturh) |^(?:str|stur) [ws]\\w+, ", "")
+	FRAME_STORE_RE = regex(410, "^(?:str|stur|stp) [^[]*\\[(?:sp|x29)[\\],]", "")
+	INDEXED_STORE_RE = regex(411, "^str [xd]\\w+, \\[x\\d+, x\\d+, lsl #3\\]$", "")
+	PLAIN_STORE_RE = regex(412, "^str [xd]\\w+, \\[(x\\d+)\\]$", "")
+	WALKED_STORE_RE = regex(413, "^str [xd]\\w+, \\[(x\\d+)\\], #8$", "")
+	FP_NAME_RE = regex(414, "\\b[bhsdqv](\\d+)\\b", "g")
+	FP_SPARES = ints.with(
+		ints.with(
+			ints.with(
+				ints.with(
+					ints.with(
+						ints.with(
+							ints.from_list(init__map_7(ints.take_list(ints.of_length(16, 0)))),
+							7,
+						),
+						6,
+					),
+					5,
+				),
+				4,
+			),
+			3,
+		),
+		2,
+	)
+	FP_OP_RE = regex(
+		422,
+		"^(fadd|fsub|fmul|fdiv|fnmul|fmadd|fmsub|fnmadd|fnmsub|fmax|fmin) (d\\d+), (.*)$",
+		"",
+	)
+}
+
+pub func field_licm_enabled = (out bool) {
+	return field_licm_on
+}
+
+pub func set_field_licm_enabled = (bool enabled_) {
+	field_licm_on = enabled_
+}
+
+// The loops of `t` (stripped lines), outermost first. A call is let through
+//  when `allow` says so.
+pub func call_free_loops = (int t, int allow = 0, out int) {
+	var kept = 0
+	var at_ = Dict()
+	var refs = Dict()
+	var jumps = List<int>()
+	{
+		var i = 0
+		while i < strs.length(t); i += 1 {
+			const l = regexes.exec(LABEL_RE__build_aarch64_asm_field_licm, strs.at(t, i).copy())
+			const lent_l = LentStrs(id = l)
+			if l != 0 {
+				at_.set_id(
+					strs.place_at(l, 1),
+					(if at_.has_id(strs.place_at(l, 1)) -> -1 else -> i),
+				)
+				continue
+			}
+			const j = regexes.exec(JUMP_RE__build_aarch64_asm_field_licm, strs.at(t, i).copy())
+			const lent_j = LentStrs(id = j)
+			if j != 0 {
+				jumps.push(i)
+				const list = refs.get_id(strs.place_at(j, 1))
+				if list != 0 {
+					ints.push(list, i)
+				} else {
+					refs.set_id(strs.place_at(j, 1), ints.with(ints.new(), i))
+				}
+			}
+
+		}
+	}
+	const out_ = ints.brief(ints.new())
+	var entry = at_.next(-1)
+	while entry >= 0; entry = at_.next(entry) {
+		const label = at_.key_id(entry)
+		const head = at_.number(entry)
+		const from = refs.get_id(label)
+		if head < 0 || from == 0 || ints.number_at(from, 0) < head {
+			continue
+		}
+		const back = ints.number_at(from, ints.length(from) - 1)
+		var above = head - 1
+		while above >= 0 && strs.place_at(t, above) == 1 {
+			above -= 1
+		}
+		if above < 0 || regexes.test(ENDS_RE, strs.at(t, above)) {
+			continue
+		}
+		var ok = true
+		{
+			var i2 = head + 1
+			while i2 <= back && ok; i2 += 1 {
+				if strs.place_at(t, i2) == 1 {
+					continue
+				}
+				const l2 = regexes.exec(
+					LABEL_RE__build_aarch64_asm_field_licm,
+					strs.at(t, i2).copy(),
+				)
+				const lent_l2 = LentStrs(id = l2)
+				if l2 != 0 {
+					var brief1 = LentInts(id = 0)
+					ok = at_.number_id(strs.place_at(
+						l2,
+						1,
+					)) == i2 && !call_free_loops__some((if keep(ref kept, refs.get_id(strs.place_at(l2, 1))) != 0 -> kept else -> brief1.hold(ints.new())), head, back)
+				} else {
+					ok = !regexes.test(
+						regex(415, "^[\\d.]", ""),
+						strs.at(t, i2),
+					) && (!regexes.test(CALL_RE__build_aarch64_asm_field_licm, strs.at(t, i2)) || !(!(if allow != 0 -> call_held_s_b(allow, strs.at(t, i2).copy()) else -> false)))
+				}
+
+			}
+		}
+		if ok {
+			ints.push(out_, make_range_head_back(head = head, back = back))
+		}
+	}
+	return call_free_loops__sort(out_)
+}
+
+pub func init__map_7 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const _ = list.at_or(i, NO_INT)
+		const i2 = i
+		made.push(31 - i2)
+	}
+	return mv made
+}
+
+pub func call_free_loops__some = (int list, int head, int back, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.number_at(list, i)
+		if r < head || r > back {
+			return true
+		}
+	}
+	return false
+}
+
+pub func call_free_loops__sort = (int list, out int) {
+	var kept = NO_INT
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (if keep(
+				ref kept,
+				range_pool.at(a).head - range_pool.at(b).head,
+			) != 0 -> kept else -> range_pool.at(b).back - range_pool.at(a).back) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+// `f`'s fields, as offsets from `by` bytes into it.
+pub func moved_by = (int f, int by, out int) {
+	return make_param_fields_words_owned(
+		words = moved_by__shift(by, param_fields_pool.at(f).words),
+		owned = moved_by__shift(by, param_fields_pool.at(f).owned),
+	)
+}
+
+pub func moved_by__map = (List<int> list, int by, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, NO_INT)
+		made.push(o - by)
+	}
+	return mv made
+}
+
+pub func moved_by__shift = (int by, int s, out int) {
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	return add_ids(
+		dicts.brief(dicts.new()),
+		brief2.hold(ints.from_list(moved_by__map(ints.to_list(brief1.hold(dict_ids(s))), by))),
+	)
+}
+
+// Registers that hold a parameter for the whole function → its fields.
+pub func field_bases = (int t, int facts, mv out Dict) {
+	var kept = 0
+	var kept2 = NO_INT
+	var kept3 = NO_INT
+	var out_ = Dict()
+	// Copies made at the entry: above every other label, jump and call.
+	var first_label = true
+	var written = Dict()
+	var at_entry = Dict()
+	var i = 0
+	while i < strs.length(t); i += 1 {
+		const line_place = strs.place_at(t, i)
+		const line = strs.text(line_place).copy()
+		if line_place == 1 || line.starts_with(".") || regexes.test(regex(416, " = ", ""), line) {
+			if !regexes.test(LABEL_RE__build_aarch64_asm_field_licm, line) {
+				continue
+			}
+		}
+		if regexes.test(LABEL_RE__build_aarch64_asm_field_licm, line) {
+			if !first_label {
+				break
+			}
+			first_label = false
+			continue
+		}
+		if regexes.test(
+			JUMP_RE__build_aarch64_asm_field_licm,
+			line,
+		) || regexes.test(CALL_RE__build_aarch64_asm_field_licm, line) || regexes.test(ENDS_RE, line) {
+			break
+		}
+		// `add xB, xA, #k` holds it too, k bytes on (an array's elements).
+		const mov = regexes.exec(
+			regex(417, "^(?:mov|add) (x\\d+), (x\\d+)(?:, #(\\d+))?$", ""),
+			line,
+		)
+		const lent_mov = LentStrs(id = mov)
+		const from = (if mov != 0 && !written.has_id(strs.place_at(
+			mov,
+			2,
+		)) -> (if keep(ref kept, dicts.get_id(facts, strs.place_at(mov, 2))) != 0 -> kept else -> out_.get_id(strs.place_at(mov, 2))) else -> 0)
+		const fields = (if from != 0 && has_name(strs.place_at(
+			mov,
+			3,
+		)) -> moved_by(from, text_to_number(strs.at(mov, 3))) else -> from)
+		const instr = parse_asm_instruction_shared(line, 0)
+		if instr == 0 {
+			break
+		}
+		const list = exact_defs(instr)
+		const lent_list = LentStrs(id = list)
+		var i2 = 0
+		while i2 < strs.length(list); i2 += 1 {
+			const d = strs.at(list, i2).copy()
+			const x = regexes.replace(regex(418, "^w", ""), d, "x")
+			at_entry.set_id(
+				strs.place(x),
+				(if keep(
+					ref kept2,
+					at_entry.number_id(strs.find_place(x)),
+				) != NO_INT -> kept2 else -> 0) + 1,
+			)
+			written.add_id(strs.place(x))
+			const unused3 = out_.delete_id(strs.find_place(x))
+		}
+		if mov != 0 && fields != 0 {
+			out_.set_id(strs.place_at(mov, 1), fields)
+			const unused5 = written.delete_id(strs.place_at(mov, 1))
+		}
+	}
+	const calls_ = field_bases__some(t)
+	var entry = dicts.next(facts, -1)
+	while entry >= 0; entry = dicts.next(facts, entry) {
+		const reg = dicts.key_id(facts, entry)
+		const fields2 = dicts.value(facts, entry)
+		if !out_.has_id(reg) && !written.has_id(reg) {
+			out_.set_id(reg, fields2)
+		}
+	}
+	// No write after the entry (none at all for a parameter register).
+	var writes_ = Dict()
+	var i3 = 0
+	while i3 < strs.length(t); i3 += 1 {
+		const line2_place = strs.place_at(t, i3)
+		const line2 = strs.text(line2_place).copy()
+		if line2_place == 1 || line2.starts_with(".") || regexes.test(
+			LABEL_RE__build_aarch64_asm_field_licm,
+			line2,
+		) || regexes.test(regex(416, " = ", ""), line2) {
+			continue
+		}
+		const instr2 = parse_asm_instruction_shared(line2, 0)
+		if instr2 == 0 {
+			return Dict()
+		}
+		const pop = regexes.test(regex(419, "^ld[rp] [^[]*\\[sp", ""), line2)
+		const list2 = exact_defs(instr2)
+		const lent_list2 = LentStrs(id = list2)
+		var i4 = 0
+		while i4 < strs.length(list2); i4 += 1 {
+			const d2 = strs.at(list2, i4).copy()
+			const x2 = regexes.replace(regex(418, "^w", ""), d2, "x")
+			// A callee-saved register's reload puts back the caller's value; any
+			// use of the register in between shows as a second write.
+			if pop && text_to_number(text_slice(x2, 1)) >= 19 {
+				continue
+			}
+			writes_.set_id(
+				strs.place(x2),
+				(if keep(
+					ref kept3,
+					writes_.number_id(strs.find_place(x2)),
+				) != NO_INT -> kept3 else -> 0) + 1,
+			)
+		}
+	}
+	const list3 = out_.key_list()
+	var i5 = 0
+	while i5 < list3.length; i5 += 1 {
+		const reg2_place = list3.at_or(i5, 0)
+		const reg2 = strs.text(reg2_place).copy()
+		const is_param = dicts.get_id(
+			facts,
+			reg2_place,
+		) == out_.get_id(reg2_place) && !writes_.has_id(reg2_place)
+		const caller_saved = text_to_number(text_slice(reg2, 1)) < 19
+		if !(is_param || writes_.number_id(reg2_place) == at_entry.number_id(reg2_place)) || (caller_saved && calls_) {
+			const unused8 = out_.delete_id(reg2_place)
+		}
+	}
+	return mv out_
+}
+
+pub func field_bases__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(CALL_RE__build_aarch64_asm_field_licm, l) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a store to `[xA]` writes an 8-byte element: xA was computed as
+//  `base + (index << 3)` on the straight line above.
+pub func is_element_address = (int t, int store, string address, out bool) {
+	var shifted = 0
+	{
+		var i = store - 1
+		var n = 0
+		while i >= 0 && n < ADDRESS_LINES; i -= 1 {
+			const line_place = strs.place_at(t, i)
+			const line = strs.text(line_place).copy()
+			if line_place == 1 {
+				continue
+			}
+			n += 1
+			if regexes.test(
+				LABEL_RE__build_aarch64_asm_field_licm,
+				line,
+			) || regexes.test(ENDS_RE, line) || regexes.test(JUMP_RE__build_aarch64_asm_field_licm, line) {
+				return false
+			}
+			const instr = parse_asm_instruction_shared(line, 0)
+			if instr == 0 {
+				return false
+			}
+			var brief1 = LentStrs(id = 0)
+			const defs_ = is_element_address__map(brief1.hold(exact_defs(instr)))
+			const lent_defs_ = LentStrs(id = defs_)
+			switch {
+				case shifted != 0 {
+					const lsl = regexes.exec(regex(420, "^lsl (x\\d+), x\\d+, #3$", ""), line)
+					const lent_lsl = LentStrs(id = lsl)
+					if lsl != 0 && strs.includes_place(shifted, strs.place_at(lsl, 1)) {
+						return true
+					}
+					shifted = strs.renew(shifted, is_element_address__filter(shifted, defs_))
+					if strs.length(shifted) == 0 {
+						return false
+					}
+				}
+				case strs.includes_place(defs_, strs.find_place(address)) {
+					if regexes.test(
+						regexes.compile("^add \{address}, x\\d+, x\\d+, lsl #3$", ""),
+						line,
+					) {
+						return true
+					}
+					const add_ = regexes.exec(
+						regexes.compile("^add \{address}, (x\\d+), (x\\d+)$", ""),
+						line,
+					)
+					const lent_add_ = LentStrs(id = add_)
+					if add_ == 0 {
+						return false
+					}
+					shifted = strs.renew(
+						shifted,
+						strs.of_places(strs.place_at(add_, 1), strs.place_at(add_, 2)),
+					)
+				}
+			}
+
+		}
+	}
+	return false
+}
+
+pub func is_element_address__map = (int list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		strs.push(made, regexes.replace(regex(418, "^w", ""), d, "x"))
+	}
+	return made
+}
+
+pub func is_element_address__filter = (int list, int defs_, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.place_at(list, i)
+		if !strs.includes_place(defs_, r) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// Whether `reg` is set above the loop to an 8-byte element's address, as
+//  asm_pointer_walk.ts does.
+pub func starts_at_element = (int t, int head, string reg, out bool) {
+	const start = regexes.compile("^add \{reg}, x\\d+, x\\d+, lsl #3$", "")
+	const names_ = regexes.compile("\\b[xw]\{text_slice(reg, 1)}\\b", "")
+	{
+		var i = head - 1
+		while i >= 0; i -= 1 {
+			if regexes.test(names_, strs.at(t, i)) {
+				return regexes.test(start, strs.at(t, i))
+			}
+
+		}
+	}
+	return false
+}
+
+// Whether no store in the loop can write a struct field the function was
+//  passed (see the soundness notes above).
+pub func stores_spare_fields = (int t, int loop_, out bool) {
+	{
+		var i = range_pool.at(loop_).head + 1
+		while i < range_pool.at(loop_).back; i += 1 {
+			const line = strs.at(t, i).copy()
+			if !regexes.test(STORE_RE, line) {
+				continue
+			}
+			if regexes.test(
+				SMALL_STORE_RE,
+				line,
+			) || regexes.test(FRAME_STORE_RE, line) || regexes.test(INDEXED_STORE_RE, line) {
+				continue
+			}
+			const walked = regexes.exec(WALKED_STORE_RE, line)
+			const lent_walked = LentStrs(id = walked)
+			if walked != 0 && starts_at_element(t, range_pool.at(loop_).head, strs.at(walked, 1)) {
+				continue
+			}
+			const plain_ = regexes.exec(PLAIN_STORE_RE, line)
+			const lent_plain_ = LentStrs(id = plain_)
+			if plain_ == 0 || !is_element_address(t, i, strs.at(plain_, 1).copy()) {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+// Caller-saved registers the loop never names and that hold nothing at its
+//  entry: free for a value computed before it and read inside.
+pub func spare_registers = (int a, int t, int loop_, out int) {
+	if ints.number_at(analysis_pool.at(a).line_block, range_pool.at(loop_).head) < 0 {
+		return strs.new()
+	}
+	const entry = live_before(a, analysis_pool.at(a).live_in, range_pool.at(loop_).head)
+	const lent_entry = LentInts(id = entry)
+	var named_ = Dict()
+	{
+		var i = range_pool.at(loop_).head
+		while i <= range_pool.at(loop_).back; i += 1 {
+			const list = regexes.match_all(
+				regex(308, "\\b[xw](\\d+)\\b", "g"),
+				strs.at(t, i).copy(),
+			)
+			const lent_list = LentInts(id = list)
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const m = ints.at(list, i2)
+				named_.add_id(strs.place("x\{strs.at(m, 1)}"))
+			}
+
+		}
+	}
+	return spare_registers__filter(CANDIDATES, named_, entry)
+}
+
+pub func spare_registers__filter = (int list, Dict named_, int entry, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r_place = strs.place_at(list, i)
+		const r = strs.text(r_place).copy()
+		if !named_.has_id(r_place) && !xw_live(entry, r) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// Caller-saved FP registers the function never names.
+pub func unnamed_fp = (int t, out int) {
+	var named_ = Dict()
+	var i = 0
+	while i < strs.length(t); i += 1 {
+		const l = strs.at(t, i).copy()
+		const list = regexes.match_all(FP_NAME_RE, l)
+		const lent_list = LentInts(id = list)
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const m = ints.at(list, i2)
+			named_.add_id(text_to_number(strs.at(m, 1)))
+		}
+	}
+	return unnamed_fp__filter(FP_SPARES, named_)
+}
+
+pub func unnamed_fp__filter = (int list, Dict named_, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.number_at(list, i)
+		if !named_.has_id(n) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+// The lines that can run before `loop` ends: those down to its last one,
+//  unless something below jumps back above it.
+pub func up_to = (int t, int loop_, out int) {
+	var above = Dict()
+	{
+		var i = 0
+		while i <= range_pool.at(loop_).head; i += 1 {
+			const l = regexes.exec(LABEL_RE__build_aarch64_asm_field_licm, strs.at(t, i).copy())
+			const lent_l = LentStrs(id = l)
+			if l != 0 {
+				above.add_id(strs.place_at(l, 1))
+			}
+
+		}
+	}
+	{
+		var i2 = range_pool.at(loop_).back + 1
+		while i2 < strs.length(t); i2 += 1 {
+			const j = regexes.exec(JUMP_RE__build_aarch64_asm_field_licm, strs.at(t, i2).copy())
+			const lent_j = LentStrs(id = j)
+			if j != 0 && above.has_id(strs.place_at(j, 1)) {
+				return t
+			}
+
+		}
+	}
+	return strs.brief(strs.slice(t, 0, range_pool.at(loop_).back + 1))
+}
+
+// One loop's rewrite, or null when nothing moves.
+pub func hoist = (int lines, int loop_, int facts, out int) {
+	var kept = ""
+	const t = cold_blocks_lines__map(lines)
+	var fields = Dict()
+	var literals_ = Dict()
+	const bases = if dicts.size(facts) != 0 && stores_spare_fields(
+		t,
+		loop_,
+	) -> field_bases(up_to(t, loop_), facts) else -> Dict()
+	{
+		var i = range_pool.at(loop_).head + 1
+		while i < range_pool.at(loop_).back; i += 1 {
+			const f = regexes.exec(FIELD_LOAD_RE, strs.at(t, i).copy())
+			const lent_f = LentStrs(id = f)
+			if f != 0 && dicts.has_id(
+				param_fields_pool.at(bases.get_id(strs.place_at(f, 2))).words,
+				(if strs.place_at(f, 3) != 0 -> text_to_number(strs.at(f, 3)) else -> 0),
+			) {
+				const key = "\{strs.at(f, 2)},\{(if keep_some(ref kept, strs.at(f, 3)) -> kept.copy() else -> "0")}"
+				const hit = fields.get_id(strs.find_place(key))
+				if hit != 0 {
+					ints.push(reg_off_at_rec_pool.at(hit).at, i)
+				} else {
+					fields.set_id(
+						strs.place(key),
+						make_reg_off_at_rec(
+							reg = strs.place_at(f, 2),
+							off = (if strs.place_at(
+								f,
+								3,
+							) != 0 -> text_to_number(strs.at(f, 3)) else -> 0),
+							at = ints.with(ints.brief(ints.new()), i),
+						),
+					)
+				}
+			}
+			const adr = regexes.exec(LITERAL_ADR_RE, strs.at(t, i).copy())
+			const lent_adr = LentStrs(id = adr)
+			if adr != 0 && regexes.test(
+				regexes.compile("^ldr d\\d+, \\[\{strs.at(adr, 1)}\\]$", ""),
+				strs.at(t, i + 1),
+			) {
+				literals_.set_id(
+					strs.place_at(adr, 2),
+					ints.with(ints.duplicate(literals_.get_id(strs.place_at(adr, 2))), i),
+				)
+			}
+
+		}
+	}
+	if fields.size() == 0 && literals_.size() == 0 {
+		return 0
+	}
+	const a = analyze_cfg(strs.join(lines, "\n"))
+	if a == 0 {
+		return 0
+	}
+	const spare = spare_registers(a, t, loop_)
+	const lent_spare = LentStrs(id = spare)
+	const fp_spare = unnamed_fp(t)
+	const out_ = strs.duplicate(lines)
+	const lent_out_ = LentStrs(id = out_)
+	var before = List<int>()
+	const list = hoist__sort(ints.from_list(fields.value_list()))
+	const lent_list = LentInts(id = list)
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		const f2 = ints.at(list, i2)
+		const reg = strs.shift(spare)
+		if !has_text(reg) {
+			break
+		}
+		before.push(strs.place("\{(if reg_off_at_rec_pool.at(f2).off < 0 -> "ldur" else -> "ldr")} \{reg}, [\{strs.text(reg_off_at_rec_pool.at(f2).reg)}, #\{reg_off_at_rec_pool.at(f2).off}]"))
+		const int list2 = reg_off_at_rec_pool.at(f2).at
+		var i3 = 0
+		while i3 < ints.length(list2); i3 += 1 {
+			const i4 = ints.number_at(list2, i3)
+			var brief1 = LentStrs(id = 0)
+			strs.set(
+				out_,
+				i4,
+				"mov \{strs.at(brief1.hold(regexes.exec(FIELD_LOAD_RE, strs.at(t, i4).copy())), 1)}, \{reg}",
+			)
+		}
+	}
+	const after_ = (if literals_.size() != 0 -> live_after_lines(a) else -> ints.new())
+	const lent_after_ = LentInts(id = after_)
+	var entry = literals_.next(-1)
+	while entry >= 0; entry = literals_.next(entry) {
+		const label = strs.text(literals_.key_id(entry)).copy()
+		const at_ = literals_.value(entry)
+		// The address needs a register before the loop: any spare will do.
+		const address_place = strs.place_at(spare, 0)
+		const address = strs.text(address_place).copy()
+		const n = (if has_name(address_place) -> ints.shift_number(fp_spare) else -> NO_INT)
+		if n == NO_INT {
+			break
+		}
+		list_extend(
+			ref before,
+			list_of(strs.place("adr \{address}, \{label}"), strs.place("ldr d\{n}, [\{address}]")),
+		)
+		var i5 = 0
+		while i5 < ints.length(at_); i5 += 1 {
+			const i6 = ints.number_at(at_, i5)
+			var brief2 = LentStrs(id = 0)
+			const base = strs.at(
+				brief2.hold(regexes.exec(LITERAL_ADR_RE, strs.at(t, i6).copy())),
+				1,
+			).copy()
+			const live = ints.at(after_, i6 + 1)
+			if live != 0 && !xw_live(live, base) {
+				strs.set_place(out_, i6, 1)
+			}
+			var brief3 = LentStrs(id = 0)
+			const d = strs.at(
+				brief3.hold(regexes.exec(
+					regex(421, "^ldr d(\\d+)", ""),
+					strs.at(t, i6 + 1).copy(),
+				)),
+				1,
+			).copy()
+			strs.set(
+				out_,
+				i6 + 1,
+				(if replace_reads(out_, i6 + 2, d, n) -> "" else -> "fmov d\{d}, d\{n}"),
+			)
+		}
+	}
+	if before.length == 0 {
+		return 0
+	}
+	var brief4 = LentStrs(id = 0)
+	const unused4 = strs.splice(
+		out_,
+		range_pool.at(loop_).head,
+		0,
+		brief4.hold(strs.from_places(before)),
+	)
+	return hoist__filter(out_, loop_)
+}
+
+pub func hoist__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const x = ints.at(made, j)
+			const y = value
+			if (ints.length(reg_off_at_rec_pool.at(y).at) - ints.length(reg_off_at_rec_pool.at(x).at)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func hoist__filter = (int list, int loop_, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.place_at(list, i)
+		const i2 = i
+		if l != 1 || i2 < range_pool.at(loop_).head {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// Read d<to> for d<from> from `start` on, up to the arithmetic that
+//  overwrites d<from>; false (nothing changed) when there is none.
+pub func replace_reads = (int lines, int start, string from, int to, out bool) {
+	var edits = List<int>()
+	const name = regexes.compile("\\b[bhsdqv]\{from}\\b", "")
+	{
+		var i = start
+		while i < strs.length(lines); i += 1 {
+			const line = code(strs.at(lines, i))
+			if line == "" {
+				continue
+			}
+			if regexes.test(
+				LABEL_RE__build_aarch64_asm_field_licm,
+				line,
+			) || regexes.test(JUMP_RE__build_aarch64_asm_field_licm, line) || regexes.test(ENDS_RE, line) || regexes.test(CALL_RE__build_aarch64_asm_field_licm, line) {
+				return false
+			}
+			if !regexes.test(name, line) {
+				continue
+			}
+			const op = regexes.exec(FP_OP_RE, line)
+			const lent_op = LentStrs(id = op)
+			if op == 0 {
+				return false
+			}
+			edits.push(new_tuple_ns(
+				i,
+				strs.place("\{strs.at(op, 1)} \{strs.at(op, 2)}, \{regexes.replace(regexes.compile("\\bd\{from}\\b", "g"), strs.at(op, 3), "d\{to}")}"),
+			))
+			if strs.at(op, 2) == "d\{from}" {
+				var i2 = 0
+				while i2 < edits.length; i2 += 1 {
+					const parts_ = edits.at_or(i2, 0)
+					const k = tuple_ns_pool.at(parts_).f0
+					const int text = tuple_ns_pool.at(parts_).f1
+					strs.set_place(lines, k, text)
+				}
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+// Drop the register moves nothing reads from the loops headed by `labels`:
+//  the staging moves of the compares and loads that changed.
+pub func drop_dead_moves = (int chunk, List<int> labels, out int) {
+	var chunk2 = chunk
+	while true {
+		const a = analyze_cfg(strs.join(chunk2, "\n"))
+		if a == 0 {
+			return chunk2
+		}
+		const after_ = live_after_lines(a)
+		const lent_after_ = LentInts(id = after_)
+		var dead = Dict()
+		var brief1 = LentStrs(id = 0)
+		const list = call_free_loops(brief1.hold(cold_blocks_lines__map(chunk2)))
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const l = ints.at(list, i)
+			if !labels.contains(strs.find_place(code(strs.at(chunk2, range_pool.at(l).head)))) {
+				continue
+			}
+			{
+				var i2 = range_pool.at(l).head + 1
+				while i2 < range_pool.at(l).back; i2 += 1 {
+					const mov = regexes.exec(
+						regex(423, "^mov (x\\d+), (?:x\\d+|#-?\\d+)$", ""),
+						code(strs.at(chunk2, i2)),
+					)
+					const lent_mov = LentStrs(id = mov)
+					const live = ints.at(after_, i2)
+					if mov != 0 && live != 0 && !xw_live(live, strs.at(mov, 1)) {
+						dead.add_id(i2)
+					}
+
+				}
+			}
+		}
+		if dead.size() == 0 {
+			return chunk2
+		}
+		chunk2 = drop_dead_moves__filter(chunk2, dead)
+
+	}
+	return 0
+}
+
+pub func drop_dead_moves__filter = (int list, Dict dead, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const _ = strs.at(list, i).copy()
+		const i2 = i
+		if !dead.has_id(i2) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// field_licm over lines: returns `input` itself when nothing changed.
+pub func field_licm_lines = (int input, out int) {
+	if !field_licm_on {
+		return input
+	}
+	const out_ = strs.brief(strs.new())
+	var changed = false
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		var chunk = strs.brief(strs.slice(input, start, end))
+		const facts = read_param_fields(chunk)
+		const lent_facts = LentDict(id = facts)
+		if field_licm_lines__some(chunk) {
+			// Each round moves what one loop allows; the next sees its result.
+			var tried = Dict()
+			var moved_loops = List<int>()
+			while true {
+				var brief1 = LentStrs(id = 0)
+				const loops = call_free_loops(brief1.hold(cold_blocks_lines__map(chunk)))
+				const next = field_licm_lines__find(loops, tried, chunk)
+				if next == 0 {
+					break
+				}
+				const label = code(strs.at(chunk, range_pool.at(next).head))
+				tried.add_id(strs.place(label))
+				const moved = hoist(chunk, next, facts)
+				if moved != 0 {
+					chunk = moved
+					changed = true
+					moved_loops.push(strs.place(label))
+				}
+
+			}
+			if moved_loops.length != 0 {
+				chunk = drop_dead_moves(chunk, moved_loops)
+			}
+		}
+		var i2 = 0
+		while i2 < strs.length(chunk); i2 += 1 {
+			const l = strs.place_at(chunk, i2)
+			strs.push_place(out_, l)
+		}
+	}
+	return (if changed -> out_ else -> input)
+}
+
+pub func field_licm_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(JUMP_RE__build_aarch64_asm_field_licm, code(l)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func field_licm_lines__find = (int list, Dict tried, int chunk, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if !tried.has_id(strs.find_place(code(strs.at(chunk, range_pool.at(l).head)))) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

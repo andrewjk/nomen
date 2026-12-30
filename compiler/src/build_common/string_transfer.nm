@@ -1,0 +1,46 @@
+import System
+import nodes
+import runtime
+
+// Whether `fn` is a monomorphized clone of a GENERIC body. Its `mv T`
+// parameters were checked against the generic `T`, where the string-transfer
+// convention is invisible — the body is written for the generic copy
+// convention (`Buffer<T>.store(i, mv T value)` may forward the same value
+// twice, e.g.), so when `T` instantiates to `string` those parameters keep
+// the copy convention. Generic monos are recognized by their owner struct's
+// recorded `source_type_args` (methods) or by a surviving `type_params` list
+// (free generic bodies).
+pub func function_is_generic_mono = (int fn, out bool) {
+	if fn == 0 {
+		return false
+	}
+	if has_number(strs.length_or_none(node_shared_pool.at(fn).type_params)) {
+		return true
+	}
+	const int scope = node_shared_pool.at(fn).scope
+	// `source_type_args`: a MATERIALIZED mono struct. `type_params`: the
+	// generic TEMPLATE (check-time calls resolve to the template with the
+	// type args substituted in place, before the mono clone exists).
+	return !(!has_number(ints.length_or_none(struct_node_pool.at(scope).source_type_args))) || !(!has_number(strs.length_or_none(node_shared_pool.at(scope).type_params)))
+}
+
+// D3 string-transfer convention: whether `fn`'s parameter `param` takes a
+// `mv string` argument as an OWNERSHIP TRANSFER (the callee owns the pair,
+// frees it at its exit, and a consuming `field = mv p` store takes it raw).
+//
+// The convention's exceptions, all deliberate:
+//   - `#init` (auto or custom) keeps the constructor copy convention — its
+//     compiler-stamped `mv string` params strdup into the owned fields, so
+//     the call passes the value raw and no param teardown exists to receive
+//     a transfer.
+//   - generic bodies (and their monos) keep the copy convention — their
+//     `mv T` params were checked against `T` (see function_is_generic_mono).
+//   - nullable strings (`string?`) keep the copy convention: the in-band
+//     null makes "owns a buffer" conditional, and the field stores already
+//     handle the null pair.
+pub func param_is_string_transfer = (int fn, int param, out bool) {
+	if !node_shared_pool.at(param).is_moved || (node_pool.at(fn).name as int) == N_983 || function_is_generic_mono(fn) {
+		return false
+	}
+	return (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(param).type_) != TRI_TRUE && type_is_array(node_pool.at(param).type_) != TRI_TRUE && !type_pool.at(node_pool.at(param).type_).is_ref && !type_pool.at(node_pool.at(param).type_).is_nullable
+}

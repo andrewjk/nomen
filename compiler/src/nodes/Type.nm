@@ -1,0 +1,77 @@
+import System
+import runtime
+
+pub func new_type = (
+	int name,
+	bool is_static = false,
+	bool is_array = false,
+	int length = 0,
+	out int
+) {
+	const built = type_pool.add(Type())
+	type_pool.edit(built).name = name as int32
+	type_pool.edit(built).is_static = is_static
+	type_set_is_array(built, is_array)
+	type_pool.edit(built).length = length as int32
+	return built
+}
+
+// True when this type is an array (stack or heap). Reads from
+// `storage_kind`. Setting `is_array = true` promotes a plain type to a
+// `stack_array` (or leaves a `heap_array` as heap). Setting it to a
+// falsy value demotes any array form back to a plain type.
+pub func type_is_array = (int this, out int) {
+	return (if (type_pool.at(this).storage_kind as int) == N_stack_array || (type_pool.at(this).storage_kind as int) == N_heap_array -> TRI_TRUE else -> 0)
+}
+
+pub func type_set_is_array = (int this, bool v) {
+	if v {
+		if (type_pool.at(this).storage_kind as int) != N_heap_array {
+			type_pool.edit(this).storage_kind = N_stack_array as int32
+		}
+	} else {
+		if (type_pool.at(this).storage_kind as int) == N_stack_array || (type_pool.at(this).storage_kind as int) == N_heap_array {
+			type_pool.edit(this).storage_kind = 0
+		}
+	}
+}
+
+// True when `is_array` denotes the generic heap `Array<T>` struct, as
+// opposed to a raw `T[]`/`T[N]` stack array or an array-literal VALUE.
+// Reads from `storage_kind`. Setting `is_array_heap = true` makes the
+// type a `heap_array`; setting it falsy while an array demotes it to a
+// `stack_array`.
+pub func type_is_array_heap = (int this, out int) {
+	return (if (type_pool.at(this).storage_kind as int) == N_heap_array -> TRI_TRUE else -> 0)
+}
+
+pub func type_set_is_array_heap = (int this, bool v) {
+	if v {
+		type_pool.edit(this).storage_kind = N_heap_array as int32
+	} else {
+		if (type_pool.at(this).storage_kind as int) == N_heap_array {
+			type_pool.edit(this).storage_kind = N_stack_array as int32
+		}
+	}
+}
+
+// A non-mv, non-escaping borrow view of a container's contents
+// (e.g. `view string` = a (ptr, len) slice into a string's buffer).
+// Views are not auto-freed (they own no heap) and may not escape the
+// scope of their source — enforced by the existing borrow machinery.
+// Reads from `storage_kind`. Setting `is_view = true` makes the type a
+// `view` (clearing any array form, since views own nothing); setting it
+// falsy clears the view kind.
+pub func type_is_view = (int this, out int) {
+	return (if (type_pool.at(this).storage_kind as int) == N_view -> TRI_TRUE else -> 0)
+}
+
+pub func type_set_is_view = (int this, bool v) {
+	if v {
+		type_pool.edit(this).storage_kind = N_view as int32
+	} else {
+		if (type_pool.at(this).storage_kind as int) == N_view {
+			type_pool.edit(this).storage_kind = 0
+		}
+	}
+}

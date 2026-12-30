@@ -1,0 +1,82 @@
+import System
+import nodes
+import runtime
+
+// Whether any field (recursively, through nested mv value structs)
+// is an owned `string`. Shared by BOTH backends' mv-Buffer element
+// specialization (the slot deep-copies strdup'd strings, so a
+// string-field element is mv even when `struct_needs_destroy`
+// ignores string-only locals) — the C comment in
+// owning_buffer_specialize records the divergence this once caused.
+// `ref` and `view T` fields are skipped: a ref aliases the caller's
+// storage and a view's byte copy owns nothing.
+pub func has_string_fields = (int node, int status, out bool) {
+	const int list = node_extra_pool.at(node).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if type_pool.at(node_pool.at(field).type_).is_ref {
+			continue
+		}
+		if type_is_view(node_pool.at(field).type_) == TRI_TRUE {
+			continue
+		}
+		if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(field).type_) != TRI_TRUE {
+			return true
+		}
+		const field_struct = has_string_fields__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((node_pool.at(field).type_ as int)).name,
+		))
+		if field_struct != 0 && !node_extra_pool.at(field_struct).is_class && has_string_fields(
+			field_struct,
+			status,
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func has_string_fields__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !struct_node_pool.at(s).is_simple_type && !node_extra_pool.at(s).is_generic {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// STRUCT_PLAN_3 B1 cutover: whether this struct's plain `string` fields are
+// uniformly heap-owned under the declared-mv contract (ctor strdup's the
+// seed, stores strdup non-heap RHS, scope-exit destroy frees them
+// unconditionally). Compiler-generated tuple / anonymous structs are
+// excluded: their element lifecycle stays record/binding-based (destructured
+// bindings and tuple-var records take the string fields over; the temp is a
+// carrier), so the blanket strdup/destroy would leak or double-free.
+pub func owns_strings_uniformly = (int node, out bool) {
+	return node_extra_pool.at(node).is_owning && !strs.text(node_pool.at(node).name).starts_with("_Tuple_") && !strs.text(node_pool.at(node).name).starts_with("_Anon_")
+}
+
+// The DIRECT `string` fields of a value struct (nested struct fields are not
+// descended into — nested string fields are outside the per-field ownership
+// tracking everywhere else too). Used by the return-boundary normalization:
+// the returned struct's unrecorded fields are strdup'd so the value the
+// caller receives is uniformly heap-owned.
+pub func direct_string_fields = (int node, out int) {
+	return direct_string_fields__filter(node_extra_pool.at(node).fields)
+}
+
+pub func direct_string_fields__filter = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if !type_pool.at(node_pool.at(f2).type_).is_ref && type_is_view(node_pool.at(f2).type_) != TRI_TRUE && type_is_array(node_pool.at(f2).type_) != TRI_TRUE && (type_pool.at((node_pool.at(f2).type_ as int)).name as int) == N_string {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}

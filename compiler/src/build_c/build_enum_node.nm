@@ -1,0 +1,425 @@
+import System
+import build_c::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// The case constructor's result local. Payload parameters keep their Nomen
+//  names, so the local takes a name no Nomen identifier can spell.
+pub const ENUM_CTOR_RESULT = "_nm_enum_result"
+
+pub func build_enum_node = (int node, int status) {
+	// Generic enums are templates — only their monomorphized forms (created
+	// during check, registered as their own EnumNodes) have a concrete layout.
+	if node_extra_pool.at(node).is_generic {
+		return
+	}
+	// Idempotency guard: an enum may be emitted early — pulled to root scope
+	// as a dependency of a monomorphized enum (emit_enum_in_order) — before
+	// the function body that declares it is built (emit_nested_declarations).
+	// Without the guard the typedef would be emitted twice.
+	if status_pool.at(status).emitted_enums == 0 {
+		status_pool.edit(status).emitted_enums = dicts.new() as int32
+	}
+	if dicts.has_id(status_pool.at(status).emitted_enums, node_pool.at(node).name) {
+		return
+	}
+	const unused = dicts.add_id(status_pool.at(status).emitted_enums, node_pool.at(node).name)
+	const text_23 = "// Enum \{strs.text(node_pool.at(node).name)}\n"
+	status_pool.edit(status).headers += text_23
+	const text_24 = "// Enum \{strs.text(node_pool.at(node).name)}\n"
+	status_pool.edit(status).code += text_24
+	// A case mono's single case keeps the BASE enum's tag value (tag_index),
+	// so a mono value's tag compares equal to the base case in match/==.
+	if enum_node_has_associated_data(node) {
+		build_tagged_union_enum(
+			node,
+			status,
+			(int a0, int a1, out string) => build_enum_node__tag_value(node, a0, a1),
+		)
+	} else {
+		build_simple_enum(
+			node,
+			status,
+			(int a0, int a1, out string) => build_enum_node__tag_value(node, a0, a1),
+		)
+	}
+	status_pool.edit(status).headers += "\n"
+	status_pool.edit(status).code += "\n"
+}
+
+pub func build_enum_node__tag_value = (int node, int c, int i, out string) {
+	return (if node_extra_pool.at(c).tag_index != NO_INT && node_extra_pool.at(c).tag_index != i -> "\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c).name)} = \{node_extra_pool.at(c).tag_index}" else -> "\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c).name)}")
+}
+
+// Whether an enum case payload of this type is a REFERENCE value (a class
+// instance pointer or a trait object). Such a payload rides as
+// `struct Tag *` — a by-value `Tag` field would need the full typedef before
+// the enum's header block (and would byte-copy the instance, sharing
+// ownership). The tag form only needs the forward declaration the header
+// already carries, so mono enums referencing user classes order-independently.
+pub func payload_is_reference = (int type_, int status, out bool) {
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE {
+		return false
+	}
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	).at_or(0, 0)
+	if node_extra_pool.at(struct_).is_class {
+		return true
+	}
+	return field_can_displace__find(status_pool.at(status).traits, type_) != 0
+}
+
+// The C declaration spelling for a case payload: a struct member, or (with the
+//  payload's `c_function_name`) the case constructor's parameter.
+pub func payload_c_decl = (int type_, string name, int status, out string) {
+	if payload_is_reference(type_, status) {
+		return "struct \{strs.text(type_pool.at(type_).name)} *\{name}"
+	}
+	return "\{c_type(strs.text(type_pool.at(type_).name))} \{name}"
+}
+
+pub func build_simple_enum = (int node, int status, func(int, int, out string) tag_value) {
+	// Emit the typedef enum only in the header (which the .m includes), so the
+	// definition isn't duplicated between the two files. The typedef name is
+	// mangled on GUI builds (MacTypes collision); the enum constants
+	// (`Name_case`) are plain symbols, unaffected. A case's tag VALUE is its
+	// original declaration index (case monos carry a base-enum tag).
+	const more = "typedef enum { \{strs.join_places(build_simple_enum__map(node_extra_pool.at(node).cases_list, tag_value), ", ")} } \{c_typedef_name(strs.text(node_pool.at(node).name))};\n"
+	status_pool.edit(status).headers += more
+}
+
+pub func build_simple_enum__map = (int list, func(int, int, out string) f, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(strs.place(f(ints.at(list, i), i)))
+	}
+	return mv made
+}
+
+pub func build_tagged_union_enum = (int node, int status, func(int, int, out string) tag_value) {
+	// Tagged-union enums: emit tag typedef + struct typedef only in the header
+	// (the .m includes it), avoiding duplicate definitions across files. Both
+	// the tag enum and the struct typedef names are mangled on GUI builds; the
+	// struct TAG (`struct Foo`) and the case constants stay plain. A case's
+	// tag VALUE is its original declaration index (case monos carry a
+	// base-enum tag, so a mono value matches the base case in match/==).
+	const more = "typedef enum { \{strs.join_places(build_simple_enum__map(node_extra_pool.at(node).cases_list, tag_value), ", ")} } \{c_typedef_name(strs.text(node_pool.at(node).name) + "_tag")};\n"
+	status_pool.edit(status).headers += more
+	const text_94 = "struct \{strs.text(node_pool.at(node).name)};\n"
+	status_pool.edit(status).headers += text_94
+	const text_95 = "typedef struct \{strs.text(node_pool.at(node).name)}\n{\n"
+	status_pool.edit(status).headers += text_95
+	const more2 = "\{c_typedef_name(strs.text(node_pool.at(node).name) + "_tag")} tag;\n"
+	status_pool.edit(status).headers += more2
+	status_pool.edit(status).headers += "union {\n"
+	const int list = node_extra_pool.at(node).cases_list
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		const text_103 = "struct { \{strs.join_places(build_tagged_union_enum__map(node_shared_pool.at(c).params, status), "; ")}\{(if ints.length(node_shared_pool.at(c).params) != 0 -> ";" else -> "")} } _\{strs.text(node_pool.at(c).name)};\n"
+		status_pool.edit(status).headers += text_103
+	}
+	status_pool.edit(status).headers += "} _data;\n"
+	const more3 = "} \{c_typedef_name(strs.text(node_pool.at(node).name))};\n"
+	status_pool.edit(status).headers += more3
+	const int list2 = node_extra_pool.at(node).cases_list
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const c2 = ints.at(list2, i2)
+		const ctor_params = strs.join_places(
+			build_tagged_union_enum__map_2(node_shared_pool.at(c2).params, status),
+			", ",
+		)
+		const ctor = "\{c_typedef_name(strs.text(node_pool.at(node).name))} \{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c2).name)}_init(\{ctor_params})"
+		status_pool.edit(status).headers += "\{ctor};\n"
+		status_pool.edit(status).code += "\{ctor}\n{\n"
+		const more4 = "\{c_typedef_name(strs.text(node_pool.at(node).name))} \{ENUM_CTOR_RESULT};\n"
+		status_pool.edit(status).code += more4
+		const text_118 = "\{ENUM_CTOR_RESULT}.tag = \{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c2).name)};\n"
+		status_pool.edit(status).code += text_118
+		const int list3 = node_shared_pool.at(c2).params
+		var i3 = 0
+		while i3 < ints.length(list3); i3 += 1 {
+			const p = ints.at(list3, i3)
+			if (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_string && !payload_is_reference(
+				node_pool.at(p).type_,
+				status,
+			) {
+				// A string payload is an OWNED copy: strdup the argument so the
+				// enum value's lifetime is independent of the producer's local
+				// (which is freed at its own scope exit). Bitwise assignment
+				// would leave the payload dangling after that free.
+				// Length-based (nomen_str_dup): a payload may hold NUL bytes.
+				const more5 = "\{ENUM_CTOR_RESULT}._data._\{strs.text(node_pool.at(c2).name)}.\{strs.text(node_pool.at(p).name)} = nomen_str_dup(\{c_function_name(strs.text(node_pool.at(p).name))});\n"
+				status_pool.edit(status).code += more5
+			} else {
+				// Scalars and value structs copy by value; a class/trait
+				// payload copies the mv pointer (construction transfers
+				// ownership — see the check-time borrow rejection).
+				const more6 = "\{ENUM_CTOR_RESULT}._data._\{strs.text(node_pool.at(c2).name)}.\{strs.text(node_pool.at(p).name)} = \{c_function_name(strs.text(node_pool.at(p).name))};\n"
+				status_pool.edit(status).code += more6
+			}
+		}
+		status_pool.edit(status).code += "return \{ENUM_CTOR_RESULT};\n"
+		status_pool.edit(status).code += "}\n"
+	}
+	// Ownership helpers, emitted for EVERY data-carrying enum (struct fields
+	// of this enum type call them at the store sites and in
+	// `<Struct>_destroy`, so they must exist regardless of whether the
+	// payloads happen to be mv — the mono call sites don't re-derive
+	// that).
+	const mv_ = true
+	if mv_ {
+		const more7 = "void \{strs.text(node_pool.at(node).name)}_free_payloads(\{c_typedef_name(strs.text(node_pool.at(node).name))}* v);\n"
+		status_pool.edit(status).headers += more7
+		const more8 = "void \{strs.text(node_pool.at(node).name)}_free_payloads(\{c_typedef_name(strs.text(node_pool.at(node).name))}* v)\n{\n"
+		status_pool.edit(status).code += more8
+		var first = true
+		const int list4 = node_extra_pool.at(node).cases_list
+		var i4 = 0
+		while i4 < ints.length(list4); i4 += 1 {
+			const c3 = ints.at(list4, i4)
+			var stmts = List<int>()
+			const int list5 = node_shared_pool.at(c3).params
+			var i5 = 0
+			while i5 < ints.length(list5); i5 += 1 {
+				const p2 = ints.at(list5, i5)
+				const ref_ = payload_is_reference(node_pool.at(p2).type_, status)
+				const tuple_strings = tuple_join_string_fields(node_pool.at(p2).type_, status)
+				switch {
+					case (type_pool.at((node_pool.at(p2).type_ as int)).name as int) == N_string && !ref_ {
+						stmts.push(strs.place("free(v->_data._\{strs.text(node_pool.at(c3).name)}.\{strs.text(node_pool.at(p2).name)}.ptr);"))
+					}
+					case tuple_strings != 0 {
+						// A tuple holding strings owns them.
+						var i6 = 0
+						while i6 < strs.length(tuple_strings); i6 += 1 {
+							const f = strs.at(tuple_strings, i6).copy()
+							stmts.push(strs.place("free(v->_data._\{strs.text(node_pool.at(c3).name)}.\{strs.text(node_pool.at(p2).name)}.\{f}.ptr);"))
+						}
+					}
+					case ref_ {
+						stmts.push(strs.place("\{strs.text(type_pool.at((node_pool.at(p2).type_ as int)).name)}_destroy(v->_data._\{strs.text(node_pool.at(c3).name)}.\{strs.text(node_pool.at(p2).name)});"))
+						stmts.push(strs.place("free(v->_data._\{strs.text(node_pool.at(c3).name)}.\{strs.text(node_pool.at(p2).name)});"))
+					}
+					case _ {
+						// A mv-STRUCT payload owns its heap state (case construction
+						// transfers it — enforce_case_payload_ownership): reclaim it
+						// through the struct's destroy walk — the user `#destroy`
+						// (side effects), the uniformly-heap string fields, and the
+						// nested owned fields recursively — the same treatment a
+						// struct local gets at scope exit (emit_struct_destroys).
+						const p_struct = enum_payload_destroy_struct(p2, status)
+						if p_struct != 0 {
+							const saved = begin_code_scratch(status)
+							emit_struct_destroys(
+								status,
+								p_struct,
+								"v->_data._\{strs.text(node_pool.at(c3).name)}.\{strs.text(node_pool.at(p2).name)}",
+							)
+							const captured = end_code_scratch(status, mv saved)
+							if has_text(text_trim(captured)) {
+								stmts.push(strs.place(text_trim(captured)))
+							}
+							continue
+						}
+						// A nested ENUM-with-data payload owns its own payloads —
+						// walk it recursively through its free_payloads helper (the
+						// blob lives inline in the union).
+						const p_enum = (if has_name(type_pool.at((node_pool.at(p2).type_ as int)).name) -> (if type_is_array(node_pool.at(p2).type_) == TRI_TRUE -> 0 else -> build_tagged_union_enum__find(
+							status_pool.at(status).enums,
+							p2,
+						)) else -> 0)
+						if p_enum != 0 {
+							stmts.push(strs.place("\{strs.text(node_pool.at(p_enum).name)}_free_payloads(&v->_data._\{strs.text(node_pool.at(c3).name)}.\{strs.text(node_pool.at(p2).name)});"))
+						}
+					}
+				}
+			}
+			if stmts.length == 0 {
+				continue
+			}
+			const text_211 = "\{(if first -> "if" else -> "else if")} (v->tag == \{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c3).name)}) {\n\{strs.join_places(stmts, "\n")}\n}\n"
+			status_pool.edit(status).code += text_211
+			first = false
+		}
+		// No owning payloads: the walk is empty (`-Wunused-parameter`).
+		if first {
+			status_pool.edit(status).code += "(void)v;\n"
+		}
+		status_pool.edit(status).code += "}\n"
+		const more9 = "\{c_typedef_name(strs.text(node_pool.at(node).name))} \{strs.text(node_pool.at(node).name)}_copy(\{c_typedef_name(strs.text(node_pool.at(node).name))} src);\n"
+		status_pool.edit(status).headers += more9
+		const more10 = "\{c_typedef_name(strs.text(node_pool.at(node).name))} \{strs.text(node_pool.at(node).name)}_copy(\{c_typedef_name(strs.text(node_pool.at(node).name))} src)\n{\n"
+		status_pool.edit(status).code += more10
+		const more11 = "\{c_typedef_name(strs.text(node_pool.at(node).name))} r = src;\n"
+		status_pool.edit(status).code += more11
+		const int list6 = node_extra_pool.at(node).cases_list
+		var i7 = 0
+		while i7 < ints.length(list6); i7 += 1 {
+			const c4 = ints.at(list6, i7)
+			const int list7 = node_shared_pool.at(c4).params
+			var i8 = 0
+			while i8 < ints.length(list7); i8 += 1 {
+				const p3 = ints.at(list7, i8)
+				const ref_2 = payload_is_reference(node_pool.at(p3).type_, status)
+				const tuple_strings2 = tuple_join_string_fields(node_pool.at(p3).type_, status)
+				switch {
+					case (type_pool.at((node_pool.at(p3).type_ as int)).name as int) == N_string && !ref_2 {
+						const text_237 = "if (r.tag == \{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c4).name)}) { r._data._\{strs.text(node_pool.at(c4).name)}.\{strs.text(node_pool.at(p3).name)} = nomen_str_dup(r._data._\{strs.text(node_pool.at(c4).name)}.\{strs.text(node_pool.at(p3).name)}); }\n"
+						status_pool.edit(status).code += text_237
+					}
+					case tuple_strings2 != 0 {
+						// A tuple holding strings: each copy owns its own.
+						const dups = strs.join_places(
+							build_tagged_union_enum__map_3(tuple_strings2, c4, p3),
+							" ",
+						)
+						const text_242 = "if (r.tag == \{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c4).name)}) { \{dups} }\n"
+						status_pool.edit(status).code += text_242
+					}
+					case !ref_2 {
+						// A mv-STRUCT payload: byte-copying the blob would share the
+						// payload's owned heap state with the source — both deaths
+						// destroy it (free_payloads). Deep-copy through the
+						// payload's `copy` when it has one; an owning payload
+						// WITHOUT a copy story keeps the enum non-deep-copyable
+						// (enum_copy_is_deep reports false — the same posture as
+						// reference payloads) and callers transfer instead.
+						const p_struct2 = enum_payload_deep_copy_struct(p3, status)
+						const p_enum2 = enum_payload_enum(p3, status)
+						if p_enum2 != 0 {
+							const at_ = "r._data._\{strs.text(node_pool.at(c4).name)}.\{strs.text(node_pool.at(p3).name)}"
+							const text_256 = "if (r.tag == \{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c4).name)}) { \{at_} = \{strs.text(node_pool.at(p_enum2).name)}_copy(\{at_}); }\n"
+							status_pool.edit(status).code += text_256
+						}
+						if p_struct2 == 0 {
+							continue
+						}
+						const text_261 = "if (r.tag == \{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c4).name)}) { r._data._\{strs.text(node_pool.at(c4).name)}.\{strs.text(node_pool.at(p3).name)} = \{strs.text(node_pool.at(p_struct2).name)}_copy(&r._data._\{strs.text(node_pool.at(c4).name)}.\{strs.text(node_pool.at(p3).name)}); }\n"
+						status_pool.edit(status).code += text_261
+					}
+				}
+			}
+		}
+		status_pool.edit(status).code += "return r;\n"
+		status_pool.edit(status).code += "}\n"
+	}
+}
+
+pub func build_tagged_union_enum__map = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		made.push(strs.place(payload_c_decl(
+			node_pool.at(p).type_,
+			c_member_name(strs.text(node_pool.at(p).name)),
+			status,
+		)))
+	}
+	return mv made
+}
+
+pub func build_tagged_union_enum__map_2 = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		made.push(strs.place(payload_c_decl(
+			node_pool.at(p).type_,
+			c_function_name(strs.text(node_pool.at(p).name)),
+			status,
+		)))
+	}
+	return mv made
+}
+
+pub func build_tagged_union_enum__find = (int list, int p, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at((node_pool.at(p).type_ as int)).name as int) && enum_node_has_associated_data(e) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_tagged_union_enum__map_each = (int c, int p, string f, out string) {
+	const at_ = "r._data._\{strs.text(node_pool.at(c).name)}.\{strs.text(node_pool.at(p).name)}.\{f}"
+	return "\{at_} = nomen_str_dup(\{at_});"
+}
+
+pub func build_tagged_union_enum__map_3 = (int list, int c, int p, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		made.push(strs.place(build_tagged_union_enum__map_each(c, p, strs.at(list, i))))
+	}
+	return mv made
+}
+
+// Emit the `<Enum>_<case>_init_take` variant the enum-payload in-place
+// tranche (PERF_PLAN item 7) calls at a stamped construction site: the
+// checker proved every string payload's argument is a direct call, and the
+// C backend's string-return convention hands every call result a fresh heap
+// buffer the caller owns — so the take variant assigns each string payload
+// RAW (no strdup; the produced buffer IS the payload, freeing the hoisted
+// `_param_N` temp and its scope-exit free) while every other payload copies
+// exactly like `_init`. An unstamped site keeps calling `_init` (its strdup
+// makes the payload independent of the argument's storage), so both
+// variants coexist.
+//
+// Discovered at construction sites — inside function bodies — so the
+// definition buffers into `status.enum_case_take_definitions` (flushed at
+// file scope by build_root_node, mirroring `box_clone_definitions`) with the
+// prototype in headers. Deduped per TU via `emitted_enum_case_takes`.
+pub func ensure_enum_case_take_c = (int enum_node, int case_index, int status) {
+	const c = ints.at(node_extra_pool.at(enum_node).cases_list, case_index)
+	if c == 0 {
+		return
+	}
+	if status_pool.at(status).emitted_enum_case_takes == 0 {
+		status_pool.edit(status).emitted_enum_case_takes = dicts.new() as int32
+	}
+	const key = "\{strs.text(node_pool.at(enum_node).name)}_\{strs.text(node_pool.at(c).name)}"
+	if dicts.has_id(status_pool.at(status).emitted_enum_case_takes, strs.find_place(key)) {
+		return
+	}
+	const unused = dicts.add_id(status_pool.at(status).emitted_enum_case_takes, strs.place(key))
+	const take = "\{key}_init_take"
+	const ctor_params = strs.join_places(
+		build_tagged_union_enum__map_2(node_shared_pool.at(c).params, status),
+		", ",
+	)
+	const more = "\{c_typedef_name(strs.text(node_pool.at(enum_node).name))} \{take}(\{ctor_params});\n"
+	status_pool.edit(status).headers += more
+	var out_ = List<int>()
+	out_.push(strs.place("\{c_typedef_name(strs.text(node_pool.at(enum_node).name))} \{take}(\{ctor_params})\n{\n"))
+	out_.push(strs.place("\{c_typedef_name(strs.text(node_pool.at(enum_node).name))} \{ENUM_CTOR_RESULT};\n"))
+	out_.push(strs.place("\{ENUM_CTOR_RESULT}.tag = \{strs.text(node_pool.at(enum_node).name)}_\{strs.text(node_pool.at(c).name)};\n"))
+	const int list = node_shared_pool.at(c).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		// A string payload takes its argument's fresh heap buffer raw (the
+		// whole point of the variant); every other payload — scalar, value
+		// struct, class/trait handle — copies exactly like `_init`
+		// (construction transfers mv pointers — see
+		// enforce_case_payload_ownership).
+		out_.push(strs.place("\{ENUM_CTOR_RESULT}._data._\{strs.text(node_pool.at(c).name)}.\{strs.text(node_pool.at(p).name)} = \{c_function_name(strs.text(node_pool.at(p).name))};\n"))
+	}
+	out_.push(strs.place("return \{ENUM_CTOR_RESULT};\n"))
+	out_.push(N_1435)
+	const more_365 = strs.join_places(out_, "")
+	if status_pool.at(status).enum_case_take_definitions == NO_STR {
+		status_pool.edit(status).enum_case_take_definitions = ""
+	}
+	status_pool.edit(status).enum_case_take_definitions += more_365
+}

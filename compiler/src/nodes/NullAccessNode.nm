@@ -1,0 +1,30 @@
+import System
+import runtime
+
+// ERRORS_PLAN (nullable chaining): `a?.b` — a member access that
+// short-circuits on a nullable target. The result is `field-type?`: null
+// when the target is null, the member otherwise. Chains repeat the
+// operator (`a?.b?.c`), may run through plain `.` steps (`a?.b.c`), and
+// may end in a METHOD call (`a?.m(args)` — `access` is an
+// AccessFunctionCallNode; the checker checks the guarded call and stores
+// its wrapper in `call` so the builders emit the checked node verbatim).
+//
+// A chain is a nullable VALUE: null is in-band for strings (the fat zero
+// pair) and rides the companion `_has` flag for scalars/structs — the
+// same representations a nullable call result uses, so a chain lowers
+// anywhere a nullable value is consumed (declarations, assignments,
+// returns, arguments) as well as in the coalesce/test forms (`chain ??
+// fallback`, `chain == / != null`).
+pub func new_null_access_node = (int start, int target, int access, int type_ = 0, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "null_access"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	node_pool.edit(built).target = target as int32
+	node_pool.edit(built).access = access as int32
+	node_pool.edit(built).type_ = ((if type_ != 0 -> type_ else -> new_type(1))) as int32
+	return built
+}

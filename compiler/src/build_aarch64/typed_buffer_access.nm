@@ -1,0 +1,195 @@
+import System
+import build_c::utils
+import nodes
+import runtime
+
+// A Buffer element type → its typed accessor pair's suffix.
+pub var TYPED_SUFFIX = 0
+
+pub func init_build_aarch64_typed_buffer_access = () {
+	TYPED_SUFFIX = dicts.of_pairs(
+		N_float,
+		N_float,
+		N_int,
+		N_int,
+		N_int64,
+		N_int,
+		N_uint64,
+		N_int,
+		N_uint32,
+		N_u32,
+		N_uint8,
+		N_u8,
+	)
+}
+
+pub func buffer_element = (int type_, out string) {
+	if type_ == 0 || type_is_array(type_) == TRI_TRUE || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_pointer {
+		return NO_STR.copy()
+	}
+	if (type_pool.at(type_).name as int) == N_Buffer {
+		return (if ints.length_or_none(type_pool.at(type_).type_args) == 1 -> strs.text(type_pool.at(ints.at(
+			type_pool.at(type_).type_args,
+			0,
+		)).name).copy() else -> NO_STR.copy())
+	}
+	if strs.text(type_pool.at(type_).name).starts_with("Buffer_") {
+		return text_slice(strs.text(type_pool.at(type_).name), "Buffer_".length)
+	}
+	return NO_STR.copy()
+}
+
+pub func is_library__build_aarch64_typed_buffer_access = (int node, out bool) {
+	return (node_shared_pool.at(node).is_library as int) == TRI_TRUE
+}
+
+// Rewrite Buffer's public scalar accessors to their typed twins before the
+// aarch64 build: `b.load(i)` on a `Buffer<float>` becomes `b.load_float(i)`
+// and `b.set(i, v)` becomes `b.store_float(i, v)` (likewise `int`/`uint32`
+// elements). On a scalar element they are the same operation — `set` has no
+// displaced value to reclaim — so user code gets the typed pair's inline
+// strided load/store, call-free loop analysis and NEON vectorization, which
+// key on the typed names. Only user code is rewritten. The rewrite runs after the check, so `internal`
+// visibility no longer applies. Returns the undo: the tree is shared, and
+// another backend built from it (JS has no typed pair) needs the originals.
+pub func type_buffer_accesses = (int root, out int) {
+	const undo = ints.new()
+	// The build's struct list fills during the build, so find the Buffer
+	// declarations (the template and its monomorphizations) in the tree.
+	var buffers = Dict()
+	type_buffer_accesses__find_buffers(ref buffers, root, 0)
+	var seen = Dict()
+	// `load` returns its slot by reference: a call whose result is written
+	// through (an assignment target, or a `ref` argument) keeps it, since
+	// `load_T` returns a copy.
+	var written = Dict()
+	type_buffer_accesses__visit(ref seen, ref written, buffers, undo, root)
+	return brief_held(hold(32, ints.with(ints.new(), undo), 0))
+}
+
+pub func type_buffer_accesses__find_buffers = (ref Dict buffers, int node, int depth) {
+	const int list = node_shared_pool.at(node).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		switch {
+			case (node_pool.at(child).node_type as int) == N_struct {
+				const st = child
+				if (node_pool.at(st).name as int) == N_Buffer || strs.text(node_pool.at(st).name).starts_with("Buffer_") {
+					buffers.set_id(node_pool.at(st).name, st)
+				}
+			}
+			case depth < 2 && node_shared_pool.at(child).statements != 0 {
+				type_buffer_accesses__find_buffers(ref buffers, child, depth + 1)
+			}
+		}
+	}
+}
+
+pub func type_buffer_accesses__note_written = (ref Dict written, int node) {
+	if (node_pool.at(node).node_type as int) == N_assign {
+		written.add_id(node_pool.at(node).left_value)
+	}
+	const call = (if (node_pool.at(node).node_type as int) == N_access -> (node_pool.at(node).access as int) else -> (if (node_pool.at(node).node_type as int) == N_func_call -> node else -> 0))
+	if node_shared_pool.at(call).params != 0 && has_number(ints.length_or_none(node_extra_pool.at(call).ref_param_indices)) {
+		const int list = node_extra_pool.at(call).ref_param_indices
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const i2 = ints.number_at(list, i)
+			if ints.at(node_shared_pool.at(call).params, i2) != 0 {
+				written.add_id(ints.at(node_shared_pool.at(call).params, i2))
+			}
+		}
+	}
+}
+
+pub func type_buffer_accesses__find = (int list, int typed, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if typed == (node_pool.at(f2).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func type_buffer_accesses__each = (int call, int name, int resolved_function) {
+	node_pool.edit(call).name = name as int32
+	node_pool.edit(call).resolved_function = resolved_function as int32
+}
+
+pub func type_buffer_accesses__visit = (
+	ref Dict seen,
+	ref Dict written,
+	Dict buffers,
+	int undo,
+	int node
+) {
+	var kept = 0
+	if node == 0 || node == 0 || seen.has_id(node) {
+		return
+	}
+	seen.add_id(node)
+	// User code only: the System library's own Buffer calls keep the
+	// code they were tuned for.
+	if ((node_pool.at(node).node_type as int) == N_func || (node_pool.at(node).node_type as int) == N_struct) && is_library__build_aarch64_typed_buffer_access(node) {
+		return
+	}
+	type_buffer_accesses__note_written(ref written, node)
+	if (node_pool.at(node).node_type as int) == N_access && !written.has_id(node) {
+		const access = node
+		const int call = node_pool.at(access).access
+		if (node_pool.at(call).node_type as int) == N_access_func && (((node_pool.at(call).name as int) == N_load && ints.length(node_shared_pool.at(call).params) == 1) || ((node_pool.at(call).name as int) == N_set && ints.length(node_shared_pool.at(call).params) == 2)) {
+			const target_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(access).target)
+			const elem = buffer_element(target_type)
+			const suffix = (if has_text(elem) -> strs.text(dicts.get_id(
+				TYPED_SUFFIX,
+				strs.find_place(elem),
+			)).copy() else -> NO_STR.copy())
+			if has_text(suffix) && target_type != 0 {
+				const typed = "\{(if (node_pool.at(call).name as int) == N_load -> "load" else -> "store")}_\{suffix}"
+				// The monomorphized struct's method, as the checker resolves
+				// a written `load_float` (the generic template's would
+				// expand its raw body instead of the strided fast path).
+				const func_ = type_buffer_accesses__find(
+					node_extra_pool.at((if keep(
+						ref kept,
+						buffers.get_id(strs.find_place("Buffer_\{elem}")),
+					) != 0 -> kept else -> buffers.get_id(N_Buffer))).functions,
+					strs.find_place(typed),
+				)
+				if func_ != 0 {
+					const int name = node_pool.at(call).name
+					const int resolved_function = node_pool.at(call).resolved_function
+					ints.push(
+						undo,
+						hold(
+							31,
+							ints.list(call, resolved_function),
+							strs.with_place(strs.new(), name),
+						),
+					)
+					node_pool.edit(call).name = strs.place(typed) as int32
+					node_pool.edit(call).resolved_function = func_ as int32
+				}
+			}
+		}
+	}
+	var brief1 = LentStrs(id = 0)
+	const list = child_nodes(node, brief1.hold(strs.of_places(N_parent, N_scope)))
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		type_buffer_accesses__visit(ref seen, ref written, buffers, undo, child)
+	}
+}
+
+pub func type_buffer_accesses__each_ = (int undo) {
+	var i = 0
+	while i < ints.length(undo); i += 1 {
+		const u = ints.at(undo, i)
+		call_held__v(u)
+	}
+}

@@ -1,0 +1,112 @@
+import System
+import runtime
+
+// Raw-block classification helpers.
+//
+// The block's own nature lives on the `RawNode` (`is_c` for companion-C,
+// `scope` for file scope) — spelled on the opener, `#raw("c", "file")`. Target
+// selection is the `#if META.arch` fold (docs/COMPTIME.md stage 5), so
+// every raw node reaching these helpers already belongs to the current target.
+// Whether a raw node is companion-compiled C source (`#raw("c")`).
+pub func raw_node_is_companion_c = (int node, out bool) {
+	return !(!raw_node_pool.at(node).is_c)
+}
+
+pub func find_use_c_mixed_body = (int func_, out int) {
+	var kept = 0
+	var has_use_c = false
+	var drops = List<int>()
+	const int list = node_shared_pool.at(func_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		if (node_pool.at(stmt_).node_type as int) != N_raw {
+			drops.push(make_use_c_mixed_body_dropped_start(
+				dropped = N_statement,
+				start = node_pool.at(stmt_).start,
+			))
+			continue
+		}
+		if raw_node_pool.at(stmt_).is_c {
+			has_use_c = true
+			continue
+		}
+		// An unmarked block emits inline assembly on aarch64 — dropped when
+		// the body goes to the companion.
+		drops.push(make_use_c_mixed_body_dropped_start(
+			dropped = N_1138,
+			start = node_pool.at(stmt_).start,
+		))
+	}
+	if !has_use_c {
+		// No whole-body replacement is in play — but a `#c` block can still
+		// sit NESTED inside control flow. There the aarch64 backend emits
+		// the body as assembly and block-scope C has no inline splice: the
+		// block never reaches the companion (found the hard way building
+		// Window.run's resize stamping — see the build-side backstop in
+		// build_raw_node).
+		return find_nested_use_c_block(node_shared_pool.at(func_).statements)
+	}
+	return (if keep(ref kept, drops.at_or(0, 0)) != 0 -> kept else -> 0)
+}
+
+// Descend into nested control-flow statements and report the first
+// block-scope `#c` raw block. Nested functions are boundaries — their
+// bodies get their own check pass (their own find_use_c_mixed_body run).
+// File-scope blocks (`#raw(…, "file")`) are exempt: file-scope C hoists to
+// the companion's file scope and emits wherever the carrier function sits
+// (the blessed pattern for delegate IMPs and registries).
+pub func find_nested_use_c_block = (int statements, out int) {
+	var found_ = 0
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const stmt_ = ints.at(statements, i)
+		find_nested_use_c_block__visit(ref found_, mixed.node(stmt_))
+	}
+	return found_
+}
+
+pub func find_nested_use_c_block__visit = (ref int found_, int value) {
+	if found_ != 0 || !mixed.truthy(value) || mixed.kind_at(value) != N_object {
+		return
+	}
+	if mixed.is_array(value) {
+		const list = mixed.items(value)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const item = ints.at(list, i)
+			find_nested_use_c_block__visit(ref found_, item)
+		}
+		return
+	}
+	const n = mixed.as_node(value)
+	if node_pool.at(n).node_type == 0 {
+		return
+	}
+	// Nested functions are checked on their own pass.
+	if (node_pool.at(n).node_type as int) == N_func || (node_pool.at(n).node_type as int) == N_struct || (node_pool.at(n).node_type as int) == N_trait {
+		return
+	}
+	if (node_pool.at(n).node_type as int) == N_raw {
+		const raw = n
+		if raw_node_pool.at(raw).is_c && (node_shared_pool.at(raw).scope_text as int) != N_file {
+			found_ = make_use_c_mixed_body_dropped_start(
+				dropped = N_3001,
+				start = node_pool.at(n).start,
+			)
+		}
+		return
+	}
+	const record = value
+	const list2 = object_keys(record)
+	const lent_list2 = LentStrs(id = list2)
+	var i2 = 0
+	while i2 < strs.length(list2); i2 += 1 {
+		const key = strs.place_at(list2, i2)
+		if key == N_parent || key == N_scope || key == N_node_type {
+			continue
+		}
+		find_nested_use_c_block__visit(ref found_, object_get(record, key))
+	}
+}

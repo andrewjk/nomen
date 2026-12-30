@@ -1,0 +1,232 @@
+import System
+import build_common
+import runtime
+
+// True when a call names at least one of its arguments (`f(x = 1)`).
+pub func has_named_args = (int names_, out bool) {
+	return names_ != 0 && has_named_args__some(names_)
+}
+
+pub func has_named_args__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const n = strs.place_at(list, i)
+		if n != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// The parameter slot each argument fills (positional arguments in order,
+// named ones by name), or an error message. `params` excludes `self`.
+// Shared by overload resolution (which only needs to know whether a
+// candidate fits) and bind_named_args.
+pub func named_arg_slots = (int params, int names_, int arg_count, string func_name, out int) {
+	if named_arg_slots__some(params) {
+		return mixed.text_at(strs.place("Named arguments can't be used with a variadic function: \{func_name}"))
+	}
+	const slots = ints.brief(ints.new())
+	var filled = Dict()
+	var seen_named = false
+	{
+		var i = 0
+		while i < arg_count; i += 1 {
+			const name_place = strs.place_at(names_, i)
+			const name = strs.text(name_place).copy()
+			var slot = NO_INT
+			if name_place == 0 {
+				if seen_named {
+					return mixed.text_at(strs.place("A positional argument can't follow a named one in a call to: \{func_name}"))
+				}
+				if i >= ints.length(params) {
+					return mixed.text_at(strs.place("Too many parameters for function: \{func_name}"))
+				}
+				slot = i
+			} else {
+				seen_named = true
+				slot = named_arg_slots__find_index(params, name_place)
+				if slot < 0 {
+					return mixed.text_at(strs.place("Unknown parameter '\{name}' for function: \{func_name}"))
+				}
+				if filled.has_id(slot) {
+					return mixed.text_at(strs.place("Parameter '\{name}' is given more than once"))
+				}
+			}
+			filled.add_id(slot)
+			ints.push(slots, slot)
+
+		}
+	}
+	{
+		var i2 = 0
+		while i2 < ints.length(params); i2 += 1 {
+			if !filled.has_id(i2) && parameter_node_pool.at(ints.at(
+				params,
+				i2,
+			)).default_value == 0 {
+				return mixed.text_at(strs.place("Missing argument for parameter '\{strs.text(node_pool.at(ints.at(params, i2)).name)}' of function: \{func_name}"))
+			}
+
+		}
+	}
+	return mixed.ints(slots, KIND_NUMBER)
+}
+
+pub func named_arg_slots__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if parameter_node_pool.at(p).is_variadic {
+			return true
+		}
+	}
+	return false
+}
+
+pub func named_arg_slots__find_index = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if name == (node_pool.at(p).name as int) {
+			return i
+		}
+	}
+	return -1
+}
+
+// Put a call's arguments in parameter order: named arguments move to their
+// parameter's slot and every unfilled slot takes the parameter's default
+// (named_arg_slots has already required one). The per-argument `ref`/`mv`/
+// `swap` stamps follow their argument. A no-op for a call with no names;
+// clears `param_names` once done, so a second visit (generic specialization,
+// then the ordinary check) leaves the call as it is.
+pub func bind_named_args = (int node, int func_, int status, out bool) {
+	if !has_named_args(node_extra_pool.at(node).param_names) {
+		put_node_param_names(node, 0)
+		return true
+	}
+	const int names_ = node_extra_pool.at(node).param_names
+	put_node_param_names(node, 0)
+	// A function value's parameter names aren't part of its type, so a call
+	// through one — or through a lambda bound to a name, which is a value
+	// too — takes its arguments by position.
+	if ((node_pool.at(node).node_type as int) == N_func_call && function_call_node_pool.at(node).is_func_param) || function_node_pool.at(func_).is_closure {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"named_arguments_need_direct_call",
+			"Named arguments need a direct call — '\{strs.text(node_pool.at(node).name)}' is a function value",
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	const params = copy_protocol_method__filter(node_shared_pool.at(func_).params)
+	const lent_params = LentInts(id = params)
+	const slots = named_arg_slots(
+		params,
+		names_,
+		ints.length(node_shared_pool.at(node).params),
+		strs.text(node_pool.at(node).name).copy(),
+	)
+	if mixed.kind_at(slots) == N_string {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"named_argument_mismatch",
+			strs.text(mixed.text_place(slots)).copy(),
+			node_pool.at(node).start,
+		)
+		return false
+	}
+	// Drop trailing defaults nothing names: the ordinary trailing-default
+	// fill adds them, as it does for a positional call.
+	var length = ints.length(params)
+	while length > 0 && !(mixed.index_of(slots, mixed.number(length - 1)) >= 0) {
+		length -= 1
+	}
+	const args = ints.new()
+	{
+		var i = 0
+		while i < length; i += 1 {
+			const from = mixed.index_of(slots, mixed.number(i))
+			ints.push(
+				args,
+				(if from >= 0 -> ints.at(
+					node_shared_pool.at(node).params,
+					from,
+				) else -> (parameter_node_pool.at(ints.at(params, i)).default_value as int)),
+			)
+
+		}
+	}
+	// They still run in the order written (SPEC, "Named Arguments").
+	const order_ = ints.duplicate(mixed.as_array(slots, KIND_NUMBER))
+	{
+		var i2 = 0
+		while i2 < length; i2 += 1 {
+			if !(mixed.index_of(slots, mixed.number(i2)) >= 0) {
+				ints.push(order_, i2)
+			}
+
+		}
+	}
+	if bind_named_args__some(order_) {
+		put_node_written_order(node, order_)
+	}
+	put_node_ref_param_indices(
+		node,
+		bind_named_args__remap(slots, node_extra_pool.at(node).ref_param_indices),
+	)
+	put_node_move_param_indices(
+		node,
+		bind_named_args__remap(slots, node_extra_pool.at(node).move_param_indices),
+	)
+	if node_extra_pool.at(node).swap_params != 0 {
+		put_node_swap_params(
+			node,
+			tuple_nh_dict(bind_named_args__map_2(
+				tuple_nh_entries(node_extra_pool.at(node).swap_params),
+				slots,
+			)),
+		)
+	}
+	put_node_params(node, args)
+	return true
+}
+
+pub func bind_named_args__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const slot = ints.number_at(list, i)
+		const i2 = i
+		if slot != i2 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func bind_named_args__map = (int list, int slots, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.number_at(list, i)
+		ints.push(made, mixed.as_number(mixed.item(slots, i2)))
+	}
+	return made
+}
+
+pub func bind_named_args__remap = (int slots, int indices, out int) {
+	return (if indices != 0 -> bind_named_args__map(indices, slots) else -> 0)
+}
+
+pub func bind_named_args__map_2 = (List<int> list, int slots, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const k = tuple_nh_pool.at(parts_).f0
+		const int v = tuple_nh_pool.at(parts_).f1
+		made.push(new_tuple_nh(mixed.as_number(mixed.item(slots, k)), v))
+	}
+	return mv made
+}

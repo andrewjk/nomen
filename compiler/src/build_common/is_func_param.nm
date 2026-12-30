@@ -1,0 +1,8 @@
+import System
+import runtime
+
+// Whether a parameter takes a function. `func ()` has neither parameters
+//  nor a result: only its type says so.
+pub func is_func_param = (int param, out bool) {
+	return node_extra_pool.at(param).func_params != 0 || node_extra_pool.at(param).func_return_type != 0 || (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_func
+}

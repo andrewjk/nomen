@@ -1,0 +1,764 @@
+import System
+import runtime
+
+// HACK: Just loading everything into a single big source file for now
+// TODO: Retain line numbers!!
+pub const DEFAULT_LIB_REL = "../../core/src"
+// Computed lazily, not at module load: this module is also bundled into the
+// editor extension (CommonJS), where `import.meta.url` is undefined and
+// evaluating it would crash activation. Only `join()` needs it.
+pub var default_lib_path = NO_STR.copy()
+// The program's `src/` module dir for the current test compile, if any. Files
+// under it get their `main` stripped by `add_source`.
+pub var test_src_dir = NO_STR.copy()
+// The project's installed dependencies for the current compile (see
+// packages.ts). `import <Dependency>` resolves against the package's module
+// root instead of the importing folder.
+pub var current_packages = 0
+
+pub func join = (string entry_file_path, int lib_path = 0, int options = 0, out string) {
+	const folder_path = path_dirname(entry_file_path)
+	const file_path = path_basename(entry_file_path)
+	const inputs = dicts.new()
+	const lent_inputs = LentDict(id = inputs)
+	// Every real file in the graph, by resolved absolute path. A file is
+	// marked BEFORE its imports are processed, so self-imports and mutual
+	// imports (A imports B imports A) terminate instead of recursing
+	// forever — each file is walked exactly once.
+	const visited = dicts.new()
+	const lent_visited = LentDict(id = visited)
+	var brief1 = LentStrs(id = 0)
+	const resolved_lib_path = (if has_name(lib_path) -> path_resolve(brief1.hold(strs.of_places(
+		lib_path,
+		N_src,
+	))) else -> fallback_lib_path())
+	// Key the entry as `./<name>` so that a sibling's `import <name>` (which
+	// resolves to the same key) finds it already inlined instead of re-reading
+	// and duplicating the entry's declarations.
+	const for_test = (if join_options_pool.at(options).for_test != 0 -> (join_options_pool.at(options).for_test as int) == TRI_TRUE else -> file_path.ends_with(".test.nm"))
+	const prev_test_src_dir = test_src_dir.copy()
+	const prev_packages = current_packages
+	test_src_dir = (if for_test -> resolve_src_module(folder_path) else -> NO_STR.copy())
+	current_packages = packages_for(strs.place(entry_file_path))
+	add_source(folder_path, "./\{file_path}", inputs, strs.place(resolved_lib_path), visited)
+	// A folder is a module: every sibling `.nm` file's `pub` declarations are
+	// visible to the entry without an explicit `import`, mirroring how the
+	// System library concatenates its own files. Pull in every other file in
+	// the entry's folder so cross-file references resolve. A `*.test.nm`
+	// entry is exempt: test files are STANDALONE programs (the harness adds
+	// its own `main`), so gathering their folder's siblings would inline the
+	// whole suite into every file's build — quadratic compile weight (for a
+	// 24-file suite the joined source grew 4x) and an OOM for `nomen test`.
+	// Tests import what they need explicitly (plus the `src/` module via
+	// `for_test` below), exactly like the standalone `*.test.nm` copies the
+	// run path compiles.
+	if !for_test {
+		gather_module_siblings(
+			folder_path,
+			file_path,
+			inputs,
+			strs.place(resolved_lib_path),
+			visited,
+		)
+	}
+	// Declarations one directory up are visible too — a file in `src/utils/`
+	// sees the `.nm` files directly in `src/`. Mirrors the editor extension,
+	// which does the same so diagnostics match what the compiler accepts.
+	// A test compile skips this like sibling gathering: test files are
+	// STANDALONE, and their parent dir is often a shared scratch root (the
+	// OS temp dir) where stray `.nm` files must not join the compile. The
+	// entry declares no `func main` (the harness supplies it), so the
+	// main-bearing-neighbor skip inside gather_module_parent would never
+	// fire — every stray would be inlined.
+	if !for_test {
+		gather_module_parent(folder_path, file_path, inputs, strs.place(resolved_lib_path), visited)
+	}
+	// A `*.test.nm` file can use the program's `pub` declarations: pull in
+	// the `src/` module (with `main` stripped) so tests call the real code.
+	if has_text(test_src_dir) {
+		gather_src_module(test_src_dir, inputs, strs.place(resolved_lib_path), visited)
+	}
+	test_src_dir = prev_test_src_dir.copy()
+	current_packages = prev_packages
+	var brief2 = LentStrs(id = 0)
+	return strs.join(brief2.hold(dict_strs(inputs)), "\n\n") + "\n"
+}
+
+pub func gather_module_siblings = (
+	string folder_path,
+	string entry_file,
+	int inputs,
+	int lib_path,
+	int visited
+) {
+	var kept = ""
+	var names_ = 0
+	{
+		names_ = fs_readdir(folder_path)
+		if raised() {
+			return
+		}
+	}
+	// A folder is a module whose sibling `.nm` files are visible to the entry
+	// without explicit imports. But when the entry is itself a standalone
+	// program (declares `func main`), siblings that ALSO declare `func main`
+	// are independent programs sharing a directory, not part of the same
+	// module — merging them would collide on `main`. Skip those siblings.
+	const entry_is_program = has_main((if keep_some(
+		ref kept,
+		strs.text(dicts.get_id(inputs, strs.find_place("./\{entry_file}"))),
+	) -> kept.copy() else -> ""))
+	const list = strs.sort(names_)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const name_place = strs.place_at(list, i)
+		const name = strs.text(name_place).copy()
+		if !name.ends_with(".nm") {
+			continue
+		}
+		if name == entry_file {
+			continue
+		}
+		const import_file_path = "./\{name}"
+		if dicts.has_id(inputs, strs.find_place(import_file_path)) {
+			continue
+		}
+		if entry_is_program {
+			var brief1 = LentStrs(id = 0)
+			const sibling_path = path_resolve(brief1.hold(strs.of_places(
+				strs.place(folder_path),
+				name_place,
+			)))
+			{
+				if has_main(fs_read_file(sibling_path)) {
+					continue
+				}
+				if raised() {
+				}
+			}
+		}
+		add_source(folder_path, import_file_path, inputs, lib_path, visited)
+	}
+}
+
+pub func gather_module_parent = (
+	string folder_path,
+	string entry_file,
+	int inputs,
+	int lib_path,
+	int visited
+) {
+	var kept = ""
+	// `.nm` files one directory up are visible to the entry too (a file in
+	// `src/utils/` sees `src/*.nm`), mirroring the editor extension. Skip
+	// parent files that declare `func main` when the entry is itself a
+	// program, the same way sibling gathering does.
+	const parent_path = path_dirname(folder_path)
+	if parent_path == folder_path {
+		return
+	}
+	// A folder with its own package.jsonc is a project root: the folder above
+	// it is outside the project (a checkout's parent, a scratch dir), and its
+	// `.nm` files are someone else's.
+	var brief1 = LentStrs(id = 0)
+	if fs_exists(path_join(brief1.hold(strs.of_places(strs.place(folder_path), N_1309)))) {
+		return
+	}
+	var names_ = 0
+	{
+		names_ = fs_readdir(parent_path)
+		if raised() {
+			return
+		}
+	}
+	const entry_is_program = has_main((if keep_some(
+		ref kept,
+		strs.text(dicts.get_id(inputs, strs.find_place("./\{entry_file}"))),
+	) -> kept.copy() else -> ""))
+	const list = strs.sort(names_)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const name_place = strs.place_at(list, i)
+		const name = strs.text(name_place).copy()
+		if !name.ends_with(".nm") {
+			continue
+		}
+		if dicts.has_id(inputs, strs.find_place("./\{name}")) {
+			continue
+		}
+		if entry_is_program {
+			{
+				var brief2 = LentStrs(id = 0)
+				if has_main(fs_read_file(path_resolve(brief2.hold(strs.of_places(
+					strs.place(parent_path),
+					name_place,
+				))))) {
+					continue
+				}
+				if raised() {
+				}
+			}
+		}
+		// Resolve relative to the parent so the file's own imports also look
+		// there; key as `./<name>` so an explicit `import <name>` dedupes.
+		add_source(parent_path, "./\{name}", inputs, lib_path, visited)
+	}
+}
+
+// The program's `src/` module dir for a file in `entry_dir`, if one exists.
+pub func resolve_src_module = (string entry_dir, out string) {
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	const list = list_of(
+		strs.place(path_join(brief1.hold(strs.of_places(strs.place(entry_dir), N_src)))),
+		strs.place(path_join(brief2.hold(strs.with_place(
+			strs.with(strs.new(), path_dirname(entry_dir)),
+			N_src,
+		)))),
+	)
+	var i = 0
+	while i < list.length; i += 1 {
+		const dir = strs.text(list.at_or(i, 0)).copy()
+		{
+			if fs_is_folder(dir) {
+				return dir.copy()
+			}
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func gather_src_module = (string src_dir, int inputs, int lib_path, int visited) {
+	var names_ = 0
+	{
+		names_ = fs_readdir(src_dir)
+		if raised() {
+			return
+		}
+	}
+	const list = strs.sort(names_)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const name = strs.at(list, i).copy()
+		if !name.ends_with(".nm") {
+			continue
+		}
+		const import_file_path = "./\{name}"
+		if dicts.has_id(inputs, strs.find_place(import_file_path)) {
+			continue
+		}
+		add_source(src_dir, import_file_path, inputs, lib_path, visited)
+	}
+}
+
+// Whether the source declares `func main`: a line that starts with
+// `(pub )?func main` outside any string or comment (a file-scope `#if` arm
+// may hold it). A plain text search would also match a string literal that
+// mentions one (a prompt, a code template) and wrongly treat the file as
+// another program's entry point.
+pub func has_main = (string source, out bool) {
+	if !regexes.test(regex(1053, "\\bfunc\\s+main\\b", ""), source) {
+		return false
+	}
+	const n = source.length
+	var i = 0
+	while i < n {
+		if is_main_declaration(source, i) {
+			return true
+		}
+		const ch = text_at(source, i)
+		if ch == "/" && code_at(source, i + 1) == 47 {
+			const end = source.index_of_from("\n", i)
+			i = (if end == (-1) -> n else -> end)
+			continue
+		}
+		if ch == "/" && code_at(source, i + 1) == 42 {
+			const end2 = source.index_of_from("*/", i + 2)
+			i = (if end2 == (-1) -> n else -> end2 + 2)
+			continue
+		}
+		if ch == "\"" || ch == "'" {
+			i += 1
+			var escaped = false
+			while i < n {
+				const c = text_at(source, bump(ref i, 1))
+				switch {
+					case escaped {
+						escaped = false
+					}
+					case c == "\\" {
+						escaped = true
+					}
+					case c == ch {
+						break
+					}
+				}
+			}
+			continue
+		}
+		i += 1
+	}
+	return false
+}
+
+// The `inputs` key for `file_path` imported from `folder_path`. Program files
+// key by their entry-relative spelling (so `import x` dedupes against the
+// gathered `./x.nm`); a dependency's files key by absolute path, so a
+// package's `./types/x.nm` never collides with the program's own.
+pub func input_key = (int folder_path, string file_path, out string) {
+	if has_number(dicts.size_or_none(project_packages_pool.at(current_packages).installed)) {
+		var brief1 = LentStrs(id = 0)
+		const abs = path_resolve(brief1.hold(strs.of_places(folder_path, strs.place(file_path))))
+		if package_containing(strs.place(abs), current_packages) != 0 {
+			return "pkg:\{abs}"
+		}
+	}
+	return file_path.copy()
+}
+
+pub func add_source = (
+	string folder_path,
+	string file_path,
+	int inputs,
+	int lib_path,
+	int visited
+) {
+	var brief1 = LentStrs(id = 0)
+	var source_path = path_resolve(brief1.hold(strs.of_places(
+		strs.place(folder_path),
+		strs.place(file_path),
+	)))
+	const key = input_key(strs.place(folder_path), file_path)
+	if !fs_exists(source_path) {
+		var brief2 = LentStrs(id = 0)
+		const lib_source_path = path_resolve(brief2.hold(strs.of_places(
+			lib_path,
+			strs.place(file_path),
+		)))
+		if fs_exists(lib_source_path) {
+			source_path = lib_source_path.copy()
+		}
+	}
+	// Mark BEFORE processing imports: a file that imports itself (directly,
+	// or through a mutual-import cycle) is already in the graph when its
+	// own import line resolves, so the walk terminates. Also dedupes a file
+	// reached by two different keys (gathered under one name, imported
+	// under another).
+	if dicts.has_id(visited, strs.find_place(source_path)) {
+		return
+	}
+	const unused = dicts.add_id(visited, strs.place(source_path))
+	var source = NO_STR.copy()
+	{
+		source = fs_read_file(source_path)
+		if raised() {
+			fail("joiner: 'import \{regexes.replace(regex(1054, "^\\./|\\.\\w+$", "g"), file_path, "")}' does not resolve from \{folder_path}")
+			return
+		}
+	}
+	// In a test compile the harness supplies `main`, so drop the program's own
+	// `main` declarations (its other `pub` declarations stay visible).
+	if has_text(test_src_dir) && is_within__join(
+		strs.place(source_path),
+		strs.place(test_src_dir),
+	) {
+		source = strip_main_functions(source)
+	}
+	// A dependency is a library: its `main` (a package laid out as a program
+	// has one) would collide with the consumer's.
+	if current_packages != 0 && package_containing(strs.place(source_path), current_packages) != 0 {
+		source = strip_main_functions(source)
+	}
+	source = "// file://\{source_path}\n" + source
+	source = add_source__replace(
+		source,
+		regex(1055, "^import(.*)$", "gm"),
+		folder_path,
+		source_path,
+		inputs,
+		lib_path,
+		visited,
+	)
+	const unused2 = dicts.set_id(inputs, strs.place(key), strs.place(source))
+}
+
+pub func add_source__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = strs.text(list.at_or(i, 0)).copy()
+		made.push(mixed.text_at(strs.place(text_trim(s))))
+	}
+	return mv made
+}
+
+pub func add_source__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if mixed.length(s) > 0 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func add_source__replace_each = (
+	string folder_path,
+	string source_path,
+	int inputs,
+	int lib_path,
+	int visited,
+	string match_,
+	int name,
+	out string
+) {
+	const trimmed = mixed.text_at(strs.place(text_trim(strs.text(mixed.text_place(name)))))
+	// `import System` and `import System::<namespace>` are library imports,
+	// resolved at parse time via resolve_linked_types — not files to inline.
+	if mixed.says_at(
+		trimmed,
+		N_System,
+	) || strs.text(mixed.text_place(trimmed)).starts_with("System::") {
+		return match_.copy()
+	}
+	// Segments may carry whitespace (older formatter versions emitted
+	// `Types:: Diff`), so trim each one rather than the whole path.
+	const segments = mixed.strings(mixed.ints(
+		ints.from_list(add_source__filter(add_source__map(strs.take_places(text_split(
+			strs.text(mixed.text_place(trimmed)).copy(),
+			"::",
+		))))),
+		KIND_MIXED,
+	))
+	if strs.length(segments) == 0 {
+		return ""
+	}
+	// `import <Dependency>` / `import <Dependency>::<folder>`: resolve
+	// against the package's module root. Its own files' imports then
+	// resolve there too (the package root becomes their folder_path).
+	var import_root = folder_path.copy()
+	var rel_segments = segments
+	const pkg = dicts.get_id(
+		project_packages_pool.at(current_packages).installed,
+		strs.place_at(segments, 0),
+	)
+	switch {
+		case pkg != 0 {
+			import_root = strs.text(installed_package_pool.at(pkg).root).copy()
+			rel_segments = strs.brief(strs.slice(segments, 1))
+		}
+		case dicts.has_id(
+			project_packages_pool.at(current_packages).declared,
+			strs.place_at(segments, 0),
+		) {
+			fail("joiner: dependency '\{strs.at(segments, 0)}' is not installed — run `nomen install`")
+			return NO_STR.copy()
+		}
+	}
+	const rel = strs.join(rel_segments, "/")
+	// A test file (`test/x.test.nm`) imports the program's own namespaces
+	// as `src/` files do: one that doesn't resolve beside the test
+	// resolves from the program's `src/` module.
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	if pkg == 0 && has_text(test_src_dir) && !fs_exists(path_resolve(brief1.hold(strs.of_places(
+		strs.place(import_root),
+		strs.place(rel),
+	)))) && !fs_exists(path_resolve(brief2.hold(strs.with(strs.with_place(strs.new(), strs.place(import_root)), "./\{rel}.nm")))) {
+		import_root = test_src_dir.copy()
+	}
+	// The import LINE stays in the source: the parser records per-file
+	// imports and computes what each one grants for visibility gating
+	// (docs/SCOPING.md). Only the target's files are inlined here.
+	var is_dir = false
+	var brief3 = LentStrs(id = 0)
+	const dir_path = path_resolve(brief3.hold(strs.of_places(
+		strs.place(import_root),
+		strs.place(rel),
+	)))
+	{
+		is_dir = fs_is_folder(dir_path)
+	}
+	if is_dir {
+		// A file importing the namespace folder it lives in is a self-import:
+		// everything in that folder is already gathered as siblings. (A
+		// child namespace importing its PARENT is not: the parent's own
+		// files are a different folder.)
+		if path_dirname(source_path) == dir_path {
+			log_line("[joiner] warning: \{source_path} imports its own namespace ('\{mixed.show(trimmed)}') — skipped")
+			return ""
+		}
+		// A namespace sees its parents' names, so `import Core::Neon` also
+		// loads `Core`'s own files (each ancestor folder's `.nm` files, not
+		// its other children) — without them `Core::Neon` failed on every
+		// parent name unless the program imported `Core` too.
+		{
+			var depth = 1
+			while depth <= strs.length(rel_segments); depth += 1 {
+				const folder_rel = strs.join_places(strs.slice_places(rel_segments, 0, depth), "/")
+				var brief4 = LentStrs(id = 0)
+				const folder = path_resolve(brief4.hold(strs.of_places(
+					strs.place(import_root),
+					strs.place(folder_rel),
+				)))
+				if path_dirname(source_path) == folder {
+					continue
+				}
+				var names_ = 0
+				{
+					if !fs_is_folder(folder) {
+						continue
+					}
+					names_ = fs_readdir(folder)
+					if raised() {
+						continue
+					}
+				}
+				const list = strs.sort(names_)
+				var i = 0
+				while i < strs.length(list); i += 1 {
+					const name2 = strs.at(list, i).copy()
+					if !name2.ends_with(".nm") {
+						continue
+					}
+					const import_file_path = "./\{folder_rel}/\{name2}"
+					if !dicts.has_id(
+						inputs,
+						strs.find_place(input_key(strs.place(import_root), import_file_path)),
+					) {
+						add_source(import_root, import_file_path, inputs, lib_path, visited)
+					}
+				}
+
+			}
+		}
+		if !has_text(rel) {
+			var names_2 = 0
+			{
+				names_2 = fs_readdir(dir_path)
+				if raised() {
+					return match_.copy()
+				}
+			}
+			const list2 = strs.sort(names_2)
+			var i2 = 0
+			while i2 < strs.length(list2); i2 += 1 {
+				const name3 = strs.at(list2, i2).copy()
+				if !name3.ends_with(".nm") {
+					continue
+				}
+				if !dicts.has_id(
+					inputs,
+					strs.find_place(input_key(strs.place(import_root), "./\{name3}")),
+				) {
+					add_source(import_root, "./\{name3}", inputs, lib_path, visited)
+				}
+			}
+		}
+		return match_.copy()
+	}
+	const import_file_path2 = "./\{rel}.nm"
+	var brief5 = LentStrs(id = 0)
+	const target = path_resolve(brief5.hold(strs.of_places(
+		strs.place(import_root),
+		strs.place(import_file_path2),
+	)))
+	if target == source_path {
+		log_line("[joiner] warning: \{source_path} imports itself — skipped")
+		return ""
+	}
+	if !dicts.has_id(
+		inputs,
+		strs.find_place(input_key(strs.place(import_root), import_file_path2)),
+	) {
+		add_source(import_root, import_file_path2, inputs, lib_path, visited)
+	}
+	return match_.copy()
+}
+
+pub func add_source__replace = (
+	string text,
+	int pattern,
+	string folder_path,
+	string source_path,
+	int inputs,
+	int lib_path,
+	int visited,
+	out string
+) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		made += text_slice(text, from, match_index(found))
+		made += add_source__replace_each(
+			folder_path,
+			source_path,
+			inputs,
+			lib_path,
+			visited,
+			strs.at(found, 0).copy(),
+			mixed.text_at(strs.place_at(found, 1)),
+		)
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func is_within__join = (int child, int parent, out bool) {
+	const rel = path_relative(parent, child)
+	return rel == "" || (!rel.starts_with("..") && !path_is_absolute(rel))
+}
+
+// Remove every top-level `func main` (optionally `pub`) declaration, body and
+// all. Used when compiling a test: the generated harness provides `main`, so
+// the program's own `main` would collide as a duplicate declaration.
+pub func strip_main_functions = (string source, out string) {
+	var result = ""
+	var i = 0
+	const n = source.length
+	var depth = 0
+	while i < n {
+		if depth == 0 && is_main_declaration(source, i) {
+			i = skip_main_function(source, i)
+			continue
+		}
+		const ch = text_at(source, i)
+		result += ch
+		if ch == "\"" || ch == "'" {
+			i += 1
+			var escaped = false
+			while i < n {
+				const c = text_at(source, i)
+				result += c
+				i += 1
+				switch {
+					case escaped {
+						escaped = false
+					}
+					case c == "\\" {
+						escaped = true
+					}
+					case c == ch {
+						break
+					}
+				}
+			}
+			continue
+		}
+		if ch == "{" {
+			depth += 1
+		}
+		if ch == "}" {
+			depth -= 1
+		}
+		i += 1
+	}
+	return result.copy()
+}
+
+// Is `i` at the start of a line declaring `(pub )?func main`?
+pub func is_main_declaration = (string source, int i, out bool) {
+	if i > 0 && code_at(source, i - 1) != 10 {
+		return false
+	}
+	const line_end = source.index_of_from("\n", i)
+	const line = (if line_end == (-1) -> text_slice(
+		source,
+		i,
+	) else -> text_slice(source, i, line_end))
+	return regexes.test(regex(1056, "^\\s*(pub\\s+)?func\\s+main\\b", ""), line)
+}
+
+// Skip from a `main` declaration past its body (or arrow body), returning the
+// index of the first character to keep.
+pub func skip_main_function = (string source, int i, out int) {
+	const n = source.length
+	var line_end = i
+	while line_end < n && code_at(source, line_end) != 10 {
+		line_end += 1
+	}
+	const decl_line = text_slice(source, i, line_end)
+	const brace = decl_line.index_of("{")
+	if brace == (-1) {
+		if decl_line.contains("=>") {
+			// Arrow body: the whole expression is on the declaration line.
+			return (if line_end < n -> line_end + 1 else -> n)
+		}
+		// Braces on a later line — scan forward for the opening `{`.
+		var j = line_end
+		while j < n && code_at(source, j) != 123 {
+			if code_at(source, j) == 34 || code_at(source, j) == 39 {
+				const quote = text_at(source, j)
+				j += 1
+				while j < n && text_at(source, j) != quote {
+					j += 1
+				}
+			}
+			j += 1
+		}
+		if j >= n {
+			return n
+		}
+		return skip_balanced_block(source, j)
+	}
+	return skip_balanced_block(source, i + brace)
+}
+
+// Skip the balanced `{ ... }` block whose opening brace is at `brace`, then the
+// trailing newline.
+pub func skip_balanced_block = (string source, int brace, out int) {
+	const n = source.length
+	var depth = 0
+	var j = brace
+	while j < n {
+		const ch = text_at(source, j)
+		if ch == "\"" || ch == "'" {
+			const quote = ch.copy()
+			j += 1
+			var escaped = false
+			while j < n {
+				const c = text_at(source, bump(ref j, 1))
+				switch {
+					case escaped {
+						escaped = false
+					}
+					case c == "\\" {
+						escaped = true
+					}
+					case c == quote {
+						break
+					}
+				}
+			}
+			continue
+		}
+		if ch == "{" {
+			depth += 1
+		}
+		if ch == "}" {
+			depth -= 1
+			if depth == 0 {
+				j += 1
+				while j < n && (code_at(source, j) == 13 || code_at(source, j) == 10) {
+					j += 1
+				}
+				return j
+			}
+		}
+		j += 1
+	}
+	return n
+}
+
+/** The library is always given by path here. **/
+pub func fallback_lib_path = (out string) => ""

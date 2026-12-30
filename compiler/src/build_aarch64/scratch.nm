@@ -1,0 +1,106 @@
+import System
+import build_common
+import runtime
+
+/** Arrays made since the last time before the passes' leftovers are freed. **/
+const SCRATCH_LIMIT = 400000
+
+mv struct Scratch {
+	var active = false
+	/** How many arrays there were at the start, and in use after the last free. **/
+	var ints = 0
+	var strs = 0
+	var dicts = 0
+	mv records = List<int>()
+	mv kept = List<int>()
+	mv kept_tails = List<string>()
+	/** The `ColdPanics` of this build: the panics that wait to be put back. **/
+	var panics = 0
+	/** For each of those, its label, how many lines it has, and the lines. **/
+	mv kept_panics = List<int>()
+}
+
+var scratch = Scratch()
+
+pub func start_scratch = (int panics) {
+	scratch.panics = panics
+	scratch.active = true
+	scratch.ints = ints.count()
+	scratch.strs = strs.count()
+	scratch.dicts = dicts.count()
+	scratch.records = List<int>()
+	note_records(ref scratch.records)
+}
+
+pub func free_scratch = (int lines, out int) {
+	if !scratch.active {
+		return lines
+	}
+	const made = ints.count() - scratch.ints + strs.count() - scratch.strs + dicts.count() - scratch.dicts
+	return if made < SCRATCH_LIMIT -> lines else -> release(lines)
+}
+
+pub func end_scratch = (int lines, out int) {
+	if !scratch.active {
+		return lines
+	}
+	const kept = release(lines)
+	scratch.active = false
+	return kept
+}
+
+func release = (int lines, out int) {
+	scratch.kept = strs.places(lines)
+	scratch.kept_tails = List<string>()
+	const tails = tail_targets()
+	var entry = dicts.next(tails, -1)
+	while entry >= 0; entry = dicts.next(tails, entry) {
+		scratch.kept_tails.push(strs.text(dicts.key_id(tails, entry)).copy())
+	}
+	scratch.kept_panics = List<int>()
+	const int parked = cold_panics_pool.at(scratch.panics).parked
+	entry = dicts.next(parked, -1)
+	while entry >= 0; entry = dicts.next(parked, entry) {
+		const lines_of = strs.places(dicts.value(parked, entry))
+		scratch.kept_panics.push(dicts.key_id(parked, entry))
+		scratch.kept_panics.push(lines_of.length)
+		for line of lines_of {
+			scratch.kept_panics.push(line)
+		}
+	}
+	free_records(scratch.records)
+	ints.free_after(scratch.ints)
+	strs.free_after(scratch.strs)
+	dicts.free_after(scratch.dicts)
+	// The caches that outlive a pass hold what was just freed.
+	split_cache_code = NO_STR.copy()
+	split_cache_lines = 0
+	forget_lines()
+	dicts.clear(arg_reads_cache)
+	dicts.clear(defs_memo)
+	dicts.clear(reads_memo)
+	dicts.clear(parse_memo)
+	const set = dicts.new()
+	const count = scratch.kept_tails.length
+	for i of 0..count {
+		const added = dicts.add_id(set, strs.place(scratch.kept_tails.at_or_panic(i)))
+	}
+	var at = 0
+	while at < scratch.kept_panics.length {
+		const end = at + 2 + scratch.kept_panics.at_or(at + 1, 0)
+		const first = at + 2
+		var lines_of = List<int>()
+		for i of first..end {
+			lines_of.push(scratch.kept_panics.at_or(i, 0))
+		}
+		const set_again = dicts.set_id(
+			parked,
+			scratch.kept_panics.at_or(at, 0),
+			strs.from_places(lines_of),
+		)
+		at = end
+	}
+	// This also makes the per-function caches start again.
+	set_tail_targets(set)
+	return strs.from_places(scratch.kept)
+}

@@ -1,0 +1,897 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+// Re-root loop-carried integer add chains (tree-height reduction) — a
+// shared AST pre-pass both native backends run in release builds.
+//
+// A loop body that advances a carried integer through several dependent
+// statements
+//
+//     const t1 = t + s + 1
+//     const t2 = t1 + s + 2
+//     t = t2 + s + 3
+//
+// puts every add on the loop-carried dependency: the next iteration's `t`
+// waits for six serial adds. Neither backend reassociates it (the aarch64
+// backend has no such optimizer, and clang leaves the C alone because the
+// intermediates have other uses). The rewrite moves the off-chain sums into
+// prefix temps and roots every link directly on the carried variable:
+//
+//     const _rr_1 = s + 1
+//     const t1 = t + _rr_1
+//     const _rr_2 = _rr_1 + s + 2
+//     const t2 = t + _rr_2
+//     const _rr_3 = _rr_2 + s + 3
+//     t = t + _rr_3
+//
+// leaving exactly one add on the carried path (spectral-norm's kernel:
+// eight serial adds per iteration became one).
+//
+// Soundness:
+//
+// - Wrapping: only 64-bit integer chains (`int`/`int64`/`uint`/`uint64`)
+//   whose every operation and identifier leaf has that one type. Nomen
+//   integers wrap (SPEC "Integer Overflow"), so the regrouped sums are
+//   bit-exact. The C backend's signed `+` is UB on overflow, and a
+//   regrouped prefix sum can overflow where the original did not: every
+//   operation this pass creates is stamped `wrap_safe`, which the C
+//   backend lowers through unsigned arithmetic.
+// - Same values: each prefix temp is declared immediately before the
+//   statement it serves, so its leaves are read at exactly the point the
+//   original link read them. Link `c_i = c_{i-1} ± a_i` becomes
+//   `c_i = v + d_i` with `d_i = d_{i-1} ± a_i`, which equals the original
+//   provided `v` is unchanged from the first link through the final
+//   assignment: within that window every occurrence of `v` must be a plain
+//   read (operand of an arithmetic/comparison op, a cast or group, a
+//   declaration initializer or an assignment's right side) — any other
+//   position (call argument, `ref`, swap, assignment target, index, nested
+//   closure) refuses the loop.
+// - `v` must be a plain `var` local of the enclosing function, declared
+//   outside the loop by an enclosing statement list (so nothing can alias
+//   it: parameters, globals and fields never match), never named inside a
+//   nested closure/spawn of that function, and not declared anywhere in
+//   the loop body. The links must be top-level `const` declarations of the
+//   loop body (single definition) with no hoisted `allocations` (whose
+//   initializers run at the statement, after an inserted temp).
+// - Leaves: identifiers and integer literals only, joined by `+`/`-` (with
+//   groups transparent); the base link term must be added, appear once,
+//   and every other term must be independent of the carried variable (not
+//   `v`, a link, or a name whose definition in the body reads one).
+//
+// The rewrite is undone after the build (the AST is shared between
+// builds); every build re-runs it deterministically.
+//
+// Kill-switch: `set_reroot_carried_adds_enabled` (default ON).
+pub var reroot_on = false
+pub var WIDE_INT_TYPES = 0
+// Carried-path adds a chain must have before the rewrite pays (one stays).
+pub const MIN_CARRIED_ADDS = 2
+// Links (intermediate consts plus the final assignment) per chain.
+pub const MAX_LINKS = 16
+// Off-chain terms per link.
+pub const MAX_TERMS_PER_LINK = 8
+// Fields holding references to nodes that live elsewhere (another
+//  function's declaration, a stamped source), not children.
+pub var BACK_REFS = 0
+pub var EXPRESSION_TYPES = 0
+
+pub func init_build_common_reroot_carried_adds = () {
+	reroot_on = true
+	WIDE_INT_TYPES = dicts.of_keys(N_int, N_int64, N_uint, N_uint64)
+	BACK_REFS = strs.of_places(
+		N_parent,
+		N_scope,
+		N_resolved_function,
+		N_closure_decl,
+		N_unwrap_source,
+	)
+	var brief1 = LentStrs(id = 0)
+	EXPRESSION_TYPES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_value,
+			N_op,
+			N_grouped,
+			N_cast,
+			N_access,
+			N_access_field,
+			N_access_func,
+			N_func_call,
+			N_index,
+			N_range,
+			N_array,
+			N_null_access,
+			N_param,
+		)),
+	)
+}
+
+pub func reroot_carried_adds_enabled = (out bool) {
+	return reroot_on
+}
+
+// Kill-switch for A/B tests (default: ON).
+pub func set_reroot_carried_adds_enabled = (bool enabled_) {
+	reroot_on = enabled_
+}
+
+pub func kids = (int node, out int) {
+	return child_nodes(node, BACK_REFS)
+}
+
+// Rewrite every qualifying loop under `root`. Returns the undo function
+// restoring the original AST (a no-op when nothing changed or the pass is
+// disabled).
+pub func reroot_carried_adds = (int root, out int) {
+	if !reroot_on {
+		return hold(0, 0, 0)
+	}
+	const state = make_pass_state(undo = ints.new(), visited = dicts.new(), counter = 0)
+	var brief1 = LentInts(id = 0)
+	visit_node(root, brief1.hold(ints.new()), 0, state)
+	return brief_held(hold(1, ints.with(ints.new(), state), 0))
+}
+
+pub func reroot_carried_adds__each = () {
+}
+
+pub func reroot_carried_adds__each_ = (int state) {
+	{
+		var i = ints.length(pass_state_pool.at(state).undo) - 1
+		while i >= 0; i -= 1 {
+			call_held__v(ints.at(pass_state_pool.at(state).undo, i))
+
+		}
+	}
+}
+
+pub func is_func_like = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_func || (node_pool.at(node).node_type as int) == N_spawn || (node_pool.at(node).node_type as int) == N_async_block
+}
+
+pub func function_facts = (int facts, out int) {
+	if function_facts_pool.at(facts).computed != 0 {
+		return function_facts_pool.at(facts).computed
+	}
+	const int fn = function_facts_pool.at(facts).fn
+	const captured = dicts.brief(dicts.new())
+	const names_ = dicts.brief(dicts.new())
+	var seen = Dict()
+	function_facts__walk(ref seen, names_, captured, fn, fn, false)
+	function_facts_pool.edit(facts).computed = make_captured_names_rec_captured_names(
+		captured = captured,
+		names = names_,
+	) as int32
+	return function_facts_pool.at(facts).computed
+}
+
+pub func function_facts__walk = (
+	ref Dict seen,
+	int names_,
+	int captured,
+	int fn,
+	int n,
+	bool nested
+) {
+	if seen.has_id(n) {
+		return
+	}
+	seen.add_id(n)
+	switch {
+		case (node_pool.at(n).node_type as int) == N_value {
+			const int v = node_pool.at(n).value_text
+			if v != 0 {
+				const unused2 = dicts.add_id(names_, v)
+				if nested {
+					const unused3 = dicts.add_id(captured, v)
+				}
+			}
+		}
+		case (node_pool.at(n).node_type as int) == N_declare {
+			const int name = node_pool.at(n).name
+			if name != 0 {
+				const unused4 = dicts.add_id(names_, name)
+				if nested {
+					const unused5 = dicts.add_id(captured, name)
+				}
+			}
+		}
+	}
+	const inner = nested || (n != fn && is_func_like(n))
+	const list = kids(n)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		function_facts__walk(ref seen, names_, captured, fn, c, inner)
+	}
+}
+
+pub func lookup = (int scopes, int name, out int) {
+	{
+		var i = ints.length(scopes) - 1
+		while i >= 0; i -= 1 {
+			if dicts.has_id(ints.at(scopes, i), name) {
+				return dicts.get_id(ints.at(scopes, i), name)
+			}
+
+		}
+	}
+	return 0
+}
+
+pub func visit_node = (int node, int scopes, int facts, int state) {
+	// Expressions hold no loops worth the walk (a lambda passed inline keeps
+	// its chains): skipping them keeps the pass a cheap statement walk.
+	if dicts.has_id(EXPRESSION_TYPES, node_pool.at(node).node_type) {
+		return
+	}
+	if dicts.has_id(pass_state_pool.at(state).visited, node) {
+		return
+	}
+	const unused = dicts.add_id(pass_state_pool.at(state).visited, node)
+	if (node_pool.at(node).node_type as int) == N_func {
+		// A fresh function: no enclosing locals are visible as plain vars
+		// (captures resolve to nothing, so they never qualify).
+		var brief1 = LentInts(id = 0)
+		visit_children(
+			node,
+			brief1.hold(ints.new()),
+			make_function_facts_fn_computed(fn = node, computed = 0),
+			state,
+		)
+		return
+	}
+	if ((node_pool.at(node).node_type as int) == N_while || (node_pool.at(node).node_type as int) == N_for) && facts != 0 {
+		try_reroot_loop(node, scopes, facts, state)
+	}
+	visit_children(node, scopes, facts, state)
+}
+
+pub func visit_children = (int node, int scopes, int facts, int state) {
+	const stmts = mixed.ints(node_shared_pool.at(node).statements, KIND_NODE)
+	const stmt_list = (if mixed.is_array(stmts) -> mixed.as_array(stmts, KIND_NODE) else -> 0)
+	const list = kids(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if stmt_list != 0 && ints.includes(stmt_list, child) {
+			continue
+		}
+		visit_node(child, scopes, facts, state)
+	}
+	if stmt_list != 0 {
+		const scope = dicts.new()
+		const inner = ints.with(ints.duplicate(scopes), scope)
+		const lent_inner = LentInts(id = inner)
+		// Snapshot: a rewrite inserts temps into this very list.
+		const list2 = ints.to_list(stmt_list)
+		var i2 = 0
+		while i2 < list2.length; i2 += 1 {
+			const stmt_ = list2.at_or(i2, 0)
+			if stmt_ == 0 || stmt_ == 0 {
+				continue
+			}
+			visit_node(stmt_, inner, facts, state)
+			if (node_pool.at(stmt_).node_type as int) == N_declare {
+				const d = stmt_
+				if node_pool.at(d).name != 0 {
+					const unused = dicts.set_id(scope, node_pool.at(d).name, d)
+				}
+			}
+		}
+	}
+}
+
+pub func int_type_name = (int t, out string) {
+	if t == 0 || !dicts.has_id(WIDE_INT_TYPES, type_pool.at(t).name) {
+		return NO_STR.copy()
+	}
+	if type_is_array(t) == TRI_TRUE || type_pool.at(t).is_nullable || type_pool.at(t).is_ref || type_is_view(t) == TRI_TRUE {
+		return NO_STR.copy()
+	}
+	return strs.text(type_pool.at(t).name).copy()
+}
+
+pub func is_plain_identifier = (int leaf, out bool) {
+	const int v_place = node_pool.at(leaf).value_text
+	const v = strs.text(v_place).copy()
+	if v_place == 0 || !regexes.test(regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""), v) {
+		return false
+	}
+	if v_place == N_true || v_place == N_false || v_place == N_null || v_place == N_self {
+		return false
+	}
+	if v.starts_with("_") {
+		return false
+	}
+	if has_name(node_extra_pool.at(leaf).qualifier) || node_pool.at(leaf).resolved_function != 0 || node_extra_pool.at(leaf).is_enum_shorthand || node_extra_pool.at(leaf).type_args != 0 {
+		return false
+	}
+	return true
+}
+
+// Flatten a `+`/`-` tree over identifier/int-literal leaves into signed
+//  terms. Null when the tree has any other shape or type.
+pub func flatten_ = (int node, int type_name_, out int) {
+	const terms = ints.brief(ints.new())
+	return (if flatten___walk(type_name_, terms, node, 1) -> terms else -> 0)
+}
+
+pub func flatten___walk = (int type_name_, int terms, int n, int sign, out bool) {
+	if (node_pool.at(n).node_type as int) == N_grouped {
+		const int inner = node_pool.at(n).value
+		return inner != 0 && flatten___walk(type_name_, terms, inner, sign)
+	}
+	if (node_pool.at(n).node_type as int) == N_op {
+		const op = n
+		if (operation_node_pool.at(op).op as int) != N_840 && (operation_node_pool.at(op).op as int) != N_841 {
+			return false
+		}
+		if node_extra_pool.at(op).operator_func != 0 || type_name_ != (type_pool.at((node_pool.at(op).type_ as int)).name as int) {
+			return false
+		}
+		if node_pool.at(op).left_value == 0 || node_pool.at(op).right_value == 0 {
+			return false
+		}
+		return flatten___walk(
+			type_name_,
+			terms,
+			node_pool.at(op).left_value,
+			sign,
+		) && flatten___walk(type_name_, terms, node_pool.at(op).right_value, (if (operation_node_pool.at(op).op as int) == N_841 -> (0 - sign) else -> sign))
+	}
+	if (node_pool.at(n).node_type as int) != N_value {
+		return false
+	}
+	const leaf = n
+	if node_pool.at(leaf).value_text != 0 && is_int_literal(strs.text(node_pool.at(leaf).value_text)) {
+		ints.push(terms, make_term(sign = sign, leaf = leaf, name = 0))
+		return true
+	}
+	if !is_plain_identifier(leaf) || type_name_ != (type_pool.at((node_pool.at(leaf).type_ as int)).name as int) {
+		return false
+	}
+	ints.push(
+		terms,
+		make_term(sign = sign, leaf = leaf, name = (node_pool.at(leaf).value_text as int)),
+	)
+	return true
+}
+
+// Whether every occurrence of `v` under `node` is a plain read.
+pub func reads_only = (int node, int v, bool read_pos, out bool) {
+	if node == 0 || node == 0 {
+		return true
+	}
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			return v != (node_pool.at(node).value_text as int) || read_pos
+		}
+		case N_op {
+			{
+				const op = node
+				const ok = node_extra_pool.at(op).operator_func == 0
+				return reads_only(
+					node_pool.at(op).left_value,
+					v,
+					ok,
+				) && reads_only(node_pool.at(op).right_value, v, ok)
+			}
+		}
+		case N_grouped, N_cast {
+			return reads_only(node_pool.at(node).value, v, read_pos)
+		}
+		case N_declare {
+			{
+				const d = node
+				if v == (node_pool.at(d).name as int) {
+					return false
+				}
+				const list = kids(node)
+				const lent_list = LentInts(id = list)
+				var i = 0
+				while i < ints.length(list); i += 1 {
+					const c = ints.at(list, i)
+					if reads_only(c, v, c != (node_pool.at(d).value as int)) {
+						return false
+					}
+				}
+				return true
+			}
+		}
+		case N_assign {
+			{
+				const a = node
+				const list2 = kids(node)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const c2 = ints.at(list2, i2)
+					if reads_only(c2, v, c2 != (node_pool.at(a).right_value as int)) {
+						return false
+					}
+				}
+				return true
+			}
+		}
+		case _ {
+			const list3 = kids(node)
+			const lent_list3 = LentInts(id = list3)
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const c3 = ints.at(list3, i3)
+				if !reads_only(c3, v, false) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+pub func mentions__build_common_reroot_carried_adds = (int node, Dict names_, out bool) {
+	if node == 0 || node == 0 {
+		return false
+	}
+	if (node_pool.at(node).node_type as int) == N_value && names_.has_id(node_pool.at(node).value_text) {
+		return true
+	}
+	if (node_pool.at(node).node_type as int) == N_declare && names_.has_id(node_pool.at(node).name) {
+		return true
+	}
+	const list = kids(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if mentions__build_common_reroot_carried_adds(c, names_) {
+			return true
+		}
+	}
+	return false
+}
+
+// Names (in the body) whose definition transitively reads a tainted name.
+pub func taint_closure = (int body, Dict seed, mv out Dict) {
+	var tainted = seed.duplicate()
+	var defs_ = List<int>()
+	var i = 0
+	while i < ints.length(body); i += 1 {
+		const s = ints.at(body, i)
+		taint_closure__collect(ref defs_, s)
+	}
+	var changed = true
+	while changed {
+		changed = false
+		var i2 = 0
+		while i2 < defs_.length; i2 += 1 {
+			const d = defs_.at_or(i2, 0)
+			if !tainted.has_id(name_value_rec_pool.at(d).name) && mentions__build_common_reroot_carried_adds(
+				name_value_rec_pool.at(d).value,
+				tainted,
+			) {
+				tainted.add_id(name_value_rec_pool.at(d).name)
+				changed = true
+			}
+		}
+	}
+	return mv tainted
+}
+
+pub func taint_closure__collect = (ref List<int> defs_, int n) {
+	switch {
+		case (node_pool.at(n).node_type as int) == N_declare {
+			const d = n
+			defs_.push(make_name_value_rec_name_value(
+				name = (node_pool.at(d).name as int),
+				value = (node_pool.at(d).value as int),
+			))
+		}
+		case (node_pool.at(n).node_type as int) == N_assign {
+			const a = n
+			if (node_pool.at((node_pool.at(a).left_value as int)).node_type as int) == N_value {
+				defs_.push(make_name_value_rec_name_value(
+					name = (node_pool.at((node_pool.at(a).left_value as int)).value_text as int),
+					value = (node_pool.at(a).right_value as int),
+				))
+			}
+		}
+	}
+	const list = kids(n)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		taint_closure__collect(ref defs_, c)
+	}
+}
+
+pub func try_reroot_loop = (int loop_, int scopes, int facts, int state) {
+	const int body = node_shared_pool.at(loop_).statements
+	if body == 0 {
+		return
+	}
+	// Each carried variable is assigned (at top level) at most once per body;
+	// try each final assignment in turn. Indices shift after a rewrite, so
+	// re-scan from the start until nothing more applies.
+	var tried = Dict()
+	while true {
+		var applied = false
+		{
+			var f = 0
+			while f < ints.length(body); f += 1 {
+				const stmt_ = ints.at(body, f)
+				if stmt_ == 0 || (node_pool.at(stmt_).node_type as int) != N_assign || tried.has_id(stmt_) {
+					continue
+				}
+				tried.add_id(stmt_)
+				if reroot_chain(loop_, body, f, scopes, facts, state) {
+					applied = true
+					break
+				}
+
+			}
+		}
+		if !applied {
+			return
+		}
+
+	}
+}
+
+pub func reroot_chain = (int loop_, int body, int f, int scopes, int facts, int state, out bool) {
+	const final = ints.at(body, f)
+	if assignment_node_pool.at(final).operator != 0 && (assignment_node_pool.at(final).operator as int) != N_843 {
+		return false
+	}
+	if node_extra_pool.at(final).swap_ != 0 || (node_shared_pool.at(final).allocations != 0 && ints.length(node_shared_pool.at(final).allocations) > 0) {
+		return false
+	}
+	if (node_pool.at((node_pool.at(final).left_value as int)).node_type as int) != N_value {
+		return false
+	}
+	const int v_leaf = node_pool.at(final).left_value
+	const int v_place = node_pool.at(v_leaf).value_text
+	const v = strs.text(v_place).copy()
+	if !is_plain_identifier(v_leaf) {
+		return false
+	}
+	// The carried variable: a plain wide-int `var` local declared by an
+	// enclosing statement list of this function, outside the loop.
+	const v_decl = lookup(scopes, v_place)
+	if v_decl == 0 || (node_pool.at(v_decl).declaration as int) != N_var || declaration_node_pool.at(v_decl).is_ref_binding {
+		return false
+	}
+	const type_name_ = int_type_name(node_pool.at(v_decl).type_)
+	if !has_text(type_name_) {
+		return false
+	}
+	if dicts.has_id(captured_names_rec_pool.at(function_facts(facts)).captured, v_place) {
+		return false
+	}
+	const loop_names_ = dict_plus(Dict(), v_place)
+	// A declaration of `v` anywhere in the body shadows the carried one.
+	var i = 0
+	while i < ints.length(body); i += 1 {
+		const s = ints.at(body, i)
+		if mentions_decl(s, v_place) {
+			return false
+		}
+	}
+	if (node_pool.at(loop_).node_type as int) == N_for && v_place == (node_pool.at((for_loop_node_pool.at(loop_).item as int)).value_text as int) {
+		return false
+	}
+	// Leave induction variables to the loop passes that recognize them.
+	const int cond = node_shared_pool.at(loop_).condition
+	if mentions__build_common_reroot_carried_adds(
+		cond,
+		loop_names_,
+	) || mentions__build_common_reroot_carried_adds(node_extra_pool.at(loop_).update, loop_names_) {
+		return false
+	}
+	// Top-level const declarations of the body (single definition each).
+	var consts = Dict()
+	var dup = Dict()
+	{
+		var i2 = 0
+		while i2 < f; i2 += 1 {
+			const s2 = ints.at(body, i2)
+			if (node_pool.at(s2).node_type as int) != N_declare {
+				continue
+			}
+			const int name = node_pool.at(s2).name
+			if consts.has_id(name) {
+				dup.add_id(name)
+			}
+			consts.set_id(name, i2)
+
+		}
+	}
+	// Names whose definition in the body (transitively) reads `v`: the
+	// chain's links, and anything an off-chain term must not be.
+	const tainted = taint_closure(body, dict_plus(Dict(), v_place))
+	// Walk the chain backwards from the final assignment to `v`.
+	var links = List<int>()
+	var link_names = Dict()
+	var int value = node_pool.at(final).right_value
+	var index = f
+	var decl = 0
+	while true {
+		if links.length >= MAX_LINKS {
+			return false
+		}
+		const terms = flatten_(value, strs.find_place(type_name_))
+		if terms == 0 {
+			return false
+		}
+		var base = -1
+		{
+			var i3 = 0
+			while i3 < ints.length(terms); i3 += 1 {
+				const int name2 = term_pool.at(ints.at(terms, i3)).name
+				if name2 == 0 {
+					continue
+				}
+				if !tainted.has_id(name2) {
+					continue
+				}
+				if base != (-1) {
+					return false
+				}
+				base = i3
+
+			}
+		}
+		if base == (-1) || term_pool.at(ints.at(terms, base)).sign != 1 {
+			return false
+		}
+		const int base_name_place = term_pool.at(ints.at(terms, base)).name
+		const base_name = strs.text(base_name_place).copy()
+		if base_name != v && !(consts.has_id(base_name_place) && consts.number_id(base_name_place) < index) {
+			return false
+		}
+		const others = reroot_chain__filter(terms, base)
+		if ints.length(others) == 0 || ints.length(others) > MAX_TERMS_PER_LINK {
+			return false
+		}
+		list_insert(ref links, 0, make_link(decl = decl, index = index, terms = others))
+		if base_name == v {
+			break
+		}
+		if dup.has_id(base_name_place) || link_names.has_id(base_name_place) {
+			return false
+		}
+		link_names.add_id(base_name_place)
+		const next = consts.number_id(base_name_place)
+		const d = ints.at(body, next)
+		if (node_pool.at(d).declaration as int) != N_const || int_type_name(node_pool.at(d).type_) != type_name_ {
+			return false
+		}
+		if node_pool.at(d).value == 0 || (node_shared_pool.at(d).allocations != 0 && ints.length(node_shared_pool.at(d).allocations) > 0) || node_extra_pool.at(d).swap_ != 0 {
+			return false
+		}
+		decl = d
+		index = next
+		value = (node_pool.at(d).value as int)
+
+	}
+	// Gate: the rewrite must take at least MIN_CARRIED_ADDS adds off the
+	// carried path, and the off-chain sums must involve a name (a pure
+	// literal chain is constant folding, not re-rooting).
+	const carried_adds = reroot_chain__reduce(links, 0)
+	if carried_adds < MIN_CARRIED_ADDS {
+		return false
+	}
+	if !reroot_chain__some(links) {
+		return false
+	}
+	// `v` must be unchanged from the first link through the final assignment.
+	const first = link_pool.at(links.at_or(0, 0)).index
+	{
+		var i4 = first
+		while i4 < f; i4 += 1 {
+			if !reads_only(ints.at(body, i4), v_place, false) {
+				return false
+			}
+
+		}
+	}
+	if !reads_only(node_pool.at(final).right_value, v_place, true) {
+		return false
+	}
+	// Rewrite. Temps are named after a per-build counter, skipping any name
+	// the function already uses.
+	const saved_body = ints.duplicate(body)
+	const restores = ints.new()
+	var inserts = List<int>()
+	var prev = 0
+	var i5 = 0
+	while i5 < links.length; i5 += 1 {
+		const link = links.at_or(i5, 0)
+		const host = (if link_pool.at(link).decl != 0 -> (link_pool.at(link).decl as int) else -> final)
+		const start = node_pool.at(host).start
+		// d_i = d_{i-1} ± terms (or the terms alone for the first link).
+		var acc = (if prev != 0 -> new_value_node(
+			start,
+			strs.text(name_start_rec_pool.at(prev).name).copy(),
+			new_type(strs.place(type_name_)),
+		) else -> 0)
+		const int list = link_pool.at(link).terms
+		var i6 = 0
+		while i6 < ints.length(list); i6 += 1 {
+			const t = ints.at(list, i6)
+			if acc == 0 {
+				acc = (if term_pool.at(t).sign == 1 -> (term_pool.at(t).leaf as int) else -> reroot_chain__make_op(
+					start,
+					strs.place(type_name_),
+					N_841,
+					new_value_node(start, "0", new_type(strs.place(type_name_))),
+					term_pool.at(t).leaf,
+				))
+			} else {
+				acc = reroot_chain__make_op(
+					start,
+					strs.place(type_name_),
+					(if term_pool.at(t).sign == 1 -> N_840 else -> N_841),
+					acc,
+					term_pool.at(t).leaf,
+				)
+			}
+		}
+		const temp = reroot_chain__fresh_name(state, facts)
+		const temp_decl = new_declaration_node(
+			start,
+			N_private,
+			N_const,
+			strs.place(temp),
+			new_type(strs.place(type_name_)),
+			acc,
+		)
+		put_node_namespace(temp_decl, node_shared_pool.at(host).namespace)
+		put_node_file_id(temp_decl, node_shared_pool.at(host).file_id)
+		inserts.push(make_before_decl_rec_before_decl(before = host, decl = temp_decl))
+		const v_read = new_value_node(start, v, new_type(strs.place(type_name_)))
+		const rooted = reroot_chain__make_op(
+			start,
+			strs.place(type_name_),
+			N_840,
+			v_read,
+			new_value_node(start, temp, new_type(strs.place(type_name_))),
+		)
+		if link_pool.at(link).decl != 0 {
+			const int d2 = link_pool.at(link).decl
+			const int old = node_pool.at(d2).value
+			node_pool.edit(d2).value = rooted as int32
+			ints.push(restores, hold(2, ints.list(d2, old), 0))
+		} else {
+			const int old2 = node_pool.at(final).right_value
+			node_pool.edit(final).right_value = rooted as int32
+			ints.push(restores, hold(3, ints.list(final, old2), 0))
+		}
+		prev = make_name_start_rec_name_start(name = strs.place(temp), start = start)
+	}
+	var i7 = 0
+	while i7 < inserts.length; i7 += 1 {
+		const ins = inserts.at_or(i7, 0)
+		const at_ = ints.index_of(body, before_decl_rec_pool.at(ins).before)
+		var brief1 = LentInts(id = 0)
+		const unused4 = ints.splice(
+			body,
+			at_,
+			0,
+			brief1.hold(ints.with(ints.new(), before_decl_rec_pool.at(ins).decl)),
+		)
+	}
+	ints.push(pass_state_pool.at(state).undo, hold(4, ints.list(restores, body, saved_body), 0))
+	return true
+}
+
+pub func reroot_chain__filter = (int list, int base, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const _ = ints.at(list, i)
+		const i2 = i
+		if i2 != base {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func reroot_chain__reduce = (List<int> list, int start, out int) {
+	var so_far = start
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = so_far
+		const l = list.at_or(i, 0)
+		so_far = n + ints.length(link_pool.at(l).terms)
+	}
+	return so_far
+}
+
+pub func reroot_chain__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if term_pool.at(t).name != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func reroot_chain__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		if reroot_chain__some_2(link_pool.at(l).terms) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func reroot_chain__make_op = (int start, int type_name_, int op, int l, int r, out int) {
+	const node = new_operation_node(start, op, l, r, new_type(type_name_))
+	operation_node_pool.edit(node).wrap_safe = true
+	return node
+}
+
+pub func reroot_chain__fresh_name = (int state, int facts, out string) {
+	var name = NO_STR.copy()
+	while true {
+		pass_state_pool.edit(state).counter += 1
+		name = "_rr_\{pass_state_pool.at(state).counter}"
+		if !(dicts.has_id(
+			captured_names_rec_pool.at(function_facts(facts)).names,
+			strs.find_place(name),
+		)) {
+			break
+		}
+	}
+	const unused = dicts.add_id(
+		captured_names_rec_pool.at(function_facts(facts)).names,
+		strs.place(name),
+	)
+	return name.copy()
+}
+
+pub func reroot_chain__each = (int d, int old) {
+	node_pool.edit(d).value = old as int32
+}
+
+pub func reroot_chain__each_ = (int final, int old) {
+	node_pool.edit(final).right_value = old as int32
+}
+
+pub func reroot_chain__each__ = (int restores, int body, int saved_body) {
+	var i = 0
+	while i < ints.length(restores); i += 1 {
+		const r = ints.at(restores, i)
+		call_held__v(r)
+	}
+	const unused = ints.splice(body, 0, ints.length(body), saved_body)
+}
+
+// Whether a declaration of `name` sits anywhere under `node`.
+pub func mentions_decl = (int node, int name, out bool) {
+	if (node_pool.at(node).node_type as int) == N_declare && name == (node_pool.at(node).name as int) {
+		return true
+	}
+	const list = kids(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if mentions_decl(c, name) {
+			return true
+		}
+	}
+	return false
+}

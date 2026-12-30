@@ -1,0 +1,318 @@
+import System
+import runtime
+
+// Clones a status for passing down to checking in a block and discarding afterwards
+pub func clone_status = (int status, out int) {
+	return note_clone(
+		with_status(
+			copy_stale_views(status),
+			status_pool.at(status).stack,
+			status_pool.at(status).scope_depth,
+			(if status_pool.at(status).with_targets != 0 -> strs.duplicate(status_pool.at(status).with_targets) else -> 0),
+			status_pool.at(status).locks_held_by_async,
+			status_pool.at(status).started_task,
+			status_pool.at(status).types,
+			status_pool.at(status).expected_type,
+			clone_status__map(status_pool.at(status).values),
+			status_pool.at(status).allow_null_value,
+			status_pool.at(status).is_assignment_target,
+			status_pool.at(status).static_array_candidates,
+			status_pool.at(status).static_array_borrows,
+			status_pool.at(status).devirt_rebound_names,
+			status_pool.at(status).current_function,
+			status_pool.at(status).ref_param_writes,
+			status_pool.at(status).mutated_names,
+			status_pool.at(status).function_value_base,
+			status_pool.at(status).outer_closures,
+			status_pool.at(status).loop_value_base,
+			status_pool.at(status).function_body_depth,
+			status_pool.at(status).structs,
+			true,
+			ints.duplicate(status_pool.at(status).traits),
+			ints.duplicate(status_pool.at(status).enums),
+			ints.duplicate(status_pool.at(status).bitsets),
+			status_pool.at(status).functions,
+			true,
+			status_pool.at(status).allocations,
+			status_pool.at(status).var_name_counter,
+			status_pool.at(status).type_params,
+			status_pool.at(status).errors,
+			status_pool.at(status).warnings,
+			status_pool.at(status).reported_capture_errors,
+			status_pool.at(status).mutated_local_names,
+			status_pool.at(status).in_unsafe,
+			status_pool.at(status).hoisted_element_borrows,
+			status_pool.at(status).hoisted_element_copies,
+			(if status_pool.at(status).null_paths != 0 -> dicts.duplicate(status_pool.at(status).null_paths) else -> 0),
+			(if status_pool.at(status).moved_variables != 0 -> dicts.duplicate(status_pool.at(status).moved_variables) else -> 0),
+			status_pool.at(status).loop_exit_moves,
+			status_pool.at(status).loop_trial_depth,
+			status_pool.at(status).loop_continues,
+			status_pool.at(status).loop_breaks,
+			status_pool.at(status).loop_stores,
+			status_pool.at(status).loop_borrows,
+			(if status_pool.at(status).pending_return_bounds != 0 -> tuple_sh_dict(clone_status__map_2(tuple_sh_entries(status_pool.at(status).pending_return_bounds))) else -> 0),
+			status_pool.at(status).function_emission_names,
+			status_pool.at(status).type_name_counts,
+			status_pool.at(status).root_type_namespaces,
+			status_pool.at(status).type_emission_names,
+			status_pool.at(status).allow_internal,
+			status_pool.at(status).library_boundary,
+			status_pool.at(status).file_namespaces,
+			status_pool.at(status).namespace_imports,
+			status_pool.at(status).package_roots,
+			status_pool.at(status).reported_scope_errors,
+			status_pool.at(status).is_mono_body_recheck,
+			status_pool.at(status).is_library_instance,
+			status_pool.at(status).owner_constraints_in_doubt,
+			status_pool.at(status).comptime_type_bindings,
+			status_pool.at(status).arch,
+			status_pool.at(status).platform,
+			status_pool.at(status).checking_variadic_arg,
+			status_pool.at(status).tuple_dst_from_array,
+			status_pool.at(status).nursery_depth,
+			(if status_pool.at(status).nursery_scope_depths != 0 -> ints.duplicate(status_pool.at(status).nursery_scope_depths) else -> 0),
+			(if status_pool.at(status).nursery_frozen_roots != 0 -> ints.duplicate(status_pool.at(status).nursery_frozen_roots) else -> 0),
+			(if status_pool.at(status).iterated_containers != 0 -> ints.duplicate(status_pool.at(status).iterated_containers) else -> 0),
+		),
+		CLONED_STATUS,
+	)
+}
+
+pub func clone_status__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, clone_value(ints.at(list, i)))
+	}
+	return made
+}
+
+pub func clone_status__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int k = tuple_sh_pool.at(parts_).f0
+		const int v = tuple_sh_pool.at(parts_).f1
+		made.push(new_tuple_sh(k, ints.duplicate(v)))
+	}
+	return mv made
+}
+
+// Most values (every global, for a start) have no bounds to copy, and a
+//  status is cloned for every branch: only look at what is there.
+pub func clone_value = (int v, out int) {
+	const copy_ = copy_stack_value(v)
+	if stack_value_pool.at(v).upper_bound_exprs != 0 {
+		stack_value_pool.edit(copy_).upper_bound_exprs = strs.duplicate(stack_value_pool.at(v).upper_bound_exprs) as int32
+	}
+	if stack_value_pool.at(v).lower_bound_exprs != 0 {
+		stack_value_pool.edit(copy_).lower_bound_exprs = strs.duplicate(stack_value_pool.at(v).lower_bound_exprs) as int32
+	}
+	if stack_value_pool.at(v).upper_bound_inclusive_exprs != 0 {
+		stack_value_pool.edit(copy_).upper_bound_inclusive_exprs = strs.duplicate(stack_value_pool.at(v).upper_bound_inclusive_exprs) as int32
+	}
+	if stack_value_pool.at(v).lower_bound_inclusive_exprs != 0 {
+		stack_value_pool.edit(copy_).lower_bound_inclusive_exprs = strs.duplicate(stack_value_pool.at(v).lower_bound_inclusive_exprs) as int32
+	}
+	if stack_value_pool.at(v).nonzero_exprs != 0 {
+		stack_value_pool.edit(copy_).nonzero_exprs = strs.duplicate(stack_value_pool.at(v).nonzero_exprs) as int32
+	}
+	if stack_value_pool.at(v).path_bounds != 0 {
+		stack_value_pool.edit(copy_).path_bounds = tuple_sh_dict(clone_value__map(tuple_sh_entries(stack_value_pool.at(v).path_bounds))) as int32
+	}
+	return copy_
+}
+
+pub func clone_value__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int k = tuple_sh_pool.at(parts_).f0
+		const int b = tuple_sh_pool.at(parts_).f1
+		made.push(new_tuple_sh(
+			k,
+			make_path_bounds(
+				upper = (if path_bounds_pool.at(b).upper != 0 -> strs.duplicate(path_bounds_pool.at(b).upper) else -> 0),
+				lower = (if path_bounds_pool.at(b).lower != 0 -> strs.duplicate(path_bounds_pool.at(b).lower) else -> 0),
+				upper_inclusive = (if path_bounds_pool.at(b).upper_inclusive != 0 -> strs.duplicate(path_bounds_pool.at(b).upper_inclusive) else -> 0),
+				lower_inclusive = (if path_bounds_pool.at(b).lower_inclusive != 0 -> strs.duplicate(path_bounds_pool.at(b).lower_inclusive) else -> 0),
+				range_lower = path_bounds_pool.at(b).range_lower,
+				range_upper = path_bounds_pool.at(b).range_upper,
+			),
+		))
+	}
+	return mv made
+}
+
+/**
+ * The copies of a status that are being used, newest last: each is made for
+ * a part of the program (a branch, a loop, a function) and is done with when
+ * the function checking that part returns. All that lasts is what the enclosing
+ * status took from it.
+ **/
+var clones = List<int>()
+var clone_kinds = List<int>()
+const CLONED_STATUS = 0
+const CLONED_VALUES = 1
+const CLONED_LIST = 2
+const CLONED_FRAME = 3
+const CLONED_OUTER_FRAME = 4
+
+pub func clones_made = (out int) => clones.length
+
+/** What was cloned since `from`, to free once this goes. **/
+pub mv struct Clones {
+	pub var int from
+
+	func #destroy = (self) {
+		while clones.length > self.from {
+			finished.push(clones.pop())
+			finished_kinds.push(if clone_kinds.length > 0 -> clone_kinds.pop() else -> CLONED_STATUS)
+		}
+	}
+}
+
+func note_clone = (int id, int kind, out int) {
+	release_finished()
+	clones.push(id)
+	clone_kinds.push(kind)
+	return id
+}
+
+/** A loop's copies of the values it starts with. **/
+pub func own_values = (int values, out int) => note_clone(values, CLONED_VALUES)
+
+/** The statuses a loop's `continue`s, or its `break`s, leave with, which go when the loop does. **/
+pub func own_continues = (int list, out int) => note_clone(list, CLONED_LIST)
+
+/** What a loop notes about borrows, which goes when the loop does. **/
+pub func own_frame = (
+	int frame,
+	bool is_outermost,
+	out int
+) => note_clone(frame, if is_outermost -> CLONED_OUTER_FRAME else -> CLONED_FRAME)
+
+/** What a status knew about borrows, for the function that asks. **/
+pub func own_state = (int status, out int) => note_clone(status, CLONED_STATUS)
+
+/** `status` was just cloned, and goes in a loop's list of them. **/
+pub func leave_to_loop = (int status, out int) {
+	if clones.length > 0 && clone_kinds.length > 0 {
+		const gone = clones.pop()
+		const kind = clone_kinds.pop()
+	}
+	return status
+}
+
+// The clones that are done. The next one frees them, not the destructor: a
+// call may run any destructor, so one that changed the pool of values would end
+// every borrow from it at every call.
+var finished = List<int>()
+var finished_kinds = List<int>()
+
+pub func release_finished = () {
+	while finished.length > 0 {
+		const id = finished.pop()
+		const kind = if finished_kinds.length > 0 -> finished_kinds.pop() else -> CLONED_STATUS
+		switch {
+			case kind == CLONED_STATUS {
+				release_clone(id)
+			}
+			case kind == CLONED_VALUES {
+				release_values(id)
+			}
+			case kind == CLONED_LIST {
+				release_clones(id)
+			}
+			case kind == CLONED_FRAME {
+				release_frame(id, false)
+			}
+			case kind == CLONED_OUTER_FRAME {
+				release_frame(id, true)
+			}
+		}
+	}
+}
+
+func release_clones = (int list) {
+	for i of 0..ints.length(list) {
+		release_clone(ints.at(list, i))
+	}
+	ints.release(list)
+}
+
+// Each loop around an invalidation notes it, with the same function: it goes with the outermost.
+func release_frame = (int frame, bool is_outermost) {
+	const int list = (loop_borrows_pool.at(frame).invalidations as int)
+	for i of 0..ints.length(list) {
+		const id = ints.at(list, i)
+		if is_outermost {
+			release_held(at_owner_hits_rec_pool.at(id).hits)
+		}
+		if !is_poisoned() {
+			at_owner_hits_rec_pool.release(id)
+		}
+	}
+	ints.release(list)
+	release_clones(loop_borrows_pool.at(frame).continued)
+	release_clones(loop_borrows_pool.at(frame).broke)
+}
+
+// Not its traits, enums and bitsets: a generic's methods wait with those.
+func release_clone = (int status) {
+	release_values(status_pool.at(status).values)
+	strs.release(status_pool.at(status).with_targets)
+	dicts.release(status_pool.at(status).null_paths)
+	dicts.release(status_pool.at(status).moved_variables)
+	dicts.release(status_pool.at(status).invalidated_view_structs)
+	dicts.release(status_pool.at(status).invalidated_view_fields)
+	ints.release(status_pool.at(status).nursery_scope_depths)
+	ints.release(status_pool.at(status).nursery_frozen_roots)
+	ints.release(status_pool.at(status).iterated_containers)
+	release_status(status)
+}
+
+pub func release_status = (int status) {
+	if is_poisoned() {
+		status_pool.edit(status).values = 0x7FFFFFFF as int32
+		status_pool.edit(status).stack = 0x7FFFFFFF as int32
+		status_pool.edit(status).structs = 0x7FFFFFFF as int32
+		return
+	}
+	status_pool.release(status)
+}
+
+func release_values = (int values) {
+	for i of 0..ints.length(values) {
+		release_stack_value(ints.at(values, i))
+	}
+	ints.release(values)
+}
+
+pub func release_stack_value = (int id) {
+	if id != 0 && is_poisoned() {
+		stack_value_pool.edit(id).type_ = 0x7FFFFFFF as int32
+		stack_value_pool.edit(id).more_borrows = 0x7FFFFFFF as int32
+		return
+	}
+	stack_value_pool.release(id)
+}
+
+var brief_values = List<int>()
+
+/** A value for the call or `return` being checked, which goes with the declaration that is in. **/
+pub func brief_value = (int id, out int) {
+	brief_values.push(id)
+	return id
+}
+
+pub func brief_values_made = (out int) => brief_values.length
+
+pub func free_brief_values = (int count) {
+	while brief_values.length > count {
+		release_stack_value(brief_values.pop())
+	}
+}

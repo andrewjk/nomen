@@ -1,0 +1,136 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Canonical, order-independent name for an auto-generated anonymous struct
+// with the given named fields. Fields are sorted by name so that
+// `[ a = 1, b = 2 ]` and `[ b = 2, a = 1 ]` produce the same type
+// (structural identity, mirroring how tuples dedupe by element types).
+pub func anon_struct_name = (int fields, out string) {
+	const sorted = anon_struct_name__sort(ints.duplicate(fields))
+	const lent_sorted = LentInts(id = sorted)
+	return "_Anon_" + strs.join_places(anon_struct_name__map(sorted), "__")
+}
+
+pub func anon_struct_name__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if text_compare(
+				strs.text(name_type_rec_pool.at(a).name),
+				strs.text(name_type_rec_pool.at(b).name),
+			) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func anon_struct_name__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		made.push(strs.place("\{strs.text(name_type_rec_pool.at(f2).name)}_\{sanitize_type_name(name_type_rec_pool.at(f2).type_)}"))
+	}
+	return mv made
+}
+
+// Materialize an anonymous struct (a `[ field = value, ... ]` literal used as
+// a standalone value) into an auto-generated struct, returning the struct.
+// The struct has one field per entry (named, with the inferred type) and an
+// auto-generated `#init`. Reuses an existing struct if one with the same
+// field names and types was already created.
+pub func get_or_create_anon_struct = (int fields, int status, out int) {
+	const sorted = anon_struct_name__sort(ints.duplicate(fields))
+	const lent_sorted = LentInts(id = sorted)
+	const name = anon_struct_name(sorted)
+	const existing = structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(name),
+	).at_or(0, 0)
+	if existing != 0 {
+		return existing
+	}
+	const struct_fields = get_or_create_anon_struct__map(sorted, status)
+	const struct_ = new_struct_node(
+		0,
+		N_private,
+		strs.place(name),
+		strs.new(),
+		struct_fields,
+		ints.new(),
+	)
+	struct_node_pool.edit(struct_).is_synthetic = true
+	// STRUCT_PLAN_3 B1 full cutover — an anonymous struct is Copyable iff
+	// every field is: any mv field makes the generated struct mv
+	// (same derive as tuples; a generated struct cannot be spelled `mv`).
+	put_node_is_owning(struct_, get_or_create_anon_struct__some(struct_fields, status))
+	// Build #init params: self + one param per field, in field order.
+	const self_param_ = new_parameter_node(0, N_self, new_type(strs.place(name)))
+	parameter_node_pool.edit(self_param_).is_self_param = true
+	node_pool.edit(self_param_).declaration = N_var as int32
+	const init_params = ints.with(ints.new(), self_param_)
+	var i = 0
+	while i < ints.length(struct_fields); i += 1 {
+		const field = ints.at(struct_fields, i)
+		ints.push(
+			init_params,
+			new_parameter_node(0, node_pool.at(field).name, node_pool.at(field).type_),
+		)
+	}
+	const init_func = new_function_node(0, N_pub, N_983, new_type(strs.place(name)), init_params)
+	put_node_is_static(init_func, false)
+	ints.push(node_extra_pool.at(struct_).functions, init_func)
+	add_visible_struct(struct_, status)
+	strs.push_place(status_pool.at(status).types, strs.place(name))
+	// Register with root so the build phase emits the struct.
+	const root = ints.at(status_pool.at(status).stack, 0)
+	if root != 0 {
+		ints.push(node_shared_pool.at(root).statements, struct_)
+	}
+	return struct_
+}
+
+pub func get_or_create_anon_struct__map = (int list, int status, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		ints.push(
+			made,
+			new_declaration_node(
+				0,
+				N_pub,
+				(if slot_requires_mv(
+					name_type_rec_pool.at(f2).type_,
+					status,
+				) || declares_mv_shallow(name_type_rec_pool.at(f2).type_, status) -> N_mv else -> N_var),
+				name_type_rec_pool.at(f2).name,
+				clone_type(name_type_rec_pool.at(f2).type_),
+			),
+		)
+	}
+	return made
+}
+
+pub func get_or_create_anon_struct__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if type_owns_heap(node_pool.at(f2).type_, status) {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,27 @@
+import System
+import runtime
+
+// The backend emission label for a function: the checker-assigned
+// `label_name` for a function declared nested inside another function body
+// (uniquified across the program — siblings sharing a source name, or
+// monomorphized clones of one generic parent, must not collide), or the
+// source name (sanitized of `#` markers) for top-level functions.
+//
+// Every site that emits or references a function SYMBOL — definitions, `bl`
+// targets, heap/borrow-returning classification, stack-arg placeholders —
+// must go through this so nested labels stay consistent. A label that is a C
+// name (`puts`, `div`) is escaped: see reserved_names.ts.
+pub func emission_label = (int func_, out string) {
+	const label = source_label(func_)
+	// The library's raw bodies call its functions by name, and it takes no C name.
+	return (if (node_shared_pool.at(func_).is_library as int) == TRI_TRUE -> label.copy() else -> escape_function_label(label))
+}
+
+// The label before the escape, for the JS backend: JS has no C names.
+pub func source_label = (int func_, out string) {
+	return regexes.replace(
+		regex(60, "#", "g"),
+		(if function_node_pool.at(func_).label_name != 0 -> strs.text(function_node_pool.at(func_).label_name).copy() else -> strs.text(node_pool.at(func_).name).copy()),
+		"",
+	)
+}

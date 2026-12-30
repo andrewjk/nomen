@@ -1,0 +1,216 @@
+import System
+import nodes
+import runtime
+
+// A constraint is checked where the function is called by name. A call through
+// a function value or a trait only sees the function type or the trait's
+// method, so a constraint those don't state would never be checked.
+// The first parameter whose arguments every caller has to prove something about.
+pub func constrained_param = (int func_, out int) {
+	return constrained_param__find(node_shared_pool.at(func_).params)
+}
+
+pub func constrained_param__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if node_shared_pool.at(p).constraint != 0 {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// `func` is used as a value: a function type can't state its constraints.
+pub func reject_constrained_function_value = (int func_, int start, int status) {
+	const param = constrained_param(func_)
+	if param == 0 {
+		return
+	}
+	const has_error = reject_constrained_function_value__some(status_pool.at(status).errors, start)
+	if has_error {
+		return
+	}
+	const text = (if node_shared_pool.at(param).constraint != 0 -> " (\{expression_to_source(node_shared_pool.at(param).constraint)})" else -> "")
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"constraint_lost_in_conversion",
+		"'\{strs.text(node_pool.at(func_).name)}' constrains '\{strs.text(node_pool.at(param).name)}'\{text}, but a function type can't carry that, so calls through it wouldn't be checked --> wrap it in a lambda that checks the value first",
+		start,
+	)
+}
+
+pub func reject_constrained_function_value__some = (int list, int start2, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if compile_error_pool.at(e).code == "constraint_lost_in_conversion" && compile_error_pool.at(e).start == start2 {
+			return true
+		}
+	}
+	return false
+}
+
+// Every constraint an override puts on a parameter has to follow from the trait's.
+pub func check_override_constraints = (
+	int override,
+	int trait_func,
+	string trait_name,
+	int status
+) {
+	const clones_here = Clones(from = clones_made())
+	if constrained_param(override) == 0 {
+		return
+	}
+	const names_ = dicts.new()
+	const lent_names_ = LentDict(id = names_)
+	var k = -1
+	const int list = node_shared_pool.at(trait_func).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		k += 1
+		const param = ints.at(list, i)
+		const int name_place = node_pool.at(ints.at(node_shared_pool.at(override).params, k)).name
+		const name = strs.text(name_place).copy()
+		if has_name(node_pool.at(param).name) && has_name(name_place) {
+			const unused = dicts.set_id(names_, node_pool.at(param).name, path_to_node(name))
+		}
+	}
+	const promised_ = check_override_constraints__flat_map(
+		node_shared_pool.at(trait_func).params,
+		names_,
+	)
+	const lent_promised_ = LentInts(id = promised_)
+	const known_ = clone_status(status)
+	const int list2 = node_shared_pool.at(override).params
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const p = ints.at(list2, i2)
+		ints.push(
+			status_pool.at(known_).values,
+			make_stack_value_8(
+				declaration = N_const,
+				name = (node_pool.at(p).name as int),
+				type_ = (node_pool.at(p).type_ as int),
+				is_set = TRI_TRUE,
+			),
+		)
+	}
+	var i3 = 0
+	while i3 < ints.length(promised_); i3 += 1 {
+		const constraint = ints.at(promised_, i3)
+		apply_bounds(constraint, known_)
+	}
+	const texts = call_source__map(promised_)
+	const int list3 = node_shared_pool.at(override).params
+	var i4 = 0
+	while i4 < ints.length(list3); i4 += 1 {
+		const param2 = ints.at(list3, i4)
+		const int constraint2 = node_shared_pool.at(param2).constraint
+		if constraint2 == 0 {
+			continue
+		}
+		const text = expression_to_source(constraint2)
+		if texts.contains(strs.find_place(text)) || mixed.as_flag(evaluate_const_condition(
+			constraint2,
+			known_,
+		)) {
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"stricter_than_trait",
+			"'\{strs.text(node_pool.at(override).name)}' constrains '\{strs.text(node_pool.at(param2).name)}' (\{text}), but the trait '\{trait_name}' doesn't, so a call through the trait wouldn't be checked --> add the constraint to the trait's method, or handle every value here",
+			node_pool.at(param2).start,
+		)
+	}
+}
+
+pub func check_override_constraints__flat_map = (int list, int names_, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		const more = ints.extend(
+			made,
+			brief1.hold(ints.from_list(if node_shared_pool.at(p).constraint != 0 -> list_of(substitute_constraint(
+				node_shared_pool.at(p).constraint,
+				"_return",
+				names_,
+			)) else -> List<int>())),
+		)
+	}
+	return made
+}
+
+// `xs.at(i)` where `xs` is an `Indexable<int>`. A library trait may leave a bound
+// to the types that have it (`List.at` knows its length), so nothing can check it here.
+pub func reject_unchecked_trait_call = (int func_, int trait_, int start, int status) {
+	if (node_shared_pool.at(trait_).is_library as int) != TRI_TRUE || is_library_start(
+		node_pool.at(status_pool.at(status).current_function).start,
+		status,
+	) {
+		return
+	}
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	const override = reject_unchecked_trait_call__find(
+		brief2.hold(targets_of__flat_map(
+			brief1.hold(reject_unchecked_trait_call__filter(
+				status_pool.at(status).structs,
+				trait_,
+			)),
+			func_,
+		)),
+		func_,
+	)
+	if override == 0 {
+		return
+	}
+	const param = constrained_param(override)
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"constraint_lost_in_conversion",
+		"'\{strs.text(node_pool.at(func_).name)}' can't be called through '\{strs.text(node_pool.at(trait_).name)}': the types that have it constrain '\{strs.text(node_pool.at(param).name)}', and the trait doesn't, so the call wouldn't be checked --> take a type that states the constraint, such as 'List<T>'",
+		start,
+	)
+}
+
+pub func reject_unchecked_trait_call__filter = (int list, int trait_, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if strs.includes_place(node_extra_pool.at(s).traits, node_pool.at(trait_).name) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func reject_unchecked_trait_call__some = (int list, int func_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		const i2 = i
+		if (if node_shared_pool.at(p).constraint != 0 -> node_shared_pool.at(ints.at(
+			node_shared_pool.at(func_).params,
+			i2,
+		)).constraint == 0 else -> false) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func reject_unchecked_trait_call__find = (int list, int func_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if reject_unchecked_trait_call__some(node_shared_pool.at(f2).params, func_) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

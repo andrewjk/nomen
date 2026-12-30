@@ -1,0 +1,30 @@
+import System
+import runtime
+
+// `type Month = uint8: self >= 1 && self <= 12`: a name for a base type plus a
+// constraint, in which `self` is the value. The checker replaces each use of the
+// name with the base type and the constraint before it checks anything else
+// (check/utils/named_types.ts), so nothing after that knows about named types.
+pub func new_named_type_node = (
+	int start,
+	int visibility,
+	int name,
+	int name_start,
+	int base_type,
+	int constraint = 0,
+	out int
+) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "named_type"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_visibility(built, visibility)
+	node_pool.edit(built).name = name as int32
+	put_node_name_start(built, name_start)
+	named_type_node_pool.edit(built).base_type = base_type as int32
+	put_node_constraint(built, constraint)
+	return built
+}

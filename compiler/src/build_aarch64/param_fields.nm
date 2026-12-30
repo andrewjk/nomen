@@ -1,0 +1,369 @@
+import System
+import build_aarch64::utils
+import build_common
+import check
+import nodes
+import runtime
+
+// The line a function carries after its label for each parameter that points
+// at a struct:
+//
+//     // param_fields step x0 16 32* 56 72*
+//
+// x0 points at a struct whose words at those byte offsets are plain fields
+// (nested value structs included): a list's length and data pointer, an int,
+// a string's two halves. A `*` marks the data pointer of a Buffer. Each
+// Buffer owns its allocation, so two starred fields of one parameter never
+// point into the same memory. (Buffer.init_view borrows a slab, but only as
+// a StableList's staging field, whose slab no sibling field points at.)
+//
+// Read by asm_field_licm.ts and the passes after it; asm_late_dce.ts drops
+// the fact lines.
+pub const PARAM_FIELDS = "// param_fields "
+// The line a function carries when it returns at most one word, in x0 (or
+// d0): nothing it leaves in x1 is read by its caller.
+//
+//     // one_word_return step
+pub const ONE_WORD_RETURN = "// one_word_return "
+// The line a function carries when it returns nothing: its caller reads
+// neither x0 nor d0 either.
+//
+//     // no_return_value step
+pub const NO_RETURN_VALUE = "// no_return_value "
+// The line a function carries when it writes its result through the caller's
+// buffer (x8): its caller reads no FP register.
+//
+//     // result_in_memory step
+pub const RESULT_IN_MEMORY = "// result_in_memory "
+pub var FACTS = 0
+// Enough for any struct a hot loop reads; keeps a huge one's line short.
+pub const MAX_FIELDS = 64
+// The word offsets of `type`'s plain 8-byte fields, or none when the
+//  parameter isn't a plain pointer to a struct with a header word.
+pub var ONE_WORD_TYPES = 0
+pub var SECOND_WORD = 0
+pub var RESULTS = 0
+
+pub func init_build_aarch64_param_fields = () {
+	FACTS = strs.of_places(
+		strs.place(PARAM_FIELDS),
+		strs.place(ONE_WORD_RETURN),
+		strs.place(NO_RETURN_VALUE),
+		strs.place(RESULT_IN_MEMORY),
+		strs.place(FRAME_OBJECTS),
+	)
+	var brief1 = LentStrs(id = 0)
+	ONE_WORD_TYPES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_bool,
+			N_char,
+			N_float,
+			N_int,
+			N_int8,
+			N_int16,
+			N_int32,
+			N_int64,
+			N_uint8,
+			N_uint16,
+			N_uint32,
+			N_uint64,
+		)),
+	)
+	var brief2 = LentStrs(id = 0)
+	SECOND_WORD = mask_from_names(brief2.hold(strs.of_places(N_x1, N_w1)))
+	var brief3 = LentStrs(id = 0)
+	RESULTS = mask_from_names(brief3.hold(strs.of_places(N_x0, N_w0, N_x1, N_w1, N_d0, N_d1)))
+}
+
+// Emit the function's fact lines. The slots are the ABI's, as in the
+//  prologue: a pair (string, view, nullable scalar, variadic) takes two.
+pub func emit_function_facts = (
+	int params,
+	int returns,
+	bool in_memory,
+	string label,
+	int first_slot,
+	int status
+) {
+	const plain_ = type_is_array(returns) != TRI_TRUE && type_is_view(returns) != TRI_TRUE && !type_pool.at(returns).is_ref && !type_pool.at(returns).is_pointer && !type_pool.at(returns).is_nullable
+	// A bare `return` in the body makes the checker spell the type out.
+	const nothing = plain_ && (type_pool.at(returns).name == 1 || (type_pool.at(returns).name as int) == N_void)
+	if nothing || (plain_ && dicts.has_id(ONE_WORD_TYPES, type_pool.at(returns).name)) {
+		emit_asm(status, "\{ONE_WORD_RETURN}\{label}\n")
+	}
+	if in_memory {
+		emit_asm(status, "\{RESULT_IN_MEMORY}\{label}\n")
+	}
+	if nothing {
+		emit_asm(status, "\{NO_RETURN_VALUE}\{label}\n")
+	}
+	var slot = first_slot
+	var i = 0
+	while i < ints.length(params); i += 1 {
+		const param = ints.at(params, i)
+		const int type_ = node_pool.at(param).type_
+		if slot >= NUM_REG_ARGS {
+			return
+		}
+		const pair = parameter_node_pool.at(param).is_variadic || (type_is_array(type_) != TRI_TRUE && (type_is_view(type_) == TRI_TRUE || ((type_pool.at(type_).name as int) == N_string && !type_pool.at(type_).is_ref) || is_nullable_scalar_type(
+			type_,
+			status,
+		)))
+		if !pair {
+			const offsets = param_field_offsets(type_, status)
+			if offsets.length != 0 {
+				emit_asm(
+					status,
+					"\{PARAM_FIELDS}\{label} x\{slot} \{strs.join_places(offsets, " ")}\n",
+				)
+			}
+		}
+		slot += (if pair -> 2 else -> 1)
+	}
+}
+
+pub func param_field_offsets = (int type_, int status, mv out List<int>) {
+	var out_ = List<int>()
+	if type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_pointer || type_pool.at(type_).is_nullable {
+		return mv out_
+	}
+	// An array's length: the first word of an `Array<T>`, the word below the
+	// elements of a `T[]`.
+	if type_is_array(type_) == TRI_TRUE {
+		return list_of((if type_is_array_heap(type_) == TRI_TRUE -> N_0 else -> N_1517))
+	}
+	collect__build_aarch64_param_fields(
+		strs.text(type_pool.at(type_).name).copy(),
+		0,
+		status,
+		ref out_,
+	)
+	return mv out_
+}
+
+pub func collect__build_aarch64_param_fields = (
+	string name,
+	int base,
+	int status,
+	ref List<int> out_
+) {
+	const struct_ = branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(name),
+	))
+	// A struct without its header word can be as small as one field, and then
+	// storing a list element may overwrite the field.
+	if struct_ == 0 || node_extra_pool.at(struct_).is_class || layout_header_size(struct_) == 0 {
+		return
+	}
+	var offset = base + layout_header_size(struct_)
+	const list = layout_fields(struct_, status)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		const int type_ = node_pool.at(field).type_
+		offset = layout_align_to(offset, layout_type_alignment(type_, status))
+		const size = get_type_size(type_, status)
+		const value_struct_ = (if type_is_array(type_) != TRI_TRUE && !type_pool.at(type_).is_ref && type_is_view(type_) != TRI_TRUE && !type_pool.at(type_).is_pointer -> in_place_arg_tree_ok__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(type_).name,
+		)) else -> 0)
+		const payload_enum = is_inline_aggregate__some_2(status_pool.at(status).enums, type_)
+		if out_.length >= MAX_FIELDS {
+			return
+		}
+		switch {
+			case value_struct_ != 0 {
+				collect__build_aarch64_param_fields(
+					strs.text(type_pool.at(type_).name).copy(),
+					offset,
+					status,
+					ref out_,
+				)
+			}
+			case !is_fixed_array(type_) && !payload_enum {
+				const owned = (node_pool.at(field).name as int) == N_data && regexes.test(
+					regex(82, "^(?:Handle)?Buffer(?:_|$)", ""),
+					name,
+				)
+				if size == 8 || size == 16 {
+					out_.push(strs.place("\{offset}\{(if owned && (node_shared_pool.at(struct_).is_library as int) == TRI_TRUE -> "*" else -> "")}"))
+				}
+				if size == 16 {
+					out_.push(strs.place("\{offset + 8}"))
+				}
+			}
+		}
+		offset += size
+		switch {
+			case is_nullable_struct_type(type_, status) {
+				offset += 8
+			}
+			case is_nullable_scalar_type(type_, status) {
+				offset += 1
+			}
+		}
+	}
+}
+
+// Whether `line` states a fact about its function rather than doing
+//  anything.
+pub func is_fact_line = (string line, out bool) {
+	return is_fact_line__some(FACTS, line)
+}
+
+pub func is_fact_line__some = (int list, string line, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const f2 = strs.at(list, i).copy()
+		if line.starts_with(f2) {
+			return true
+		}
+	}
+	return false
+}
+
+// A function's `// param_fields` lines, by parameter register.
+pub func read_param_fields = (int chunk, out int) {
+	const out_ = dicts.new()
+	var label = ""
+	var i = 0
+	while i < strs.length(chunk); i += 1 {
+		const line = strs.at(chunk, i).copy()
+		const l = regexes.exec(regex(216, "^([\\w.$]+):$", ""), line)
+		const lent_l = LentStrs(id = l)
+		// A body copied into another function leaves its label behind, so a
+		// line under any other label says nothing about this function.
+		switch {
+			case l != 0 {
+				if has_text(label) {
+					break
+				}
+				label = strs.at(l, 1).copy()
+			}
+			case line.starts_with(PARAM_FIELDS) {
+				const parts_ = strs.take_places(text_split(
+					text_slice(line, PARAM_FIELDS.length),
+					" ",
+				))
+				const name = strs.text(parts_.at_or(0, 0)).copy()
+				const reg = parts_.at_or(1, 0)
+				const offsets = list_slice(parts_, 2)
+				if name != label {
+					continue
+				}
+				var brief1 = LentInts(id = 0)
+				var brief2 = LentInts(id = 0)
+				const unused = dicts.set_id(
+					out_,
+					reg,
+					make_param_fields_words_owned(
+						words = add_ids(
+							dicts.brief(dicts.new()),
+							brief1.hold(ints.from_list(read_param_fields__map(offsets))),
+						),
+						owned = add_ids(
+							dicts.brief(dicts.new()),
+							brief2.hold(ints.from_list(read_param_fields__map(read_param_fields__filter(offsets)))),
+						),
+					),
+				)
+			}
+		}
+	}
+	return out_
+}
+
+pub func read_param_fields__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = strs.text(list.at_or(i, 0)).copy()
+		made.push(digits_value(o, 0))
+	}
+	return mv made
+}
+
+pub func read_param_fields__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = strs.text(list.at_or(i, 0)).copy()
+		if o.ends_with("*") {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// Whether the chunk's function carries `fact`. The line must sit under the
+//  function's own label: a body copied elsewhere says nothing about its new
+//  home.
+pub func has_fact = (int chunk, string fact, out bool) {
+	const label = has_fact__find_index(chunk)
+	if label < 0 {
+		return false
+	}
+	const wanted = "\{fact}\{text_slice(strs.at(chunk, label), 0, -1)}"
+	// Only blanks, comments and the `_f = f` alias come between.
+	{
+		var i = label + 1
+		while i < strs.length(chunk); i += 1 {
+			if wanted == strs.text(strs.place_at(chunk, i)) {
+				return true
+			}
+			if !regexes.test(regex(218, "^(?://.*|\\..*|\\S+ = \\S+)?$", ""), strs.at(chunk, i)) {
+				return false
+			}
+
+		}
+	}
+	return false
+}
+
+pub func has_fact__find_index = (int list, out int) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(regex(217, "^[\\w.$]+:$", ""), l) {
+			return i
+		}
+	}
+	return -1
+}
+
+// Registers the caller ignores at this function's `ret`s, for
+//  transfer_mask's exclude_reads.
+pub func unread_at_return = (int chunk, out int) {
+	const none = has_fact(chunk, NO_RETURN_VALUE)
+	if !none && !has_fact(chunk, ONE_WORD_RETURN) {
+		return 0
+	}
+	// A system call reads x0 and x1 as arguments, which the exclusion would
+	// hide.
+	if unread_at_return__some(chunk) {
+		return 0
+	}
+	return (if none -> RESULTS else -> SECOND_WORD)
+}
+
+pub func unread_at_return__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(regex(219, "^\\s*svc\\b", ""), l) {
+			return true
+		}
+	}
+	return false
+}
+
+// How many of d0–d3 the caller may read at this function's `ret`s, or null
+//  when its facts don't say.
+pub func fp_results = (int chunk, out int) {
+	if has_fact(chunk, NO_RETURN_VALUE) || has_fact(chunk, RESULT_IN_MEMORY) {
+		return 0
+	}
+	return (if has_fact(chunk, ONE_WORD_RETURN) -> 1 else -> NO_INT)
+}

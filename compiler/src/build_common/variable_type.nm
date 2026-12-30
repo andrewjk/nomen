@@ -1,0 +1,30 @@
+import System
+import check::utils
+import runtime
+
+// The declared type of the variable an assignment names, file-scope ones included.
+pub func variable_type = (int name, int status, out int) {
+	var kept = 0
+	const known_ = (if keep(
+		ref kept,
+		node_pool.at(unwrapped_temp__find(status_pool.at(status).scoped_declarations, name)).type_,
+	) != 0 -> kept else -> dicts.get_id(status_pool.at(status).variable_types, name))
+	if known_ != 0 {
+		return known_
+	}
+	var brief1 = LentInts(id = 0)
+	const statements = (if node_shared_pool.at((status_pool.at(status).root as int)).statements != 0 -> (node_shared_pool.at((status_pool.at(status).root as int)).statements as int) else -> brief1.hold(ints.new()))
+	const global = variable_type__find(statements, name)
+	return node_pool.at(global).type_
+}
+
+pub func variable_type__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) == N_declare && name == (node_pool.at(s).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

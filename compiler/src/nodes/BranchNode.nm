@@ -1,0 +1,15 @@
+import System
+import runtime
+
+// A branch such as the result of an IfElseNode, or the arm of a SwitchNode
+pub func new_branch_node = (int start, int statements = 0, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "branch"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_statements(built, (if statements != 0 -> statements else -> ints.new()))
+	return built
+}

@@ -1,0 +1,24 @@
+import System
+import runtime
+
+pub func new_operation_node = (
+	int start,
+	int op,
+	int left_value,
+	int right_value,
+	int type_ = 0,
+	out int
+) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "op"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	operation_node_pool.edit(built).op = op as int32
+	node_pool.edit(built).left_value = left_value as int32
+	node_pool.edit(built).right_value = right_value as int32
+	node_pool.edit(built).type_ = ((if type_ != 0 -> type_ else -> new_type(1))) as int32
+	return built
+}

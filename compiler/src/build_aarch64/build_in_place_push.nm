@@ -1,0 +1,794 @@
+import System
+import build_aarch64::utils
+import build_c::utils
+import build_common
+import nodes
+import runtime
+
+pub var fast_reserve_on = false
+
+pub func init_build_aarch64_build_in_place_push = () {
+	fast_reserve_on = true
+}
+
+// Load a heap `Array<T>` receiver's ELEMENT BASE into x0 — the pointer every
+// Array method call site passes (`[[local]] + 8`: the block's first word is
+// the length). Mirrors the inline .at/.set receiver branches in
+// build_access_node; the in-place store stamps only bare-local receivers, so
+// the param/field-path branches cannot reach here, but the ref-local and
+// heap-local shapes still can.
+pub func emit_array_element_base = (int status, string name) {
+	if is_local_ref_var(strs.find_place(name), status) {
+		emit_deref_var_address(status, "x0", name)
+		return
+	}
+	if dicts.has_id(status_pool.at(status).heap_array_vars, strs.find_place(name)) {
+		emit_var_address(status, "x0", name)
+		emit_asm(status, "ldr x0, [x0]\n")
+		emit_asm(status, "add x0, x0, #8\n")
+		return
+	}
+	emit_var_address(status, "x0", name)
+}
+
+// The root hop's owner for a field-path receiver (`self` → the method
+// receiver's struct, a local → its declared type); undefined for a bare
+// value target, whose type rides `type_from_value_node` instead.
+pub func field_path_root_struct__build_aarch64_build_in_place_push = (
+	int status,
+	int target,
+	out string
+) {
+	const path = in_place_receiver_path(target)
+	if !has_number(strs.length_or_none(in_place_receiver_path_pool.at(path).fields)) {
+		return NO_STR.copy()
+	}
+	return in_place_field_path_root_struct_name(status, in_place_receiver_path_pool.at(path).root)
+}
+
+// The in-place construction guarantee, container-push tranche.
+//
+// Lowers a checker-stamped `items.push(<call>)` as:
+//
+//     bl List_<T>_reserve(&items, 1)     — growth, exactly push's policy
+//     slot := [items.items.data + length * elem_size]   — spilled to a frame
+//     <call> constructed into slot       — sret via x8, or x0/x1 pair store
+//     items.length += 1
+//
+// versus the hoisted lowering this replaces: the call result into a
+// `_param_N` stack temp, `bl List_<T>_push` whose callee-copies `mv value`
+// memcpys the temp into the slot, then the temp's scope-exit free. The temp
+// home, the struct copy, and the free all disappear; the slot store that
+// remains is the one store Goose's model also performs (the callee writes
+// the caller's memory).
+//
+// Register discipline: every scratch here (x9-x11) dies before the argument
+// build, and the slot address lives in a FRAME SLOT — a `bl` inside the
+// argument call cannot invalidate it, so the store re-derives nothing and
+// the length bump re-derives the receiver from its name. The sret preset
+// rides the existing declaration-initializer protocol (`call_x8_preset`);
+// `call_x8_slot_offset` extends its post-`bl` re-preset to a spilled
+// address, since the destination is not a nameable local.
+pub func build_in_place_push = (int node, int access_func, int status, out bool) {
+	// A `set` stamp re-uses `in_place_push_index` for the value argument —
+	// the store lowering claims it first (build_access_node dispatches the
+	// store before this), so a kind stamp here means dispatch fell through
+	// out of order.
+	if access_function_call_node_pool.at(access_func).in_place_store_kind != 0 {
+		return false
+	}
+	const idx = access_function_call_node_pool.at(access_func).in_place_push_index
+	if idx == NO_INT {
+		return false
+	}
+	const elem_type = type_from_value_node__build_c_type_from_value_node(ints.at(
+		node_shared_pool.at(access_func).params,
+		idx,
+	))
+	const recv_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+	// The receiver's value-node type can still carry the GENERIC name (`List`)
+	// at build time — the mono name is what the reserve label, the field
+	// offsets and the Buffer element layout are computed against.
+	const recv_mono = (if recv_type != 0 -> mono_type_name(mixed.object(
+		recv_type,
+		REC_TYPE,
+	)) else -> NO_STR.copy())
+	const facts = in_place_push_facts(
+		access_func,
+		node_pool.at(node).target,
+		recv_mono,
+		elem_type,
+		status_pool.at(status).structs,
+		false,
+		field_path_root_struct__build_aarch64_build_in_place_push(
+			status,
+			node_pool.at(node).target,
+		),
+	)
+	if !has_name(in_place_push_facts_pool.at(facts).bump_field) {
+		return false
+	}
+	emit_in_place_push(facts, status)
+	return true
+}
+
+// `items.push(mv s)` and `items.push(<call held in a temp>)` for strings:
+// the slot takes the local's (ptr, len) and the local is marked moved. The
+// push itself would copy the bytes and leave the original to be freed. False
+// when the local doesn't own its bytes.
+pub func build_string_take_push = (int node, int access_func, int status, out bool) {
+	var kept = 0
+	const idx = access_function_call_node_pool.at(access_func).string_take_index
+	if idx == NO_INT {
+		return false
+	}
+	const arg = ints.at(node_shared_pool.at(access_func).params, idx)
+	const name = (if (node_pool.at(arg).node_type as int) == N_value -> strs.text(node_pool.at(arg).value_text).copy() else -> NO_STR.copy())
+	if !has_text(name) || !dicts.has_id(
+		status_pool.at(status).heap_strings,
+		strs.find_place(name),
+	) {
+		return false
+	}
+	const recv_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+	const facts = in_place_push_facts(
+		access_func,
+		node_pool.at(node).target,
+		(if recv_type != 0 -> mono_type_name(mixed.object(
+			recv_type,
+			REC_TYPE,
+		)) else -> NO_STR.copy()),
+		(if keep(
+			ref kept,
+			type_from_value_node__build_c_type_from_value_node(arg),
+		) != 0 -> kept else -> dicts.get_id(status_pool.at(status).variable_types, strs.find_place(name))),
+		status_pool.at(status).structs,
+		false,
+		field_path_root_struct__build_aarch64_build_in_place_push(
+			status,
+			node_pool.at(node).target,
+		),
+	)
+	if !has_name(in_place_push_facts_pool.at(facts).bump_field) || !in_place_push_facts_pool.at(facts).elem_is_string {
+		return false
+	}
+	const slot = emit_reserve_and_slot(status, func(string a0) {
+			const unused = build_string_take_push__emit_addr(facts, status, a0)
+		}, strs.text(in_place_push_facts_pool.at(facts).list_mono).copy(), "string", true)
+	build_node__build_aarch64_build_node(arg, status)
+	ensure_newline(status)
+	emit_asm(status, "ldr x10, [x29, #\{slot}]\n")
+	emit_asm(status, "stp x0, x1, [x10]\n")
+	status_pool.edit(status).last_result_is_heap = false
+	bump_count(status, func(string a0) {
+			const unused = build_string_take_push__emit_addr(facts, status, a0)
+		}, in_place_push_facts_pool.at(facts).list_mono, strs.text(in_place_push_facts_pool.at(facts).bump_field).copy())
+	const unused = transfer_string_donor(status, name)
+	return true
+}
+
+pub func build_string_take_push__emit_addr = (int facts, int status, string reg, out bool) {
+	return emit_receiver_address(facts, status, reg)
+}
+
+pub func emit_in_place_push = (int facts, int status) {
+	const elem_is_string = in_place_push_facts_pool.at(facts).elem_is_string
+	const int list_mono_place = in_place_push_facts_pool.at(facts).list_mono
+	const list_mono = strs.text(list_mono_place).copy()
+	const int arg = in_place_push_facts_pool.at(facts).arg
+	const slot = emit_reserve_and_slot(status, func(string a0) {
+			const unused = emit_in_place_push__emit_addr(facts, status, a0)
+		}, list_mono, strs.text(in_place_push_facts_pool.at(facts).elem_name).copy(), elem_is_string)
+	// 3. Construct the argument call's result directly into the slot.
+	construct_into_frame_slot(arg, elem_is_string, slot, status)
+	// 4. The slot is a real element.
+	bump_count(status, func(string a0) {
+			const unused = emit_in_place_push__emit_addr(facts, status, a0)
+		}, list_mono_place, strs.text(in_place_push_facts_pool.at(facts).bump_field).copy())
+}
+
+pub func emit_in_place_push__emit_addr = (int facts, int status, string reg, out bool) {
+	return emit_receiver_address(facts, status, reg)
+}
+
+// The receiver's address into `reg` for a `root.<field>...` path: the
+// root's base plus per-hop addressing. An inline value-struct hop adds its
+// static offset; a class-typed hop LOADS the instance pointer the field
+// slot holds (`ldr` — the summed-offset arithmetic would read the pointer
+// as storage). The path is checker-gated, so re-deriving the hops after
+// any `bl` is exact (a callee cannot rebind a method's `self` or a
+// caller's local). The root resolves through the same base conventions as
+// any read (x19 for the mv-struct method receiver, the spilled struct-param
+// slot for `var self`, the frame slot for a local).
+pub func emit_field_path_address = (int status, string root, int fields, string reg, out bool) {
+	emit_var_address(status, reg, root)
+	const root_struct = in_place_field_path_root_struct_name(status, strs.find_place(root))
+	if !has_text(root_struct) {
+		return false
+	}
+	const walk_ = in_place_field_path_owners(root_struct, fields, status_pool.at(status).structs)
+	if walk_ == 0 {
+		return false
+	}
+	var total = 0
+	{
+		var i = 0
+		while i < strs.length(fields); i += 1 {
+			const off = get_field_offset(
+				strs.place_at(in_place_field_path_walk_pool.at(walk_).owners, i),
+				strs.at(fields, i).copy(),
+				status,
+			)
+			if (ints.at(in_place_field_path_walk_pool.at(walk_).class_hops, i) == 1) {
+				if total > 0 {
+					emit_asm(status, "add \{reg}, \{reg}, #\{total}\n")
+					total = 0
+				}
+				emit_asm(status, "ldr \{reg}, [\{reg}, #\{off}]\n")
+			} else {
+				total += off
+			}
+
+		}
+	}
+	if total > 0 {
+		emit_asm(status, "add \{reg}, \{reg}, #\{total}\n")
+	}
+	return true
+}
+
+// The receiver's address into `reg`: a bare local by name, or the
+// field-path tranche's base-plus-hops. Returns false when a field path
+// cannot be resolved (the caller keeps the ordinary lowering).
+pub func emit_receiver_address = (int facts, int status, string reg, out bool) {
+	const int fields = in_place_push_facts_pool.at(facts).receiver_field_path
+	if !has_number(strs.length_or_none(fields)) {
+		emit_var_address(status, reg, strs.text(in_place_push_facts_pool.at(facts).receiver))
+		return true
+	}
+	return emit_field_path_address(
+		status,
+		strs.text(in_place_push_facts_pool.at(facts).receiver).copy(),
+		fields,
+		reg,
+	)
+}
+
+// Step 3, shared by the push and store splices: construct the argument
+// call's result directly into the frame-spilled slot address — the fat
+// string pair stores raw (x0/x1), a value struct takes the sret preset
+// window (x8 = the spilled address; the argument build re-presets it after
+// every nested `bl`). Clears `last_result_is_heap` for strings: the slot
+// owns the buffer now, no caller-side reclaim may fire.
+pub func construct_into_frame_slot = (int arg, bool elem_is_string, int slot, int status) {
+	if elem_is_string {
+		// Fat strings return in x0/x1 (no sret): store the pair into the slot.
+		build_node__build_aarch64_build_node(arg, status)
+		ensure_newline(status)
+		// A callee that returns a borrow (a string literal's rodata bytes,
+		// say) hands back memory the slot must not own: the container frees
+		// its elements, so give the slot its own copy.
+		if !status_pool.at(status).last_result_is_heap {
+			emit_asm(status, "bl string_copy\n")
+		}
+		emit_asm(status, "ldr x10, [x29, #\{slot}]\n")
+		emit_asm(status, "str x0, [x10]\n")
+		emit_asm(status, "str x1, [x10, #8]\n")
+		// The slot owns the buffer now — no caller-side reclaim may fire.
+		status_pool.edit(status).last_result_is_heap = false
+	} else {
+		// Value structs return through x8 sret: preset the slot as the
+		// destination, exactly like a struct-typed declaration initializer.
+		const old_preset = tri(status_pool.at(status).call_x8_preset)
+		const int old_var = status_pool.at(status).struct_return_buffer_var
+		const old_slot = status_pool.at(status).call_x8_slot_offset
+		emit_asm(status, "ldr x8, [x29, #\{slot}]\n")
+		status_pool.edit(status).call_x8_preset = true
+		status_pool.edit(status).call_x8_slot_offset = slot
+		build_node__build_aarch64_build_node(arg, status)
+		status_pool.edit(status).call_x8_preset = old_preset == TRI_TRUE
+		status_pool.edit(status).struct_return_buffer_var = old_var as int32
+		status_pool.edit(status).call_x8_slot_offset = old_slot
+	}
+}
+
+// Kill-switch for the in-place push's inline reserve fast path.
+pub func set_in_place_push_fast_reserve_enabled = (bool enabled_) {
+	fast_reserve_on = enabled_
+}
+
+// Offsets for the inline fast path of a library List / StableList push:
+//  the container's `length` and its chunk-0 `items` Buffer's `data` and
+//  `cap` words (the Buffer mono of exactly this element), plus the element
+//  stride. Undefined for any other container (user containers keep their
+//  own reserve / append_slot_ptr calls) or a layout that doesn't match.
+pub func fast_slot_layout = (
+	int status,
+	string list_mono,
+	string elem_name,
+	bool elem_is_string,
+	out int
+) {
+	if !fast_reserve_on {
+		return 0
+	}
+	if !list_mono.starts_with("List_") && !list_mono.starts_with("StableList_") {
+		return 0
+	}
+	const int structs = status_pool.at(status).structs
+	const list = structs_named(structs, strs.find_place(list_mono)).at_or(0, 0)
+	const items = fast_slot_layout__find(node_extra_pool.at(list).fields)
+	if list == 0 || !fast_slot_layout__some(node_extra_pool.at(list).fields) || node_pool.at(items).type_ == 0 {
+		return 0
+	}
+	const buffer_mono = mono_type_name(mixed.object(node_pool.at(items).type_, REC_TYPE))
+	if buffer_mono != "Buffer_\{elem_name}" {
+		return 0
+	}
+	const buffer = structs_named(structs, strs.find_place(buffer_mono)).at_or(0, 0)
+	if !fast_slot_layout__some_2(node_extra_pool.at(buffer).fields) || !fast_slot_layout__some_3(node_extra_pool.at(buffer).fields) {
+		return 0
+	}
+	const items_off = get_field_offset(strs.find_place(list_mono), "items", status)
+	const stride = (if elem_is_string -> 16 else -> get_struct_size(
+		strs.find_place(elem_name),
+		status,
+	))
+	if !(stride > 0) {
+		return 0
+	}
+	return make_length_data_cap_rec(
+		length = get_field_offset(strs.find_place(list_mono), "length", status),
+		data = items_off + get_field_offset(strs.find_place(buffer_mono), "data", status),
+		cap = items_off + get_field_offset(strs.find_place(buffer_mono), "cap", status),
+		stride = stride,
+	)
+}
+
+pub func fast_slot_layout__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_items {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func fast_slot_layout__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_length {
+			return true
+		}
+	}
+	return false
+}
+
+pub func fast_slot_layout__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_data {
+			return true
+		}
+	}
+	return false
+}
+
+pub func fast_slot_layout__some_3 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_cap {
+			return true
+		}
+	}
+	return false
+}
+
+// Steps 1–2, shared by the direct form and the donor declaration: reserve
+//  one element of capacity, then spill the append slot's address to a frame
+//  slot (a `bl` in the constructing call cannot invalidate it). Returns the
+//  frame offset of the spilled address. The slot address comes from the
+//  container's own `append_slot_ptr` primitive (the same contract every
+//  container declares — List, StableList, user containers). `emit_addr`
+//  puts the receiver's address into a register (a bare local by name, or
+//  the field-path tranche's base-plus-offsets).
+//
+//  For the library List and StableList the common case runs inline: when
+//  `length < items.cap`, reserve(1) would do nothing (List grows only past
+//  `cap`; StableList's chunk 0 is allocated at its full 256 slots, so a
+//  non-zero cap above `length` means no directory work) and the append
+//  slot is chunk 0's `items.data + length * stride` — both primitives'
+//  own answers. Only the other case calls them.
+pub func emit_reserve_and_slot = (
+	int status,
+	func(string) emit_addr,
+	string list_mono,
+	string elem_name,
+	bool elem_is_string,
+	out int
+) {
+	const fast = fast_slot_layout(status, list_mono, elem_name, elem_is_string)
+	var done = NO_STR.copy()
+	if fast != 0 {
+		const id = keep(
+			ref status_pool.edit(status).label_counter,
+			(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+		)
+		const slow = ".Lipp_slow_\{id}"
+		done = ".Lipp_slot_\{id}"
+		emit_addr("x0")
+		ensure_newline(status)
+		emit_asm(status, "ldr x9, [x0, #\{length_data_cap_rec_pool.at(fast).length}]\n")
+		emit_asm(status, "ldr x10, [x0, #\{length_data_cap_rec_pool.at(fast).cap}]\n")
+		emit_asm(status, "cmp x9, x10\n")
+		emit_asm(status, "b.ge \{slow}\n")
+		emit_asm(status, "ldr x10, [x0, #\{length_data_cap_rec_pool.at(fast).data}]\n")
+		emit_asm(status, "mov x11, #\{length_data_cap_rec_pool.at(fast).stride}\n")
+		emit_asm(status, "madd x0, x9, x11, x10\n")
+		emit_asm(status, "b \{done}\n")
+		emit_asm(status, "\{slow}:\n")
+	}
+	// 1. Reserve capacity for the new element. `extra` is push's own policy
+	// argument; the `out int` result (the new capacity) is discarded.
+	emit_addr("x0")
+	emit_asm(status, "mov x1, #1\n")
+	emit_asm(status, "bl \{list_mono}_reserve\n")
+	// 2. The destination slot's address — the container's raw append-slot
+	// primitive — spilled to the frame.
+	emit_addr("x0")
+	emit_asm(status, "bl \{list_mono}_append_slot_ptr\n")
+	if has_text(done) {
+		emit_asm(status, "\{done}:\n")
+	}
+	const slot = allocate_stack_space(status, 8)
+	emit_asm(status, "str x0, [x29, #\{slot}]\n")
+	return slot
+}
+
+// Step 4: the slot is a real element — bump the count field push's
+//  declared effect names (`out: self.length += 1`).
+pub func bump_count = (int status, func(string) emit_addr, int list_mono, string field) {
+	const count_off = get_field_offset(list_mono, field, status)
+	emit_addr("x9")
+	ensure_newline(status)
+	emit_asm(status, "ldr x10, [x9, #\{count_off}]\n")
+	emit_asm(status, "add x10, x10, #1\n")
+	emit_asm(status, "str x10, [x9, #\{count_off}]\n")
+}
+
+// The donor form's DECLARATION (`var p = <call of T>` stamped by the
+// checker because the next statement is `items.push(mv p)` — or
+// `self.nodes.push(mv p)` / `t.nodes.push(mv p)`, the field-path
+// tranche): reserve the slot, construct the initializer's result into it,
+// and materialize NOTHING for the binding — no frame home, no anchors, no
+// string-field records, no scope-exit free. The push statement supplies
+// the bump. Returns false when a stamped field path cannot be resolved —
+// the ordinary declaration (and the ordinary push) must run consistently,
+// so the bump performs the same resolution.
+pub func build_in_place_donor_declaration = (int node, int status, out bool) {
+	const int slot_stamp = declaration_node_pool.at(node).in_place_push_slot
+	if slot_stamp == 0 || node_pool.at(node).value == 0 || (node_pool.at((node_pool.at(node).value as int)).node_type as int) != N_func_call {
+		return false
+	}
+	const elem_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)
+	if !has_name(type_pool.at(elem_type).name) {
+		return false
+	}
+	// The container mono name: the checker's generic container name
+	// (`List`/`StableList`) plus the element — the same name the receiver
+	// resolves to post-monomorphization.
+	const list_mono = "\{strs.text(receiver_container_receiver_field_path_rec_pool.at(slot_stamp).container)}_\{strs.text(type_pool.at(elem_type).name)}"
+	const elem_is_string = (type_pool.at(elem_type).name as int) == N_string
+	const int fields = receiver_container_receiver_field_path_rec_pool.at(slot_stamp).receiver_field_path
+	var emit_addr = 0
+	if has_number(strs.length_or_none(fields)) {
+		const root_struct = in_place_field_path_root_struct_name(
+			status,
+			receiver_container_receiver_field_path_rec_pool.at(slot_stamp).receiver,
+		)
+		if !has_text(root_struct) {
+			return false
+		}
+		const walk_ = in_place_field_path_owners(
+			root_struct,
+			fields,
+			status_pool.at(status).structs,
+		)
+		if walk_ == 0 {
+			return false
+		}
+		emit_addr = brief_held(hold(4, ints.list(status, slot_stamp, fields), 0))
+	} else {
+		emit_addr = brief_held(hold(5, ints.list(status, slot_stamp), 0))
+	}
+	const held = emit_addr
+	const slot = emit_reserve_and_slot(status, func(string a0) {
+			call_held_s_v(held, a0)
+		}, list_mono, strs.text(type_pool.at(elem_type).name).copy(), elem_is_string)
+	if elem_is_string {
+		build_node__build_aarch64_build_node(node_pool.at(node).value, status)
+		ensure_newline(status)
+		emit_asm(status, "ldr x10, [x29, #\{slot}]\n")
+		emit_asm(status, "str x0, [x10]\n")
+		emit_asm(status, "str x1, [x10, #8]\n")
+		status_pool.edit(status).last_result_is_heap = false
+	} else {
+		const old_preset = tri(status_pool.at(status).call_x8_preset)
+		const int old_var = status_pool.at(status).struct_return_buffer_var
+		const old_slot = status_pool.at(status).call_x8_slot_offset
+		emit_asm(status, "ldr x8, [x29, #\{slot}]\n")
+		status_pool.edit(status).call_x8_preset = true
+		status_pool.edit(status).call_x8_slot_offset = slot
+		build_node__build_aarch64_build_node(node_pool.at(node).value, status)
+		status_pool.edit(status).call_x8_preset = old_preset == TRI_TRUE
+		status_pool.edit(status).struct_return_buffer_var = old_var as int32
+		status_pool.edit(status).call_x8_slot_offset = old_slot
+	}
+	return true
+}
+
+pub func build_in_place_donor_declaration__each = (
+	int status,
+	int slot_stamp,
+	int fields,
+	string reg,
+	out bool
+) {
+	return emit_field_path_address(
+		status,
+		strs.text(receiver_container_receiver_field_path_rec_pool.at(slot_stamp).receiver).copy(),
+		fields,
+		reg,
+	)
+}
+
+pub func build_in_place_donor_declaration__each_ = (int status, int slot_stamp, string reg) {
+	emit_var_address(
+		status,
+		reg,
+		strs.text(receiver_container_receiver_field_path_rec_pool.at(slot_stamp).receiver),
+	)
+}
+
+// The donor form's PUSH: the declaration already constructed the element,
+// so this statement is just the length bump. Returns false for a field
+// path that cannot be resolved — the same resolution the declaration
+// performed, so both fall back together (the ordinary declaration +
+// ordinary push).
+pub func build_in_place_donor_bump = (int node, string bump_field, int status, out bool) {
+	const path = in_place_receiver_path(node_pool.at(node).target)
+	if path == 0 || !has_text(bump_field) {
+		return false
+	}
+	if strs.length(in_place_receiver_path_pool.at(path).fields) == 0 {
+		const recv_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+		const list_mono = (if recv_type != 0 -> mono_type_name(mixed.object(
+			recv_type,
+			REC_TYPE,
+		)) else -> NO_STR.copy())
+		if !has_text(list_mono) {
+			return false
+		}
+		bump_count(status, func(string a0) {
+				build_in_place_donor_bump__each(status, path, a0)
+			}, strs.find_place(list_mono), bump_field)
+		return true
+	}
+	const root_struct = in_place_field_path_root_struct_name(
+		status,
+		in_place_receiver_path_pool.at(path).root,
+	)
+	if !has_text(root_struct) {
+		return false
+	}
+	const walk_ = in_place_field_path_owners(
+		root_struct,
+		in_place_receiver_path_pool.at(path).fields,
+		status_pool.at(status).structs,
+	)
+	if walk_ == 0 {
+		return false
+	}
+	bump_count(status, func(string a0) {
+			const unused = build_in_place_donor_bump__each_(status, path, a0)
+		}, in_place_field_path_walk_pool.at(walk_).container_mono, bump_field)
+	return true
+}
+
+pub func build_in_place_donor_bump__each = (int status, int path, string reg) {
+	emit_var_address(status, reg, strs.text(in_place_receiver_path_pool.at(path).root))
+}
+
+pub func build_in_place_donor_bump__each_ = (int status, int path, string reg, out bool) {
+	return emit_field_path_address(
+		status,
+		strs.text(in_place_receiver_path_pool.at(path).root).copy(),
+		in_place_receiver_path_pool.at(path).fields,
+		reg,
+	)
+}
+
+// The in-place STORE siblings (`lst.set(i, f(x))`, `buf.set(i, f(x))`,
+// `map.set(k, f(x))`): lower a checker-stamped `set` as
+//
+//     slot := <container>.<slot primitive>(<earlier args>)
+//             — List/Buffer `slot_ptr(i)`; Map `set_slot_ptr(key)` runs the
+//               whole set preamble + probe + insert bookkeeping (or the
+//               displaced reclaim via `values.destroy_at`) first
+//     [slot_ptr kind only: reclaim the displaced value through the slot —
+//      string free + pair zero / guarded T_destroy + stamp clear]
+//     <call> constructed into slot        — sret via x8, or x0/x1 pair store
+//
+// versus the hoisted lowering this replaces: the value argument into a
+// `_param_N` stack temp, the `set` callee's `replace` destroy + deep-copy
+// (a strdup per string field) into the slot, then the temp's scope-exit
+// free. The temp home, the deep copy, and the free all disappear; the
+// displaced-value reclaim stays (it is `set`'s documented overwrite
+// semantic). The earlier arguments (index / key) keep their ordinary
+// lowering and precede the value in evaluation order, so the probe sees
+// them: the key precedes the value end to end.
+//
+// Register discipline: as push — the slot address lives in a FRAME SLOT
+// (a `bl` inside the constructing call cannot invalidate it), scratch is
+// x9-x11, and the sret preset rides `call_x8_preset` /
+// `call_x8_slot_offset`.
+pub func build_in_place_store = (int node, int access_func, int status, out bool) {
+	const idx = access_function_call_node_pool.at(access_func).in_place_push_index
+	const int kind = access_function_call_node_pool.at(access_func).in_place_store_kind
+	if idx == NO_INT || !has_name(kind) {
+		return false
+	}
+	const elem_type = type_from_value_node__build_c_type_from_value_node(ints.at(
+		node_shared_pool.at(access_func).params,
+		idx,
+	))
+	const recv_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+	const recv_mono = (if recv_type != 0 -> mono_type_name(mixed.object(
+		recv_type,
+		REC_TYPE,
+	)) else -> NO_STR.copy())
+	const facts = in_place_push_facts(
+		access_func,
+		node_pool.at(node).target,
+		recv_mono,
+		elem_type,
+		status_pool.at(status).structs,
+		type_is_array(recv_type) == TRI_TRUE,
+		field_path_root_struct__build_aarch64_build_in_place_push(
+			status,
+			node_pool.at(node).target,
+		),
+	)
+	if facts == 0 {
+		return false
+	}
+	// 1. The destination slot's address: the container's slot primitive
+	//    with the earlier arguments (index / key). The receiver's address is
+	//    parked in a frame slot while the argument builds run (each build
+	//    clobbers x0); each argument's value parks in its own frame slot so
+	//    the register loads read them back in call order.
+	const recv_slot = allocate_stack_space(status, 8)
+	if in_place_push_facts_pool.at(facts).receiver_is_array {
+		// A heap Array<T> receiver's ELEMENT BASE: the same computation every
+		// Array method call site emits (the local holds the block pointer;
+		// the length word precedes the elements).
+		emit_array_element_base(status, strs.text(in_place_push_facts_pool.at(facts).receiver))
+	} else {
+		const unused = emit_receiver_address(facts, status, "x0")
+	}
+	emit_asm(status, "str x0, [x29, #\{recv_slot}]\n")
+	var arg_slots = List<int>()
+	const list = ints.slice_list(node_shared_pool.at(access_func).params, 0, idx)
+	var i = 0
+	while i < list.length; i += 1 {
+		const early = list.at_or(i, 0)
+		const t = type_from_value_node__build_c_type_from_value_node(early)
+		const kind_of_ = (if !has_name(type_pool.at(t).name) -> "scalar" else -> (if (type_pool.at(t).name as int) == N_string && type_is_array(t) != TRI_TRUE -> "string" else -> (if has_string_fields__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(t).name,
+		)) != 0 -> "struct" else -> "scalar")))
+		const arg_slot = allocate_stack_space(status, (if kind_of_ == "string" -> 16 else -> 8))
+		if kind_of_ == "struct" {
+			// A struct argument crosses by address; a bare value (the only
+			// shape the checker admits — everything else is hoisted to a
+			// `_param_N`) is a nameable local.
+			emit_var_address(status, "x0", strs.text(node_pool.at(early).value_text))
+		} else {
+			build_node__build_aarch64_build_node(early, status)
+			ensure_newline(status)
+		}
+		if kind_of_ == "string" {
+			emit_asm(status, "str x0, [x29, #\{arg_slot}]\n")
+			emit_asm(status, "str x1, [x29, #\{arg_slot + 8}]\n")
+		} else {
+			emit_asm(status, "str x0, [x29, #\{arg_slot}]\n")
+		}
+		arg_slots.push(make_slot_kind_rec_slot_kind(slot = arg_slot, kind = strs.place(kind_of_)))
+	}
+	emit_asm(status, "ldr x0, [x29, #\{recv_slot}]\n")
+	var reg = 1
+	var i2 = 0
+	while i2 < arg_slots.length; i2 += 1 {
+		const parts_ = arg_slots.at_or(i2, 0)
+		const slot = slot_kind_rec_pool.at(parts_).slot
+		const int arg_kind = slot_kind_rec_pool.at(parts_).kind
+		if arg_kind == N_string {
+			emit_asm(status, "ldr x\{reg}, [x29, #\{slot}]\n")
+			emit_asm(status, "ldr x\{reg + 1}, [x29, #\{slot + 8}]\n")
+			reg += 2
+		} else {
+			emit_asm(status, "ldr x\{reg}, [x29, #\{slot}]\n")
+			reg += 1
+		}
+	}
+	const slot2 = allocate_stack_space(status, 8)
+	if in_place_push_facts_pool.at(facts).receiver_is_array {
+		// Array: the element address inline — x0 holds the element base, x1
+		// the index (the only early argument). No core slot method exists for
+		// the builtin array types.
+		const elem_stride = (if in_place_push_facts_pool.at(facts).elem_is_string -> 16 else -> get_struct_size(
+			in_place_push_facts_pool.at(facts).elem_name,
+			status,
+		))
+		emit_asm(status, "mov x3, #\{elem_stride}\n")
+		emit_asm(status, "madd x0, x1, x3, x0\n")
+	} else {
+		const prim = (if kind == N_set_slot_ptr -> "\{strs.text(in_place_push_facts_pool.at(facts).list_mono)}_set_slot_ptr" else -> "\{strs.text(in_place_push_facts_pool.at(facts).list_mono)}_slot_ptr")
+		emit_asm(status, "bl \{prim}\n")
+	}
+	emit_asm(status, "str x0, [x29, #\{slot2}]\n")
+	// 2. The displaced-value reclaim (slot_ptr kind only — Map's primitive
+	//    already ran it, one probe earlier, through `values.destroy_at`).
+	//    The destroy half of Buffer.replace's specialized body: a string
+	//    slot's displaced pointer is freed and the pair zeroed; an owning
+	//    value struct's displaced value runs T_destroy, guarded on the `_vt`
+	//    constructed stamp (grown-but-unwritten and moved-out slots are
+	//    zeroed); a trivially-destructible element needs nothing.
+	if kind == N_slot_ptr {
+		if in_place_push_facts_pool.at(facts).elem_is_string {
+			const skip = ".Lipds_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+			emit_asm(status, "ldr x10, [x29, #\{slot2}]\n")
+			emit_asm(status, "ldr x0, [x10]\n")
+			emit_asm(status, "cbz x0, \{skip}\n")
+			emit_free(status)
+			emit_asm(status, "ldr x10, [x29, #\{slot2}]\n")
+			emit_asm(status, "stp xzr, xzr, [x10]\n")
+			emit_asm(status, "\{skip}:\n")
+		} else {
+			const elem_struct = structs_named(
+				status_pool.at(status).structs,
+				in_place_push_facts_pool.at(facts).elem_name,
+			).at_or(0, 0)
+			if elem_struct != 0 && (has_string_fields(
+				elem_struct,
+				status,
+			) || struct_needs_destroy__build_common_destroy_analysis(elem_struct, status)) {
+				const skip2 = ".Lipds_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+				emit_asm(status, "ldr x10, [x29, #\{slot2}]\n")
+				emit_asm(status, "ldr x9, [x10]\n")
+				emit_asm(status, "cbz x9, \{skip2}\n")
+				emit_asm(status, "ldr x0, [x29, #\{slot2}]\n")
+				emit_asm(
+					status,
+					"bl \{strs.text(in_place_push_facts_pool.at(facts).elem_name)}_destroy\n",
+				)
+				emit_asm(status, "ldr x10, [x29, #\{slot2}]\n")
+				emit_asm(status, "str xzr, [x10]\n")
+				emit_asm(status, "\{skip2}:\n")
+			}
+		}
+	}
+	// 3. Construct the value argument's result directly into the slot.
+	construct_into_frame_slot(
+		in_place_push_facts_pool.at(facts).arg,
+		in_place_push_facts_pool.at(facts).elem_is_string,
+		slot2,
+		status,
+	)
+	return true
+}

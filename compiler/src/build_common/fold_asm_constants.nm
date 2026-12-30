@@ -1,0 +1,457 @@
+import System
+import build_aarch64
+import runtime
+
+// A tiny constant-propagation peephole over monomorphized raw aarch64
+// assembly (`#raw` blocks selected for aarch64, after T → concrete-type substitution).
+//
+// Raw library code is written generically: `mov x3, #T_SIZE` followed by a
+// runtime width dispatch (`cmp x3, #8 / b.gt … / cmp x3, #1 / b.eq …`).
+// After substitution T_SIZE is a literal, so every dispatched branch has a
+// compile-time outcome — but as TEXT, so nothing folds it. This pass tracks
+// `mov <reg>, #<imm>` definitions per basic block and:
+//
+//   - folds `cmp <reg>, #<imm>` + following `b.<cond> <label>` when the
+//     comparison's outcome is known: never-taken branches are dropped,
+//     always-taken ones become unconditional `b <label>`,
+//   - rewrites `madd <d>, <n>, <m>, xzr` / `mul <d>, <n>, <m>` as
+//     `lsl <d>, <n>, #<log2>` when `<m>` is a known power-of-two constant
+//     (the element-stride multiply in every load_T/store_T body).
+//
+// Soundness: a register's definition is only tracked from its immediate
+// `mov` to its next write; the map is cleared at labels (jump targets may
+// arrive with different values), at unconditional branches, at calls
+// (`bl`/`blr` clobber the caller-saved set), and at any instruction form we
+// do not model. Dead code left behind dropped branches (e.g. the
+// width-matched tails and the memcpy copy path) stays in place — it is
+// unreachable, and removing it would require a full reachability pass.
+// Comments (`// …`) are ignored.
+pub var REG = 0
+pub var COND_OPS = 0
+// Any label form: symbol labels (`foo:` / `.Lx:`), numeric local labels
+// (`1:`, used by aarch64 raw blocks), and label+data lines
+// (`_str_1: .asciz "..."`). All are join points — tracked constants from a
+// preceding block don't hold for a jump arriving at the label.
+pub var ANY_LABEL_RE = 0
+// Instructions that end the life of a cmp's flags along the fall-through
+// path (they set flags, or leave the straight line).
+pub var FLAG_ENDERS = 0
+// Instructions that read nzcv (b.cond is matched by prefix).
+pub var FLAG_READERS = 0
+
+pub func init_build_common_fold_asm_constants = () {
+	REG = regex(49, "^[wx][0-9]+$", "")
+	var brief1 = LentStrs(id = 0)
+	COND_OPS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_eq,
+			N_ne,
+			N_gt,
+			N_ge,
+			N_lt,
+			N_le,
+			N_hi,
+			N_hs,
+			N_lo,
+			N_ls,
+			N_al,
+		)),
+	)
+	ANY_LABEL_RE = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
+	var brief2 = LentStrs(id = 0)
+	FLAG_ENDERS = add_strs(
+		dicts.new(),
+		brief2.hold(strs.of_places(
+			N_cmp,
+			N_cmn,
+			N_tst,
+			N_ccmp,
+			N_ccmn,
+			N_adds,
+			N_subs,
+			N_ands,
+			N_bics,
+			N_fcmp,
+			N_b,
+			N_bl,
+			N_blr,
+			N_br,
+			N_ret,
+		)),
+	)
+	var brief3 = LentStrs(id = 0)
+	FLAG_READERS = add_strs(
+		dicts.new(),
+		brief3.hold(strs.of_places(
+			N_csel,
+			N_csinc,
+			N_csinv,
+			N_csneg,
+			N_cset,
+			N_csetm,
+			N_cinc,
+			N_cinv,
+			N_cneg,
+			N_adc,
+			N_adcs,
+			N_sbc,
+			N_sbcs,
+			N_ngc,
+			N_ngcs,
+			N_ccmp,
+			N_ccmn,
+			N_fccmp,
+			N_fcsel,
+			N_mrs,
+		)),
+	)
+}
+
+pub func split_comment = (string line, out string) {
+	return regexes.replace(regex(51, "//.*$", ""), line, "")
+}
+
+// Does `a <cond> b` hold? (signed semantics; immediates here are small.)
+pub func cond_holds = (int cond, int a, int b, out bool) {
+	match cond {
+		case N_eq {
+			return a == b
+		}
+		case N_ne {
+			return a != b
+		}
+		case N_gt {
+			return a > b
+		}
+		case N_ge {
+			return a >= b
+		}
+		case N_lt {
+			return a < b
+		}
+		case N_le {
+			return a <= b
+		}
+		case N_hi {
+			return a > b
+		}
+		case N_hs {
+			return a >= b
+		}
+		case N_lo {
+			return a < b
+		}
+		case N_ls {
+			return a <= b
+		}
+		case N_al {
+			return true
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func is_pow2 = (int n, out int) {
+	// Not a bit test: `&` would truncate a constant above 32 bits.
+	const log = (if n > 0 -> number_log2(n) else -> -1)
+	return (if is_finite_number(log) && bit_power(2, log) == n -> log else -> NO_INT)
+}
+
+pub func fold_asm_constants = (string asm_, out string) {
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	return join_lines(brief2.hold(fold_asm_constants_lines(brief1.hold(split_lines(asm_)))))
+}
+
+// fold_asm_constants over lines (read only; returns a fresh array).
+pub func fold_asm_constants_lines = (int lines, out int) {
+	var kept = ""
+	const out_ = strs.new()
+	var defs_ = Dict()
+	// Forget register `name` in both widths: `w0` is the low half of `x0`.
+	// Invalidate the destination register of a general instruction.
+	var i = 0
+	while i < strs.length(lines) {
+		const raw_line_place = strs.place_at(lines, i)
+		const raw_line = strs.text(raw_line_place).copy()
+		const line = text_trim(split_comment(raw_line))
+		if !has_text(line) {
+			strs.push_place(out_, raw_line_place)
+			i += 1
+			continue
+		}
+		// Label or assembler directive: a possible join point — drop all
+		// tracked constants.
+		if regexes.test(ANY_LABEL_RE, line) || line.starts_with(".") {
+			fold_asm_constants_lines__clear(ref defs_)
+			strs.push_place(out_, raw_line_place)
+			i += 1
+			continue
+		}
+		// The mnemonic run may contain dots (`b.eq`, `b.gt`, …). Capturing the
+		// dotted form whole keeps conditional branches (`b.cond`) distinct from
+		// the unconditional `b` below — a `b.cond` writes no registers, so the
+		// tracked constant map must survive it (Buffer.shift's width dispatch
+		// follows an in-body `cmp x5, x6 / b.eq` early-exit and would never
+		// fold if the `b.eq` cleared it).
+		const m = regexes.exec(regex(52, "^([A-Za-z.][\\w.]*)\\s*(.*)$", ""), line)
+		const lent_m = LentStrs(id = m)
+		if m == 0 {
+			fold_asm_constants_lines__clear(ref defs_)
+			strs.push_place(out_, raw_line_place)
+			i += 1
+			continue
+		}
+		const mn = strs.place_at(m, 1)
+		const ops = text_trim(strs.at(m, 2))
+		// Calls / unconditional branches / returns: nothing after is in the
+		// same straight-line block as the constants before.
+		if mn == N_bl || mn == N_blr || mn == N_b || mn == N_br || mn == N_ret {
+			fold_asm_constants_lines__clear(ref defs_)
+			strs.push_place(out_, raw_line_place)
+			i += 1
+			continue
+		}
+		if mn == N_mov {
+			const mm = regexes.exec(regex(53, "^([wx][0-9]+)\\s*,\\s*#(-?\\d+)$", ""), ops)
+			const lent_mm = LentStrs(id = mm)
+			if mm != 0 {
+				fold_asm_constants_lines__forget(ref defs_, strs.at(mm, 1))
+				defs_.set_id(strs.place_at(mm, 1), digits_value(strs.at(mm, 2), 10))
+				strs.push_place(out_, raw_line_place)
+				i += 1
+				continue
+			}
+			fold_asm_constants_lines__invalidate_dest(ref defs_, ops)
+			strs.push_place(out_, raw_line_place)
+			i += 1
+			continue
+		}
+		if mn == N_cmp {
+			const cm = regexes.exec(regex(53, "^([wx][0-9]+)\\s*,\\s*#(-?\\d+)$", ""), ops)
+			const lent_cm = LentStrs(id = cm)
+			if cm != 0 && defs_.has_id(strs.place_at(cm, 1)) {
+				const a = defs_.number_id(strs.place_at(cm, 1))
+				const b = digits_value(strs.at(cm, 2), 10)
+				// Collect the RUN of consecutive conditional branches that
+				// decide on this comparison (blank/comment lines skipped).
+				// Every b.cond in the run has a known outcome given the cmp
+				// result, so the whole run — and the cmp itself — folds
+				// together. This matters for dispatches like Array.set's
+				// `b.eq .L8 / b.gt .Lcopy` pair: both test the SAME cmp, so
+				// dropping the cmp with only the first branch would leave the
+				// second reading stale flags.
+				var run_ = List<int>()
+				var j = i + 1
+				while j < strs.length(lines) {
+					const t = text_trim(split_comment(strs.at(lines, j)))
+					if !has_text(t) {
+						j += 1
+						continue
+					}
+					const bm = regexes.exec(regex(56, "^b\\.(\\w+)\\s+(\\S+)$", ""), t)
+					const lent_bm = LentStrs(id = bm)
+					if bm != 0 && dicts.has_id(COND_OPS, strs.place_at(bm, 1)) {
+						run_.push(make_cond_label_line_idx_rec(
+							cond = strs.place_at(bm, 1),
+							label = strs.place_at(bm, 2),
+							line_idx = j,
+						))
+						j += 1
+						continue
+					}
+					break
+				}
+				// Safe-follower check: after dropping the cmp, execution
+				// continues past the run, and nothing there may read the
+				// now-unset flags. Scan forward: a flag-setting instruction, an
+				// unconditional branch, a call or a return ends the cmp's
+				// flags (the dispatch shapes branch to labels whose code
+				// never reads flags it did not set); a flag reader first keeps
+				// the cmp and run unfolded. Plain data-path instructions — the
+				// width dispatch's `str x2, [x0]` default arm — pass through.
+				if run_.length > 0 {
+					var follower_safe = true
+					{
+						var k = cond_label_line_idx_rec_pool.at(run_.at_or(
+							run_.length - 1,
+							0,
+						)).line_idx + 1
+						while k < strs.length(lines); k += 1 {
+							const t2 = text_trim(split_comment(strs.at(lines, k)))
+							if !has_text(t2) || regexes.test(
+								ANY_LABEL_RE,
+								t2,
+							) || t2.starts_with(".") {
+								continue
+							}
+							var brief1 = LentStrs(id = 0)
+							const fmn = (if keep_some(
+								ref kept,
+								strs.at(brief1.hold(regexes.exec(regex(57, "^(\\S+)", ""), t2)), 1),
+							) -> kept.copy() else -> "")
+							if dicts.has_id(FLAG_ENDERS, strs.find_place(fmn)) {
+								break
+							}
+							if dicts.has_id(
+								FLAG_READERS,
+								strs.find_place(fmn),
+							) || fmn.starts_with("b.") {
+								follower_safe = false
+								break
+							}
+
+						}
+					}
+					if follower_safe {
+						var i2 = 0
+						while i2 < run_.length; i2 += 1 {
+							const r = run_.at_or(i2, 0)
+							if cond_holds(cond_label_line_idx_rec_pool.at(r).cond, a, b) {
+								// First always-taken branch becomes an
+								// unconditional b; anything after it in the
+								// run is unreachable.
+								strs.push(
+									out_,
+									"b \{strs.text(cond_label_line_idx_rec_pool.at(r).label)}",
+								)
+								break
+							}
+						}
+						// Never-taken branches (and lines after an
+						// always-taken one) are dropped: advance past the run.
+						i = cond_label_line_idx_rec_pool.at(run_.at_or(
+							run_.length - 1,
+							0,
+						)).line_idx + 1
+						continue
+					}
+				}
+			}
+			strs.push_place(out_, raw_line_place)
+			i += 1
+			continue
+		}
+		if mn == N_madd || mn == N_mul {
+			const parts_ = branch_target_token__map(strs.take_places(text_split(ops, ",")))
+			if parts_.length == (if mn == N_madd -> 4 else -> 3) {
+				const dest = strs.text(parts_.at_or(0, 0)).copy()
+				const srcs = list_of(parts_.at_or(1, 0), parts_.at_or(2, 0))
+				const addend = (if mn == N_madd -> strs.text(parts_.at_or(
+					3,
+					0,
+				)).copy() else -> NO_STR.copy())
+				// madd folds only when the addend is zero (plain multiply).
+				const addend_zero = (if mn == N_madd -> regexes.test(
+					regex(58, "^(x|w)zr$", ""),
+					(if addend != NO_STR -> addend.copy() else -> ""),
+				) else -> true)
+				var folded = false
+				if addend_zero && regexes.test(REG, dest) {
+					const list = list_of(
+						strs.of_places(srcs.at_or(0, 0), srcs.at_or(1, 0)),
+						strs.of_places(srcs.at_or(1, 0), srcs.at_or(0, 0)),
+					)
+					var i3 = 0
+					while i3 < list.length; i3 += 1 {
+						const parts_2 = list.at_or(i3, 0)
+						const n_reg_place = strs.place_at(parts_2, 0)
+						const n_reg = strs.text(n_reg_place).copy()
+						const m_reg_place = strs.place_at(parts_2, 1)
+						const m_reg = strs.text(m_reg_place).copy()
+						const c = (if m_reg_place != 0 && regexes.test(
+							REG,
+							m_reg,
+						) -> defs_.number_id(m_reg_place) else -> NO_INT)
+						const shift = (if c != NO_INT -> is_pow2(c) else -> NO_INT)
+						if shift != NO_INT && regexes.test(
+							REG,
+							n_reg,
+						) && !defs_.has_id(n_reg_place) {
+							strs.push(out_, "lsl \{dest}, \{n_reg}, #\{shift}")
+							fold_asm_constants_lines__forget(ref defs_, dest)
+							i += 1
+							folded = true
+							break
+						}
+					}
+				}
+				if folded {
+					continue
+				}
+			}
+			fold_asm_constants_lines__invalidate_dest(ref defs_, ops)
+			strs.push_place(out_, raw_line_place)
+			i += 1
+			continue
+		}
+		// Any other instruction: invalidate its destination if tracked
+		// (AArch64 datapath ops are dest-first; stores write memory).
+		switch {
+			case !list_of(
+				N_str,
+				N_stp,
+				N_cmp,
+				N_tst,
+				N_ccmp,
+				N_ccmn,
+				N_cbz,
+				N_cbnz,
+				N_tbz,
+				N_tbnz,
+			).contains(mn) {
+				fold_asm_constants_lines__invalidate_dest(ref defs_, ops, mn)
+			}
+			case defs_.size() > 0 && regexes.test(regex(54, "\\](!|\\s*,)", ""), ops) {
+				// A store's writeback address.
+				const base = regexes.exec(regex(59, "\\[(x\\d+)", ""), ops)
+				const lent_base = LentStrs(id = base)
+				if base != 0 {
+					fold_asm_constants_lines__forget(ref defs_, strs.at(base, 1))
+				}
+			}
+		}
+		strs.push_place(out_, raw_line_place)
+		i += 1
+	}
+	return out_
+}
+
+pub func fold_asm_constants_lines__clear = (ref Dict defs_) {
+	defs_.clear()
+}
+
+pub func fold_asm_constants_lines__forget = (ref Dict defs_, string name) {
+	const unused = defs_.delete_id(strs.find_place("x\{text_slice(name, 1)}"))
+	const unused2 = defs_.delete_id(strs.find_place("w\{text_slice(name, 1)}"))
+}
+
+pub func fold_asm_constants_lines__invalidate_dest = (ref Dict defs_, string ops, int mn = 1) {
+	// Nothing to invalidate: skip the operand split (runs per line).
+	if defs_.size() == 0 {
+		return
+	}
+	const comma = ops.index_of(",")
+	const first = text_trim((if comma == (-1) -> ops.copy() else -> text_slice(ops, 0, comma)))
+	if has_text(first) && regexes.test(REG, first) {
+		fold_asm_constants_lines__forget(ref defs_, first)
+	}
+	// A load pair and the atomics write a second register, and a
+	// writeback address is written too.
+	if mn == N_ldp || mn == N_ldaddal || mn == N_swpal || regexes.test(
+		regex(54, "\\](!|\\s*,)", ""),
+		ops,
+	) {
+		const list = regexes.match(regex(55, "\\b[wx]\\d+\\b", "g"), ops)
+		const lent_list = LentStrs(id = list)
+		var i = 0
+		while i < strs.length(list); i += 1 {
+			const r = strs.at(list, i).copy()
+			fold_asm_constants_lines__forget(ref defs_, r)
+		}
+	}
+}

@@ -1,0 +1,367 @@
+import System
+
+// JavaScript's string and number operations, on Nomen's byte strings.
+
+pub func text_at = (string text, int i, out string) {
+	if i < 0 || i >= text.length {
+		return NO_STR.copy()
+	}
+	return text.substring(i, i + 1)
+}
+
+pub func text_at_end = (string text, int i, out string) {
+	return text_at(text, if i < 0 -> text.length + i else -> i)
+}
+
+/** The byte at `i`, or `NO_INT`. **/
+pub func code_at = (string text, int i, out int) {
+	return if i < 0 || i >= text.length -> NO_INT else -> text.char_code_at_or(i, 0)
+}
+
+pub func text_length_or_none = (string text, out int) {
+	return if text == NO_STR -> NO_INT else -> text.length
+}
+
+pub func text_slice = (string text, int from, int to = NO_INT, out string) {
+	if text == NO_STR {
+		return NO_STR.copy()
+	}
+	const start = clamp_index(from, text.length)
+	const end = if to == NO_INT -> text.length else -> clamp_index(to, text.length)
+	return if end <= start -> "" else -> text.substring(start, end)
+}
+
+pub func text_substring = (string text, int from, int to = NO_INT, out string) {
+	const a = if from < 0 -> 0 else -> from
+	const b = if to == NO_INT -> text.length else -> (if to < 0 -> 0 else -> to)
+	return text_slice(text, number_min(a, b), number_max(a, b))
+}
+
+pub func text_trim = (string text, out string) {
+	return if text == NO_STR -> NO_STR.copy() else -> text.trim()
+}
+
+pub func text_trim_start = (string text, out string) {
+	return if text == NO_STR -> NO_STR.copy() else -> text.trim_start()
+}
+
+pub func text_trim_end = (string text, out string) {
+	return if text == NO_STR -> NO_STR.copy() else -> text.trim_end()
+}
+
+pub func starts_with_at = (string text, string prefix, int at, out bool) {
+	if at < 0 || at + prefix.length > text.length {
+		return false
+	}
+	const length = prefix.length
+	for i of 0..length {
+		if text.char_code_at_or(at + i, -1) != prefix.char_code_at_or(i, -2) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func text_pad_start = (string text, int length, string fill = " ", out string) {
+	return if text.length >= length -> text.copy() else -> "\{fill.repeat(length - text.length)}\{text}"
+}
+
+pub func text_pad_end = (string text, int length, string fill = " ", out string) {
+	return if text.length >= length -> text.copy() else -> "\{text}\{fill.repeat(length - text.length)}"
+}
+
+pub func text_split = (string text, string by, out int) {
+	if by.length == 0 {
+		return text_chars(text)
+	}
+	const made = strs.new()
+	var from = 0
+	while true {
+		const at = text.index_of_from(by, from)
+		if at < 0 {
+			break
+		}
+		strs.push(made, text_slice(text, from, at))
+		from = at + by.length
+	}
+	strs.push(made, text_slice(text, from))
+	return made
+}
+
+pub func text_chars = (string text, out int) {
+	const made = strs.new()
+	const length = text.length
+	for i of 0..length {
+		strs.push(made, text_at(text, i))
+	}
+	return made
+}
+
+pub func text_compare = (string a, string b, out int) {
+	return switch {
+		case a == b -> 0
+		case a < b -> -1
+		case _ -> 1
+	}
+}
+
+pub func text_replace = (string text, string from, string to, out string) {
+	const at = text.index_of(from)
+	if at < 0 {
+		return text.copy()
+	}
+	return "\{text_slice(text, 0, at)}\{to}\{text_slice(text, at + from.length)}"
+}
+
+pub func text_replace_all = (string text, string from, string to, out string) {
+	return if from.length == 0 -> strs.join(text_chars(text), to) else -> text.replace_all(from, to)
+}
+
+pub func text_of_code = (int code, out string) {
+	var made = StringBuilder()
+	made.append_char(code as char)
+	return made.to_string()
+}
+
+func digit_value = (int code, out int) {
+	return switch {
+		case code >= 48 && code <= 57 -> code - 48
+		case code >= 97 && code <= 122 -> code - 87
+		case code >= 65 && code <= 90 -> code - 55
+		case _ -> 99
+	}
+}
+
+const LARGEST = 9223372036854775807
+
+/** Another digit. JavaScript rounds a number too large for an `int`; this keeps the largest. **/
+func with_digit = (int value, int base, int digit, out int) {
+	if base < 2 {
+		return NOT_A_NUMBER
+	}
+	return if value > (LARGEST - digit) / base -> LARGEST else -> value * base + digit
+}
+
+/** `parseInt` (`radix` is 0 without one): the leading digits, or `NOT_A_NUMBER`. **/
+pub func digits_value = (string text, int radix, out int) {
+	var i = 0
+	const length = text.length
+	while i < length && (code_at(
+		text,
+		i,
+	) == 32 || (code_at(text, i) >= 9 && code_at(text, i) <= 13)); i += 1 {
+	}
+	var sign = 1
+	if code_at(text, i) == 45 || code_at(text, i) == 43 {
+		sign = if code_at(text, i) == 45 -> -1 else -> 1
+		i += 1
+	}
+	var base = if radix == 0 -> 10 else -> radix
+	if code_at(text, i) == 48 && (code_at(text, i + 1) | 32) == 120 && (radix == 16 || radix == 0) {
+		base = 16
+		i += 2
+	}
+	var value = 0
+	const first = i
+	while i < length && digit_value(code_at(text, i)) < base; i += 1 {
+		value = with_digit(value, base, digit_value(code_at(text, i)))
+	}
+	return if i == first -> NOT_A_NUMBER else -> sign * value
+}
+
+/** `Number(text)` for the whole numbers the compiler reads. **/
+pub func text_to_number = (string given, out int) {
+	const text = given.trim()
+	if text.length == 0 {
+		return 0
+	}
+	const negative = code_at(text, 0) == 45
+	var i = if negative || code_at(text, 0) == 43 -> 1 else -> 0
+	const base = switch {
+		case starts_with_at(text, "0x", i) || starts_with_at(text, "0X", i) -> 16
+		case starts_with_at(text, "0b", i) || starts_with_at(text, "0B", i) -> 2
+		case starts_with_at(text, "0o", i) || starts_with_at(text, "0O", i) -> 8
+		case _ -> 10
+	}
+	if base != 10 {
+		i += 2
+	}
+	if i >= text.length {
+		return NOT_A_NUMBER
+	}
+	var value = 0
+	const length = text.length
+	while i < length; i += 1 {
+		const digit = digit_value(code_at(text, i))
+		if digit >= base {
+			return NOT_A_NUMBER
+		}
+		value = with_digit(value, base, digit)
+	}
+	return if negative -> 0 - value else -> value
+}
+
+// `Infinity` is 0x3FFFFFFFFFFFFFFF here, and still infinite with something small added or taken away.
+pub func is_finite_number = (
+	int value,
+	out bool
+) => value != NOT_A_NUMBER && value > -0x3FFFFFFF00000000 && value < 0x3FFFFFFF00000000
+
+/** Whether a JavaScript number would hold `value` exactly. **/
+pub func is_safe_number = (
+	int value,
+	out bool
+) => value >= -9007199254740991 && value <= 9007199254740991 && value != NOT_A_NUMBER
+
+pub func number_radix = (int value, int radix, out string) {
+	if value == 0 {
+		return "0"
+	}
+	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+	const base = if radix < 2 -> 10 else -> radix
+	var shown = ""
+	var left = if value < 0 -> 0 - value else -> value
+	while left > 0 {
+		shown = "\{text_at(digits, modulo(left, base))}\{shown}"
+		left = quotient(left, base)
+	}
+	return if value < 0 -> "-\{shown}" else -> shown
+}
+
+pub func number_abs = (int value, out int) => if value < 0 -> 0 - value else -> value
+
+/** A missing number loses to anything, as `NaN` never does in our callers. **/
+pub func number_min = (int a, int b, out int) => if b < a -> b else -> a
+
+pub func number_max = (int a, int b, out int) => if b > a -> b else -> a
+
+/** A power of two's exponent. No other logarithm is an int. **/
+pub func number_log2 = (int value, out int) {
+	if value <= 0 || (value & (value - 1)) != 0 {
+		return NOT_A_NUMBER
+	}
+	var bits = 0
+	var left = value
+	while left > 1; bits += 1 {
+		left = left >> 1
+	}
+	return bits
+}
+
+pub func ints_max = (int list, out int) {
+	var best = -0x3FFFFFFFFFFFFFFF
+	const length = ints.length(list)
+	for i of 0..length {
+		best = number_max(best, ints.at(list, i))
+	}
+	return best
+}
+
+pub func ints_min = (int list, out int) {
+	var best = 0x3FFFFFFFFFFFFFFF
+	const length = ints.length(list)
+	for i of 0..length {
+		best = number_min(best, ints.at(list, i))
+	}
+	return best
+}
+
+/** `a / b`, cut toward zero; 0 when `b` is. **/
+pub func quotient = (int a, int b, out int) {
+	if b == 0 {
+		return 0
+	}
+	return a / b
+}
+
+pub func modulo = (int a, int b, out int) {
+	if b == 0 {
+		return NOT_A_NUMBER
+	}
+	return a % b
+}
+
+/** `a / b` where a fraction can't be kept: `NO_INT` for one. **/
+pub func exact_div = (int a, int b, out int) {
+	return if b == 0 || modulo(a, b) != 0 -> NO_INT else -> quotient(a, b)
+}
+
+pub func trunc_div = (int a, int b, out int) => quotient(a, b)
+
+pub func floor_div = (int a, int b, out int) {
+	const cut = quotient(a, b)
+	return if cut * b != a && (a < 0) != (b < 0) -> cut - 1 else -> cut
+}
+
+pub func ceil_div = (int a, int b, out int) {
+	const cut = quotient(a, b)
+	return if cut * b != a && (a < 0) == (b < 0) -> cut + 1 else -> cut
+}
+
+pub func round_div = (int a, int b, out int) => floor_div(a * 2 + b, b * 2)
+
+/** JavaScript's bitwise operators work on 32 bits. **/
+pub func wrap32 = (int value, out int) {
+	const low = value & 0xFFFFFFFF
+	return if low >= 0x80000000 -> low - 0x100000000 else -> low
+}
+
+pub func bit_and = (int a, int b, out int) => wrap32(a & b)
+
+pub func bit_or = (int a, int b, out int) => wrap32(a | b)
+
+pub func bit_xor = (int a, int b, out int) => wrap32(a ^ b)
+
+pub func bit_not = (int a, out int) => wrap32(-1 - a)
+
+pub func bit_shl = (int a, int b, out int) => wrap32(wrap32(a) << (b & 31))
+
+pub func bit_sar = (int a, int b, out int) => wrap32(a) >> (b & 31)
+
+pub func bit_shr = (int a, int b, out int) => (a & 0xFFFFFFFF) >> (b & 31)
+
+pub func bit_power = (int a, int b, out int) {
+	var value = 1
+	for i of 0..b {
+		value = value * a
+	}
+	return value
+}
+
+/** `at(i)` with a negative index. **/
+pub func from_end = (int i, int length, out int) => if i < 0 -> length + i else -> i
+
+pub func index_range = (int length, out int) {
+	const made = ints.new()
+	for i of 0..length {
+		ints.push(made, i)
+	}
+	return made
+}
+
+pub func flatten = (int lists, out int) {
+	const made = ints.new()
+	const length = ints.length(lists)
+	for i of 0..length {
+		const more = ints.extend(made, ints.at(lists, i))
+	}
+	return made
+}
+
+pub func flatten_strs = (int lists, out int) {
+	const made = strs.new()
+	const length = ints.length(lists)
+	for i of 0..length {
+		const more = strs.extend(made, ints.at(lists, i))
+	}
+	return made
+}
+
+pub func number_sign = (int value, out int) {
+	return switch {
+		case !is_finite_number(value) -> NOT_A_NUMBER
+		case value < 0 -> -1
+		case value > 0 -> 1
+		case _ -> 0
+	}
+}

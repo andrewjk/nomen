@@ -1,6 +1,6 @@
 // Translate the TypeScript compiler to Nomen.
 //
-//   node compiler/tools/translate/main.mjs <out dir> [--roots <src files>] [--lines]
+//   node compiler/tools/translate/translate.mjs <out dir> [--roots <src files>] [--lines]
 //
 // `--roots` emits only what those files import; `--lines` lists every spot
 // the translator could not handle.
@@ -12,12 +12,13 @@ import { Emitter, indent } from "./emit.mjs";
 import { intern } from "./intern.mjs";
 import { brief_pools } from "./kinds.mjs";
 import { lend } from "./lend.mjs";
+import { list_literals } from "./list_literals.mjs";
 import { narrow_ids } from "./narrow.mjs";
 import { append_in_place, append_named_in_place, move_output_text } from "./output_text.mjs";
 import { own } from "./own.mjs";
 import { mixed_fields, records_file } from "./records.mjs";
 import { make_brief, regions_file } from "./regions.mjs";
-import { load, root, ts, Types } from "./types.mjs";
+import { load, root, short_name, ts, Types } from "./types.mjs";
 import { shorten_walks } from "./walks.mjs";
 
 const [dir, ...rest] = process.argv.slice(2);
@@ -459,10 +460,25 @@ const narrowed = narrow_ids(made, mixed_fields(emitter));
 if (process.env.NARROW) console.log(narrowed.others.join("\n"));
 const briefs = make_brief(made, brief);
 if (process.env.BRIEF) console.log(briefs.problems.join("\n"));
+let literals = 0;
+for (const [name, text] of made) {
+	const { text: short, count } = list_literals(text);
+	made.set(name, short);
+	literals += count;
+}
 for (const [name, text] of made) fs.writeFileSync(path.join(dir, `${name}.nm`), text);
+// Where each came from, for folders.mjs.
+fs.writeFileSync(
+	path.join(dir, "places.json"),
+	JSON.stringify(
+		Object.fromEntries(
+			files.map((s) => [emitter.module_name(s), short_name(s).replace(/\.ts$/, "")]),
+		),
+	),
+);
 const lines = [...made.values()].reduce((n, t) => n + t.split("\n").length, 0);
 console.log(
-	`${files.length} modules, ${lines} lines, ${emitter.regexes.length} regexes, ${emitter.records.size} records, ${copies} strings copied for a call, ${owned.length + texts.owned.length} of ${groups.length + texts.groups.length} lists and ${maps.owned.length} of ${maps.groups.length} maps owned, ${walks} walks shortened, ${lent} arrays freed, ${briefs.count} and ${brief.size} kinds of record with their declaration, ${interned.names} names, ${interned.params} parameters and ${interned.locals} locals as places, ${narrowed.fields} fields of 32 bits (${narrowed.casts} casts, ${narrowed.others.length} left)`,
+	`${files.length} modules, ${lines} lines, ${emitter.regexes.length} regexes, ${emitter.records.size} records, ${copies} strings copied for a call, ${owned.length + texts.owned.length} of ${groups.length + texts.groups.length} lists and ${maps.owned.length} of ${maps.groups.length} maps owned, ${literals} array literals, ${walks} walks shortened, ${lent} arrays freed, ${briefs.count} and ${brief.size} kinds of record with their declaration, ${interned.names} names, ${interned.params} parameters and ${interned.locals} locals as places, ${narrowed.fields} fields of 32 bits (${narrowed.casts} casts, ${narrowed.others.length} left)`,
 );
 const problems = [...types.problems].sort((a, b) => b[1].length - a[1].length);
 console.log(

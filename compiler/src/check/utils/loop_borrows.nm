@@ -1,0 +1,500 @@
+import System
+import build_aarch64
+import nodes
+import runtime
+
+// Start noting a loop's borrows in `body`, the status its body is checked with.
+pub func enter_loop_borrows = (int body, int base, out int) {
+	var brief1 = LentStrs(id = 0)
+	const frame = make_loop_borrows(
+		base = base,
+		clock = 0,
+		reads = dicts.new(),
+		field_reads = dicts.new(),
+		invalidations = ints.new(),
+		continued = ints.new(),
+		broke = ints.new(),
+		stale_before = add_strs(dicts.new(), brief1.hold(strs.from_places(stale_fields(body)))),
+	)
+	status_pool.edit(body).loop_borrows = ints.with(
+		ints.duplicate(status_pool.at(body).loop_borrows),
+		frame,
+	) as int32
+	return own_frame(frame, ints.length(status_pool.at(body).loop_borrows) == 1)
+}
+
+pub func stale_fields = (int status, mv out List<int>) {
+	const fields = tuple_sh_entries(status_pool.at(status).invalidated_view_fields)
+	var brief1 = LentStrs(id = 0)
+	return list_joined(
+		stale_fields__flat_map(fields),
+		strs.places(brief1.hold(dict_keys(status_pool.at(status).invalidated_view_structs))),
+	)
+}
+
+pub func stale_fields__map = (List<int> list, string root, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const name = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place("\{root}.\{name}"))
+	}
+	return mv made
+}
+
+pub func stale_fields__flat_map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const root = strs.text(tuple_sh_pool.at(parts_).f0).copy()
+		const int names_ = tuple_sh_pool.at(parts_).f1
+		var brief1 = LentStrs(id = 0)
+		list_extend(ref made, stale_fields__map(strs.places(brief1.hold(dict_keys(names_))), root))
+	}
+	return mv made
+}
+
+// The loops around this point that `value` hasn't been given a new value in.
+pub func frames_holding = (int value, int index, int status, mv out List<int>) {
+	var brief1 = LentInts(id = 0)
+	return frames_holding__filter(
+		(if status_pool.at(status).loop_borrows != 0 -> (status_pool.at(status).loop_borrows as int) else -> brief1.hold(ints.new())),
+		index,
+		value,
+	)
+}
+
+pub func frames_holding__filter = (int list, int index, int value, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const frame = ints.at(list, i)
+		const depth = i
+		if index < loop_borrows_pool.at(frame).base && (if stack_value_pool.at(value).retaken_depth != NO_INT -> stack_value_pool.at(value).retaken_depth else -> 0) <= depth {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func note_borrow_read = (int index, int start, int status) {
+	if !has_number(ints.length_or_none(status_pool.at(status).loop_borrows)) || index < 0 {
+		return
+	}
+	const value = ints.at(status_pool.at(status).values, index)
+	const list = frames_holding(value, index, status)
+	var i = 0
+	while i < list.length; i += 1 {
+		const frame = list.at_or(i, 0)
+		const at_ = (bump(ref loop_borrows_pool.edit(frame).clock, 1) + 1)
+		const read = dicts.get_id(loop_borrows_pool.at(frame).reads, index)
+		if read != 0 {
+			const unused = with_loop_read_last_start_last_at(read, start, at_)
+		} else {
+			const unused2 = dicts.set_id(
+				loop_borrows_pool.at(frame).reads,
+				index,
+				make_loop_read(
+					name = (stack_value_pool.at(value).name as int),
+					start = start,
+					last_start = start,
+					last_at = at_,
+				),
+			)
+		}
+	}
+}
+
+pub func note_view_field_read = (string root, string field, int start, int status) {
+	var kept = NO_INT
+	if !has_number(ints.length_or_none(status_pool.at(status).loop_borrows)) {
+		return
+	}
+	const index = note_view_field_read__find_last_index(
+		status_pool.at(status).values,
+		strs.find_place(root),
+	)
+	if index < 0 {
+		return
+	}
+	const value = ints.at(status_pool.at(status).values, index)
+	const key = "\{root}.\{field}"
+	const int list = status_pool.at(status).loop_borrows
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const depth = i
+		const frame = ints.at(list, i)
+		if index >= loop_borrows_pool.at(frame).base || (if stack_value_pool.at(value).retaken_depth != NO_INT -> stack_value_pool.at(value).retaken_depth else -> 0) > depth {
+			continue
+		}
+		if (if keep(
+			ref kept,
+			dicts.number_id(stack_value_pool.at(value).retaken_fields, strs.find_place(field)),
+		) != NO_INT -> kept else -> 0) > depth {
+			continue
+		}
+		const at_ = (bump(ref loop_borrows_pool.edit(frame).clock, 1) + 1)
+		const read = dicts.get_id(loop_borrows_pool.at(frame).field_reads, strs.find_place(key))
+		if read != 0 {
+			const unused = with_loop_read_last_start_last_at(read, start, at_)
+		} else {
+			const unused2 = dicts.set_id(
+				loop_borrows_pool.at(frame).field_reads,
+				strs.place(key),
+				make_loop_read(
+					name = strs.place(key),
+					start = start,
+					last_start = start,
+					last_at = at_,
+				),
+			)
+		}
+	}
+}
+
+pub func note_view_field_read__find_last_index = (int list, int root, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if root == (stack_value_pool.at(v).name as int) {
+			return i
+		}
+	}
+	return -1
+}
+
+// `value` is assigned: what it held when the pass began is gone.
+pub func note_retaken = (int value, int status, int field = 0) {
+	const depth = ints.length_or_none(status_pool.at(status).loop_borrows)
+	if !has_number(depth) {
+		return
+	}
+	if field == 0 {
+		stack_value_pool.edit(value).retaken_depth = depth
+	} else {
+		stack_value_pool.edit(value).retaken_fields = dicts.set_id(
+			dicts.duplicate(stack_value_pool.at(value).retaken_fields),
+			field,
+			depth,
+		) as int32
+	}
+}
+
+pub func note_invalidation = (int hits, int status, string owner) {
+	const int list = status_pool.at(status).loop_borrows
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const frame = ints.at(list, i)
+		ints.push(
+			loop_borrows_pool.at(frame).invalidations,
+			make_at_owner_hits_rec(
+				at = (bump(ref loop_borrows_pool.edit(frame).clock, 1) + 1),
+				owner = strs.place(owner),
+				hits = hits,
+			),
+		)
+	}
+}
+
+// What a struct's `view` field points into, as a view variable of its own would.
+pub func held_by_field = (int value, int field, out int) {
+	const known_ = dicts.get_id(stack_value_pool.at(value).view_field_source_of, field)
+	const unattributed = (if stack_value_pool.at(value).view_field_unattributed_owners != 0 -> mixed.map(
+		stack_value_pool.at(value).view_field_unattributed_owners,
+		KIND_TEXT,
+	) else -> mixed.ints(ints.brief(ints.new()), KIND_NODE))
+	var brief1 = LentStrs(id = 0)
+	const owners = if known_ == 0 -> strs.places(brief1.hold(dict_keys(stack_value_pool.at(value).view_field_owners))) else -> list_joined(
+		list_of(known_),
+		strs.places(mixed.strings(unattributed)),
+	)
+	const edges = held_by_field__flat_map(owners, value)
+	const lent_edges = LentInts(id = edges)
+	const type_ = clone_type__clone_node(stack_value_pool.at(value).type_)
+	type_set_is_view(type_, true)
+	const held = with_stack_value_type__has_view_borrows(copy_stack_value(value), type_, false)
+	const from = edge_fields(edges)
+	return with_stack_value(
+		held,
+		stack_value_pool.at(from).borrowed_from,
+		stack_value_pool.at(from).borrowed_via,
+		stack_value_pool.at(from).is_element_borrow,
+		stack_value_pool.at(from).more_borrows,
+	)
+}
+
+pub func held_by_field__map = (int list, string owner, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const via = strs.place_at(list, i)
+		made.push(make_borrow_edge_owner_via(owner = strs.place(owner), via = via))
+	}
+	return mv made
+}
+
+pub func held_by_field__flat_map_each = (int value, string owner, mv out List<int>) {
+	const paths_ = dicts.get_id(stack_value_pool.at(value).view_field_paths, strs.find_place(owner))
+	return if paths_ != 0 -> held_by_field__map(
+		paths_,
+		owner,
+	) else -> list_of(make_borrow_edge_owner(owner = strs.place(owner)))
+}
+
+pub func held_by_field__flat_map = (List<int> list, int value, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		var brief1 = LentInts(id = 0)
+		const more = ints.extend(
+			made,
+			brief1.hold(ints.from_list(held_by_field__flat_map_each(
+				value,
+				strs.text(list.at_or(i, 0)).copy(),
+			))),
+		)
+	}
+	return made
+}
+
+// A `break` or `continue` leaves the body with the values as they are here.
+pub func note_loop_exit = (int kind, int status) {
+	const frame = ints.last(status_pool.at(status).loop_borrows)
+	if frame == 0 {
+		return
+	}
+	const ways_out = (if kind == N_continue -> (loop_borrows_pool.at(frame).continued as int) else -> (loop_borrows_pool.at(frame).broke as int))
+	ints.push(ways_out, borrow_state(status))
+}
+
+// After the body: report each read that finds a dead borrow on the next pass,
+// and carry what the body leaves borrowed or invalidated to the code after the
+// loop.
+pub func settle_loop_borrows = (int frame, int body, int status, bool falls_through) {
+	const ends = list_joined(
+		ints.to_list(loop_borrows_pool.at(frame).continued),
+		if falls_through -> list_of(body) else -> List<int>(),
+	)
+	var seen = dict_plus_all(Dict(), settle_loop_borrows__map(status_pool.at(status).errors))
+	const int list = loop_borrows_pool.at(frame).reads
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const index = dicts.key_id(list, entry)
+		const read = dicts.value(list, entry)
+		var i = 0
+		while i < ends.length; i += 1 {
+			const parts_ = ends.at_or(i, 0)
+			const int values = status_pool.at(parts_).values
+			const end = ints.at(values, index)
+			if end == 0 {
+				continue
+			}
+			if stack_value_pool.at(end).borrow_invalidated {
+				// Already dead before the loop: its own error says so.
+				if !stack_value_pool.at(ints.at(
+					status_pool.at(status).values,
+					index,
+				)).borrow_invalidated {
+					settle_loop_borrows__report(
+						ref seen,
+						status,
+						strs.text(loop_read_pool.at(read).name).copy(),
+						loop_read_pool.at(read).start,
+						(if stack_value_pool.at(end).invalidated_by != 0 -> strs.text(stack_value_pool.at(end).invalidated_by).copy() else -> strs.text(stack_value_pool.at(end).borrowed_from).copy()),
+					)
+				}
+				continue
+			}
+			// Taken from another owner during the pass, and that owner is
+			// changed near the top of the body, before the read.
+			if !has_name(stack_value_pool.at(end).borrowed_from) {
+				continue
+			}
+			if !has_number(stack_value_pool.at(end).retaken_depth) && same_edges(
+				end,
+				ints.at(status_pool.at(status).values, index),
+			) {
+				continue
+			}
+			const dies = settle_loop_borrows__find(
+				loop_borrows_pool.at(frame).invalidations,
+				read,
+				end,
+			)
+			if dies != 0 {
+				settle_loop_borrows__report(
+					ref seen,
+					status,
+					strs.text(loop_read_pool.at(read).name).copy(),
+					loop_read_pool.at(read).last_start,
+					strs.text(at_owner_hits_rec_pool.at(dies).owner).copy(),
+				)
+			}
+		}
+	}
+	if ends.length != 0 {
+		const stale = dict_plus_all(Dict(), settle_loop_borrows__flat_map(ends))
+		const int list2 = loop_borrows_pool.at(frame).field_reads
+		var entry2 = dicts.next(list2, -1)
+		while entry2 >= 0; entry2 = dicts.next(list2, entry2) {
+			const key_place = dicts.key_id(list2, entry2)
+			const key = strs.text(key_place).copy()
+			const read2 = dicts.value(list2, entry2)
+			const parts_2 = strs.take_places(text_split(key, "."))
+			const root_place = parts_2.at_or(0, 0)
+			const root = strs.text(root_place).copy()
+			const path = list_slice(parts_2, 1)
+			const dead = settle_loop_borrows__some(list_of(key_place, root_place), stale, frame)
+			const index2 = note_view_field_read__find_last_index(
+				status_pool.at(status).values,
+				root_place,
+			)
+			if dead {
+				const owner = strs.text(stack_value_pool.at(held_by_field(
+					ints.at(status_pool.at(status).values, index2),
+					strs.find_place(strs.join_places(path, ".")),
+				)).borrowed_from).copy()
+				settle_loop_borrows__report(
+					ref seen,
+					status,
+					key,
+					loop_read_pool.at(read2).start,
+					(if root.starts_with("__iter_") -> owner.copy() else -> NO_STR.copy()),
+				)
+			}
+			// Taken from another owner during the pass, as above.
+			var i2 = 0
+			while i2 < ends.length; i2 += 1 {
+				const parts_3 = ends.at_or(i2, 0)
+				const int values2 = status_pool.at(parts_3).values
+				const end2 = ints.at(values2, index2)
+				if dead || end2 == 0 {
+					continue
+				}
+				const field = strs.join_places(path, ".")
+				const before = held_by_field(
+					ints.at(status_pool.at(status).values, index2),
+					strs.find_place(field),
+				)
+				const held = held_by_field(end2, strs.find_place(field))
+				const is_retaken = !(!has_number(stack_value_pool.at(end2).retaken_depth)) || !(!has_number(dicts.number_id(
+					stack_value_pool.at(end2).retaken_fields,
+					strs.find_place(field),
+				)))
+				if !is_retaken && same_edges(held, before) {
+					continue
+				}
+				const dies2 = settle_loop_borrows__find_2(
+					loop_borrows_pool.at(frame).invalidations,
+					read2,
+					held,
+				)
+				if dies2 != 0 {
+					settle_loop_borrows__report(
+						ref seen,
+						status,
+						key,
+						loop_read_pool.at(read2).last_start,
+						strs.text(at_owner_hits_rec_pool.at(dies2).owner).copy(),
+					)
+				}
+			}
+		}
+	}
+	// (The body may not have run at all: the state before it is a way here too.)
+	merge_borrows(
+		status,
+		list_joined(
+			list_joined(list_of(status), ends),
+			ints.to_list(loop_borrows_pool.at(frame).broke),
+		),
+	)
+}
+
+pub func settle_loop_borrows__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		made.push(strs.place("\{compile_error_pool.at(e).code} \{compile_error_pool.at(e).start}"))
+	}
+	return mv made
+}
+
+pub func settle_loop_borrows__report = (
+	ref Dict seen,
+	int status,
+	string name,
+	int start,
+	string owner = NO_STR
+) {
+	if seen.has_id(strs.find_place("borrow_invalidated_mutation \{start}")) {
+		return
+	}
+	seen.add_id(strs.place("borrow_invalidated_mutation \{start}"))
+	// What a `for` loop over an `Iterable` asks for its items.
+	if name.starts_with("__iter_") {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"borrow_invalidated_mutation",
+			"This loop changes \{(if has_text(owner) -> "'\{owner}'" else -> "a value")} while its items are read from there, so the next pass would read freed memory --> loop over a copy, or make the change after the loop",
+			start,
+		)
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"borrow_invalidated_mutation",
+		"Borrow '\{name}'\{(if has_text(owner) -> " of '\{owner}'" else -> "")} is invalidated later in this loop, so the next pass would read freed memory --> take it again inside the loop",
+		start,
+	)
+}
+
+pub func settle_loop_borrows__find = (int list, int read, int end, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.at(list, i)
+		if at_owner_hits_rec_pool.at(i2).at < loop_read_pool.at(read).last_at && call_held_n_b(
+			at_owner_hits_rec_pool.at(i2).hits,
+			end,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func settle_loop_borrows__flat_map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		list_extend(ref made, stale_fields(list.at_or(i, 0)))
+	}
+	return mv made
+}
+
+pub func settle_loop_borrows__some = (List<int> list, Dict stale, int frame, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const k = list.at_or(i, 0)
+		if stale.has_id(k) && !dicts.has_id(loop_borrows_pool.at(frame).stale_before, k) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func settle_loop_borrows__find_2 = (int list, int read, int held, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.at(list, i)
+		if at_owner_hits_rec_pool.at(i2).at < loop_read_pool.at(read).last_at && call_held_n_b(
+			at_owner_hits_rec_pool.at(i2).hits,
+			held,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

@@ -1,0 +1,118 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// `Copyable` as a bound: met by every type a value can be copied from, with
+// nothing to declare. Numbers, enums and plain structs copy as they are; a
+// `string`, `List` or other `mv` type copies through its `copy()`.
+//
+// A nullable or array argument doesn't meet it: the body holds its wrapper
+// (generic_arg_wrap.ts), which `.copy()` reads through.
+pub func is_copyable = (int type_, int status, out bool) {
+	if type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable || wrapped_type_arg(type_pool.at(type_).name) != 0 {
+		return false
+	}
+	if (type_pool.at(type_).name as int) == N_string || copies_as_value(type_, status) {
+		return true
+	}
+	if is_box_type(type_pool.at(type_).name, status_pool.at(status).structs) {
+		return false
+	}
+	const enum_node = is_nullable_enum_with_data__find(status_pool.at(status).enums, type_)
+	if enum_node != 0 {
+		return enum_copy_is_deep(enum_node, status)
+	}
+	return has_copy_protocol(is_copyable__find(status_pool.at(status).structs, type_))
+}
+
+pub func is_copyable__find = (int list, int type_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).name as int) == (type_pool.at(type_).name as int) && !node_extra_pool.at(s).is_generic {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Whether reading a value of `type` already copies it, so it has no `copy()`.
+pub func copies_as_value = (int type_, int status, out bool) {
+	if type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable || (type_pool.at(type_).name as int) == N_string {
+		return false
+	}
+	if get_built_in_type(type_pool.at(type_).name) != 0 {
+		return true
+	}
+	if copies_as_value__some(status_pool.at(status).bitsets, type_) {
+		return true
+	}
+	const enum_node = is_nullable_enum_with_data__find(status_pool.at(status).enums, type_)
+	if enum_node != 0 {
+		return !node_extra_pool.at(enum_node).is_owning
+	}
+	const struct_ = is_copyable__find(status_pool.at(status).structs, type_)
+	return struct_ != 0 && !node_extra_pool.at(struct_).is_class && !is_owning_struct_type(
+		type_,
+		status,
+	) && !get_or_create_wrapper_struct__some(node_extra_pool.at(struct_).functions)
+}
+
+pub func copies_as_value__some = (int list, int type_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if (node_pool.at(b).name as int) == (type_pool.at(type_).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// The types a generic's `Copyable` type parameters are bound to in one instantiation.
+pub func copyable_bindings = (int generic, int substitution, mv out List<int>) {
+	var bound = List<int>()
+	var i = -1
+	const int list = node_shared_pool.at(generic).type_params
+	var i2 = 0
+	while i2 < strs.length(list); i2 += 1 {
+		i += 1
+		const param = strs.place_at(list, i2)
+		const type_ = dicts.get_id(substitution, param)
+		if has_name(type_) && strs.includes_place(
+			ints.at(node_extra_pool.at(generic).type_param_bounds, i),
+			N_Copyable,
+		) {
+			bound.push(type_)
+		}
+	}
+	return mv bound
+}
+
+// Whether `access` is `a.copy()` in the body of a generic whose `T: Copyable` is
+// bound to a type that copies as a value (`int`): there it means just `a`.
+pub func is_value_copy = (int access, int target_type, int status, out bool) {
+	const int call = node_pool.at(access).access
+	if (node_pool.at(call).node_type as int) != N_access_func || (node_pool.at(call).name as int) != N_copy || ints.length(node_shared_pool.at(call).params) != 0 {
+		return false
+	}
+	return is_value_copy__some(
+		status_pool.at(status).stack,
+		target_type,
+	) && copies_as_value(target_type, status)
+}
+
+pub func is_value_copy__some = (int list, int target_type, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if (if (node_pool.at(n).node_type as int) == N_func -> tri(strs.includes_place(
+			function_node_pool.at(n).copyable_types,
+			type_pool.at(target_type).name,
+		)) else -> TRI_FALSE) == TRI_TRUE {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,26 @@
+import System
+import build_c::utils
+import runtime
+
+pub func build_break_node = (int node, int status) {
+	// Reclaim declarations from the current scope up through the innermost
+	// loop's body frame before jumping. Without this, `break` leaks every
+	// declaration in the scopes it exits (their scope-exit auto_free is dead
+	// code after the jump). Mirrors aarch64's emit_cleanup_to_loop_depth.
+	// An `async` block between here and the loop is left early: cancel and
+	// join its tasks before its locals are reclaimed.
+	emit_nursery_joins_on_loop_exit_c(status)
+	const unused = reclaim_to_loop_body(status)
+	// Persist any mutated `for ref x` loop variable before exiting.
+	const held = ints.at(
+		status_pool.at(status).loop_writebacks,
+		ints.length(status_pool.at(status).loop_writebacks) - 1,
+	)
+	if held != 0 {
+		call_held__v(held)
+	}
+	// Inside a lowered `match` (a C `switch`), a plain `break` would only
+	// leave the switch: c_loop_break jumps past the loop instead.
+	const more = "\{c_loop_break(status)}\n"
+	status_pool.edit(status).code += more
+}

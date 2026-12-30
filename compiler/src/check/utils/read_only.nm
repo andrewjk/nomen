@@ -1,0 +1,122 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// The read-only variable whose own storage `target` names: a `const` local, a
+// plain parameter, or plain `self`. Undefined when changing `target` is fine.
+//
+// Follows fields (`q.m`, `w.s.m`, and `b.__value`, the rewrite of a `Box`'s
+// `b.bump()`) and elements a method lends (`q.items.at(i)`). A `Box` owns its
+// pointee (SPEC, "Box"), so a const box's pointee is const too. A `ref`, a
+// `view`, a class handle or a trait value along the way leads to someone
+// else's storage, which a const handle may still change.
+pub func read_only_root = (int target, int status, out int) {
+	// The library's deliberate exceptions: a slot's address, a layout cache.
+	if status_pool.at(status).in_unsafe {
+		return 0
+	}
+	var node = target
+	while true {
+		const type_ = type_from_value_node(node, status)
+		if type_ == 0 || type_is_view(type_) == TRI_TRUE {
+			return 0
+		}
+		// An atomic is there to be changed through shared, read-only access.
+		if (type_pool.at(type_).name != 0 && strs.text(type_pool.at(type_).name).starts_with("Atomic")) {
+			return 0
+		}
+		if has_name(type_pool.at(type_).name) && !is_box_type(
+			type_pool.at(type_).name,
+			status_pool.at(status).structs,
+		) && referenced_type__some(structs_named(status_pool.at(status).structs, type_pool.at(type_).name)) {
+			return 0
+		}
+		if (node_pool.at(node).node_type as int) == N_value {
+			const int name = node_pool.at(node).value_text
+			var binding = ultimate_owner__find_last(status_pool.at(status).values, name)
+			// A `ref` alias changes the variable it was taken from. (A lock's
+			// `with` binding is the way to change what the lock guards.)
+			var followed = Dict()
+			while has_name(stack_value_pool.at(binding).ref_source) && !stack_value_pool.at(binding).is_with_binding && !followed.has_id(binding) {
+				followed.add_id(binding)
+				const int source = stack_value_pool.at(binding).ref_source
+				binding = read_only_root__find_last(status_pool.at(status).values, source)
+				if type_is_view(stack_value_pool.at(binding).type_) == TRI_TRUE {
+					return 0
+				}
+			}
+			// A local that borrows is as const as what it borrows from.
+			if type_pool.at(stack_value_pool.at(binding).type_).is_const_ref {
+				return binding
+			}
+			if binding == 0 || has_name(stack_value_pool.at(binding).borrowed_from) || type_pool.at(stack_value_pool.at(binding).type_).is_ref {
+				return 0
+			}
+			// A destructured temporary hands its fields over to the pattern.
+			if (stack_value_pool.at(binding).declaration as int) != N_const || is_compiler_temp_name(strs.text(stack_value_pool.at(binding).name)) {
+				return 0
+			}
+			return binding
+		}
+		if (node_pool.at(node).node_type as int) != N_access {
+			return 0
+		}
+		const int access = node_pool.at(node).access
+		const int base = node_pool.at(node).target
+		switch {
+			case (node_pool.at(access).node_type as int) == N_access_func {
+				// Only a borrow (`ref out T`) is part of the receiver.
+				if !call_returns_borrow(mixed.node(access)) {
+					return 0
+				}
+			}
+			case (node_pool.at(access).node_type as int) != N_access_field || type_pool.at(type_).is_ref {
+				return 0
+			}
+		}
+		node = base
+
+	}
+	return 0
+}
+
+pub func read_only_root__find_last = (int list, int source, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if source == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Report a change to `target` if it is a read-only variable's storage.
+pub func reject_read_only_change = (int target, int status, int start, out bool) {
+	const root = read_only_root(target, status)
+	if root == 0 {
+		return false
+	}
+	report_read_only_change(root, status, start)
+	return true
+}
+
+pub func report_read_only_change = (int root, int status, int start) {
+	if (stack_value_pool.at(root).name as int) == N_self {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_mutate_self",
+			"Cannot mutate 'self' — it is immutable; declare as 'ref self' to allow mutation",
+			start,
+		)
+		return
+	}
+	const hint = (if stack_value_pool.at(root).is_param -> " — declare the parameter 'ref' to change the caller's value" else -> "")
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"update_const",
+		"Update to const: \{strs.text(stack_value_pool.at(root).name)}\{hint}",
+		start,
+	)
+}

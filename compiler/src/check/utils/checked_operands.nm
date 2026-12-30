@@ -1,0 +1,55 @@
+import System
+import nodes
+import runtime
+
+pub var CHECKED = 0
+
+pub func init_checked_operands = () {
+	CHECKED = dicts.new()
+}
+
+// Check an operator rewritten as a method call (`a < b` as `a.cmp(b) < 0`),
+// whose `operands` have already been checked here. The arguments of a call in
+// one may be temporaries by now (`xs.at(i - 1)` as `xs.at(_param_0)`), with
+// nothing known about them, so its constraints aren't checked a second time:
+// the first check proved or reported them.
+pub func with_checked_operands = (int operands, func(out int) check_, out int) {
+	var added = List<int>()
+	var seen = Dict()
+	with_checked_operands__for_each_2(operands, ref seen, ref added)
+	const result = check_()
+	var i = 0
+	while i < added.length; i += 1 {
+		const node = added.at_or(i, 0)
+		const unused = dicts.delete_id(CHECKED, node)
+	}
+	return result
+}
+
+pub func with_checked_operands__for_each_2 = (int list, ref Dict seen, ref List<int> added) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		with_checked_operands__add(ref seen, ref added, ints.at(list, i))
+	}
+}
+
+pub func with_checked_operands__add = (ref Dict seen, ref List<int> added, int node) {
+	if seen.has_id(node) {
+		return
+	}
+	seen.add_id(node)
+	if ((node_pool.at(node).node_type as int) == N_access_func || (node_pool.at(node).node_type as int) == N_func_call) && !dicts.has_id(
+		CHECKED,
+		node,
+	) {
+		const unused2 = dicts.add_id(CHECKED, node)
+		added.push(node)
+	}
+	var brief1 = LentInts(id = 0)
+	with_checked_operands__for_each_2(brief1.hold(child_nodes(node)), ref seen, ref added)
+}
+
+// Whether `call` is in an operand whose constraints were already checked.
+pub func is_checked_operand = (int call, out bool) {
+	return dicts.has_id(CHECKED, call)
+}

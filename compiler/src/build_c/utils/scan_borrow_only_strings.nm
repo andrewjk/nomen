@@ -1,0 +1,114 @@
+import System
+import build_common
+import runtime
+
+pub var CHILD_KEYS = 0
+
+pub func init_build_c_scan_borrow_only_strings = () {
+	CHILD_KEYS = strs.of_places(
+		N_value,
+		N_left,
+		N_right,
+		N_condition,
+		N_body,
+		N_true_statements,
+		N_false_statements,
+		N_else_statements,
+		N_statements,
+		N_update,
+		N_list,
+		N_item,
+		N_args,
+		N_left_value,
+		N_right_value,
+		N_target,
+		N_index,
+		N_if_branch,
+		N_else_branch,
+		N_branch,
+	)
+}
+
+// Find variable names that are reassigned ONLY to borrowed values (e.g.
+// `filename = init.args.at(1)`) within a function body — never to a freshly
+// allocated (heap) value. For such a variable, a `var string x = "literal"`
+// declaration must NOT strdup the literal into a heap copy: the variable gives
+// up ownership on the (possibly untaken) borrow branch, and auto_free can't
+// tell at scope exit whether the borrow happened. A pre-emptive strdup leaks
+// whenever the borrow branch isn't taken. Mirrors aarch64, which never
+// strdup's literals and tracks ownership per-assignment instead.
+//
+// Conservative under shadowing: if ANY assignment to the name — even a
+// different shadowed instance — is a non-borrow (heap/value) reassignment, the
+// name is excluded. So a shadowed heap reassignment disables the skip for all
+// same-named declarations, never omitting a strdup where one is needed.
+pub func scan_borrow_only_strings = (int body, out int) {
+	var borrow = Dict()
+	var other = Dict()
+	scan_borrow_only_strings__walk(ref borrow, ref other, body)
+	const result = dicts.new()
+	var entry = borrow.next(-1)
+	while entry >= 0; entry = borrow.next(entry) {
+		const name = borrow.key_id(entry)
+		if !other.has_id(name) {
+			const unused = dicts.add_id(result, name)
+		}
+	}
+	return result
+	return 0
+}
+
+pub func scan_borrow_only_strings__recurse = (ref Dict borrow, ref Dict other, int child) {
+	switch {
+		case mixed.is_array(child) {
+			const list = mixed.items(child)
+			const lent_list = LentInts(id = list)
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const c = ints.at(list, i)
+				if mixed.truthy(c) && mixed.kind_at(c) == N_object && mixed.kind_at(any_node_type(c)) == N_string {
+					scan_borrow_only_strings__walk(ref borrow, ref other, mixed.as_node(c))
+				}
+			}
+		}
+		case mixed.truthy(child) && mixed.kind_at(child) == N_object && mixed.kind_at(any_node_type(child)) == N_string {
+			scan_borrow_only_strings__walk(ref borrow, ref other, mixed.as_node(child))
+		}
+	}
+}
+
+pub func scan_borrow_only_strings__walk = (ref Dict borrow, ref Dict other, int n) {
+	if n == 0 {
+		return
+	}
+	const any_n = n
+	if (node_pool.at(n).node_type as int) == N_assign {
+		const a = n
+		if (node_pool.at((node_pool.at(a).left_value as int)).node_type as int) == N_value && !has_name(assignment_node_pool.at(a).operator) {
+			const int name = node_pool.at((node_pool.at(a).left_value as int)).value_text
+			if is_string_borrow__build_common_string_return_analysis(node_pool.at(a).right_value) {
+				borrow.add_id(name)
+			} else {
+				other.add_id(name)
+			}
+		}
+	}
+	var i = 0
+	while i < strs.length(CHILD_KEYS); i += 1 {
+		const key = strs.place_at(CHILD_KEYS, i)
+		scan_borrow_only_strings__recurse(ref borrow, ref other, object_get(mixed.node(any_n), key))
+	}
+	// Switch `cases` is an array of { condition, branch } records rather
+	// than BaseNodes, so recurse into its BaseNode children explicitly.
+	if mixed.is_array(any_cases(mixed.node(any_n))) {
+		const list = mixed.items_of(any_cases(mixed.node(any_n)))
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const c = ints.at(list, i2)
+			if mixed.truthy(c) && mixed.kind_at(c) == N_object {
+				scan_borrow_only_strings__recurse(ref borrow, ref other, any_condition(c))
+				scan_borrow_only_strings__recurse(ref borrow, ref other, any_branch(c))
+			}
+		}
+	}
+}

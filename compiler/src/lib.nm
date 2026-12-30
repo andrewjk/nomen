@@ -1,0 +1,935 @@
+import System
+import parse::utils
+import runtime
+
+pub var FILE_ORDER = 0
+pub const RESULT_MARK = "\0Result"
+pub const UNIT_RESULT_MARK = "\0UnitResult"
+// The identity of the running compiler for the on-disk scan cache, or
+//  undefined when the cache is off (the default).
+pub var scan_cache_identity = NO_STR.copy()
+pub const SCAN_CACHE_VERSION = 2
+pub var library_cache = 0
+
+pub func init_lib = () {
+	FILE_ORDER = strs.of_places(
+		N_Disposable,
+		N_Stringable,
+		N_Equatable,
+		N_Hashable,
+		N_Sendable,
+		N_Task,
+		N_Mutex,
+		N_Channel,
+		N_int,
+		N_uint,
+		N_int8,
+		N_uint8,
+		N_int16,
+		N_uint16,
+		N_int32,
+		N_int64,
+		N_uint64,
+		N_float,
+		N_char,
+		N_String,
+		N_Array,
+		N_Console,
+		N_Math,
+		N_bool,
+	)
+	library_cache = dicts.new()
+}
+
+pub func resolve_export_files = (int lib_dir, string pattern, mv out List<int>) {
+	const base = regexes.replace(
+		regex(162, "^\\./", ""),
+		regexes.replace(regex(161, "/?\\*$", ""), pattern, ""),
+		"",
+	)
+	var brief1 = LentStrs(id = 0)
+	const src_dir = path_resolve(brief1.hold(strs.of_places(lib_dir, strs.place(base))))
+	if !fs_exists(src_dir) {
+		return List<int>()
+	}
+	var brief2 = LentStrs(id = 0)
+	const files = resolve_export_files__map(
+		strs.made_sort_places(resolve_export_files__filter(brief2.hold(fs_readdir(src_dir)))),
+		strs.place(src_dir),
+	)
+	return mv files
+}
+
+pub func resolve_export_files__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const f2 = strs.at(list, i).copy()
+		if f2.ends_with(".nm") {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func resolve_export_files__map = (List<int> list, int src_dir, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		var brief1 = LentStrs(id = 0)
+		made.push(strs.place(path_join(brief1.hold(strs.of_places(src_dir, f2)))))
+	}
+	return mv made
+}
+
+pub func get_file_priority = (string file_path, out int) {
+	const name = path_basename(file_path, ".nm")
+	const idx = strs.index_of_place(FILE_ORDER, strs.find_place(name))
+	if idx >= 0 {
+		return idx
+	}
+	return strs.length(FILE_ORDER)
+}
+
+pub func extract_deps = (string source, out int) {
+	const deps = strs.brief(strs.new())
+	const list = strs.take_places(text_split(source, "\n"))
+	var i = 0
+	while i < list.length; i += 1 {
+		const line = strs.text(list.at_or(i, 0)).copy()
+		const trimmed = text_trim(line)
+		switch {
+			case trimmed.starts_with("import ") {
+				strs.push(deps, text_trim(text_slice(trimmed, 7)))
+			}
+			case trimmed.starts_with("pub struct ") || trimmed.starts_with("internal struct ") || trimmed.starts_with("struct ") {
+				const colon_idx = trimmed.index_of(":")
+				if colon_idx >= 0 {
+					const after_colon = text_trim(text_slice(trimmed, colon_idx + 1))
+					var brief1 = LentStrs(id = 0)
+					const trait_name = strs.place_at(
+						brief1.hold(regexes.split(regex(163, "\\s|<|{", ""), after_colon)),
+						0,
+					)
+					if has_name(trait_name) {
+						strs.push_place(deps, trait_name)
+					}
+				}
+				break
+			}
+			case trimmed.starts_with("pub class ") || trimmed.starts_with("internal class ") || trimmed.starts_with("class ") {
+				const colon_idx2 = trimmed.index_of(":")
+				if colon_idx2 >= 0 {
+					const after_colon2 = text_trim(text_slice(trimmed, colon_idx2 + 1))
+					var brief2 = LentStrs(id = 0)
+					const trait_name2 = strs.place_at(
+						brief2.hold(regexes.split(regex(163, "\\s|<|{", ""), after_colon2)),
+						0,
+					)
+					if has_name(trait_name2) {
+						strs.push_place(deps, trait_name2)
+					}
+				}
+				break
+			}
+			case trimmed.starts_with("pub trait ") || trimmed.starts_with("internal trait ") || trimmed.starts_with("trait ") {
+				break
+			}
+			case trimmed.length > 0 && !is_comment_line(trimmed) {
+				break
+			}
+		}
+	}
+	return deps
+}
+
+// A line that extract_deps should skip over while looking for the first
+// declaration: line comments, block/doc-comment opens, and the ` * ` body of a
+// doc comment (including its `**/` close).
+pub func is_comment_line = (string trimmed, out bool) {
+	return trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*")
+}
+
+// A single .nm file may declare several top-level types (e.g. a geometry
+// module that groups Size/Frame/Insets/BoxConstraints/…). Register every
+// `pub` type so the dependency resolver can pull the file in when any one of
+// them is referenced — otherwise only the first type in the file is exposed
+// and the rest become "unknown type" at the use site.
+pub func extract_type_names = (string source, out int) {
+	const names_ = strs.new()
+	const list = strs.take_places(text_split(source, "\n"))
+	var i = 0
+	while i < list.length; i += 1 {
+		const line = strs.text(list.at_or(i, 0)).copy()
+		const trimmed = text_trim(line)
+		const m = regexes.match(
+			regex(
+				164,
+				"^(?:pub|internal) (?:checked )?(?:mv )?(?:struct|class|trait|enum|bitset|error) (\\w+)",
+				"",
+			),
+			trimmed,
+		)
+		const lent_m = LentStrs(id = m)
+		var brief1 = LentStrs(id = 0)
+		const named_ = (if m != 0 -> m else -> brief1.hold(regexes.match(
+			regex(165, "^(?:pub|internal) type (\\w+) =", ""),
+			trimmed,
+		)))
+		if named_ != 0 {
+			strs.push_place(names_, strs.place_at(named_, 1))
+		}
+	}
+	return names_
+}
+
+// Top-level `pub func` declarations (no leading whitespace, so methods inside
+// a struct body are excluded). Used to map free function names to a type in
+// the same file, so the dependency resolver can pull in the file when another
+// file calls the function without an explicit `import`.
+pub func extract_free_func_names = (string source, out int) {
+	const names_ = strs.new()
+	const list = strs.take_places(text_split(source, "\n"))
+	var i = 0
+	while i < list.length; i += 1 {
+		const line = strs.text(list.at_or(i, 0)).copy()
+		// `foreign func` declarations are indexed too: a body token naming the
+		// wrapped symbol (e.g. `memcpy`) must pull the declaring file in.
+		const m = regexes.match(
+			regex(
+				166,
+				"^(?:(?:pub|internal)\\s+|foreign\\s+|pub\\s+foreign\\s+)func\\s+(\\w+)",
+				"",
+			),
+			line,
+		)
+		const lent_m = LentStrs(id = m)
+		if m != 0 {
+			strs.push_place(names_, strs.place_at(m, 1))
+		}
+	}
+	return names_
+}
+
+// Top-level `func` declarations with no visibility marker: namespace-private
+// helpers that sibling library files call without an `import`.
+pub func extract_private_func_names = (string source, out int) {
+	const names_ = strs.new()
+	const list = strs.take_places(text_split(source, "\n"))
+	var i = 0
+	while i < list.length; i += 1 {
+		const line = strs.text(list.at_or(i, 0)).copy()
+		const m = regexes.match(regex(167, "^func\\s+(\\w+)", ""), line)
+		const lent_m = LentStrs(id = m)
+		if m != 0 {
+			strs.push_place(names_, strs.place_at(m, 1))
+		}
+	}
+	return names_
+}
+
+pub func build_type_map = (int files, string lib_dir, int file_texts = 0, out int) {
+	var kept = ""
+	// First pass: collect every declared type name. A library is concatenated
+	// into a single compilation unit at build time, so each file can reference
+	// any other library type — and any top-level free function in a sibling
+	// file — without an explicit `import`. We body-scan to record those
+	// implicit dependencies.
+	var all_type_names = Dict()
+	var file_sources = Dict()
+	// Per-file extraction cache: pass 2 needs the same type names and free
+	// functions pass 1 just computed (they used to be recomputed, doubling
+	// the full-line regex scans over every library file).
+	var file_type_names = Dict()
+	var file_free_funcs = Dict()
+	var file_private_funcs = Dict()
+	// Map each top-level `pub func` name to a type declared in the same file,
+	// so body-scanning a file that *calls* the function pulls in the file that
+	// *declares* it (free functions aren't tracked by name in the type map).
+	var func_to_type = Dict()
+	var scans = Dict()
+	const cache_ = open_scan_cache(lib_dir)
+	var i = 0
+	while i < strs.length(files); i += 1 {
+		const f_place = strs.place_at(files, i)
+		const f = strs.text(f_place).copy()
+		// The recorded per-file source must be the INLINED text (embeds
+		// resolved against the library's own package root) — resolve_linked_
+		// types appends these per-type sources, and an un-inlined
+		// `#embed_file` here would resolve against the caller's CWD.
+		const source = (if keep_some(
+			ref kept,
+			strs.text(dicts.get_id(file_texts, f_place)),
+		) -> kept.copy() else -> fs_read_file(f))
+		file_sources.set_id(f_place, strs.place(source))
+		const scan_ = (if cache_ != 0 -> scan_file(source) else -> scan_file(source))
+		scans.set_id(f_place, scan_)
+		const int type_names = file_scan_pool.at(scan_).type_names
+		file_type_names.set_id(f_place, type_names)
+		var i2 = 0
+		while i2 < strs.length(type_names); i2 += 1 {
+			const name = strs.place_at(type_names, i2)
+			all_type_names.add_id(name)
+		}
+		const first_type = strs.place_at(type_names, 0)
+		const int free_funcs = file_scan_pool.at(scan_).free_funcs
+		file_free_funcs.set_id(f_place, free_funcs)
+		file_private_funcs.set_id(f_place, file_scan_pool.at(scan_).private_funcs)
+		if has_name(first_type) {
+			var i3 = 0
+			while i3 < strs.length(free_funcs); i3 += 1 {
+				const fname = strs.place_at(free_funcs, i3)
+				if !func_to_type.has_id(fname) {
+					func_to_type.set_id(fname, first_type)
+				}
+			}
+		}
+	}
+	// Private helpers after every public name, so a public function keeps its
+	// file when a private one elsewhere shares the name. A file with no types
+	// resolves through its own private_functions entry (keyed by the name).
+	var i4 = 0
+	while i4 < strs.length(files); i4 += 1 {
+		const f2 = strs.place_at(files, i4)
+		const first_type2 = strs.place_at(file_type_names.get_id(f2), 0)
+		const list = file_private_funcs.get_id(f2)
+		var i5 = 0
+		while i5 < strs.length(list); i5 += 1 {
+			const fname2 = strs.place_at(list, i5)
+			if !func_to_type.has_id(fname2) {
+				func_to_type.set_id(fname2, (if first_type2 != 0 -> first_type2 else -> fname2))
+			}
+		}
+	}
+	const types = dicts.new()
+	const functions = dicts.new()
+	const private_functions = dicts.new()
+	var i6 = 0
+	while i6 < strs.length(files); i6 += 1 {
+		const f3 = strs.place_at(files, i6)
+		const source2 = strs.text(file_sources.get_id(f3)).copy()
+		const scan_2 = scans.get_id(f3)
+		const deps = strs.duplicate(file_scan_pool.at(scan_2).explicit_deps)
+		// Membership set mirroring `deps` (O(1) `includes` over a list that
+		// grows to dozens of entries across thousands of scanned tokens).
+		var dep_set = dict_plus_all(Dict(), strs.places(deps))
+		const type_names2 = file_type_names.get_id(f3)
+		const free_funcs2 = file_free_funcs.get_id(f3)
+		const int list2 = file_scan_pool.at(scan_2).tokens
+		var i7 = 0
+		while i7 < strs.length(list2); i7 += 1 {
+			const value_place = strs.place_at(list2, i7)
+			const value = strs.text(value_place).copy()
+			// A `T ! E` / `out ! E` result form (see scan_file).
+			if value == RESULT_MARK || value == UNIT_RESULT_MARK {
+				const result = (if value == UNIT_RESULT_MARK -> "UnitResult" else -> "Result")
+				if !dep_set.has_id(strs.find_place(result)) && all_type_names.has_id(strs.find_place(result)) {
+					strs.push_place(deps, strs.place(result))
+					dep_set.add_id(strs.place(result))
+				}
+				continue
+			}
+			if dep_set.has_id(value_place) {
+				continue
+			}
+			if all_type_names.has_id(value_place) {
+				strs.push_place(deps, value_place)
+				dep_set.add_id(value_place)
+				continue
+			}
+			// A reference to a free function declared in another file: pull in
+			// a type from that file so its source (including the function) is
+			// inlined.
+			const dep_type = func_to_type.get_id(value_place)
+			if has_name(dep_type) && !dep_set.has_id(dep_type) {
+				strs.push_place(deps, dep_type)
+				dep_set.add_id(dep_type)
+			}
+		}
+		var brief1 = LentStrs(id = 0)
+		const rel = path_relative(
+			strs.place(path_resolve(brief1.hold(strs.of_places(strs.place(lib_dir), N_System)))),
+			f3,
+		)
+		const parts_ = strs.take_places(text_split(rel, "/"))
+		const namespace = (if parts_.length > 1 -> strs.text(parts_.at_or(
+			0,
+			0,
+		)).copy() else -> NO_STR.copy())
+		const owning = dict_plus_all(Dict(), strs.places(file_scan_pool.at(scan_2).owning))
+		const traits = dict_plus_all(Dict(), strs.places(file_scan_pool.at(scan_2).traits))
+		var i8 = 0
+		while i8 < strs.length(type_names2); i8 += 1 {
+			const name2 = strs.place_at(type_names2, i8)
+			const unused12 = dicts.set_id(
+				types,
+				name2,
+				make_library_type(
+					name = name2,
+					source = source2,
+					path = f3,
+					deps = deps,
+					namespace = strs.place(namespace),
+					is_trait = traits.has_id(name2),
+					is_owning = owning.has_id(name2),
+				),
+			)
+		}
+		// Index the file's free `pub func`s so user programs can pull the
+		// file in by calling them (see Library.functions). A file with no
+		// types gets a synthetic entry per function; otherwise the entry
+		// shares the first type's (so the file source pushes once).
+		if strs.length(type_names2) > 0 {
+			const shared = dicts.get_id(types, strs.place_at(type_names2, 0))
+			var i9 = 0
+			while i9 < strs.length(free_funcs2); i9 += 1 {
+				const fname3 = strs.place_at(free_funcs2, i9)
+				if !dicts.has_id(functions, fname3) {
+					const unused13 = dicts.set_id(functions, fname3, shared)
+				}
+			}
+		} else {
+			var i10 = 0
+			while i10 < strs.length(free_funcs2); i10 += 1 {
+				const fname4 = strs.place_at(free_funcs2, i10)
+				if !dicts.has_id(functions, fname4) {
+					const unused14 = dicts.set_id(
+						functions,
+						fname4,
+						make_library_type_2(
+							name = fname4,
+							source = source2,
+							path = f3,
+							deps = deps,
+							namespace = strs.place(namespace),
+						),
+					)
+				}
+			}
+		}
+		const list3 = file_private_funcs.get_id(f3)
+		var i11 = 0
+		while i11 < strs.length(list3); i11 += 1 {
+			const fname5 = strs.place_at(list3, i11)
+			if dicts.has_id(private_functions, fname5) {
+				continue
+			}
+			const unused15 = dicts.set_id(
+				private_functions,
+				fname5,
+				(if strs.length(type_names2) > 0 -> dicts.get_id(
+					types,
+					strs.place_at(type_names2, 0),
+				) else -> make_library_type_2(name = fname5, source = source2, path = f3, deps = deps, namespace = strs.place(namespace))),
+			)
+		}
+	}
+	// The monomorphizer rewrites Buffer<T> fields to HandleBuffer<T> when T is
+	// a class or trait (see check_function_call_node.ts). That pairing isn't
+	// visible in source text, so ensure HandleBuffer is resolved whenever
+	// Buffer is (and vice versa).
+	var entry = dicts.next(types, -1)
+	while entry >= 0; entry = dicts.next(types, entry) {
+		const entry2 = dicts.value(types, entry)
+		if strs.includes_place(
+			library_type_pool.at(entry2).deps,
+			N_Buffer,
+		) && !strs.includes_place(library_type_pool.at(entry2).deps, N_HandleBuffer) {
+			strs.push_place(library_type_pool.at(entry2).deps, N_HandleBuffer)
+		}
+		if strs.includes_place(
+			library_type_pool.at(entry2).deps,
+			N_HandleBuffer,
+		) && !strs.includes_place(library_type_pool.at(entry2).deps, N_Buffer) {
+			strs.push_place(library_type_pool.at(entry2).deps, N_Buffer)
+		}
+	}
+	scan_cache_save(cache_)
+	return make_types_functions_private_functions_rec(
+		types = types,
+		functions = functions,
+		private_functions = private_functions,
+	)
+}
+
+pub func scan_file = (string source, out int) {
+	const first_token = token_pool.count()
+	const tokens = tokenize(source)
+	var seen = Dict()
+	const values = strs.brief(strs.new())
+	{
+		var i = 0
+		while i < ints.length(tokens); i += 1 {
+			const value = token_pool.at(ints.at(tokens, i)).value.copy()
+			// A namespace path isn't a type: `import System::Text` doesn't need the
+			// `Text` control (and with it AppKit).
+			if value == "import" {
+				while token_pool.at(ints.at(tokens, i + 2)).value == "::" {
+					i += 2
+				}
+				i += 1
+				continue
+			}
+			// The `T ! E` / `out ! E` result forms desugar to `Result` /
+			// `UnitResult` at parse time, so the source never names them —
+			// the same rule parse.ts applies to user programs.
+			if value == "!" && i > 0 && i < (ints.length(tokens) - 1) && (regexes.test(
+				regex(110, "^\\w+$", ""),
+				token_pool.at(ints.at(tokens, i - 1)).value,
+			) || token_pool.at(ints.at(tokens, i - 1)).value == "]") && (regexes.test(regex(110, "^\\w+$", ""), token_pool.at(ints.at(tokens, i + 1)).value) || token_pool.at(ints.at(tokens, i + 1)).value == "[") {
+				scan_file__add(
+					ref seen,
+					values,
+					(if token_pool.at(ints.at(
+						tokens,
+						i - 1,
+					)).value == "out" -> strs.place(UNIT_RESULT_MARK) else -> strs.place(RESULT_MARK)),
+				)
+				continue
+			}
+			scan_file__add(ref seen, values, strs.place(value))
+
+		}
+	}
+	token_pool.free_after(first_token)
+	ints.release(tokens)
+	var brief1 = LentDict(id = 0)
+	var brief2 = LentStrs(id = 0)
+	var brief3 = LentDict(id = 0)
+	var brief4 = LentStrs(id = 0)
+	return make_file_scan(
+		type_names = extract_type_names(source),
+		free_funcs = extract_free_func_names(source),
+		private_funcs = extract_private_func_names(source),
+		owning = strs.brief(strs.duplicate(brief2.hold(dict_keys(brief1.hold(owning_type_names(source)))))),
+		traits = strs.brief(strs.duplicate(brief4.hold(dict_keys(brief3.hold(trait_names(source)))))),
+		explicit_deps = extract_deps(source),
+		tokens = values,
+	)
+}
+
+pub func scan_file__add = (ref Dict seen, int values, int v) {
+	if seen.has_id(v) {
+		return
+	}
+	seen.add_id(v)
+	strs.push_place(values, v)
+}
+
+// Keep library file scans on disk between compiles (in the OS temp dir).
+// A compile that loads the library once (the CLI, the bench runner) spends
+// most of its library load tokenizing ~170 files whose scan is the same
+// every time. `identity` must change whenever the compiler does (the CLI
+// passes its own file's size and mtime): a scan is reused only when both
+// the identity and the file's text hash match. Off unless enabled, so
+// tests and long-running hosts (the LSP keeps the library in memory) never
+// read a scan an older compiler wrote. `undefined` turns it off again.
+pub func enable_library_scan_cache = (string identity) {
+	scan_cache_identity = identity.copy()
+}
+
+// The names a file declares as `mv struct` / `mv enum` / `mv error`
+//  (optionally `pub`, at the start of a line), in one scan: a regex per
+//  type over its whole file was most of the library load's own time.
+pub func owning_type_names = (string source, out int) {
+	const out_ = dicts.new()
+	const list = regexes.match_all(
+		regex(
+			168,
+			"(?:^|\\n)\\s*(?:pub\\s+)?mv\\s+(?:struct|enum|error)\\s+(\\w+)(?=[\\s<{])",
+			"g",
+		),
+		source,
+	)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		const unused = dicts.add_id(out_, strs.place_at(m, 1))
+	}
+	return out_
+}
+
+// The names a file declares as `pub trait` / `internal trait` at the start
+//  of a line, in one scan (as owning_type_names).
+pub func trait_names = (string source, out int) {
+	const out_ = dicts.new()
+	const list = regexes.match_all(
+		regex(169, "(?:^|\\n)(?:pub|internal) trait (\\w+)(?=[\\s<{])", "g"),
+		source,
+	)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		const unused = dicts.add_id(out_, strs.place_at(m, 1))
+	}
+	return out_
+}
+
+pub func resolve_types = (int needed, int types, out string) {
+	var resolved = Dict()
+	var pushed = Dict()
+	var result = List<int>()
+	var brief1 = LentStrs(id = 0)
+	const ordered = resolve_types__sort(strs.duplicate(brief1.hold(dict_keys(needed))))
+	const lent_ordered = LentStrs(id = ordered)
+	var i = 0
+	while i < strs.length(ordered); i += 1 {
+		const name = strs.place_at(ordered, i)
+		resolve_types__resolve(ref resolved, types, ref pushed, ref result, name)
+	}
+	return strs.join_places(result, "\n")
+}
+
+pub func resolve_types__sort_each = (int a, int b, out int) {
+	const ai = strs.index_of_place(FILE_ORDER, a)
+	const bi = strs.index_of_place(FILE_ORDER, b)
+	return (if ai >= 0 -> ai else -> strs.length(FILE_ORDER)) - (if bi >= 0 -> bi else -> strs.length(FILE_ORDER))
+}
+
+pub func resolve_types__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < strs.length(made); i += 1 {
+		const value = strs.place_at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			if resolve_types__sort_each(strs.place_at(made, j), value) <= 0 {
+				break
+			}
+			const moved = strs.place_at(made, j)
+			strs.set_place(made, j + 1, moved)
+		}
+		strs.set_place(made, j + 1, value)
+	}
+	return made
+}
+
+pub func resolve_types__resolve = (
+	ref Dict resolved,
+	int types,
+	ref Dict pushed,
+	ref List<int> result,
+	int name
+) {
+	if resolved.has_id(name) {
+		return
+	}
+	const entry = dicts.get_id(types, name)
+	if entry == 0 {
+		return
+	}
+	const int list = library_type_pool.at(entry).deps
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const dep = strs.place_at(list, i)
+		resolve_types__resolve(ref resolved, types, ref pushed, ref result, dep)
+	}
+	resolved.add_id(name)
+	if !pushed.has_id(strs.find_place(library_type_pool.at(entry).source)) {
+		pushed.add_id(strs.place(library_type_pool.at(entry).source))
+		// Precede each appended file with a `// file://` marker so the
+		// parser attributes its declarations to the file — and namespace
+		// — they came from (docs/SCOPING.md).
+		result.push(strs.place("// file://\{strs.text(library_type_pool.at(entry).path)}\n\{library_type_pool.at(entry).source}"))
+	}
+}
+
+pub func build_library = (string lib_dir, out int) {
+	const config = read_library_config(strs.place(lib_dir))
+	var all_files = strs.new()
+	const list = strs.take_places(dict_strs(library_config_pool.at(config).exports))
+	var i = 0
+	while i < list.length; i += 1 {
+		const pattern = strs.text(list.at_or(i, 0)).copy()
+		var brief1 = LentStrs(id = 0)
+		all_files = strs.renew(
+			all_files,
+			strs.concat(
+				all_files,
+				brief1.hold(strs.from_places(resolve_export_files(strs.place(lib_dir), pattern))),
+			),
+		)
+	}
+	const unused = build_library__sort(all_files)
+	// Inline `#embed_file` directives per file (resolved against the
+	// library's own package root) BEFORE anything records file text: both
+	// the concatenated source and the per-type `entry.source` copies that
+	// resolve_linked_types appends must carry the inlined bytes.
+	const file_texts = tuple_ss_dict(build_library__map(all_files))
+	const lent_file_texts = LentDict(id = file_texts)
+	// Each file is preceded by a `// file://` marker (matching the joiner's
+	// user-source markers) so the parser can attribute declarations to the
+	// file — and namespace — they came from (docs/SCOPING.md).
+	const source = strs.join_places(build_library__map_2(all_files, file_texts), "\n")
+	const parts_ = build_type_map(all_files, lib_dir, file_texts)
+	const int types = types_functions_private_functions_rec_pool.at(parts_).types
+	const int functions = types_functions_private_functions_rec_pool.at(parts_).functions
+	const int private_functions = types_functions_private_functions_rec_pool.at(parts_).private_functions
+	const namespaces = dicts.new()
+	var entry = dicts.next(types, -1)
+	while entry >= 0; entry = dicts.next(types, entry) {
+		const name = dicts.key_id(types, entry)
+		const type_ = dicts.value(types, entry)
+		if has_name(library_type_pool.at(type_).namespace) {
+			var ns = dicts.get_id(namespaces, library_type_pool.at(type_).namespace)
+			if ns == 0 {
+				ns = dicts.new()
+				const unused2 = dicts.set_id(namespaces, library_type_pool.at(type_).namespace, ns)
+			}
+			const unused3 = dicts.add_id(ns, name)
+		}
+	}
+	var brief2 = LentInts(id = 0)
+	const trait_names_ = strs.sort(parse__map(build_library__filter(ints.to_list(brief2.hold(dict_values(types))))))
+	var brief3 = LentStrs(id = 0)
+	return make_library(
+		name = (library_config_pool.at(config).name as int),
+		source = source,
+		types = types,
+		functions = functions,
+		private_functions = private_functions,
+		namespaces = namespaces,
+		trait_names = trait_names_,
+		dir = strs.place(path_resolve(brief3.hold(strs.with_place(
+			strs.new(),
+			strs.place(lib_dir),
+		)))),
+	)
+}
+
+pub func build_library__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < strs.length(made); i += 1 {
+		const value_place = strs.place_at(made, i)
+		const value = strs.text(value_place).copy()
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = strs.at(made, j).copy()
+			const b = value.copy()
+			if (get_file_priority(a) - get_file_priority(b)) <= 0 {
+				break
+			}
+			const moved = strs.place_at(made, j)
+			strs.set_place(made, j + 1, moved)
+		}
+		strs.set_place(made, j + 1, value_place)
+	}
+	return made
+}
+
+pub func build_library__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const f2_place = strs.place_at(list, i)
+		const f2 = strs.text(f2_place).copy()
+		made.push(new_tuple_ss(f2_place, strs.place(inline_library_embeds(f2, fs_read_file(f2)))))
+	}
+	return mv made
+}
+
+pub func build_library__map_2 = (int list, int file_texts, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const f2_place = strs.place_at(list, i)
+		const f2 = strs.text(f2_place).copy()
+		made.push(strs.place("// file://\{f2}\n\{strs.text(dicts.get_id(file_texts, f2_place))}"))
+	}
+	return mv made
+}
+
+pub func build_library__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if library_type_pool.at(t).is_trait {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// `#embed_file` inside LIBRARY sources resolves against the library's own
+// package root, but the concatenated library source is parsed without a
+// file path — the caller's CWD/package root would win, and the directive
+// would fail (or read the wrong file) for every program built outside the
+// repo. Inline the directive textually at concat time: the file's bytes
+// become an escape-encoded string literal exactly like parse_embed_file
+// produces, so downstream sees a plain literal. Library sources are
+// trusted repo files, so a plain directive match is fine.
+pub func inline_library_embeds = (string file, string text, out string) {
+	var kept = ""
+	if !text.contains("#embed_file") {
+		return text.copy()
+	}
+	const base = (if keep_some(
+		ref kept,
+		embed_root_for(strs.place(file)),
+	) -> kept.copy() else -> path_dirname(file))
+	const out_ = inline_library_embeds__replace(
+		text,
+		regex(170, "#embed_file\\(\"([^\"]+)\"\\)", "g"),
+		strs.place(base),
+	)
+	return out_.copy()
+}
+
+pub func inline_library_embeds__replace_each = (
+	int base,
+	string _match,
+	string rel_path,
+	out string
+) {
+	var brief1 = LentStrs(id = 0)
+	const full = (if path_is_absolute(rel_path) -> rel_path.copy() else -> path_join(brief1.hold(strs.of_places(
+		base,
+		strs.place(rel_path),
+	))))
+	const bytes = mixed.text_at(strs.place(fs_read_file(full)))
+	return "\"\{escape_embedded_bytes(bytes)}\""
+}
+
+pub func inline_library_embeds__replace = (string text, int pattern, int base, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		made += text_slice(text, from, match_index(found))
+		made += inline_library_embeds__replace_each(
+			base,
+			strs.at(found, 0).copy(),
+			strs.at(found, 1).copy(),
+		)
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func get_library = (string lib_dir, out int) {
+	const cached = dicts.get_id(library_cache, strs.find_place(lib_dir))
+	if cached != 0 {
+		return cached
+	}
+	const lib = build_library(lib_dir)
+	const unused = dicts.set_id(library_cache, strs.place(lib_dir), lib)
+	return lib
+}
+
+// Every valid namespace-path prefix implied by the library's file layout
+// (`Controls`, `Controls/Geometry`, `IO/File`, ... and their
+// `System/`-rooted forms). A type's path (`core/System/Controls/Geometry.nm`)
+// contributes the chain of directories leading to it plus the module file's
+// own base name, so both `Controls::Button` (namespace) and
+// `Controls::Geometry::Size` (module) validate.
+pub func library_path_prefixes = (int library, mv out Dict) {
+	var prefixes = Dict()
+	var brief1 = LentStrs(id = 0)
+	const system_root = path_resolve(brief1.hold(strs.of_places(
+		library_pool.at(library).dir,
+		N_System,
+	)))
+	const int list = library_pool.at(library).types
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const entry2 = dicts.value(list, entry)
+		const rel = path_relative(strs.place(system_root), library_type_pool.at(entry2).path)
+		if !has_text(rel) || rel.starts_with("..") || path_is_absolute(rel) {
+			continue
+		}
+		const parts_ = strs.take_places(text_split(
+			regexes.replace(regex(112, "\\.nm$", ""), rel, ""),
+			"/",
+		))
+		{
+			var i = 1
+			while i <= parts_.length; i += 1 {
+				const joined = strs.join_places(list_slice(parts_, 0, i), "/")
+				prefixes.add_id(strs.place(joined))
+				prefixes.add_id(strs.place("System/\{joined}"))
+
+			}
+		}
+	}
+	return mv prefixes
+}
+
+// Directory-only prefixes of the library layout (`Controls`,
+// `Controls/Geometry`, ... and their `System/`-rooted forms) — the
+// *namespaces* that exist, as opposed to module-file names. A qualified
+// reference (`Controls::Geometry::Size`) collapses to the longest directory
+// prefix (`Controls`) because a namespace's visibility boundary is its
+// directory (docs/SCOPING.md).
+pub func library_dir_prefixes = (int library, mv out Dict) {
+	var prefixes = Dict()
+	var brief1 = LentStrs(id = 0)
+	const system_root = path_resolve(brief1.hold(strs.of_places(
+		library_pool.at(library).dir,
+		N_System,
+	)))
+	const int list = library_pool.at(library).types
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const entry2 = dicts.value(list, entry)
+		const rel = path_dirname(path_relative(
+			strs.place(system_root),
+			library_type_pool.at(entry2).path,
+		))
+		if rel.starts_with("..") || path_is_absolute(rel) {
+			continue
+		}
+		if rel == "" || rel == "." {
+			prefixes.add_id(1)
+			continue
+		}
+		const parts_ = strs.take_places(text_split(rel, "/"))
+		{
+			var i = 1
+			while i <= parts_.length; i += 1 {
+				const joined = strs.join_places(list_slice(parts_, 0, i), "/")
+				prefixes.add_id(strs.place(joined))
+				prefixes.add_id(strs.place("System/\{joined}"))
+
+			}
+		}
+	}
+	return mv prefixes
+}
+
+/** The library's own manifest. **/
+pub func read_library_config = (int lib_dir, out int) {
+	var brief1 = LentStrs(id = 0)
+	const raw = fs_read_file(path_join(brief1.hold(strs.of_places(lib_dir, N_1309))))
+	const data = json_parse(strip_jsonc_comments(raw))
+	const exports = dicts.brief(dicts.new())
+	const given = mixed.strings(object_get(data, N_exports))
+	const length = strs.length(given)
+	for i of 0..length {
+		const kept = dicts.set_id(exports, strs.place("\{i}"), strs.place_at(given, i))
+	}
+	const made = library_config_pool.add(LibraryConfig())
+	library_config_pool.edit(made).name = mixed.text_place(object_get(data, N_name)) as int32
+	library_config_pool.edit(made).exports = exports as int32
+	return made
+}
+
+/** The scan cache is a file of JSON keyed by hashes; this scans every time. **/
+pub func enable_library_scan_cache_for = (string module_url) {
+}
+
+pub func open_scan_cache = (string lib_dir, out int) => 0
+
+pub func scan_cache_save = (int scanned) {
+}

@@ -1,0 +1,16 @@
+import System
+import runtime
+
+pub func new_chunk_memo = (out int) {
+	return make_chunk_memo_epoch_map(epoch = -1, map = dicts.new())
+}
+
+// The memo's map, emptied first if the global facts changed since.
+pub func chunk_memo = (int memo_, out int) {
+	const e = liveness_epoch()
+	if chunk_memo_pool.at(memo_).epoch != e || dicts.size(chunk_memo_pool.at(memo_).map) > 20000 {
+		chunk_memo_pool.edit(memo_).epoch = e
+		chunk_memo_pool.edit(memo_).map = dicts.new() as int32
+	}
+	return chunk_memo_pool.at(memo_).map
+}

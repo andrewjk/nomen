@@ -1,0 +1,18 @@
+import System
+import runtime
+
+// A bare nested block statement (`{ ... }`) inside a function body: a
+// plain lexical scope. Deterministic destruction runs at the block's end —
+// the one-zero-cost way to release a mv value before the enclosing function
+// ends (the honest form of the `if true { … }` workaround).
+pub func new_nested_block_node = (int start, int statements = 0, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "block"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_statements(built, (if statements != 0 -> statements else -> ints.new()))
+	return built
+}

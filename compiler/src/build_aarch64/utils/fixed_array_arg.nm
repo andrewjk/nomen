@@ -1,0 +1,98 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+// Emit the element pointer for an argument bound to a fixed-size array
+// parameter (`T[N]` or `ref T[N]` — both take the address of element 0),
+// when the argument's slot holds a pointer rather than the inline elements.
+// Returns false (emitting nothing) for every other argument.
+//
+// - A heap-materialized local (`heap_array_vars`, e.g. `var int[3] b = a`,
+//   which binds `a.copy()`): the slot holds the `Array_<T>` struct pointer,
+//   whose elements follow its 8-byte length header. Passing the struct
+//   pointer aliased the callee's element 0 with the length word.
+// - A fixed-array parameter (`function_array_params`, by value or `ref`)
+//   forwarded to a by-value one: the slot already holds the element
+//   pointer, which the value builder would pass by address.
+pub func fixed_array_arg_kind = (
+	int arg,
+	int callee_type,
+	bool is_ref_,
+	int status,
+	bool call_arg = false,
+	out string
+) {
+	var kept = 0
+	// A raw array parameter (`int[] xs`, `...int xs`) handed to a by-value
+	// heap `Array<T>` parameter (`xs + xs` → `add(other)`): its slot holds the
+	// element pointer, with the caller's length word just before it, and the
+	// callee wants that header's base. The checker copies a stack local into
+	// a heap temp instead, but a raw param has no length until a call site
+	// stamps one, so it reaches here bare.
+	if call_arg && !is_ref_ && (type_pool.at(callee_type).storage_kind as int) == N_heap_array && !type_pool.at(callee_type).is_ref && type_is_view(callee_type) != TRI_TRUE && type_pool.at(callee_type).elem == 0 && (node_pool.at(arg).node_type as int) == N_value {
+		const int name = node_pool.at(arg).value_text
+		if (dicts.has_id(
+			status_pool.at(status).function_array_params,
+			name,
+		) || dicts.has_id(status_pool.at(status).function_variadic_params, name)) && !dicts.has_id(status_pool.at(status).function_ref_params, name) {
+			return "base"
+		}
+	}
+	if (type_pool.at(callee_type).storage_kind as int) != N_stack_array || type_is_array_heap(callee_type) == TRI_TRUE || type_is_view(callee_type) == TRI_TRUE || type_pool.at(callee_type).elem != 0 {
+		return NO_STR.copy()
+	}
+	if (node_pool.at(arg).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int name2 = node_pool.at(arg).value_text
+	if dicts.has_id(status_pool.at(status).heap_array_vars, name2) {
+		return (if dicts.has_id(
+			status_pool.at(status).heap_nested_array_types,
+			name2,
+		) -> NO_STR.copy() else -> "heap")
+	}
+	// A heap `Array<T>` value (a hoisted `Array.with(…)` argument filling an
+	// `int[N]` constructor field): the same struct pointer.
+	const decl_type = (if keep(
+		ref kept,
+		node_pool.at(variable_sources__find_last(
+			status_pool.at(status).scoped_declarations,
+			name2,
+		)).type_,
+	) != 0 -> kept else -> (node_pool.at(arg).type_ as int))
+	if (type_pool.at(decl_type).storage_kind as int) == N_heap_array && !type_pool.at(decl_type).is_ref && type_pool.at(decl_type).elem == 0 && !type_pool.at(decl_type).is_nullable && !dicts.has_id(
+		status_pool.at(status).function_array_params,
+		name2,
+	) && !dicts.has_id(status_pool.at(status).function_ref_params, name2) {
+		return "heap"
+	}
+	// A `ref T[N]` parameter's slot holds the element pointer too (a fixed-array
+	// ref passes the address of element 0, not of the caller's slot).
+	if !is_ref_ && dicts.has_id(status_pool.at(status).function_array_params, name2) {
+		return "param"
+	}
+	return NO_STR.copy()
+}
+
+pub func emit_fixed_array_arg = (
+	int arg,
+	int callee_type,
+	bool is_ref_,
+	int status,
+	bool call_arg = false,
+	out bool
+) {
+	const kind = fixed_array_arg_kind(arg, callee_type, is_ref_, status, call_arg)
+	if !has_text(kind) {
+		return false
+	}
+	emit_var_load(status, "x0", strs.text(node_pool.at(arg).value_text), 8)
+	if kind == "heap" {
+		emit_asm(status, "add x0, x0, #8\n")
+	}
+	if kind == "base" {
+		emit_asm(status, "sub x0, x0, #8\n")
+	}
+	return true
+}

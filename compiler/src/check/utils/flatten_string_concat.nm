@@ -1,0 +1,269 @@
+import System
+import nodes
+import runtime
+
+// A plain one-line literal with no `%` and no interpolation.
+pub var PATTERN_SAFE_LITERAL = 0
+
+pub func init_flatten_string_concat = () {
+	PATTERN_SAFE_LITERAL = regex(141, "^\"(?:[^\"\\\\%\\n]|\\\\[^{])*\"$", "")
+}
+
+// `a + ":" + b + "!"` parses as `((a + ":") + b) + "!"`, and each `+` makes
+// a new string and frees the one before it: n pieces cost n - 1 allocations,
+// and the first pieces are copied again at every step. Once the checker has
+// accepted a string `+` whose left side is already a concat, the chain is
+// rewritten in place into one `_string_interpolate_N` call with a pattern of
+// N `%s`s, which sizes the result from the pieces' lengths and copies each
+// piece once.
+//
+// Pieces that name a string (a variable, a field, a literal, a borrowed
+// `.to_string()`) are passed as they are and read when the call runs. Any
+// other piece makes a new string, so it is bound to a `_param_N` temp first,
+// which the scope exit frees, as for an ordinary call argument. Temps run
+// before the call, so a chain stays a chain only while no named piece comes
+// before a piece that makes a call: `s + f(ref s)` must read `s` before `f`
+// runs.
+pub func flatten_string_concat = (int op, int status) {
+	const int left = node_pool.at(op).left_value
+	var pieces = List<int>()
+	switch {
+		case is_concat_call(left) {
+			// Literals folded into its pattern hold no `%`, so splitting the
+			// pattern on `%s` gives them back between the parameters.
+			const call = left
+			const segments = strs.take_places(text_split(
+				text_slice(
+					strs.text(node_pool.at(ints.at(
+						node_shared_pool.at(call).params,
+						0,
+					)).value_text),
+					1,
+					-1,
+				),
+				"%s",
+			))
+			pieces = List<int>()
+			{
+				var i = 0
+				while i < segments.length; i += 1 {
+					if has_name(segments.at_or(i, 0)) {
+						const literal_ = new_value_node(
+							node_pool.at(call).start,
+							"\"\{strs.text(segments.at_or(i, 0))}\"",
+							new_type(N_string, true),
+						)
+						pieces.push(make_piece2_node_done(node = literal_, done = true))
+					}
+					if (i + 1) < segments.length {
+						pieces.push(make_piece2_node_done(
+							node = ints.at(node_shared_pool.at(call).params, i + 1),
+							done = true,
+						))
+					}
+
+				}
+			}
+		}
+		case is_string_concat(left) {
+			const inner = left
+			pieces = list_of(
+				make_piece2_node_done(node = (node_pool.at(inner).left_value as int), done = false),
+				make_piece2_node_done(
+					node = (node_pool.at(inner).right_value as int),
+					done = false,
+				),
+			)
+		}
+		case _ {
+			return
+		}
+	}
+	pieces.push(make_piece2_node_done(node = (node_pool.at(op).right_value as int), done = false))
+	// Every piece must be a plain string (the helper takes fat pairs).
+	var i2 = 0
+	while i2 < pieces.length; i2 += 1 {
+		const piece = pieces.at_or(i2, 0)
+		const t = type_from_value_node(piece2_pool.at(piece).node, status)
+		if (type_pool.at(t).name as int) != N_string || type_is_array(t) == TRI_TRUE || type_pool.at(t).is_ref || type_is_view(t) == TRI_TRUE || type_pool.at(t).is_nullable {
+			return
+		}
+		if type_pool.at(t).is_pointer || type_pool.at(t).is_nullable_array {
+			return
+		}
+	}
+	// A chain of literals folds elsewhere (comptime string `+`).
+	if flatten_string_concat__every(pieces) {
+		return
+	}
+	const kinds = flatten_string_concat__map(pieces, status)
+	const last_call = list_last_index_of(kinds, N_call)
+	{
+		var i3 = 0
+		while i3 < last_call; i3 += 1 {
+			if kinds.at_or(i3, 0) == N_named {
+				return
+			}
+
+		}
+	}
+	// A literal piece joins the pattern (`"%s:%s!"`) unless it holds a `%`,
+	// which the helper would read as a slot.
+	var pattern_text = ""
+	var params = List<int>()
+	{
+		var i4 = 0
+		while i4 < pieces.length; i4 += 1 {
+			const parts_ = pieces.at_or(i4, 0)
+			const int node = piece2_pool.at(parts_).node
+			const done = piece2_pool.at(parts_).done
+			if kinds.at_or(
+				i4,
+				0,
+			) == N_literal && regexes.test(PATTERN_SAFE_LITERAL, strs.text(node_pool.at(node).value_text)) {
+				pattern_text += text_slice(strs.text(node_pool.at(node).value_text), 1, -1)
+				continue
+			}
+			pattern_text += "%s"
+			if done || (kinds.at_or(i4, 0) != N_call && kinds.at_or(i4, 0) != N_fresh) {
+				params.push(node)
+				continue
+			}
+			const type_ = type_from_value_node(node, status)
+			const temp_type = new_type(N_string)
+			type_pool.edit(temp_type).type_args = ((type_pool.at(type_).type_args as int)) as int32
+			const name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+			ints.push(
+				status_pool.at(status).allocations,
+				new_declaration_node(
+					node_pool.at(node).start,
+					N_private,
+					N_const,
+					strs.place(name),
+					temp_type,
+					node,
+				),
+			)
+			params.push(new_value_node(node_pool.at(node).start, name, temp_type))
+
+		}
+	}
+	const count_ = params.length
+	const call_name_ = "_string_interpolate_\{count_}"
+	const pattern = new_value_node(0, "\"\{pattern_text}\"", new_type(N_string, true))
+	var brief1 = LentInts(id = 0)
+	const call2 = new_function_call_node(
+		node_pool.at(op).start,
+		strs.place(call_name_),
+		node_pool.at(op).type_,
+		ints.extend(ints.with(ints.new(), pattern), brief1.hold(ints.from_list(params))),
+	)
+	function_call_node_pool.edit(call2).concat_chain = true
+	var brief2 = LentInts(id = 0)
+	set_resolved_function(
+		call2,
+		new_function_node(
+			0,
+			N_pub,
+			strs.place(call_name_),
+			node_pool.at(op).type_,
+			ints.extend(
+				ints.with(ints.new(), new_parameter_node(0, N_pattern)),
+				brief2.hold(ints.from_list(flatten_string_concat__map_2(ints.take_list(ints.of_length(
+					count_,
+					0,
+				))))),
+			),
+		),
+	)
+	// Turn the operation node into the call in place: its parent holds it.
+	const int resolved = node_pool.at(call2).resolved_function
+	clear_node(op)
+	const unused = assign_node(op, call2)
+	set_resolved_function(op, resolved)
+}
+
+pub func flatten_string_concat__every = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const piece = list.at_or(i, 0)
+		if !(is_string_literal(piece2_pool.at(piece).node)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func flatten_string_concat__map = (List<int> list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const piece = list.at_or(i, 0)
+		made.push(strs.place(piece_kind(piece, status)))
+	}
+	return mv made
+}
+
+pub func flatten_string_concat__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const _ = list.at_or(i, NO_INT)
+		const i2 = i
+		made.push(new_parameter_node(0, strs.place("arg\{i2 + 1}")))
+	}
+	return mv made
+}
+
+pub func piece_kind = (int piece, int status, out string) {
+	const int node = piece2_pool.at(piece).node
+	if piece2_pool.at(piece).done {
+		// A temp of an earlier link already ran; a named piece still reads late.
+		if is_string_literal(node) {
+			return "literal"
+		}
+		if (node_pool.at(node).node_type as int) == N_value && strs.text(node_pool.at(node).value_text).starts_with("_param_") {
+			return "fresh"
+		}
+		return "named"
+	}
+	if is_string_literal(node) {
+		return "literal"
+	}
+	if is_named_string(node) {
+		return "named"
+	}
+	return (if arg_makes_call(node, status) -> "call" else -> "fresh")
+}
+
+pub func is_named_string = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		return true
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return false
+	}
+	const int access = node_pool.at(node).access
+	const int target = node_pool.at(node).target
+	if (node_pool.at(access).node_type as int) == N_access_func {
+		// A borrowed `x.to_string()` passes x's bytes.
+		return !(!access_function_call_node_pool.at(access).borrow_to_string)
+	}
+	return (node_pool.at(access).node_type as int) == N_access_field && is_named_string(target)
+}
+
+pub func is_string_literal = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_value && strs.text(node_pool.at(node).value_text).starts_with("\"")
+}
+
+pub func is_string_concat = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) != N_op {
+		return false
+	}
+	const op = node
+	return (operation_node_pool.at(op).op as int) == N_840 && (type_pool.at((node_pool.at(op).type_ as int)).name as int) == N_string && (struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(op).operator_func as int)).struct_name as int) == N_string
+}
+
+pub func is_concat_call = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_func_call && !(!function_call_node_pool.at(node).concat_chain)
+}

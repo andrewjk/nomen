@@ -1,0 +1,409 @@
+import System
+import runtime
+
+// Split source into lines of pieces. Raw blocks span lines and hold assembly
+// or C, which must not be touched — their lines are marked verbatim in a
+// pre-pass (`raw_verbatim_lines`). Block comments span lines too, so a small
+// amount of state is carried between them; everything else is scanned a line
+// at a time.
+pub func scan = (string source, out int) {
+	const state = make_scan_state2_comment_depth(comment_depth = 0)
+	const raw_lines = raw_verbatim_lines(source)
+	const lent_raw_lines = LentDict(id = raw_lines)
+	return scan__map(strs.take_places(text_split(source, "\n")), raw_lines, state)
+}
+
+pub func scan__map = (List<int> list, int raw_lines, int state, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const text = strs.text(list.at_or(i, 0)).copy()
+		const index = i
+		ints.push(
+			made,
+			(if dicts.has_id(raw_lines, index) -> verbatim(text) else -> scan_line(text, state)),
+		)
+	}
+	return made
+}
+
+pub func scan_line = (string text, int state, out int) {
+	if scan_state2_pool.at(state).comment_depth > 0 {
+		scan_state2_pool.edit(state).comment_depth += count_comment_delimiters(text, 0)
+		return make_line(kind = N_comment, pieces = ints.brief(ints.new()), text = text)
+	}
+	const pieces = ints.brief(ints.new())
+	var gap = ""
+	var i = 0
+	while i < text.length {
+		const c = text_at(text, i)
+		if is_space(strs.find_place(c)) {
+			gap += c
+			i += 1
+			continue
+		}
+		const start = i
+		var kind = "symbol"
+		switch {
+			case c == "/" && code_at(text, i + 1) == 47 {
+				kind = "comment"
+				i = text.length
+			}
+			case c == "/" && code_at(text, i + 1) == 42 {
+				kind = "comment"
+				const depth = count_comment_delimiters(text, i)
+				if depth > 0 {
+					scan_state2_pool.edit(state).comment_depth = depth
+					i = text.length
+				} else {
+					i = end_of_block_comment(text, i)
+				}
+			}
+			case c == "\"" {
+				// An unterminated string opens a multi-line string: leave the rest
+				// of the line verbatim so its contents are never reformatted.
+				const close = end_of_string(text, i)
+				if close == i {
+					return verbatim(text)
+				}
+				kind = "string"
+				i = close
+			}
+			case c == "'" {
+				kind = "char"
+				i = end_of_char(text, i)
+			}
+			case is_digit(c) {
+				kind = "number"
+				i = end_of_number(text, i)
+			}
+			case is_word_char__format_scan(c) {
+				kind = "word"
+				while i < text.length && is_word_char__format_scan(text_at(text, i)) {
+					i += 1
+				}
+			}
+			case _ {
+				i += symbol_length(text, i)
+			}
+		}
+		ints.push(
+			pieces,
+			make_piece3(
+				kind = strs.place(kind),
+				text = text_slice(text, start, i),
+				space_before = gap.length > 0,
+				gap_before = strs.place(gap),
+			),
+		)
+		gap = ""
+	}
+	if ints.length(pieces) == 0 {
+		return make_line(kind = N_blank, pieces = ints.brief(ints.new()), text = "")
+	}
+	return make_line(kind = N_code, pieces = pieces, text = text)
+}
+
+pub func verbatim = (string text, out int) {
+	return make_line(kind = N_verbatim, pieces = ints.brief(ints.new()), text = text)
+}
+
+// Lines covered by `#raw` constructs — from the directive line through the
+// line holding the body's closing `}`. Those lines are emitted exactly as
+// written (the body is C/assembly; the opener's shape is the author's).
+//
+// The scan is the same brace-aware walk the tokenizer uses
+// (`scan_raw_body_end`), so the formatter and the compiler can never disagree
+// about where a block ends. Strings and comments are stepped over while
+// looking for the opener — a `#raw` inside a string is just text.
+pub func raw_verbatim_lines = (string source, out int) {
+	const lines = dicts.new()
+	var line = 0
+	var i = 0
+	while i < source.length {
+		const c = text_at(source, i)
+		if c == "\n" {
+			line += 1
+			i += 1
+			continue
+		}
+		if c == "\"" || c == "'" {
+			const quote = c.copy()
+			i += 1
+			while i < source.length {
+				if code_at(source, i) == 92 {
+					i += 2
+					continue
+				}
+				if text_at(source, i) == quote || code_at(source, i) == 10 {
+					if text_at(source, i) == quote {
+						i += 1
+					}
+					break
+				}
+				i += 1
+			}
+			continue
+		}
+		if c == "/" && code_at(source, i + 1) == 47 {
+			while i < source.length && code_at(source, i) != 10 {
+				i += 1
+			}
+			continue
+		}
+		if c == "/" && code_at(source, i + 1) == 42 {
+			i += 2
+			while i < source.length && !(code_at(source, i) == 42 && code_at(source, i + 1) == 47) {
+				if code_at(source, i) == 10 {
+					line += 1
+				}
+				i += 1
+			}
+			i += 2
+			continue
+		}
+		if is_raw_directive_at(source, i) {
+			// Skip to the opening brace: optional `(...)` arguments first.
+			var k = i + 4
+			raw_verbatim_lines__skip_space(ref k, source, ref line)
+			if code_at(source, k) == 40 {
+				k += 1
+				while k < source.length && code_at(source, k) != 41 {
+					if code_at(source, k) == 34 {
+						k += 1
+						while k < source.length && code_at(source, k) != 34 {
+							if code_at(source, k) == 92 {
+								k += 1
+							}
+							k += 1
+						}
+					}
+					if code_at(source, k) == 10 {
+						line += 1
+					}
+					k += 1
+				}
+				k += 1
+				raw_verbatim_lines__skip_space(ref k, source, ref line)
+			}
+			if code_at(source, k) == 123 {
+				const close = scan_raw_body_end(source, k + 1)
+				const start_line = line
+				line += raw_verbatim_lines__newlines_in(source, k, number_min(close, source.length))
+				{
+					var l = start_line
+					while l <= line; l += 1 {
+						const unused = dicts.add_id(lines, l)
+
+					}
+				}
+				i = close + 1
+				continue
+			}
+			i = k
+			continue
+		}
+		i += 1
+	}
+	return lines
+}
+
+pub func raw_verbatim_lines__skip_space = (ref int k, string source, ref int line) {
+	while k < source.length && (code_at(
+		source,
+		k,
+	) == 32 || code_at(source, k) == 9 || code_at(source, k) == 10) {
+		if code_at(source, k) == 10 {
+			line += 1
+		}
+		k += 1
+	}
+}
+
+pub func raw_verbatim_lines__newlines_in = (string source, int from, int to, out int) {
+	var count_ = 0
+	{
+		var k = from
+		while k < to; k += 1 {
+			if code_at(source, k) == 10 {
+				count_ += 1
+			}
+
+		}
+	}
+	return count_
+}
+
+// The change in block comment nesting across `text` from `from` onwards.
+pub func count_comment_delimiters = (string text, int from, out int) {
+	var depth = 0
+	{
+		var i = from
+		while i < text.length; i += 1 {
+			switch {
+				case code_at(text, i) == 47 && code_at(text, i + 1) == 42 {
+					depth += 1
+					i += 1
+				}
+				case code_at(text, i) == 42 && code_at(text, i + 1) == 47 {
+					depth -= 1
+					i += 1
+				}
+			}
+
+		}
+	}
+	return depth
+}
+
+pub func end_of_block_comment = (string text, int from, out int) {
+	var depth = 0
+	{
+		var i = from
+		while i < text.length; i += 1 {
+			switch {
+				case code_at(text, i) == 47 && code_at(text, i + 1) == 42 {
+					depth += 1
+					i += 1
+				}
+				case code_at(text, i) == 42 && code_at(text, i + 1) == 47 {
+					depth -= 1
+					if depth == 0 {
+						return i + 2
+					}
+					i += 1
+				}
+			}
+
+		}
+	}
+	return text.length
+}
+
+// A string runs to its closing quote, stepping over escapes and `\{ }`
+// interpolations (which may themselves contain quotes). An unterminated string
+// is a multi-line string: leave the rest of the line verbatim rather than
+// splitting it into pieces, so reformatting never touches its contents.
+pub func end_of_string = (string text, int from, out int) {
+	{
+		var i = from + 1
+		while i < text.length; i += 1 {
+			switch {
+				case code_at(text, i) == 92 {
+					// (An escaped character is stepped over: the string in `f("\\\\", "g")`
+					// ends at the quote after its backslash.)
+					i = (if code_at(
+						text,
+						i + 1,
+					) == 123 -> end_of_interpolation(text, i + 1) - 1 else -> i + 1)
+				}
+				case code_at(text, i) == 34 {
+					return i + 1
+				}
+			}
+
+		}
+	}
+	return from
+}
+
+pub func end_of_interpolation = (string text, int from, out int) {
+	var depth = 0
+	{
+		var i = from
+		while i < text.length; i += 1 {
+			switch {
+				case code_at(text, i) == 123 {
+					depth += 1
+				}
+				case code_at(text, i) == 125 {
+					depth -= 1
+					if depth == 0 {
+						return i + 1
+					}
+				}
+			}
+
+		}
+	}
+	return text.length
+}
+
+pub func end_of_char = (string text, int from, out int) {
+	{
+		var i = from + 1
+		while i < text.length; i += 1 {
+			if code_at(text, i) == 92 {
+				i += 1
+				continue
+			}
+			if code_at(text, i) == 39 {
+				return i + 1
+			}
+
+		}
+	}
+	return from + 1
+}
+
+// Numbers keep their radix prefix, digit separators, decimal part and exponent
+// in one piece, so no spacing rule can ever split them.
+pub func end_of_number = (string text, int from, out int) {
+	var i = from
+	const prefix = text_slice(text, i, i + 2).to_lowercase()
+	if prefix == "0x" || prefix == "0o" || prefix == "0b" {
+		i += 2
+		while i < text.length && (is_word_char__format_scan(text_at(
+			text,
+			i,
+		)) || code_at(text, i) == 95) {
+			i += 1
+		}
+		return i
+	}
+	while i < text.length && (is_digit(text_at(text, i)) || code_at(text, i) == 95) {
+		i += 1
+	}
+	if code_at(text, i) == 46 && is_digit(text_at(text, i + 1)) {
+		i += 1
+		while i < text.length && (is_digit(text_at(text, i)) || code_at(text, i) == 95) {
+			i += 1
+		}
+	}
+	if (code_at(text, i) == 101 || code_at(text, i) == 69) && is_exponent(text, i + 1) {
+		i += (if code_at(text, i + 1) == 43 || code_at(text, i + 1) == 45 -> 2 else -> 1)
+		while i < text.length && is_digit(text_at(text, i)) {
+			i += 1
+		}
+	}
+	return i
+}
+
+pub func is_exponent = (string text, int i, out bool) {
+	if code_at(text, i) == 43 || code_at(text, i) == 45 {
+		return is_digit(text_at(text, i + 1))
+	}
+	return is_digit(text_at(text, i))
+}
+
+pub func symbol_length = (string text, int i, out int) {
+	if strs.includes(LONG_COMPOUND_SYMBOLS, text_slice(text, i, i + 3)) {
+		return 3
+	}
+	if strs.includes(COMPOUND_SYMBOLS, text_slice(text, i, i + 2)) {
+		return 2
+	}
+	return 1
+}
+
+pub func is_space = (int c, out bool) {
+	return c == N_2917 || c == N_2981 || c == N_2980 || c == N_2979 || c == N_2978
+}
+
+pub func is_digit = (string c, out bool) {
+	return c >= "0" && c <= "9"
+}
+
+pub func is_word_char__format_scan = (string c, out bool) {
+	return (c >= "0" && c <= "9") || (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || c == "_"
+}

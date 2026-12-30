@@ -1,0 +1,26 @@
+import System
+import build_c::utils
+import runtime
+
+// A bare nested block statement (`{ ... }`): a plain lexical scope. The
+// block's declarations die — and their scope-exit frees run — at the closing
+// brace, mirroring the per-arm scoping the if/while builders establish.
+pub func build_nested_block_node = (int node, int status, int nir = 0) {
+	const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+	status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+	const int old_deferred_frees = status_pool.at(status).deferred_frees
+	status_pool.edit(status).deferred_frees = ints.new() as int32
+	status_pool.edit(status).code += "{\n"
+	build_block_with_cursor(
+		node,
+		mixed.as_array(any_body(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+		status,
+	)
+	// Scope-exit auto-free: every declaration the block made is reclaimed at
+	// the closing brace.
+	build_auto_free(status)
+	status_pool.edit(status).code += "}\n"
+	leave_c_scope(status)
+	status_pool.edit(status).deferred_frees = old_deferred_frees as int32
+	status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+}

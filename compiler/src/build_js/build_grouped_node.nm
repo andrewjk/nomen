@@ -1,0 +1,7 @@
+import System
+import runtime
+
+// A parenthesized expression: keep the grouping in the emitted JS.
+pub func build_grouped_node = (int node, int status, out string) {
+	return "(\{expr(node_pool.at(node).value, status)})"
+}

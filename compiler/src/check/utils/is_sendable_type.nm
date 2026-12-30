@@ -1,0 +1,70 @@
+import System
+import build_common
+import runtime
+
+// Is this type safe to mv across a task boundary?
+//
+// Rules:
+// - Scalar primitives (ints, floats, bool, char) and string are always
+//   Sendable.
+// - Arrays of Sendable element types are Sendable.
+// - Structs are Sendable if EITHER explicitly marked `: Sendable` OR all their
+//   fields are Sendable (auto-derive). Auto-derive is recursive; cycles are
+//   guarded by `visited`.
+// - Classes must explicitly declare `: Sendable` (they're mutable shared
+//   references — auto-derive would be unsafe by default).
+// - An `AsyncScoped` type (a started `Task`, or a struct holding one) is
+//   never Sendable: it can't leave the `async` block it was made in.
+//
+// See ASYNC.md.
+pub func is_sendable_type = (string type_name_, int status, int visited = 0, out bool) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	if !has_text(type_name_) {
+		return false
+	}
+	if is_scalar_type(strs.find_place(type_name_)) || type_name_ == "string" {
+		return true
+	}
+	// Array types are named like "Array_<elem>" or "Array".
+	if type_name_.starts_with("Array_") || type_name_ == "Array" {
+		return true
+	}
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(type_name_),
+	).at_or(0, 0)
+	if struct_ == 0 {
+		return false
+	}
+	if is_async_scoped_type(strs.place(type_name_), status) {
+		return false
+	}
+	if strs.includes_place(node_extra_pool.at(struct_).traits, N_Sendable) {
+		return true
+	}
+	// Classes don't auto-derive — they must opt in explicitly.
+	if node_extra_pool.at(struct_).is_class {
+		return false
+	}
+	// Auto-derive for structs: check every field's type recursively.
+	if dicts.has_id(visited2, strs.find_place(type_name_)) {
+		return false
+	}
+	const unused = dicts.add_id(visited2, strs.place(type_name_))
+	return is_sendable_type__every(node_extra_pool.at(struct_).fields, status, visited2)
+}
+
+pub func is_sendable_type__every = (int list, int status, int visited, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if !(is_sendable_type(
+			strs.text(type_pool.at((node_pool.at(f2).type_ as int)).name).copy(),
+			status,
+			visited,
+		)) {
+			return false
+		}
+	}
+	return true
+}

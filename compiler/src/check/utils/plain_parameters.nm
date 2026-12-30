@@ -1,0 +1,365 @@
+import System
+import nodes
+import runtime
+
+pub func find_plain_parameters = (List<int> user, int status, out int) {
+	// Clones of a generic share their template's offsets, and so its entry.
+	const owners = dicts.new()
+	const values = names_used_as_values(user)
+	const lent_values = LentDict(id = values)
+	var i = 0
+	while i < user.length; i += 1 {
+		const stmt_ = user.at_or(i, 0)
+		walk(stmt_, func(int a0) {
+				find_plain_parameters__each(status, owners, values, a0)
+			})
+	}
+	return make_plain_parameters_signature_is_free_only_reads(
+		signature_is_free = brief_held(hold(6, ints.with(ints.new(), owners), 0)),
+		only_reads = brief_held(hold(7, ints.list(owners, status), 0)),
+	)
+}
+
+pub func find_plain_parameters__some = (int list, int owners, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		if dicts.has_id(owners, node_pool.at(param).start) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func find_plain_parameters__add = (int owners, int values, int func_, bool own_signature) {
+	// Methods are reached from their type first, then as plain functions.
+	if find_plain_parameters__some(node_shared_pool.at(func_).params, owners) {
+		return
+	}
+	const free = own_signature && !function_node_pool.at(func_).is_handler && !dicts.has_id(
+		values,
+		node_pool.at(func_).name,
+	)
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		const unused = dicts.set_id(
+			owners,
+			node_pool.at(param).start,
+			make_func_free_rec_func__free(func_ = func_, free = free),
+		)
+	}
+}
+
+pub func find_plain_parameters__each = (int status, int owners, int values, int node) {
+	switch {
+		case (node_pool.at(node).node_type as int) == N_struct || (node_pool.at(node).node_type as int) == N_enum {
+			const type_ = node
+			const int list = node_extra_pool.at(type_).functions
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const func_ = ints.at(list, i)
+				find_plain_parameters__add(
+					owners,
+					values,
+					func_,
+					!is_trait_method(func_, node_extra_pool.at(type_).traits, status),
+				)
+			}
+		}
+		case (node_pool.at(node).node_type as int) == N_trait {
+			const int list2 = node_extra_pool.at(node).functions
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const func_2 = ints.at(list2, i2)
+				find_plain_parameters__add(owners, values, func_2, false)
+			}
+		}
+		case (node_pool.at(node).node_type as int) == N_func {
+			// A lambda's signature follows the func type it is given to.
+			find_plain_parameters__add(
+				owners,
+				values,
+				node,
+				!function_node_pool.at(node).is_closure,
+			)
+		}
+	}
+}
+
+pub func find_plain_parameters__each_ = (int owners, int param, out bool) {
+	return !(!func_free_rec_pool.at(dicts.get_id(owners, node_pool.at(param).start)).free)
+}
+
+pub func find_plain_parameters__each__ = (int owners, int status, int param, out bool) {
+	const int func_ = func_free_rec_pool.at(dicts.get_id(owners, node_pool.at(param).start)).func_
+	return func_ != 0 && !type_pool.at(node_shared_pool.at(func_).return_type).is_ref && !changes_through(
+		func_,
+		param,
+		status,
+	)
+}
+
+// Record the names a mutation reaches, whatever they are bound to: the root of
+// a field path, or every name in a target that isn't one (`xs.at(i).add(…)`).
+pub func record_mutated_names = (int target, int root, int status) {
+	const int func_ = status_pool.at(status).current_function
+	if func_ == 0 || (node_shared_pool.at(func_).is_library as int) == TRI_TRUE || status_pool.at(status).mutated_names == 0 {
+		return
+	}
+	var names_ = dicts.get_id(status_pool.at(status).mutated_names, node_pool.at(func_).start)
+	if names_ == 0 {
+		const unused = dicts.set_id(
+			status_pool.at(status).mutated_names,
+			node_pool.at(func_).start,
+			keep(ref names_, dicts.new()),
+		)
+	}
+	if root != 0 {
+		const unused2 = dicts.add_id(names_, root)
+	} else {
+		const unused3 = add_value_names(target, names_)
+	}
+}
+
+pub func is_trait_method = (int func_, int traits, int status, out bool) {
+	if strs.length(traits) == 0 {
+		return false
+	}
+	// A trait that isn't in scope here can't clear the method.
+	return is_trait_method__some(traits, status, func_)
+}
+
+pub func is_trait_method__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if name == (node_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func is_trait_method__some_2 = (int list, int func_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(func_).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func is_trait_method__some_each = (int status, int func_, int name, out bool) {
+	const trait_ = is_trait_method__find(status_pool.at(status).traits, name)
+	return trait_ == 0 || is_trait_method__some_2(node_extra_pool.at(trait_).functions, func_)
+}
+
+pub func is_trait_method__some = (int list, int status, int func_, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		if is_trait_method__some_each(status, func_, strs.place_at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether `func` changes something that `param` lent it.
+pub func changes_through = (int func_, int param, int status, out bool) {
+	const mutated = dicts.new()
+	const lent_mutated = LentDict(id = mutated)
+	const bindings = ints.new()
+	const lent_bindings = LentInts(id = bindings)
+	const scalars = dicts.brief(dicts.new())
+	const others = dicts.brief(dicts.new())
+	walk(func_, func(int a0) {
+			changes_through__each(status, mutated, scalars, others, bindings, a0)
+		})
+	if dicts.size(mutated) == 0 {
+		return false
+	}
+	// Every name bound, at any remove, from an expression that reads `param`.
+	var reached = dict_plus(Dict(), node_pool.at(param).name)
+	{
+		var size = 0
+		while size != reached.size() {
+			size = reached.size()
+			var i = 0
+			while i < ints.length(bindings); i += 1 {
+				const parts_ = ints.at(bindings, i)
+				const int name = name_value_rec2_pool.at(parts_).name
+				const int value = name_value_rec2_pool.at(parts_).value
+				if value == 0 || reached.has_id(name) {
+					continue
+				}
+				if dicts.has_id(scalars, name) && !dicts.has_id(others, name) {
+					continue
+				}
+				const names_ = add_value_names(value, dicts.new())
+				const lent_names_ = LentDict(id = names_)
+				var brief1 = LentStrs(id = 0)
+				if changes_through__some(strs.places(brief1.hold(dict_keys(names_))), reached) {
+					reached.add_id(name)
+				}
+			}
+
+		}
+	}
+	var known_ = dict_plus_all(Dict(), changes_through__map(changes_through__filter(bindings)))
+	const int list = node_shared_pool.at(func_).params
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		const p = ints.at(list, i2)
+		known_.add_id(node_pool.at(p).name)
+	}
+	// A name with no initializer to follow (a pattern's binding, a loop item)
+	// may have come from the parameter.
+	var brief2 = LentStrs(id = 0)
+	return changes_through__some_2(strs.places(brief2.hold(dict_keys(mutated))), reached, known_)
+}
+
+pub func changes_through__each = (
+	int status,
+	int mutated,
+	int scalars,
+	int others,
+	int bindings,
+	int node
+) {
+	switch {
+		case (node_pool.at(node).node_type as int) == N_func {
+			const list = dicts.get_id(
+				status_pool.at(status).mutated_names,
+				node_pool.at(node).start,
+			)
+			var entry = dicts.next(list, -1)
+			while entry >= 0; entry = dicts.next(list, entry) {
+				const name = dicts.key_id(list, entry)
+				const unused = dicts.add_id(mutated, name)
+			}
+		}
+		case (node_pool.at(node).node_type as int) == N_declare {
+			const int name2 = node_pool.at(node).name
+			const int value = node_pool.at(node).value
+			const int type_ = node_pool.at(node).type_
+			// A copied number or string has no tie to where it came from.
+			const scalar = (type_pool.at(type_).name as int) == N_string || strs.includes_place(
+				SIMPLE_TYPES,
+				(if type_pool.at(type_).name != 0 -> (type_pool.at(type_).name as int) else -> 1),
+			)
+			const unused2 = dicts.add_id((if scalar -> scalars else -> others), name2)
+			ints.push(bindings, make_name_value_rec2_name_value(name = name2, value = value))
+		}
+		case (node_pool.at(node).node_type as int) == N_assign {
+			const int left_value = node_pool.at(node).left_value
+			const int right_value = node_pool.at(node).right_value
+			if (node_pool.at(left_value).node_type as int) == N_value {
+				ints.push(
+					bindings,
+					make_name_value_rec2_name_value(
+						name = (node_pool.at(left_value).value_text as int),
+						value = right_value,
+					),
+				)
+			}
+		}
+	}
+}
+
+pub func changes_through__some = (List<int> list, Dict reached, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if reached.has_id(n) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func changes_through__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if name_value_rec2_pool.at(b).value != 0 {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func changes_through__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const b = list.at_or(i, 0)
+		made.push(name_value_rec2_pool.at(b).name)
+	}
+	return mv made
+}
+
+pub func changes_through__some_2 = (List<int> list, Dict reached, Dict known_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const name = list.at_or(i, 0)
+		if reached.has_id(name) || !known_.has_id(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Names read as plain values or fields, so perhaps a function passed along.
+pub func names_used_as_values = (List<int> user, out int) {
+	const names_ = dicts.new()
+	var i = 0
+	while i < user.length; i += 1 {
+		const stmt_ = user.at_or(i, 0)
+		walk(stmt_, func(int a0) {
+				names_used_as_values__each(names_, a0)
+			})
+	}
+	return names_
+}
+
+pub func names_used_as_values__each = (int names_, int node) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const unused = dicts.add_id(names_, node_pool.at(node).value_text)
+	}
+	if (node_pool.at(node).node_type as int) == N_access_field {
+		const unused2 = dicts.add_id(names_, node_pool.at(node).name)
+	}
+}
+
+pub func add_value_names = (int root, int names_, out int) {
+	walk(root, func(int a0) {
+			add_value_names__each(names_, a0)
+		})
+	return names_
+}
+
+pub func add_value_names__each = (int names_, int node) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const unused = dicts.add_id(names_, node_pool.at(node).value_text)
+	}
+}
+
+pub func walk = (int root, func(int) visit_) {
+	var stack = list_of(root)
+	while stack.length != 0 {
+		const node = list_pop(ref stack)
+		visit_(node)
+		const list = child_nodes(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			stack.push(child)
+		}
+	}
+}

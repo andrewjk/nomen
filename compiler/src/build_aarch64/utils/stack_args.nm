@@ -1,0 +1,82 @@
+import System
+import runtime
+
+// AAPCS64 stack-argument passing for functions whose argument count exceeds
+// the 8 register slots (x0..x7). The first 8 slots arrive in registers; every
+// further slot arrives in the caller's outgoing stack area.
+//
+// After a callee runs the prologue:
+//   stp x29, x30, [sp, #-16]!
+//   <N pushes via `str xN, [sp, #-16]!`>
+//   sub sp, sp, #STACK_SIZE
+//   mov x29, sp
+// the caller's first stack arg (slot 8) lives at:
+//   [x29, #(16 + 16*N + STACK_SIZE)]
+// and slot (8+k) at:
+//   [x29, #(16 + 16*N + STACK_SIZE + k*8)]
+//
+// STACK_SIZE is not known while the prologue is emitting (locals are allocated
+// as the prologue runs), so callers emit a text placeholder for the offset and
+// patch it once the final frame size is known.
+pub var REG_ARG_REGS = 0
+pub const NUM_REG_ARGS = 8
+
+pub func init_build_aarch64_stack_args = () {
+	REG_ARG_REGS = strs.of_places(N_x0, N_x1, N_x2, N_x3, N_x4, N_x5, N_x6, N_x7)
+}
+
+// Byte offset from a callee's x29 to its k-th incoming stack arg (slot 8+k),
+// given `callee_saved_pushes` callee-saved register pushes in the prologue and
+// a `total_stack`-byte local frame.
+pub func stack_arg_offset = (int callee_saved_pushes, int total_stack, int k, out int) {
+	return ((16 + (16 * callee_saved_pushes)) + total_stack) + (k * 8)
+}
+
+// Patch every `OVERFLOW_BASE_<label>_<k>` text placeholder in `code` with the
+// concrete byte offset of the k-th incoming stack arg from the callee's x29.
+pub func patch_overflow_placeholders = (
+	string code_,
+	string label,
+	int callee_saved_pushes,
+	int total_stack,
+	out string
+) {
+	const escaped = regexes.replace(regex(81, "[.*+?^${}()|[\\]\\\\]", "g"), label, "\\$&")
+	const re = regexes.compile("OVERFLOW_BASE_\{escaped}_(\\d+)", "g")
+	return patch_overflow_placeholders__replace(code_, re, callee_saved_pushes, total_stack)
+}
+
+pub func patch_overflow_placeholders__replace = (
+	string text,
+	int pattern,
+	int callee_saved_pushes,
+	int total_stack,
+	out string
+) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const _match = strs.at(found, 0).copy()
+		const k = strs.at(found, 1).copy()
+		made += text_slice(text, from, match_index(found))
+		const text_55 = "\{stack_arg_offset(callee_saved_pushes, total_stack, digits_value(k, 10))}"
+		made += text_55
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+// Build a placeholder reference for stack arg `k` of function `label`. The
+// placeholder is patched by `patch_overflow_placeholders` once STACK_SIZE is
+// known.
+pub func overflow_placeholder = (string label, int k, out string) {
+	return "OVERFLOW_BASE_\{label}_\{k}"
+}

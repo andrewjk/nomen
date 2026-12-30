@@ -1,0 +1,42 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Is this type tied to the `async` block it was made in? A type is
+// `AsyncScoped` when it declares the trait (`Task<T>` does, and user types
+// may opt in), or when any field's type is (a struct holding a `Task`).
+// The compiler checks the trait, never the name `Task`.
+//
+// Specialized generics (`Task_int`) carry their generic's traits; cycles are
+// guarded by `visited`.
+pub func is_async_scoped_type = (int type_name_, int status, int visited = 0, out bool) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	if !has_name(type_name_) || dicts.has_id(visited2, type_name_) {
+		return false
+	}
+	const unused = dicts.add_id(visited2, type_name_)
+	const struct_ = structs_named(status_pool.at(status).structs, type_name_).at_or(0, 0)
+	if struct_ == 0 {
+		return false
+	}
+	if strs.includes_place(node_extra_pool.at(struct_).traits, N_AsyncScoped) {
+		return true
+	}
+	return is_async_scoped_type__some(node_extra_pool.at(struct_).fields, status, visited2)
+}
+
+pub func is_async_scoped_type__some = (int list, int status, int visited, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if type_is_array(node_pool.at(f2).type_) != TRI_TRUE && is_async_scoped_type(
+			type_pool.at((node_pool.at(f2).type_ as int)).name,
+			status,
+			visited,
+		) {
+			return true
+		}
+	}
+	return false
+}

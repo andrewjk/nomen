@@ -1,0 +1,572 @@
+import System
+import check::utils
+import nodes
+import parse
+import runtime
+
+// Pre-build classification of which functions return value structs whose
+// string fields are UNIFORMLY heap-owned via return-boundary normalization.
+// Populates `status.normalized_struct_returners`; a caller binding a call
+// result of a registered function records the struct's string fields and
+// frees them at scope exit, while bindings of unregistered callees keep the
+// pre-existing borrow behavior (never recorded, never freed — sound, though
+// it may leak on slot overwrites, which is the documented status quo).
+//
+// The rule is deliberately narrow: a function normalizes iff EVERY
+// struct-return statement returns a BARE VARIABLE (a local or parameter).
+// That is the transfer shape — the returned variable dies at the return, so
+// the boundary normalization (transfer recorded heap fields, strdup the
+// rest) is sound and leak-free. Every other shape keeps the status quo:
+//
+//   - container borrow accessors (`at`/`first`/`slice`/`load` — e.g.
+//     `Map.get`'s `return self.values.load_T(idx)`) yield SLOT-owned bytes;
+//     normalizing them would leak in expression-temp consumers
+//     (`m.get(k).field`) that nobody records or frees;
+//   - owned accessors (`pop`/`move_T`/`copy`) transfer slot-owned heap
+//     buffers — the caller's recording is sound WITHOUT normalization, so
+//     they record via the owned-accessor rule (see
+//     call_init_string_fields.ts) and the callee skips the copy;
+//   - forwarded calls (`return make()`) are skipped when the callee is
+//     registered (its result is already uniformly owned — copying it would
+//     leak the inner buffers) and keep the status quo when it is not.
+//
+// This runs as a WHOLE-PROGRAM AST PRE-PASS (before any function body is
+// built) because a build-order-sensitive registry cannot work: nested
+// functions are built after their enclosing function's body, so a runtime
+// registration would be invisible to the caller's earlier lookup.
+// Collect every function and struct declaration under the AST (including
+//  nested functions, struct methods, and function bodies at any depth).
+pub func collect__build_common_struct_return_classification = (
+	int node,
+	ref List<int> fns,
+	int structs,
+	int seen
+) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object || dicts.has_id(
+		seen,
+		mixed.as_node(node),
+	) {
+		return
+	}
+	const unused = dicts.add_id(seen, mixed.as_node(node))
+	if (node_pool.at(mixed.as_node(node)).node_type as int) == N_func {
+		fns.push(mixed.as_node(node))
+	}
+	if (node_pool.at(mixed.as_node(node)).node_type as int) == N_struct {
+		ints.push(structs, mixed.as_node(node))
+	}
+	const list = object_links(node)
+	var i = 0
+	while i < list.length; i += 1 {
+		const value = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(value) {
+				const list2 = mixed.items(value)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+						item,
+						N_node_type,
+					) {
+						collect__build_common_struct_return_classification(
+							mixed.node(mixed.as_node(item)),
+							ref fns,
+							structs,
+							seen,
+						)
+					}
+				}
+			}
+			case mixed.truthy(value) && mixed.kind_at(value) == N_object && object_has(
+				value,
+				N_node_type,
+			) {
+				collect__build_common_struct_return_classification(
+					mixed.node(mixed.as_node(value)),
+					ref fns,
+					structs,
+					seen,
+				)
+			}
+		}
+	}
+}
+
+// The DIRECT `return <expr>` statements of a function body (nested function
+//  declarations are not descended into — their returns belong to them).
+pub func direct_returns = (int fn, mv out List<int>) {
+	var out_ = List<int>()
+	var seen = Dict()
+	const int list = node_shared_pool.at(fn).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const statement = ints.at(list, i)
+		direct_returns__walk(ref seen, fn, ref out_, mixed.node(statement))
+	}
+	return mv out_
+}
+
+pub func direct_returns__walk = (ref Dict seen, int fn, ref List<int> out_, int node) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object || seen.has_id(mixed.as_node(node)) {
+		return
+	}
+	seen.add_id(mixed.as_node(node))
+	if (node_pool.at(mixed.as_node(node)).node_type as int) == N_func && !mixed.same(
+		node,
+		mixed.node(fn),
+	) {
+		return
+	}
+	if mixed.text_place(any_node_type(node)) == N_return {
+		out_.push(mixed.as_node(node))
+	}
+	const list = object_links(node)
+	var i = 0
+	while i < list.length; i += 1 {
+		const value = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(value) {
+				const list2 = mixed.items(value)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+						item,
+						N_node_type,
+					) {
+						direct_returns__walk(
+							ref seen,
+							fn,
+							ref out_,
+							mixed.node(mixed.as_node(item)),
+						)
+					}
+				}
+			}
+			case mixed.truthy(value) && mixed.kind_at(value) == N_object && object_has(
+				value,
+				N_node_type,
+			) {
+				direct_returns__walk(ref seen, fn, ref out_, mixed.node(mixed.as_node(value)))
+			}
+		}
+	}
+}
+
+// Whether the function is a FREE function: not a method of a struct (whose
+//  element/slot params are passed by address for in-place access) and not a
+//  monomorphized container clone.
+// `<Struct>_<method>` for a method of a non-generic struct declared in the
+//  source (its `scope` is the struct), else undefined. Mono clones (unset
+//  scope) and generic structs' methods are left out.
+pub func method_return_label = (int fn, out string) {
+	const int scope = node_shared_pool.at(fn).scope
+	if (node_pool.at(scope).node_type as int) != N_struct || node_extra_pool.at(scope).is_generic || !has_name(node_pool.at(scope).name) {
+		return NO_STR.copy()
+	}
+	if !parse_function__some(node_shared_pool.at(fn).params) {
+		return NO_STR.copy()
+	}
+	return "\{strs.text(node_pool.at(scope).name)}_\{strs.text(node_pool.at(fn).name)}"
+}
+
+pub func is_free_function_node = (int fn, out bool) {
+	const int scope = node_shared_pool.at(fn).scope
+	return scope == 0 || (node_pool.at(scope).node_type as int) == N_root || (node_pool.at(scope).node_type as int) == N_func
+}
+
+// Whole-program pre-pass: classify free functions that take an OWNING value
+// struct parameter (string fields) — those get pass-by-value semantics:
+//
+//   - the CALL SITE materializes a uniformly heap-owned shell (struct-copy
+//     + per-string-field strdup) and passes its address;
+//   - the CALLEE seeds the param's string-field records at entry and frees
+//     the surviving fields (and the shell) at scope exit.
+//
+// Writes through the param then stay local to the callee; the caller's
+// variable is never aliased or mutated. Functions whose address escapes
+// into a func-typed value (`var f = g`, `apply(g, …)`, `b.modify(0, touch)`)
+// are EXCLUDED: they may be invoked through a pointer with a borrowed
+// argument, and keep the status quo (borrow + the documented write leak).
+//
+// Populates `status.normalized_struct_returners` (the materializing set) and
+// `status.func_address_taken` (the excluded set) for the call-site and
+// function-definition builders.
+pub func gather_normalized_struct_returners = (int root, int status) {
+	var fns = List<int>()
+	const structs = ints.new()
+	var brief1 = LentDict(id = 0)
+	collect__build_common_struct_return_classification(
+		mixed.node(root),
+		ref fns,
+		structs,
+		brief1.hold(dicts.new()),
+	)
+	// Functions whose address escapes into a func-typed VALUE (`var f = g`,
+	// `apply(g, …)`, `b.modify(0, touch)`) may be invoked through a pointer
+	// with a BORROWED argument — pass-by-value must not apply to them.
+	var address_taken = Dict()
+	gather_normalized_struct_returners__value_walk(ref address_taken, mixed.node(root))
+	// Func-typed DECLARATIONS (`var func … f = …`) escape too: the variable
+	// can be reassigned or invoked through a pointer.
+	gather_normalized_struct_returners__decl_walk(ref address_taken, mixed.node(root))
+	// RETURN-side candidates: functions whose struct-typed returns are ALL
+	// bare locals/params (the transfer shape — e1a9c122), so the caller can
+	// record the returned binding's string fields. Fixpoint: forwarded calls
+	// (`return make()`) are owned iff the callee is normalizing.
+	var return_candidates = List<int>()
+	var i = 0
+	while i < fns.length; i += 1 {
+		const fn = fns.at_or(i, 0)
+		if !is_free_function_node(fn) && !has_text(method_return_label(fn)) {
+			continue
+		}
+		if address_taken.has_id(node_pool.at(fn).name) {
+			continue
+		}
+		const int ret = node_shared_pool.at(fn).return_type
+		if ret == 0 || type_is_array(ret) == TRI_TRUE || type_is_view(ret) == TRI_TRUE {
+			continue
+		}
+		const ret_struct = borrowed_param_transfer_error__find(structs_named(
+			structs,
+			type_pool.at(ret).name,
+		))
+		var brief2 = LentInts(id = 0)
+		if ret_struct == 0 || ints.length(brief2.hold(direct_string_fields(ret_struct))) == 0 {
+			continue
+		}
+		return_candidates.push(fn)
+	}
+	var return_normalizing = dict_plus_all(
+		Dict(),
+		gather_normalized_struct_returners__map(return_candidates),
+	)
+	var changed = true
+	while changed {
+		changed = false
+		var i2 = 0
+		while i2 < return_candidates.length; i2 += 1 {
+			const fn2 = return_candidates.at_or(i2, 0)
+			if !return_normalizing.has_id(strs.find_place(gather_normalized_struct_returners__return_key(fn2))) {
+				continue
+			}
+			const ret_struct2 = borrowed_param_transfer_error__find(structs_named(
+				structs,
+				type_pool.at((node_shared_pool.at(fn2).return_type as int)).name,
+			))
+			const list = direct_returns(fn2)
+			var i3 = 0
+			while i3 < list.length; i3 += 1 {
+				const ret2 = list.at_or(i3, 0)
+				// A base-bearing anonymous struct literal (`[ .. <base>, f = v ]`)
+				// is classed by its BASE: a non-ctor base keeps the literal node
+				// (only ctor-call bases are rewritten to `field_overrides`), and
+				// a registered-normalizer base is the forwarded-override shape —
+				// the boundary strdups the overridden fields.
+				var value = (if node_pool.at(ret2).value != 0 -> (node_pool.at(ret2).value as int) else -> 0)
+				if (node_pool.at(value).node_type as int) == N_anon_struct {
+					const int base = anon_struct_node_pool.at(value).base
+					if (node_pool.at(base).node_type as int) == N_func_call {
+						value = base
+					}
+				}
+				if value != 0 && (node_pool.at(value).node_type as int) == N_value {
+					continue
+				}
+				if value != 0 && (node_pool.at(value).node_type as int) == N_func_call && return_normalizing.has_id((if node_pool.at(value).name != 0 -> (node_pool.at(value).name as int) else -> 1)) {
+					continue
+				}
+				// A USER struct CONSTRUCTOR return (`return R(a, b)`) — including
+				// the override-constructor form (`return [ .. R(a), f = v ]`, a
+				// func_call with `field_overrides`) — is normalizable: the return
+				// boundary strdups the returned struct's non-owned string fields
+				// (override-aware), so the caller can uniformly own them. A
+				// FORWARDED call carrying overrides (`return [ .. make(), f = v ]`)
+				// is normalizable when the forwarded callee is itself registered:
+				// the base's fields are already uniformly owned and the boundary
+				// strdups the overridden ones. Synthetic returns (`_Tuple_…`,
+				// `_Anon…`) carry their own normalization and are excluded.
+				if value != 0 && (node_pool.at(value).node_type as int) == N_func_call && ret_struct2 != 0 && !strs.text(node_pool.at(ret_struct2).name).starts_with("_") && ((node_pool.at(value).name as int) == (node_pool.at(ret_struct2).name as int) || (!(!has_number(ints.length_or_none(function_call_node_pool.at(value).field_overrides))) && return_normalizing.has_id((if node_pool.at(value).name != 0 -> (node_pool.at(value).name as int) else -> 1)))) {
+					continue
+				}
+				const unused = return_normalizing.delete_id(strs.find_place(gather_normalized_struct_returners__return_key(fn2)))
+				changed = true
+				break
+			}
+		}
+	}
+	var i4 = 0
+	while i4 < fns.length; i4 += 1 {
+		const fn3 = fns.at_or(i4, 0)
+		if !is_free_function_node(fn3) {
+			continue
+		}
+		if address_taken.has_id(node_pool.at(fn3).name) {
+			continue
+		}
+		// A struct METHOD (self param) — including monomorphized method
+		// clones, whose `scope` back-pointer may be unset — receives its
+		// receiver by address for in-place access: never pass-by-value, and
+		// its `mv T` params keep the plain callee-copies convention.
+		if parse_function__some(node_shared_pool.at(fn3).params) {
+			continue
+		}
+		// The checker's node-level escape flag is authoritative: a function
+		// whose address escapes (a func-typed binding, a spawn-wrapped call)
+		// is invoked through a pointer with a BORROWED argument — the env /
+		// caller's storage is the ownership boundary, and neither the call
+		// sites nor the callee may apply pass-by-value. (The name walk above
+		// catches the direct `var f = g` shape; this covers lambda and spawn
+		// targets whose source names never appear as func-typed values.)
+		if function_node_pool.at(fn3).address_escaped {
+			continue
+		}
+		// A body-less function (foreign / forward declaration) has no callee
+		// side to seed the param's records — its parameter keeps the plain
+		// by-address convention, so callers must not materialize for it.
+		if (function_node_pool.at(fn3).has_body as int) != TRI_TRUE {
+			continue
+		}
+		const int list2 = node_shared_pool.at(fn3).params
+		var i5 = 0
+		while i5 < ints.length(list2); i5 += 1 {
+			const param = ints.at(list2, i5)
+			// A `mv`-declared pass-by-value mv-struct param registers
+			// too: the TRANSFER row — the callee seeds (and frees) the
+			// argument's string records, callers drop instead of materialize.
+			// The struct-shape conjunction below still excludes structs with
+			// non-string ownership (a transfer of those can't be seeded).
+			if parameter_node_pool.at(param).is_self_param || parameter_node_pool.at(param).is_variadic {
+				continue
+			}
+			if type_pool.at(node_pool.at(param).type_).is_ref || type_pool.at(node_pool.at(param).type_).is_nullable || type_is_view(node_pool.at(param).type_) == TRI_TRUE || type_is_array(node_pool.at(param).type_) == TRI_TRUE {
+				continue
+			}
+			const struct_ = (if has_name(type_pool.at((node_pool.at(param).type_ as int)).name) -> borrowed_param_transfer_error__find(structs_named(
+				structs,
+				type_pool.at((node_pool.at(param).type_ as int)).name,
+			)) else -> 0)
+			if struct_ == 0 {
+				continue
+			}
+			var brief3 = LentInts(id = 0)
+			var brief4 = LentStrs(id = 0)
+			if ints.length(brief3.hold(direct_string_fields(struct_))) > 0 && !(strs.length((if node_extra_pool.at(struct_).traits != 0 -> (node_extra_pool.at(struct_).traits as int) else -> brief4.hold(strs.new()))) != 0) && !struct_needs_destroy__build_common_destroy_analysis(
+				struct_,
+				status,
+			) {
+				if status_pool.at(status).normalized_struct_returners == 0 {
+					status_pool.edit(status).normalized_struct_returners = dicts.new() as int32
+				}
+				// Register under BOTH the emission label and the source name:
+				// call sites look the callee up by its emission label (nested
+				// functions emit under `<parent>_<name>`), while source-level
+				// references (address-taken checks) use the source name.
+				const unused2 = dicts.add_id(
+					status_pool.at(status).normalized_struct_returners,
+					node_pool.at(fn3).name,
+				)
+				const unused3 = dicts.add_id(
+					status_pool.at(status).normalized_struct_returners,
+					strs.place(emission_label(fn3)),
+				)
+				break
+			}
+		}
+		// The RETURN-side set: bare-local struct returns transfer ownership
+		// to the caller, so the caller records the returned binding's fields.
+		if return_normalizing.has_id(node_pool.at(fn3).name) {
+			if status_pool.at(status).normalized_struct_returners == 0 {
+				status_pool.edit(status).normalized_struct_returners = dicts.new() as int32
+			}
+			const unused4 = dicts.add_id(
+				status_pool.at(status).normalized_struct_returners,
+				node_pool.at(fn3).name,
+			)
+			const unused5 = dicts.add_id(
+				status_pool.at(status).normalized_struct_returners,
+				strs.place(emission_label(fn3)),
+			)
+		}
+	}
+	// The RETURN side for METHODS: a store of `v.deep_copy()` into a field
+	// reclaims the displaced value only when the call is classed as a fresh
+	// owned value (is_normalized_struct_call looks the method up under its
+	// `<Receiver>_<method>` label). The param side above stays free-function
+	// only — a method's receiver rides by address.
+	var i6 = 0
+	while i6 < return_candidates.length; i6 += 1 {
+		const fn4 = return_candidates.at_or(i6, 0)
+		const label = method_return_label(fn4)
+		if !has_text(label) || !return_normalizing.has_id(strs.find_place(label)) {
+			continue
+		}
+		if status_pool.at(status).normalized_struct_returners == 0 {
+			status_pool.edit(status).normalized_struct_returners = dicts.new() as int32
+		}
+		const unused6 = dicts.add_id(
+			status_pool.at(status).normalized_struct_returners,
+			strs.place(label),
+		)
+	}
+	// Struct `copy` methods (synthesized for mv value structs, or
+	// user-written): their bare-local `return c` is normalized at the return
+	// boundary like any function, so a binding of the result records the
+	// struct's string fields. Method calls register under their EMISSION
+	// LABEL (`<Struct>_copy`) — the bare method name would conflate
+	// unrelated types' methods (is_normalized_struct_call resolves the
+	// receiver's type to the mono name before looking the label up).
+	var i7 = 0
+	while i7 < ints.length(structs); i7 += 1 {
+		const struct_2 = ints.at(structs, i7)
+		if node_extra_pool.at(struct_2).is_class || node_extra_pool.at(struct_2).is_generic || struct_node_pool.at(struct_2).is_simple_type {
+			continue
+		}
+		if !gather_normalized_struct_returners__some(node_extra_pool.at(struct_2).functions) {
+			continue
+		}
+		var brief5 = LentInts(id = 0)
+		if ints.length(brief5.hold(direct_string_fields(struct_2))) == 0 {
+			continue
+		}
+		if status_pool.at(status).normalized_struct_returners == 0 {
+			status_pool.edit(status).normalized_struct_returners = dicts.new() as int32
+		}
+		const unused7 = dicts.add_id(
+			status_pool.at(status).normalized_struct_returners,
+			strs.place("\{strs.text(node_pool.at(struct_2).name)}_copy"),
+		)
+	}
+	if status_pool.at(status).func_address_taken == 0 {
+		status_pool.edit(status).func_address_taken = dicts.new() as int32
+	}
+	var entry = address_taken.next(-1)
+	while entry >= 0; entry = address_taken.next(entry) {
+		const name = address_taken.key_id(entry)
+		const unused8 = dicts.add_id(status_pool.at(status).func_address_taken, name)
+	}
+}
+
+pub func gather_normalized_struct_returners__value_walk = (ref Dict address_taken, int node) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return
+	}
+	if mixed.text_place(any_node_type(node)) == N_value {
+		const v = mixed.as_node(node)
+		if mixed.kind_at(any_value(mixed.node(v))) == N_string && (type_pool.at((node_pool.at(v).type_ as int)).name as int) == N_func && regexes.test(
+			regex(61, "^[A-Za-z_]", ""),
+			strs.text(node_pool.at(v).value_text),
+		) {
+			address_taken.add_id(node_pool.at(v).value_text)
+		}
+	}
+	const list = object_links(node)
+	var i = 0
+	while i < list.length; i += 1 {
+		const child = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(child) {
+				const list2 = mixed.items(child)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+						item,
+						N_node_type,
+					) {
+						gather_normalized_struct_returners__value_walk(
+							ref address_taken,
+							mixed.node(mixed.as_node(item)),
+						)
+					}
+				}
+			}
+			case mixed.truthy(child) && mixed.kind_at(child) == N_object && object_has(
+				child,
+				N_node_type,
+			) {
+				gather_normalized_struct_returners__value_walk(
+					ref address_taken,
+					mixed.node(mixed.as_node(child)),
+				)
+			}
+		}
+	}
+}
+
+pub func gather_normalized_struct_returners__decl_walk = (ref Dict address_taken, int node) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return
+	}
+	const d = mixed.as_node(node)
+	if (node_pool.at(d).node_type as int) == N_declaration && node_pool.at(d).name != 0 && (type_pool.at((node_pool.at(d).type_ as int)).name as int) == N_func {
+		address_taken.add_id(node_pool.at(d).name)
+	}
+	const list = object_links(node)
+	var i = 0
+	while i < list.length; i += 1 {
+		const child = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(child) {
+				const list2 = mixed.items(child)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+						item,
+						N_node_type,
+					) {
+						gather_normalized_struct_returners__decl_walk(
+							ref address_taken,
+							mixed.node(mixed.as_node(item)),
+						)
+					}
+				}
+			}
+			case mixed.truthy(child) && mixed.kind_at(child) == N_object && object_has(
+				child,
+				N_node_type,
+			) {
+				gather_normalized_struct_returners__decl_walk(
+					ref address_taken,
+					mixed.node(mixed.as_node(child)),
+				)
+			}
+		}
+	}
+}
+
+pub func gather_normalized_struct_returners__return_key = (int fn, out string) {
+	var kept = ""
+	return (if keep_some(
+		ref kept,
+		method_return_label(fn),
+	) -> kept.copy() else -> strs.text(node_pool.at(fn).name).copy())
+}
+
+pub func gather_normalized_struct_returners__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		made.push(strs.place(gather_normalized_struct_returners__return_key(c)))
+	}
+	return mv made
+}
+
+pub func gather_normalized_struct_returners__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (if (node_pool.at(f2).name as int) == N_copy -> (function_node_pool.at(f2).has_body as int) else -> TRI_FALSE) == TRI_TRUE {
+			return true
+		}
+	}
+	return false
+}

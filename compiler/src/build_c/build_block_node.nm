@@ -1,0 +1,702 @@
+import System
+import build_c::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub func build_block_node = (int node, int status, bool with_declarations = true) {
+	// Gather structs, traits and funcs that might be used before they are declared
+	gather_structs__build_c_build_block_node(node, status)
+	// Names of top-level non-primitive `const` declarations (e.g. geometry
+	// type constants like `DEFAULT_PARAMS`) that are inlined at every use site
+	// by `build_value_node` rather than emitted as a file-scope global — the
+	// initializer is typically a struct constructor call, which is not a
+	// valid file-scope constant expression in C. The statement loop below
+	// skips these declarations; uses resolve them through
+	// `status.top_level_consts`.
+	var inlined_const_names = Dict()
+	if (node_pool.at(node).node_type as int) == N_root {
+		const int list = node_shared_pool.at(node).statements
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			if (node_pool.at(child).node_type as int) != N_declare {
+				continue
+			}
+			const decl = child
+			if (node_pool.at(decl).declaration as int) != N_const {
+				continue
+			}
+			if !has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) || node_pool.at(decl).value == 0 {
+				continue
+			}
+			if strs.includes_place(
+				SIMPLE_TYPES,
+				type_pool.at((node_pool.at(decl).type_ as int)).name,
+			) {
+				continue
+			}
+			if type_is_array(node_pool.at(decl).type_) == TRI_TRUE {
+				continue
+			}
+			inlined_const_names.add_id(node_pool.at(decl).name)
+			if status_pool.at(status).top_level_consts == 0 {
+				status_pool.edit(status).top_level_consts = dicts.new() as int32
+			}
+			const unused2 = dicts.set_id(
+				status_pool.at(status).top_level_consts,
+				node_pool.at(decl).name,
+				decl,
+			)
+		}
+	}
+	// Pre-pass: record every user function that returns an OWNED heap string
+	// (a computed/concatenated result, not a borrowed field). Callers use this
+	// (build_auto_free / build_return_node) to free the result at scope exit
+	// and to avoid redundant strdup. Runs before any function body is built so
+	// a call is correctly classified even when the callee is defined later.
+	gather_heap_returning_functions(node, status)
+	// Module-level runtime statements cannot live at C file scope: a bare
+	// compound statement (an `async { }` block) is a syntax error, and a `var`
+	// whose initializer is a call (`var ch = Channel<int>()`) is not a
+	// compile-time constant. Collect them — in source order — so
+	// build_function_node can splice them into main's body as a prologue;
+	// the hoist and tail loops below skip what was collected. Constant
+	// initializer forms (literals) stay file-scope globals: they are valid C
+	// and may be referenced by other functions.
+	const module_init_statements = ints.new()
+	if (node_pool.at(node).node_type as int) == N_root && with_declarations {
+		const int list2 = node_shared_pool.at(node).statements
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const child2 = ints.at(list2, i2)
+			const is_type_shape = is_struct_node(child2) || is_trait_node(child2) || is_function_node(child2) || (node_pool.at(child2).node_type as int) == N_enum || (node_pool.at(child2).node_type as int) == N_bitset
+			if is_type_shape {
+				continue
+			}
+			if (node_pool.at(child2).node_type as int) == N_declare {
+				const decl2 = child2
+				if (node_pool.at(decl2).declaration as int) == N_const {
+					continue
+				}
+				if inlined_const_names.has_id(node_pool.at(decl2).name) {
+					continue
+				}
+				if is_string_global_decl(decl2) {
+					// A string global: file-scope pair + owns flag, set by the
+					// prologue (string_global.ts), literal or not.
+					declare_string_global(strs.text(node_pool.at(decl2).name).copy(), status)
+					declaration_node_pool.edit(decl2).is_module_init = true
+					ints.push(module_init_statements, child2)
+					continue
+				}
+				// (A `null` struct is main's to destroy, if it's ever set.)
+				const nullable_struct = is_nullable_struct_type(node_pool.at(decl2).type_, status)
+				if build_block_node__is_literal_init(node_pool.at(decl2).value) && !nullable_struct {
+					continue
+				}
+				// A root-scope CLASS var must be a FILE-scope definition: other
+				// functions reference it, and a main-local copy shadows the
+				// global and leaves every other function's read undeclared
+				// (BUGS.md #5). The definition goes into the header preamble
+				// (ahead of every function; `struct X *g;` forward-declares the
+				// tag, completed by the typedef below); the spliced prologue
+				// emission becomes the initializer assignment
+				// (build_declaration_node's is_module_init arm).
+				//
+				// STRUCT_PLAN_3 Phase R tranche 3: an OWNING-STRUCT global takes
+				// the same shape as an inline VALUE — `struct Channel sink;` at
+				// file scope (a tentative definition, zeroed), the prologue
+				// assignment runs the constructor through `&sink`, and teardown
+				// rides the value-struct destroy arm (no free).
+				const cls = (if has_name(type_pool.at((node_pool.at(decl2).type_ as int)).name) && type_is_array(node_pool.at(decl2).type_) != TRI_TRUE && type_is_view(node_pool.at(decl2).type_) != TRI_TRUE -> is_class_type__find(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at((node_pool.at(decl2).type_ as int)).name,
+				)) else -> 0)
+				// A generic global (`pub var log = List<string>()`) resolves to
+				// its monomorphized struct (`List_string`) — kept main-local, a
+				// method's read of it was undeclared (or bound to a libc name).
+				const owning_global = (if cls == 0 && has_name(type_pool.at((node_pool.at(decl2).type_ as int)).name) && type_is_array(node_pool.at(decl2).type_) != TRI_TRUE && type_is_view(node_pool.at(decl2).type_) != TRI_TRUE && !type_pool.at(node_pool.at(decl2).type_).is_nullable -> element_copy_struct__find(structs_named(
+					status_pool.at(status).structs,
+					strs.find_place(mono_type_name(mixed.object(
+						node_pool.at(decl2).type_,
+						REC_TYPE,
+					))),
+				)) else -> 0)
+				// A trait-typed root global's storage is a `void *` handle to
+				// the boxed concrete instance (the same pointer storage a
+				// trait-typed local uses). The definition goes at file scope
+				// (ahead of every function) and the prologue emission becomes
+				// the initializer ASSIGNMENT — a main-local `void *g = ...`
+				// would shadow the global and leave other functions' reads
+				// undeclared (BUGS.md #5).
+				const trait_global = (if cls == 0 && owning_global == 0 && has_name(type_pool.at((node_pool.at(decl2).type_ as int)).name) && type_is_array(node_pool.at(decl2).type_) != TRI_TRUE && type_is_view(node_pool.at(decl2).type_) != TRI_TRUE -> build_block_node__find(
+					status_pool.at(status).traits,
+					decl2,
+				) else -> 0)
+				switch {
+					case nullable_struct {
+						const name = c_function_name(strs.text(node_pool.at(decl2).name))
+						const more = "struct \{mono_type_name(mixed.object(node_pool.at(decl2).type_, REC_TYPE))} \{name};\n"
+						status_pool.edit(status).headers += more
+						const more2 = "unsigned char \{has_flag_name(name)} = 0;\n"
+						status_pool.edit(status).headers += more2
+						declaration_node_pool.edit(decl2).is_module_init = true
+					}
+					case cls != 0 && !has_number(ints.length_or_none(type_pool.at((node_pool.at(decl2).type_ as int)).type_args)) {
+						const more3 = "struct \{strs.text(node_pool.at(cls).name)} *\{c_function_name(strs.text(node_pool.at(decl2).name))} = (void *)0;\n"
+						status_pool.edit(status).headers += more3
+						declaration_node_pool.edit(decl2).is_module_init = true
+					}
+					case owning_global != 0 {
+						const more4 = "struct \{strs.text(node_pool.at(owning_global).name)} \{c_function_name(strs.text(node_pool.at(decl2).name))};\n"
+						status_pool.edit(status).headers += more4
+						declare_struct_global(decl2, status)
+						declaration_node_pool.edit(decl2).is_module_init = true
+					}
+					case trait_global != 0 {
+						const more5 = "void *\{c_function_name(strs.text(node_pool.at(decl2).name))} = (void *)0;\n"
+						status_pool.edit(status).headers += more5
+						declaration_node_pool.edit(decl2).is_module_init = true
+						// A global's trait binding must be visible from every
+						// function (class_vars is reset per body): record it so
+						// `build_vtable_target` passes the handle by value rather
+						// than taking its address (which would dispatch on the
+						// handle slot, not the instance).
+						if status_pool.at(status).trait_class_globals == 0 {
+							status_pool.edit(status).trait_class_globals = dicts.new() as int32
+						}
+						const unused3 = dicts.set_id(
+							status_pool.at(status).trait_class_globals,
+							node_pool.at(decl2).name,
+							type_pool.at((node_pool.at(decl2).type_ as int)).name,
+						)
+					}
+				}
+				ints.push(module_init_statements, child2)
+			} else {
+				ints.push(module_init_statements, child2)
+			}
+		}
+		if ints.length(module_init_statements) > 0 {
+			status_pool.edit(status).module_init_statements = module_init_statements as int32
+		}
+	}
+	const module_init_set = dict_plus_all(Dict(), ints.to_list(module_init_statements))
+	// When called from inside a function body (e.g. main), skip struct/function
+	// declarations — they're already emitted at file scope by the root's
+	// build_block_node call and would produce invalid C if nested inside a function.
+	if with_declarations {
+		// Emit all struct forward declarations to headers before building anything,
+		// so that function declarations can reference struct types not yet built.
+		// Recurse into function bodies (commonly `main`) so that a type nested
+		// inside a function is forward-declared before a monomorphized struct
+		// hoisted to root scope references it (e.g. `struct Box<T>{var T item}`
+		// monomorphized to `Box_Point`, where `Point` lives inside `main`).
+		// Mirrors the recursion in gather_structs.
+		var forward_declared = Dict()
+		build_block_node__forward_declare(ref forward_declared, status, node)
+		// Emit to the HEADER the full typedef of every value struct returned
+		// by value from a prototyped function/method (plus its embedded
+		// value-struct deps). Must run before any code body is emitted: the
+		// lazy signature-time emission in build_struct_node races the nested
+		// struct pass, which has already written a code-body copy of the
+		// returned struct — the header copy then collides with it. This
+		// pre-pass owns the typedef in the header and suppresses the code copy.
+		emit_by_value_return_type_headers(node, status)
+		// Pass 1: Emit enum typedefs FIRST. Enum typedefs land in the header,
+		// and struct bodies/trait signatures reference them (a struct field of
+		// enum type uses the enum's typedef; the aarch64 companion follows the
+		// same enums-before-structs order). Monomorphized enums hoisted to root
+		// scope may embed types that are nested inside a function body, so each
+		// emission pulls its by-value payload dependencies first (see
+		// emit_enum_in_order).
+		const int list3 = node_shared_pool.at(node).statements
+		var i3 = 0
+		while i3 < ints.length(list3); i3 += 1 {
+			const child3 = ints.at(list3, i3)
+			if (node_pool.at(child3).node_type as int) == N_enum {
+				if !should_emit_definition(
+					child3,
+					status_pool.at(status).emit_mode,
+					status_pool.at(status).structs,
+					status_pool.at(status).system_struct_names,
+				) {
+					continue
+				}
+				emit_enum_in_order(child3, status)
+			}
+		}
+		const int list4 = node_shared_pool.at(node).statements
+		var i4 = 0
+		while i4 < ints.length(list4); i4 += 1 {
+			const child4 = ints.at(list4, i4)
+			if (node_pool.at(child4).node_type as int) == N_bitset {
+				if !should_emit_definition(
+					child4,
+					status_pool.at(status).emit_mode,
+					status_pool.at(status).structs,
+					status_pool.at(status).system_struct_names,
+				) {
+					continue
+				}
+				build_bitset_node(child4, status)
+			}
+		}
+		// Pass 2: Build traits, then struct typedefs, so that all types are fully
+		// defined before any struct functions are emitted (which may access fields
+		// of other structs).
+		// Struct typedefs are emitted in dependency order: if struct A has a
+		// by-value field of struct B, B is emitted first (C requires complete
+		// types for by-value fields).
+		// Emit struct typedefs, gated by origin. System struct typedefs
+		// are routed to the system TU's HEADERS (system.h) so the user TU reaches
+		// them via `#include "system.h"` for by-value use; user struct typedefs
+		// stay in the user TU. (See emit_struct_in_order for the header swap.)
+		const emitted_structs = dicts.new()
+		const lent_emitted_structs = LentDict(id = emitted_structs)
+		const int list5 = node_shared_pool.at(node).statements
+		var i5 = 0
+		while i5 < ints.length(list5); i5 += 1 {
+			const child5 = ints.at(list5, i5)
+			if is_struct_node(child5) {
+				if !should_emit_definition(
+					child5,
+					status_pool.at(status).emit_mode,
+					status_pool.at(status).structs,
+					status_pool.at(status).system_struct_names,
+				) {
+					continue
+				}
+				emit_struct_in_order(child5, status, emitted_structs)
+			}
+		}
+		const int list6 = node_shared_pool.at(node).statements
+		var i6 = 0
+		while i6 < ints.length(list6); i6 += 1 {
+			const child6 = ints.at(list6, i6)
+			if is_trait_node(child6) {
+				if !should_emit_definition(
+					child6,
+					status_pool.at(status).emit_mode,
+					status_pool.at(status).structs,
+					status_pool.at(status).system_struct_names,
+				) {
+					continue
+				}
+				build_trait_node(child6, status)
+			}
+		}
+		const int list7 = node_shared_pool.at(node).statements
+		if (node_pool.at(node).node_type as int) == N_root {
+			begin_region()
+		}
+		var i7 = 0
+		while i7 < ints.length(list7); i7 += 1 {
+			if (node_pool.at(node).node_type as int) == N_root {
+				free_region()
+			}
+			const child7 = ints.at(list7, i7)
+			if is_struct_node(child7) {
+				if !should_emit_definition(
+					child7,
+					status_pool.at(status).emit_mode,
+					status_pool.at(status).structs,
+					status_pool.at(status).system_struct_names,
+				) {
+					if (status_pool.at(status).emit_mode as int) == N_user {
+						build_struct_user_specializations(child7, status)
+					}
+					continue
+				}
+				build_struct_node(child7, status)
+			}
+		}
+		if (node_pool.at(node).node_type as int) == N_root {
+			end_region()
+		}
+		// Emit forward declarations for top-level primitive constants (e.g.
+		// `const float ln10 = ...`) so function bodies can reference them.
+		// Only run at the root level — inner blocks (if/while/for bodies) also
+		// default to with_declarations=true but their locals must not be
+		// forward-declared as globals. Non-primitive `const` declarations are
+		// NOT forward-declared here — they're inlined at use sites (see
+		// `inlined_const_names` above) so they have no file-scope global.
+		if (node_pool.at(node).node_type as int) == N_root {
+			const int list8 = node_shared_pool.at(node).statements
+			var i8 = 0
+			while i8 < ints.length(list8); i8 += 1 {
+				const child8 = ints.at(list8, i8)
+				if (node_pool.at(child8).node_type as int) == N_declare {
+					const decl3 = child8
+					if node_extra_pool.at(decl3).func_params == 0 && strs.includes_place(
+						SIMPLE_TYPES,
+						type_pool.at((node_pool.at(decl3).type_ as int)).name,
+					) {
+						if type_is_array(node_pool.at(decl3).type_) == TRI_TRUE {
+							// A global fixed-size array (e.g. `const nums = Array(1, 2, 3)`
+							// lowered to `long nums[3] = {...}`) is defined before the
+							// functions (see the hoist loop below). Forward-declare it
+							// as an incomplete array so other translation units can
+							// subscript it (e.g. `nums.at(0)` → `nums[0]`).
+							const more6 = "extern \{c_type(strs.text(type_pool.at((node_pool.at(decl3).type_ as int)).name))} \{c_function_name(strs.text(node_pool.at(decl3).name))}[];\n"
+							status_pool.edit(status).headers += more6
+						} else {
+							const more7 = "extern \{c_type(strs.text(type_pool.at((node_pool.at(decl3).type_ as int)).name))} \{c_function_name(strs.text(node_pool.at(decl3).name))};\n"
+							status_pool.edit(status).headers += more7
+						}
+					}
+				}
+			}
+		}
+		// Hoist top-level (program-scope AND library-scope) global definitions
+		// ahead of ALL function definitions. Function bodies read these globals,
+		// and C requires the definition to be visible before the use: when the
+		// definitions trailed the functions, every use relied on the `foreign`
+		// declarations above (or, before those existed, on compiler leniency —
+		// clang has been observed flipping between accepting and rejecting the
+		// same bytes). The aarch64 backend already gets this ordering for free
+		// via its data section (labels are order-independent; C text is not).
+		// Library globals sit after `main` in the source, so keeping source
+		// order for them would define them after their (only) readers. Run
+		// before the function pass; inner blocks never enter (root-gated) and
+		// non-primitive consts emit nothing (inlined at use sites, see
+		// `inlined_const_names`).
+		if (node_pool.at(node).node_type as int) == N_root {
+			{
+				var index = 0
+				while index < ints.length(node_shared_pool.at(node).statements); index += 1 {
+					const child9 = ints.at(node_shared_pool.at(node).statements, index)
+					if (node_pool.at(child9).node_type as int) != N_declare {
+						continue
+					}
+					if inlined_const_names.has_id(node_pool.at(child9).name) {
+						continue
+					}
+					if module_init_set.has_id(child9) {
+						continue
+					}
+					if !should_emit_definition(
+						child9,
+						status_pool.at(status).emit_mode,
+						status_pool.at(status).structs,
+						status_pool.at(status).system_struct_names,
+					) {
+						continue
+					}
+					const more8 = c_line_directive(
+						status_pool.at(status).debug,
+						node_pool.at(child9).start,
+					)
+					status_pool.edit(status).code += more8
+					emit_allocations(child9, status)
+					// NIR-driven dispatch (canonical-IR stage 2, C backend): the root
+					// statement list has no published emission ctx, so this falls
+					// back to the plain AST walk — same as the tail loop did.
+					emit_stmt_from_nir(child9, index, node_shared_pool.at(node).statements, status)
+
+				}
+			}
+		}
+		const int list9 = node_shared_pool.at(node).statements
+		if (node_pool.at(node).node_type as int) == N_root {
+			begin_region()
+		}
+		var i9 = 0
+		while i9 < ints.length(list9); i9 += 1 {
+			if (node_pool.at(node).node_type as int) == N_root {
+				free_region()
+			}
+			const child10 = ints.at(list9, i9)
+			if is_function_node(child10) {
+				if !should_emit_definition(
+					child10,
+					status_pool.at(status).emit_mode,
+					status_pool.at(status).structs,
+					status_pool.at(status).system_struct_names,
+				) {
+					continue
+				}
+				build_function_node(child10, status)
+			}
+		}
+		if (node_pool.at(node).node_type as int) == N_root {
+			end_region()
+		}
+	}
+	// Module-level runtime statements (an `async { }` block, an expression
+	// statement, a `var` initialized by a call) cannot live at C file scope —
+	// the root scan collected them into status.module_init_statements. Splice
+	// them here as main's prologue (a function body: with_declarations is
+	// false), in source order — their declarations become scoped locals freed
+	// at main's exit, and the prologue array is not the NIR ctx's list, so
+	// the emitter falls back to the plain AST walk for exactly these
+	// statements. ENTRY main only (no `label_name`): a nested main builds
+	// first in this backend (its definitions hoist ahead of the enclosing
+	// function) and must not consume the entry's prologue.
+	if !with_declarations && strs.text(node_pool.at(node).name).to_lowercase() == "main" && !has_name(function_node_pool.at(node).label_name) && has_number(ints.length_or_none(status_pool.at(status).module_init_statements)) {
+		const int prologue = status_pool.at(status).module_init_statements
+		status_pool.edit(status).module_init_statements = 0
+		var i10 = 0
+		while i10 < ints.length(prologue); i10 += 1 {
+			const stmt_ = ints.at(prologue, i10)
+			const more9 = c_line_directive(status_pool.at(status).debug, node_pool.at(stmt_).start)
+			status_pool.edit(status).code += more9
+			emit_allocations(stmt_, status)
+			emit_stmt_from_nir(stmt_, ints.index_of(prologue, stmt_), prologue, status)
+		}
+	}
+	// Build the block's statements
+	{
+		var index2 = 0
+		while index2 < ints.length(node_shared_pool.at(node).statements); index2 += 1 {
+			const child11 = ints.at(node_shared_pool.at(node).statements, index2)
+			if module_init_set.has_id(child11) {
+				continue
+			}
+			if !is_trait_node(child11) && !is_struct_node(child11) && !is_function_node(child11) && (node_pool.at(child11).node_type as int) != N_enum && (node_pool.at(child11).node_type as int) != N_bitset && !((node_pool.at(child11).node_type as int) == N_declare && inlined_const_names.has_id(node_pool.at(child11).name)) {
+				// Root-scope globals were hoisted ahead of the function pass above
+				// (C requires the definition before the use); the tail loop only
+				// emits them for a root built without declarations (which never
+				// happens today) and otherwise routes non-declare statements. The
+				// emit_mode gating is applied by the hoist loop.
+				if (node_pool.at(node).node_type as int) == N_root && with_declarations && (node_pool.at(child11).node_type as int) == N_declare {
+					continue
+				}
+				// A while statement's condition allocations are handled by the
+				// while builder itself — it re-evaluates them inside the loop
+				// condition each iteration (a pre-loop evaluation would freeze any
+				// temp capturing a loop-mutated variable).
+				const more10 = c_line_directive(
+					status_pool.at(status).debug,
+					node_pool.at(child11).start,
+				)
+				status_pool.edit(status).code += more10
+				if (node_pool.at(child11).node_type as int) != N_while {
+					emit_allocations(child11, status)
+				}
+				// NIR-driven dispatch (canonical-IR stage 2, C backend): consumes
+				// the index-aligned NIR entry when the emission ctx owns this
+				// statement list; falls back to the plain AST walk otherwise.
+				emit_stmt_from_nir(child11, index2, node_shared_pool.at(node).statements, status)
+				// Nothing after it runs, and another `return` would declare a second
+				// `_return_val`.
+				if (node_pool.at(child11).node_type as int) == N_return {
+					break
+				}
+			}
+
+		}
+	}
+}
+
+pub func build_block_node__is_literal_init = (int value, out bool) {
+	if value == 0 || (node_pool.at(value).node_type as int) != N_value {
+		return false
+	}
+	const text = (if node_pool.at(value).value_text != 0 -> strs.text(node_pool.at(value).value_text).copy() else -> "")
+	return text.starts_with("\"") || regexes.test(
+		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		text,
+	) || text == "true" || text == "false" || text == "null"
+}
+
+pub func build_block_node__find = (int list, int decl, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at((node_pool.at(decl).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_block_node__forward_declare = (ref Dict forward_declared, int status, int block_) {
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		switch {
+			case is_struct_node(child) {
+				const struct_ = child
+				if !struct_node_pool.at(struct_).is_simple_type && !node_extra_pool.at(struct_).is_generic && !forward_declared.has_id(node_pool.at(struct_).name) {
+					forward_declared.add_id(node_pool.at(struct_).name)
+					const text_449 = "struct \{strs.text(node_pool.at(struct_).name)};\n"
+					status_pool.edit(status).headers += text_449
+				}
+			}
+			case (node_pool.at(child).node_type as int) == N_func {
+				const func_ = child
+				if has_number(ints.length_or_none(node_shared_pool.at(func_).statements)) {
+					build_block_node__forward_declare(ref forward_declared, status, func_)
+				}
+			}
+		}
+	}
+}
+
+pub func gather_structs__build_c_build_block_node = (int block_, int status) {
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		match (node_pool.at(node).node_type as int) {
+			case N_struct {
+				{
+					const struct_ = node
+					ints.push(status_pool.at(status).structs, struct_)
+				}
+			}
+			case N_trait {
+				{
+					const trait_ = node
+					ints.push(status_pool.at(status).traits, trait_)
+				}
+			}
+			case N_enum {
+				{
+					ints.push(status_pool.at(status).enums, node)
+				}
+			}
+			case N_bitset {
+				{
+					ints.push(status_pool.at(status).bitsets, node)
+				}
+			}
+			case N_func {
+				{
+					// Recurse into function bodies: user-defined types nested inside
+					// a function (commonly `main`) must be in status.structs before
+					// monomorphized generics that reference them are built.
+					const func_ = node
+					if has_number(ints.length_or_none(node_shared_pool.at(func_).statements)) {
+						gather_structs__build_c_build_block_node(func_, status)
+					}
+				}
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+pub func gather_heap_returning_functions = (int block_, int status) {
+	if status_pool.at(status).heap_returning_functions == 0 {
+		status_pool.edit(status).heap_returning_functions = dicts.new() as int32
+	}
+	// Ownership of a string return is the SIGNATURE's: every `string` return
+	// hands the caller an owned heap string — the return boundary strdup's
+	// literals, field borrows and `ref out` call results (see
+	// build_return_node) — except a `ref out string` function's, which lends
+	// a borrow (build_common/string_return_analysis.ts).
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		switch {
+			case is_function_node(node) {
+				gather_heap_returning_functions__visit(status, node)
+			}
+			case is_struct_node(node) {
+				const struct_ = node
+				const int list2 = node_extra_pool.at(struct_).functions
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const fn = ints.at(list2, i2)
+					gather_heap_returning_functions__visit_method(
+						status,
+						strs.text(node_pool.at(struct_).name).copy(),
+						fn,
+					)
+				}
+			}
+		}
+	}
+}
+
+pub func gather_heap_returning_functions__visit = (int status, int func_) {
+	if (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) == N_string && has_name(node_pool.at(func_).name) {
+		const owned = function_returns_owned(func_)
+		function_node_pool.edit(func_).returns_string_borrow = tri(!owned) as int32
+		if owned {
+			const unused = dicts.add_id(
+				status_pool.at(status).heap_returning_functions,
+				strs.place(c_function_name(emission_label(func_))),
+			)
+		}
+	}
+	const int list = node_shared_pool.at(func_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		if is_function_node(stmt_) {
+			gather_heap_returning_functions__visit(status, stmt_)
+		}
+	}
+}
+
+pub func gather_heap_returning_functions__visit_method = (
+	int status,
+	string struct_name,
+	int func_
+) {
+	if (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) != N_string || !has_name(node_pool.at(func_).name) {
+		return
+	}
+	if function_returns_owned(func_) {
+		const method_c_name = regexes.replace(
+			regex(60, "#", "g"),
+			strs.text(node_pool.at(func_).name),
+			"",
+		)
+		const unused = dicts.add_id(
+			status_pool.at(status).heap_returning_functions,
+			strs.place("\{struct_name}_\{method_c_name}"),
+		)
+	}
+}
+
+pub func emit_struct_in_order = (int struct_, int status, int emitted) {
+	if dicts.has_id(emitted, struct_) {
+		return
+	}
+	if node_extra_pool.at(struct_).is_generic || struct_node_pool.at(struct_).is_simple_type {
+		return
+	}
+	const unused = dicts.add_id(emitted, struct_)
+	// Pull enum typedefs referenced by this struct's fields or method
+	// signatures into the header BEFORE the struct pass emits prototypes that
+	// name them (e.g. a hoisted `List<Maybe>` naming a nested `Maybe`). The
+	// root enum pass only covers root-statement enums; dependency-ordered and
+	// idempotent via emitted_enums.
+	emit_enum_deps_for_struct(struct_, status)
+	// Emit dependencies first: any by-value struct field needs the referenced
+	// struct to be fully defined beforehand. Generic field types (e.g.
+	// Map<int,int>) are monomorphized to concrete names (Map_int_int), so
+	// resolve the monomorphized name when looking up the dependency.
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		const mono_name = mono_type_name(mixed.object(node_pool.at(field).type_, REC_TYPE))
+		const dep = has_string_fields__find(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(mono_name),
+		))
+		if dep != 0 && !dicts.has_id(emitted, dep) {
+			emit_struct_in_order(dep, status, emitted)
+		}
+	}
+	// In system mode, route the typedef to HEADERS (system.h) via the same
+	// buffer-swap build_struct_node uses for by-value returns. The user TU
+	// `#include`s system.h, so it sees System struct definitions for by-value
+	// use (e.g. `struct File r = File_init()`) without those definitions
+	// leaking user-type references into the system TU.
+	if (status_pool.at(status).emit_mode as int) == N_system {
+		build_struct_body_to_header(struct_, status, true)
+	} else {
+		build_struct_body(struct_, status)
+	}
+}

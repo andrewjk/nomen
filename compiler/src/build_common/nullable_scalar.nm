@@ -1,0 +1,134 @@
+import System
+import nodes
+import runtime
+
+// The result `Type` of a call-like node (`func_call`, or a method `access`
+// whose `.access` is an `access_func`), or undefined for anything else.
+// Unlike `type_from_value_node`, an access node's WRAPPER `.type` carries the
+// nullability of the method's result (the inner `access_func.type` may be the
+// bare non-nullable element type).
+pub func call_result_type = (int node, out int) {
+	if node == 0 {
+		return 0
+	}
+	if (node_pool.at(node).node_type as int) == N_func_call {
+		return node_pool.at(node).type_
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const int inner = node_pool.at(node).access
+		if (node_pool.at(inner).node_type as int) == N_access_func {
+			return node_pool.at(inner).type_
+		}
+	}
+	return 0
+}
+
+// Nullable scalar support (shared by both backends).
+//
+// A nullable scalar (`bool?`, `int?`, `uint64?`, `float?`, `char?`, …) is
+// stored as the scalar value itself alongside a companion boolean flag named
+// `<slot>_has` (mirroring the nullable-struct convention in
+// `nullable_struct.ts`) — `null` is represented by the flag being 0.
+//
+// Scalars cannot use an in-band representation: `0`/`false` are real values,
+// so `null == 0` conflates them. Nullable `string` (in-band fat zero) and
+// nullable `func`/class values (null pointer) keep their in-band null and
+// are NOT nullable scalars.
+//
+// The same holds for a nullable SIMPLE enum (`Color?`) or bitset
+// (`Permissions?`): the in-band zero (the first case's tag 0 / an empty
+// bitset) is a real value, so `null` needs the companion flag. Enum-with-data
+// and generic template enums are NOT nullable scalars — the checker rejects
+// `?` on enums with associated data, so every nullable enum that reaches the
+// backends is simple.
+// True if the TYPE NAME is a built-in scalar, simple enum, or bitset — the
+//  shapes that get the `<slot>_has` flag when nullable.
+pub func is_nullable_scalar_name = (int name, int tables, out bool) {
+	if !has_name(name) {
+		return false
+	}
+	const info = get_built_in_type(name)
+	if info != 0 {
+		return (built_in_type_info_pool.at(info).kind as int) != N_string && (built_in_type_info_pool.at(info).kind as int) != N_func
+	}
+	// Non-built-in name: a registered simple enum or bitset gets the same
+	// flag treatment (`?` on enums with associated data is a checker error).
+	const enum_node = is_nullable_scalar_name__find_last(status_pool.at(tables).enums, name)
+	if enum_node != 0 {
+		return !enum_node_has_associated_data(enum_node)
+	}
+	return is_nullable_scalar_name__some(status_pool.at(tables).bitsets, name)
+}
+
+pub func is_nullable_scalar_name__find_last = (int list, int name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (name == (node_pool.at(e).name as int) || name == (node_extra_pool.at(e).source_name as int)) && !node_extra_pool.at(e).is_generic {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func is_nullable_scalar_name__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if name == (node_pool.at(b).name as int) || name == (node_extra_pool.at(b).source_name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// True if `type` is a nullable built-in scalar, simple enum, or bitset.
+pub func is_nullable_scalar_type = (int type_, int tables, out bool) {
+	if !type_pool.at(type_).is_nullable {
+		return false
+	}
+	if type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || (type_pool.at(type_).storage_kind as int) == N_view {
+		return false
+	}
+	if type_pool.at(type_).is_pointer {
+		return false
+	}
+	return is_nullable_scalar_name(type_pool.at(type_).name, tables)
+}
+
+// Storage width in bytes of the scalar half of a nullable scalar slot.
+pub func nullable_scalar_bytes = (int type_, out int) {
+	var kept = NO_INT
+	return (if keep(
+		ref kept,
+		built_in_type_info_pool.at(get_built_in_type(type_pool.at(type_).name)).bytes,
+	) != NO_INT -> kept else -> 8)
+}
+
+// True if `type` is a nullable struct (see nullable_struct.ts) or nullable scalar.
+pub func is_nullable_flagged_type = (int type_, int status, out bool) {
+	if !type_pool.at(type_).is_nullable {
+		return false
+	}
+	if (type_pool.at(type_).name as int) == N_string {
+		return false
+	}
+	if (type_pool.at(type_).name as int) == N_func {
+		return false
+	}
+	return is_nullable_scalar_type(
+		type_,
+		status,
+	) || is_nullable_flagged_type__find(structs_named(status_pool.at(status).structs, type_pool.at(type_).name)) != 0
+}
+
+pub func is_nullable_flagged_type__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !node_extra_pool.at(s).is_class && !struct_node_pool.at(s).is_simple_type {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}

@@ -1,0 +1,746 @@
+import System
+import build_aarch64
+import build_js
+import check::utils
+import nodes
+import runtime
+
+// AST → NIR lowering (see nir.ts for the contract). One direction, one
+// place: every mapping decision lives here so analyses downstream never
+// re-guess AST shapes. Unmodeled constructs become `other` IR variants and
+// are recorded into `unknown_kinds`, keeping blind spots loud instead of
+// silent.
+// Mirrors the identifier rules the historical scans used (func_flow.ts).
+pub func is_identifier_like = (int val, out bool) {
+	return mixed.kind_at(val) == N_string && mixed.length(val) > 0 && !regexes.test(
+		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		strs.text(mixed.text_place(val)),
+	) && !strs.text(mixed.text_place(val)).starts_with("\"") && !strs.text(mixed.text_place(val)).starts_with("'") && !mixed.says_at(val, N_true) && !mixed.says_at(val, N_false) && !mixed.says_at(val, N_null) && !mixed.says_at(val, N_self) && !mixed.says_at(val, N_as)
+}
+
+pub func record_unknown = (int ctx, int node) {
+	if node != 0 && node_pool.at(node).node_type != 0 {
+		const unused = dicts.add_id(lower_ctx_pool.at(ctx).coverage, node_pool.at(node).node_type)
+	}
+}
+
+// Lower a STATEMENT LIST (branch bodies, loop bodies, the fn body).
+pub func block = (int ctx, int stmts, out int) {
+	const out_ = ints.new()
+	if stmts == 0 {
+		return out_
+	}
+	var i = 0
+	while i < ints.length(stmts); i += 1 {
+		const s = ints.at(stmts, i)
+		// An `unsafe { ... }` block is a pure checker-level scope: its
+		// statements flatten into the enclosing list (the emitter builds them
+		// in order anyway).
+		if (node_pool.at(s).node_type as int) == N_unsafe {
+			var brief1 = LentInts(id = 0)
+			const unused = ints.extend(
+				out_,
+				brief1.hold(block(ctx, node_shared_pool.at(s).statements)),
+			)
+			continue
+		}
+		ints.push(out_, stmt__nir_from_ast(ctx, s))
+	}
+	return out_
+}
+
+pub func stmt__nir_from_ast = (int ctx, int n, out int) {
+	var kept = 0
+	match (node_pool.at(n).node_type as int) {
+		case N_declare {
+			return declare_stmt(ctx, n)
+		}
+		case N_assign {
+			return assign_stmt(ctx, n)
+		}
+		case N_return {
+			{
+				const ret = n
+				return make_nir_stmt_base(
+					kind = N_return,
+					node = n,
+					value = (if node_pool.at(ret).value != 0 -> expr__nir_from_ast(
+						ctx,
+						node_pool.at(ret).value,
+					) else -> 0),
+				)
+			}
+		}
+		case N_break {
+			return make_nir_stmt_base_kind_node(kind = N_break, node = n)
+		}
+		case N_continue {
+			return make_nir_stmt_base_kind_node(kind = N_continue, node = n)
+		}
+		case N_panic, N_todo {
+			return make_nir_stmt_base_2(
+				kind = N_exit,
+				node = n,
+				message = (if node_extra_pool.at(n).message != 0 -> strs.text(node_extra_pool.at(n).message).copy() else -> NO_STR.copy()),
+			)
+		}
+		case N_if {
+			{
+				const iff = n
+				return make_nir_stmt_base_3(
+					kind = N_if,
+					node = n,
+					cond = expr__nir_from_ast(ctx, node_shared_pool.at(iff).condition),
+					then_branch = block(
+						ctx,
+						node_shared_pool.at((if_else_node_pool.at(iff).if_branch as int)).statements,
+					),
+					else_branch = block(
+						ctx,
+						node_shared_pool.at((node_shared_pool.at(iff).else_branch as int)).statements,
+					),
+				)
+			}
+		}
+		case N_while {
+			{
+				const wh = n
+				return make_nir_stmt_base_4(
+					kind = N_while,
+					node = n,
+					cond = expr__nir_from_ast(ctx, node_shared_pool.at(wh).condition),
+					body = block(ctx, node_shared_pool.at(wh).statements),
+					update = (if node_extra_pool.at(wh).update != 0 -> stmt__nir_from_ast(
+						ctx,
+						node_extra_pool.at(wh).update,
+					) else -> 0),
+				)
+			}
+		}
+		case N_for {
+			{
+				const f = n
+				return make_nir_stmt_base_5(
+					kind = N_for,
+					node = n,
+					item_name = (if node_pool.at((for_loop_node_pool.at(f).item as int)).value_text != 0 -> (node_pool.at((for_loop_node_pool.at(f).item as int)).value_text as int) else -> 1),
+					list = (if for_loop_node_pool.at(f).list != 0 -> expr__nir_from_ast(
+						ctx,
+						for_loop_node_pool.at(f).list,
+					) else -> 0),
+					body = block(ctx, node_shared_pool.at(f).statements),
+					update = (if node_extra_pool.at(f).update != 0 -> stmt__nir_from_ast(
+						ctx,
+						node_extra_pool.at(f).update,
+					) else -> 0),
+				)
+			}
+		}
+		case N_switch, N_match {
+			{
+				if (node_pool.at(n).node_type as int) == N_switch {
+					const sw = n
+					return make_nir_stmt_base_6(
+						kind = N_switch_match,
+						node = n,
+						scrutinee = 0,
+						arms = stmt__nir_from_ast__map(node_extra_pool.at(sw).cases_list, ctx),
+						otherwise = (if node_shared_pool.at(sw).else_branch != 0 -> block(
+							ctx,
+							node_shared_pool.at((node_shared_pool.at(sw).else_branch as int)).statements,
+						) else -> 0),
+					)
+				}
+				const m = n
+				return make_nir_stmt_base_6(
+					kind = N_switch_match,
+					node = n,
+					scrutinee = (if node_pool.at(m).value != 0 -> expr__nir_from_ast(
+						ctx,
+						node_pool.at(m).value,
+					) else -> 0),
+					arms = stmt__nir_from_ast__map_2(node_extra_pool.at(m).cases_list, ctx),
+					otherwise = (if node_shared_pool.at(m).else_branch != 0 -> block(
+						ctx,
+						node_shared_pool.at((node_shared_pool.at(m).else_branch as int)).statements,
+					) else -> 0),
+				)
+			}
+		}
+		case N_let {
+			{
+				// Arrow arms (`case X -> target = value` in match/switch/if) parse
+				// the assignment as a LET wrapping an assign EXPRESSION; lower it
+				// as the assign KIND so the arm's traffic is visible and the
+				// function stays NIR-eligible. Any other let rides the eval path.
+				const int inner = node_pool.at(n).value
+				if inner != 0 && (node_pool.at(inner).node_type as int) == N_assign {
+					return assign_stmt(ctx, inner)
+				}
+				return make_nir_stmt_base_7(
+					kind = N_eval,
+					node = n,
+					expr = expr__nir_from_ast(ctx, n),
+				)
+			}
+		}
+		case N_spawn {
+			{
+				const sp = n
+				return make_nir_stmt_base_8(
+					kind = N_spawn,
+					node = n,
+					call = expr__nir_from_ast(ctx, node_extra_pool.at(sp).call),
+				)
+			}
+		}
+		case N_async_block {
+			return make_nir_stmt_base_9(
+				kind = N_async_block,
+				node = n,
+				body = block(ctx, node_shared_pool.at(n).statements),
+			)
+		}
+		case N_block {
+			// A bare nested block: its statements lower inline (the emitter
+			// wraps them in the language-level scope frame).
+			return make_nir_stmt_base_9(
+				kind = N_block,
+				node = n,
+				body = block(ctx, node_shared_pool.at(n).statements),
+			)
+		}
+		case N_raw {
+			return make_nir_stmt_base_10(
+				kind = N_raw,
+				node = n,
+				code = "\{mixed.show((if keep(ref kept, any_value(mixed.node(n))) != 0 -> kept else -> mixed.text_at(1)))}",
+			)
+		}
+		case N_func {
+			{
+				const f2 = n
+				var brief1 = LentInts(id = 0)
+				return make_nir_stmt_base_11(
+					kind = N_nested_func,
+					node = n,
+					name = (node_pool.at(f2).name as int),
+					label_name = (function_node_pool.at(f2).label_name as int),
+					params = stmt__nir_from_ast__map_3((if node_shared_pool.at(f2).params != 0 -> (node_shared_pool.at(f2).params as int) else -> brief1.hold(ints.new()))),
+					body = (if (function_node_pool.at(f2).has_body as int) == TRI_FALSE -> ints.new() else -> block(
+						ctx,
+						node_shared_pool.at(f2).statements,
+					)),
+				)
+			}
+		}
+		case N_struct, N_class, N_trait, N_enum, N_bitset, N_extend {
+			{
+				// Type declarations carry no executable statements: the block loop
+				// skips them before dispatch (struct/trait/enum/bitset) or they emit
+				// nothing (class/extend — `extend` bodies were merged into the
+				// target struct during check). They lower to `opaque` WITHOUT
+				// recording into `unknown_kinds`: their IR entries are never
+				// consumed by the emitter, so they must not force the fallback.
+				// Bodies are deliberately not descended — matching the historical
+				// scans and keeping promotion inputs byte-stable.
+				return make_nir_stmt_base_kind_node(kind = N_opaque, node = n)
+			}
+		}
+		case _ {
+			{
+				// Expression-shaped statements (bare calls, non-assign lets) carry
+				// traffic and lower to eval; anything genuinely unmapped surfaces
+				// as opaque.
+				if is_expr_node(n) {
+					return make_nir_stmt_base_7(
+						kind = N_eval,
+						node = n,
+						expr = expr__nir_from_ast(ctx, n),
+					)
+				}
+				record_unknown(ctx, n)
+				return make_nir_stmt_base_kind_node(kind = N_opaque, node = n)
+			}
+		}
+	}
+	return 0
+}
+
+pub func stmt__nir_from_ast__map = (int list, int ctx, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		ints.push(
+			made,
+			make_nir_arm_condition_branch(
+				condition = (if node_shared_pool.at(c).condition != 0 -> expr__nir_from_ast(
+					ctx,
+					node_shared_pool.at(c).condition,
+				) else -> 0),
+				branch = block(
+					ctx,
+					node_shared_pool.at((node_extra_pool.at(c).branch as int)).statements,
+				),
+			),
+		)
+	}
+	return made
+}
+
+pub func stmt__nir_from_ast__map_2 = (int list, int ctx, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		ints.push(
+			made,
+			make_nir_arm_condition_branch(
+				condition = (if node_extra_pool.at(c).match_value != 0 -> expr__nir_from_ast(
+					ctx,
+					node_extra_pool.at(c).match_value,
+				) else -> 0),
+				branch = block(
+					ctx,
+					node_shared_pool.at((node_extra_pool.at(c).branch as int)).statements,
+				),
+			),
+		)
+	}
+	return made
+}
+
+pub func stmt__nir_from_ast__map_3 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		ints.push(
+			made,
+			make_name_type_is_variadic_rec_name_type_(
+				name = (node_pool.at(p).name as int),
+				type_ = (node_pool.at(p).type_ as int),
+			),
+		)
+	}
+	return made
+}
+
+// Lower an AssignmentNode — statement-level, or let-wrapped (arrow arms).
+pub func assign_stmt = (int ctx, int a, out int) {
+	return make_nir_stmt_base_12(
+		kind = N_assign,
+		node = a,
+		target = expr__nir_from_ast(ctx, node_pool.at(a).left_value),
+		rhs = expr__nir_from_ast(ctx, node_pool.at(a).right_value),
+		operator = (if assignment_node_pool.at(a).operator != 0 -> (assignment_node_pool.at(a).operator as int) else -> 0),
+		swap_ = (if node_extra_pool.at(a).swap_ != 0 -> expr__nir_from_ast(
+			ctx,
+			node_extra_pool.at(a).swap_,
+		) else -> 0),
+	)
+}
+
+pub func declare_stmt = (int ctx, int d, out int) {
+	const int t = node_pool.at(d).type_
+	const info = make_nir_declare_info(
+		name = (node_pool.at(d).name as int),
+		key = strs.place("\{strs.text(node_pool.at(d).name)}@\{bump(ref lower_ctx_pool.edit(ctx).decl_counter, 1)}"),
+		type_ = t,
+		modifiers = make_type(
+			is_array = type_is_array(t) == TRI_TRUE,
+			is_view = type_is_view(t) == TRI_TRUE,
+			is_ref = type_pool.at(t).is_ref,
+			is_nullable = type_pool.at(t).is_nullable,
+		),
+		init = (if node_pool.at(d).value != 0 -> expr__nir_from_ast(
+			ctx,
+			node_pool.at(d).value,
+		) else -> 0),
+		swap_ = (if node_extra_pool.at(d).swap_ != 0 -> expr__nir_from_ast(
+			ctx,
+			node_extra_pool.at(d).swap_,
+		) else -> 0),
+		node = d,
+	)
+	return make_nir_stmt_base_13(kind = N_declare, node = d, decl = info)
+}
+
+pub func is_expr_node = (int n, out bool) {
+	match (node_pool.at(n).node_type as int) {
+		case N_value, N_op, N_grouped, N_cast, N_let, N_access, N_access_field, N_access_func, N_func_call, N_range, N_array {
+			return true
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func call_facts = (int ctx, int call, out int) {
+	var brief1 = LentInts(id = 0)
+	const args = call_facts__map(
+		(if node_shared_pool.at(call).params != 0 -> (node_shared_pool.at(call).params as int) else -> brief1.hold(ints.new())),
+		ctx,
+	)
+	const swaps = ints.new()
+	const int swap_map = node_extra_pool.at(call).swap_params
+	if swap_map != 0 {
+		var entry = dicts.next(swap_map, -1)
+		while entry >= 0; entry = dicts.next(swap_map, entry) {
+			const v = dicts.value(swap_map, entry)
+			ints.push(swaps, expr__nir_from_ast(ctx, v))
+		}
+	}
+	return make_args_facts_rec_args_facts(
+		args = args,
+		facts = make_nir_call_facts(
+			args = args,
+			ref_arg_indices = ints.duplicate(node_extra_pool.at(call).ref_param_indices),
+			swap_exprs = swaps,
+		),
+	)
+}
+
+pub func call_facts__map = (int list, int ctx, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		ints.push(made, expr__nir_from_ast(ctx, p))
+	}
+	return made
+}
+
+pub func expr__nir_from_ast = (int ctx, int n, out int) {
+	if n == 0 || n == 0 {
+		return make_kind_node_name_rec(
+			kind = N_leaf,
+			node = (if n != 0 -> n else -> make_node_12()),
+			name = 0,
+		)
+	}
+	match (node_pool.at(n).node_type as int) {
+		case N_value {
+			{
+				const val = any_value(mixed.node(n))
+				// `self` IS carried as a leaf name: traffic deliberately ignores it
+				// (count() filters non-identifier-likes — promotion inputs stay
+				// byte-stable), but the CFG needs it as a path ROOT so a field
+				// write (`self.len = x`) is an honest may-def instead of a
+				// whole-universe liveness barrier (the stage-2 receipt: every
+				// method that touched a scalar field poisoned all of its liveness).
+				return make_kind_node_name_rec(
+					kind = N_leaf,
+					node = n,
+					name = (if is_identifier_like(val) -> mixed.text_place(val) else -> (if mixed.says_at(
+						val,
+						N_self,
+					) -> N_self else -> 0)),
+				)
+			}
+		}
+		case N_op {
+			{
+				const op = n
+				return make_kind_node_name_rec_2(
+					kind = N_binary,
+					node = n,
+					left = expr__nir_from_ast(ctx, node_pool.at(op).left_value),
+					right = expr__nir_from_ast(ctx, node_pool.at(op).right_value),
+				)
+			}
+		}
+		case N_range {
+			return make_kind_node_name_rec_2(
+				kind = N_binary,
+				node = n,
+				left = expr__nir_from_ast(ctx, node_pool.at(n).left_value),
+				right = expr__nir_from_ast(ctx, node_pool.at(n).right_value),
+			)
+		}
+		case N_grouped, N_cast, N_let {
+			{
+				const inner = (if (node_pool.at(n).node_type as int) == N_cast -> (node_pool.at(n).value as int) else -> (if (node_pool.at(n).node_type as int) == N_grouped -> (node_pool.at(n).value as int) else -> (node_pool.at(n).value as int)))
+				return make_kind_node_name_rec_3(
+					kind = N_wrap,
+					node = n,
+					inner = (if inner != 0 -> expr__nir_from_ast(ctx, inner) else -> 0),
+				)
+			}
+		}
+		case N_array {
+			var brief1 = LentInts(id = 0)
+			return make_kind_node_name_rec_4(
+				kind = N_call,
+				node = n,
+				callee = N_3028,
+				facts = make_nir_call_facts(
+					args = expr__nir_from_ast__map(
+						brief1.hold(mixed.items((if array_values_node_pool.at(n).values != 0 -> mixed.ints(
+							array_values_node_pool.at(n).values,
+							KIND_NODE,
+						) else -> mixed.ints(ints.new(), KIND_NODE)))),
+						ctx,
+					),
+					ref_arg_indices = ints.new(),
+					swap_exprs = ints.new(),
+				),
+			)
+		}
+		case N_func_call {
+			{
+				const parts_ = call_facts(ctx, n)
+				const int args = args_facts_rec_pool.at(parts_).args
+				const int facts = args_facts_rec_pool.at(parts_).facts
+				return make_kind_node_name_rec_4(
+					kind = N_call,
+					node = n,
+					callee = (node_pool.at(n).name as int),
+					facts = with_nir_call_facts_args(copy_nir_call_facts(facts), args),
+				)
+			}
+		}
+		case N_access_func {
+			{
+				const parts_2 = call_facts(ctx, n)
+				const int args2 = args_facts_rec_pool.at(parts_2).args
+				const int facts2 = args_facts_rec_pool.at(parts_2).facts
+				return make_kind_node_name_rec_4(
+					kind = N_call,
+					node = n,
+					callee = (node_pool.at(n).name as int),
+					facts = with_nir_call_facts_args(copy_nir_call_facts(facts2), args2),
+				)
+			}
+		}
+		case N_access {
+			{
+				const acc = n
+				const step_name = (if node_pool.at((node_pool.at(acc).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(acc).access as int)).name).copy() else -> "")
+				if node_pool.at(acc).access != 0 && (node_pool.at((node_pool.at(acc).access as int)).node_type as int) == N_access_func {
+					const parts_3 = call_facts(ctx, node_pool.at(acc).access)
+					const int args3 = args_facts_rec_pool.at(parts_3).args
+					const int facts3 = args_facts_rec_pool.at(parts_3).facts
+					return make_kind_node_name_rec_5(
+						kind = N_method_call,
+						node = n,
+						receiver = expr__nir_from_ast(ctx, node_pool.at(acc).target),
+						name = (node_pool.at((node_pool.at(acc).access as int)).name as int),
+						facts = with_nir_call_facts_args(copy_nir_call_facts(facts3), args3),
+					)
+				}
+				const steps = ints.with(
+					ints.new(),
+					make_nir_path_step_name_node(
+						name = strs.place(step_name),
+						node = (node_pool.at(acc).access as int),
+					),
+				)
+				return make_kind_node_name_rec_6(
+					kind = N_path,
+					node = n,
+					receiver = expr__nir_from_ast(ctx, node_pool.at(acc).target),
+					steps = steps,
+				)
+			}
+		}
+		case N_if, N_switch, N_match {
+			{
+				// Control flow in VALUE position (`var k = match len { … }`,
+				// `return if c { a } else { b }`). The emission side routes the
+				// ORIGINAL node through build_node, whose join-slot machinery (the
+				// same builders the AST walk used) stores each arm's value into
+				// `status.return_assign`; the arms ride the IR for liveness.
+				if (node_pool.at(n).node_type as int) == N_if {
+					const iff = n
+					return make_kind_node_name_rec_7(
+						kind = N_flow,
+						node = n,
+						scrutinee = 0,
+						arms = ints.with(
+							ints.new(),
+							make_nir_arm_condition_branch(
+								condition = (if node_shared_pool.at(iff).condition != 0 -> expr__nir_from_ast(
+									ctx,
+									node_shared_pool.at(iff).condition,
+								) else -> 0),
+								branch = block(
+									ctx,
+									node_shared_pool.at((if_else_node_pool.at(iff).if_branch as int)).statements,
+								),
+							),
+						),
+						otherwise = (if node_shared_pool.at(iff).else_branch != 0 -> block(
+							ctx,
+							node_shared_pool.at((node_shared_pool.at(iff).else_branch as int)).statements,
+						) else -> 0),
+					)
+				}
+				if (node_pool.at(n).node_type as int) == N_switch {
+					const sw = n
+					return make_kind_node_name_rec_7(
+						kind = N_flow,
+						node = n,
+						scrutinee = 0,
+						arms = stmt__nir_from_ast__map(node_extra_pool.at(sw).cases_list, ctx),
+						otherwise = (if node_shared_pool.at(sw).else_branch != 0 -> block(
+							ctx,
+							node_shared_pool.at((node_shared_pool.at(sw).else_branch as int)).statements,
+						) else -> 0),
+					)
+				}
+				const m = n
+				return make_kind_node_name_rec_7(
+					kind = N_flow,
+					node = n,
+					scrutinee = (if node_pool.at(m).value != 0 -> expr__nir_from_ast(
+						ctx,
+						node_pool.at(m).value,
+					) else -> 0),
+					arms = stmt__nir_from_ast__map_2(node_extra_pool.at(m).cases_list, ctx),
+					otherwise = (if node_shared_pool.at(m).else_branch != 0 -> block(
+						ctx,
+						node_shared_pool.at((node_shared_pool.at(m).else_branch as int)).statements,
+					) else -> 0),
+				)
+			}
+		}
+		case N_null_access {
+			{
+				// ERRORS_PLAN: `a?.b` lowers as a wrap of its target — the reads
+				// ride the IR, and the CONSUMER (`??` or a null comparison) emits
+				// the chain's hop tests + guarded value path itself.
+				const na = n
+				return make_kind_node_name_rec_3(
+					kind = N_wrap,
+					node = n,
+					inner = (if node_pool.at(na).target != 0 -> expr__nir_from_ast(
+						ctx,
+						node_pool.at(na).target,
+					) else -> 0),
+				)
+			}
+		}
+		case N_spawn {
+			{
+				// `var t = spawn f(x)` — a task handle is a VALUE. The wrapped call
+				// rides whole (its facts carry the arg reads for liveness).
+				return make_kind_node_name_rec_8(
+					kind = N_spawn,
+					node = n,
+					call = expr__nir_from_ast(ctx, node_extra_pool.at(n).call),
+				)
+			}
+		}
+		case N_anon_struct {
+			{
+				// A base-bearing literal (`[ .. <base>, f = v ]`) lowers as a wrap
+				// of its base: the base's reads ride the IR, and the emitter routes
+				// the node back to build_node — which emits the base copy plus the
+				// override field stores. Override value reads stay with the node,
+				// exactly like the retired `T(...) + [ ... ]` form's
+				// `field_overrides`.
+				const anon = n
+				return make_kind_node_name_rec_3(
+					kind = N_wrap,
+					node = n,
+					inner = (if anon_struct_node_pool.at(anon).base != 0 -> expr__nir_from_ast(
+						ctx,
+						anon_struct_node_pool.at(anon).base,
+					) else -> 0),
+				)
+			}
+		}
+		case N_func {
+			{
+				// A function used as a VALUE: `var func (int) handler { … }`
+				// declares a function-typed variable whose value is the
+				// FunctionNode. The seam routes build_node to it — which builds
+				// the function (label + body) exactly as the AST walk did. A
+				// function reference reads no storage, so it carries no name.
+				return make_kind_node_name_rec(kind = N_leaf, node = n, name = 0)
+			}
+		}
+		case _ {
+			{
+				// Field-read chains and destructures reachable in value position.
+				if (node_pool.at(n).node_type as int) == N_access_field {
+					return make_kind_node_name_rec_6(
+						kind = N_path,
+						node = n,
+						receiver = make_kind_node_name_rec(kind = N_leaf, node = n, name = 0),
+						steps = ints.with(
+							ints.new(),
+							make_nir_path_step_name_node(
+								name = (node_pool.at(n).name as int),
+								node = n,
+							),
+						),
+					)
+				}
+				// `p[i]` — a raw-pointer element read (unsafe code). Lowers as a
+				// binary expression (target, index) so traffic/liveness see both
+				// reads; the emitter routes the node back to build_index_node.
+				if (node_pool.at(n).node_type as int) == N_index {
+					const idx = n
+					return make_kind_node_name_rec_2(
+						kind = N_binary,
+						node = n,
+						left = expr__nir_from_ast(ctx, node_pool.at(idx).target),
+						right = expr__nir_from_ast(ctx, node_extra_pool.at(idx).index),
+					)
+				}
+				record_unknown(ctx, n)
+				return make_kind_node_name_rec_kind_node(kind = N_other, node = n)
+			}
+		}
+	}
+	return 0
+}
+
+pub func expr__nir_from_ast__map = (int list, int ctx, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		ints.push(made, expr__nir_from_ast(ctx, mixed.as_node(v)))
+	}
+	return made
+}
+
+// Lower a checked function to NIR. `unknown_kinds` reports AST node types
+// that had no NIR mapping and surfaced as `other`/`opaque` variants — tests
+// assert this stays EMPTY over real programs.
+pub func lower_function = (int func_, out int) {
+	const coverage = dicts.brief(dicts.new())
+	const ctx = make_lower_ctx_coverage_decl_counter(coverage = coverage, decl_counter = 0)
+	const body = block(ctx, node_shared_pool.at(func_).statements)
+	var brief1 = LentInts(id = 0)
+	return make_nir_function(
+		name = (if node_pool.at(func_).name != 0 -> (node_pool.at(func_).name as int) else -> 1),
+		label_name = (function_node_pool.at(func_).label_name as int),
+		params = lower_function__map((if node_shared_pool.at(func_).params != 0 -> (node_shared_pool.at(func_).params as int) else -> brief1.hold(ints.new()))),
+		body = body,
+		unknown_kinds = coverage,
+	)
+}
+
+pub func lower_function__map = (int list, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		ints.push(
+			made,
+			make_name_type_is_variadic_rec(
+				name = (node_pool.at(p).name as int),
+				type_ = (node_pool.at(p).type_ as int),
+				is_variadic = parameter_node_pool.at(p).is_variadic,
+			),
+		)
+	}
+	return made
+}

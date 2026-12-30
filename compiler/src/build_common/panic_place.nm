@@ -1,0 +1,104 @@
+import System
+import runtime
+
+pub var places_of = 0
+
+pub func init_build_common_panic_place = () {
+	places_of = dicts.new()
+}
+
+// Where a panic at offset `start` is, as `src/main.nm:12`. Undefined for the
+// System library's own panics: its caller's line is the useful one, which only
+// a debug build knows (library_call_places.ts).
+pub func panic_place = (int root, int start, out string) {
+	const places = places_in(root)
+	const position = debug_line_map_lookup(places_pool.at(places).lines, start)
+	if position == 0 || dicts.has_id(
+		places_pool.at(places).library_files,
+		source_position_pool.at(position).file,
+	) {
+		return NO_STR.copy()
+	}
+	return place_text(
+		strs.text(source_position_pool.at(position).file).copy(),
+		source_position_pool.at(position).line,
+	)
+}
+
+// The System library's files, by absolute path.
+pub func library_files = (int root, out int) {
+	var kept = 0
+	return (if keep(
+		ref kept,
+		places_pool.at(places_in(root)).library_files,
+	) != 0 -> kept else -> dicts.brief(dicts.new()))
+}
+
+// A file under the working directory is named relative to it, and any other by
+//  its last part, so a program doesn't hold the path of someone's home folder.
+pub func place_text = (string file, int line, out string) {
+	const relative = path_relative(strs.place(working_folder()), strs.place(file))
+	const outside = relative.starts_with("..") || path_is_absolute(relative)
+	var brief1 = LentStrs(id = 0)
+	const name = (if outside -> path_basename(file) else -> strs.join(
+		brief1.hold(text_split(relative, "/")),
+		"/",
+	))
+	return "\{name}:\{line}"
+}
+
+// What a panic prints after its message, escaped as in a source string.
+pub func place_suffix = (string place_, out string) {
+	return (if has_text(place_) -> "\\n  at \{regexes.replace(regex(195, "[\"\\\\]", "g"), place_, "\\$&")}" else -> "")
+}
+
+pub func places_in = (int root, out int) {
+	var kept = ""
+	if root_node_pool.at(root).source == 0 {
+		return 0
+	}
+	var places = dicts.get_id(places_of, root)
+	if places == 0 {
+		var brief1 = LentStrs(id = 0)
+		const files = (if root_node_pool.at(root).file_paths != 0 -> (root_node_pool.at(root).file_paths as int) else -> brief1.hold(strs.new()))
+		var brief2 = LentStrs(id = 0)
+		places = make_places_lines_library_files(
+			lines = new_debug_line_map(
+				strs.text(root_node_pool.at(root).source).copy(),
+				(if keep_text(ref kept, strs.at(files, 0)) -> strs.place(kept) else -> 0),
+			),
+			library_files = add_strs(
+				dicts.new(),
+				brief2.hold(strs.from_places(places_in__flat_map(
+					node_shared_pool.at(root).statements,
+					files,
+				))),
+			),
+		)
+		const unused = dicts.set_id(places_of, root, places)
+	}
+	return places
+}
+
+pub func places_in__flat_map_each = (int files, int s, mv out List<int>) {
+	const int is_library_ = node_shared_pool.at(s).is_library
+	const file_id = node_shared_pool.at(s).file_id
+	const file = (if is_library_ == TRI_TRUE && file_id != NO_INT -> strs.at(
+		files,
+		file_id,
+	).copy() else -> NO_STR.copy())
+	var brief1 = LentStrs(id = 0)
+	return if has_text(file) -> list_of(strs.place(path_resolve(brief1.hold(strs.with_place(
+		strs.new(),
+		strs.place(file),
+	))))) else -> List<int>()
+}
+
+pub func places_in__flat_map = (int list, int files, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		list_extend(ref made, places_in__flat_map_each(files, ints.at(list, i)))
+	}
+	return mv made
+}

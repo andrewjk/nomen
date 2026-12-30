@@ -1,0 +1,2580 @@
+import System
+import nodes
+import runtime
+
+// Set while `certain_outcome` asks.
+pub var only_certain = false
+
+pub func init_evaluate_const_condition = () {
+	only_certain = false
+}
+
+// Parse a bound expression string of the form `name`, `name + c`, or
+// `name - c` into {base, offset}. Used for symbolic bound implication:
+// `i < base - 5` implies `i < base - 1` (same base, -5 <= -1). Returns
+// undefined for expressions that aren't a single variable plus an offset
+// (e.g. `self.items.cap`).
+pub func parse_offset_expr = (string expr_, out int) {
+	var m = regexes.match(regex(87, "^(\\w+(?:\\.\\w+)*)\\s*-\\s*(\\d+)$", ""), expr_)
+	if m != 0 {
+		return make_base_offset_rec_base_offset(
+			base = strs.place_at(m, 1),
+			offset = number_difference(0, digits_value(strs.at(m, 2), 10)),
+		)
+	}
+	m = strs.renew(m, regexes.match(regex(88, "^(\\w+(?:\\.\\w+)*)\\s*\\+\\s*(\\d+)$", ""), expr_))
+	if m != 0 {
+		return make_base_offset_rec_base_offset(
+			base = strs.place_at(m, 1),
+			offset = digits_value(strs.at(m, 2), 10),
+		)
+	}
+	m = strs.renew(m, regexes.match(regex(89, "^(\\w+(?:\\.\\w+)*)$", ""), expr_))
+	if m != 0 {
+		return make_base_offset_rec_base_offset(base = strs.place_at(m, 1), offset = 0)
+	}
+	return 0
+}
+
+// Symbolic upper-bound implication: does `x < U` (or `x <= U`) guarantee
+// `x < target`? When both are `base ± c` forms with the same base, yes iff
+// U's offset <= target's offset (e.g. `x < len - 5` ⇒ `x < len - 1`).
+pub func upper_implies = (string bound_expr, string target, out bool) {
+	const b = parse_offset_expr(bound_expr)
+	const t = parse_offset_expr(target)
+	if b == 0 || t == 0 {
+		return false
+	}
+	if (base_offset_rec_pool.at(b).base as int) != (base_offset_rec_pool.at(t).base as int) {
+		return false
+	}
+	return base_offset_rec_pool.at(b).offset <= base_offset_rec_pool.at(t).offset
+}
+
+// The largest value `decl` can hold, from literal bounds on it or on the
+// variables it is bounded by (`i < q`, `q <= 16` gives 15).
+pub func literal_ceiling = (int decl, int status, int depth = 0, out int) {
+	var best = NO_INT
+	if stack_value_pool.at(decl).range_upper != NO_INT {
+		literal_ceiling__note(ref best, number_difference(stack_value_pool.at(decl).range_upper, 1))
+	}
+	literal_ceiling__follow(
+		depth,
+		status,
+		decl,
+		ref best,
+		stack_value_pool.at(decl).upper_bound_exprs,
+		1,
+	)
+	literal_ceiling__follow(
+		depth,
+		status,
+		decl,
+		ref best,
+		stack_value_pool.at(decl).upper_bound_inclusive_exprs,
+		0,
+	)
+	return best
+}
+
+pub func literal_ceiling__note = (ref int best, int n) {
+	if n != NO_INT && is_finite_number(n) && (best == NO_INT || number_below(n, best)) {
+		best = n
+	}
+}
+
+pub func literal_ceiling__find_last = (int list, int bound, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (base_offset_rec_pool.at(bound).base as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func literal_ceiling__follow = (
+	int depth,
+	int status,
+	int decl,
+	ref int best,
+	int exprs,
+	int step_
+) {
+	var i = 0
+	while i < strs.length(exprs); i += 1 {
+		const e = strs.at(exprs, i).copy()
+		if regexes.test(regex(67, "^-?\\d+$", ""), e) {
+			literal_ceiling__note(ref best, number_difference(digits_value(e, 10), step_))
+			continue
+		}
+		const bound = (if depth < 3 -> parse_offset_expr(e) else -> 0)
+		const next = (if bound != 0 -> literal_ceiling__find_last(
+			status_pool.at(status).values,
+			bound,
+		) else -> 0)
+		if next == 0 || next == decl {
+			continue
+		}
+		const top = literal_ceiling(next, status, depth + 1)
+		if top != NO_INT {
+			literal_ceiling__note(
+				ref best,
+				number_difference(number_sum(top, base_offset_rec_pool.at(bound).offset), step_),
+			)
+		}
+	}
+}
+
+// `E - d` where `d` is a variable known to be non-negative: returns `E`,
+// which `E - d` is at most. Undefined for any other shape.
+pub func without_nonnegative_term = (string expr_, int status, out string) {
+	const m = regexes.match(regex(90, "^(\\w+(?:\\.\\w+)*)\\s*-\\s*([A-Za-z_]\\w*)$", ""), expr_)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return NO_STR.copy()
+	}
+	const decl = without_nonnegative_term__find_last(status_pool.at(status).values, m)
+	if decl == 0 {
+		return NO_STR.copy()
+	}
+	return (if known_nonnegative(decl) -> strs.at(m, 1).copy() else -> NO_STR.copy())
+}
+
+pub func without_nonnegative_term__find_last = (int list, int m, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == strs.place_at(m, 2) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Does a STRICT upper bound `x < bound_expr` imply `x <= target`? For
+// integers `x < U` is `x <= U - 1`, so it does iff `U - 1 <= T`: the same
+// base with the bound's offset at most one above the target's.
+pub func strict_implies_inclusive = (string bound_expr, string target, out bool) {
+	const both_int = regexes.test(
+		regex(67, "^-?\\d+$", ""),
+		bound_expr,
+	) && regexes.test(regex(67, "^-?\\d+$", ""), target)
+	if both_int {
+		return number_at_most(
+			number_difference(digits_value(bound_expr, 10), 1),
+			digits_value(target, 10),
+		)
+	}
+	const b = parse_offset_expr(bound_expr)
+	const t = parse_offset_expr(target)
+	if b == 0 || t == 0 {
+		return false
+	}
+	if (base_offset_rec_pool.at(b).base as int) != (base_offset_rec_pool.at(t).base as int) {
+		return false
+	}
+	return number_at_most(base_offset_rec_pool.at(b).offset, base_offset_rec_pool.at(t).offset + 1)
+}
+
+// Symbolic lower-bound implication: does `x > L` (or `x >= L`) guarantee
+// `x > target`? Same base iff L's offset >= target's offset.
+pub func lower_implies = (string bound_expr, string target, out bool) {
+	const b = parse_offset_expr(bound_expr)
+	const t = parse_offset_expr(target)
+	if b == 0 || t == 0 {
+		return false
+	}
+	if (base_offset_rec_pool.at(b).base as int) != (base_offset_rec_pool.at(t).base as int) {
+		return false
+	}
+	return base_offset_rec_pool.at(b).offset >= base_offset_rec_pool.at(t).offset
+}
+
+// Does an INCLUSIVE lower bound `x >= bound_expr` imply a STRICT lower
+// relation `x > target`? For integers: `>= E` implies `> T` iff
+// `E >= T + 1` — literal pairs compare numerically (`>= 2` ⟹ `> 1`),
+// symbolic pairs require the same base with bound offset >= target
+// offset + 1 (`>= n + 2` ⟹ `> n + 1`... ⟹ `> n`).
+pub func inclusive_lower_implies_strict = (string bound_expr, string target, out bool) {
+	const both_int = regexes.test(
+		regex(67, "^-?\\d+$", ""),
+		bound_expr,
+	) && regexes.test(regex(67, "^-?\\d+$", ""), target)
+	if both_int {
+		return number_at_most(number_sum(digits_value(target, 10), 1), digits_value(bound_expr, 10))
+	}
+	const b = parse_offset_expr(bound_expr)
+	const t = parse_offset_expr(target)
+	if b == 0 || t == 0 {
+		return false
+	}
+	if (base_offset_rec_pool.at(b).base as int) != (base_offset_rec_pool.at(t).base as int) {
+		return false
+	}
+	return number_at_most(base_offset_rec_pool.at(t).offset + 1, base_offset_rec_pool.at(b).offset)
+}
+
+// The value at the start of `path`. With `in_caller`, not the `self` of the call
+// being checked, which stands for its receiver.
+pub func path_owner = (string path, int status, bool in_caller_, out int) {
+	var brief1 = LentStrs(id = 0)
+	const name = strs.place_at(brief1.hold(text_split(path, ".")), 0)
+	return path_owner__find_last(status_pool.at(status).values, name, in_caller_)
+}
+
+pub func path_owner__find_last = (int list, int name, bool in_caller_, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if name == (stack_value_pool.at(v).name as int) && !(in_caller_ && name == N_self && has_name(stack_value_pool.at(v).alias_of)) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The paths known to equal `path`: each is both at most and at least it.
+pub func equal_paths = (string path, int status, mv out Dict) {
+	var kept = 0
+	var found_ = Dict()
+	var seen = Dict()
+	const list = list_made_reverse(ints.to_list(status_pool.at(status).values))
+	var i = 0
+	while i < list.length; i += 1 {
+		const value = list.at_or(i, 0)
+		// The `self` of the call being checked stands for its receiver, whose
+		// own entry holds the facts. An outer value of the same name is hidden.
+		if ((stack_value_pool.at(value).name as int) == N_self && has_name(stack_value_pool.at(value).alias_of)) || seen.has_id(stack_value_pool.at(value).name) {
+			continue
+		}
+		seen.add_id(stack_value_pool.at(value).name)
+		const int list2 = stack_value_pool.at(value).path_bounds
+		var entry = dicts.next(list2, -1)
+		while entry >= 0; entry = dicts.next(list2, entry) {
+			const key_place = dicts.key_id(list2, entry)
+			const key = strs.text(key_place).copy()
+			const facts = dicts.value(list2, entry)
+			var brief1 = LentStrs(id = 0)
+			const equal = (if keep(
+				ref kept,
+				strs.renew(
+					kept,
+					(if path_bounds_pool.at(facts).upper_inclusive != 0 -> strs.from_places(equal_paths__filter(
+						path_bounds_pool.at(facts).upper_inclusive,
+						facts,
+					)) else -> 0),
+				),
+			) != 0 -> kept else -> brief1.hold(strs.new()))
+			switch {
+				case key == path {
+					var i2 = 0
+					while i2 < strs.length(equal); i2 += 1 {
+						const e_place = strs.place_at(equal, i2)
+						const e = strs.text(e_place).copy()
+						if (base_offset_rec_pool.at(parse_offset_expr(e)).base != 0 && strs.text(base_offset_rec_pool.at(parse_offset_expr(e)).base).contains(".")) {
+							found_.add_id(e_place)
+						}
+					}
+				}
+				case strs.includes_place(equal, strs.find_place(path)) {
+					found_.add_id(key_place)
+				}
+			}
+		}
+	}
+	const unused4 = found_.delete_id(strs.find_place(path))
+	return mv found_
+}
+
+pub func equal_paths__filter = (int list, int facts, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.place_at(list, i)
+		if strs.includes_place(path_bounds_pool.at(facts).lower_inclusive, e) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Whether a condition always holds or never does. `evaluate_const_condition` is
+// asked whether a constraint is met, so it also says false of `a >= 1` when `a`
+// is known to start at 0: some value fails it. An `if` on that may well run.
+pub func certain_outcome = (int node, int status, out int) {
+	const before = only_certain
+	only_certain = true
+	const result = evaluate_const_condition(node, status)
+	const result2 = (if mixed.says_at(result, N_unsafe) -> 0 else -> mixed.as_tri(result))
+	only_certain = before
+	return result2
+}
+
+// Try to evaluate a condition at compile time.
+// Returns `true` if always true, `false` if it can fail (see
+// `certain_outcome`), `undefined` if unknown.
+pub func evaluate_const_condition = (int node, int status, out int) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		return evaluate_value(node, status)
+	}
+	if (node_pool.at(node).node_type as int) == N_op {
+		return evaluate_operation(node, status)
+	}
+	return 0
+}
+
+pub func evaluate_value = (int vn, int status, out int) {
+	if (node_pool.at(vn).value_text as int) == N_true {
+		return mixed.flag(true)
+	}
+	if (node_pool.at(vn).value_text as int) == N_false {
+		return mixed.flag(false)
+	}
+	// Look up const variable
+	const decl = fold__find_last(status_pool.at(status).values, vn)
+	if stack_value_pool.at(decl).const_value != 0 && mixed.kind_at(stack_value_pool.at(decl).const_value) == N_boolean {
+		return stack_value_pool.at(decl).const_value
+	}
+	return 0
+}
+
+pub func evaluate_operation = (int op, int status, out int) {
+	// Check flow-sensitive bounds: if left side is a variable (or field access)
+	// with a known upper/lower bound expression matching the right side,
+	// the comparison is true.
+	// E.g. inside `while j < list.length`, j has upper_bound_expr = "list.length",
+	// so `j < self.length` (where self = list) evaluates to true.
+	// Also handles field accesses: `self.length < self.items.cap` resolves
+	// "self.length" as a variable name and checks its bounds.
+	// Also handles literal < field access: `0 < self.values.cap` resolves
+	// the field access via the recorded buffer cap and evaluates numerically.
+	if (operation_node_pool.at(op).op as int) == N_986 || (operation_node_pool.at(op).op as int) == N_987 || (operation_node_pool.at(op).op as int) == N_988 || (operation_node_pool.at(op).op as int) == N_989 {
+		// `i + 1 > 0` follows from `i >= 0` only if `i + 1` can't wrap.
+		const list = list_of(node_pool.at(op).left_value, node_pool.at(op).right_value)
+		var i = 0
+		while i < list.length; i += 1 {
+			const side = list.at_or(i, 0)
+			if !offset_stays_in_range(side, status) {
+				return 0
+			}
+		}
+		const of_float = compare_float(op, status)
+		if !mixed.says_at(of_float, N_1043) {
+			return of_float
+		}
+		if limits_prove(op, status) {
+			return mixed.flag(true)
+		}
+		// Numeric range path: evaluate the comparison using the variable's
+		// proven numeric interval [lower, upper) and the right side's numeric
+		// value. This handles offset accesses like `arr.at(i - 1)` and loop
+		// bounds that resolve to constants. Returns true/false/undefined; a
+		// strict upper bound that allows the index to equal the length is
+		// "unsafe" (off-by-one OOB).
+		const num = evaluate_operation__evaluate_numeric_comparison(op, status)
+		if mixed.as_flag(num) {
+			return mixed.flag(true)
+		}
+		if mixed.says_at(num, N_unsafe) {
+			return num
+		}
+		// String/flow-bounds evaluation (guards, aliases, exact-length
+		// mirrors, the non-negative shortcut). A flow fact proving the
+		// comparison TRUE beats a numeric false: the numeric side can answer
+		// false from an exact-length fact while a TRANSIENT guard proves the
+		// comparison holds on the evaluated path — the negated left operand
+		// of `||` (`i >= xs.length || xs.at(i) == 7` records `i <
+		// xs.length` for the right operand under short-circuit semantics).
+		// When no flow fact answers, a numeric false is definitive
+		// (provably-out-of-bounds accesses report "not satisfied").
+		// `equal_path` stands in for a right side it is known to equal.
+		const flow_result = evaluate_operation__decide_by_flow(op, status)
+		if flow_result != 0 {
+			return flow_result
+		}
+		// With `hash.length == xs.length`, what is below one is below the other.
+		if (node_pool.at((node_pool.at(op).right_value as int)).node_type as int) == N_access {
+			const right_path = expr_to_string(node_pool.at(op).right_value, status)
+			const list2 = mixed.items((if has_text(right_path) -> mixed.map(
+				dicts.from_dict(equal_paths(right_path, status)),
+				KIND_TEXT,
+			) else -> mixed.ints(ints.new(), KIND_NODE)))
+			const lent_list2 = LentInts(id = list2)
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const path = ints.at(list2, i2)
+				if mixed.as_flag(evaluate_operation__decide_by_flow(
+					op,
+					status,
+					strs.text(mixed.text_place(path)).copy(),
+				)) {
+					return mixed.flag(true)
+				}
+			}
+		}
+		// Literal < field access: `0 < self.values.cap` — resolve the field
+		// access via the recorded buffer cap and evaluate numerically.
+		const left_num = evaluate_numeric_or_bool(node_pool.at(op).left_value, status)
+		const right_num = evaluate_numeric_or_bool(node_pool.at(op).right_value, status)
+		if mixed.kind_at(left_num) == N_number && mixed.kind_at(right_num) == N_number {
+			match (operation_node_pool.at(op).op as int) {
+				case N_986 {
+					return mixed.flag(number_below(
+						mixed.as_number(left_num),
+						mixed.as_number(right_num),
+					))
+				}
+				case N_987 {
+					return mixed.flag(number_at_most(
+						mixed.as_number(left_num),
+						mixed.as_number(right_num),
+					))
+				}
+				case N_988 {
+					return mixed.flag(number_below(
+						mixed.as_number(right_num),
+						mixed.as_number(left_num),
+					))
+				}
+				case N_989 {
+					return mixed.flag(number_at_most(
+						mixed.as_number(right_num),
+						mixed.as_number(left_num),
+					))
+				}
+				case _ {
+				}
+			}
+		}
+		if mixed.same(num, mixed.flag(false)) {
+			return mixed.flag(false)
+		}
+	}
+	if (operation_node_pool.at(op).op as int) == N_990 || (operation_node_pool.at(op).op as int) == N_991 {
+		const parts_ = new_tuple_ss(
+			strs.place(literal_text(node_pool.at(op).left_value, status)),
+			strs.place(literal_text(node_pool.at(op).right_value, status)),
+		)
+		const int a_place = tuple_ss_pool.at(parts_).f0
+		const a = strs.text(a_place).copy()
+		const int b_place = tuple_ss_pool.at(parts_).f1
+		const b = strs.text(b_place).copy()
+		// (Only a constraint's own entries compare: `"a" == "b"` in the code
+		// is left for it to run. Escapes can spell one string two ways.)
+		const is_given = evaluate_operation__some_11(
+			list_of(node_pool.at(op).left_value, node_pool.at(op).right_value),
+			status,
+		)
+		if is_given && has_name(a_place) && has_name(b_place) && (a == b || !"\{a}\{b}".contains("\\")) {
+			return mixed.flag((a == b) == ((operation_node_pool.at(op).op as int) == N_990))
+		}
+	}
+	// Equality against a pinned value: `x == target` is provably satisfied
+	// when x is pinned by matching inclusive bounds (`x <= target && x >=
+	// target`). This is how a return contract `out == 0` propagated onto a
+	// parameter (via collect_return_bounds → upper/lower_bound_inclusive_exprs)
+	// verifies a downstream `i == 0` constraint — strict `<`/`>` bounds can't
+	// express an exact value, only the inclusive pair can.
+	if (operation_node_pool.at(op).op as int) == N_990 || (operation_node_pool.at(op).op as int) == N_991 {
+		// (A path's facts are its own: the lists on `self` hold those of every
+		// field, so `self.xs.length` can't be read off them.)
+		const left_var = evaluate_operation__resolve_var(status, node_pool.at(op).left_value)
+		if has_text(left_var) && evaluate_operation__pinned_by(
+			status,
+			left_var,
+			strs.find_place(expr_to_string(node_pool.at(op).right_value, status)),
+		) {
+			return mixed.flag((operation_node_pool.at(op).op as int) == N_990)
+		}
+		// Symmetric: literal/const on the left, variable on the right.
+		const right_var = evaluate_operation__resolve_var(status, node_pool.at(op).right_value)
+		if has_text(right_var) && evaluate_operation__pinned_by(
+			status,
+			right_var,
+			strs.find_place(expr_to_string(node_pool.at(op).left_value, status)),
+		) {
+			return mixed.flag((operation_node_pool.at(op).op as int) == N_990)
+		}
+		// `x != 0` on a NON-NULLABLE reference-typed value (a class instance, a
+		// `Box<T>` wrapper, a trait handle) is true by construction: the type
+		// system guarantees a constructed value — `Box<T>?` / `Class?` is the
+		// nullable spelling, and the zero representation is only reachable
+		// through it. Discharge the constraint from the declared type (e.g.
+		// `HandleBuffer.store`'s `mv T val: val != 0` slot precondition, called
+		// with a non-nullable box donor).
+		if (operation_node_pool.at(op).op as int) == N_991 {
+			if (evaluate_operation__nonnull_reference(
+				status,
+				left_var,
+			) && evaluate_operation__zero_side(strs.find_place(expr_to_string(node_pool.at(op).right_value, status)))) || (evaluate_operation__nonnull_reference(status, right_var) && evaluate_operation__zero_side(strs.find_place(expr_to_string(node_pool.at(op).left_value, status)))) {
+				return mixed.flag(true)
+			}
+			// `n != 0` on an integer — the divisor contract on `/` and `%`:
+			// discharge from a recorded non-zero guard fact (`if n != 0 { … }`,
+			// a `while n != 0` body), or from numeric bounds that IMPLY
+			// non-zero (`n > 0` ⇒ ≥ 1; `n >= 1`; `n < 0` ⇒ ≤ -1; `n <= -1`).
+			// Bounds are consulted numerically only: a symbolic bound
+			// ("list.length") proves a length non-negative, not an arbitrary
+			// int non-zero, so it stays conservative (undefined).
+			if (has_text(left_var) && evaluate_operation__is_int_zero(strs.find_place(expr_to_string(
+				node_pool.at(op).right_value,
+				status,
+			))) && evaluate_operation__nonzero_discharge(status, left_var)) || (has_text(right_var) && evaluate_operation__is_int_zero(strs.find_place(expr_to_string(node_pool.at(op).left_value, status))) && evaluate_operation__nonzero_discharge(status, right_var)) {
+				return mixed.flag(true)
+			}
+		}
+	}
+	// Two lengths (`b.length == a.length`): the same path on both sides, or
+	// both inequalities known.
+	if (operation_node_pool.at(op).op as int) == N_990 && ((node_pool.at((node_pool.at(op).left_value as int)).node_type as int) == N_access || (node_pool.at((node_pool.at(op).right_value as int)).node_type as int) == N_access) {
+		const path2 = expr_to_string(node_pool.at(op).left_value, status)
+		if has_text(path2) && path2 == expr_to_string(node_pool.at(op).right_value, status) {
+			return mixed.flag(true)
+		}
+		const sides = evaluate_operation__map(
+			tuple_ss_as_array(new_tuple_ss(N_987, N_989)),
+			op,
+			status,
+		)
+		if sides.contains(mixed.flag(false)) {
+			return mixed.flag(false)
+		}
+		return (if evaluate_operation__every(sides) -> mixed.flag(true) else -> 0)
+	}
+	// Three-valued logic for && and ||: only need both sides resolved for true &&
+	// true; a single false makes && false; a single true makes || true.
+	// A provable off-by-one ("unsafe") on either side propagates out,
+	// since an OOB-guarding constraint that's provably unsafe must reject.
+	if (operation_node_pool.at(op).op as int) == N_985 || (operation_node_pool.at(op).op as int) == N_984 {
+		const left = evaluate_const_condition(node_pool.at(op).left_value, status)
+		const right = evaluate_const_condition(node_pool.at(op).right_value, status)
+		if (operation_node_pool.at(op).op as int) == N_985 {
+			if mixed.same(left, mixed.flag(false)) || mixed.same(right, mixed.flag(false)) {
+				return mixed.flag(false)
+			}
+			if mixed.says_at(left, N_unsafe) || mixed.says_at(right, N_unsafe) {
+				return mixed.text_at(N_unsafe)
+			}
+			if mixed.as_flag(left) && mixed.as_flag(right) {
+				return mixed.flag(true)
+			}
+			return 0
+		} else {
+			if mixed.as_flag(left) || mixed.as_flag(right) {
+				return mixed.flag(true)
+			}
+			if mixed.same(left, mixed.flag(false)) && mixed.same(right, mixed.flag(false)) {
+				return mixed.flag(false)
+			}
+			if mixed.says_at(left, N_unsafe) || mixed.says_at(right, N_unsafe) {
+				return mixed.text_at(N_unsafe)
+			}
+			return 0
+		}
+	}
+	// Check if left side is a variable with range bounds (from for-loop)
+	if (node_pool.at((node_pool.at(op).left_value as int)).node_type as int) == N_value {
+		const int vn = node_pool.at(op).left_value
+		const decl = fold__find_last(status_pool.at(status).values, vn)
+		if decl != 0 && (stack_value_pool.at(decl).range_lower != NO_INT || stack_value_pool.at(decl).range_upper != NO_INT) {
+			const right_val = evaluate_numeric_or_bool(node_pool.at(op).right_value, status)
+			if right_val != 0 && mixed.kind_at(right_val) == N_number {
+				return mixed.tri(evaluate_operation__evaluate_range_bound(
+					decl,
+					operation_node_pool.at(op).op,
+					mixed.as_number(right_val),
+				))
+			}
+		}
+	}
+	const left2 = evaluate_numeric_or_bool(node_pool.at(op).left_value, status)
+	const right2 = evaluate_numeric_or_bool(node_pool.at(op).right_value, status)
+	if left2 == 0 || right2 == 0 {
+		return 0
+	}
+	match (operation_node_pool.at(op).op as int) {
+		case N_986 {
+			return mixed.flag(number_below(mixed.as_number(left2), mixed.as_number(right2)))
+		}
+		case N_988 {
+			return mixed.flag(number_below(mixed.as_number(right2), mixed.as_number(left2)))
+		}
+		case N_987 {
+			return mixed.flag(number_at_most(mixed.as_number(left2), mixed.as_number(right2)))
+		}
+		case N_989 {
+			return mixed.flag(number_at_most(mixed.as_number(right2), mixed.as_number(left2)))
+		}
+		case N_990 {
+			return mixed.flag(mixed.same(left2, right2))
+		}
+		case N_991 {
+			return mixed.flag(!mixed.same(left2, right2))
+		}
+		case _ {
+			return 0
+		}
+	}
+	// Evaluate a comparison using numeric intervals so offset accesses
+	// (`arr.at(i - 1)`) and constant-resolvable loop bounds verify.
+	//
+	// Decomposes the left operand into `v + c` (or bare `v`, c = 0) where `v`
+	// is a variable with a known numeric interval [vlo, vhi). The right side is
+	// resolved to a number (literal, const, or fixed array length). Returns
+	// `true`/`false`/`undefined`/`"unsafe"`. Off-by-one: a strict upper bound
+	// (`v + c < len`) is "unsafe" when `max(v) + c == len` (the access can
+	// read/write one past the end). Returns undefined when either side can't
+	// be resolved numerically (falls back to the string-based flow logic).
+	// A comparison of a value with itself moved by a constant, or undefined.
+	// `c - v OP right`, from the range of `v`.
+	// Evaluate a comparison against a variable with range bounds (from a for-loop).
+	// The range is [range_lower, range_upper) — lower inclusive, upper exclusive.
+	return 0
+}
+
+pub func evaluate_operation__int_literal_node = (int node, out int) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const vn = node
+		if regexes.test(regex(66, "^[+-]?\\d+$", ""), strs.text(node_pool.at(vn).value_text)) {
+			return digits_value(strs.text(node_pool.at(vn).value_text), 10)
+		}
+	}
+	return NO_INT
+}
+
+pub func evaluate_operation__find_last = (int list, int v, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const d = ints.at(list, i)
+		if (stack_value_pool.at(d).name as int) == (node_pool.at(v).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Evaluate a comparison against a variable with range bounds (from a for-loop).
+// The range is [range_lower, range_upper) — lower inclusive, upper exclusive.
+pub func evaluate_operation__evaluate_range_bound = (int decl, int op, int right_val, out int) {
+	// Decide only when the whole range agrees: true when every value in
+	// it satisfies the comparison, false when none does, otherwise
+	// unknown. A lower bound alone can prove `>`/`>=` true or `<`/`<=`
+	// false, and an upper bound the reverse.
+	const lo = stack_value_pool.at(decl).range_lower
+	const hi = stack_value_pool.at(decl).range_upper
+	match op {
+		case N_989 {
+			if lo != NO_INT && number_at_most(right_val, lo) {
+				return TRI_TRUE
+			}
+			if hi != NO_INT && number_at_most(hi, right_val) {
+				return TRI_FALSE
+			}
+			return 0
+		}
+		case N_986 {
+			// i < X: since i < range_upper (exclusive), need range_upper <= X
+			if hi != NO_INT && number_at_most(hi, right_val) {
+				return TRI_TRUE
+			}
+			if lo != NO_INT && number_at_most(right_val, lo) {
+				return TRI_FALSE
+			}
+			return 0
+		}
+		case N_988 {
+			if lo != NO_INT && number_below(right_val, lo) {
+				return TRI_TRUE
+			}
+			if hi != NO_INT && number_at_most(number_difference(hi, 1), right_val) {
+				return TRI_FALSE
+			}
+			return 0
+		}
+		case N_987 {
+			// i <= X: max value is range_upper - 1, need range_upper - 1 <= X
+			if hi != NO_INT && number_at_most(number_difference(hi, 1), right_val) {
+				return TRI_TRUE
+			}
+			if lo != NO_INT && number_below(right_val, lo) {
+				return TRI_FALSE
+			}
+			return 0
+		}
+		case N_990, N_991 {
+			{
+				// Equal only when the range is that one value; unequal when the
+				// value lies outside the range.
+				var equal = 0
+				switch {
+					case (lo != NO_INT && number_below(
+						right_val,
+						lo,
+					)) || (hi != NO_INT && number_at_most(hi, right_val)) {
+						equal = TRI_FALSE
+					}
+					case lo != NO_INT && hi != NO_INT && lo == number_difference(hi, 1) {
+						equal = tri(lo == right_val)
+					}
+				}
+				if equal == 0 {
+					return 0
+				}
+				return (if op == N_990 -> equal else -> tri(equal != TRI_TRUE))
+			}
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+// `c - v OP right`, from the range of `v`.
+pub func evaluate_operation__compare_subtraction = (int c, int v, int op, int status, out int) {
+	const right = numeric_interval(node_pool.at(op).right_value, status)
+	const decl = evaluate_operation__find_last(status_pool.at(status).values, v)
+	if right == 0 || decl == 0 {
+		return 0
+	}
+	// The right side may itself be a range (`n` in `5 - i > n`): the comparison
+	// has to hold for its worst value, and fails only if there is just one.
+	const worst = (if code_at(
+		strs.text(operation_node_pool.at(op).op),
+		0,
+	) == 60 -> lower_upper_rec3_pool.at(right).lower else -> number_difference(lower_upper_rec3_pool.at(right).upper, 1))
+	const holds = evaluate_operation__evaluate_range_bound(
+		subtracted_range(c, decl),
+		operation_node_pool.at(op).op,
+		worst,
+	)
+	return (if holds == TRI_FALSE && number_below(
+		1,
+		number_difference(
+			lower_upper_rec3_pool.at(right).upper,
+			lower_upper_rec3_pool.at(right).lower,
+		),
+	) -> 0 else -> holds)
+}
+
+pub func evaluate_operation__find_last_2 = (int list, int right_base_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if right_base_name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// A comparison of a value with itself moved by a constant, or undefined.
+pub func evaluate_operation__compare_through_alias = (
+	int op,
+	int vdecl,
+	string var_name,
+	int offset,
+	int status,
+	out int
+) {
+	// Alias-through-arithmetic: when the left variable and the right
+	// expression refer to the same runtime value (one aliases the
+	// other, possibly through a ±c offset), the comparison reduces to
+	// `E + left_off OP E + right_off`, determined entirely by the
+	// offset difference. This proves e.g.
+	//   n - 1 < list.length   (n aliases list.length)
+	//   i < self.length       (i is a param bound to n-1, alias_of carries the shift)
+	const right_str = expr_to_string(node_pool.at(op).right_value, status)
+	if has_text(right_str) {
+		// Left identity: the variable's alias_of (e.g. "list.length"
+		// or "list.length - 1" for a shifted argument) plus the
+		// decomposed arithmetic offset from the comparison's left side.
+		const la = (if has_name(stack_value_pool.at(vdecl).alias_of) -> parse_offset_expr(strs.text(stack_value_pool.at(vdecl).alias_of).copy()) else -> 0)
+		const left_base = (if la != 0 -> strs.text(base_offset_rec_pool.at(la).base).copy() else -> var_name.copy())
+		const left_off = number_sum(
+			(if la != 0 -> base_offset_rec_pool.at(la).offset else -> 0),
+			offset,
+		)
+		// Right identity: follow its variable's alias too — but only
+		// when the resolved string doesn't already incorporate it.
+		// expr_to_string resolves one alias level while building the
+		// path, so `self.length` against receiver `self.text` arrives
+		// as "self.text.length" with `self` still aliasing
+		// "self.text": following again would de-resolve to
+		// "self.text" and miss the identity. The startsWith check
+		// detects the incorporated case (a chained bare-variable
+		// alias like `n` → `m` → `list.length` never prefix-matches,
+		// so it still follows).
+		var brief1 = LentStrs(id = 0)
+		const right_base_name = strs.place_at(brief1.hold(text_split(right_str, ".")), 0)
+		const rdecl = evaluate_operation__find_last_2(
+			status_pool.at(status).values,
+			right_base_name,
+		)
+		const ra = (if has_name(stack_value_pool.at(rdecl).alias_of) -> parse_offset_expr(strs.text(stack_value_pool.at(rdecl).alias_of).copy()) else -> 0)
+		const right_base = (if ra != 0 && !(right_str == strs.text(base_offset_rec_pool.at(ra).base) || (base_offset_rec_pool.at(ra).offset == 0 && right_str.starts_with(strs.text(base_offset_rec_pool.at(ra).base) + "."))) -> strs.text(base_offset_rec_pool.at(ra).base).copy() else -> right_str.copy())
+		const right_off = (if ra != 0 -> base_offset_rec_pool.at(ra).offset else -> 0)
+		if left_base == right_base {
+			const d = number_difference(left_off, right_off)
+			match (operation_node_pool.at(op).op as int) {
+				case N_986 {
+					return tri(number_below(d, 0))
+				}
+				case N_987 {
+					return tri(number_at_most(d, 0))
+				}
+				case N_988 {
+					return tri(number_below(0, d))
+				}
+				case N_989 {
+					return tri(number_at_most(0, d))
+				}
+				case _ {
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// Evaluate a comparison using numeric intervals so offset accesses
+// (`arr.at(i - 1)`) and constant-resolvable loop bounds verify.
+//
+// Decomposes the left operand into `v + c` (or bare `v`, c = 0) where `v`
+// is a variable with a known numeric interval [vlo, vhi). The right side is
+// resolved to a number (literal, const, or fixed array length). Returns
+// `true`/`false`/`undefined`/`"unsafe"`. Off-by-one: a strict upper bound
+// (`v + c < len`) is "unsafe" when `max(v) + c == len` (the access can
+// read/write one past the end). Returns undefined when either side can't
+// be resolved numerically (falls back to the string-based flow logic).
+pub func evaluate_operation__evaluate_numeric_comparison = (int op, int status, out int) {
+	// Decompose left into (variable, offset)
+	var var_name = NO_STR.copy()
+	var offset = 0
+	const int left = node_pool.at(op).left_value
+	// What the offset is added to.
+	var base = left
+	switch {
+		case (node_pool.at(left).node_type as int) == N_value {
+			var_name = strs.text(node_pool.at(left).value_text).copy()
+		}
+		case (node_pool.at(left).node_type as int) == N_op {
+			const lop = left
+			if (operation_node_pool.at(lop).op as int) == N_840 || (operation_node_pool.at(lop).op as int) == N_841 {
+				const lc = evaluate_operation__int_literal_node(node_pool.at(lop).left_value)
+				const rc = evaluate_operation__int_literal_node(node_pool.at(lop).right_value)
+				switch {
+					case lc != NO_INT && (node_pool.at((node_pool.at(lop).right_value as int)).node_type as int) == N_value {
+						if (operation_node_pool.at(lop).op as int) == N_841 {
+							return mixed.tri(evaluate_operation__compare_subtraction(
+								lc,
+								node_pool.at(lop).right_value,
+								op,
+								status,
+							))
+						}
+						var_name = strs.text(node_pool.at((node_pool.at(lop).right_value as int)).value_text).copy()
+						base = (node_pool.at(lop).right_value as int)
+						offset = lc
+					}
+					case rc != NO_INT && (node_pool.at((node_pool.at(lop).left_value as int)).node_type as int) == N_value {
+						var_name = strs.text(node_pool.at((node_pool.at(lop).left_value as int)).value_text).copy()
+						base = (node_pool.at(lop).left_value as int)
+						offset = (if (operation_node_pool.at(lop).op as int) == N_840 -> rc else -> number_difference(
+							0,
+							rc,
+						))
+					}
+				}
+			}
+		}
+		case (node_pool.at(left).node_type as int) == N_access {
+			var_name = expr_to_string(left, status)
+		}
+	}
+	if !has_text(var_name) {
+		return 0
+	}
+	// (For a path, `numeric_interval` below knows its exact value, if it has one.)
+	const vdecl = find_with_bounds(var_name, status)
+	if vdecl == 0 {
+		return 0
+	}
+	// Resolve the variable's interval, allowing PARTIAL (half-open) ranges:
+	// a `>`/`>=` comparison only needs range_lower, a `<`/`<=` comparison
+	// only needs range_upper. Fill whichever half is missing from
+	// numeric_interval (which itself requires a complete interval).
+	var vlo = stack_value_pool.at(vdecl).range_lower
+	var vhi = stack_value_pool.at(vdecl).range_upper
+	if vlo == NO_INT || vhi == NO_INT {
+		const ni = (if stack_value_pool.at(vdecl).range_lower != NO_INT && stack_value_pool.at(vdecl).range_upper != NO_INT -> make_lower_upper_rec3_lower_upper(
+			lower = stack_value_pool.at(vdecl).range_lower,
+			upper = stack_value_pool.at(vdecl).range_upper,
+		) else -> numeric_interval(base, status))
+		if ni != 0 {
+			if vlo == NO_INT {
+				vlo = lower_upper_rec3_pool.at(ni).lower
+			}
+			if vhi == NO_INT {
+				vhi = lower_upper_rec3_pool.at(ni).upper
+			}
+		}
+	}
+	// An infinite end is an open one (a loop-assigned counter's
+	// `[start, Infinity)` after `forget_loop_assigned_bounds`): it says
+	// nothing about the largest value, so it decides nothing.
+	if vhi == 0x3FFFFFFFFFFFFFFF {
+		vhi = NO_INT
+	}
+	if vlo == number_difference(0, 0x3FFFFFFFFFFFFFFF) {
+		vlo = NO_INT
+	}
+	// Resolve the right side to a number.
+	const rint = numeric_interval(node_pool.at(op).right_value, status)
+	const need_upper = (operation_node_pool.at(op).op as int) == N_986 || (operation_node_pool.at(op).op as int) == N_987
+	const have_left = (if need_upper -> vhi != NO_INT else -> vlo != NO_INT)
+	// `i < q` with `q <= 16` (a clamp) keeps `i` below 16. It only proves:
+	// the largest value may never be reached, so it can't disprove.
+	if need_upper && rint != 0 && var_name == strs.text(stack_value_pool.at(vdecl).name) {
+		const ceiling = literal_ceiling(vdecl, status)
+		if ceiling != NO_INT {
+			const largest = number_sum(ceiling, offset)
+			if (if (operation_node_pool.at(op).op as int) == N_986 -> number_below(
+				largest,
+				lower_upper_rec3_pool.at(rint).lower,
+			) else -> number_at_most(largest, lower_upper_rec3_pool.at(rint).lower)) {
+				return mixed.flag(true)
+			}
+		}
+	}
+	const related = evaluate_operation__compare_through_alias(op, vdecl, var_name, offset, status)
+	if related == TRI_TRUE || !have_left || rint == 0 {
+		return mixed.tri(related)
+	}
+	// When the right side is itself an interval (e.g. `arr.length` on a
+	// fixed array → [len, len+1)), use its lower bound as the concrete value.
+	// Above, the left has to clear the largest value the right may have.
+	const r = lower_upper_rec3_pool.at(rint).lower
+	const r_max = number_difference(lower_upper_rec3_pool.at(rint).upper, 1)
+	// max/min of (v + offset)
+	const max_v = number_sum(number_difference(vhi, 1), offset)
+	const min_v = number_sum(vlo, offset)
+	// It may hold for some values of a range on the right, and not for others.
+	const is_doubtful = only_certain || number_below(r, r_max)
+	match (operation_node_pool.at(op).op as int) {
+		case N_986 {
+			// v + c < r  ⟺  max(v + c) < r  (strict)
+			if number_below(max_v, r) {
+				return mixed.flag(true)
+			}
+			if max_v == r {
+				return mixed.text_at(N_unsafe)
+			}
+			return (if is_doubtful && !number_at_most(r_max, min_v) -> 0 else -> mixed.flag(false))
+		}
+		case N_987 {
+			if number_at_most(max_v, r) {
+				return mixed.flag(true)
+			}
+			return 0
+		}
+		case N_988 {
+			if number_below(r_max, min_v) {
+				return mixed.flag(true)
+			}
+			return 0
+		}
+		case N_989 {
+			if number_at_most(r_max, min_v) {
+				return mixed.flag(true)
+			}
+			if number_at_most(r, min_v) {
+				return 0
+			}
+			return (if is_doubtful && !number_below(max_v, r) -> 0 else -> mixed.flag(false))
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func evaluate_operation__is_negative = (int op, int status, int side, out bool) {
+	const value = evaluate_numeric_or_bool(side, status)
+	return mixed.kind_at(value) == N_number && number_below(mixed.as_number(value), 0)
+}
+
+pub func evaluate_operation__find = (int list, out string) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		if regexes.test(regex(25, "^\\d+$", ""), e) {
+			return strs.at(list, i).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func evaluate_operation__some = (int list, string target_str, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const u = strs.at(list, i).copy()
+		if upper_implies(u, target_str) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__some_2 = (int list, string target_str, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const u = strs.at(list, i).copy()
+		if strict_implies_inclusive(u, target_str) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__some_each = (int status, string target_str, string u, out bool) {
+	const base = without_nonnegative_term(u, status)
+	return base != NO_STR && (base == target_str || upper_implies(base, target_str))
+}
+
+pub func evaluate_operation__some_3 = (int list, int status, string target_str, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		if evaluate_operation__some_each(status, target_str, strs.at(list, i).copy()) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__find_last_3 = (int list, int v, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const vv = ints.at(list, i)
+		if (stack_value_pool.at(vv).name as int) == (base_offset_rec_pool.at(v).base as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func evaluate_operation__find_last_4 = (int list, int v, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const vv = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		if (stack_value_pool.at(vv).name as int) == strs.place_at(
+			brief1.hold(text_split(strs.text(base_offset_rec_pool.at(v).base).copy(), ".")),
+			0,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func evaluate_operation__some_4 = (int list, string target_str, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const w = strs.at(list, i).copy()
+		if w == target_str || upper_implies(w, target_str) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__some_5 = (int list, string target_str, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if lower_implies(l, target_str) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__some_6 = (int list, string target_str, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if inclusive_lower_implies_strict(l, target_str) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__find_last_5 = (int list, int right_var, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if right_var == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func evaluate_operation__some_7 = (int list, string left_const, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		if inclusive_lower_implies_strict(e, left_const) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__some_8 = (int list, int left_num_is_int, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		if regexes.test(
+			regex(67, "^-?\\d+$", ""),
+			e,
+		) && number_at_most(left_num_is_int, digits_value(e, 10)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__some_9 = (int list, string left_const, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		if lower_implies(e, left_const) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__some_10 = (int list, int left_num_is_int, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		if regexes.test(
+			regex(67, "^-?\\d+$", ""),
+			e,
+		) && number_at_most(number_difference(left_num_is_int, 1), digits_value(e, 10)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__decide_by_flow = (
+	int op,
+	int status,
+	string equal_path = NO_STR,
+	out int
+) {
+	// Container lengths/capacities (.length/.cap/.count/.size) are always
+	// non-negative, so `0 <= x.length` and `x.length >= 0` always hold —
+	// even when the concrete length is unknown at compile time. This lets a
+	// literal 0 index verify a `start >= 0 && start <= self.length` style
+	// constraint without forcing a runtime guard.
+	if ((operation_node_pool.at(op).op as int) == N_987 && is_zero(
+		node_pool.at(op).left_value,
+		status,
+	) && is_nonnegative_access(node_pool.at(op).right_value, status)) || ((operation_node_pool.at(op).op as int) == N_989 && is_zero(node_pool.at(op).right_value, status) && is_nonnegative_access(node_pool.at(op).left_value, status)) {
+		return mixed.flag(true)
+	}
+	// `-1 < xs.length`: a negative number is below any length.
+	const parts_ = (if code_at(
+		strs.text(operation_node_pool.at(op).op),
+		0,
+	) == 60 -> new_tuple_hh(node_pool.at(op).left_value, node_pool.at(op).right_value) else -> new_tuple_hh(node_pool.at(op).right_value, node_pool.at(op).left_value))
+	const int small = tuple_hh_pool.at(parts_).f0
+	const int big_ = tuple_hh_pool.at(parts_).f1
+	if evaluate_operation__is_negative(op, status, small) && is_nonnegative_access(big_, status) {
+		return mixed.flag(true)
+	}
+	var left_var = NO_STR.copy()
+	var left_offset = 0
+	switch {
+		case (node_pool.at((node_pool.at(op).left_value as int)).node_type as int) == N_value {
+			left_var = strs.text(node_pool.at((node_pool.at(op).left_value as int)).value_text).copy()
+		}
+		case (node_pool.at((node_pool.at(op).left_value as int)).node_type as int) == N_access {
+			left_var = expr_to_string(node_pool.at(op).left_value, status)
+		}
+		case (node_pool.at((node_pool.at(op).left_value as int)).node_type as int) == N_op {
+			const int lop = node_pool.at(op).left_value
+			if (operation_node_pool.at(lop).op as int) == N_840 || (operation_node_pool.at(lop).op as int) == N_841 {
+				switch {
+					case (node_pool.at((node_pool.at(lop).left_value as int)).node_type as int) == N_value && regexes.test(
+						regex(66, "^[+-]?\\d+$", ""),
+						strs.text(node_pool.at((node_pool.at(lop).left_value as int)).value_text),
+					) {
+						// (`5 - i` isn't `i` shifted; its range was compared above.)
+						left_offset = digits_value(
+							strs.text(node_pool.at((node_pool.at(lop).left_value as int)).value_text),
+							10,
+						)
+						if (operation_node_pool.at(lop).op as int) == N_840 && (node_pool.at((node_pool.at(lop).right_value as int)).node_type as int) == N_value {
+							left_var = strs.text(node_pool.at((node_pool.at(lop).right_value as int)).value_text).copy()
+						}
+					}
+					case (node_pool.at((node_pool.at(lop).right_value as int)).node_type as int) == N_value && regexes.test(
+						regex(66, "^[+-]?\\d+$", ""),
+						strs.text(node_pool.at((node_pool.at(lop).right_value as int)).value_text),
+					) {
+						left_offset = digits_value(
+							strs.text(node_pool.at((node_pool.at(lop).right_value as int)).value_text),
+							10,
+						)
+						if (operation_node_pool.at(lop).op as int) == N_841 {
+							left_offset = (0 - left_offset)
+						}
+						if (node_pool.at((node_pool.at(lop).left_value as int)).node_type as int) == N_value {
+							left_var = strs.text(node_pool.at((node_pool.at(lop).left_value as int)).value_text).copy()
+						}
+					}
+				}
+			}
+		}
+	}
+	var left_decl = 0
+	if has_text(left_var) {
+		left_decl = find_with_bounds(left_var, status)
+		const right_str = (if equal_path != NO_STR -> equal_path.copy() else -> expr_to_string(
+			node_pool.at(op).right_value,
+			status,
+		))
+		// When the left operand carries a constant offset (e.g. `at(i + 1)`
+		// checks `i + 1 < len`), shift the target by the same offset so we
+		// compare against the stored bound on the bare variable `i`.
+		var target_str = right_str.copy()
+		if has_text(target_str) && left_offset != 0 {
+			target_str = "\{target_str} \{(if left_offset >= 0 -> "-" else -> "+")} \{decimal_text(number_size(left_offset))}"
+		}
+		// `xs.length - 1`, passed as the index of a list as long as `xs`.
+		const alias = (if has_text(equal_path) && left_var == strs.text(stack_value_pool.at(left_decl).name) && has_name(stack_value_pool.at(left_decl).alias_of) -> parse_offset_expr(strs.text(stack_value_pool.at(left_decl).alias_of).copy()) else -> 0)
+		if alias != 0 && equal_path == strs.text(base_offset_rec_pool.at(alias).base) {
+			const shift = base_offset_rec_pool.at(alias).offset + left_offset
+			if (operation_node_pool.at(op).op as int) == N_986 && number_below(shift, 0) {
+				return mixed.flag(true)
+			}
+			if (operation_node_pool.at(op).op as int) == N_987 && number_at_most(shift, 0) {
+				return mixed.flag(true)
+			}
+		}
+		// Algebraic same-base identities: `X + c OP X` is decidable from
+		// the offset alone (integers): `X + c < X` iff c < 0, `X + c <= X`
+		// iff c <= 0, and mirrored for `>`/`>=`. This proves the common
+		// last-element shape `list.at(list.length - 1)`, whose index is
+		// the constraint's own bound base shifted by a constant — no
+		// stored flow fact can express `X - c < X`.
+		if has_text(left_var) && has_text(right_str) && !right_str.contains(" ") {
+			const right_base = parse_offset_expr(right_str)
+			const left_base = parse_offset_expr(left_var)
+			if right_base != 0 && left_base != 0 && (base_offset_rec_pool.at(right_base).base as int) == (base_offset_rec_pool.at(left_base).base as int) && base_offset_rec_pool.at(right_base).offset == base_offset_rec_pool.at(left_base).offset {
+				if (operation_node_pool.at(op).op as int) == N_986 && left_offset < 0 {
+					return mixed.flag(true)
+				}
+				if (operation_node_pool.at(op).op as int) == N_987 && left_offset <= 0 {
+					return mixed.flag(true)
+				}
+				if (operation_node_pool.at(op).op as int) == N_988 && left_offset > 0 {
+					return mixed.flag(true)
+				}
+				if (operation_node_pool.at(op).op as int) == N_989 && left_offset >= 0 {
+					return mixed.flag(true)
+				}
+			}
+		}
+		if (operation_node_pool.at(op).op as int) == N_986 || (operation_node_pool.at(op).op as int) == N_987 {
+			if has_number(strs.length_or_none(stack_value_pool.at(left_decl).upper_bound_exprs)) && has_text(target_str) {
+				if strs.includes_place(
+					stack_value_pool.at(left_decl).upper_bound_exprs,
+					strs.find_place(target_str),
+				) {
+					// Facts on LEAKED scope values (a library body's synthetic
+					// entries that outlived their check — no decl_depth, not a
+					// param) must not discharge user constraints: the names
+					// collide across contexts ("i < self.length" binds a
+					// different receiver in each). Real locals carry
+					// decl_depth; real params carry is_param.
+					if stack_value_pool.at(left_decl).decl_depth != NO_INT || stack_value_pool.at(left_decl).is_param {
+						return mixed.flag(true)
+					}
+				}
+				// Literal loop bound + pinned length: `while l < 8`
+				// records the exclusive literal upper bound "8"; a
+				// `zi.cap == 8` equality guard pins the target path
+				// (an exact path fact, `known_path_value`). The
+				// numeric comparison discharges the constraint — the
+				// resident-kernel kernel loop's shape (`while l < 8`
+				// guarding `zi.load_float(l)` under `zi.cap == 8`).
+				// Exclusive bounds (op `<`) satisfy `bound ≤ known`;
+				// inclusive ones need `bound + 1 ≤ known`. No
+				// decl_depth/is_param gate: the literal bound is a
+				// numeric fact copied from the caller's real variable
+				// at THIS call site — the string-collision hazard the
+				// includes-check's gate guards against cannot express
+				// itself as a numeral.
+				if target_str.contains(".") {
+					const lit = evaluate_operation__find(stack_value_pool.at(left_decl).upper_bound_exprs)
+					if lit != NO_STR {
+						const known_ = known_path_value(target_str, status)
+						if known_ != NO_INT && number_at_most(
+							number_sum(
+								text_to_decimal(lit),
+								(if (operation_node_pool.at(op).op as int) == N_987 -> 1 else -> 0),
+							),
+							known_,
+						) {
+							return mixed.flag(true)
+						}
+						// Or a lower-bound guard on the target: `x < 8` and
+						// `xs.length >= 8` give `x < xs.length` (a masked
+						// index, `xs.at(h & 7)`).
+						if mixed.as_flag(evaluate_const_condition(
+							new_operation_node(
+								0,
+								N_989,
+								node_pool.at(op).right_value,
+								new_value_node(0, lit),
+							),
+							status,
+						)) {
+							return mixed.flag(true)
+						}
+					}
+				}
+				// Symbolic: a tighter stored bound (e.g. `len - 5`) implies a
+				// looser target (e.g. `len - 1`).
+				if evaluate_operation__some(
+					stack_value_pool.at(left_decl).upper_bound_exprs,
+					target_str,
+				) {
+					return mixed.flag(true)
+				}
+				// Integers: a strict `x < U` is `x <= U - 1`, so it proves an
+				// inclusive target one lower (`q < s.length` gives
+				// `q + 1 <= s.length`, the `s.slice(q, q + 1)` end).
+				if (operation_node_pool.at(op).op as int) == N_987 && evaluate_operation__some_2(
+					stack_value_pool.at(left_decl).upper_bound_exprs,
+					target_str,
+				) {
+					return mixed.flag(true)
+				}
+				// A variable subtracted from the bound: `x < E - d` with
+				// `d >= 0` gives `x < E` (and so anything `x < E` proves).
+				// `d` can't change under the fact: reassigning it sweeps
+				// every fact naming it (invalidate_token_facts).
+				if evaluate_operation__some_3(
+					stack_value_pool.at(left_decl).upper_bound_exprs,
+					status,
+					target_str,
+				) {
+					return mixed.flag(true)
+				}
+				// Transitive: a bound `x < V` plus `V < target` (where V is a
+				// variable with its own upper bound) implies `x < target`.
+				// E.g. `for i of 0 .. n` (i < n) inside `if n < arr.length`
+				// (n < arr.length) ⇒ i < arr.length.
+				const int list = stack_value_pool.at(left_decl).upper_bound_exprs
+				var i = 0
+				while i < strs.length(list); i += 1 {
+					const u = strs.at(list, i).copy()
+					const v = parse_offset_expr(u)
+					// offset < 0 (a TIGHTER intermediate, `i < base - c`)
+					// proves everything the bare base proves: relax to
+					// `i < base` and continue the chain from it. This is
+					// what lets `while i < a.cap - 1` chain through a
+					// mirrored `b.cap >= a.cap` guard to `i < b.cap`.
+					if v != 0 && base_offset_rec_pool.at(v).offset <= 0 && u != target_str {
+						const vdecl = evaluate_operation__find_last_3(
+							status_pool.at(status).values,
+							v,
+						)
+						// A dotted intermediate (`i < a.cap`) consults the base
+						// variable's PATH entry: the mirrored guard recording
+						// (`b.cap >= a.cap`) put `b.cap` on a.cap's inclusive
+						// upper, so the chain i < a.cap <= b.cap closes here.
+						const vpath = (if strs.text(base_offset_rec_pool.at(v).base).contains(".") -> dicts.get_id(
+							stack_value_pool.at(evaluate_operation__find_last_4(
+								status_pool.at(status).values,
+								v,
+							)).path_bounds,
+							base_offset_rec_pool.at(v).base,
+						) else -> 0)
+						if vpath != 0 {
+							if strs.includes_place(
+								path_bounds_pool.at(vpath).upper,
+								strs.find_place(target_str),
+							) {
+								return mixed.flag(true)
+							}
+							if strs.includes_place(
+								path_bounds_pool.at(vpath).upper_inclusive,
+								strs.find_place(target_str),
+							) {
+								return mixed.flag(true)
+							}
+						}
+						if strs.includes_place(
+							stack_value_pool.at(vdecl).upper_bound_exprs,
+							strs.find_place(target_str),
+						) {
+							return mixed.flag(true)
+						}
+						if strs.includes_place(
+							stack_value_pool.at(vdecl).upper_bound_inclusive_exprs,
+							strs.find_place(target_str),
+						) && (operation_node_pool.at(op).op as int) == N_987 {
+							return mixed.flag(true)
+						}
+						// Transitive through inclusive: `i < n` (strict) and
+						// `n <= target` together imply `i < target` (since
+						// i < n <= target ⇒ i < target). This lets a hoisted
+						// `if n <= buf.cap { while i < n { buf.load(i) } }`
+						// verify without per-iteration guards.
+						if (operation_node_pool.at(op).op as int) == N_986 && strs.includes_place(
+							stack_value_pool.at(vdecl).upper_bound_inclusive_exprs,
+							strs.find_place(target_str),
+						) {
+							return mixed.flag(true)
+						}
+					}
+				}
+			}
+			// An inclusive upper bound (`x <= E`) only satisfies an
+			// inclusive constraint (`x <= E`), NOT a strict one
+			// (`x < E`) — otherwise `x <= len` would wrongly
+			// satisfy `x < len` and miss an off-by-one OOB.
+			// Like the strict path above, an inclusive bound chains:
+			// `x <= V` plus `V </<= target` implies `x <= target`
+			// (both `x <= V <= T` and `x <= V < T` give `x <= T`).
+			if (operation_node_pool.at(op).op as int) == N_987 && has_number(strs.length_or_none(stack_value_pool.at(left_decl).upper_bound_inclusive_exprs)) && has_text(target_str) {
+				if strs.includes_place(
+					stack_value_pool.at(left_decl).upper_bound_inclusive_exprs,
+					strs.find_place(target_str),
+				) {
+					return mixed.flag(true)
+				}
+				if evaluate_operation__some(
+					stack_value_pool.at(left_decl).upper_bound_inclusive_exprs,
+					target_str,
+				) {
+					return mixed.flag(true)
+				}
+				const int list2 = stack_value_pool.at(left_decl).upper_bound_inclusive_exprs
+				var i2 = 0
+				while i2 < strs.length(list2); i2 += 1 {
+					const u2 = strs.at(list2, i2).copy()
+					const v2 = parse_offset_expr(u2)
+					// Same relaxation: `i <= base - c` (c >= 1) implies
+					// `i < base`, which implies any inclusive upper on base.
+					if v2 != 0 && base_offset_rec_pool.at(v2).offset <= 0 && u2 != target_str {
+						const vdecl2 = evaluate_operation__find_last_3(
+							status_pool.at(status).values,
+							v2,
+						)
+						const vpath2 = (if strs.text(base_offset_rec_pool.at(v2).base).contains(".") -> dicts.get_id(
+							stack_value_pool.at(evaluate_operation__find_last_4(
+								status_pool.at(status).values,
+								v2,
+							)).path_bounds,
+							base_offset_rec_pool.at(v2).base,
+						) else -> 0)
+						if vpath2 != 0 {
+							if strs.includes_place(
+								path_bounds_pool.at(vpath2).upper,
+								strs.find_place(target_str),
+							) {
+								return mixed.flag(true)
+							}
+							if strs.includes_place(
+								path_bounds_pool.at(vpath2).upper_inclusive,
+								strs.find_place(target_str),
+							) {
+								return mixed.flag(true)
+							}
+						}
+						if strs.includes_place(
+							stack_value_pool.at(vdecl2).upper_bound_exprs,
+							strs.find_place(target_str),
+						) {
+							return mixed.flag(true)
+						}
+						if strs.includes_place(
+							stack_value_pool.at(vdecl2).upper_bound_inclusive_exprs,
+							strs.find_place(target_str),
+						) {
+							return mixed.flag(true)
+						}
+					}
+				}
+			}
+			// Strict through an inclusive link: `x <= V` (or `x <= V - c`)
+			// and `V < target` give `x < target`, since x <= V < target.
+			if (operation_node_pool.at(op).op as int) == N_986 && has_number(strs.length_or_none(stack_value_pool.at(left_decl).upper_bound_inclusive_exprs)) && has_text(target_str) {
+				const int list3 = stack_value_pool.at(left_decl).upper_bound_inclusive_exprs
+				var i3 = 0
+				while i3 < strs.length(list3); i3 += 1 {
+					const u3 = strs.at(list3, i3).copy()
+					const v3 = parse_offset_expr(u3)
+					if v3 == 0 || base_offset_rec_pool.at(v3).offset > 0 || u3 == target_str {
+						continue
+					}
+					const vdecl3 = evaluate_operation__find_last_3(
+						status_pool.at(status).values,
+						v3,
+					)
+					const vpath3 = (if strs.text(base_offset_rec_pool.at(v3).base).contains(".") -> dicts.get_id(
+						stack_value_pool.at(evaluate_operation__find_last_4(
+							status_pool.at(status).values,
+							v3,
+						)).path_bounds,
+						base_offset_rec_pool.at(v3).base,
+					) else -> 0)
+					if strs.includes_place(
+						path_bounds_pool.at(vpath3).upper,
+						strs.find_place(target_str),
+					) {
+						return mixed.flag(true)
+					}
+					if evaluate_operation__some_4(
+						stack_value_pool.at(vdecl3).upper_bound_exprs,
+						target_str,
+					) {
+						return mixed.flag(true)
+					}
+				}
+			}
+			// Off-by-one: a STRICT constraint `x < E` is guarded
+			// only by an INCLUSIVE bound `x <= E` on the SAME E. That
+			// bound allows `x == E`, which violates `x < E`, so the
+			// access can read/write one element past the end. Flag it as
+			// provably unsafe (the call site rejects it for every type).
+			if (operation_node_pool.at(op).op as int) == N_986 && has_number(strs.length_or_none(stack_value_pool.at(left_decl).upper_bound_inclusive_exprs)) && has_text(target_str) && strs.includes_place(
+				stack_value_pool.at(left_decl).upper_bound_inclusive_exprs,
+				strs.find_place(target_str),
+			) {
+				return mixed.text_at(N_unsafe)
+			}
+			if has_name(stack_value_pool.at(left_decl).upper_bound_expr) && has_text(target_str) {
+				// Only a STRICT upper bound (`x < E`) may satisfy a strict
+				// constraint; an inclusive bound (`x <= E`, stored only in
+				// upper_bound_inclusive_exprs and mirrored in upper_bound_expr
+				// for back-compat) must NOT satisfy `x < E` (off-by-one OOB).
+				if target_str == strs.text(stack_value_pool.at(left_decl).upper_bound_expr) && strs.includes_place(
+					stack_value_pool.at(left_decl).upper_bound_exprs,
+					strs.find_place(target_str),
+				) {
+					return mixed.flag(true)
+				}
+				if strs.includes_place(
+					stack_value_pool.at(left_decl).upper_bound_exprs,
+					strs.find_place(target_str),
+				) || evaluate_operation__some(stack_value_pool.at(left_decl).upper_bound_exprs, target_str) {
+					return mixed.flag(true)
+				}
+			}
+		}
+		if (operation_node_pool.at(op).op as int) == N_988 || (operation_node_pool.at(op).op as int) == N_989 {
+			if has_number(strs.length_or_none(stack_value_pool.at(left_decl).lower_bound_exprs)) && has_text(target_str) {
+				if strs.includes_place(
+					stack_value_pool.at(left_decl).lower_bound_exprs,
+					strs.find_place(target_str),
+				) {
+					return mixed.flag(true)
+				}
+				if evaluate_operation__some_5(
+					stack_value_pool.at(left_decl).lower_bound_exprs,
+					target_str,
+				) {
+					return mixed.flag(true)
+				}
+			}
+			// An INCLUSIVE lower bound `x >= E` proves a strict `x > T`
+			// one step up: `>= E` implies `> T` iff `E >= T + 1`
+			// (integers). This lets `if xs.length >= 2 { xs.at(1) }`
+			// discharge `i < self.length` — the guard's fact sits in the
+			// inclusive list (`1 < xs.length` ⟺ `xs.length > 1`).
+			if (operation_node_pool.at(op).op as int) == N_988 && has_number(strs.length_or_none(stack_value_pool.at(left_decl).lower_bound_inclusive_exprs)) && has_text(target_str) && evaluate_operation__some_6(
+				stack_value_pool.at(left_decl).lower_bound_inclusive_exprs,
+				target_str,
+			) {
+				return mixed.flag(true)
+			}
+			if (operation_node_pool.at(op).op as int) == N_989 && has_number(strs.length_or_none(stack_value_pool.at(left_decl).lower_bound_inclusive_exprs)) && has_text(target_str) {
+				if strs.includes_place(
+					stack_value_pool.at(left_decl).lower_bound_inclusive_exprs,
+					strs.find_place(target_str),
+				) {
+					return mixed.flag(true)
+				}
+			}
+			// `lower_bound_expr` may be an inclusive bound, which can't prove
+			// `>`; the lists above hold the strict ones.
+			if (operation_node_pool.at(op).op as int) == N_989 && has_text(right_str) && right_str == strs.text(stack_value_pool.at(left_decl).lower_bound_expr) {
+				return mixed.flag(true)
+			}
+		}
+	}
+	// Symmetric case: literal OP variable/access (e.g. `0 < list.count`, or
+	// `idx < list.count` where idx is a compile-time constant). The left
+	// side is effectively a literal, so flip the operator and check the
+	// right side's flow bound: `0 < list.count` ⟺ `list.count > 0`,
+	// satisfied when `list.count` has a known lower bound of 0.
+	const left_const = (if left_decl != 0 && mixed.kind_at(stack_value_pool.at(left_decl).const_value) == N_number -> "\{mixed.show(stack_value_pool.at(left_decl).const_value)}" else -> (if left_decl != 0 && stack_value_pool.at(left_decl).range_lower != NO_INT && stack_value_pool.at(left_decl).range_upper == number_sum(
+		stack_value_pool.at(left_decl).range_lower,
+		1,
+	) -> "\{decimal_text(stack_value_pool.at(left_decl).range_lower)}" else -> (if left_decl == 0 -> expr_to_string(node_pool.at(op).left_value, status) else -> NO_STR.copy())))
+	if left_const != NO_STR {
+		var right_var = NO_STR.copy()
+		switch {
+			case (node_pool.at((node_pool.at(op).right_value as int)).node_type as int) == N_value {
+				right_var = strs.text(node_pool.at((node_pool.at(op).right_value as int)).value_text).copy()
+			}
+			case (node_pool.at((node_pool.at(op).right_value as int)).node_type as int) == N_access {
+				right_var = (if equal_path != NO_STR -> equal_path.copy() else -> expr_to_string(
+					node_pool.at(op).right_value,
+					status,
+				))
+			}
+		}
+		if has_text(right_var) {
+			var rdecl = evaluate_operation__find_last_5(
+				status_pool.at(status).values,
+				strs.find_place(right_var),
+			)
+			if rdecl == 0 && right_var.contains(".") {
+				rdecl = path_owner(right_var, status, !(!has_text(equal_path)))
+			}
+			if rdecl != 0 {
+				const flipped = (if (operation_node_pool.at(op).op as int) == N_986 -> ">" else -> (if (operation_node_pool.at(op).op as int) == N_987 -> ">=" else -> (if (operation_node_pool.at(op).op as int) == N_988 -> "<" else -> "<=")))
+				// Exact-length fact (`x.push(2)` tracking): the container's
+				// length is known precisely, so the comparison is numeric.
+				const left_num = text_to_decimal(left_const)
+				const left_num_is_int = (if is_whole_number(left_num) -> left_num else -> NO_INT)
+				// A DOTTED right side (`f.ships.length`) is a PATH fact: the
+				// base variable's shared bound arrays cannot distinguish
+				// WHICH field a bound constrains (apply_bounds stores both
+				// the path entry and the base's arrays), so consulting them
+				// for a path comparison leaks a sibling path's fact (e.g.
+				// `if f.ships.length > 1` would bound `f` itself and prove
+				// ANY `k < f.<field>.length`). Only the path's own entry
+				// (below) and snapshot aliases of that path are consulted.
+				const right_is_path = right_var.contains(".")
+				// Reverse-alias: a guard on a length SNAPSHOT (`var n =
+				// x.length; if n > 0`) records the fact on `n`, which
+				// aliases the access path — consult the alias's bounds for
+				// the path too.
+				var alias_lower = 0
+				var alias_lower_inclusive = 0
+				if right_var.contains(".") {
+					const int list4 = status_pool.at(status).values
+					var i4 = 0
+					while i4 < ints.length(list4); i4 += 1 {
+						const v4 = ints.at(list4, i4)
+						if right_var != strs.text(stack_value_pool.at(v4).alias_of) {
+							continue
+						}
+						if has_number(strs.length_or_none(stack_value_pool.at(v4).lower_bound_exprs)) {
+							alias_lower = (if alias_lower != 0 -> strs.extend(
+								strs.brief(strs.duplicate(alias_lower)),
+								stack_value_pool.at(v4).lower_bound_exprs,
+							) else -> (stack_value_pool.at(v4).lower_bound_exprs as int))
+						}
+						if has_number(strs.length_or_none(stack_value_pool.at(v4).lower_bound_inclusive_exprs)) {
+							alias_lower_inclusive = (if alias_lower_inclusive != 0 -> strs.extend(
+								strs.brief(strs.duplicate(alias_lower_inclusive)),
+								stack_value_pool.at(v4).lower_bound_inclusive_exprs,
+							) else -> (stack_value_pool.at(v4).lower_bound_inclusive_exprs as int))
+						}
+					}
+				}
+				if flipped == "<" || flipped == "<=" {
+					if !right_is_path && strs.includes_place(
+						stack_value_pool.at(rdecl).upper_bound_exprs,
+						strs.find_place(left_const),
+					) {
+						return mixed.flag(true)
+					}
+					if !right_is_path && flipped == "<=" && strs.includes_place(
+						stack_value_pool.at(rdecl).upper_bound_inclusive_exprs,
+						strs.find_place(left_const),
+					) {
+						return mixed.flag(true)
+					}
+					if flipped == "<=" && !right_is_path && left_const == strs.text(stack_value_pool.at(rdecl).upper_bound_expr) {
+						return mixed.flag(true)
+					}
+				} else {
+					if !right_is_path && strs.includes_place(
+						stack_value_pool.at(rdecl).lower_bound_exprs,
+						strs.find_place(left_const),
+					) {
+						return mixed.flag(true)
+					}
+					if stack_value_pool.at(rdecl).lower_bound_exprs != 0 && strs.includes_place(
+						alias_lower,
+						strs.find_place(left_const),
+					) {
+						return mixed.flag(true)
+					}
+					if flipped == ">=" {
+						if !right_is_path && strs.includes_place(
+							stack_value_pool.at(rdecl).lower_bound_inclusive_exprs,
+							strs.find_place(left_const),
+						) {
+							return mixed.flag(true)
+						}
+						if strs.includes_place(alias_lower_inclusive, strs.find_place(left_const)) {
+							return mixed.flag(true)
+						}
+					} else {
+						// strict `>`: an inclusive `>= E` with `E >= T + 1`
+						// implies it; the alias's inclusive bounds likewise.
+						if !right_is_path && evaluate_operation__some_7(
+							stack_value_pool.at(rdecl).lower_bound_inclusive_exprs,
+							left_const,
+						) {
+							return mixed.flag(true)
+						}
+						if evaluate_operation__some_7(alias_lower_inclusive, left_const) {
+							return mixed.flag(true)
+						}
+						if strs.includes_place(alias_lower, strs.find_place(left_const)) {
+							return mixed.flag(true)
+						}
+					}
+					if flipped == ">=" && !right_is_path && left_const == strs.text(stack_value_pool.at(rdecl).lower_bound_expr) {
+						return mixed.flag(true)
+					}
+				}
+				// The path's OWN guard facts (`if f.ships.length > 1`
+				// records into the base variable's path_bounds under the
+				// full path key — apply_bounds' dotted-path precision).
+				// Consulted here so `f.ships.at(0)`'s contract
+				// (`0 < f.ships.length`) discharges against them, and a
+				// symbolic guard (`f.ships.length > idx` + `at(idx)`)
+				// matches by name. Sound because the modeled shrinking
+				// mutators narrow these entries (apply_length_effects).
+				if right_var.contains(".") {
+					// `right_var` may be the ALIAS-RESOLVED path (expr_to_string
+					// follows the synthetic self's alias: `self.length` →
+					// "self.text.length"), while the synthetic self's map is
+					// keyed self-relative ("self.length"). Try both spellings.
+					var pb = dicts.get_id(
+						stack_value_pool.at(rdecl).path_bounds,
+						strs.find_place(right_var),
+					)
+					if pb == 0 && has_name(stack_value_pool.at(rdecl).alias_of) && right_var.starts_with("\{strs.text(stack_value_pool.at(rdecl).alias_of)}.") {
+						pb = dicts.get_id(
+							stack_value_pool.at(rdecl).path_bounds,
+							strs.find_place("self.\{text_slice(right_var, strs.text(stack_value_pool.at(rdecl).alias_of).length + 1)}"),
+						)
+					}
+					switch {
+						case pb != 0 && flipped == ">" {
+							var path_hit = false
+							if left_num_is_int != NO_INT {
+								switch {
+									case evaluate_operation__some_8(
+										path_bounds_pool.at(pb).lower,
+										left_num_is_int,
+									) {
+										path_hit = true
+									}
+									case evaluate_operation__some_7(
+										path_bounds_pool.at(pb).lower_inclusive,
+										left_const,
+									) {
+										path_hit = true
+									}
+								}
+							}
+							if !path_hit && strs.includes_place(
+								path_bounds_pool.at(pb).lower,
+								strs.find_place(left_const),
+							) {
+								path_hit = true
+							}
+							if !path_hit && evaluate_operation__some_9(
+								path_bounds_pool.at(pb).lower,
+								left_const,
+							) {
+								path_hit = true
+							}
+							if path_hit {
+								return mixed.flag(true)
+							}
+						}
+						case pb != 0 && flipped == ">=" {
+							if strs.includes_place(
+								path_bounds_pool.at(pb).lower_inclusive,
+								strs.find_place(left_const),
+							) {
+								return mixed.flag(true)
+							}
+							if left_num_is_int != NO_INT {
+								// exclusive `length > E` with E >= k - 1 proves `k <= length`
+								if evaluate_operation__some_10(
+									path_bounds_pool.at(pb).lower,
+									left_num_is_int,
+								) {
+									return mixed.flag(true)
+								}
+								if evaluate_operation__some_8(
+									path_bounds_pool.at(pb).lower_inclusive,
+									left_num_is_int,
+								) {
+									return mixed.flag(true)
+								}
+							}
+						}
+					}
+				}
+			}
+			// A plain-name LEFT (`idx < f.ships.length`) whose only fact is
+			// the path's own guard (`f.ships.length > idx` — extract_bound
+			// hands that bound to the PATH entry, not to idx): an exact
+			// lower entry matching the name proves the comparison. Also
+			// covers a literal left whose guard recorded the same literal
+			// (sound redundancy with the numeric branches above).
+			if (node_pool.at((node_pool.at(op).left_value as int)).node_type as int) == N_value && (right_var != NO_STR && right_var.contains(".")) {
+				const int left_name = node_pool.at((node_pool.at(op).left_value as int)).value_text
+				const path_decl = path_owner(right_var, status, !(!has_text(equal_path)))
+				var path_pb = dicts.get_id(
+					stack_value_pool.at(path_decl).path_bounds,
+					strs.find_place(right_var),
+				)
+				if path_pb == 0 && has_name(stack_value_pool.at(path_decl).alias_of) && right_var.starts_with("\{strs.text(stack_value_pool.at(path_decl).alias_of)}.") {
+					path_pb = dicts.get_id(
+						stack_value_pool.at(path_decl).path_bounds,
+						strs.find_place("self.\{text_slice(right_var, strs.text(stack_value_pool.at(path_decl).alias_of).length + 1)}"),
+					)
+				}
+				if strs.includes_place(path_bounds_pool.at(path_pb).lower, left_name) {
+					return mixed.flag(true)
+				}
+			}
+		}
+	}
+	return 0
+}
+
+pub func evaluate_operation__some_11 = (List<int> list, int status, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if has_text(given_text(n, status)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__resolve_var = (int status, int n, out string) {
+	if (node_pool.at(n).node_type as int) == N_value {
+		return strs.text(node_pool.at(n).value_text).copy()
+	}
+	if (node_pool.at(n).node_type as int) == N_access {
+		return expr_to_string(n, status)
+	}
+	return NO_STR.copy()
+}
+
+pub func evaluate_operation__lookup = (int status, string var_name, out int) {
+	return find_with_bounds(var_name, status)
+}
+
+pub func evaluate_operation__pinned_by = (int status, string var_name, int target, out bool) {
+	const decl = evaluate_operation__lookup(status, var_name)
+	if decl == 0 || !has_name(target) {
+		return false
+	}
+	if var_name != strs.text(stack_value_pool.at(decl).name) {
+		const facts = dicts.get_id(stack_value_pool.at(decl).path_bounds, strs.find_place(var_name))
+		return !(!strs.includes_place(
+			path_bounds_pool.at(facts).upper_inclusive,
+			target,
+		)) && !(!strs.includes_place(path_bounds_pool.at(facts).lower_inclusive, target))
+	}
+	return !(!strs.includes_place(
+		stack_value_pool.at(decl).upper_bound_inclusive_exprs,
+		target,
+	)) && !(!strs.includes_place(stack_value_pool.at(decl).lower_bound_inclusive_exprs, target))
+}
+
+pub func evaluate_operation__find_2 = (int list, int t, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const tr = ints.at(list, i)
+		if (node_pool.at(tr).name as int) == (type_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func evaluate_operation__nonnull_reference = (int status, string var_name, out bool) {
+	if !has_text(var_name) {
+		return false
+	}
+	const decl = evaluate_operation__lookup(status, var_name)
+	const int t = stack_value_pool.at(decl).type_
+	if !has_name(type_pool.at(t).name) || type_pool.at(t).is_nullable || type_pool.at(t).is_ref || type_is_view(t) == TRI_TRUE {
+		return false
+	}
+	if is_class_type(type_pool.at(t).name, status) {
+		return true
+	}
+	return evaluate_operation__find_2(status_pool.at(status).traits, t) != 0
+}
+
+pub func evaluate_operation__zero_side = (int var_name, out bool) {
+	return var_name == N_0 || var_name == N_null
+}
+
+pub func evaluate_operation__is_int_zero = (int s, out bool) {
+	return s == N_0
+}
+
+pub func evaluate_operation__numeric = (string e, out int) {
+	return (if e != NO_STR && regexes.test(
+		regex(67, "^-?\\d+$", ""),
+		e,
+	) -> digits_value(e, 10) else -> NO_INT)
+}
+
+pub func evaluate_operation__nonzero_discharge = (int status, string var_name, out bool) {
+	if !has_text(var_name) {
+		return false
+	}
+	const decl = evaluate_operation__lookup(status, var_name)
+	if decl == 0 {
+		return false
+	}
+	// The guard fact itself: the var's own canonical path. Dotted
+	// paths ("self.count") store on the base var keyed by path.
+	if strs.includes_place(stack_value_pool.at(decl).nonzero_exprs, strs.find_place(var_name)) {
+		return true
+	}
+	// A field, or the parameter it is passed for, that is declared so.
+	const path = (if var_name == strs.text(stack_value_pool.at(decl).name) -> strs.text(stack_value_pool.at(decl).alias_of).copy() else -> var_name.copy())
+	if has_text(path) && regexes.test(
+		regex(91, "^\\w+(\\.\\w+)+$", ""),
+		path,
+	) && is_never_zero(path, status) {
+		return true
+	}
+	const int list = stack_value_pool.at(decl).lower_bound_exprs
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		const v = evaluate_operation__numeric(l)
+		if v != NO_INT && number_at_most(0, v) {
+			return true
+		}
+	}
+	const int list2 = stack_value_pool.at(decl).lower_bound_inclusive_exprs
+	var i2 = 0
+	while i2 < strs.length(list2); i2 += 1 {
+		const l2 = strs.at(list2, i2).copy()
+		const v2 = evaluate_operation__numeric(l2)
+		if v2 != NO_INT && number_at_most(1, v2) {
+			return true
+		}
+	}
+	const int list3 = stack_value_pool.at(decl).upper_bound_exprs
+	var i3 = 0
+	while i3 < strs.length(list3); i3 += 1 {
+		const u = strs.at(list3, i3).copy()
+		const v3 = evaluate_operation__numeric(u)
+		if v3 != NO_INT && number_at_most(v3, 0) {
+			return true
+		}
+	}
+	const int list4 = stack_value_pool.at(decl).upper_bound_inclusive_exprs
+	var i4 = 0
+	while i4 < strs.length(list4); i4 += 1 {
+		const u2 = strs.at(list4, i4).copy()
+		const v4 = evaluate_operation__numeric(u2)
+		if v4 != NO_INT && number_at_most(v4, -1) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func evaluate_operation__map = (List<int> list, int op, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		made.push(evaluate_const_condition(
+			new_operation_node(
+				node_pool.at(op).start,
+				o,
+				node_pool.at(op).left_value,
+				node_pool.at(op).right_value,
+				node_pool.at(op).type_,
+			),
+			status,
+		))
+	}
+	return mv made
+}
+
+pub func evaluate_operation__every = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !(mixed.as_flag(s)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether the known limits of the value being checked prove a comparison.
+pub func limits_prove = (int given, int status, out bool) {
+	const int op = operation_node_pool.at(given).op
+	const int left_value = node_pool.at(given).left_value
+	const int right_value = node_pool.at(given).right_value
+	const parts_ = new_tuple_hh(
+		limits_prove__limits(status, left_value),
+		limits_prove__limits(status, right_value),
+	)
+	const int left = tuple_hh_pool.at(parts_).f0
+	const int right = tuple_hh_pool.at(parts_).f1
+	if left == 0 && right == 0 {
+		return false
+	}
+	const parts_2 = new_tuple_hh(
+		limits_prove__ends(left, status, left, left_value),
+		limits_prove__ends(left, status, right, right_value),
+	)
+	const int a = tuple_hh_pool.at(parts_2).f0
+	const int b = tuple_hh_pool.at(parts_2).f1
+	if op == N_986 || op == N_987 {
+		return lower_upper_rec_pool.at(a).upper != NO_INT && lower_upper_rec_pool.at(b).lower != NO_INT && compare(
+			lower_upper_rec_pool.at(a).upper,
+			op,
+			lower_upper_rec_pool.at(b).lower,
+		)
+	}
+	if op != N_988 && op != N_989 {
+		return false
+	}
+	return lower_upper_rec_pool.at(a).lower != NO_INT && lower_upper_rec_pool.at(b).upper != NO_INT && compare(
+		lower_upper_rec_pool.at(a).lower,
+		op,
+		lower_upper_rec_pool.at(b).upper,
+	)
+}
+
+pub func limits_prove__entry = (int status, int node, out int) {
+	return (if (node_pool.at(node).node_type as int) == N_value -> borrow_depth_of__find_last_2(
+		status_pool.at(status).values,
+		node,
+	) else -> 0)
+}
+
+pub func limits_prove__limits = (int status, int node, out int) {
+	if (node_pool.at(node).node_type as int) != N_access {
+		return stack_value_pool.at(limits_prove__entry(status, node)).known_limits
+	}
+	const int target = node_pool.at(node).target
+	const int access = node_pool.at(node).access
+	const is_length = (node_pool.at(access).node_type as int) == N_access_field && (node_pool.at(access).name as int) == N_length
+	return (if is_length -> (stack_value_pool.at(limits_prove__entry(
+		status,
+		target,
+	)).known_length as int) else -> 0)
+}
+
+pub func limits_prove__ends = (int left, int status, int known_, int node, out int) {
+	if known_ != 0 {
+		return known_
+	}
+	return limits_of(node, status)
+}
+
+// A float against a number. The rules for integers don't hold here: `x > 3`
+// doesn't make `x` at least 4, nor `x < 5` at most 4.
+pub func compare_float = (int op, int status, out int) {
+	const flipped = is_number(node_pool.at(op).left_value)
+	const parts_ = (if flipped -> new_tuple_hh(
+		node_pool.at(op).right_value,
+		node_pool.at(op).left_value,
+	) else -> new_tuple_hh(node_pool.at(op).left_value, node_pool.at(op).right_value))
+	const int side = tuple_hh_pool.at(parts_).f0
+	const int other = tuple_hh_pool.at(parts_).f1
+	if !is_number(other) {
+		return mixed.text_at(N_1043)
+	}
+	const path = (if (node_pool.at(side).node_type as int) == N_value -> strs.text(node_pool.at(side).value_text).copy() else -> expr_to_string(
+		side,
+		status,
+	))
+	if !has_text(path) {
+		return mixed.text_at(N_1043)
+	}
+	const entry = compare_float__find_last(status_pool.at(status).values, strs.find_place(path))
+	const type_ = (if stack_value_pool.at(entry).type_ != 0 -> (stack_value_pool.at(entry).type_ as int) else -> (if path.contains(".") -> (node_pool.at(field_at_path(
+		path,
+		status,
+	)).type_ as int) else -> 0))
+	if type_ == 0 || type_is_array(type_) == TRI_TRUE || !strs.includes_place(
+		ALL_FLOAT_TYPES,
+		type_pool.at(type_).name,
+	) {
+		return mixed.text_at(N_1043)
+	}
+	const FLIP = dict_with(
+		dict_with(dict_with(dict_with(Dict(), N_986, N_988), N_987, N_989), N_988, N_986),
+		N_989,
+		N_987,
+	)
+	const int is_text_place = operation_node_pool.at(op).op
+	const is = strs.text(is_text_place).copy()
+	const wanted = make_declared_term(
+		op = (if flipped -> FLIP.get_id(is_text_place) else -> strs.place(is)),
+		limit = text_to_decimal(strs.text(node_pool.at(other).value_text)),
+		of_length = false,
+	)
+	if mixed.kind_at(stack_value_pool.at(entry).const_value) == N_number {
+		return mixed.flag(compare(
+			mixed.as_number(stack_value_pool.at(entry).const_value),
+			declared_term_pool.at(wanted).op,
+			declared_term_pool.at(wanted).limit,
+		))
+	}
+	const facts = (if entry != 0 -> entry else -> compare_float__find_last_2(
+		status_pool.at(status).values,
+		path,
+	))
+	const of_path = (if entry != 0 -> 0 else -> dicts.get_id(
+		stack_value_pool.at(facts).path_bounds,
+		strs.find_place(path),
+	))
+	var terms = compare_float__flat_map(
+		list_of(
+			new_tuple_sh(
+				N_986,
+				(if entry != 0 -> (stack_value_pool.at(entry).upper_bound_exprs as int) else -> (path_bounds_pool.at(of_path).upper as int)),
+			),
+			new_tuple_sh(
+				N_987,
+				(if entry != 0 -> (stack_value_pool.at(entry).upper_bound_inclusive_exprs as int) else -> (path_bounds_pool.at(of_path).upper_inclusive as int)),
+			),
+			new_tuple_sh(
+				N_988,
+				(if entry != 0 -> (stack_value_pool.at(entry).lower_bound_exprs as int) else -> (path_bounds_pool.at(of_path).lower as int)),
+			),
+			new_tuple_sh(
+				N_989,
+				(if entry != 0 -> (stack_value_pool.at(entry).lower_bound_inclusive_exprs as int) else -> (path_bounds_pool.at(of_path).lower_inclusive as int)),
+			),
+		),
+		FLIP,
+	)
+	list_extend(ref terms, compare_float__filter_2(declared_terms(side, status)))
+	return (if compare_float__some(terms, wanted) -> mixed.flag(true) else -> 0)
+}
+
+pub func compare_float__find_last = (int list, int path, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if path == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func compare_float__find_last_2 = (int list, string path, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		if (stack_value_pool.at(v).name as int) == strs.place_at(
+			brief1.hold(text_split(path, ".")),
+			0,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func compare_float__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		if regexes.test(regex(92, "^[+-]?\\d+(\\.\\d+)?$", ""), e) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func compare_float__map = (List<int> list, int kind, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const e = strs.text(list.at_or(i, 0)).copy()
+		made.push(make_declared_term(op = kind, limit = text_to_decimal(e), of_length = false))
+	}
+	return mv made
+}
+
+pub func compare_float__known = (Dict FLIP, int given, mv out List<int>) {
+	const int kind = tuple_sh_pool.at(given).f0
+	const int exprs = tuple_sh_pool.at(given).f1
+	var brief1 = LentStrs(id = 0)
+	return compare_float__map(
+		compare_float__filter((if exprs != 0 -> exprs else -> brief1.hold(strs.new()))),
+		kind,
+	)
+}
+
+pub func compare_float__flat_map = (List<int> list, Dict FLIP, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		list_extend(ref made, compare_float__known(FLIP, list.at_or(i, 0)))
+	}
+	return mv made
+}
+
+pub func compare_float__filter_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if !declared_term_pool.at(t).of_length {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func compare_float__some = (List<int> list, int wanted, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if implies(t, wanted) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func is_number = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_value && regexes.test(
+		regex(92, "^[+-]?\\d+(\\.\\d+)?$", ""),
+		strs.text(node_pool.at(node).value_text),
+	)
+}
+
+// Evaluate a node to a compile-time constant value.
+pub func evaluate_numeric_or_bool = (int node, int status, out int) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const vn = node
+		if (node_pool.at(vn).value_text as int) == N_true {
+			return mixed.flag(true)
+		}
+		if (node_pool.at(vn).value_text as int) == N_false {
+			return mixed.flag(false)
+		}
+		if regexes.test(regex(66, "^[+-]?\\d+$", ""), strs.text(node_pool.at(vn).value_text)) {
+			return mixed.number(digits_value(strs.text(node_pool.at(vn).value_text), 10))
+		}
+		if regexes.test(
+			regex(93, "^[+-]?\\d+\\.\\d+$", ""),
+			strs.text(node_pool.at(vn).value_text),
+		) {
+			return mixed.number(text_to_decimal(strs.text(node_pool.at(vn).value_text)))
+		}
+		if is_int_literal(strs.text(node_pool.at(vn).value_text)) {
+			return mixed.number(parse_int_literal(strs.text(node_pool.at(vn).value_text)))
+		}
+		// Look up const variable
+		const decl = fold__find_last(status_pool.at(status).values, vn)
+		return stack_value_pool.at(decl).const_value
+	}
+	// Handle property access, e.g. source.length on an array
+	if (node_pool.at(node).node_type as int) == N_access {
+		const access = node
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+			const int field = node_pool.at(access).access
+			if (node_pool.at(field).name as int) == N_length {
+				// Evaluate the target and check if it's an array with a known length
+				const target = evaluate_numeric_or_bool(node_pool.at(access).target, status)
+				if target != 0 {
+					return target
+				}
+				// Look up the type to find array length
+				if (node_pool.at((node_pool.at(access).target as int)).node_type as int) == N_value {
+					const int vn2 = node_pool.at(access).target
+					const decl2 = fold__find_last(status_pool.at(status).values, vn2)
+					if type_pool.at((stack_value_pool.at(decl2).type_ as int)).length != 0 {
+						const int len_node = type_pool.at((stack_value_pool.at(decl2).type_ as int)).length
+						const len = digits_value(strs.text(node_pool.at(len_node).value_text), 10)
+						if len != NOT_A_NUMBER {
+							return mixed.number(len)
+						}
+					}
+				}
+			}
+			if (node_pool.at(field).name as int) == N_cap {
+				// Resolve `X.cap` to the minimum known capacity from recent
+				// grow/alloc calls. Look up by the *target* path (e.g. "buf"),
+				// not "buf.cap", since record_buffer_cap stores by buffer path.
+				const target_path = expr_to_string(node_pool.at(access).target, status)
+				if has_text(target_path) {
+					const cap = lookup_buffer_cap(target_path, status)
+					if cap != NO_INT {
+						return mixed.number(cap)
+					}
+					// Fallback: inside struct methods, buffer caps are recorded under
+					// the callee's "self.X" path, but the constraint evaluator resolves
+					// via the caller's alias (e.g. "list.X"). Try "self.X" as fallback.
+					if target_path.contains(".") {
+						const dot_idx = target_path.index_of(".")
+						const fallback = "self" + text_slice(target_path, dot_idx)
+						if fallback != target_path {
+							const cap2 = lookup_buffer_cap(fallback, status)
+							if cap2 != NO_INT {
+								return mixed.number(cap2)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	// Handle nested operations (e.g. i >= 0 inside x && y)
+	if (node_pool.at(node).node_type as int) == N_op {
+		const op_node = node
+		// Arithmetic operations: resolve to a numeric value
+		if (operation_node_pool.at(op_node).op as int) == N_840 || (operation_node_pool.at(op_node).op as int) == N_841 || (operation_node_pool.at(op_node).op as int) == N_981 || (operation_node_pool.at(op_node).op as int) == N_992 {
+			const left = evaluate_numeric_or_bool(node_pool.at(op_node).left_value, status)
+			const right = evaluate_numeric_or_bool(node_pool.at(op_node).right_value, status)
+			if mixed.kind_at(left) == N_number && mixed.kind_at(right) == N_number {
+				if (operation_node_pool.at(op_node).op as int) == N_992 {
+					if mixed.same(right, mixed.number(0)) {
+						return 0
+					}
+					const is_float = evaluate_numeric_or_bool__some(
+						list_of(
+							op_node,
+							node_pool.at(op_node).left_value,
+							node_pool.at(op_node).right_value,
+						),
+						status,
+					)
+					return (if is_float -> mixed.number(number_ratio(
+						mixed.as_number(left),
+						mixed.as_number(right),
+					)) else -> mixed.number(number_quotient(mixed.as_number(left), mixed.as_number(right))))
+				}
+				const int sign = operation_node_pool.at(op_node).op
+				const result = (if sign == N_840 -> number_sum(
+					mixed.as_number(left),
+					mixed.as_number(right),
+				) else -> (if sign == N_841 -> number_difference(mixed.as_number(left), mixed.as_number(right)) else -> number_product(mixed.as_number(left), mixed.as_number(right))))
+				return (if result_fits(
+					result,
+					node_pool.at(op_node).left_value,
+					node_pool.at(op_node).right_value,
+					status,
+				) -> mixed.number(result) else -> 0)
+			}
+			return 0
+		}
+		return evaluate_const_condition(op_node, status)
+	}
+	return 0
+}
+
+pub func evaluate_numeric_or_bool__some = (List<int> list, int status, out bool) {
+	var kept = ""
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if strs.includes(
+			ALL_FLOAT_TYPES,
+			(if keep_some(
+				ref kept,
+				strs.text(type_pool.at(type_from_value_node(n, status)).name),
+			) -> kept.copy() else -> ""),
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func given_text = (int node, int status, out string) {
+	if (node_pool.at(node).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	return strs.text(stack_value_pool.at(borrow_depth_of__find_last_2(
+		status_pool.at(status).values,
+		node,
+	)).literal_text).copy()
+}
+
+// The string, char or enum case that `node` is, as text, when it's a constant.
+pub func literal_text = (int node, int status, out string) {
+	var kept = ""
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int value_place = node_pool.at(node).value_text
+		const value = strs.text(value_place).copy()
+		const is_enum_shorthand = tri(node_extra_pool.at(node).is_enum_shorthand)
+		if is_enum_shorthand == TRI_TRUE {
+			return value.copy()
+		}
+		if literal_text__is_text(value) {
+			return (if value.contains("\\{") -> NO_STR.copy() else -> value.copy())
+		}
+		const literal_ = strs.text(stack_value_pool.at(literal_text__find_last(
+			status_pool.at(status).values,
+			value_place,
+		)).literal).copy()
+		return (if keep_some(
+			ref kept,
+			given_text(node, status),
+		) -> kept.copy() else -> (if literal_text__is_text(literal_) -> literal_.copy() else -> NO_STR.copy()))
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return NO_STR.copy()
+	}
+	const int target = node_pool.at(node).target
+	const int access = node_pool.at(node).access
+	if (node_pool.at(target).node_type as int) != N_value || (node_pool.at(access).node_type as int) != N_access_field {
+		return NO_STR.copy()
+	}
+	const int owner_place = node_pool.at(target).value_text
+	const owner = strs.text(owner_place).copy()
+	const is_enum_ = literal_text__some(status_pool.at(status).enums, owner_place)
+	return (if is_enum_ -> "\{owner}_\{strs.text(node_pool.at(access).name)}" else -> NO_STR.copy())
+}
+
+pub func literal_text__is_text = (string text, out bool) {
+	return !(!has_text(text)) && regexes.test(regex(94, "^[\"']", ""), text)
+}
+
+pub func literal_text__find_last = (int list, int value, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if value == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func literal_text__some = (int list, int owner, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if owner == (node_pool.at(e).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// Does `node` read a field that is declared to be >= 0, as a container's length is?
+//
+// Handles three forms:
+//   - A direct field/method access (`xs.length`, `buf.cap`, `list.count()`).
+//   - A bare variable that aliases such an access via `alias_of` (e.g. the
+//     parameter `count` after `Array.with(0, xs.length)` propagates
+//     `count.alias_of = "xs.length"`).
+//   - A bare variable whose `alias_of` carries a constant offset
+//     (`n.alias_of = "list.length - 1"` is NOT non-negative, but
+//     `n.alias_of = "list.length + 0"` is — only a non-negative offset
+//     preserves the non-negativity).
+pub func is_nonnegative_access = (int node, int status, out bool) {
+	var kept = NO_INT
+	if (node_pool.at(node).node_type as int) == N_value {
+		const vn = node
+		const decl = fold__find_last(status_pool.at(status).values, vn)
+		if has_name(stack_value_pool.at(decl).alias_of) {
+			// Strip a trailing `± c` offset; the access is non-negative only
+			// when the offset is `+ c` or absent (a `- c` could go negative).
+			// The path must be dotted (a genuine container access like
+			// `xs.length`): a bare name ending in a length-like word (e.g. a
+			// plain variable literally named `length`, possibly negative)
+			// proves nothing.
+			const m = regexes.match(
+				regex(95, "^(\\w+(?:\\.\\w+)*)\\s*([+-]\\s*\\d+)?$", ""),
+				strs.text(stack_value_pool.at(decl).alias_of).copy(),
+			)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				const field_path = strs.at(m, 1).copy()
+				const offset_str_place = strs.place_at(m, 2)
+				const offset_str = strs.text(offset_str_place).copy()
+				if !field_path.contains(".") {
+					return false
+				}
+				if is_never_negative(field_path, status) {
+					if !has_name(offset_str_place) {
+						return true
+					}
+					const off = digits_value(
+						regexes.replace(regex(96, "\\s+", "g"), offset_str, ""),
+						10,
+					)
+					return number_at_most(0, off)
+				}
+			}
+		}
+		return false
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return false
+	}
+	const access = node
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+		return false
+	}
+	const path = expr_to_string(access, status)
+	if (path != NO_STR && path.contains(".")) {
+		return is_never_negative(path, status)
+	}
+	const type_ = type_from_value_node(node_pool.at(access).target, status)
+	const int parts_ = node_pool.at(access).access
+	const int name = node_pool.at(parts_).name
+	return number_at_most(
+		0,
+		(if keep(
+			ref kept,
+			number_range_pool.at(range_of_field(type_, list_of(name), status)).lower,
+		) != NO_INT -> kept else -> -1),
+	)
+}
+
+// Does `node` evaluate to the compile-time integer 0 (literal or const)?
+pub func is_zero = (int node, int status, out bool) {
+	const value = evaluate_numeric_or_bool(node, status)
+	return mixed.kind_at(value) == N_number && mixed.same(value, mixed.number(0))
+}

@@ -1,0 +1,202 @@
+import System
+import build_aarch64
+import runtime
+
+pub var indexes__build_common_structs_named = 0
+
+pub func init_build_common_structs_named = () {
+	indexes__build_common_structs_named = dicts.new()
+}
+
+// A copy of the visible types, for a scope that adds to them.
+pub func clone_structs = (int structs, out int) {
+	const copy_ = ints.duplicate(structs)
+	const index = index_structs(structs)
+	const unused = dicts.set_id(
+		indexes__build_common_structs_named,
+		copy_,
+		with_struct_index_length(copy_struct_index(index), ints.length(copy_)),
+	)
+	return copy_
+}
+
+// Types were taken out of `structs`, so the rest may have moved.
+pub func structs_removed = (int structs) {
+	const unused = dicts.delete_id(indexes__build_common_structs_named, structs)
+}
+
+pub func index_structs = (int structs, out int) {
+	var index = dicts.get_id(indexes__build_common_structs_named, structs)
+	if index == 0 {
+		index = make_struct_index(
+			by_name = dicts.new(),
+			by_source_name = dicts.new(),
+			by_type_param = dicts.new(),
+			length = 0,
+		)
+		const unused = dicts.set_id(indexes__build_common_structs_named, structs, index)
+	}
+	{
+		var i = struct_index_pool.at(index).length
+		while i < ints.length(structs); i += 1 {
+			const struct_ = ints.at(structs, i)
+			add_entry(struct_index_pool.at(index).by_name, node_pool.at(struct_).name, struct_, i)
+			if has_name(node_extra_pool.at(struct_).source_name) && (node_extra_pool.at(struct_).source_name as int) != (node_pool.at(struct_).name as int) {
+				add_entry(
+					struct_index_pool.at(index).by_source_name,
+					node_extra_pool.at(struct_).source_name,
+					struct_,
+					i,
+				)
+			}
+			const int list = node_shared_pool.at(struct_).type_params
+			var i2 = 0
+			while i2 < strs.length(list); i2 += 1 {
+				const param = strs.place_at(list, i2)
+				add_entry(struct_index_pool.at(index).by_type_param, param, struct_, i)
+			}
+
+		}
+	}
+	struct_index_pool.edit(index).length = ints.length(structs)
+	return index
+}
+
+pub func add_entry = (int entries, int name, int struct_, int at_) {
+	const same_ = dicts.get_id(entries, name)
+	switch {
+		case same_ == 0 {
+			const unused = dicts.set_id(
+				entries,
+				name,
+				ints.with(ints.new(), make_entry2_struct__at(struct_ = struct_, at = at_)),
+			)
+		}
+		case !add_entry__some(same_, at_, struct_) {
+			ints.push(same_, make_entry2_struct__at(struct_ = struct_, at = at_))
+		}
+	}
+}
+
+pub func add_entry__some = (int list, int at_, int struct_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if entry2_pool.at(e).at == at_ && (entry2_pool.at(e).struct_ as int) == struct_ {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether `structs` has the type there. Lists are only added to at the end, but for
+//  `structs_removed`.
+pub func is_in = (int structs, int given, out bool) {
+	const int struct_ = entry2_pool.at(given).struct_
+	const at_ = entry2_pool.at(given).at
+	return ints.at(structs, at_) == struct_
+}
+
+// The types in `structs` called `name`, in order: what
+// `structs.filter((s) => s.name === name)` gives (each once), without reading every
+// type's name. A generic's instances make the list long.
+pub func structs_named = (int structs, int name, mv out List<int>) {
+	if !has_name(name) {
+		return List<int>()
+	}
+	const found_ = dicts.get_id(struct_index_pool.at(index_structs(structs)).by_name, name)
+	return if found_ != 0 -> in_order(structs, found_) else -> List<int>()
+}
+
+// The types in `structs` that are called `name` or that the source calls that, in order.
+pub func structs_called = (int structs, int name, mv out List<int>) {
+	const index = index_structs(structs)
+	const named_ = dicts.get_id(struct_index_pool.at(index).by_name, name)
+	const sourced = dicts.get_id(struct_index_pool.at(index).by_source_name, name)
+	if named_ == 0 && sourced == 0 {
+		return List<int>()
+	}
+	var brief1 = LentInts(id = 0)
+	return in_order(
+		structs,
+		(if sourced != 0 -> brief1.hold(ints.extend(
+			ints.duplicate(named_),
+			sourced,
+		)) else -> named_),
+	)
+}
+
+// Whether a generic type in `structs` has a type parameter called `name`.
+pub func is_struct_type_param = (int structs, int name, out bool) {
+	const found_ = dicts.get_id(struct_index_pool.at(index_structs(structs)).by_type_param, name)
+	return found_ != 0 && is_struct_type_param__some(found_, structs)
+}
+
+pub func is_struct_type_param__some = (int list, int structs, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const entry = ints.at(list, i)
+		if is_in(structs, entry) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func in_order = (int structs, int found_, mv out List<int>) {
+	// (Nearly every name has one type.)
+	if ints.length(found_) == 1 {
+		return if is_in(
+			structs,
+			ints.at(found_, 0),
+		) -> list_of(entry2_pool.at(ints.at(found_, 0)).struct_) else -> List<int>()
+	}
+	const placed = in_order__filter(found_, structs)
+	const lent_placed = LentInts(id = placed)
+	if ints.length(placed) > 1 {
+		const unused = in_order__sort(placed)
+	}
+	return dict_plus_all(Dict(), in_order__map(placed)).key_list()
+}
+
+pub func in_order__filter = (int list, int structs, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const entry = ints.at(list, i)
+		if is_in(structs, entry) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func in_order__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (entry2_pool.at(a).at - entry2_pool.at(b).at) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func in_order__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		made.push(entry2_pool.at(e).struct_)
+	}
+	return mv made
+}

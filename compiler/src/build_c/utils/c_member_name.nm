@@ -1,0 +1,57 @@
+import System
+import build_common
+import runtime
+
+// A struct member's name in C: a keyword or macro (`double`, `EOF`) is escaped.
+pub func c_member_name = (string name, out string) {
+	return (if is_c_word(name) -> escape_c_word(name) else -> name.copy())
+}
+
+// Escape the uses of such members. Dozens of places spell `target.field` into
+// the C text, and C allows no keyword or macro there, so the finished text is
+// where to find them all. `names` are the program's member names.
+pub func escape_member_uses = (string code_, List<int> names_, out string) {
+	const escaped = escape_member_uses__filter(names_.copy())
+	if escaped.length == 0 {
+		return code_.copy()
+	}
+	const skipped = "\"[^\"\\\\\\n]*(?:\\\\.[^\"\\\\\\n]*)*\"|'[^'\\\\\\n]*(?:\\\\.[^'\\\\\\n]*)*'|//[^\\n]*|/\\*[\\s\\S]*?\\*/"
+	return escape_member_uses__replace(
+		code_,
+		regexes.compile("\{skipped}|((?:\\.|->)\\s*)(\{strs.join_places(escaped, "|")})\\b", "g"),
+	)
+}
+
+pub func escape_member_uses__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		if is_c_word(strs.text(list.at_or(i, 0))) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func escape_member_uses__replace = (string text, int pattern, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const text2 = strs.at(found, 0).copy()
+		const access_place = strs.place_at(found, 1)
+		const access = strs.text(access_place).copy()
+		const name = strs.at(found, 2).copy()
+		made += text_slice(text, from, match_index(found))
+		made += (if has_name(access_place) -> access + c_member_name(name) else -> text2.copy())
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}

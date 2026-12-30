@@ -1,0 +1,33 @@
+import System
+import runtime
+
+// The `with` block depth a value borrows into, when it is rooted at a `with`
+// binding (or a `ref`/`view` local taken from one): `q`, `q.items`,
+// `q.at(0)`. Such a value points into the locked value, so it may not
+// outlive the block — the lock is released at its end.
+pub func lock_root_of = (int node, int status, out int) {
+	const root = root_value(node, status)
+	return (if stack_value_pool.at(root).lock_depth != NO_INT -> root else -> 0)
+}
+
+// The variable an access chain (`a.b.c(…).d`) is rooted at.
+pub func root_value = (int node, int status, out int) {
+	var n = node
+	while n != 0 {
+		if (node_pool.at(n).node_type as int) == N_access {
+			n = (node_pool.at(n).target as int)
+			continue
+		}
+		if (node_pool.at(n).node_type as int) == N_value {
+			const int name = node_pool.at(n).value_text
+			return ultimate_owner__find_last(status_pool.at(status).values, name)
+		}
+		return 0
+	}
+	return 0
+}
+
+// The message for a borrow of a locked value leaving its `with` block.
+pub func lock_escape_message = (string name, string how, out string) {
+	return "'\{name}' borrows the value a 'with' block holds — it can't \{how}, because the lock is released when the block ends (copy what you need out instead)"
+}

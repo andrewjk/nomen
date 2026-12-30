@@ -1,0 +1,2006 @@
+import System
+import build_common
+import runtime
+
+// Matching scalar float work in a loop body, two lanes at a time.
+//
+// Code over points and vectors does the same thing to x and to y. When the
+// two sit side by side in a struct, slp_pair.ts pairs them from the source.
+// This pass works on the finished loop, following values instead of names, so
+// it also pairs elements of separate arrays and plain locals:
+//
+//     fsub d11, d16, d18              fsub v3.2d, v16.2d, v18.2d
+//     fsub d12, d17, d19              fmul v4.2d, v3.2d, v3.2d
+//     fmul d21, d11, d11       →      faddp d5, v4.2d
+//     fmul d22, d12, d12              …
+//     fadd d21, d21, d22              fmul v4.2d, v3.2d, v6.d[0]
+//     …                               fsub v20.2d, v20.2d, v4.2d
+//     fmul d1, d11, d6
+//     fsub d23, d23, d1
+//     fmul d1, d12, d6
+//     fsub d24, d24, d1
+//
+// The body of a one-block loop is read as a graph of values. A sum of two like
+// operations (`dx*dx + dy*dy`) starts a pair, which spreads to the values the
+// two sides read, the ones that read them, and the frame words they come from
+// and end up in. What the loop keeps in the frame then stays in registers for
+// the whole loop, two words to a register where they are paired: loaded ahead
+// of it, and stored after it.
+//
+// Soundness:
+// - Every float operation is still done, once, on the same operands, so each
+//   result has the same bits (which NaN comes out of two may differ: a
+//   product by a lane swaps its operands). Nothing is reassociated or fused.
+// - Only a loop that asm_fp_values.ts's whole_loop accepts: one block, entered
+//   by falling into its label, left by falling out of its closing branch.
+// - The body may touch memory only through `[x29, #k]` words, each read and
+//   written whole, and may not call. So nothing can see a word between two
+//   iterations, and storing it once, after the loop, is enough. The loop runs
+//   at least once when it is entered, so that store writes what the body did.
+//   A word that nothing else in the function can read (asm_unread_stores.ts),
+//   and that no iteration reads before writing it, isn't stored at all.
+// - Two values are paired only when neither needs the other, and the paired
+//   graph is put in order again; a pair that makes that impossible is undone.
+// - A register live after the loop is given its value there. One the body
+//   doesn't name is left alone. Callee-saved registers are used only where the
+//   body already writes them, so the prologue saves them.
+// - There is no spilling: when the values don't fit in the registers, or the
+//   loop doesn't get clearly shorter, it stays as it was.
+//
+// Kill-switch: `set_fp_pairs_enabled(false)`.
+pub var fp_pairs_on = false
+pub var SCALAR__build_aarch64_asm_fp_pairs = 0
+// Those with a two-lane form that rounds the same way.
+pub var PAIRED = 0
+pub var FP_RE__build_aarch64_asm_fp_pairs = 0
+pub var CALLER_SAVED__build_aarch64_asm_fp_pairs = 0
+// Bigger bodies cost more to order than they are likely to give back.
+pub const MAX_BODY = 1500
+// The new body must be at most this percentage of the old one.
+pub const WORTH = 85
+pub var memo__build_aarch64_asm_fp_pairs = 0
+
+pub func init_build_aarch64_asm_fp_pairs = () {
+	fp_pairs_on = true
+	var brief1 = LentStrs(id = 0)
+	SCALAR__build_aarch64_asm_fp_pairs = add_strs(
+		dicts.new(),
+		brief1.hold(text_split(
+			"fadd fsub fmul fdiv fsqrt fneg fabs fmadd fmsub fnmadd fnmsub fnmul fmax fmin fmaxnm " + "fminnm fabd",
+			" ",
+		)),
+	)
+	var brief2 = LentStrs(id = 0)
+	PAIRED = add_strs(
+		dicts.new(),
+		brief2.hold(text_split(
+			"fadd fsub fmul fdiv fsqrt fneg fabs fmax fmin fmaxnm fminnm fabd",
+			" ",
+		)),
+	)
+	FP_RE__build_aarch64_asm_fp_pairs = regex(520, "\\b[vqdshb]\\d+\\b", "")
+	CALLER_SAVED__build_aarch64_asm_fp_pairs = ints.list(
+		16,
+		17,
+		18,
+		19,
+		20,
+		21,
+		22,
+		23,
+		24,
+		25,
+		26,
+		27,
+		28,
+		29,
+		30,
+		31,
+		7,
+		6,
+		5,
+		4,
+		3,
+		2,
+		1,
+		0,
+	)
+	memo__build_aarch64_asm_fp_pairs = new_chunk_memo()
+}
+
+pub func fp_pairs_enabled = (out bool) {
+	return fp_pairs_on
+}
+
+pub func set_fp_pairs_enabled = (bool enabled_) {
+	fp_pairs_on = enabled_
+}
+
+// The body as values, or null when it does something this pass can't follow.
+pub func read_body = (int m, int start, int end, out int) {
+	var kept = 0
+	const body = make_body3(
+		values = ints.brief(ints.new()),
+		slots_in = dicts.brief(dicts.new()),
+		regs_in = dicts.brief(dicts.new()),
+		slots_out = dicts.brief(dicts.new()),
+		regs_out = dicts.brief(dicts.new()),
+		general = strs.brief(strs.new()),
+		size = 0,
+	)
+	{
+		var i = start
+		while i <= end; i += 1 {
+			if strs.place_at(chunk_model_pool.at(m).kind, i) == N_skip {
+				continue
+			}
+			const p = ints.at(chunk_model_pool.at(m).parsed, i)
+			if strs.place_at(chunk_model_pool.at(m).kind, i) != N_instr || p == 0 {
+				return 0
+			}
+			body3_pool.edit(body).size += 1
+			const t = code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, i))
+			const word = regexes.exec(FRAME_WORD_RE, t)
+			const lent_word = LentStrs(id = word)
+			if word != 0 {
+				if strs.place_at(word, 2) != N_d {
+					return 0
+				}
+				const parts_ = new_tuple_nn(
+					text_to_number(strs.at(word, 3)),
+					(if strs.place_at(word, 4) != 0 -> text_to_number(strs.at(word, 4)) else -> 0),
+				)
+				const r = tuple_nn_pool.at(parts_).f0
+				const off = tuple_nn_pool.at(parts_).f1
+				if (strs.place_at(word, 1) != 0 && strs.at(word, 1).starts_with("st")) {
+					const unused = dicts.set_id(
+						body3_pool.at(body).slots_out,
+						off,
+						read_body__read(body, r),
+					)
+				} else {
+					const unused2 = dicts.set_id(
+						body3_pool.at(body).regs_out,
+						r,
+						(if keep(
+							ref kept,
+							dicts.get_id(body3_pool.at(body).slots_out, off),
+						) != 0 -> kept else -> read_body__slot_in(body, off)),
+					)
+				}
+				continue
+			}
+			if mem_of(p) != 0 {
+				return 0
+			}
+			if !regexes.test(FP_RE__build_aarch64_asm_fp_pairs, t) {
+				strs.push_place(body3_pool.at(body).general, strs.place(t))
+				continue
+			}
+			const copy_ = regexes.exec(regex(492, "^fmov d(\\d+), d(\\d+)$", ""), t)
+			const lent_copy_ = LentStrs(id = copy_)
+			if copy_ != 0 {
+				const unused3 = dicts.set_id(
+					body3_pool.at(body).regs_out,
+					text_to_number(strs.at(copy_, 1)),
+					read_body__read(body, text_to_number(strs.at(copy_, 2))),
+				)
+				continue
+			}
+			const parts_2 = regexes.exec(regex(521, "^(\\w+) d(\\d+), (.+)$", ""), t)
+			const lent_parts_2 = LentStrs(id = parts_2)
+			if parts_2 == 0 {
+				return 0
+			}
+			const op_place = strs.place_at(parts_2, 1)
+			const op = strs.text(op_place).copy()
+			const dest = strs.place_at(parts_2, 2)
+			const rest = strs.at(parts_2, 3).copy()
+			if (if op_place == N_fmov -> !regexes.test(
+				regex(522, "^#[-\\d.e+]+$", ""),
+				rest,
+			) else -> !dicts.has_id(SCALAR__build_aarch64_asm_fp_pairs, op_place)) {
+				return 0
+			}
+			const args = if op_place == N_fmov -> List<int>() else -> read_body__map(strs.take_places(text_split(
+				rest,
+				", ",
+			)))
+			if args.contains(0) {
+				return 0
+			}
+			const values = read_body__map_2(args, body)
+			const text = (if op_place == N_fmov -> "fmov $, \{rest}" else -> "\{op} $\{", $".repeat(args.length)}")
+			const unused4 = dicts.set_id(
+				body3_pool.at(body).regs_out,
+				text_to_number(strs.text(dest)),
+				read_body__make(body, op, values, text, i),
+			)
+
+		}
+	}
+	// Words must be disjoint.
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	var brief3 = LentInts(id = 0)
+	const words = ints.from_list(dict_plus_all(
+		Dict(),
+		ints.to_list(brief3.hold(ints.extend(
+			ints.duplicate(brief1.hold(dict_ids(body3_pool.at(body).slots_in))),
+			brief2.hold(dict_ids(body3_pool.at(body).slots_out)),
+		))),
+	).key_list())
+	const lent_words = LentInts(id = words)
+	const unused5 = read_body__sort(words)
+	if read_body__some(words, words) {
+		return 0
+	}
+	return body
+}
+
+pub func read_body__make = (
+	int body,
+	string op,
+	int args,
+	string text,
+	int at_,
+	int home = -1,
+	out int
+) {
+	const v = make_value3(
+		id = ints.length(body3_pool.at(body).values),
+		op = strs.place(op),
+		args = args,
+		text = text,
+		at = at_,
+		home = home,
+		needs = dicts.new(),
+		users = ints.new(),
+	)
+	const unused = dicts.add_id(value3_pool.at(v).needs, v)
+	var i = 0
+	while i < ints.length(args); i += 1 {
+		const a = ints.at(args, i)
+		const int list = value3_pool.at(a).needs
+		var entry = dicts.next(list, -1)
+		while entry >= 0; entry = dicts.next(list, entry) {
+			const n = dicts.key_id(list, entry)
+			const unused2 = dicts.add_id(value3_pool.at(v).needs, n)
+		}
+	}
+	var index = -1
+	var i2 = 0
+	while i2 < ints.length(args); i2 += 1 {
+		index += 1
+		const a2 = ints.at(args, i2)
+		ints.push(value3_pool.at(a2).users, make_by_index_rec_by_index(by = v, index = index))
+	}
+	ints.push(body3_pool.at(body).values, v)
+	return v
+}
+
+pub func read_body__read = (int body, int r, out int) {
+	var kept = 0
+	const known_ = (if keep(
+		ref kept,
+		dicts.get_id(body3_pool.at(body).regs_out, r),
+	) != 0 -> kept else -> dicts.get_id(body3_pool.at(body).regs_in, r))
+	if known_ != 0 {
+		return known_
+	}
+	const v = read_body__make(body, "reg", ints.new(), "", -1, r)
+	const unused = dicts.set_id(body3_pool.at(body).regs_in, r, v)
+	return v
+}
+
+pub func read_body__slot_in = (int body, int off, out int) {
+	var v = dicts.get_id(body3_pool.at(body).slots_in, off)
+	if v == 0 {
+		const unused = dicts.set_id(
+			body3_pool.at(body).slots_in,
+			off,
+			keep(ref v, read_body__make(body, "slot", ints.new(), "", -1, off)),
+		)
+	}
+	return v
+}
+
+pub func read_body__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const a = strs.text(list.at_or(i, 0)).copy()
+		made.push(regexes.exec(regex(486, "^d(\\d+)$", ""), a))
+	}
+	return mv made
+}
+
+pub func read_body__map_2 = (List<int> list, int body, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const a = list.at_or(i, 0)
+		ints.push(made, read_body__read(body, text_to_number(strs.at(a, 1))))
+	}
+	return made
+}
+
+pub func read_body__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.number_at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.number_at(made, j)
+			const b = value
+			if (a - b) <= 0 {
+				break
+			}
+			const moved = ints.number_at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func read_body__some = (int list, int words, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const w = ints.number_at(list, i)
+		const k = i
+		if k > 0 && w < (ints.number_at(words, k - 1) + 8) {
+			return true
+		}
+	}
+	return false
+}
+
+// What a value from before the iteration is when the next one starts.
+pub func next_of = (int body, int v, out int) {
+	var kept = 0
+	return (if keep(
+		ref kept,
+		dicts.get_id(
+			(if (value3_pool.at(v).op as int) == N_slot -> (body3_pool.at(body).slots_out as int) else -> (body3_pool.at(body).regs_out as int)),
+			value3_pool.at(v).home,
+		),
+	) != 0 -> kept else -> v)
+}
+
+// Pairs values, starting from sums of two like operations.
+pub func find_pairs__build_aarch64_asm_fp_pairs = (int body, mv out List<int>) {
+	var pairs = List<int>()
+	// Pairs p with q and everything that follows from it.
+	var cost = count(body)
+	const int list = body3_pool.at(body).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if (value3_pool.at(v).op as int) != N_fadd || value3_pool.at(v).pair != 0 {
+			continue
+		}
+		const int parts_ = value3_pool.at(v).args
+		const p = ints.at(parts_, 0)
+		const q = ints.at(parts_, 1)
+		if !dicts.has_id(
+			PAIRED,
+			value3_pool.at(p).op,
+		) || !find_pairs__build_aarch64_asm_fp_pairs__can_pair(p, q) {
+			continue
+		}
+		const from = pairs.length
+		find_pairs__build_aarch64_asm_fp_pairs__spread(ref pairs, body, p, q)
+		const now = (if order(body) != 0 -> count(body) else -> 0x3FFFFFFFFFFFFFFF)
+		if now < cost {
+			cost = now
+		} else {
+			const list2 = list_splice(ref pairs, from, pairs.length, ints.to_list(0))
+			var i2 = 0
+			while i2 < list2.length; i2 += 1 {
+				const pair = list2.at_or(i2, 0)
+				const list3 = tuple_hh_as_array(pair_pool.at(pair).lanes)
+				var i3 = 0
+				while i3 < list3.length; i3 += 1 {
+					const x = list3.at_or(i3, 0)
+					value3_pool.edit(x).pair = 0
+				}
+			}
+		}
+	}
+	return mv pairs
+}
+
+pub func find_pairs__build_aarch64_asm_fp_pairs__can_pair = (int p, int q, out bool) {
+	return p != q && (value3_pool.at(p).op as int) == (value3_pool.at(q).op as int) && value3_pool.at(p).pair == 0 && value3_pool.at(q).pair == 0 && (dicts.has_id(
+		PAIRED,
+		value3_pool.at(p).op,
+	) || (value3_pool.at(p).op as int) == N_slot) && !dicts.has_id(value3_pool.at(p).needs, q) && !dicts.has_id(value3_pool.at(q).needs, p)
+}
+
+pub func find_pairs__build_aarch64_asm_fp_pairs__drain = (
+	ref List<int> queue,
+	ref List<int> pairs,
+	int body
+) {
+	{
+		var next = list_pop(ref queue)
+		while next != 0; next = list_pop(ref queue) {
+			const int a = tuple_hh_pool.at(next).f0
+			const int b = tuple_hh_pool.at(next).f1
+			if !find_pairs__build_aarch64_asm_fp_pairs__can_pair(a, b) {
+				continue
+			}
+			const pair = make_pair_lanes(lanes = new_tuple_hh(a, b))
+			value3_pool.edit(a).pair = keep_id(ref value3_pool.edit(b).pair, pair) as int32
+			pairs.push(pair)
+			var k = -1
+			const int list = value3_pool.at(a).args
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				k += 1
+				const x = ints.at(list, i)
+				queue.push(new_tuple_hh(x, ints.at(value3_pool.at(b).args, k)))
+			}
+			if (value3_pool.at(a).op as int) == N_slot {
+				queue.push(new_tuple_hh(next_of(body, a), next_of(body, b)))
+			}
+
+		}
+	}
+}
+
+pub func find_pairs__build_aarch64_asm_fp_pairs__filter = (int list, int u, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const w = ints.at(list, i)
+		if by_index_rec_pool.at(w).index == by_index_rec_pool.at(u).index && find_pairs__build_aarch64_asm_fp_pairs__can_pair(
+			by_index_rec_pool.at(u).by,
+			by_index_rec_pool.at(w).by,
+		) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func find_pairs__build_aarch64_asm_fp_pairs__paired = (int p, int q, out bool) {
+	return value3_pool.at(p).pair != 0 && (value3_pool.at(p).pair as int) == (value3_pool.at(q).pair as int)
+}
+
+pub func find_pairs__build_aarch64_asm_fp_pairs__in_order = (int p, int q, out bool) {
+	return find_pairs__build_aarch64_asm_fp_pairs__paired(
+		p,
+		q,
+	) && (tuple_hh_pool.at((pair_pool.at((value3_pool.at(p).pair as int)).lanes as int)).f0 as int) == p
+}
+
+pub func find_pairs__build_aarch64_asm_fp_pairs__every = (int list, int w, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		const j = i
+		if !(x == ints.at(
+			value3_pool.at((by_index_rec_pool.at(w).by as int)).args,
+			j,
+		) || find_pairs__build_aarch64_asm_fp_pairs__in_order(x, ints.at(value3_pool.at((by_index_rec_pool.at(w).by as int)).args, j))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func find_pairs__build_aarch64_asm_fp_pairs__filter_2 = (
+	List<int> list,
+	int u,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const w = list.at_or(i, 0)
+		if find_pairs__build_aarch64_asm_fp_pairs__every(
+			value3_pool.at((by_index_rec_pool.at(u).by as int)).args,
+			w,
+		) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func find_pairs__build_aarch64_asm_fp_pairs__spread = (
+	ref List<int> pairs,
+	int body,
+	int p,
+	int q
+) {
+	var kept = 0
+	var queue = list_of(new_tuple_hh(p, q))
+	const from = pairs.length
+	find_pairs__build_aarch64_asm_fp_pairs__drain(ref queue, ref pairs, body)
+	// Then outwards, to what reads them. Among several candidates only one
+	// whose other operands already match will do.
+	{
+		var again = true
+		while again {
+			again = false
+			{
+				var k = from
+				while k < pairs.length; k += 1 {
+					const int parts_ = pair_pool.at(pairs.at_or(k, 0)).lanes
+					const int a = tuple_hh_pool.at(parts_).f0
+					const int b = tuple_hh_pool.at(parts_).f1
+					const int list = value3_pool.at(a).users
+					var i = 0
+					while i < ints.length(list); i += 1 {
+						const u = ints.at(list, i)
+						const matches = find_pairs__build_aarch64_asm_fp_pairs__filter(
+							value3_pool.at(b).users,
+							u,
+						)
+						const sure = find_pairs__build_aarch64_asm_fp_pairs__filter_2(matches, u)
+						if sure.length == 0 && matches.length != 1 {
+							continue
+						}
+						const w = (if keep(
+							ref kept,
+							sure.at_or(0, 0),
+						) != 0 -> kept else -> matches.at_or(0, 0))
+						queue.push(new_tuple_hh(
+							by_index_rec_pool.at(u).by,
+							by_index_rec_pool.at(w).by,
+						))
+						find_pairs__build_aarch64_asm_fp_pairs__drain(ref queue, ref pairs, body)
+						again = true
+					}
+
+				}
+			}
+
+		}
+	}
+	const list2 = state_pairs(body)
+	var i2 = 0
+	while i2 < list2.length; i2 += 1 {
+		const parts_2 = list2.at_or(i2, 0)
+		const int x = tuple_hh_pool.at(parts_2).f0
+		const int y = tuple_hh_pool.at(parts_2).f1
+		if find_pairs__build_aarch64_asm_fp_pairs__in_order(next_of(body, x), next_of(body, y)) {
+			queue.push(new_tuple_hh(x, y))
+			find_pairs__build_aarch64_asm_fp_pairs__drain(ref queue, ref pairs, body)
+		}
+	}
+}
+
+// Unpaired frame words whose next values are paired, in lane order.
+pub func state_pairs = (int body, mv out List<int>) {
+	var pairs = List<int>()
+	var by_next = Dict()
+	const int list = body3_pool.at(body).slots_in
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const v = dicts.value(list, entry)
+		const next = next_of(body, v)
+		if next != v && value3_pool.at(v).pair == 0 {
+			by_next.set_id(next, v)
+		}
+	}
+	var entry2 = by_next.next(-1)
+	while entry2 >= 0; entry2 = by_next.next(entry2) {
+		const next2 = by_next.key_id(entry2)
+		const v2 = by_next.value(entry2)
+		if value3_pool.at(next2).pair == 0 || (tuple_hh_pool.at((pair_pool.at((value3_pool.at(next2).pair as int)).lanes as int)).f0 as int) != next2 {
+			continue
+		}
+		const other = by_next.get_id(tuple_hh_pool.at((pair_pool.at((value3_pool.at(next2).pair as int)).lanes as int)).f1)
+		if other != 0 {
+			pairs.push(new_tuple_hh(v2, other))
+		}
+	}
+	return mv pairs
+}
+
+// Whether an operand pair is ready-made: one pair in lane order, or one value.
+pub func direct = (int a, int b, out bool) {
+	return a == b || (value3_pool.at(a).pair != 0 && (value3_pool.at(a).pair as int) == (value3_pool.at(b).pair as int) && (tuple_hh_pool.at((pair_pool.at((value3_pool.at(a).pair as int)).lanes as int)).f0 as int) == a)
+}
+
+// Roughly the instructions an iteration takes with the pairs made so far.
+pub func count = (int body, out int) {
+	var n = 0
+	var extracted = Dict()
+	var gathered = Dict()
+	const int list = body3_pool.at(body).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if (value3_pool.at(v).op as int) == N_slot || (value3_pool.at(v).op as int) == N_reg {
+			const int other = tuple_hh_pool.at((pair_pool.at((value3_pool.at(v).pair as int)).lanes as int)).f1
+			switch {
+				case value3_pool.at(v).pair == 0 {
+					count__pull(ref extracted, next_of(body, v))
+				}
+				case other != v {
+					const parts_ = new_tuple_hh(next_of(body, v), next_of(body, other))
+					const int x = tuple_hh_pool.at(parts_).f0
+					const int y = tuple_hh_pool.at(parts_).f1
+					if !direct(x, y) {
+						n += 1
+					}
+				}
+			}
+			continue
+		}
+		if value3_pool.at(v).pair != 0 && (tuple_hh_pool.at((pair_pool.at((value3_pool.at(v).pair as int)).lanes as int)).f1 as int) == v {
+			continue
+		}
+		n += 1
+		if value3_pool.at(v).pair == 0 {
+			if !is_sum(v) {
+				count__for_each(value3_pool.at(v).args, ref extracted)
+			}
+			continue
+		}
+		var k = -1
+		const int list2 = value3_pool.at(v).args
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			k += 1
+			const a = ints.at(list2, i2)
+			const b = ints.at(
+				value3_pool.at((tuple_hh_pool.at((pair_pool.at((value3_pool.at(v).pair as int)).lanes as int)).f1 as int)).args,
+				k,
+			)
+			if (if a == b -> (value3_pool.at(v).op as int) != N_fmul else -> !direct(a, b)) {
+				gathered.add_id(strs.place("\{value3_pool.at(a).id} \{value3_pool.at(b).id}"))
+			}
+		}
+	}
+	return (n + extracted.size()) + gathered.size()
+}
+
+pub func count__pull = (ref Dict extracted, int v) {
+	if value3_pool.at(v).pair != 0 && (tuple_hh_pool.at((pair_pool.at((value3_pool.at(v).pair as int)).lanes as int)).f1 as int) == v {
+		extracted.add_id(v)
+	}
+}
+
+pub func count__for_each = (int list, ref Dict extracted) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		count__pull(ref extracted, ints.at(list, i))
+	}
+}
+
+// `fadd` of a pair's two lanes: one `faddp`.
+pub func is_sum = (int v, out bool) {
+	return (value3_pool.at(v).op as int) == N_fadd && value3_pool.at(v).pair == 0 && ints.at(
+		value3_pool.at(v).args,
+		0,
+	) != ints.at(value3_pool.at(v).args, 1) && direct(ints.at(value3_pool.at(v).args, 0), ints.at(value3_pool.at(v).args, 1))
+}
+
+// The iteration's operations, first lanes standing for their pairs, in an
+//  order that respects every operand; null when the pairs leave none.
+pub func order = (int body, out int) {
+	const ops = order__filter(body3_pool.at(body).values)
+	const nodes = order__filter_2(ops)
+	var waiting = Dict()
+	var readers = Dict()
+	var i = 0
+	while i < nodes.length; i += 1 {
+		const v = nodes.at_or(i, 0)
+		var brief1 = LentInts(id = 0)
+		const needs = dict_plus_all(
+			Dict(),
+			order__flat_map(brief1.hold(mixed.items((if pair_pool.at((value3_pool.at(v).pair as int)).lanes != 0 -> mixed.object(
+				pair_pool.at((value3_pool.at(v).pair as int)).lanes,
+				REC_TUPLE_HH,
+			) else -> mixed.object(new_tuple_h(v), REC_TUPLE_H))))),
+		)
+		var n = 0
+		var entry = needs.next(-1)
+		while entry >= 0; entry = needs.next(entry) {
+			const a = needs.key_id(entry)
+			if (value3_pool.at(a).op as int) == N_slot || (value3_pool.at(a).op as int) == N_reg {
+				continue
+			}
+			n += 1
+			const list = readers.get_id(a)
+			if list != 0 {
+				ints.push(list, v)
+			} else {
+				readers.set_id(a, ints.with(ints.new(), v))
+			}
+		}
+		waiting.set_id(v, n)
+	}
+	var ready = order__filter_3(nodes, waiting)
+	const out_ = ints.brief(ints.new())
+	while ready.length > 0 {
+		var k = 0
+		{
+			var j = 1
+			while j < ready.length; j += 1 {
+				if order__place(ready.at_or(j, 0)) < order__place(ready.at_or(k, 0)) {
+					k = j
+				}
+
+			}
+		}
+		const parts_ = list_splice(ref ready, k, 1, ints.to_list(0))
+		const v2 = parts_.at_or(0, 0)
+		ints.push(out_, v2)
+		const list2 = readers.get_id(v2)
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const r = ints.at(list2, i2)
+			const n2 = waiting.number_id(r) - 1
+			waiting.set_id(r, n2)
+			if n2 == 0 {
+				ready.push(r)
+			}
+		}
+	}
+	return (if ints.length(out_) == nodes.length -> out_ else -> 0)
+}
+
+pub func order__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if ints.length(value3_pool.at(v).args) > 0 || (value3_pool.at(v).op as int) == N_fmov {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func order__lead = (int v, out int) {
+	var kept = 0
+	return (if keep(
+		ref kept,
+		tuple_hh_pool.at((pair_pool.at((value3_pool.at(v).pair as int)).lanes as int)).f0,
+	) != 0 -> kept else -> v)
+}
+
+pub func order__filter_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if order__lead(v) == v {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func order__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(order__lead(ints.at(list, i)))
+	}
+	return mv made
+}
+
+pub func order__flat_map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		list_extend(ref made, order__map(mixed.as_array(any_args(x), KIND_OBJECT + REC_VALUE3)))
+	}
+	return mv made
+}
+
+pub func order__filter_3 = (List<int> list, Dict waiting, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if waiting.number_id(v) == 0 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func order__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const x = list.at_or(i, 0)
+		made.push(value3_pool.at(x).at)
+	}
+	return mv made
+}
+
+pub func order__place = (int v, out int) {
+	var brief1 = LentInts(id = 0)
+	return (if value3_pool.at(v).pair != 0 -> ints_max(brief1.hold(ints.from_list(order__map_2(tuple_hh_as_array(pair_pool.at((value3_pool.at(v).pair as int)).lanes))))) else -> value3_pool.at(v).at)
+}
+
+pub func plan_body = (int body, int sequence, int live, int constants, out int) {
+	const steps = ints.brief(ints.new())
+	const states = ints.brief(ints.new())
+	var places = Dict()
+	var extracts = Dict()
+	var joins = Dict()
+	// v in the low half of a register.
+	// a and b as the two halves of a register.
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	const list = list_joined(
+		ints.to_list(brief1.hold(dict_values(body3_pool.at(body).slots_in))),
+		ints.to_list(brief2.hold(dict_values(body3_pool.at(body).regs_in))),
+	)
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if places.has_id(v) {
+			continue
+		}
+		const lanes = (if pair_pool.at((value3_pool.at(v).pair as int)).lanes != 0 -> mixed.object(
+			pair_pool.at((value3_pool.at(v).pair as int)).lanes,
+			REC_TUPLE_HH,
+		) else -> mixed.object(new_tuple_h(v), REC_TUPLE_H))
+		if (value3_pool.at(v).op as int) == N_slot && value3_pool.at(v).pair == 0 && next_of(
+			body,
+			v,
+		) == v && constants != N_loop {
+			continue
+		}
+		const entry = make_held_until_reg(
+			until = -1,
+			reg = (if (value3_pool.at(v).op as int) == N_reg -> value3_pool.at(v).home else -> -1),
+		)
+		var brief3 = LentInts(id = 0)
+		plan_body__for_each(brief3.hold(mixed.items(lanes)), ref places, entry)
+		ints.push(states, make_state2(entry = entry, last = entry, lanes = lanes))
+	}
+	var i2 = 0
+	while i2 < ints.length(sequence); i2 += 1 {
+		const v2 = ints.at(sequence, i2)
+		var result = 0
+		if value3_pool.at(v2).pair != 0 {
+			const int parts_ = pair_pool.at((value3_pool.at(v2).pair as int)).lanes
+			const int a = tuple_hh_pool.at(parts_).f0
+			const int b = tuple_hh_pool.at(parts_).f1
+			const same_ = (if (value3_pool.at(v2).op as int) == N_fmul -> plan_body__find_index(
+				value3_pool.at(a).args,
+				b,
+			) else -> -1)
+			if same_ >= 0 {
+				// The shared factor is read from its half of its register.
+				const other = plan_body__both(
+					ref joins,
+					ref places,
+					constants,
+					steps,
+					ref extracts,
+					ints.at(value3_pool.at(a).args, 1 - same_),
+					ints.at(value3_pool.at(b).args, 1 - same_),
+				)
+				const parts_2 = plan_body__place_of(
+					ref places,
+					constants,
+					steps,
+					ints.at(value3_pool.at(a).args, same_),
+				)
+				const int held = place2_pool.at(parts_2).held
+				const lane = place2_pool.at(parts_2).lane
+				result = plan_body__emit(
+					steps,
+					"fmul v$.2d, v$.2d, v$.d[\{lane}]",
+					ints.with(ints.with(ints.brief(ints.new()), other), held),
+				)
+			} else {
+				const args = plan_body__map(
+					value3_pool.at(a).args,
+					b,
+					ref joins,
+					ref places,
+					constants,
+					steps,
+					ref extracts,
+				)
+				result = plan_body__emit(
+					steps,
+					"\{strs.text(value3_pool.at(v2).op)} v$.2d\{", v$.2d".repeat(ints.length(args))}",
+					args,
+				)
+			}
+			var lane2 = -1
+			const list2 = tuple_hh_as_array(pair_pool.at((value3_pool.at(v2).pair as int)).lanes)
+			var i3 = 0
+			while i3 < list2.length; i3 += 1 {
+				lane2 += 1
+				const x = list2.at_or(i3, 0)
+				places.set_id(x, make_place2_held_lane(held = result, lane = lane2))
+			}
+			continue
+		}
+		if is_sum(v2) {
+			result = plan_body__emit(
+				steps,
+				"faddp d$, v$.2d",
+				ints.with(
+					ints.brief(ints.new()),
+					place2_pool.at(plan_body__place_of(
+						ref places,
+						constants,
+						steps,
+						ints.at(value3_pool.at(v2).args, 0),
+					)).held,
+				),
+			)
+		} else {
+			const args2 = plan_body__map_2(
+				value3_pool.at(v2).args,
+				ref extracts,
+				ref places,
+				constants,
+				steps,
+			)
+			result = plan_body__emit(
+				steps,
+				text_replace_all(value3_pool.at(v2).text, "$", "d$"),
+				args2,
+			)
+		}
+		places.set_id(v2, make_place2_held_lane(held = result, lane = 0))
+	}
+	var i4 = 0
+	while i4 < ints.length(states); i4 += 1 {
+		const s = ints.at(states, i4)
+		var brief4 = LentInts(id = 0)
+		const next = plan_body__map_3(brief4.hold(mixed.items(state2_pool.at(s).lanes)), body)
+		state2_pool.edit(s).last = ((if next.length == 1 -> plan_body__scalar(
+			ref extracts,
+			ref places,
+			constants,
+			steps,
+			next.at_or(0, 0),
+		) else -> plan_body__both(ref joins, ref places, constants, steps, ref extracts, next.at_or(0, 0), next.at_or(1, 0)))) as int32
+		held_pool.edit(state2_pool.at(s).last).until = 0x3FFFFFFFFFFFFFFF
+	}
+	const slots = tuple_nh_dict(plan_body__map_4(
+		tuple_nh_entries(body3_pool.at(body).slots_out),
+		ref places,
+		constants,
+		steps,
+	))
+	const regs = tuple_nh_dict(plan_body__map_5(
+		plan_body__filter(tuple_nh_entries(body3_pool.at(body).regs_out), live),
+		ref places,
+		constants,
+		steps,
+	))
+	return make_plan3(steps = steps, states = states, slots = slots, regs = regs)
+}
+
+pub func plan_body__for_each = (int list, ref Dict places, int entry) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		const lane = i
+		places.set_id(
+			mixed.as_object(x, REC_VALUE3),
+			make_place2_held_lane(held = entry, lane = lane),
+		)
+	}
+}
+
+pub func plan_body__find_index = (int list, int b, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		const k = i
+		if x == ints.at(value3_pool.at(b).args, k) {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func plan_body__emit = (int steps, string text, int uses, out int) {
+	const result = make_held_until_reg(until = ints.length(steps), reg = -1)
+	var i = 0
+	while i < ints.length(uses); i += 1 {
+		const u = ints.at(uses, i)
+		held_pool.edit(u).until = ints.length(steps)
+	}
+	ints.push(steps, make_step(text = text, result = result, uses = uses))
+	return result
+}
+
+pub func plan_body__place_of = (ref Dict places, int constants, int steps, int v, out int) {
+	const known_ = places.get_id(v)
+	if known_ != 0 {
+		return known_
+	}
+	// Only a constant word that isn't held for the loop gets here.
+	const place_ = make_place2_held_lane(
+		held = plan_body__emit(
+			steps,
+			"ldr d$, [x29, #\{value3_pool.at(v).home}]",
+			ints.brief(ints.new()),
+		),
+		lane = 0,
+	)
+	if constants == N_iteration {
+		places.set_id(v, place_)
+	}
+	return place_
+}
+
+pub func plan_body__scalar = (
+	ref Dict extracts,
+	ref Dict places,
+	int constants,
+	int steps,
+	int v,
+	out int
+) {
+	const parts_ = plan_body__place_of(ref places, constants, steps, v)
+	const int held = place2_pool.at(parts_).held
+	const lane = place2_pool.at(parts_).lane
+	if lane == 0 {
+		return held
+	}
+	var out_ = extracts.get_id(v)
+	if out_ == 0 {
+		extracts.set_id(
+			v,
+			keep(
+				ref out_,
+				plan_body__emit(steps, "mov d$, v$.d[1]", ints.with(ints.brief(ints.new()), held)),
+			),
+		)
+	}
+	return out_
+}
+
+pub func plan_body__both = (
+	ref Dict joins,
+	ref Dict places,
+	int constants,
+	int steps,
+	ref Dict extracts,
+	int a,
+	int b,
+	out int
+) {
+	if direct(a, b) && a != b {
+		return place2_pool.at(plan_body__place_of(ref places, constants, steps, a)).held
+	}
+	const key = "\{value3_pool.at(a).id} \{value3_pool.at(b).id}"
+	var out_ = joins.get_id(strs.find_place(key))
+	if out_ != 0 {
+		return out_
+	}
+	const parts_ = new_tuple_hh(
+		plan_body__place_of(ref places, constants, steps, a),
+		plan_body__place_of(ref places, constants, steps, b),
+	)
+	const int x = tuple_hh_pool.at(parts_).f0
+	const int y = tuple_hh_pool.at(parts_).f1
+	switch {
+		case a == b {
+			out_ = plan_body__emit(
+				steps,
+				"dup v$.2d, v$.d[\{place2_pool.at(x).lane}]",
+				ints.with(ints.brief(ints.new()), place2_pool.at(x).held),
+			)
+		}
+		case place2_pool.at(x).lane == 1 && place2_pool.at(y).lane == 1 {
+			out_ = plan_body__emit(
+				steps,
+				"zip2 v$.2d, v$.2d, v$.2d",
+				ints.with(
+					ints.with(ints.brief(ints.new()), place2_pool.at(x).held),
+					place2_pool.at(y).held,
+				),
+			)
+		}
+		case place2_pool.at(x).lane == 1 {
+			out_ = plan_body__emit(
+				steps,
+				"ext v$.16b, v$.16b, v$.16b, #8",
+				ints.with(
+					ints.with(ints.brief(ints.new()), place2_pool.at(x).held),
+					place2_pool.at(y).held,
+				),
+			)
+		}
+		case _ {
+			out_ = plan_body__emit(
+				steps,
+				"zip1 v$.2d, v$.2d, v$.2d",
+				ints.with(
+					ints.with(ints.brief(ints.new()), place2_pool.at(x).held),
+					plan_body__scalar(ref extracts, ref places, constants, steps, b),
+				),
+			)
+		}
+	}
+	joins.set_id(strs.place(key), out_)
+	return out_
+}
+
+pub func plan_body__map = (
+	int list,
+	int b,
+	ref Dict joins,
+	ref Dict places,
+	int constants,
+	int steps,
+	ref Dict extracts,
+	out int
+) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		const k = i
+		ints.push(
+			made,
+			plan_body__both(
+				ref joins,
+				ref places,
+				constants,
+				steps,
+				ref extracts,
+				x,
+				ints.at(value3_pool.at(b).args, k),
+			),
+		)
+	}
+	return made
+}
+
+pub func plan_body__map_2 = (
+	int list,
+	ref Dict extracts,
+	ref Dict places,
+	int constants,
+	int steps,
+	out int
+) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(
+			made,
+			plan_body__scalar(ref extracts, ref places, constants, steps, ints.at(list, i)),
+		)
+	}
+	return made
+}
+
+pub func plan_body__map_3 = (int list, int body, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		made.push(next_of(body, mixed.as_object(v, REC_VALUE3)))
+	}
+	return mv made
+}
+
+pub func plan_body__keep = (ref Dict places, int constants, int steps, int v, out int) {
+	const place_ = plan_body__place_of(ref places, constants, steps, v)
+	held_pool.edit(place2_pool.at(place_).held).until = 0x3FFFFFFFFFFFFFFF
+	return place_
+}
+
+pub func plan_body__map_4 = (
+	List<int> list,
+	ref Dict places,
+	int constants,
+	int steps,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const off = tuple_nh_pool.at(parts_).f0
+		const int v = tuple_nh_pool.at(parts_).f1
+		made.push(new_tuple_nh(off, plan_body__keep(ref places, constants, steps, v)))
+	}
+	return mv made
+}
+
+pub func plan_body__filter = (List<int> list, int live, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const r = tuple_nh_pool.at(parts_).f0
+		if dicts.has_id(live, r) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func plan_body__map_5 = (
+	List<int> list,
+	ref Dict places,
+	int constants,
+	int steps,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const r = tuple_nh_pool.at(parts_).f0
+		const int v = tuple_nh_pool.at(parts_).f1
+		made.push(new_tuple_nh(r, plan_body__keep(ref places, constants, steps, v)))
+	}
+	return mv made
+}
+
+// Lines that do every `[to, from]` move at once, using `spare` for a cycle;
+//  null when there is a cycle and no spare. `from` is a register and a lane.
+pub func parallel_moves = (List<int> moves, int spare, bool whole, out int) {
+	const out_ = strs.new()
+	var left = parallel_moves__filter(moves)
+	while ints.length(left) > 0 {
+		const free = parallel_moves__find(left, left)
+		if free != 0 {
+			parallel_moves__copy(
+				out_,
+				whole,
+				tuple_nnn_pool.at(free).f0,
+				tuple_nnn_pool.at(free).f1,
+				tuple_nnn_pool.at(free).f2,
+			)
+			left = ints.renew(left, parallel_moves__filter_2(left, free))
+			continue
+		}
+		if spare == NO_INT || parallel_moves__some_2(left, spare) {
+			return 0
+		}
+		const from = tuple_nnn_pool.at(ints.at(left, 0)).f1
+		strs.push(out_, "mov v\{spare}.16b, v\{from}.16b")
+		left = ints.renew(left, parallel_moves__map(left, from, spare))
+	}
+	return out_
+}
+
+pub func parallel_moves__filter = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const to = tuple_nnn_pool.at(parts_).f0
+		const from = tuple_nnn_pool.at(parts_).f1
+		const lane = tuple_nnn_pool.at(parts_).f2
+		if to != from || lane != 0 {
+			ints.push(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+pub func parallel_moves__some = (int list, int to, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if tuple_nnn_pool.at(x).f1 == to && tuple_nnn_pool.at(x).f0 != to {
+			return true
+		}
+	}
+	return false
+}
+
+pub func parallel_moves__find = (int list, int left, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const to = tuple_nnn_pool.at(parts_).f0
+		if !parallel_moves__some(left, to) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func parallel_moves__copy = (int out_, bool whole, int to, int from, int lane) {
+	if lane == 1 {
+		strs.push(out_, "mov d\{to}, v\{from}.d[1]")
+	} else {
+		strs.push(
+			out_,
+			(if whole -> "mov v\{to}.16b, v\{from}.16b" else -> "fmov d\{to}, d\{from}"),
+		)
+	}
+}
+
+pub func parallel_moves__filter_2 = (int list, int free, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if x != free {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func parallel_moves__some_2 = (int list, int spare, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if tuple_nnn_pool.at(x).f1 == spare {
+			return true
+		}
+	}
+	return false
+}
+
+pub func parallel_moves__map = (int list, int from, int spare, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const a = tuple_nnn_pool.at(parts_).f0
+		const b = tuple_nnn_pool.at(parts_).f1
+		const lane = tuple_nnn_pool.at(parts_).f2
+		ints.push(made, new_tuple_nnn(a, (if b == from -> spare else -> b), lane))
+	}
+	return made
+}
+
+// Gives the plan registers; null when it needs more than there are.
+pub func assign = (int body, int plan, int live, out int) {
+	var kept = NO_INT
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	var brief3 = LentInts(id = 0)
+	const named_ = dict_plus_all(
+		Dict(),
+		ints.to_list(brief3.hold(ints.extend(
+			ints.duplicate(brief1.hold(dict_ids(body3_pool.at(body).regs_in))),
+			brief2.hold(dict_ids(body3_pool.at(body).regs_out)),
+		))),
+	)
+	var brief4 = LentInts(id = 0)
+	const usable = list_joined(
+		ints.to_list(CALLER_SAVED__build_aarch64_asm_fp_pairs),
+		attempt__filter_3(ints.to_list(brief4.hold(dict_ids(body3_pool.at(body).regs_out)))),
+	)
+	var holder_ = Dict()
+	const outsider = make_held_until_reg(until = 0x3FFFFFFFFFFFFFFF, reg = -1)
+	var entry = dicts.next(live, -1)
+	while entry >= 0; entry = dicts.next(live, entry) {
+		const r = dicts.key_id(live, entry)
+		if !named_.has_id(r) {
+			holder_.set_id(r, outsider)
+		}
+	}
+	// What comes in by register starts, and stays, where it is.
+	var entry_regs = Dict()
+	const int list = plan3_pool.at(plan).states
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if held_pool.at(state2_pool.at(s).entry).reg >= 0 {
+			assign__hold(
+				ref holder_,
+				state2_pool.at(s).entry,
+				held_pool.at(state2_pool.at(s).entry).reg,
+			)
+		}
+	}
+	const int list2 = plan3_pool.at(plan).states
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const s2 = ints.at(list2, i2)
+		if held_pool.at(state2_pool.at(s2).entry).reg < 0 {
+			const r2 = assign__find(usable, holder_)
+			if r2 == NO_INT {
+				return 0
+			}
+			assign__hold(ref holder_, state2_pool.at(s2).entry, r2)
+		}
+		entry_regs.add_id(held_pool.at(state2_pool.at(s2).entry).reg)
+	}
+	const spare_in = assign__find_2(usable, holder_)
+	const target = tuple_hn_dict(assign__map(plan3_pool.at(plan).states))
+	const lines = strs.duplicate(body3_pool.at(body).general)
+	assign__release(ref holder_, -1)
+	{
+		var k = 0
+		while k < ints.length(plan3_pool.at(plan).steps); k += 1 {
+			const parts_ = ints.at(plan3_pool.at(plan).steps, k)
+			const text = step_pool.at(parts_).text.copy()
+			const int result = step_pool.at(parts_).result
+			const int uses = step_pool.at(parts_).uses
+			var names_ = assign__map_2(uses)
+			assign__release(ref holder_, k)
+			if result != 0 {
+				const wanted = target.number_id(result)
+				const r3 = (if wanted != NO_INT && !holder_.has_id(wanted) -> wanted else -> (if keep(
+					ref kept,
+					assign__find_3(usable, holder_, entry_regs),
+				) != NO_INT -> kept else -> assign__find(usable, holder_)))
+				if r3 == NO_INT {
+					return 0
+				}
+				held_pool.edit(result).reg = r3
+				if held_pool.at(result).until > k {
+					holder_.set_id(r3, result)
+				}
+				list_insert(ref names_, 0, r3)
+			}
+			var n = 0
+			strs.push(lines, assign__replace(text, regex(523, "\\$", "g"), names_, ref n))
+
+		}
+	}
+	// Each state goes back to the register the next iteration reads it from,
+	// and whatever else is still wanted after the loop moves out of the way.
+	var moved = Dict()
+	const int list3 = plan3_pool.at(plan).states
+	var i3 = 0
+	while i3 < ints.length(list3); i3 += 1 {
+		const s3 = ints.at(list3, i3)
+		if !moved.has_id(state2_pool.at(s3).last) {
+			moved.set_id(state2_pool.at(s3).last, held_pool.at(state2_pool.at(s3).entry).reg)
+		}
+	}
+	var taken = entry_regs.duplicate()
+	var entry2 = holder_.next(-1)
+	while entry2 >= 0; entry2 = holder_.next(entry2) {
+		const r4 = holder_.key_id(entry2)
+		const h = holder_.value(entry2)
+		if h == outsider {
+			taken.add_id(r4)
+		}
+	}
+	var brief5 = LentInts(id = 0)
+	var brief6 = LentInts(id = 0)
+	const kept2 = assign__map_3(list_joined(
+		ints.to_list(brief5.hold(dict_values(plan3_pool.at(plan).slots))),
+		ints.to_list(brief6.hold(dict_values(plan3_pool.at(plan).regs))),
+	))
+	const lent_kept2 = LentInts(id = kept2)
+	const displaced = assign__filter(dict_plus_all(Dict(), ints.to_list(kept2)).key_list(), moved)
+	var i4 = 0
+	while i4 < displaced.length; i4 += 1 {
+		const h2 = displaced.at_or(i4, 0)
+		if taken.has_id(held_pool.at(h2).reg) {
+			continue
+		}
+		moved.set_id(h2, held_pool.at(h2).reg)
+		taken.add_id(held_pool.at(h2).reg)
+	}
+	var i5 = 0
+	while i5 < displaced.length; i5 += 1 {
+		const h3 = displaced.at_or(i5, 0)
+		if moved.has_id(h3) {
+			continue
+		}
+		const r5 = assign__find_4(usable, taken)
+		if r5 == NO_INT {
+			return 0
+		}
+		moved.set_id(h3, r5)
+		taken.add_id(r5)
+	}
+	const turn = parallel_moves(
+		list_joined(assign__map_4(plan3_pool.at(plan).states), assign__map_5(displaced, moved)),
+		assign__find_5(usable, holder_, taken),
+		true,
+	)
+	const lent_turn = LentStrs(id = turn)
+	if turn == 0 {
+		return 0
+	}
+	const unused10 = strs.extend(lines, turn)
+	// The register a value kept to the end is in after those moves.
+	const before = strs.new()
+	const int list4 = plan3_pool.at(plan).states
+	var i6 = 0
+	while i6 < ints.length(list4); i6 += 1 {
+		const s4 = ints.at(list4, i6)
+		if mixed.text_place(any_op(mixed.item(state2_pool.at(s4).lanes, 0))) != N_slot {
+			continue
+		}
+		var brief7 = LentInts(id = 0)
+		const parts_2 = assign__map_6(brief7.hold(mixed.items(state2_pool.at(s4).lanes)))
+		const a = parts_2.at_or(0, NO_INT)
+		const b = parts_2.at_or(1, NO_INT)
+		strs.push(before, "ldr d\{held_pool.at(state2_pool.at(s4).entry).reg}, [x29, #\{a}]")
+		if b == NO_INT {
+			continue
+		}
+		if spare_in == NO_INT {
+			return 0
+		}
+		strs.push(before, "ldr d\{spare_in}, [x29, #\{b}]")
+		strs.push(
+			before,
+			"zip1 v\{held_pool.at(state2_pool.at(s4).entry).reg}.2d, v\{held_pool.at(state2_pool.at(s4).entry).reg}.2d, v\{spare_in}.2d",
+		)
+	}
+	var exit_regs = Dict()
+	const int list5 = plan3_pool.at(plan).regs
+	var entry3 = dicts.next(list5, -1)
+	while entry3 >= 0; entry3 = dicts.next(list5, entry3) {
+		const parts_3 = dicts.value(list5, entry3)
+		const int held = place2_pool.at(parts_3).held
+		exit_regs.add_id(assign__settled(moved, held))
+	}
+	var brief8 = LentInts(id = 0)
+	var brief9 = LentInts(id = 0)
+	var brief10 = LentInts(id = 0)
+	var busy = dict_plus_all(
+		Dict(),
+		ints.to_list(brief10.hold(ints.extend(
+			ints.extend(
+				ints.from_list(entry_regs.key_list()),
+				brief8.hold(dict_ids(plan3_pool.at(plan).regs)),
+			),
+			brief9.hold(ints.from_list(exit_regs.key_list())),
+		))),
+	)
+	var entry4 = holder_.next(-1)
+	while entry4 >= 0; entry4 = holder_.next(entry4) {
+		const r6 = holder_.key_id(entry4)
+		const h4 = holder_.value(entry4)
+		if h4 == outsider {
+			busy.add_id(r6)
+		}
+	}
+	const int list6 = plan3_pool.at(plan).slots
+	var entry5 = dicts.next(list6, -1)
+	while entry5 >= 0; entry5 = dicts.next(list6, entry5) {
+		const parts_4 = dicts.value(list6, entry5)
+		const int held2 = place2_pool.at(parts_4).held
+		busy.add_id(assign__settled(moved, held2))
+	}
+	const spare = assign__find_6(usable, busy)
+	const after_ = strs.new()
+	// First halves first: then a register can give its second half in place.
+	var second = Dict()
+	const int list7 = plan3_pool.at(plan).slots
+	var entry6 = dicts.next(list7, -1)
+	while entry6 >= 0; entry6 = dicts.next(list7, entry6) {
+		const off = dicts.key_id(list7, entry6)
+		const parts_5 = dicts.value(list7, entry6)
+		const int held3 = place2_pool.at(parts_5).held
+		const lane = place2_pool.at(parts_5).lane
+		const r7 = assign__settled(moved, held3)
+		if lane == 0 {
+			strs.push(after_, "str d\{r7}, [x29, #\{off}]")
+		} else {
+			second.set_id(r7, ints.with(ints.duplicate(second.get_id(r7)), off))
+		}
+	}
+	var entry7 = second.next(-1)
+	while entry7 >= 0; entry7 = second.next(entry7) {
+		const r8 = second.key_id(entry7)
+		const offsets = second.value(entry7)
+		const to = (if exit_regs.has_id(r8) -> spare else -> r8)
+		if to == NO_INT {
+			return 0
+		}
+		strs.push(after_, "mov d\{to}, v\{r8}.d[1]")
+		var i7 = 0
+		while i7 < ints.length(offsets); i7 += 1 {
+			const off2 = ints.number_at(offsets, i7)
+			strs.push(after_, "str d\{to}, [x29, #\{off2}]")
+		}
+	}
+	var exits = List<int>()
+	const int list8 = plan3_pool.at(plan).regs
+	var entry8 = dicts.next(list8, -1)
+	while entry8 >= 0; entry8 = dicts.next(list8, entry8) {
+		const r9 = dicts.key_id(list8, entry8)
+		const parts_6 = dicts.value(list8, entry8)
+		const int held4 = place2_pool.at(parts_6).held
+		const lane2 = place2_pool.at(parts_6).lane
+		const from = assign__settled(moved, held4)
+		exits.push(new_tuple_nnn(r9, from, lane2))
+	}
+	const last = parallel_moves(exits, spare, false)
+	const lent_last = LentStrs(id = last)
+	if last == 0 {
+		return 0
+	}
+	const unused15 = strs.extend(after_, last)
+	return make_rewrite2(before = before, body = lines, after = after_)
+}
+
+pub func assign__hold = (ref Dict holder_, int h, int r) {
+	held_pool.edit(h).reg = r
+	holder_.set_id(r, h)
+}
+
+pub func assign__find = (List<int> list, Dict holder_, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const x = list.at_or(i, NO_INT)
+		if !holder_.has_id(x) {
+			return list.at_or(i, NO_INT)
+		}
+	}
+	return NO_INT
+}
+
+pub func assign__find_2 = (List<int> list, Dict holder_, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, NO_INT)
+		if !holder_.has_id(r) {
+			return list.at_or(i, NO_INT)
+		}
+	}
+	return NO_INT
+}
+
+pub func assign__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		made.push(new_tuple_hn(state2_pool.at(s).last, held_pool.at(state2_pool.at(s).entry).reg))
+	}
+	return mv made
+}
+
+pub func assign__release = (ref Dict holder_, int at_) {
+	var entry = holder_.next(-1)
+	while entry >= 0; entry = holder_.next(entry) {
+		const r = holder_.key_id(entry)
+		const h = holder_.value(entry)
+		if held_pool.at(h).until <= at_ {
+			const unused = holder_.delete_id(r)
+		}
+	}
+}
+
+pub func assign__map_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const u = ints.at(list, i)
+		made.push(held_pool.at(u).reg)
+	}
+	return mv made
+}
+
+pub func assign__find_3 = (List<int> list, Dict holder_, Dict entry_regs, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const x = list.at_or(i, NO_INT)
+		if !holder_.has_id(x) && !entry_regs.has_id(x) {
+			return list.at_or(i, NO_INT)
+		}
+	}
+	return NO_INT
+}
+
+pub func assign__replace = (string text, int pattern, List<int> names_, ref int n, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		made += text_slice(text, from, match_index(found))
+		const text_1284 = "\{names_.at_or(bump(ref n, 1), NO_INT)}"
+		made += text_1284
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func assign__map_3 = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const p = list.at_or(i, 0)
+		ints.push(made, place2_pool.at(p).held)
+	}
+	return made
+}
+
+pub func assign__filter = (List<int> list, Dict moved, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const h = list.at_or(i, 0)
+		if !moved.has_id(h) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func assign__find_4 = (List<int> list, Dict taken, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const x = list.at_or(i, NO_INT)
+		if !taken.has_id(x) {
+			return list.at_or(i, NO_INT)
+		}
+	}
+	return NO_INT
+}
+
+pub func assign__map_4 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		made.push(new_tuple_nnn(
+			held_pool.at(state2_pool.at(s).entry).reg,
+			held_pool.at(state2_pool.at(s).last).reg,
+			0,
+		))
+	}
+	return mv made
+}
+
+pub func assign__map_5 = (List<int> list, Dict moved, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const h = list.at_or(i, 0)
+		made.push(new_tuple_nnn(moved.number_id(h), held_pool.at(h).reg, 0))
+	}
+	return mv made
+}
+
+pub func assign__find_5 = (List<int> list, Dict holder_, Dict taken, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, NO_INT)
+		if !holder_.has_id(r) && !taken.has_id(r) {
+			return list.at_or(i, NO_INT)
+		}
+	}
+	return NO_INT
+}
+
+pub func assign__map_6 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		made.push(mixed.as_number(any_home(v)))
+	}
+	return mv made
+}
+
+pub func assign__settled = (Dict moved, int h, out int) {
+	return moved.number_id(h)
+}
+
+pub func assign__find_6 = (List<int> list, Dict busy, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, NO_INT)
+		if !busy.has_id(r) {
+			return list.at_or(i, NO_INT)
+		}
+	}
+	return NO_INT
+}
+
+// The loop's new lines, or null when pairing doesn't help it.
+pub func rewrite_loop__build_aarch64_asm_fp_pairs = (
+	int m,
+	int label,
+	int start,
+	int end,
+	int live,
+	out int
+) {
+	const body = read_body(m, start, end)
+	if body == 0 {
+		return 0
+	}
+	// A word that only passes a value along within an iteration needs no store.
+	const passing_ = words_read_only_within(chunk_model_pool.at(m).lines, start, end)
+	const int list = body3_pool.at(body).slots_out
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const off = dicts.key_id(list, entry)
+		if !dicts.has_id(
+			body3_pool.at(body).slots_in,
+			off,
+		) && (if passing_ != 0 -> call_held_n_b(passing_, off) else -> false) {
+			const unused = dicts.delete_id(body3_pool.at(body).slots_out, off)
+		}
+	}
+	if find_pairs__build_aarch64_asm_fp_pairs(body).length == 0 {
+		return 0
+	}
+	const sequence = order(body)
+	if sequence == 0 {
+		return 0
+	}
+	const list2 = tuple_sss_as_array(new_tuple_sss(N_loop, N_iteration, N_use))
+	var i = 0
+	while i < list2.length; i += 1 {
+		const constants = list2.at_or(i, 0)
+		const plan = plan_body(body, sequence, live, constants)
+		const r = assign(body, plan, live)
+		if r != 0 && (strs.length(rewrite2_pool.at(r).body) * 100) <= (WORTH * body3_pool.at(body).size) {
+			return r
+		}
+	}
+	return 0
+}
+
+pub func rewrite_chunk__build_aarch64_asm_fp_pairs = (string chunk, out string) {
+	const m = fp_model(chunk)
+	if m == 0 {
+		return NO_STR.copy()
+	}
+	const loops = loop_ranges(m)
+	const lent_loops = LentInts(id = loops)
+	var live_after_ = 0
+	var inserted = Dict()
+	var dropped = Dict()
+	var i = 0
+	while i < ints.length(loops); i += 1 {
+		const parts_ = ints.at(loops, i)
+		const label = tuple_nn_pool.at(parts_).f0
+		const branch = tuple_nn_pool.at(parts_).f1
+		var start = label + 1
+		while strs.place_at(chunk_model_pool.at(m).kind, start) == N_skip {
+			start += 1
+		}
+		// The body ends with its last float instruction.
+		var end = branch - 1
+		while end > start && (strs.place_at(
+			chunk_model_pool.at(m).kind,
+			end,
+		) != N_instr || !regexes.test(regex(516, "\\bd\\d+\\b", ""), code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, end)))) {
+			end -= 1
+		}
+		var size = 0
+		var plain_ = true
+		{
+			var i2 = start
+			while i2 <= end && plain_; i2 += 1 {
+				if strs.place_at(chunk_model_pool.at(m).kind, i2) == N_skip {
+					continue
+				}
+				size += 1
+				plain_ = strs.place_at(
+					chunk_model_pool.at(m).kind,
+					i2,
+				) == N_instr && in_region(ints.at(chunk_model_pool.at(m).parsed, i2), code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, i2)))
+
+			}
+		}
+		if !plain_ || size < 6 || size > MAX_BODY {
+			continue
+		}
+		if whole_loop(m, loops, start, end) != label {
+			continue
+		}
+		if live_after_ == 0 {
+			live_after_ = fp_units_after(m)
+		}
+		const live = call_held_n_d(live_after_, end)
+		const lent_live = LentDict(id = live)
+		const r = (if live != 0 -> rewrite_loop__build_aarch64_asm_fp_pairs(
+			m,
+			label,
+			start,
+			end,
+			live,
+		) else -> 0)
+		if r == 0 {
+			continue
+		}
+		{
+			var i3 = start
+			while i3 <= end; i3 += 1 {
+				dropped.add_id(i3)
+
+			}
+		}
+		inserted.set_id(label, rewrite2_pool.at(r).before)
+		inserted.set_id(start, rewrite2_pool.at(r).body)
+		inserted.set_id(branch + 1, rewrite2_pool.at(r).after)
+	}
+	if inserted.size() == 0 {
+		return NO_STR.copy()
+	}
+	var out_ = List<int>()
+	{
+		var i4 = 0
+		while i4 <= strs.length(chunk_model_pool.at(m).lines); i4 += 1 {
+			const list = inserted.get_id(i4)
+			var i5 = 0
+			while i5 < strs.length(list); i5 += 1 {
+				const l = strs.place_at(list, i5)
+				out_.push(l)
+			}
+			if i4 < strs.length(chunk_model_pool.at(m).lines) && !dropped.has_id(i4) {
+				out_.push(strs.place_at(chunk_model_pool.at(m).lines, i4))
+			}
+
+		}
+	}
+	return strs.join_places(out_, "\n")
+}
+
+// fp_pairs over lines: returns `input` itself when nothing changed.
+pub func fp_pairs_lines = (int input, out int) {
+	if !fp_pairs_on {
+		return input
+	}
+	const cache_ = chunk_memo(memo__build_aarch64_asm_fp_pairs)
+	const out_ = strs.brief(strs.new())
+	var changed = false
+	const list = closed_chunk_bounds(input)
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const start = tuple_nnb_pool.at(parts_).f0
+		const end = tuple_nnb_pool.at(parts_).f1
+		const closed = tuple_nnb_pool.at(parts_).f2
+		const lines = strs.slice(input, start, end)
+		const lent_lines = LentStrs(id = lines)
+		if closed && fp_pairs_lines__some(lines) {
+			const key = join_lines(lines)
+			var text = strs.text(dicts.get_id(cache_, strs.find_place(key))).copy()
+			if text == NO_STR {
+				text = rewrite_chunk__build_aarch64_asm_fp_pairs(key)
+				const unused = dicts.set_id(cache_, strs.place(key), strs.place(text))
+			}
+			if text != NO_STR {
+				changed = true
+				const list2 = split_lines(text)
+				const lent_list2 = LentStrs(id = list2)
+				var i2 = 0
+				while i2 < strs.length(list2); i2 += 1 {
+					const l = strs.place_at(list2, i2)
+					strs.push_place(out_, l)
+				}
+				continue
+			}
+		}
+		var i3 = 0
+		while i3 < strs.length(lines); i3 += 1 {
+			const l2 = strs.place_at(lines, i3)
+			strs.push_place(out_, l2)
+		}
+	}
+	return (if changed -> out_ else -> input)
+}
+
+pub func fp_pairs_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(regex(524, "^\\s*fadd d", ""), l) {
+			return true
+		}
+	}
+	return false
+}

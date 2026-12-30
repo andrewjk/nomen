@@ -1,0 +1,138 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+pub func check_while_loop_node = (int while_loop, int status) {
+	const clones_here = Clones(from = clones_made())
+	// The enclosing scope's values length when the body clone is taken:
+	// moved names whose innermost declaration sits at or beyond this index
+	// are body-local (a fresh local or a shadow) and must not persist.
+	const body_base = ints.length(status_pool.at(status).values)
+	// Exact field-path values on entry, for the post-loop invariant check.
+	const exact_before = exact_paths_before_loop(status)
+	const while_status = clone_status(status)
+	status_pool.edit(while_status).loop_exit_moves = make_loop_exit_moves(
+		base = body_base,
+		broke = dicts.new(),
+		continued = dicts.new(),
+	) as int32
+	status_pool.edit(while_status).loop_continues = own_continues(ints.new()) as int32
+	status_pool.edit(while_status).loop_breaks = 0
+	status_pool.edit(while_status).loop_stores = ints.new() as int32
+	const borrows = enter_loop_borrows(while_status, body_base)
+	const facts_before = snapshot_facts(while_status)
+	widen_loop_entry(while_loop, while_status)
+	const trial = prepare_trial(while_loop, facts_before, while_status)
+	if trial == 0 {
+		mark_nullable_assigned(while_loop, while_status)
+	}
+	const unused = check_node(node_shared_pool.at(while_loop).condition, while_status)
+	// Temps hoisted while checking the condition that promote_allocations
+	// didn't attach (a method call's arguments, `a && f(i + 1)`) belong to
+	// the condition: left in the status they would land on the while
+	// statement and be declared ONCE before the loop, freezing an argument
+	// like `start + count` at its first value.
+	if ints.length(status_pool.at(while_status).allocations) != 0 {
+		if node_shared_pool.at((node_shared_pool.at(while_loop).condition as int)).allocations == 0 {
+			const int edited4 = node_shared_pool.at(while_loop).condition
+			put_node_allocations(edited4, ints.new())
+		}
+		const unused2 = ints.extend(
+			node_shared_pool.at((node_shared_pool.at(while_loop).condition as int)).allocations,
+			status_pool.at(while_status).allocations,
+		)
+		ints.truncate(status_pool.at(while_status).allocations, 0)
+	}
+	const condition_type = type_from_value_node(
+		node_shared_pool.at(while_loop).condition,
+		while_status,
+	)
+	const not_bool = bool_condition_error(
+		condition_type,
+		ints.length(status_pool.at(while_status).errors),
+	)
+	if not_bool != NO_STR {
+		add_error(
+			mixed.object(while_status, REC_STATUS),
+			"while_condition_not_bool",
+			"While loop condition must be a bool, not \{not_bool}",
+			node_pool.at(node_shared_pool.at(while_loop).condition).start,
+		)
+	}
+	// Narrow the body by the condition holding: null checks (`while thing
+	// != null`, each `&&` conjunct, `!` negations) and flow-sensitive bounds
+	// (`while j < list.length`).
+	narrow_condition(
+		node_shared_pool.at(while_loop).condition,
+		while_status,
+		true,
+		make_narrow_options_is_loop(is_loop = true),
+	)
+	check_block_node(while_loop, while_status)
+	if node_extra_pool.at(while_loop).update != 0 {
+		const unused3 = check_node(node_extra_pool.at(while_loop).update, while_status)
+		put_node_update(
+			while_loop,
+			scope_loop_update(node_extra_pool.at(while_loop).update, while_status),
+		)
+	}
+	note_stores(trial, while_status, status)
+	settle_trial(trial, while_status)
+	check_null_entry(trial, while_status, status)
+	// The body may have executed before the post-loop code, so invalidations
+	// performed in it persist into the enclosing scope.
+	const falls_through = exit_kind(while_loop) == NO_STR
+	settle_loop_borrows(borrows, while_status, status, falls_through)
+	// Moved-variable reconciliation: a move inside the body survives the
+	// loop — the body may run before the post-loop code, so a name still
+	// moved at the body's end joins the enclosing scope's moved set (a use
+	// after the loop is rejected unless the body re-initializes it on the
+	// iterations that run). A body-local re-initialization cannot un-move a
+	// name the parent had moved (zero iterations leave it moved), so this is
+	// a one-way union, never a copy-back — and body-local declarations
+	// (shadows or fresh locals) never persist their moves.
+	reconcile_loop_moves(status, while_status, while_loop, body_base)
+	// Variables the body (or update) assigns may hold any iteration's value
+	// after the loop.
+	forget_loop_assigned_bounds(while_loop, status, node_shared_pool.at(while_loop).condition)
+	forget_loop_changed_paths(while_loop, status)
+	forget_globals_in_loop(while_loop, status)
+	mark_nulled(while_loop, while_status, status)
+	keep_loop_invariant_paths(while_loop, exact_before, while_status, status)
+	keep_reset_paths(trial, exact_before, status)
+	keep_stored_facts(trial, status)
+	// A loop that ends because its condition failed leaves the negation
+	// true (e.g. `while idx >= cap` → after: idx < cap). A `break` leaves
+	// while the condition still holds, so the negation is a fact only when
+	// nothing in the body breaks out of THIS loop.
+	if !breaks_out__check_while_loop_node(node_shared_pool.at(while_loop).statements) {
+		apply_negated_bounds(node_shared_pool.at(while_loop).condition, status)
+	}
+	// Last: the facts above are read off the condition as written.
+	scope_loop_condition(while_loop, status)
+}
+
+// Whether a `break` in `nodes` leaves the loop they belong to: statement
+// breaks and expression ones (`x ?? break`, `y !! break`), but not a break
+// in a nested loop (it leaves that loop) or a nested function.
+pub func breaks_out__check_while_loop_node = (int nodes, out bool) {
+	var stack = ints.to_list(nodes)
+	var seen = Dict()
+	while stack.length != 0 {
+		const n = list_pop(ref stack)
+		if seen.has_id(n) {
+			continue
+		}
+		seen.add_id(n)
+		if (node_pool.at(n).node_type as int) == N_break {
+			return true
+		}
+		if (node_pool.at(n).node_type as int) == N_for || (node_pool.at(n).node_type as int) == N_while || (node_pool.at(n).node_type as int) == N_func {
+			continue
+		}
+		var brief1 = LentInts(id = 0)
+		list_extend(ref stack, ints.to_list(brief1.hold(child_nodes(n))))
+	}
+	return false
+}

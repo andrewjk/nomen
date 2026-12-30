@@ -1,0 +1,433 @@
+import System
+import runtime
+
+pub var logical_value_on = false
+pub const MAX_TESTS = 3
+pub var SKIP_RE = 0
+pub var CMP_RE__build_aarch64_asm_logical_value = 0
+pub var B_COND_RE = 0
+pub var CB_RE__build_aarch64_asm_logical_value = 0
+pub var BRANCH_RE__build_aarch64_asm_logical_value = 0
+pub const MAX_BEFORE = 6
+pub var FREE_RE = 0
+pub var INVERSE__build_aarch64_asm_logical_value = 0
+// Flags (NZCV) for which each condition holds.
+pub var HOLDS = 0
+
+pub func init_build_aarch64_asm_logical_value = () {
+	logical_value_on = true
+	SKIP_RE = regex(638, "^(\\.?L?\\.?Lsc)_skip_(\\d+):$", "")
+	CMP_RE__build_aarch64_asm_logical_value = regex(
+		639,
+		"^cmp ([xw])(\\d+), (?:([xw]\\d+)|#(\\d+))$",
+		"",
+	)
+	B_COND_RE = regex(640, "^b\\.?(eq|ne|lt|le|gt|ge|hi|ls|hs|lo) (\\S+)$", "")
+	CB_RE__build_aarch64_asm_logical_value = regex(641, "^(cbz|cbnz) ([xw]\\d+), (\\S+)$", "")
+	BRANCH_RE__build_aarch64_asm_logical_value = regex(
+		642,
+		"^(?:b|b\\.?[a-z]{2}|cbn?z|tbn?z) (?:.*[ ,])?(\\S+)$",
+		"",
+	)
+	FREE_RE = regex(
+		643,
+		"^(?:mov (x\\d+), (?:x\\d+|#-?\\d+)|(?:add|sub|and|orr|eor|lsl|lsr) (x\\d+), x\\d+, (?:x\\d+|#(?:0x)?[\\da-fA-F]+)|ldr (x\\d+), \\[x29(?:, #\\d+)?\\])$",
+		"",
+	)
+	INVERSE__build_aarch64_asm_logical_value = dicts.of_pairs(
+		N_eq,
+		N_ne,
+		N_ne,
+		N_eq,
+		N_lt,
+		N_ge,
+		N_ge,
+		N_lt,
+		N_le,
+		N_gt,
+		N_gt,
+		N_le,
+		N_lo,
+		N_hs,
+		N_hs,
+		N_lo,
+		N_ls,
+		N_hi,
+		N_hi,
+		N_ls,
+	)
+	HOLDS = dicts.of_pairs(
+		N_eq,
+		4,
+		N_ne,
+		0,
+		N_lt,
+		8,
+		N_ge,
+		0,
+		N_le,
+		4,
+		N_gt,
+		0,
+		N_lo,
+		0,
+		N_hs,
+		2,
+		N_ls,
+		0,
+		N_hi,
+		2,
+	)
+}
+
+pub func set_logical_value_enabled = (bool enabled_) {
+	logical_value_on = enabled_
+}
+
+pub func code__build_aarch64_asm_logical_value = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+// logical_value over lines: returns `input` itself when nothing changed.
+pub func logical_value_lines = (int input, out int) {
+	var kept = NO_INT
+	var kept2 = ""
+	var kept3 = ""
+	var kept4 = ""
+	if !logical_value_on || !logical_value_lines__some(input) {
+		return input
+	}
+	const lines = strs.duplicate(input)
+	const lent_lines = LentStrs(id = lines)
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	var uses = Dict()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = code__build_aarch64_asm_logical_value(strs.at(lines, i))
+			const label = regexes.exec(LABEL_RE, t)
+			const lent_label = LentStrs(id = label)
+			if label != 0 {
+				const unused = dicts.set_id(labels, strs.place_at(label, 1), i)
+			}
+			const branch = regexes.exec(BRANCH_RE__build_aarch64_asm_logical_value, t)
+			const lent_branch = LentStrs(id = branch)
+			if branch != 0 {
+				uses.set_id(
+					strs.place_at(branch, 1),
+					(if keep(
+						ref kept,
+						uses.number_id(strs.place_at(branch, 1)),
+					) != NO_INT -> kept else -> 0) + 1,
+				)
+			}
+
+		}
+	}
+	var changed = false
+	{
+		var i2 = 0
+		while i2 < strs.length(lines); i2 += 1 {
+			const skip_label = regexes.exec(
+				SKIP_RE,
+				code__build_aarch64_asm_logical_value(strs.at(lines, i2)),
+			)
+			const lent_skip_label = LentStrs(id = skip_label)
+			if skip_label == 0 {
+				continue
+			}
+			const skip = text_slice(
+				code__build_aarch64_asm_logical_value(strs.at(lines, i2)),
+				0,
+				-1,
+			)
+			const done = "\{strs.at(skip_label, 1)}_done_\{strs.at(skip_label, 2)}"
+			const jump = logical_value_lines__previous(lines, i2 - 1)
+			const one = logical_value_lines__previous(lines, jump - 1)
+			const zero_ = logical_value_lines__next(lines, i2 + 1)
+			const end = logical_value_lines__next(lines, zero_ + 1)
+			if one < 0 || end >= strs.length(lines) {
+				continue
+			}
+			if code__build_aarch64_asm_logical_value(strs.at(
+				lines,
+				jump,
+			)) != "b \{done}" || code__build_aarch64_asm_logical_value(strs.at(lines, one)) != "mov x0, #1" {
+				continue
+			}
+			if code__build_aarch64_asm_logical_value(strs.at(
+				lines,
+				zero_,
+			)) != "mov x0, #0" || code__build_aarch64_asm_logical_value(strs.at(lines, end)) != "\{done}:" {
+				continue
+			}
+			if uses.number_id(strs.find_place(done)) != 1 {
+				continue
+			}
+			var at_ = logical_value_lines__previous(lines, one - 1)
+			var brief1 = LentStrs(id = 0)
+			const either_place = strs.place_at(
+				brief1.hold(regexes.exec(
+					LABEL_RE,
+					code__build_aarch64_asm_logical_value((if keep_some(
+						ref kept2,
+						strs.at(lines, at_),
+					) -> kept2.copy() else -> "")),
+				)),
+				1,
+			)
+			const either = strs.text(either_place).copy()
+			if has_name(either_place) {
+				at_ = logical_value_lines__previous(lines, at_ - 1)
+			}
+			// The last test leaves for the 0; the ones before it for the 0 (`&&`)
+			// or, past the label, for the 1 (`||`).
+			const decided = (if either_place != 0 -> either.copy() else -> skip.copy())
+			var tests = List<int>()
+			while tests.length <= MAX_TESTS {
+				const test = test_before(
+					lines,
+					at_,
+					(int a0, out int) => logical_value_lines__previous(lines, a0),
+				)
+				if test == 0 || strs.text(test_pool.at(test).target) != (if tests.length != 0 -> decided.copy() else -> skip.copy()) {
+					break
+				}
+				list_insert(ref tests, 0, test)
+				at_ = logical_value_lines__previous(lines, test_pool.at(test).from - 1)
+			}
+			if tests.length == 0 || tests.length > MAX_TESTS || (has_name(either_place) && tests.length < 2) {
+				continue
+			}
+			// Every branch to either label has to be one of these.
+			const outer = tests.length - 1
+			if (if has_name(either_place) -> uses.number_id(either_place) != outer else -> false) {
+				continue
+			}
+			if uses.number_id(strs.find_place(skip)) != (if has_name(either_place) -> 1 else -> tests.length) {
+				continue
+			}
+			var written = Dict()
+			const list = list_slice(tests, 1)
+			var i3 = 0
+			while i3 < list.length; i3 += 1 {
+				const test2 = list.at_or(i3, 0)
+				const int list2 = test_pool.at(test2).before
+				var i4 = 0
+				while i4 < strs.length(list2); i4 += 1 {
+					const line = strs.at(list2, i4).copy()
+					const m = regexes.exec(FREE_RE, line)
+					const lent_m = LentStrs(id = m)
+					written.add_id((if keep_some(
+						ref kept4,
+						(if keep_some(
+							ref kept3,
+							strs.at(m, 1),
+						) -> kept3.copy() else -> strs.at(m, 2).copy()),
+					) -> strs.place(kept4) else -> strs.place_at(m, 3)))
+				}
+			}
+			const big_ = logical_value_lines__filter(list_slice(tests, 1))
+			if big_.length > 1 {
+				continue
+			}
+			if big_.length != 0 {
+				const named_ = logical_value_lines__some_2(strs.slice_places(
+					lines,
+					test_pool.at(tests.at_or(0, 0)).from,
+					end,
+				))
+				if named_ {
+					continue
+				}
+				written.add_id(N_x16)
+			}
+			// x0 is the result. x1 and x2 are the emitters' compare operands, and
+			// which test wrote them last depends on the path: nothing reads them.
+			const list3 = list_of(N_x0, N_x1, N_x2)
+			var i5 = 0
+			while i5 < list3.length; i5 += 1 {
+				const scratch = list3.at_or(i5, 0)
+				const unused5 = written.delete_id(scratch)
+			}
+			if logical_value_lines__some_3(written.key_list(), lines, labels, end) {
+				continue
+			}
+			const first = tests.at_or(0, 0)
+			var out_ = list_with(
+				strs.places(test_pool.at(first).before),
+				strs.place(compare__build_aarch64_asm_logical_value(first)),
+			)
+			{
+				var k = 1
+				while k < tests.length; k += 1 {
+					const test3 = tests.at_or(k, 0)
+					var right = (if mixed.kind_at(test_pool.at(test3).right) == N_number -> "#\{mixed.show(test_pool.at(test3).right)}" else -> strs.text(mixed.text_place(test_pool.at(test3).right)).copy())
+					list_extend(ref out_, strs.places(test_pool.at(test3).before))
+					if mixed.kind_at(test_pool.at(test3).right) == N_number && mixed.as_number(test_pool.at(test3).right) > 31 {
+						right = "\{text_at(strs.text(test_pool.at(test3).left), 0)}16"
+						out_.push(strs.place("mov x16, #\{mixed.show(test_pool.at(test3).right)}"))
+					}
+					// When the test before left, so must this one: the last to the
+					// value that was decided, one in between for the same place.
+					const leaves = (if k == outer && has_name(either_place) -> strs.text(dicts.get_id(
+						INVERSE__build_aarch64_asm_logical_value,
+						test_pool.at(test3).leaves,
+					)).copy() else -> strs.text(test_pool.at(test3).leaves).copy())
+					out_.push(strs.place("ccmp \{strs.text(test_pool.at(test3).left)}, \{right}, #\{dicts.number_id(HOLDS, strs.find_place(leaves))}, \{strs.text(dicts.get_id(INVERSE__build_aarch64_asm_logical_value, test_pool.at(tests.at_or(k - 1, 0)).leaves))}"))
+
+				}
+			}
+			out_.push(strs.place("cset x0, \{strs.text(dicts.get_id(INVERSE__build_aarch64_asm_logical_value, test_pool.at(tests.at_or(outer, 0)).leaves))}"))
+			{
+				var k2 = test_pool.at(first).from
+				while k2 <= end; k2 += 1 {
+					strs.set_place(lines, k2, 1)
+
+				}
+			}
+			strs.set(lines, test_pool.at(first).from, strs.join_places(out_, "\n"))
+			changed = true
+
+		}
+	}
+	return (if changed -> describe__build_aarch64_asm_call_clobbers__flat_map(lines) else -> input)
+}
+
+pub func logical_value_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if l.contains("Lsc_skip_") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func logical_value_lines__previous = (int lines, int from, out int) {
+	var j = from
+	while j >= 0 && code__build_aarch64_asm_logical_value(strs.at(lines, j)) == "" {
+		j -= 1
+	}
+	return j
+}
+
+pub func logical_value_lines__next = (int lines, int from, out int) {
+	var j = from
+	while j < strs.length(lines) && code__build_aarch64_asm_logical_value(strs.at(lines, j)) == "" {
+		j += 1
+	}
+	return j
+}
+
+pub func logical_value_lines__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if mixed.kind_at(test_pool.at(t).right) == N_number && mixed.as_number(test_pool.at(t).right) > 31 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func logical_value_lines__some_2 = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		if regexes.test(regex(644, "\\b[xw]16\\b", ""), l) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func logical_value_lines__some_3 = (List<int> list, int lines, int labels, int end, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = strs.text(list.at_or(i, 0)).copy()
+		const held = reg_probe(r)
+		if !dead_from(
+			lines,
+			labels,
+			end + 1,
+			(string a0, string a1, out string) => call_held_ss_s(held, a0, a1),
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func compare__build_aarch64_asm_logical_value = (int test, out string) {
+	return "cmp \{strs.text(test_pool.at(test).left)}, \{(if mixed.kind_at(test_pool.at(test).right) == N_number -> "#\{mixed.show(test_pool.at(test).right)}" else -> strs.text(mixed.text_place(test_pool.at(test).right)).copy())}"
+}
+
+// The compare and branch that end at line `at`, and what leads up to them.
+pub func test_before = (int lines, int at_, func(int, out int) previous, out int) {
+	var kept = ""
+	if at_ < 0 {
+		return 0
+	}
+	const branch = at_
+	var from = NO_INT
+	var found_ = 0
+	const zero_test = regexes.exec(
+		CB_RE__build_aarch64_asm_logical_value,
+		code__build_aarch64_asm_logical_value(strs.at(lines, at_)),
+	)
+	const lent_zero_test = LentStrs(id = zero_test)
+	if zero_test != 0 {
+		const leaves = (if strs.place_at(zero_test, 1) == N_cbz -> "eq" else -> "ne")
+		found_ = make_test(
+			left = strs.place_at(zero_test, 2),
+			right = mixed.number(0),
+			leaves = strs.place(leaves),
+			target = strs.place_at(zero_test, 3),
+		)
+		from = at_
+	} else {
+		const b = regexes.exec(
+			B_COND_RE,
+			code__build_aarch64_asm_logical_value(strs.at(lines, at_)),
+		)
+		const lent_b = LentStrs(id = b)
+		from = previous(at_ - 1)
+		const c = (if b != 0 && from >= 0 -> regexes.exec(
+			CMP_RE__build_aarch64_asm_logical_value,
+			code__build_aarch64_asm_logical_value(strs.at(lines, from)),
+		) else -> 0)
+		const lent_c = LentStrs(id = c)
+		if b == 0 || c == 0 {
+			return 0
+		}
+		const right = (if keep_some(
+			ref kept,
+			strs.at(c, 3),
+		) -> mixed.text_at(strs.place(kept)) else -> mixed.number(text_to_number(strs.at(c, 4))))
+		found_ = make_test(
+			left = strs.place("\{strs.at(c, 1)}\{strs.at(c, 2)}"),
+			right = right,
+			leaves = strs.place_at(b, 1),
+			target = strs.place_at(b, 2),
+		)
+	}
+	const before = strs.brief(strs.new())
+	{
+		var k = previous(from - 1)
+		while k >= 0 && strs.length(before) < MAX_BEFORE; k = previous(k - 1) {
+			const t = code__build_aarch64_asm_logical_value(strs.at(lines, k))
+			if !regexes.test(FREE_RE, t) {
+				break
+			}
+			strs.insert(before, 0, t)
+			from = k
+
+		}
+	}
+	return with_test(copy_test(found_), from, branch, before)
+}

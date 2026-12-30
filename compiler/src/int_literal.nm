@@ -1,0 +1,94 @@
+import System
+import runtime
+
+// Integer literal helpers shared across parse, check, and build passes.
+//
+// Nomen integer literals may be written in four bases:
+//
+//   decimal   255        1_000
+//   hex       0xFF       0xCAFE_F00D
+//   octal     0o377      0o6_44
+//   binary    0b11111111 0b1010_1010
+//
+// Underscores are digit separators and are ignored. Decimal literals may
+// carry a leading `+`/`-` sign (the tokenizer folds the sign into the token);
+// hex/octal/binary literals are always non-negative — negate with `0 - x`.
+pub var RE = 0
+
+pub func init_int_literal = () {
+	RE = regex(32, "^[+-]?(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*)$", "")
+}
+
+pub func is_int_literal = (string value, out bool) {
+	return regexes.test(RE, value)
+}
+
+// Parse an integer literal (any base, optional sign) to a JS number. Returns
+// NaN if the value is not an integer literal. Note: values beyond 2^53 lose
+// precision in JS's double — use parse_int_literal_bigint for exact 64-bit
+// range checks.
+pub func parse_int_literal = (string value, out int) {
+	if !is_int_literal(value) {
+		return NOT_A_NUMBER
+	}
+	const s = regexes.replace(regex(33, "_", "g"), value, "")
+	const sign = (if s.starts_with("-") -> -1 else -> 1)
+	const body = (if s.starts_with("-") || s.starts_with("+") -> text_substring(
+		s,
+		1,
+	) else -> s.copy())
+	var n = NO_INT
+	switch {
+		case code_at(body, 1) == 120 || code_at(body, 1) == 88 {
+			n = digits_value(text_substring(body, 2), 16)
+		}
+		case code_at(body, 1) == 111 || code_at(body, 1) == 79 {
+			n = digits_value(text_substring(body, 2), 8)
+		}
+		case code_at(body, 1) == 98 || code_at(body, 1) == 66 {
+			n = digits_value(text_substring(body, 2), 2)
+		}
+		case _ {
+			n = digits_value(body, 10)
+		}
+	}
+	return sign * n
+}
+
+// Parse an integer literal (any base, optional sign) to an exact BigInt. Use
+// this for range checks where full 64-bit precision matters (e.g. verifying
+// 0xFFFFFFFFFFFFFFFF fits in uint64). Returns null if not an integer literal.
+pub func parse_int_literal_bigint = (string value, out int) {
+	if !is_int_literal(value) {
+		return 0
+	}
+	const s = regexes.replace(regex(33, "_", "g"), value, "")
+	const negative = s.starts_with("-")
+	const body = (if negative || s.starts_with("+") -> text_substring(s, 1) else -> s.copy())
+	var n = 0
+	switch {
+		case code_at(body, 1) == 120 || code_at(body, 1) == 88 {
+			n = big("0x" + text_substring(body, 2))
+		}
+		case code_at(body, 1) == 111 || code_at(body, 1) == 79 {
+			n = big("0o" + text_substring(body, 2))
+		}
+		case code_at(body, 1) == 98 || code_at(body, 1) == 66 {
+			n = big("0b" + text_substring(body, 2))
+		}
+		case _ {
+			n = big(body)
+		}
+	}
+	return (if negative -> big_negate(n) else -> n)
+}
+
+// Convert an integer literal (any base, optional sign) to its decimal string
+// representation with full precision (BigInt), so large 64-bit constants like
+// 0xFFFFFFFFFFFFFFFF aren't rounded by JS's double. Used by the aarch64
+// backend, whose assembler needs decimal operands. Non-integer-literal inputs
+// (floats, bools) are returned unchanged.
+pub func to_decimal_string = (string value, out string) {
+	const n = parse_int_literal_bigint(value)
+	return (if n == 0 -> value.copy() else -> "\{big_text(n)}")
+}

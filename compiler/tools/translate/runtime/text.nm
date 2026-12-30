@@ -143,7 +143,7 @@ func with_digit = (int value, int base, int digit, out int) {
 }
 
 /** `parseInt` (`radix` is 0 without one): the leading digits, or `NOT_A_NUMBER`. **/
-pub func parse_int = (string text, int radix, out int) {
+pub func digits_value = (string text, int radix, out int) {
 	var i = 0
 	const length = text.length
 	while i < length && (code_at(text, i) == 32 || (code_at(text, i) >= 9 && code_at(text, i) <= 13)); i += 1 {

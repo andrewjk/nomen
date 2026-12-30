@@ -1,0 +1,109 @@
+import System
+import runtime
+
+// The registered generated enum behind a `T ! E` result mono, or undefined.
+// `T ! E` desugars to a checked enum stamped `template_name: "Result"`, so a
+// result value is any enum whose registered template says Result (unit
+// results stamp "UnitResult" and carry no success payload).
+pub func find_result_enum = (int type_name_, int status, out int) {
+	if !has_name(type_name_) {
+		return 0
+	}
+	// A mono first made inside a branch clone is only in the root
+	// (find_mono_enum recovers it).
+	const enum_node = find_mono_enum(type_name_, status)
+	return (if (enum_node_pool.at(enum_node).template_name as int) == N_Result -> enum_node else -> 0)
+}
+
+// A readable display name for a result type. Composed error sets render
+// their member enums (`Result<int, (A, B)>`) instead of leaking the
+// generated mono (`Result_int__AnonEnum_A_A__B_B`); simple results render
+// `Result<T, E>`. Undefined when the name is not a `T ! E` result.
+pub func result_display_name = (int type_name_, int status, out string) {
+	const enum_node = find_result_enum(type_name_, status)
+	const ok = result_display_name__find(node_extra_pool.at(enum_node).cases_list)
+	const fail_ = result_display_name__find_2(node_extra_pool.at(enum_node).cases_list)
+	if !has_name(type_pool.at((node_pool.at(ints.at(
+		node_shared_pool.at(ok).params,
+		0,
+	)).type_ as int)).name) || ints.at(node_shared_pool.at(fail_).params, 0) == 0 {
+		return NO_STR.copy()
+	}
+	const success = strs.text(type_pool.at((node_pool.at(ints.at(
+		node_shared_pool.at(ok).params,
+		0,
+	)).type_ as int)).name).copy()
+	const int error_type = node_pool.at(ints.at(node_shared_pool.at(fail_).params, 0)).type_
+	// A composed set's fail payload is the generated member-carrying enum
+	// (`_AnonEnum_…`) — render the member names, not the synthesized name.
+	const error_enum = result_display_name__find_last(status_pool.at(status).enums, error_type)
+	if error_enum != 0 && !has_name(enum_node_pool.at(error_enum).template_name) && strs.text(node_pool.at(error_enum).name).starts_with("_AnonEnum_") {
+		var brief1 = LentStrs(id = 0)
+		const members = result_display_name__filter(brief1.hold(result_display_name__map(node_extra_pool.at(error_enum).cases_list)))
+		if members.length != 0 {
+			return "Result<\{success}, (\{strs.join_places(members, ", ")})>"
+		}
+	}
+	return "Result<\{success}, \{strs.text(type_pool.at(error_type).name)}>"
+}
+
+pub func result_display_name__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if (node_pool.at(c).name as int) == N_ok {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func result_display_name__find_2 = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if (node_pool.at(c).name as int) == N_fail {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func result_display_name__find_last = (int list, int error_type, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(error_type).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func result_display_name__map = (int list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		strs.push_place(
+			made,
+			type_pool.at((node_pool.at(ints.at(
+				node_shared_pool.at(c).params,
+				0,
+			)).type_ as int)).name,
+		)
+	}
+	return made
+}
+
+pub func result_display_name__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const n = strs.place_at(list, i)
+		if !(!has_name(n)) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}

@@ -1,0 +1,967 @@
+import System
+import build_c
+import build_c::utils
+import build_common
+import check
+import check::utils
+import nodes
+import runtime
+
+pub var COMPANION_OBJC_RE = 0
+
+pub func init_build_aarch64_c_companion = () {
+	COMPANION_OBJC_RE = regex(
+		210,
+		"\\bobjc_msgSend\\b|\\bobjc_getClass\\b|\\bsel_registerName\\b",
+		"",
+	)
+}
+
+// The label a companion-C (`#c`) function's body is emitted under — the same
+// shape the aarch64 side derives for thunks and call sites.
+pub func companion_function_label = (int func_, string struct_name, int status, out string) {
+	if has_text(struct_name) {
+		const struct_ = structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(struct_name),
+		).at_or(0, 0)
+		if struct_ != 0 && is_overloaded(struct_, node_pool.at(func_).name) {
+			return mangled_label(func_, struct_name)
+		}
+		return "\{struct_name}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(func_).name), "")}"
+	}
+	// A nested function's symbol is its emission label (`outer_dims`), as the
+	// asm side calls it: two functions may each nest a same-named one.
+	return (if (node_pool.at(func_).name as int) == N_main -> "_nomen_main" else -> emission_label(func_))
+}
+
+// Mach-O reserves leading-`L` symbols for assembler-local labels: clang's
+// assembler refuses `bl L…` to an undefined symbol (local labels can't be
+// external), and clang's compiler drops L-prefixed `__asm__` bindings from
+// the object symbol table entirely. A struct named `LevelIndicator` (or any
+// L-leading function) with companion-C methods therefore binds its
+// companion symbols under a `_`-prefixed alias — and build.ts rewrites the
+// asm-side references to match. ELF has no such rule (its local labels start
+// with `.L`).
+pub func sanitize_companion_label = (string label, int platform, out string) {
+	return (if is_macho_platform(platform) && label.starts_with("L") -> "_\{label}" else -> label.copy())
+}
+
+// Generate the complete C companion file: includes, struct typedefs, and
+// function definitions for every collected companion-C function.
+pub func generate_companion = (int functions, int status, out string) {
+	var out_ = ""
+	// --- Includes ---
+	// The UI frameworks are only needed by companion-C bodies. Importing
+	// them unconditionally pulls MacTypes.h (`Point`, `Rect`, …) into every
+	// companion, colliding with the generated struct typedefs when a program
+	// has no UI bodies at all (e.g. a companion that only carries the
+	// concurrency runtime). Bodies that don't talk to the ObjC runtime (the
+	// terminal, random, TLS and crypto primitives) declare what they call
+	// themselves, so only one that does pulls the frameworks in — the same
+	// test the C backend's build_needs_objc makes.
+	const uses_objc = generate_companion__some(functions) || regexes.test(
+		COMPANION_OBJC_RE,
+		(if status_pool.at(status).file_scope_c != NO_STR -> status_pool.at(status).file_scope_c.copy() else -> ""),
+	)
+	if uses_objc && ((status_pool.at(status).platform as int) == N_macos || (status_pool.at(status).platform as int) == N_ios) {
+		out_ += "#import <Foundation/Foundation.h>\n"
+		out_ += "#include <objc/runtime.h>\n"
+		out_ += "#include <objc/message.h>\n"
+		if (status_pool.at(status).platform as int) == N_macos {
+			out_ += "#import <Cocoa/Cocoa.h>\n"
+		} else {
+			out_ += "#import <UIKit/UIKit.h>\n"
+		}
+	}
+	out_ += "#include <stdint.h>\n"
+	out_ += "#include <stdlib.h>\n"
+	// The fat-string/view value types shared with the asm side (a 16-byte
+	// composite rides a register pair per AAPCS64, matching the compiler's
+	// pair ABI).
+	out_ += "typedef struct { void* ptr; long long len; } nomen_view;\n"
+	out_ += "typedef struct { char* ptr; long long len; } nomen_string;\n"
+	// Standard libc headers commonly needed by companion function bodies.
+	// These are included at file scope (not inside function bodies) because
+	// headers defining types (e.g. regex.h's regex_t) are guarded and only
+	// expand once, so per-function includes would leave later functions
+	// without the type definitions.
+	out_ += "#include <stdio.h>\n"
+	out_ += "#include <string.h>\n"
+	out_ += "#include <regex.h>\n"
+	if (status_pool.at(status).file_scope_c != NO_STR && status_pool.at(status).file_scope_c.contains("pthread")) || (status_pool.at(status).emit_mode as int) == N_system {
+		out_ += "#include <pthread.h>\n"
+	}
+	out_ += "\n"
+	// Forward-declare the audit wrapper functions when audit mode is on.
+	// The pool infrastructure uses nomen_malloc_wrap/nomen_free_wrap (after
+	// wrapping in build.ts), but they're defined in a separate audit_runtime.o.
+	if status_pool.at(status).audit {
+		out_ += "void *nomen_malloc_wrap(__SIZE_TYPE__);\n"
+		out_ += "void *nomen_calloc_wrap(__SIZE_TYPE__, __SIZE_TYPE__);\n"
+		out_ += "void *nomen_realloc_wrap(void *, __SIZE_TYPE__);\n"
+		out_ += "void nomen_free_wrap(void *);\n"
+		out_ += "void *nomen_strdup_wrap(const char *);\n"
+		out_ += "void nomen_audit_check(void);\n"
+		out_ += "\n"
+	}
+	// --- Concurrency runtime ---
+	// The precompiled system object holds Coroutine's static wrappers
+	// (Coroutine.yield / is_coroutine / set_cooperative), which branch into the
+	// runtime; every companion must therefore define the pool + fiber
+	// symbols, whether or not this program uses concurrency itself.
+	// Deduped against any runtime text already queued in file_scope_c.
+	// System-object builds carry only the library's companion-C bodies:
+	// their object is linked next to every program's own companion, which
+	// defines the runtime. Those bodies may CALL runtime entries
+	// (__nomen_io_wait, waitq park/wake, …), so the system companion
+	// declares the runtime instead of defining it — exactly one copy per
+	// process, resolved against the user companion at link.
+	// A whole program (emit_mode "all") has no system object: code that uses
+	// the runtime queued it into file_scope_c as it was emitted
+	// (ensure_concurrency_runtime_a64), and a program that never does
+	// skips the ~1,300 lines of runtime C that clang would compile at -O3.
+	switch {
+		case (status_pool.at(status).emit_mode as int) == N_system {
+			out_ += runtime_declarations(POOL_HEADER_C + FIBER_HEADER_C)
+			out_ += "\n"
+		}
+		case (status_pool.at(status).emit_mode as int) == N_user {
+			if !status_pool.at(status).pool_runtime_emitted {
+				out_ += POOL_HEADER_C
+				status_pool.edit(status).pool_runtime_emitted = true
+			}
+			if !status_pool.at(status).fiber_runtime_emitted {
+				out_ += FIBER_HEADER_C
+				status_pool.edit(status).fiber_runtime_emitted = true
+			}
+		}
+	}
+	// --- Enum + struct definitions ---
+	// Emit both kinds in dependency order: a struct may contain an enum by
+	// value (needs the enum first) and an enum payload may contain a struct by
+	// value (needs the struct first), so a fixed two-pass order cannot work.
+	// Independent types keep enums-before-structs. Enum case names keep the
+	// `Enum_case` form (only referenced by index from assembly) and type names
+	// are `nm_`-prefixed (see `nm`) to dodge system-header collisions.
+	const enum_nodes = generate_companion__filter(status_pool.at(status).enums)
+	const struct_nodes = generate_companion__filter_2(status_pool.at(status).structs)
+	var node_kind = Dict()
+	var i = 0
+	while i < enum_nodes.length; i += 1 {
+		const e = enum_nodes.at_or(i, 0)
+		node_kind.set_id(node_pool.at(e).name, N_enum)
+	}
+	var i2 = 0
+	while i2 < struct_nodes.length; i2 += 1 {
+		const st = struct_nodes.at_or(i2, 0)
+		node_kind.set_id(node_pool.at(st).name, N_struct)
+	}
+	const int list = status_pool.at(status).bitsets
+	var i3 = 0
+	while i3 < ints.length(list); i3 += 1 {
+		const b = ints.at(list, i3)
+		node_kind.set_id(node_pool.at(b).name, N_bitset)
+	}
+	if uses_objc {
+		var brief1 = LentStrs(id = 0)
+		var brief2 = LentStrs(id = 0)
+		out_ += rename_apple_tags(brief2.hold(strs.extend(
+			strs.from_places(node_kind.key_list()),
+			brief1.hold(stand_in__map(status_pool.at(status).traits)),
+		)))
+	}
+	var deps = Dict()
+	var i4 = 0
+	while i4 < enum_nodes.length; i4 += 1 {
+		const e2 = enum_nodes.at_or(i4, 0)
+		const d = dicts.new()
+		const int list2 = node_extra_pool.at(e2).cases_list
+		var i5 = 0
+		while i5 < ints.length(list2); i5 += 1 {
+			const c = ints.at(list2, i5)
+			const int list3 = node_shared_pool.at(c).params
+			var i6 = 0
+			while i6 < ints.length(list3); i6 += 1 {
+				const p = ints.at(list3, i6)
+				if node_kind.has_id(type_pool.at((node_pool.at(p).type_ as int)).name) && (type_pool.at((node_pool.at(p).type_ as int)).name as int) != (node_pool.at(e2).name as int) {
+					const unused4 = dicts.add_id(
+						d,
+						type_pool.at((node_pool.at(p).type_ as int)).name,
+					)
+				}
+			}
+		}
+		deps.set_id(node_pool.at(e2).name, d)
+	}
+	var i7 = 0
+	while i7 < struct_nodes.length; i7 += 1 {
+		const st2 = struct_nodes.at_or(i7, 0)
+		const d2 = dicts.new()
+		const int list4 = node_extra_pool.at(st2).fields
+		var i8 = 0
+		while i8 < ints.length(list4); i8 += 1 {
+			const f = ints.at(list4, i8)
+			if type_is_view(node_pool.at(f).type_) == TRI_TRUE || (type_pool.at((node_pool.at(f).type_ as int)).storage_kind as int) == N_heap_array {
+				continue
+			}
+			// A generic field type keys its registered mono (`List<int>` →
+			// `List_int`) — the same name the member type lowers to (the bare
+			// generic is not in struct_nodes, so the dep would be dropped and
+			// the mono typedef never emitted).
+			const field_type = mono_struct_name(node_pool.at(f).type_, status)
+			// A CLASS-typed field member is a POINTER (`struct X *`) — the tag
+			// forward-declares it, so no ordering edge (mono-resolving the
+			// generic spelling would otherwise create a pointer-edge cycle:
+			// Node → Box<Node> → Node). Only by-VALUE members order.
+			const field_struct = branching_join__find_2(structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(field_type),
+			))
+			if node_extra_pool.at(field_struct).is_class {
+				continue
+			}
+			if node_kind.has_id(strs.find_place(field_type)) && field_type != strs.text(node_pool.at(st2).name) {
+				const unused6 = dicts.add_id(d2, strs.place(field_type))
+			}
+		}
+		deps.set_id(node_pool.at(st2).name, d2)
+	}
+	var emitted = Dict()
+	var visiting = Dict()
+	const node_list = list_joined(
+		list_joined(enum_nodes.copy(), struct_nodes),
+		ints.to_list(status_pool.at(status).bitsets),
+	)
+	const by_name = tuple_sh_dict(generate_companion__map(node_list))
+	const lent_by_name = LentDict(id = by_name)
+	var i9 = 0
+	while i9 < node_list.length; i9 += 1 {
+		const n = node_list.at_or(i9, 0)
+		generate_companion__visit(
+			ref emitted,
+			ref visiting,
+			deps,
+			by_name,
+			node_kind,
+			ref out_,
+			status,
+			strs.text(node_pool.at(n).name).copy(),
+		)
+	}
+	out_ += "\n"
+	// --- File-scope C code (pool infrastructure, #scope: file blocks) ---
+	if has_text(status_pool.at(status).file_scope_c) {
+		out_ += status_pool.at(status).file_scope_c
+		out_ += "\n"
+	}
+	// --- Function definitions ---
+	out_ += generate_c_functions(functions, status)
+	return out_.copy()
+}
+
+pub func generate_companion__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if regexes.test(COMPANION_OBJC_RE, strs.text(companion_function_pool.at(f2).raw_code)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func generate_companion__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if !node_extra_pool.at(e).is_generic {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func generate_companion__filter_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if !struct_node_pool.at(s).is_simple_type && !node_extra_pool.at(s).is_generic {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func generate_companion__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		made.push(new_tuple_sh(node_pool.at(n).name, n))
+	}
+	return mv made
+}
+
+pub func generate_companion__visit = (
+	ref Dict emitted,
+	ref Dict visiting,
+	Dict deps,
+	int by_name,
+	Dict node_kind,
+	ref string out_,
+	int status,
+	string name
+) {
+	if emitted.has_id(strs.find_place(name)) || visiting.has_id(strs.find_place(name)) {
+		return
+	}
+	visiting.add_id(strs.place(name))
+	const list = deps.get_id(strs.find_place(name))
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const dep = strs.text(dicts.key_id(list, entry)).copy()
+		generate_companion__visit(
+			ref emitted,
+			ref visiting,
+			deps,
+			by_name,
+			node_kind,
+			ref out_,
+			status,
+			dep,
+		)
+	}
+	const unused2 = visiting.delete_id(strs.find_place(name))
+	emitted.add_id(strs.place(name))
+	const node = dicts.get_id(by_name, strs.find_place(name))
+	if node == 0 {
+		return
+	}
+	switch {
+		case node_kind.get_id(strs.find_place(name)) == N_enum {
+			out_ += generate_enum_definition(node, status)
+		}
+		case node_kind.get_id(strs.find_place(name)) == N_bitset {
+			const text_288 = "typedef unsigned long \{nm(name)};\n"
+			out_ += text_288
+		}
+		case _ {
+			out_ += generate_struct_definition(node, status)
+		}
+	}
+}
+
+pub func generate_c_functions = (int functions, int status, out string) {
+	return strs.join_places(generate_c_functions__map(functions, status), "")
+}
+
+pub func generate_c_functions__map = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const entry = ints.at(list, i)
+		made.push(strs.place(generate_c_function(
+			companion_function_pool.at(entry).func_,
+			strs.text(companion_function_pool.at(entry).struct_name).copy(),
+			strs.text(companion_function_pool.at(entry).raw_code).copy(),
+			status,
+			companion_function_pool.at(entry).bridge_c_abi,
+		)))
+	}
+	return mv made
+}
+
+// The companion C that may name the assembly's symbols, for the passes that
+// drop what nothing names: the file-scope code and the functions as they will
+// be written (a constructor installs its type's trait table, which its raw
+// body doesn't say).
+pub func companion_references = (int status, out string) {
+	// Writing the companion itself reports these errors.
+	const errors = (if status_pool.at(status).build_errors != 0 -> ints.duplicate(status_pool.at(status).build_errors) else -> 0)
+	var brief1 = LentInts(id = 0)
+	const text = generate_c_functions(
+		(if status_pool.at(status).c_companion_functions != 0 -> (status_pool.at(status).c_companion_functions as int) else -> brief1.hold(ints.new())),
+		status,
+	)
+	status_pool.edit(status).build_errors = errors as int32
+	return (if status_pool.at(status).file_scope_c != NO_STR -> status_pool.at(status).file_scope_c.copy() else -> "") + text
+}
+
+// Prefix a Nomen type's C TYPEDEF name with `nm_`. The companion file `#import`s
+// the platform frameworks (Foundation/Cocoa/UIKit), which drag in a large set of
+// system typedefs (e.g. macOS `MacTypes.h` defines `typedef long Size`). If we
+// emitted Nomen's own `typedef struct Size {...} Size;` the typedef name would
+// collide; mangling only the typedef (`typedef struct Size {...} nm_Size;`)
+// sidesteps it while leaving the struct TAG (`Size`) untouched.
+//
+// Keeping the original tag matters: generated C (spawn/trampoline infra in
+// build_spawn_node / build_nursery_spawn) and companion-C raw bodies
+// reference Nomen types as `struct Foo` (the tag), so an unchanged tag means
+// none of that code needs to know about mangling. Codegen-generated references
+// here (fields, params, returns) use the mangled typedef instead.
+//
+// `nm_` (no leading underscore: the C standard reserves `_`+lowercase
+// identifiers at file scope). This is purely cosmetic — the aarch64 assembly
+// never references type names (only function labels, bridged via `__asm__`).
+pub func nm = (string name, out string) {
+	return "nm_" + name
+}
+
+// The C type for a field/param/return of the given Nomen type, applying `nm_`
+// to user-defined struct/enum types and falling back to `c_type` for primitives.
+// Generic structs lower to opaque 8-byte pointers (their element type lives in
+// the Nomen `Type`, not in the C layout).
+// The C type for a value stored BY VALUE in an enum payload: classes and
+// traits are heap/shared references (pointers, and never have a companion
+// typedef), everything else follows `companion_type`.
+pub func payload_type = (string typeName, int status, out string) {
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(typeName),
+	).at_or(0, 0)
+	if node_extra_pool.at(struct_).is_class {
+		return "struct \{typeName} *"
+	}
+	if payload_type__find(status_pool.at(status).traits, strs.find_place(typeName)) != 0 {
+		return "struct \{typeName} *"
+	}
+	return companion_type(typeName, status)
+}
+
+pub func payload_type__find = (int list, int typeName, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if typeName == (node_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func companion_type = (string typeName, int status, out string) {
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(typeName),
+	).at_or(0, 0)
+	if node_extra_pool.at(struct_).is_generic {
+		return "void *"
+	}
+	if struct_ != 0 && !struct_node_pool.at(struct_).is_simple_type {
+		return nm(typeName)
+	}
+	if struct_ == 0 && companion_type__find(
+		status_pool.at(status).enums,
+		strs.find_place(typeName),
+	) != 0 {
+		return nm(typeName)
+	}
+	if companion_type__find_2(status_pool.at(status).bitsets, strs.find_place(typeName)) != 0 {
+		return nm(typeName)
+	}
+	return c_type(typeName)
+}
+
+pub func companion_type__find = (int list, int typeName, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if typeName == (node_pool.at(e).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func companion_type__find_2 = (int list, int typeName, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if typeName == (node_pool.at(b).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Emit an enum's C type definition. Mirrors the C backend's `build_enum_node`
+// (typedef for simple enums; tag + tagged-union struct for enums with associated
+// data) but with `nm_`-prefixed TYPEDEF names and no constructor functions (those
+// are emitted as assembly in the aarch64 path; the companion only needs types so
+// struct fields / function signatures can reference them). The struct tag keeps
+// the original Nomen name (see `nm`).
+pub func generate_enum_definition = (int node, int status, out string) {
+	var out_ = ""
+	if enum_node_has_associated_data(node) {
+		const text_419 = "typedef enum { \{strs.join_places(generate_enum_definition__map(node_extra_pool.at(node).cases_list, node), ", ")} } \{nm(strs.text(node_pool.at(node).name))}_tag;\n"
+		out_ += text_419
+		const text_420 = "struct \{strs.text(node_pool.at(node).name)};\n"
+		out_ += text_420
+		const text_421 = "typedef struct \{strs.text(node_pool.at(node).name)}\n{\n"
+		out_ += text_421
+		const text_422 = "\{nm(strs.text(node_pool.at(node).name))}_tag tag;\n"
+		out_ += text_422
+		out_ += "union {\n"
+		const int list = node_extra_pool.at(node).cases_list
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const c = ints.at(list, i)
+			const text_428 = "struct { \{strs.join_places(generate_enum_definition__map_2(node_shared_pool.at(c).params, status), "; ")}\{(if ints.length(node_shared_pool.at(c).params) != 0 -> ";" else -> "")} } _\{strs.text(node_pool.at(c).name)};\n"
+			out_ += text_428
+		}
+		out_ += "} _data;\n"
+		const text_431 = "} \{nm(strs.text(node_pool.at(node).name))};\n"
+		out_ += text_431
+	} else {
+		const text_433 = "typedef enum { \{strs.join_places(generate_enum_definition__map(node_extra_pool.at(node).cases_list, node), ", ")} } \{nm(strs.text(node_pool.at(node).name))};\n"
+		out_ += text_433
+	}
+	return out_.copy()
+}
+
+pub func generate_enum_definition__map = (int list, int node, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		made.push(strs.place("\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(c).name)}"))
+	}
+	return mv made
+}
+
+pub func generate_enum_definition__map_2 = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		made.push(strs.place("\{payload_type(strs.text(type_pool.at((node_pool.at(p).type_ as int)).name), status)} \{c_member_name(strs.text(node_pool.at(p).name))}"))
+	}
+	return mv made
+}
+
+// A struct member's companion C type. A `view T` field is the universal
+// (ptr, len) slice value — every view lowers to nomen_view regardless of its
+// element type. A dynamic `Array<T>` field is one buffer-pointer word (the
+// aarch64 layout's 8 bytes) — never the element by value, which would both
+// mis-size the member and, for `Array<Self>`, name the incomplete typedef.
+// A generic field type with concrete args (`List<ClickBinding> clicks`) keys
+// the registered mono (`List_ClickBinding`) — the bare generic would lower
+// to `void *` and every member access in a raw body would mis-type (mirrors
+// the C backend's mono rewrite).
+pub func member_c_type = (int type_, int status, out string) {
+	if type_is_view(type_) == TRI_TRUE {
+		return "nomen_view"
+	}
+	if (type_pool.at(type_).storage_kind as int) == N_heap_array {
+		return "void *"
+	}
+	return payload_type(mono_struct_name(type_, status), status)
+}
+
+// A struct member's companion C declaration, sized to the aarch64 layout
+// (build_common/layout.ts) so the typedef's `sizeof` and offsets match
+// what the assembly reads and writes. Two shapes need more than one C
+// member: a fixed-size array field (`float[128] vals`) carries a length
+// header word before its inline elements, and a nullable struct or scalar
+// field is followed by its `_has` flag. Emitting a fixed array as one
+// element, or dropping a flag, under-sizes the typedef — a companion
+// trampoline that copies the struct by value (a `Task<T>` result) then
+// overruns its buffer.
+pub func member_c_decl = (int field, int status, out string) {
+	const int type_ = node_pool.at(field).type_
+	if is_fixed_array(type_) {
+		const length = digits_value(
+			(if has_name(node_pool.at((type_pool.at(type_).length as int)).value_text) -> strs.text(node_pool.at((type_pool.at(type_).length as int)).value_text).copy() else -> "0"),
+			0,
+		)
+		const element = new_type(type_pool.at(type_).name)
+		type_pool.edit(element).type_args = ((type_pool.at(type_).type_args as int)) as int32
+		return "unsigned long long \{strs.text(node_pool.at(field).name)}_header;\n\{member_c_type(element, status)} \{c_member_name(strs.text(node_pool.at(field).name))}[\{length}];\n"
+	}
+	var out_ = "\{member_c_type(type_, status)} \{c_member_name(strs.text(node_pool.at(field).name))};\n"
+	if is_nullable_struct_type(type_, status) || is_nullable_scalar_type(type_, status) {
+		const text_496 = "unsigned char \{has_flag_name(strs.text(node_pool.at(field).name))};\n"
+		out_ += text_496
+	}
+	return out_.copy()
+}
+
+pub func generate_struct_definition = (int struct_, int status, out string) {
+	var out_ = "typedef struct \{strs.text(node_pool.at(struct_).name)}\n{\n"
+	// The Box wrapper is headerless (see layout_header_size).
+	if layout_header_size(struct_) > 0 {
+		out_ += "void *_vt;\n"
+	}
+	// Members in PACKED layout order — companion-C raw bodies read these
+	// fields through C's naturally-aligned layout of THIS typedef, so the
+	// member order must match the aarch64 offset walk (`layout_fields`).
+	const list = packed_own_fields(struct_)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		out_ += member_c_decl(field, status)
+	}
+	const list2 = packed_trait_extra_fields(struct_, status_pool.at(status).traits)
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const field2 = ints.at(list2, i2)
+		const text_520 = "\{member_c_type(node_pool.at(field2).type_, status)} \{c_member_name(strs.text(node_pool.at(field2).name))};\n"
+		out_ += text_520
+	}
+	const text_522 = "} \{nm(strs.text(node_pool.at(struct_).name))};\n"
+	out_ += text_522
+	return out_.copy()
+}
+
+pub func generate_c_function = (
+	int func_,
+	string struct_name,
+	string raw_code,
+	int status,
+	bool bridge_c_abi = false,
+	out string
+) {
+	// --- Determine function label ---
+	const func_label = companion_function_label(func_, struct_name, status)
+	// A `#init` follows the aarch64 constructor convention — class OR struct
+	// (STRUCT_PLAN_3 R tranche 4): the caller provides the instance address in
+	// x0 (a malloc'd instance for a class, the value slot for a struct) and
+	// the init function is void, mutating `self` in place (the body writes
+	// `self->field = ...`). It must NOT be treated as a struct-returning
+	// function (no `_c` suffix, no thunk) — it emits under the bare `X_init`
+	// name that the asm `bl` targets, with the C params shifted by the
+	// leading `self` exactly as the asm caller's x0 sret slot shifts them.
+	const is_class_init = (node_pool.at(func_).name as int) == N_983 && !(!(has_text(struct_name) && structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(struct_name),
+	).at_or(0, 0) != 0))
+	// --- Build return type prefix ---
+	const return_type = (if is_class_init -> "void" else -> (if has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) -> strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name).copy() else -> "void"))
+	const return_struct = (if is_class_init -> 0 else -> branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(return_type),
+	)))
+	// Use the mangled typedef (`nm_Foo`) for struct/enum returns; primitives pass
+	// through `companion_type` unchanged. The typedef is always in scope here
+	// (every struct/enum is defined above the function bodies).
+	var return_prefix = (if return_struct != 0 -> nm(return_type) else -> companion_type(
+		return_type,
+		status,
+	))
+	return_prefix += " "
+	// Companion bodies see the same fat ABI as everywhere else (see
+	// docs/MEMORY.md): a `string` return is the `nomen_string` value the
+	// body builds itself — `(nomen_string){ ptr, len }` — and string params
+	// pass their `.ptr` half at C/ObjC boundaries. AAPCS returns the
+	// 16-byte pair in (x0, x1), exactly what the assembly caller expects.
+	// Struct-returning functions get a `_c` suffix because the aarch64
+	// assembly emits a thunk (under the bare name) that bridges the x8
+	// struct-return convention to the standard ARM64 register-return ABI.
+	// Enum-with-data returns share the x8 sret convention on the asm side,
+	// so they need the same bridging when the C ABI would return the value
+	// in registers (≤ 16 bytes; larger C returns already ride the hidden
+	// x8 sret pointer, matching the asm convention naturally). Float
+	// params/returns need the same `_c` relocation for the d-file bridge
+	// (`bridge_c_abi`, computed by check_c_fallback).
+	const return_enum_size = (if return_struct != 0 -> NO_INT else -> get_enum_sret_size(
+		strs.find_place(return_type),
+		status,
+	))
+	const return_struct_size = (if return_struct != 0 -> get_struct_size(
+		strs.find_place(return_type),
+		status,
+	) else -> 0)
+	const needs_thunk = (return_struct != 0 && return_struct_size <= 16) || (return_enum_size != NO_INT && return_enum_size <= 16)
+	const symbol_label = sanitize_companion_label(
+		(if needs_thunk || bridge_c_abi -> "\{func_label}_c" else -> func_label.copy()),
+		status_pool.at(status).platform,
+	)
+	// --- Build parameter list ---
+	// A by-value string takes an x-register PAIR. When one starts in x7, the
+	// Nomen call ABI splits it: ptr in x7, len in the first stack slot (see
+	// build_function_call_node's positional slots). AAPCS64 would put a
+	// 16-byte composite that doesn't fit in the remaining registers wholly on
+	// the stack, so the C body would read the len as the ptr. Declare that
+	// one string as its two halves instead — `char *` in x7, `long` on the
+	// stack, exactly where the caller put them — and rebuild it first thing
+	// in the body. (Later params are on the stack on both sides, in order.)
+	// The float bridge reshuffles registers in a thunk, so its slots differ;
+	// it keeps the plain declaration.
+	const int params = node_shared_pool.at(func_).params
+	var param_list = ""
+	var split_string = NO_STR.copy()
+	var slot = 0
+	{
+		var i = 0
+		while i < ints.length(params); i += 1 {
+			if i > 0 {
+				param_list += ", "
+			}
+			const param = ints.at(params, i)
+			const declared = generate_c_param(param, status)
+			const by_value_string = declared == "\{companion_type(strs.text(type_pool.at((node_pool.at(param).type_ as int)).name), status)} \{strs.text(node_pool.at(param).name)}" && companion_type(
+				strs.text(type_pool.at((node_pool.at(param).type_ as int)).name),
+				status,
+			) == "nomen_string" && !parameter_node_pool.at(param).is_variadic
+			if by_value_string && slot == 7 && !bridge_c_abi {
+				split_string = strs.text(node_pool.at(param).name).copy()
+				const text_590 = "char *_\{strs.text(node_pool.at(param).name)}_ptr, long _\{strs.text(node_pool.at(param).name)}_len"
+				param_list += text_590
+			} else {
+				param_list += declared
+			}
+			slot += (if by_value_string || parameter_node_pool.at(param).is_variadic -> 2 else -> 1)
+
+		}
+	}
+	if ints.length(params) == 0 {
+		param_list += "void"
+	}
+	var out_ = "// \{func_label}\n"
+	// On macOS, C functions get a leading `_` in the symbol table, but the
+	// aarch64 assembly references them without. Emit an asm label to force
+	// the unmangled symbol name so the linker can resolve `bl FuncName`.
+	out_ += "\{return_prefix}\{symbol_label}(\{param_list}) __asm__(\"\{symbol_label}\");\n"
+	// --- Function definition ---
+	out_ += "\{return_prefix}\{symbol_label}(\{param_list})\n{\n"
+	if has_text(split_string) {
+		out_ += "nomen_string \{split_string} = { _\{split_string}_ptr, _\{split_string}_len };\n"
+	}
+	// --- Constructor prologue: _vt install + literal-default seeding ---
+	// The ASM-side struct ctor installs the trait-vtable pointer at offset 0
+	// and seeds every defaulted field (build_struct_node). A `use_c` ctor has
+	// no asm side, so the companion body must do both or the instance
+	// dispatches through a garbage `_vt` and reads uninitialized defaults.
+	// Default seeding supports the LITERAL shapes (string/scalar/bool/null) —
+	// the only shapes the UI controls carry; anything else is a build error
+	// naming the field (arbitrary default expressions would need the whole
+	// asm default-emitter family in C).
+	if (node_pool.at(func_).name as int) == N_983 && has_text(struct_name) {
+		const ctor_struct = structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(struct_name),
+		).at_or(0, 0)
+		if ctor_struct != 0 && !struct_node_pool.at(ctor_struct).is_simple_type {
+			switch {
+				case strs.length(node_extra_pool.at(ctor_struct).traits) > 0 {
+					// The asm symbol is `_<Struct>_traits` (.globl in vtable_data);
+					// C identifiers get one leading underscore on Mach-O, so the
+					// C-side identifier drops the prefix.
+					out_ += "extern void *\{struct_name}_traits;\n"
+					out_ += "self->_vt = (void *)&\{struct_name}_traits;\n"
+				}
+				case !node_extra_pool.at(ctor_struct).is_class {
+					// Constructed stamp (mirrors build_init_function): word 0
+					// non-zero marks a constructed instance so a mv Buffer's
+					// per-slot destroy can skip zeroed empty slots.
+					out_ += "self->_vt = (void *)1;\n"
+				}
+			}
+			const int list = node_extra_pool.at(ctor_struct).fields
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const field = ints.at(list, i2)
+				if node_pool.at(field).value == 0 {
+					continue
+				}
+				var seeded = NO_STR.copy()
+				if (node_pool.at((node_pool.at(field).value as int)).node_type as int) == N_func_call && mixed.length(any_params(mixed.node(node_pool.at(field).value))) == 0 {
+					// A zero-arg constructor-call default on a System container:
+					// seed the constructed zero shape directly (see
+					// emit_zero_ctor_field_default — a companion→asm ctor call
+					// cannot link).
+					var brief1 = LentDict(id = 0)
+					seeded = emit_zero_ctor_field_default(
+						strs.text(type_pool.at((node_pool.at(field).type_ as int)).name).copy(),
+						type_pool.at((node_pool.at(field).type_ as int)).type_args,
+						"self->\{strs.text(node_pool.at(field).name)}",
+						status,
+						brief1.hold(dicts.new()),
+					)
+				}
+				if !has_text(seeded) {
+					seeded = emit_ctor_field_default(ctor_struct, field)
+				}
+				if !has_text(seeded) {
+					if status_pool.at(status).build_errors == 0 {
+						status_pool.edit(status).build_errors = ints.new() as int32
+					}
+					ints.push(
+						status_pool.at(status).build_errors,
+						make_compile_error_3(
+							code = "use_c_constructor_default",
+							message = "mv struct '\{struct_name}' has a use_c constructor and field '\{strs.text(node_pool.at(field).name)}' has a non-literal default — assign it in the #init body",
+							start = node_pool.at(func_).start,
+						),
+					)
+					continue
+				}
+				out_ += seeded
+			}
+		}
+	}
+	// --- _self copy for struct methods (non-ref, non-destroy, non-init) ---
+	const self_param_ = ints.at(params, 0)
+	if has_text(struct_name) && parameter_node_pool.at(self_param_).is_self_param && !parameter_node_pool.at(self_param_).is_ref && (node_pool.at(func_).name as int) != N_967 && (node_pool.at(func_).name as int) != N_983 {
+		const struct_ = structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(struct_name),
+		).at_or(0, 0)
+		if struct_ != 0 && !struct_node_pool.at(struct_).is_simple_type {
+			const text_672 = "\{nm(struct_name)} _self = *self;\n"
+			out_ += text_672
+		}
+	}
+	// --- Raw body ---
+	out_ += raw_code
+	out_ += "\n}\n\n"
+	return out_.copy()
+}
+
+// The C statement seeding a defaulted field in a companion constructor, or
+// `undefined` when the default is not a literal shape. Mirrors the ASM-side
+// ctor's default seeding for the shapes a `use_c` constructor can express:
+// string literals borrow static storage (a function-static C literal — never
+// strdup'd, matching the ASM literal-pair store), scalar/bool literals store
+// directly. Nullable and computed defaults are rejected — the caller turns
+// that into a build error naming the field.
+pub func emit_ctor_field_default = (int struct_node, int field, out string) {
+	const value = (if (node_pool.at((node_pool.at(field).value as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(field).value as int)).value_text).copy() else -> NO_STR.copy())
+	if value == NO_STR || value == NO_STR {
+		return NO_STR.copy()
+	}
+	if type_pool.at(node_pool.at(field).type_).is_nullable {
+		return NO_STR.copy()
+	}
+	if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(field).type_) != TRI_TRUE {
+		const length = string_literal_length(value)
+		const label = "_\{strs.text(node_pool.at(struct_node).name)}_\{strs.text(node_pool.at(field).name)}_default"
+		return "static const char \{label}[] = \{escape_asciz(value)};\n" + "self->\{strs.text(node_pool.at(field).name)} = (nomen_string){ (char *)\{label}, \{length} };\n"
+	}
+	if value == "true" || value == "false" {
+		return "self->\{strs.text(node_pool.at(field).name)} = \{(if value == "true" -> 1 else -> 0)};\n"
+	}
+	if regexes.test(regex(67, "^-?\\d+$", ""), value) {
+		return "self->\{strs.text(node_pool.at(field).name)} = \{value};\n"
+	}
+	return NO_STR.copy()
+}
+
+// The zero-arg CONSTRUCTOR-call field default (`var List<ClickBinding>
+// clicks = List<ClickBinding>()`) in a use_c ctor's companion prologue:
+// the System containers' zero-arg init is exactly stamp/traits + zeroed
+// fields (every container field default is a literal zero or a nested
+// container ctor call), so seed that shape DIRECTLY. A companion→asm call
+// (`List_T_init(&self->f)`) is not available here — method labels are
+// file-local outside system builds, so the companion object could not link
+// the reference. Returns undefined for anything unsupported (a custom
+// zero-arg init could have side effects; the caller's build error names
+// the field). `seen` guards the container nesting (List → Buffer).
+pub func emit_zero_ctor_field_default = (
+	string type_name_,
+	int type_args,
+	string target,
+	int status,
+	int seen,
+	out string
+) {
+	const resolved = (if has_number(ints.length_or_none(type_args)) && structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono_type_name(mixed.text_at(strs.place(type_name_)), type_args)),
+	).length != 0 -> mono_type_name(mixed.text_at(strs.place(type_name_)), type_args) else -> type_name_.copy())
+	if !is_load_deep_copy_container(strs.find_place(resolved), status) {
+		return NO_STR.copy()
+	}
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(resolved),
+	).at_or(0, 0)
+	if struct_ == 0 || node_extra_pool.at(struct_).is_generic || struct_node_pool.at(struct_).is_simple_type || node_extra_pool.at(struct_).is_class {
+		return NO_STR.copy()
+	}
+	// A custom zero-arg init can run arbitrary statements — only the
+	// auto-init (all fields defaulted, no body) is provably the zero shape.
+	if check_function_call_node_inner__some_3(node_extra_pool.at(struct_).functions) {
+		return NO_STR.copy()
+	}
+	if dicts.has_id(seen, strs.find_place(resolved)) {
+		return ""
+	}
+	const unused = dicts.add_id(seen, strs.place(resolved))
+	var out_ = ""
+	if strs.length(node_extra_pool.at(struct_).traits) > 0 {
+		// The asm symbol is `_<T>_traits` (.globl in vtable_data); the C-side
+		// identifier drops the Mach-O underscore — the same spelling the
+		// ctor's own `_vt` install above uses.
+		out_ += "extern void *\{resolved}_traits;\n"
+		out_ += "\{target}._vt = (void *)&\{resolved}_traits;\n"
+	} else {
+		out_ += "\{target}._vt = (void *)1;\n"
+	}
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f = ints.at(list, i)
+		if type_pool.at(node_pool.at(f).type_).is_nullable {
+			return NO_STR.copy()
+		}
+		const fv = (if (node_pool.at((node_pool.at(f).value as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(f).value as int)).value_text).copy() else -> NO_STR.copy())
+		if (node_pool.at((node_pool.at(f).value as int)).node_type as int) == N_func_call {
+			const nested = emit_zero_ctor_field_default(
+				strs.text(type_pool.at((node_pool.at(f).type_ as int)).name).copy(),
+				type_pool.at((node_pool.at(f).type_ as int)).type_args,
+				"\{target}.\{strs.text(node_pool.at(f).name)}",
+				status,
+				seen,
+			)
+			if nested == NO_STR {
+				return NO_STR.copy()
+			}
+			out_ += nested
+			continue
+		}
+		// The zero-arg call type-checks only when every field is defaulted,
+		// so an absent default cannot occur here.
+		if fv == NO_STR {
+			return NO_STR.copy()
+		}
+		if (type_pool.at((node_pool.at(f).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(f).type_) != TRI_TRUE && fv.starts_with("\"") {
+			// A string-typed default that is not the zero pair is NOT the
+			// zero shape — unsupported (no container carries one today).
+			return NO_STR.copy()
+		}
+		if fv != "0" {
+			return NO_STR.copy()
+		}
+		const text_777 = "\{target}.\{strs.text(node_pool.at(f).name)} = 0;\n"
+		out_ += text_777
+	}
+	return out_.copy()
+}
+
+pub func generate_c_param = (int param, int status, out string) {
+	const struct_type = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at((node_pool.at(param).type_ as int)).name,
+	).at_or(0, 0)
+	const trait_type = moved_variadic_elem_trait__find(status_pool.at(status).traits, param)
+	const is_struct = (if parameter_node_pool.at(param).is_self_param || struct_type != 0 || trait_type != 0 -> tri(!struct_node_pool.at(struct_type).is_simple_type) else -> TRI_FALSE)
+	var out_ = ""
+	if parameter_node_pool.at(param).is_variadic {
+		const text_788 = "long _\{strs.text(node_pool.at(param).name)}_len, "
+		out_ += text_788
+	}
+	// Struct/enum params use the mangled typedef (`nm_Foo`); the typedef is in
+	// scope above the function bodies. Pointer-ness is decided separately below.
+	out_ += companion_type(strs.text(type_pool.at((node_pool.at(param).type_ as int)).name), status)
+	if is_struct == TRI_TRUE || (node_pool.at(param).declaration as int) == N_var || type_pool.at(node_pool.at(param).type_).is_ref || type_is_array(node_pool.at(param).type_) == TRI_TRUE {
+		out_ += " *"
+	} else {
+		out_ += " "
+	}
+	out_ += strs.text(node_pool.at(param).name)
+	return out_.copy()
+}

@@ -1,0 +1,670 @@
+import System
+import runtime
+
+// The containers' slot borrows (`SlotBorrowable`, `KeyBorrowable`, the
+//  `SlotWalkable` loops), which return a slot's address. A container lowered
+//  from its Nomen body gets it from its Buffer's `slot_ptr`, as `{ slots, i }`.
+pub var SLOT_BORROWS = 0
+
+pub func init_build_js_library = () {
+	SLOT_BORROWS = dicts.of_keys(N_slot_ptr, N_get_ptr, N_insert_ptr, N_key_ptr, N_value_ptr)
+}
+
+// The System-library surface the JS backend supports natively. The library's
+// own Nomen bodies are not emitted (they are raw/unsafe-heavy); instead these
+// containers map onto JS representations:
+//
+//   List<T>        → a JS array
+//   Set<T>         → a value-keyed JS Set (`__VSet`, runtime.ts)
+//   Map<K, V>      → a value-keyed JS Map (`__VMap`)
+//   Box<T>         → `{ __value }` (the checker rewrites transparent access
+//                    `box.f` to `box.__value.f`)
+//   StringBuilder  → `{ s }`
+//   Buffer<T>      → a JS array (capacity is the array length)
+//   HandleBuffer<T> → a JS array (elements are object references)
+//
+// Method dispatch is by the RECEIVER's declared type name plus the method
+// name; anything unmapped falls through to a warning stub in the caller.
+// Strip a monomorphization suffix: `List_int` → `List`, `StableList_X` →
+//  `StableList`. Longest prefixes first so `StringBuilder` wins over `String`.
+pub func library_base_name = (string name, out string) {
+	const list = list_of(
+		N_StringBuilder,
+		N_HandleBuffer,
+		N_StableList,
+		N_Buffer,
+		N_Atomic,
+		N_Channel,
+		N_Coroutine,
+		N_Locked,
+		N_MutexHold,
+		N_Mutex,
+		N_Nursery,
+		N_ChannelSet,
+		N_List,
+		N_Task,
+		N_Thread,
+		N_Set,
+		N_Map,
+		N_Box,
+	)
+	var i = 0
+	while i < list.length; i += 1 {
+		const base = strs.text(list.at_or(i, 0)).copy()
+		if name == base || name.starts_with("\{base}_") {
+			return base.copy()
+		}
+	}
+	return name.copy()
+}
+
+pub func is_slot_borrow = (string name, out bool) {
+	return dicts.has_id(SLOT_BORROWS, strs.find_place(name))
+}
+
+// Is `name` a `Buffer<T>` (value slots) or `HandleBuffer<T>` (class slots)?
+pub func is_buffer_type = (string name, out bool) {
+	return name == "Buffer" || name.starts_with("Buffer_") || name == "HandleBuffer" || name.starts_with("HandleBuffer_")
+}
+
+// `HandleBuffer<T>` stores class references, so its stores are not copies.
+pub func is_class_buffer_type = (string name, out bool) {
+	return name == "HandleBuffer" || name.starts_with("HandleBuffer_")
+}
+
+// Constructors for the supported library types (`List<int>()`,
+//  `Box<int>(x)`, …). The checker monomorphizes the callee name
+//  (`List_int`, `Map_string_int`, `Box_P`), so match by prefix.
+pub func library_constructor = (string name, int args, out string) {
+	var kept = ""
+	if name == "List" || name.starts_with("List_") {
+		return (if strs.length(args) != 0 -> "[\{strs.join(args, ", ")}]" else -> "[]")
+	}
+	if name == "Set" || name.starts_with("Set_") {
+		return "new __VSet()"
+	}
+	if name == "Map" || name.starts_with("Map_") {
+		// Each `[key, value]` argument is a tuple object.
+		return (if strs.length(args) != 0 -> "new __VMap(\{strs.at(args, 0)}.map((p) => [p._0, p._1]))" else -> "new __VMap()")
+	}
+	if name == "Box" || name.starts_with("Box_") {
+		return "({ __value: \{(if keep_some(ref kept, strs.at(args, 0)) -> kept.copy() else -> "null")} })"
+	}
+	if name == "StringBuilder" {
+		return "({ s: \"\" })"
+	}
+	if name == "StableList" || name.starts_with("StableList_") {
+		return "[]"
+	}
+	// Concurrency primitives are plain single-threaded values (see
+	// `concurrency_method`): a channel is an in-memory queue, a mutex/atomic
+	// is just its state.
+	if name == "Channel" || name.starts_with("Channel_") {
+		return "({ values: [], closed: false })"
+	}
+	if name == "ChannelSet" {
+		return "({ chans: [], start: 0 })"
+	}
+	if name == "Mutex" || name.starts_with("Mutex_") {
+		return "({})"
+	}
+	// A Locked<T> is its value; `with` reads and writes `.value` in place.
+	if name == "Locked" || name.starts_with("Locked_") {
+		return "({ value: \{strs.at(args, 0)} })"
+	}
+	if name == "Atomic" || name.starts_with("Atomic_") {
+		return "({ word: 0n })"
+	}
+	if name == "Nursery" || name.starts_with("Nursery_") {
+		return "({})"
+	}
+	// The slot buffers back the linked/chunked containers. An array carries
+	// the slots; `.cap` reads map to its length (see `is_buffer_type`).
+	if is_buffer_type(name) {
+		return "[]"
+	}
+	return NO_STR.copy()
+}
+
+// A method call on a `List<T>` receiver (a JS array).
+pub func list_method = (int name, string list, List<int> args, out string) {
+	match name {
+		case N_length {
+			return "BigInt(\{list}.length)"
+		}
+		case N_at, N_at_or_panic {
+			return "__list_at(\{list}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case N_slot_ptr {
+			return "\{list}[Number(\{strs.text(args.at_or(0, 0))})]"
+		}
+		case N_at_or {
+			return "__list_at_or(\{list}, \{strs.text(args.at_or(0, 0))}, \{strs.text(args.at_or(1, 0))})"
+		}
+		case N_at_or_null {
+			return "__at_or_null(\{list}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case N_set_or_panic {
+			return "__list_set(\{list}, \{strs.text(args.at_or(0, 0))}, \{strs.text(args.at_or(1, 0))})"
+		}
+		case N_set {
+			return "(\{list}[Number(\{strs.text(args.at_or(0, 0))})] = \{strs.text(args.at_or(1, 0))})"
+		}
+		case N_push {
+			return "\{list}.push(\{strs.text(args.at_or(0, 0))})"
+		}
+		case N_pop {
+			return "\{list}.pop()"
+		}
+		case N_remove_at_or_panic {
+			return "__list_remove(\{list}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case N_slice {
+			return "\{list}.slice(Number(\{strs.text(args.at_or(0, 0))}), Number(\{strs.text(args.at_or(1, 0))}))"
+		}
+		case N_copy, N_to_array {
+			return "\{list}.slice()"
+		}
+		case N_clear {
+			return "(\{list}.length = 0)"
+		}
+		case N_insert {
+			return "\{list}.splice(Number(\{strs.text(args.at_or(0, 0))}), 0, \{strs.text(args.at_or(1, 0))})"
+		}
+		case N_insert_or_panic {
+			return "__list_insert(\{list}, \{strs.text(args.at_or(0, 0))}, \{strs.text(args.at_or(1, 0))})"
+		}
+		case N_reverse {
+			return "\{list}.reverse()"
+		}
+		case N_sort_by {
+			return "__list_sort_by(\{list}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+// `Math`'s statics. `abs`, `sign`, `min`, `max` and `clamp` are overloaded:
+//  an int is a bigint and a float a number, so the helper looks.
+pub func math_method = (string name, int args, out string) {
+	match name {
+		case "pi" {
+			return "Math.PI"
+		}
+		case "e" {
+			return "Math.E"
+		}
+		case "power", "abs", "sign", "min", "max", "clamp", "round", "pow" {
+			return "__math_\{name}(\{strs.join(args, ", ")})"
+		}
+		case "sqrt", "cbrt", "exp", "log", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor", "ceil", "trunc", "hypot" {
+			return "Math.\{name}(\{strs.join(args, ", ")})"
+		}
+		case "is_nan" {
+			return "Number.isNaN(\{strs.at(args, 0)})"
+		}
+		case "is_finite" {
+			return "Number.isFinite(\{strs.at(args, 0)})"
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+// A method call on a `Set<T>` receiver (a `__VSet`).
+pub func set_method = (int name, string set_, List<int> args, out string) {
+	match name {
+		case N_add {
+			return "\{set_}.add(\{strs.text(args.at_or(0, 0))})"
+		}
+		case N_has {
+			return "\{set_}.has(\{strs.text(args.at_or(0, 0))})"
+		}
+		case N_get_or_panic {
+			return "__set_get(\{set_}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case N_get_or {
+			return "(\{set_}.has(\{strs.text(args.at_or(0, 0))}) ? \{set_}.get(\{strs.text(args.at_or(0, 0))}) : \{strs.text(args.at_or(1, 0))})"
+		}
+		case N_remove {
+			return "\{set_}.delete(\{strs.text(args.at_or(0, 0))})"
+		}
+		case N_copy {
+			return "__copy(\{set_})"
+		}
+		case N_to_list {
+			return "[...\{set_}].map(__copy)"
+		}
+		case N_next_slot {
+			return "__next_slot(\{set_}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case N_value_at, N_value_ptr {
+			return "\{set_}.$walk[Number(\{strs.text(args.at_or(0, 0))})]"
+		}
+		case N_length {
+			return "BigInt(\{set_}.size)"
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+// A method call on a `Map<K, V>` receiver (a `__VMap`).
+pub func map_method = (string name, string map, List<int> args, out string) {
+	match name {
+		case "set" {
+			return "\{map}.set(\{strs.text(args.at_or(0, 0))}, \{strs.text(args.at_or(1, 0))})"
+		}
+		case "add", "add_lent" {
+			return "__map_add(\{map}, \{strs.text(args.at_or(0, 0))}, \{strs.text(args.at_or(1, 0))})"
+		}
+		case "get_or_panic", "get_ptr" {
+			return "__map_get(\{map}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case "get_or" {
+			return "(\{map}.has(\{strs.text(args.at_or(0, 0))}) ? \{map}.get(\{strs.text(args.at_or(0, 0))}) : \{strs.text(args.at_or(1, 0))})"
+		}
+		case "get_or_insert", "insert_ptr" {
+			return "__map_get_or_insert(\{map}, \{strs.text(args.at_or(0, 0))}, \{strs.text(args.at_or(1, 0))})"
+		}
+		case "has" {
+			return "\{map}.has(\{strs.text(args.at_or(0, 0))})"
+		}
+		case "remove" {
+			return "\{map}.delete(\{strs.text(args.at_or(0, 0))})"
+		}
+		case "copy" {
+			return "__copy(\{map})"
+		}
+		case "keys", "values" {
+			return "[...\{map}.\{name}()].map(__copy)"
+		}
+		case "next_slot" {
+			return "__next_slot(\{map}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case "key_at", "key_ptr" {
+			return "\{map}.$walk[Number(\{strs.text(args.at_or(0, 0))})][0]"
+		}
+		case "value_at", "value_ptr" {
+			return "\{map}.$walk[Number(\{strs.text(args.at_or(0, 0))})][1]"
+		}
+		case "length" {
+			return "BigInt(\{map}.size)"
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func buffer_method = (string name, string buf, int args, int options, out string) {
+	const zero_ = (if regexes.test(
+		regex(1039, "_(int|u32|u8)$", ""),
+		name,
+	) -> "0n" else -> (if name.ends_with("_float") -> "0" else -> strs.text(buffer_options_pool.at(options).zero).copy()))
+	match name {
+		case "alloc", "alloc_unset", "alloc_int", "alloc_u32", "alloc_u8", "alloc_float" {
+			return "__buffer_alloc(\{buf}, \{strs.at(args, 0)}, \{zero_})"
+		}
+		case "grow", "grow_int", "grow_u32", "grow_float" {
+			return "__buffer_grow(\{buf}, \{strs.at(args, 0)}, \{zero_})"
+		}
+		case "load", "load_from", "load_int", "load_u32", "load_u8", "load_float" {
+			return buffer_method__load_value(options, buf, strs.at(args, 0))
+		}
+		case "at" {
+			return "\{buf}[Number(\{strs.at(args, 0)})]"
+		}
+		case "slot_ptr" {
+			return "({ slots: \{buf}, i: Number(\{strs.at(args, 0)}) })"
+		}
+		case "store", "replace", "set" {
+			return "(\{buf}[Number(\{strs.at(args, 0)})] = \{buffer_method__store_value(options, strs.at(args, 1))})"
+		}
+		case "store_int", "replace_int", "store_u32", "store_u8", "store_float", "store_take" {
+			return "(\{buf}[Number(\{strs.at(args, 0)})] = \{strs.at(args, 1)})"
+		}
+		case "store_or_int", "store_or_u32" {
+			return "(\{buf}[Number(\{strs.at(args, 0)})] |= \{strs.at(args, 1)})"
+		}
+		case "move", "move_int" {
+			return "__buffer_move(\{buf}, \{strs.at(args, 0)})"
+		}
+		case "modify" {
+			return "__buffer_modify(\{buf}, \{strs.at(args, 0)}, \{strs.at(args, 1)})"
+		}
+		case "shift" {
+			return "__buffer_shift(\{buf}, \{strs.at(args, 0)}, \{strs.at(args, 1)})"
+		}
+		case "move_range" {
+			return "__buffer_move_range(\{buf}, \{strs.at(args, 0)}, \{strs.at(args, 1)}, \{strs.at(args, 2)})"
+		}
+		case "zero", "zero_int", "zero_u32" {
+			return "__buffer_zero(\{buf}, \{strs.at(args, 0)}, \{zero_})"
+		}
+		case "zero_range" {
+			return "\{buf}.fill(\{zero_}, Number(\{strs.at(args, 0)}), Number(\{strs.at(args, 1)}))"
+		}
+		case "slice" {
+			return "\{buf}.slice(Number(\{strs.at(args, 0)}), Number(\{strs.at(args, 1)}))"
+		}
+		case "copy" {
+			return "__copy(\{buf})"
+		}
+		case "destroy_at" {
+			return "undefined"
+		}
+		case "clear_view" {
+			return "(\{buf}.length = 0)"
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func buffer_method__load_value = (int options, string buf, string index, out string) {
+	return (if buffer_options_pool.at(options).copy_loads -> "__copy(\{buf}[Number(\{index})])" else -> "\{buf}[Number(\{index})]")
+}
+
+pub func buffer_method__store_value = (int options, string value, out string) {
+	return (if buffer_options_pool.at(options).class_elements -> value.copy() else -> "__copy(\{value})")
+}
+
+// BigInt's raw per-limb accessors, over the `digits` Buffer (a JS array).
+//  `data_ptr` hands back the array itself, so the loop-hoisted `get_at`/
+//  `set_at` forms index it directly. The arithmetic itself, which the native
+//  backends do over limb pointers, runs on JS's own big integers.
+pub func bigint_method = (int name, string self_, int args, out string) {
+	match name {
+		case N_get {
+			return "\{self_}.digits[Number(\{strs.at(args, 0)})]"
+		}
+		case N_set {
+			return "(\{self_}.digits[Number(\{strs.at(args, 0)})] = \{strs.at(args, 1)})"
+		}
+		case N_add_to {
+			return "__big_set(\{self_}, __big(\{strs.at(args, 0)}) + __big(\{strs.at(args, 1)}))"
+		}
+		case N_sub_to {
+			return "__big_set(\{self_}, __big(\{strs.at(args, 0)}) - __big(\{strs.at(args, 1)}))"
+		}
+		case N_mul_to {
+			return "__big_set(\{self_}, __big(\{strs.at(args, 0)}) * __big(\{strs.at(args, 1)}))"
+		}
+		case N_div_to {
+			return "__big_div(\{self_}, \{strs.at(args, 0)}, \{strs.at(args, 1)}, \{strs.at(args, 2)})"
+		}
+		case N_pow_to {
+			return "__big_set(\{self_}, \{strs.at(args, 1)} <= 0n ? 1n : __big(\{strs.at(args, 0)}) ** \{strs.at(args, 1)})"
+		}
+		case N_copy_from {
+			return "__big_set(\{self_}, __big(\{strs.at(args, 0)}))"
+		}
+		case N_cmp {
+			return "__big_cmp(\{self_}, \{strs.at(args, 0)})"
+		}
+		case N_to_string {
+			return "__big(\{self_}).toString()"
+		}
+		case N_data_ptr {
+			return "\{self_}.digits"
+		}
+		case N_get_at {
+			return "\{strs.at(args, 0)}[Number(\{strs.at(args, 1)})]"
+		}
+		case N_set_at {
+			return "(\{strs.at(args, 0)}[Number(\{strs.at(args, 1)})] = \{strs.at(args, 2)})"
+		}
+		case N_div128 {
+			return "__div128(\{strs.at(args, 0)}, \{strs.at(args, 1)}, \{strs.at(args, 2)})"
+		}
+		case N_mul_wide_hi {
+			// High 64 bits of the unsigned 64×64 product (aarch64 `umulh`).
+			return "((BigInt.asUintN(64, BigInt(\{strs.at(args, 0)})) * BigInt.asUintN(64, BigInt(\{strs.at(args, 1)}))) >> 64n)"
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+// A method call on a `StableList<T>` receiver (a JS array).
+pub func stable_list_method = (int name, string list, List<int> args, out string) {
+	match name {
+		case N_push {
+			return "\{list}.push(__copy(\{strs.text(args.at_or(0, 0))}))"
+		}
+		case N_at, N_at_or_panic {
+			return "__list_at(\{list}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case N_slot_ptr {
+			return "\{list}[Number(\{strs.text(args.at_or(0, 0))})]"
+		}
+		case N_at_or {
+			return "__list_at_or(\{list}, \{strs.text(args.at_or(0, 0))}, \{strs.text(args.at_or(1, 0))})"
+		}
+		case N_at_or_null {
+			return "__at_or_null(\{list}, \{strs.text(args.at_or(0, 0))})"
+		}
+		case N_set {
+			return "(\{list}[Number(\{strs.text(args.at_or(0, 0))})] = \{strs.text(args.at_or(1, 0))})"
+		}
+		case N_truncate {
+			return "(\{list}.length = Math.min(\{list}.length, Number(\{strs.text(args.at_or(0, 0))})))"
+		}
+		case N_copy {
+			return "__copy(\{list})"
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Concurrency surface, run synchronously. The JS backend has no scheduler, so:
+//  - `Thread`/`Coroutine.start` runs the deferred thunk now and returns a finished
+//    `Task`; `detach` runs and discards it;
+//  - `Task.result`/`result_uint64`/`is_done` read that finished result,
+//    `wait` is a no-op, `cancel`/`current_cancelled` are inert;
+//  - `Channel<T>` is an in-memory FIFO; receive on an empty one yields
+//    `.fail(.closed)` (every producer has already run), and `close` marks it;
+//    a bounded channel's capacity is not enforced (a full send would wait
+//    for a receiver that can only run after it);
+//  - `Channel.receive_for` gives `.fail(.timeout)` on an empty open channel;
+//  - `ChannelSet.wait` picks a watched channel holding a message (taking turns),
+//    or `.fail(.closed)` when none does; `wait_for` gives `.fail(.timeout)`
+//    instead while a watched channel is still open;
+//  - `Mutex.lock`/`unlock` and `Atomic`'s operations are plain value updates;
+//    a `with` block's lock guard (`hold`) is a no-op.
+pub func concurrency_method = (
+	int base,
+	int name,
+	string self_,
+	int args,
+	bool is_static,
+	out string
+) {
+	var kept = ""
+	match base {
+		case N_Thread, N_Coroutine {
+			if is_static {
+				return NO_STR.copy()
+			}
+			if name == N_start {
+				return "__spawn_start(\{self_})"
+			}
+			if name == N_detach {
+				return "__spawn_detach(\{self_})"
+			}
+			return NO_STR.copy()
+		}
+		case N_Nursery {
+			if name == N_start {
+				return "__nursery_start(\{self_}, \{strs.at(args, 0)})"
+			}
+			return NO_STR.copy()
+		}
+		case N_Task {
+			if is_static {
+				// Cancelled once an enclosing `async(timeout = N)` has expired.
+				if name == N_current_cancelled {
+					return "__cancelled()"
+				}
+				if name == N_check_cancelled {
+					return "__check_cancelled()"
+				}
+				if name == N_sleep_ms {
+					return "__task_sleep_ms(\{strs.at(args, 0)})"
+				}
+				if name == N_sleep {
+					return "__task_sleep(\{strs.at(args, 0)})"
+				}
+				if name == N_set_pool_size {
+					return (if keep_some(ref kept, strs.at(args, 0)) -> kept.copy() else -> "0n")
+				}
+				if name == N_shutdown_pool {
+					return "undefined"
+				}
+				return NO_STR.copy()
+			}
+			match name {
+				case N_wait {
+					return "__task_wait(\{self_})"
+				}
+				case N_result {
+					return "__task_result(\{self_})"
+				}
+				case N_result_uint64 {
+					return "__task_result_uint64(\{self_})"
+				}
+				case N_is_done {
+					return "true"
+				}
+				case N_cancel {
+					return "undefined"
+				}
+				case _ {
+				}
+			}
+			return NO_STR.copy()
+		}
+		case N_Channel {
+			match name {
+				case N_send {
+					// A value copy: a struct payload must not alias the sender's.
+					return "__channel_send(\{self_}, __copy(\{strs.at(args, 0)}))"
+				}
+				case N_receive {
+					return "__channel_receive(\{self_})"
+				}
+				case N_receive_for {
+					return "__channel_receive_for(\{self_})"
+				}
+				case N_close {
+					return "(\{self_}.closed = true, undefined)"
+				}
+				case N_add_to {
+					return "__select_add(\{strs.at(args, 0)}, \{self_})"
+				}
+				case _ {
+				}
+			}
+			return NO_STR.copy()
+		}
+		case N_ChannelSet {
+			match name {
+				case N_wait {
+					return "__select_wait(\{self_})"
+				}
+				case N_wait_for {
+					return "__select_wait_for(\{self_})"
+				}
+				case _ {
+				}
+			}
+			return NO_STR.copy()
+		}
+		case N_Mutex {
+			if name == N_lock || name == N_unlock || name == N_hold {
+				return "undefined"
+			}
+			return NO_STR.copy()
+		}
+		case N_Locked {
+			// `with`'s lock guard: nothing to hold on one thread.
+			if name == N_hold {
+				return "undefined"
+			}
+			return NO_STR.copy()
+		}
+		case N_Atomic {
+			match name {
+				case N_load {
+					return "\{self_}.word"
+				}
+				case N_store {
+					return "(\{self_}.word = \{strs.at(args, 0)})"
+				}
+				case N_fetch_add {
+					return "__atomic_fetch_add(\{self_}, \{strs.at(args, 0)})"
+				}
+				case N_swap {
+					return "__atomic_swap(\{self_}, \{strs.at(args, 0)})"
+				}
+				case _ {
+				}
+			}
+			return NO_STR.copy()
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+// A method call on a `StringBuilder` receiver (`{ s }`).
+pub func string_builder_method = (int name, string sb, int args, out string) {
+	match name {
+		case N_append, N_append_string, N_append_string_view, N_append_int, N_append_float, N_append_char, N_seed {
+			return "(\{sb}.s += __to_string(\{strs.at(args, 0)}))"
+		}
+		case N_length {
+			return "BigInt(\{sb}.s.length)"
+		}
+		case N_to_string {
+			// Finalizing hands the bytes over and leaves an empty builder,
+			// as on the native backends (StringBuilder.nm `to_string`).
+			return "((__sbs) => ((\{sb}.s = \"\"), __sbs))(\{sb}.s)"
+		}
+		case N_truncate {
+			return "(\{sb}.s = \{sb}.s.slice(0, Number(\{strs.at(args, 0)})))"
+		}
+		case N_view_range {
+			return "\{sb}.s.slice(Number(\{strs.at(args, 0)}), Number(\{strs.at(args, 1)}))"
+		}
+		case N_chomp {
+			return "(\{sb}.s = \{sb}.s.replace(/\\n$/, \"\"))"
+		}
+		case N_ends_with {
+			return "\{sb}.s.endsWith(\{strs.at(args, 0)})"
+		}
+		case N_take_since {
+			return "__sb_take_since(\{sb}, \{strs.at(args, 0)})"
+		}
+		case N_clear {
+			return "(\{sb}.s = \"\")"
+		}
+		case N_ensure {
+			// Capacity is implicit in a JS string.
+			return "undefined"
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}

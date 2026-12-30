@@ -1,0 +1,931 @@
+import System
+import build_aarch64
+import format
+import runtime
+
+pub var default_format_options = 0
+// Operators that leave a statement unfinished, so the next line is a continuation.
+pub var CONTINUES_LINE = 0
+pub var OPENERS = 0
+pub var CLOSERS__format = 0
+pub var PAIRS = 0
+pub var SAFE_LITERAL_TYPES = 0
+
+pub func init_format = () {
+	default_format_options = make_format_options(
+		print_width = 100,
+		sort_imports = true,
+		use_tabs = true,
+		trailing_comma = true,
+		strip_redundant_types = true,
+		tab_width = 4,
+	)
+	var brief1 = LentStrs(id = 0)
+	CONTINUES_LINE = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_843,
+			N_840,
+			N_841,
+			N_981,
+			N_992,
+			N_993,
+			N_990,
+			N_991,
+			N_989,
+			N_987,
+			N_985,
+			N_984,
+			N_1057,
+			N_1169,
+			N_982,
+			N_995,
+			N_1056,
+			N_1058,
+			N_1109,
+			N_1110,
+			N_1025,
+			N_1026,
+			N_1027,
+			N_1023,
+			N_1024,
+			N_1311,
+		)),
+	)
+	OPENERS = dicts.of_keys(N_1099, N_1079, N_1101)
+	CLOSERS__format = dicts.of_keys(N_1100, N_1103, N_1102)
+	PAIRS = dicts.of_pairs(N_1099, N_1100, N_1079, N_1103, N_1101, N_1102)
+	SAFE_LITERAL_TYPES = dicts.of_keys(N_int, N_float, N_string, N_char, N_bool)
+}
+
+// Format Nomen source. Returns the original source if formatting is unsafe.
+pub func format = (string source, int options = 0, out string) {
+	return format_result_pool.at(format_source(source, options)).code.copy()
+}
+
+// Format Nomen source, reporting whether anything changed.
+//
+// Layout is checked against the tokenizer before it is handed back: if the
+// formatted source doesn't tokenize to exactly the same stream, the original is
+// returned untouched. Nomen's tokenizer folds a sign into the number that
+// follows it (`a -1` is not `a - 1`), so a spacing slip really can change the
+// meaning of a program — never let one through. Pass `force` to apply the
+// layout anyway (e.g. for an explicit "force format" command).
+pub func format_source = (string source, int options = 0, bool force = false, out int) {
+	const config = complete_options(options)
+	const current = strip_parameter_field_sets(source)
+	const lines = scan(current)
+	const lent_lines = LentInts(id = lines)
+	// Check the layout on its own: sorting imports and dropping redundant types
+	// mv tokens around on purpose, so they can't be part of the comparison.
+	const layout = render__format(
+		lines,
+		with_format_options_strip_redundant_types(copy_format_options(config), false),
+	)
+	const difference = token_difference(current, layout)
+	if has_text(difference) && !force {
+		return make_format_result(code = source, changed = false, unsafe_ = strs.place(difference))
+	}
+	if format_options_pool.at(config).sort_imports {
+		sort_imports(lines)
+	}
+	const code_ = (if format_options_pool.at(config).sort_imports || format_options_pool.at(config).strip_redundant_types -> render__format(
+		lines,
+		config,
+	) else -> layout.copy())
+	return make_format_result_code_changed(code = code_, changed = code_ != source)
+}
+
+pub func render__format = (int lines, int options, out string) {
+	var out_ = List<int>()
+	var brackets = List<int>()
+	var previous = 0
+	var pending_blank = false
+	var i = 0
+	while i < ints.length(lines); i += 1 {
+		const line = ints.at(lines, i)
+		if (line_pool.at(line).kind as int) == N_blank {
+			pending_blank = out_.length > 0
+			continue
+		}
+		if pending_blank {
+			out_.push(1)
+			pending_blank = false
+		}
+		if (line_pool.at(line).kind as int) == N_verbatim {
+			out_.push(strs.place(regexes.replace(
+				regex(1057, "\\s+$", ""),
+				line_pool.at(line).text,
+				"",
+			)))
+			// A multi-line string's lines are a finished value: the line after
+			// it starts a new statement, even when the string began on the
+			// line after an `=` (which would otherwise read as unfinished).
+			previous = ints.with(
+				ints.brief(ints.new()),
+				make_piece3(kind = N_string, text = "\"\"", space_before = false, gap_before = 1),
+			)
+			continue
+		}
+		if (line_pool.at(line).kind as int) == N_comment {
+			const text = text_trim(line_pool.at(line).text)
+			// Line up the ` * ` of a block comment under the ` /* ` that opened it.
+			out_.push((if has_text(text) -> strs.place((indent(
+				brackets.length,
+				options,
+			) + (if text.starts_with("*") -> " " else -> "")) + text) else -> 1))
+			continue
+		}
+		// Import lines join with import-specific rules: module names may
+		// contain hyphens (`import render-console`), and the general
+		// piece-joining spacing rules would render the hyphen as a binary
+		// minus (`import render - console`). The tokenizer reads both
+		// spellings identically, so the token-difference safety net cannot
+		// catch the mangle — and the spaced form fails to resolve at check
+		// time. Namespace paths stay tight, an intra-name `-` binds to the
+		// words around it, and a trailing comment keeps its space.
+		if (line_pool.at(line).kind as int) == N_code && piece3_pool.at(ints.at(
+			line_pool.at(line).pieces,
+			0,
+		)).text == "import" {
+			out_.push(strs.place(join_import(line_pool.at(line).pieces)))
+			previous = 0
+			continue
+		}
+		var int pieces = line_pool.at(line).pieces
+		if format_options_pool.at(options).strip_redundant_types {
+			pieces = strip_redundant_type(pieces)
+		}
+		const closes = dicts.has_id(
+			CLOSERS__format,
+			strs.find_place(piece3_pool.at(ints.at(pieces, 0)).text),
+		)
+		var level = (if closes -> number_max(0, brackets.length - 1) else -> brackets.length)
+		const leading_infix = !closes && continues_with_operator(previous, pieces)
+		if !closes && (leading_infix || is_continuation(previous, pieces)) {
+			level += 1
+		}
+		if closes {
+			fix_trailing_comma(ref out_, list_last(brackets), options)
+		}
+		list_extend(ref out_, wrap__format(pieces, level, options, leading_infix))
+		{
+			var i2 = 0
+			while i2 < ints.length(pieces); i2 += 1 {
+				const text2 = piece3_pool.at(ints.at(pieces, i2)).text.copy()
+				switch {
+					case dicts.has_id(OPENERS, strs.find_place(text2)) {
+						brackets.push(make_text_is_list_rec_text_is_list(
+							text = text2,
+							is_list = is_list_open(pieces, i2),
+						))
+					}
+					case dicts.has_id(
+						CLOSERS__format,
+						strs.find_place(text2),
+					) && brackets.length != 0 {
+						const unused2 = list_pop(ref brackets)
+					}
+				}
+
+			}
+		}
+		previous = pieces
+	}
+	while out_.length != 0 && !has_name(out_.at_or(out_.length - 1, 0)) {
+		const unused3 = strs.text(list_pop(ref out_)).copy()
+	}
+	return (if out_.length != 0 -> strs.join_places(out_, "\n") + "\n" else -> "")
+}
+
+// --- Layout ------------------------------------------------------------------
+// Join an `import` line's pieces. Namespace separators and an intra-name `-`
+// bind tight; everything else (the `as` alias keyword, a trailing comment)
+// keeps a single space.
+pub func join_import = (int pieces, out string) {
+	var out_ = ""
+	{
+		var i = 0
+		while i < ints.length(pieces); i += 1 {
+			const piece = ints.at(pieces, i)
+			if i == 0 {
+				out_ = piece3_pool.at(piece).text.copy()
+				continue
+			}
+			// A trailing comment keeps the author's gap (column alignment).
+			if (piece3_pool.at(piece).kind as int) == N_comment {
+				out_ += (if piece3_pool.at(piece).gap_before != 0 -> strs.text(piece3_pool.at(piece).gap_before).copy() else -> (if piece3_pool.at(piece).space_before -> " " else -> ""))
+				out_ += piece3_pool.at(piece).text
+				continue
+			}
+			const tight = piece3_pool.at(piece).text == "::" || piece3_pool.at(piece).text == "." || piece3_pool.at(piece).text == "-" || piece3_pool.at(ints.at(
+				pieces,
+				i - 1,
+			)).text == "::" || piece3_pool.at(ints.at(pieces, i - 1)).text == "." || piece3_pool.at(ints.at(pieces, i - 1)).text == "-"
+			if !tight {
+				out_ += " "
+			}
+			out_ += piece3_pool.at(piece).text
+
+		}
+	}
+	return out_.copy()
+}
+
+pub func indent = (int level, int options, out string) {
+	return (if format_options_pool.at(options).use_tabs -> "\t".repeat(level) else -> " ".repeat(level * format_options_pool.at(options).tab_width))
+}
+
+pub func is_continuation = (int previous, int pieces, out bool) {
+	if previous == 0 {
+		return false
+	}
+	const last = ints.at(previous, ints.length(previous) - 1)
+	if (piece3_pool.at(last).kind as int) == N_symbol && dicts.has_id(
+		CONTINUES_LINE,
+		strs.find_place(piece3_pool.at(last).text),
+	) {
+		return true
+	}
+	const first = ints.at(pieces, 0)
+	// A chained call, or the arms of an `if` expression, e.g.
+	//   const label = if north -> "N"
+	//       else -> "S"
+	// The `else` of a block, or of a `match`/`switch` arm, is not a continuation.
+	if piece3_pool.at(first).text == "." || piece3_pool.at(first).text == "->" {
+		return true
+	}
+	if piece3_pool.at(first).text == "else" {
+		return piece3_pool.at(last).text != "}" && !dicts.has_id(
+			OPENERS,
+			strs.find_place(piece3_pool.at(last).text),
+		) && piece3_pool.at(ints.at(previous, 0)).text != "case"
+	}
+	return false
+}
+
+// Whether the line opens with a binary operator that continues the previous
+// line's expression (the parser reads across newlines). Only after a value:
+// after `,`, an opener or another operator, a leading `-`/`+` is a sign.
+pub func continues_with_operator = (int previous, int pieces, out bool) {
+	if previous == 0 || ints.length(pieces) < 2 {
+		return false
+	}
+	const first = ints.at(pieces, 0)
+	if (piece3_pool.at(first).kind as int) != N_symbol || !dicts.has_id(
+		CONTINUES_LINE,
+		strs.find_place(piece3_pool.at(first).text),
+	) || piece3_pool.at(first).text == ":" {
+		return false
+	}
+	return is_value_end(previous, ints.length(previous) - 1)
+}
+
+// Emit a line, breaking its bracketed list up if it is over the print width.
+pub func wrap__format = (
+	int pieces,
+	int level,
+	int options,
+	bool leading_infix = false,
+	mv out List<int>
+) {
+	const text = join__format_join(pieces, leading_infix)
+	const width = (level * format_options_pool.at(options).tab_width) + text.length
+	if width <= format_options_pool.at(options).print_width {
+		return list_of(strs.place(indent(level, options) + text))
+	}
+	const group = find_group(pieces)
+	if group == 0 {
+		return list_of(strs.place(indent(level, options) + text))
+	}
+	const items = split_items(ints.slice_list(
+		pieces,
+		open_close_is_list_rec_pool.at(group).open + 1,
+		open_close_is_list_rec_pool.at(group).close,
+	))
+	if items.length < 2 {
+		return list_of(strs.place(indent(level, options) + text))
+	}
+	// Parameter lists are never `is_list`, so this only adds the comma to array
+	// literals and argument lists; a reflowed parameter list keeps no trailing
+	// comma (any written one is stripped on the closing line).
+	const trailing = format_options_pool.at(options).trailing_comma && open_close_is_list_rec_pool.at(group).is_list
+	var brief1 = LentInts(id = 0)
+	var out_ = list_of(strs.place(indent(
+		level,
+		options,
+	) + join__format_join(brief1.hold(ints.slice(pieces, 0, open_close_is_list_rec_pool.at(group).open + 1)), leading_infix)))
+	var index = -1
+	var i = 0
+	while i < items.length; i += 1 {
+		index += 1
+		const item = items.at_or(i, 0)
+		const last = index == (items.length - 1)
+		const with_comma = (if !last || trailing -> ints.with(
+			ints.duplicate(item),
+			comma_piece(),
+		) else -> ints.duplicate(item))
+		const lent_with_comma = LentInts(id = with_comma)
+		list_extend(ref out_, wrap__format(with_comma, level + 1, options))
+	}
+	var brief2 = LentInts(id = 0)
+	out_.push(strs.place(indent(
+		level,
+		options,
+	) + join__format_join(brief2.hold(ints.slice(pieces, open_close_is_list_rec_pool.at(group).close)))))
+	return mv out_
+}
+
+// The first bracket group on the line that opens and closes there and holds a list.
+pub func find_group = (int pieces, out int) {
+	{
+		var i = 0
+		while i < ints.length(pieces); i += 1 {
+			if !dicts.has_id(OPENERS, strs.find_place(piece3_pool.at(ints.at(pieces, i)).text)) {
+				continue
+			}
+			const close = match_bracket(pieces, i)
+			if close < 0 {
+				continue
+			}
+			if split_items(ints.slice_list(pieces, i + 1, close)).length < 2 {
+				continue
+			}
+			return make_open_close_is_list_rec(
+				open = i,
+				close = close,
+				is_list = is_list_open(pieces, i),
+			)
+
+		}
+	}
+	return 0
+}
+
+pub func match_bracket = (int pieces, int open, out int) {
+	var depth = 0
+	{
+		var i = open
+		while i < ints.length(pieces); i += 1 {
+			switch {
+				case dicts.has_id(
+					OPENERS,
+					strs.find_place(piece3_pool.at(ints.at(pieces, i)).text),
+				) {
+					depth += 1
+				}
+				case dicts.has_id(
+					CLOSERS__format,
+					strs.find_place(piece3_pool.at(ints.at(pieces, i)).text),
+				) {
+					depth -= 1
+					if depth == 0 {
+						return (if piece3_pool.at(ints.at(
+							pieces,
+							i,
+						)).text == strs.text(dicts.get_id(PAIRS, strs.find_place(piece3_pool.at(ints.at(pieces, open)).text))) -> i else -> -1)
+					}
+				}
+			}
+
+		}
+	}
+	return -1
+}
+
+// The commas that separate the top-level items of a bracket group. Commas
+// inside nested brackets are not separators, and neither are the ones inside
+// `<...>` type arguments (`Map<string, int>` is one item, not two). A `<`
+// after a name opens type arguments; if no matching closer follows before the
+// group ends, the angle brackets were really comparisons, so the scan is
+// redone ignoring them.
+pub func separator_cuts = (List<int> pieces, out int) {
+	const cuts = ints.brief(ints.new())
+	var depth = 0
+	var angles = 0
+	var previous = 0
+	{
+		var i = 0
+		while i < pieces.length; i += 1 {
+			const text = piece3_pool.at(pieces.at_or(i, 0)).text.copy()
+			switch {
+				case dicts.has_id(OPENERS, strs.find_place(text)) {
+					depth += 1
+				}
+				case dicts.has_id(CLOSERS__format, strs.find_place(text)) {
+					depth -= 1
+				}
+				case text == "<" && is_name__format(previous) {
+					angles += 1
+				}
+				case angles > 0 && text == ">" {
+					angles -= 1
+				}
+				case angles > 0 && text == ">>" {
+					angles = number_max(0, angles - 2)
+				}
+				case text == "," && depth == 0 && angles == 0 {
+					ints.push(cuts, i)
+				}
+			}
+			previous = pieces.at_or(i, 0)
+
+		}
+	}
+	// An angle bracket that never closed was a comparison, not a type list.
+	return (if angles > 0 -> separator_cuts_fallback(pieces) else -> cuts)
+}
+
+// The bracket-only scan, for angle brackets that never closed.
+pub func separator_cuts_fallback = (List<int> pieces, out int) {
+	const cuts = ints.brief(ints.new())
+	var depth = 0
+	{
+		var i = 0
+		while i < pieces.length; i += 1 {
+			const text = piece3_pool.at(pieces.at_or(i, 0)).text.copy()
+			switch {
+				case dicts.has_id(OPENERS, strs.find_place(text)) {
+					depth += 1
+				}
+				case dicts.has_id(CLOSERS__format, strs.find_place(text)) {
+					depth -= 1
+				}
+				case text == "," && depth == 0 {
+					ints.push(cuts, i)
+				}
+			}
+
+		}
+	}
+	return cuts
+}
+
+pub func split_items = (List<int> pieces, mv out List<int>) {
+	var items = List<int>()
+	const cuts = list_with(ints.to_list(separator_cuts(pieces)), pieces.length)
+	{
+		var i = 0
+		while i < cuts.length; i += 1 {
+			const item = ints.from_list(list_slice(
+				pieces,
+				(if i == 0 -> 0 else -> cuts.at_or(i - 1, NO_INT) + 1),
+				cuts.at_or(i, NO_INT),
+			))
+			if ints.length(item) != 0 {
+				items.push(item)
+			}
+
+		}
+	}
+	return mv items
+}
+
+// Is the bracket at `i` a multi-item list — an array literal or an argument list?
+pub func is_list_open = (int pieces, int i, out bool) {
+	const bracket = piece3_pool.at(ints.at(pieces, i)).text.copy()
+	if bracket == "(" {
+		// An argument list: `f(...)`, `Array<T>(...)`. A parameter list
+		// (`func g = (...)`) never takes a trailing comma in Nomen, and a cast
+		// (`x as int`) is a single value — so only a `(` preceded by a value
+		// (a call or construction) is a list.
+		const previous = ints.at(pieces, i - 1)
+		return previous != 0 && is_value_end(pieces, i - 1) && piece3_pool.at(previous).text != "="
+	}
+	if bracket == "[" {
+		const previous2 = ints.at(pieces, i - 1)
+		// `var [a, b] = pair` is a destructuring pattern, not a list.
+		if (piece3_pool.at(previous2).kind as int) == N_word && dicts.has_id(
+			KEYWORDS,
+			strs.find_place(piece3_pool.at(previous2).text),
+		) {
+			return false
+		}
+		return previous2 == 0 || !is_value_end(pieces, i - 1)
+	}
+	return false
+}
+
+pub func comma_piece = (out int) {
+	return make_piece3_2(kind = N_symbol, text = ",", space_before = false)
+}
+
+// Add or remove the trailing comma on the item line above a closing bracket.
+pub func fix_trailing_comma = (ref List<int> out_, int bracket, int options) {
+	const previous_place = out_.at_or(out_.length - 1, 0)
+	const previous = strs.text(previous_place).copy()
+	if bracket == 0 || !has_name(previous_place) {
+		return
+	}
+	const trimmed = text_trim_end(previous)
+	if !has_text(trimmed) || dicts.has_id(
+		OPENERS,
+		strs.find_place(text_at(trimmed, trimmed.length - 1)),
+	) {
+		return
+	}
+	switch {
+		case format_options_pool.at(options).trailing_comma && text_is_list_rec_pool.at(bracket).is_list {
+			if !trimmed.ends_with(",") {
+				list_set(ref out_, out_.length - 1, strs.place(trimmed + ","), 0)
+			}
+		}
+		case trimmed.ends_with(",") {
+			list_set(ref out_, out_.length - 1, strs.place(text_slice(trimmed, 0, -1)), 0)
+		}
+	}
+}
+
+// --- Imports -----------------------------------------------------------------
+pub func sort_imports = (int lines) {
+	{
+		var i = 0
+		while i < ints.length(lines); i += 1 {
+			if !is_import(ints.at(lines, i)) {
+				continue
+			}
+			var end = i
+			while (end + 1) < ints.length(lines) && is_import(ints.at(lines, end + 1)) {
+				end += 1
+			}
+			if end > i {
+				const run_ = sort_imports__sort(ints.slice(lines, i, end + 1))
+				const lent_run_ = LentInts(id = run_)
+				const unused = ints.splice(lines, i, (end - i) + 1, run_)
+			}
+			i = end
+
+		}
+	}
+}
+
+pub func sort_imports__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (if join__format_join(line_pool.at(a).pieces) < join__format_join(line_pool.at(b).pieces) -> -1 else -> 1) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func is_import = (int line, out bool) {
+	return (line_pool.at(line).kind as int) == N_code && piece3_pool.at(ints.at(
+		line_pool.at(line).pieces,
+		0,
+	)).text == "import"
+}
+
+// --- Redundant types ---------------------------------------------------------
+// Drop the field sets older versions allowed on any `ref` parameter:
+//   `func touch = (ref Item item { stats }, int by)` → `(ref Item item, int by)`
+//
+// Only `ref self` can declare one now, and its set stays.
+pub func strip_parameter_field_sets = (string source, out string) {
+	var kept = ""
+	const tokens = tokenize(source)
+	const cuts = ints.new()
+	const lent_cuts = LentInts(id = cuts)
+	{
+		var i = 0
+		while i < ints.length(tokens); i += 1 {
+			if token_pool.at(ints.at(tokens, i)).value != "func" {
+				continue
+			}
+			// `func name = (` / `func #init<T> = (`, or a function value `func (`.
+			var open = i + 1
+			while open < (i + 24) && open < ints.length(tokens) && !regexes.test(
+				regex(1058, "^[({})]$", ""),
+				token_pool.at(ints.at(tokens, open)).value,
+			) {
+				open += 1
+			}
+			if token_pool.at(ints.at(tokens, open)).value != "(" {
+				continue
+			}
+			var depth = 0
+			// A constraint or default value may hold braces of its own.
+			var in_declaration = true
+			{
+				var j = open
+				while j < ints.length(tokens); j += 1 {
+					const parts_ = ints.at(tokens, j)
+					const value = token_pool.at(parts_).value.copy()
+					if depth == 1 && value == "," {
+						in_declaration = true
+					}
+					if depth == 1 && (value == ":" || value == "=") {
+						in_declaration = false
+					}
+					if value == "{" && depth == 1 && in_declaration && regexes.test(
+						regex(110, "^\\w+$", ""),
+						token_pool.at(ints.at(tokens, j - 1)).value,
+					) {
+						var close = j + 1
+						while regexes.test(
+							regex(1059, "^(\\w+|,)$", ""),
+							(if keep_some(
+								ref kept,
+								token_pool.at(ints.at(tokens, close)).value,
+							) -> kept.copy() else -> ""),
+						) {
+							close += 1
+						}
+						if token_pool.at(ints.at(tokens, close)).value == "}" {
+							const start = token_pool.at(ints.at(
+								tokens,
+								j - 1,
+							)).i + token_pool.at(ints.at(tokens, j - 1)).value.length
+							const end = token_pool.at(ints.at(tokens, close)).i + 1
+							// (A comment in there is the author's to deal with.)
+							const plain_ = regexes.test(
+								regex(1060, "^[\\s\\w,{}]*$", ""),
+								text_slice(source, start, end),
+							)
+							if token_pool.at(ints.at(tokens, j - 1)).value != "self" && plain_ {
+								ints.push(cuts, new_tuple_nn(start, end))
+							}
+							j = close
+							continue
+						}
+					}
+					switch {
+						case dicts.has_id(OPENERS, strs.find_place(value)) {
+							depth += 1
+						}
+						case dicts.has_id(
+							CLOSERS__format,
+							strs.find_place(value),
+						) && (bump(ref depth, -1) - 1) == 0 {
+							break
+						}
+					}
+
+				}
+			}
+
+		}
+	}
+	// Last first, so the earlier offsets still hold.
+	const unused = strip_parameter_field_sets__sort(cuts)
+	var code_ = source.copy()
+	var i2 = 0
+	while i2 < ints.length(cuts); i2 += 1 {
+		const parts_2 = ints.at(cuts, i2)
+		const start2 = tuple_nn_pool.at(parts_2).f0
+		const end2 = tuple_nn_pool.at(parts_2).f1
+		code_ = text_slice(code_, 0, start2) + text_slice(code_, end2)
+	}
+	return code_.copy()
+}
+
+pub func strip_parameter_field_sets__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (tuple_nn_pool.at(b).f0 - tuple_nn_pool.at(a).f0) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+// Drop a declared type that the value repeats:
+//   `var Text title = Text(win)` → `var title = Text(win)`
+//   `var string name = "Andrew"` → `var name = "Andrew"`
+//
+// Only the two forms above are recognised, because everything else relies on
+// inference rules that a text transform can't see — `var float f = 5` and
+// `var Direction d = .east` must both keep their types.
+pub func strip_redundant_type = (int pieces, out int) {
+	var i = 0
+	if piece3_pool.at(ints.at(
+		pieces,
+		i,
+	)).text == "pub" || piece3_pool.at(ints.at(pieces, i)).text == "private" || piece3_pool.at(ints.at(pieces, i)).text == "internal" {
+		i += 1
+	}
+	const declaration = piece3_pool.at(ints.at(pieces, i)).text.copy()
+	if declaration != "var" && declaration != "const" && declaration != "mv" {
+		return pieces
+	}
+	i += 1
+	const type_start = i
+	if !is_name__format(ints.at(pieces, i)) {
+		return pieces
+	}
+	i += 1
+	if piece3_pool.at(ints.at(pieces, i)).text == "<" {
+		i = match_bracket_text(pieces, i, "<", ">")
+		if i < 0 {
+			return pieces
+		}
+		i += 1
+	}
+	const type_end = i
+	if !is_name__format(ints.at(pieces, i)) {
+		return pieces
+	}
+	i += 1
+	if piece3_pool.at(ints.at(pieces, i)).text != "=" {
+		return pieces
+	}
+	i += 1
+	var value = ints.slice(pieces, i)
+	while ints.length(value) != 0 && (piece3_pool.at(ints.at(
+		value,
+		ints.length(value) - 1,
+	)).kind as int) == N_comment {
+		value = ints.renew(value, ints.slice(value, 0, -1))
+	}
+	if ints.length(value) == 0 {
+		return pieces
+	}
+	const type_ = ints.slice_list(pieces, type_start, type_end)
+	if !is_redundant(type_, value) {
+		return pieces
+	}
+	var brief1 = LentInts(id = 0)
+	return ints.extend(
+		ints.brief(ints.from_list(ints.slice_list(pieces, 0, type_start))),
+		brief1.hold(ints.slice(pieces, type_end)),
+	)
+}
+
+pub func is_redundant = (List<int> type_, int value, out bool) {
+	// `var T x = T(...)` with an identical constructor is safe to strip: the
+	// type is exactly the constructed type, generic arguments included
+	// (`var Map<int, int> keys = Map<int, int>()`), because the written type
+	// arguments leave the checker nothing to infer.
+	if ints.length(value) > type_.length && piece3_pool.at(ints.at(
+		value,
+		type_.length,
+	)).text == "(" {
+		const close = match_bracket(value, type_.length)
+		if close == (ints.length(value) - 1) {
+			const constructor = ints.slice_list(value, 0, type_.length)
+			if is_redundant__every(type_, constructor) {
+				return true
+			}
+		}
+	}
+	// `var T x = <literal>`: strip when the literal unambiguously infers exactly
+	// `T`. `uint` stays (a bare `0` can't be known to be unsigned).
+	// A negated number literal (`-1`, `-0.5`) infers the same type as the
+	// number itself — the checker's redundant-annotation warning flags it.
+	const literal_ = (if ints.length(value) == 2 && piece3_pool.at(ints.at(
+		value,
+		0,
+	)).text == "-" && (piece3_pool.at(ints.at(value, 1)).kind as int) == N_number -> ints.at(value, 1) else -> (if ints.length(value) == 1 -> ints.at(value, 0) else -> 0))
+	if literal_ != 0 && type_.length == 1 {
+		return literal_type__format(literal_) == piece3_pool.at(type_.at_or(
+			0,
+			0,
+		)).text && dicts.has_id(SAFE_LITERAL_TYPES, strs.find_place(piece3_pool.at(type_.at_or(0, 0)).text))
+	}
+	return false
+}
+
+pub func is_redundant__every = (List<int> list, List<int> constructor, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const piece = list.at_or(i, 0)
+		const index = i
+		if !(piece3_pool.at(piece).text == piece3_pool.at(constructor.at_or(index, 0)).text) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func literal_type__format = (int piece, out string) {
+	match (piece3_pool.at(piece).kind as int) {
+		case N_string {
+			return "string"
+		}
+		case N_char {
+			return "char"
+		}
+		case N_number {
+			return (if piece3_pool.at(piece).text.contains(".") -> "float" else -> "int")
+		}
+		case N_word {
+			return (if piece3_pool.at(piece).text == "true" || piece3_pool.at(piece).text == "false" -> "bool" else -> NO_STR.copy())
+		}
+		case _ {
+			return NO_STR.copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func is_name__format = (int piece, out bool) {
+	return piece != 0 && (piece3_pool.at(piece).kind as int) == N_word && !dicts.has_id(
+		KEYWORDS,
+		strs.find_place(piece3_pool.at(piece).text),
+	)
+}
+
+pub func match_bracket_text = (int pieces, int open, string opener, string closer, out int) {
+	var depth = 0
+	{
+		var i = open
+		while i < ints.length(pieces); i += 1 {
+			switch {
+				case piece3_pool.at(ints.at(pieces, i)).text == opener {
+					depth += 1
+				}
+				case piece3_pool.at(ints.at(pieces, i)).text == closer {
+					depth -= 1
+					if depth == 0 {
+						return i
+					}
+				}
+			}
+
+		}
+	}
+	return -1
+}
+
+// --- Safety ------------------------------------------------------------------
+// A description of the first token that formatting would have changed, if any.
+pub func token_difference = (string source, string formatted, out string) {
+	const before = significant_tokens(source)
+	const after_ = significant_tokens(formatted)
+	const length = number_max(before.length, after_.length)
+	{
+		var i = 0
+		while i < length; i += 1 {
+			if before.at_or(i, 0) == after_.at_or(i, 0) {
+				continue
+			}
+			return "token \{i + 1} would change from \{describe__format(before.at_or(i, 0))} to \{describe__format(after_.at_or(i, 0))}"
+
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func significant_tokens = (string source, mv out List<int>) {
+	const tokens = significant_tokens__map(tokenize(source))
+	const lent_tokens = LentStrs(id = tokens)
+	// A trailing comma is layout, not code, so ignore the ones we add or remove.
+	return significant_tokens__filter(tokens, tokens)
+}
+
+pub func significant_tokens__map = (int list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const token = ints.at(list, i)
+		strs.push(made, token_pool.at(token).value)
+	}
+	return made
+}
+
+pub func significant_tokens__filter = (int list, int tokens, mv out List<int>) {
+	var kept = ""
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const token = strs.place_at(list, i)
+		const i2 = i
+		if !(token == N_1108 && list_of(
+			N_1100,
+			N_1103,
+			N_1102,
+		).contains((if keep_some(ref kept, strs.at(tokens, i2 + 1)) -> strs.find_place(kept) else -> 1))) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func describe__format = (int token, out string) {
+	return (if token == 0 -> "nothing" else -> json_text(mixed.text_at(token)))
+}
+
+/** Whoever has options fills in the ones that weren't given (load_format_options). **/
+pub func complete_options = (int options = 0, out int) {
+	return if options == 0 -> default_format_options else -> options
+}

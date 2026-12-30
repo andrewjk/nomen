@@ -1,0 +1,472 @@
+import System
+import build_common
+import runtime
+
+// Frame slots in scratch registers over call-free live ranges.
+//
+// keep_leaf_slots_in_registers needs a caller-saved register the whole
+// function never names, and keep_call_slots_in_registers pays a
+// callee-saved save/restore that only a loop earns back. A large inlined
+// body names every scratch register somewhere, yet its spilled locals live
+// only briefly — LRU.put's inlined `unlink` spills `p` and `n` and reloads
+// them a few instructions later:
+//
+//     str x0, [x29, #80]          ; p
+//     ...
+//     ldr x1, [x29, #80]
+//
+// A slot is a register in all but name. Its live range — every
+// instruction after which some load of it can still run — is what a
+// register needs to hold; a caller-saved register that is dead and never
+// written anywhere on that range can carry it:
+//
+// - every access to the slot is a whole 64-bit `str xA|xzr` / `ldr xD`
+//   (local_slots) and the slot is reachable only as `[x29, #k]`
+//   (unreachable_slots);
+// - the slot is never read before a store on any path (not live at
+//   entry);
+// - no call (`bl`/`blr`/`svc`) and no unparsed line sits on the range;
+// - each live store becomes `mov R, xA`, each load `mov xD, R`, and a
+//   store nothing reads is deleted (R may be live there).
+//
+// The copy coalescer, running after, folds the moves into their uses.
+// Kill-switch: `set_slot_scratch_enabled(false)`.
+pub var slot_scratch_on = false
+// Plain scratch registers first; argument registers after (they are dead
+// more often in the middle of a body than at its edges). x16/x17 stay out
+// (linker veneers), x18 is the platform register.
+pub var SCRATCH__build_aarch64_asm_slot_scratch = 0
+pub var STR_RE__build_aarch64_asm_slot_scratch = 0
+pub var LDR_RE = 0
+
+pub func init_build_aarch64_asm_slot_scratch = () {
+	slot_scratch_on = true
+	SCRATCH__build_aarch64_asm_slot_scratch = strs.of_places(
+		N_x9,
+		N_x10,
+		N_x11,
+		N_x12,
+		N_x13,
+		N_x14,
+		N_x15,
+		N_x8,
+		N_x7,
+		N_x6,
+		N_x5,
+		N_x4,
+		N_x3,
+		N_x2,
+		N_x1,
+		N_x0,
+	)
+	STR_RE__build_aarch64_asm_slot_scratch = regex(793, "^str (x\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
+	LDR_RE = regex(789, "^ldr (x\\d+), \\[x29, #(\\d+)\\]$", "")
+}
+
+pub func set_slot_scratch_enabled = (bool enabled_) {
+	slot_scratch_on = enabled_
+}
+
+pub func rewrite_chunk__build_aarch64_asm_slot_scratch = (int lines, out bool) {
+	var kept = 0
+	var body = -1
+	{
+		var i = 0
+		while i < strs.length(lines) && i < 40; i += 1 {
+			if text_trim(strs.at(lines, i)) == "mov x29, sp" {
+				body = i + 1
+				break
+			}
+
+		}
+	}
+	if body < 0 {
+		return false
+	}
+	const unreachable = unreachable_slots(lines, 0, body, strs.length(lines))
+	if unreachable == 0 {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	const slots = rewrite_chunk__build_aarch64_asm_slot_scratch__filter(
+		brief1.hold(local_slots(lines, body, strs.length(lines))),
+		unreachable,
+	)
+	if slots.length == 0 {
+		return false
+	}
+	const a = analyze_cfg(strs.join(lines, "\n"))
+	if a == 0 || ints.length(analysis_pool.at(a).blocks) == 0 || strs.length(analysis_pool.at(a).lines) != strs.length(lines) {
+		return false
+	}
+	// Register liveness after every instruction line.
+	var brief2 = LentInts(id = 0)
+	const reg_after = live_after_lines__map(brief2.hold(ints.of_length(strs.length(lines), 0)))
+	const lent_reg_after = LentInts(id = reg_after)
+	{
+		var bi = 0
+		while bi < ints.length(analysis_pool.at(a).blocks); bi += 1 {
+			const blk = ints.at(analysis_pool.at(a).blocks, bi)
+			const live = ints.of_length(MASK_WORDS, 0)
+			const lent_live = LentInts(id = live)
+			const int list = block_pool.at(blk).succ
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const s = ints.number_at(list, i2)
+				const li = ints.at(analysis_pool.at(a).live_in, s)
+				{
+					var w = 0
+					while w < MASK_WORDS; w += 1 {
+						ints.set(live, w, bit_or(ints.number_at(live, w), ints.number_at(li, w)))
+
+					}
+				}
+			}
+			{
+				var i3 = block_pool.at(blk).end
+				while i3 >= block_pool.at(blk).start; i3 -= 1 {
+					if strs.place_at(analysis_pool.at(a).kind, i3) != N_instr {
+						continue
+					}
+					ints.set(reg_after, i3, ints.duplicate(live))
+					const p = ints.at(analysis_pool.at(a).parsed, i3)
+					if p != 0 {
+						transfer_mask(p, live)
+					} else {
+						const unused = ints.fill(live, 0xffffffff)
+					}
+
+				}
+			}
+
+		}
+	}
+	// Occupied ranges per register (slots assigned earlier in this chunk).
+	var taken = Dict()
+	var changed = false
+	var i4 = 0
+	while i4 < slots.length; i4 += 1 {
+		const slot = slots.at_or(i4, 0)
+		var access = Dict()
+		const int list2 = local2_pool.at(slot).lines
+		var i5 = 0
+		while i5 < ints.length(list2); i5 += 1 {
+			const i6 = ints.number_at(list2, i5)
+			const t = text_trim(strs.at(lines, i6))
+			switch {
+				case regexes.test(LDR_RE, t) {
+					access.set_id(i6, N_ld)
+				}
+				case regexes.test(STR_RE__build_aarch64_asm_slot_scratch, t) {
+					access.set_id(i6, N_st)
+				}
+				case _ {
+					return changed
+				}
+			}
+		}
+		// Slot liveness: block live-in fixpoint, then per-line live-after.
+		const gen_kill = rewrite_chunk__build_aarch64_asm_slot_scratch__map(
+			analysis_pool.at(a).blocks,
+			access,
+		)
+		const live_in = eliminate_dead_cycle_moves_lines__map(analysis_pool.at(a).blocks)
+		const lent_live_in = LentInts(id = live_in)
+		var again = true
+		while again {
+			again = false
+			{
+				var bi2 = ints.length(analysis_pool.at(a).blocks) - 1
+				while bi2 >= 0; bi2 -= 1 {
+					const gk = gen_kill.at_or(bi2, 0)
+					const v = gk == N_ld || (gk == 0 && rewrite_chunk__build_aarch64_asm_slot_scratch__some(
+						block_pool.at(ints.at(analysis_pool.at(a).blocks, bi2)).succ,
+						live_in,
+					))
+					if v != (ints.at(live_in, bi2) == 1) {
+						ints.set(live_in, bi2, (if v -> 1 else -> 0))
+						again = true
+					}
+
+				}
+			}
+		}
+		if (ints.at(live_in, 0) == 1) {
+			continue
+		}
+		var range = List<int>()
+		var dead_stores = List<int>()
+		var ok = true
+		{
+			var bi3 = 0
+			while bi3 < ints.length(analysis_pool.at(a).blocks) && ok; bi3 += 1 {
+				const blk2 = ints.at(analysis_pool.at(a).blocks, bi3)
+				var live2 = rewrite_chunk__build_aarch64_asm_slot_scratch__some(
+					block_pool.at(blk2).succ,
+					live_in,
+				)
+				{
+					var i7 = block_pool.at(blk2).end
+					while i7 >= block_pool.at(blk2).start; i7 -= 1 {
+						if strs.place_at(analysis_pool.at(a).kind, i7) != N_instr {
+							continue
+						}
+						const k = access.get_id(i7)
+						switch {
+							case live2 {
+								range.push(i7)
+								const p2 = ints.at(analysis_pool.at(a).parsed, i7)
+								if p2 == 0 || (asm_label_pool.at(p2).op as int) == N_bl || (asm_label_pool.at(p2).op as int) == N_blr || (asm_label_pool.at(p2).op as int) == N_svc {
+									ok = false
+									break
+								}
+							}
+							case k == N_st {
+								dead_stores.push(i7)
+							}
+						}
+						switch {
+							case k == N_st {
+								live2 = false
+							}
+							case k == N_ld {
+								live2 = true
+							}
+						}
+
+					}
+				}
+
+			}
+		}
+		if !ok {
+			continue
+		}
+		// Lines whose own effect must not clobber R: the range, minus the
+		// stores (rewritten to define R) — a load's destination may be R
+		// itself only when the slot dies there, which the range excludes.
+		const reg = rewrite_chunk__build_aarch64_asm_slot_scratch__find(
+			SCRATCH__build_aarch64_asm_slot_scratch,
+			taken,
+			range,
+			reg_after,
+			access,
+			a,
+		)
+		if !has_text(reg) {
+			continue
+		}
+		const set_ = (if keep(
+			ref kept,
+			taken.get_id(strs.find_place(reg)),
+		) != 0 -> kept else -> dicts.new())
+		var i8 = 0
+		while i8 < range.length; i8 += 1 {
+			const i9 = range.at_or(i8, NO_INT)
+			const unused4 = dicts.add_id(set_, i9)
+		}
+		taken.set_id(strs.place(reg), set_)
+		var entry = access.next(-1)
+		while entry >= 0; entry = access.next(entry) {
+			const i10 = access.key_id(entry)
+			const k2 = access.value(entry)
+			const t2 = text_trim(strs.at(lines, i10))
+			switch {
+				case k2 == N_ld {
+					const m = regexes.exec(LDR_RE, t2)
+					const lent_m = LentStrs(id = m)
+					strs.set(lines, i10, "mov \{strs.at(m, 1)}, \{reg}")
+				}
+				case !dead_stores.contains(i10) {
+					const m2 = regexes.exec(STR_RE__build_aarch64_asm_slot_scratch, t2)
+					const lent_m2 = LentStrs(id = m2)
+					strs.set(
+						lines,
+						i10,
+						(if strs.place_at(
+							m2,
+							1,
+						) == N_xzr -> "mov \{reg}, #0" else -> "mov \{reg}, \{strs.at(m2, 1)}"),
+					)
+				}
+				case _ {
+					strs.set_place(lines, i10, 1)
+				}
+			}
+		}
+		changed = true
+	}
+	return changed
+}
+
+pub func rewrite_chunk__build_aarch64_asm_slot_scratch__filter = (
+	int list,
+	int unreachable,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if call_held_n_b(unreachable, local2_pool.at(s).off) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_slot_scratch__map_each = (
+	Dict access,
+	int blk,
+	out string
+) {
+	// First access in the block decides: a load reads the incoming
+	// value (gen), a store hides it (kill).
+	{
+		var i = block_pool.at(blk).start
+		while i <= block_pool.at(blk).end; i += 1 {
+			const k_place = access.get_id(i)
+			const k = strs.text(k_place).copy()
+			if has_name(k_place) {
+				return k.copy()
+			}
+
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func rewrite_chunk__build_aarch64_asm_slot_scratch__map = (
+	int list,
+	Dict access,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(strs.place(rewrite_chunk__build_aarch64_asm_slot_scratch__map_each(
+			access,
+			ints.at(list, i),
+		)))
+	}
+	return mv made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_slot_scratch__some = (int list, int live_in, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.number_at(list, i)
+		if (ints.at(live_in, s) == 1) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rewrite_chunk__build_aarch64_asm_slot_scratch__find_each = (
+	Dict taken,
+	List<int> range,
+	int reg_after,
+	Dict access,
+	int a,
+	string r,
+	out bool
+) {
+	const busy = taken.get_id(strs.find_place(r))
+	var i = 0
+	while i < range.length; i += 1 {
+		const i2 = range.at_or(i, NO_INT)
+		if dicts.has_id(busy, i2) {
+			return false
+		}
+		if xw_live(ints.at(reg_after, i2), r) {
+			return false
+		}
+		if access.get_id(i2) == N_st {
+			continue
+		}
+		const p = ints.at(analysis_pool.at(a).parsed, i2)
+		if xw_live(defs_mask(p), r) {
+			return false
+		}
+	}
+	// A load reads R; R must not be redefined between it and the
+	// store that feeds it — covered above (the load's predecessors
+	// are on the range). Loads off the range (the slot's last
+	// reads) are fine.
+	return true
+}
+
+pub func rewrite_chunk__build_aarch64_asm_slot_scratch__find = (
+	int list,
+	Dict taken,
+	List<int> range,
+	int reg_after,
+	Dict access,
+	int a,
+	out string
+) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		if rewrite_chunk__build_aarch64_asm_slot_scratch__find_each(
+			taken,
+			range,
+			reg_after,
+			access,
+			a,
+			strs.at(list, i).copy(),
+		) {
+			return strs.at(list, i).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func keep_slots_in_scratch = (string code_, out string) {
+	return join_lines(keep_slots_in_scratch_lines(split_lines(code_)))
+}
+
+// keep_slots_in_scratch over lines: returns `input` itself when nothing changed.
+pub func keep_slots_in_scratch_lines = (int input, out int) {
+	if !slot_scratch_on {
+		return input
+	}
+	var out_ = 0
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const s = tuple_nn_pool.at(parts_).f0
+		const e = tuple_nn_pool.at(parts_).f1
+		const chunk = strs.slice(input, s, e)
+		const lent_chunk = LentStrs(id = chunk)
+		if !keep_slots_in_scratch_lines__some(chunk) {
+			continue
+		}
+		if rewrite_chunk__build_aarch64_asm_slot_scratch(chunk) {
+			if out_ == 0 {
+				out_ = strs.brief(strs.duplicate(input))
+			}
+			{
+				var i2 = s
+				while i2 < e; i2 += 1 {
+					strs.set_place(out_, i2, strs.place_at(chunk, i2 - s))
+
+				}
+			}
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func keep_slots_in_scratch_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if l.contains("[x29, #") {
+			return true
+		}
+	}
+	return false
+}

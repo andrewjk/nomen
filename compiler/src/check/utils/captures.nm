@@ -1,0 +1,314 @@
+import System
+import nodes
+import runtime
+
+// A func-typed variable's StackValue does NOT always carry type `func`: an
+// `out`-returning signature stores the RETURN type instead (`var func (out int)
+// f` stores `int`) and the signature lives on `func_params`/`func_return_type`
+// (mirrors the call resolver in check_function_call_node).
+pub func is_func_value = (int value, out bool) {
+	return (type_pool.at((stack_value_pool.at(value).type_ as int)).name as int) == N_func || stack_value_pool.at(value).func_params != 0 || stack_value_pool.at(value).func_return_type != 0
+}
+
+// The StackValue's type normalized to `func` for a func-typed capture (so the
+//  backends emit a closure-descriptor env field, not the return type).
+pub func capture_type = (int value, out int) {
+	return (if is_func_value(value) -> new_type(N_func) else -> (stack_value_pool.at(value).type_ as int))
+}
+
+// Whether a func-typed initializer/RHS holds a capturing (heap) closure: a
+// lambda node with captures, or a value reference to a func-typed local that
+// itself owns one. Such values are MOVE-ONLY (CLOSURE.md Phase 2c).
+pub func value_owns_closure = (int node, int status, out bool) {
+	if node == 0 {
+		return false
+	}
+	if (node_pool.at(node).node_type as int) == N_func {
+		return !(!has_number(ints.length_or_none(function_node_pool.at(node).captures)))
+	}
+	if (node_pool.at(node).node_type as int) == N_value {
+		const sv = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+		return !(!stack_value_pool.at(sv).owns_closure)
+	}
+	return false
+}
+
+// Whether a func-typed initializer/RHS is another binding's closure, held
+// without owning it (`var g = f` for a func parameter `f`): the holder must
+// not free it. A function's own name is not a binding.
+pub func borrows_closure = (int node, int status, out bool) {
+	if node == 0 || (node_pool.at(node).node_type as int) != N_value {
+		return false
+	}
+	const sv = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+	return sv != 0 && is_func_value(sv) && !stack_value_pool.at(sv).owns_closure
+}
+
+// If `node` is a bare reference to a func-typed local that owns a capturing
+// closure, mark it moved (transferring the descriptor to the new owner). The
+// capture donor-local machinery already handles the capture case.
+pub func move_closure_source = (int node, int status) {
+	if node == 0 || (node_pool.at(node).node_type as int) != N_value {
+		return
+	}
+	const int name_place = node_pool.at(node).value_text
+	const name = strs.text(name_place).copy()
+	if !has_name(name_place) {
+		return
+	}
+	const sv = ultimate_owner__find_last(status_pool.at(status).values, name_place)
+	if !stack_value_pool.at(sv).owns_closure {
+		return
+	}
+	record_move(name, status)
+	// Stamp the node so the backends route it through the existing mv
+	// machinery (splice/mark-moved) rather than copying the descriptor.
+	put_node_is_moved(node, true)
+}
+
+// Closure capture analysis (CLOSURE.md Phase 2). Called from
+// `type_from_value` — the value-resolution funnel — so EVERY reference form is
+// covered (plain reads, method receivers like `n.to_string()`, assignment
+// targets), not just check_value_node's read path.
+//
+// Supported:
+//   - SCALAR and non-mv value-struct COPY-captures (Phase 2a/2c): the env
+//     holds an independent snapshot (scalars by value, structs by malloc'd
+//     byte copy).
+//   - OWNED string captures (Phase 2b, strdup'd into the env with a per-lambda
+//     env destructor).
+//   - OWNING value structs, classes and func values (Phase 2c part 2): captured
+//     by MOVE — the donating local is invalidated (use-after-mv) and the env
+//     destructor reclaims the transferred value.
+//
+// Everything else is rejected with a specific reason: borrowed parameters
+// (`ref`/`var`), arrays/views/pointers, traits (owned at runtime, dispatched
+// destruction is a follow-up), borrowed/aliased class references, and any
+// mv-capture of a parameter (callee-owned; the caller's cleanup still runs).
+pub func capture_rejection = (int value, int status, out string) {
+	const int type_ = stack_value_pool.at(value).type_
+	if stack_value_pool.at(value).lock_depth != NO_INT {
+		return "it borrows the value a 'with' block holds, and the closure could run after the lock is released"
+	}
+	if type_pool.at(type_).is_ref {
+		return "a `ref`/`var` parameter is a borrow — capturing borrows comes later"
+	}
+	if type_is_view(type_) == TRI_TRUE {
+		return "views are borrowed slices"
+	}
+	if struct_has_view_fields(type_pool.at(type_).name, status) {
+		return "a '\{strs.text(type_pool.at(type_).name)}' has 'view' fields, which are borrowed slices"
+	}
+	if type_is_array(type_) == TRI_TRUE {
+		return "arrays are heap-backed"
+	}
+	if type_pool.at(type_).is_pointer {
+		return "raw pointers are not capturable"
+	}
+	if (type_pool.at(type_).name as int) == N_null || (type_pool.at(type_).name as int) == N_void || (type_pool.at(type_).name as int) == N_965 {
+		return "a \{strs.text(type_pool.at(type_).name)} value is not capturable"
+	}
+	// A value that must be finished (utils/must_end.ts) would be dropped with
+	// the closure, unfinished.
+	const must_end = must_end_struct(type_, status)
+	const element = must_end_element(type_, status)
+	if element != 0 {
+		return "each \{strs.text(node_pool.at(element).name)} in it must be finished with \{finisher_list(element)}, and a closure would drop them unfinished"
+	}
+	if must_end != 0 {
+		return "a \{strs.text(node_pool.at(must_end).name)} must be finished with \{finisher_list(must_end)}, and a closure would drop it unfinished"
+	}
+	if is_func_value(value) {
+		// A func-valued local is mv-captured (descriptor ownership). Its
+		// StackValue type may be the RETURN type for an `out` signature, so it
+		// must be classified before the class/trait checks below.
+		if stack_value_pool.at(value).is_param {
+			return "capturing a function parameter by mv comes later"
+		}
+		return NO_STR.copy()
+	}
+	if field_can_displace__find(status_pool.at(status).traits, type_) != 0 {
+		// A trait handle is an owned heap pointer (a boxed (vtable, instance)
+		// — STRUCT_PLAN_3 B4) and can be mv-captured; its env destructor
+		// dispatches through the trait's `<Trait>_destroy` shim. B4 retired
+		// the inline value-struct representation, so every trait local has
+		// the same pointer shape here.
+		if stack_value_pool.at(value).is_param && !stack_value_pool.at(value).is_moved {
+			return "capturing a borrowed trait parameter comes later"
+		}
+		return NO_STR.copy()
+	}
+	if is_class_type(type_pool.at(type_).name, status) {
+		// A class value is a heap pointer: moving it transfers ownership. A
+		// borrowed (field/container accessor) or aliased (`var Box b = a`)
+		// reference is not the closure's to own and would double-free.
+		if stack_value_pool.at(value).borrow_depth != NO_INT || has_name(stack_value_pool.at(value).borrowed_from) || has_name(stack_value_pool.at(value).class_alias_of) {
+			return "a borrowed class reference is not owned and cannot be captured"
+		}
+		if stack_value_pool.at(value).is_param && !stack_value_pool.at(value).is_moved {
+			return "capturing a borrowed class parameter comes later"
+		}
+	}
+	if is_string_borrow(value) {
+		return "it is borrowed from '\{strs.text(stack_value_pool.at(value).borrowed_from)}' --> capture a copy ('const s = \{strs.text(stack_value_pool.at(value).name)}.copy()')"
+	}
+	if is_owning_struct_type_requiring_move(
+		type_,
+		status,
+	) && stack_value_pool.at(value).is_param && !stack_value_pool.at(value).is_moved {
+		return (if is_string(type_) -> "it is a borrowed parameter --> take it as 'mv', or capture a copy ('const s = name.copy()')" else -> "capturing a borrowed mv-struct parameter comes later")
+	}
+	return NO_STR.copy()
+}
+
+pub func is_string = (int type_, out bool) {
+	return (type_pool.at(type_).name as int) == N_string && type_is_array(type_) != TRI_TRUE && type_is_view(type_) != TRI_TRUE
+}
+
+// Whether capturing `value` transfers ownership (MOVE) or snapshots it (COPY).
+// Owning value structs, classes and func values mv; strings are deep-copied;
+// scalars and non-mv value structs copy. Kept in lockstep with
+// `capture_rejection` (rejections never reach here).
+pub func capture_is_move = (int value, int status, out bool) {
+	if is_func_value(value) {
+		return true
+	}
+	const int type_ = stack_value_pool.at(value).type_
+	if is_class_type(type_pool.at(type_).name, status) {
+		return true
+	}
+	if field_can_displace__find(status_pool.at(status).traits, type_) != 0 {
+		return true
+	}
+	// String-only mv structs copy (their string fields are non-move at
+	// local scope exit — see ownership.ts), matching a plain local copy.
+	return is_owning_struct_type_requiring_move(type_, status)
+}
+
+// If `name` refers to an enclosing function's value while a closure lambda's
+// body is being checked, record it as a capture on that lambda (validating the
+// capture kind first). Returns true when the reference was an outer one — the
+// caller still resolves its type normally.
+pub func maybe_record_capture = (
+	string name,
+	int decl_value,
+	int decl_index,
+	int status,
+	int use_start = NO_INT,
+	out bool
+) {
+	var kept = ""
+	var kept2 = NO_INT
+	var kept3 = NO_INT
+	var kept4 = 0
+	if decl_index >= status_pool.at(status).function_value_base || stack_value_pool.at(decl_value).is_global {
+		return false
+	}
+	const int lambda = status_pool.at(status).enclosing_closure
+	if lambda == 0 {
+		return false
+	}
+	// The lambdas around this one that the value also comes from outside of:
+	// each needs it to build the environment of the one inside it.
+	var brief1 = LentInts(id = 0)
+	const outer = maybe_record_capture__filter(
+		(if status_pool.at(status).outer_closures != 0 -> (status_pool.at(status).outer_closures as int) else -> brief1.hold(ints.new())),
+		decl_index,
+	)
+	const is_move = tri(capture_is_move(decl_value, status))
+	// A string is copied into each environment (every call of the outer lambda
+	// makes the inner one its own copy). Anything else would be moved out of the
+	// outer lambda's environment, which works once, and that may run again.
+	const unsupported_ = (if keep_some(
+		ref kept,
+		capture_rejection(decl_value, status),
+	) -> kept.copy() else -> (if outer.length != 0 && is_move == TRI_TRUE && !is_string(stack_value_pool.at(decl_value).type_) -> "it would be moved out of the lambda around this one, which may run more than once --> pass it to the inner lambda as a parameter" else -> NO_STR.copy()))
+	if has_text(unsupported_) {
+		// Report once per (lambda, name) — type_from_value may run repeatedly
+		// for the same reference.
+		if status_pool.at(status).reported_capture_errors == 0 {
+			status_pool.edit(status).reported_capture_errors = dicts.new() as int32
+		}
+		const key = "\{(if node_pool.at(lambda).name != 0 -> strs.text(node_pool.at(lambda).name).copy() else -> "<lambda>")}:\{name}"
+		if !dicts.has_id(status_pool.at(status).reported_capture_errors, strs.find_place(key)) {
+			const unused = dicts.add_id(
+				status_pool.at(status).reported_capture_errors,
+				strs.place(key),
+			)
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_capture_closure",
+				"Cannot capture '\{name}' in a closure: \{unsupported_}",
+				(if keep(
+					ref kept3,
+					(if keep(
+						ref kept2,
+						(if use_start != NO_INT -> use_start else -> node_pool.at(lambda).start),
+					) != NO_INT -> kept2 else -> stack_value_pool.at(decl_value).start),
+				) != NO_INT -> kept3 else -> 0),
+			)
+		}
+		return true
+	}
+	const list = list_with(maybe_record_capture__map(outer), lambda)
+	var i = 0
+	while i < list.length; i += 1 {
+		const closure = list.at_or(i, 0)
+		if function_node_pool.at(closure).captures == 0 {
+			function_node_pool.edit(closure).captures = ints.new() as int32
+		}
+		if maybe_record_capture__some(
+			function_node_pool.at(closure).captures,
+			strs.find_place(name),
+		) {
+			continue
+		}
+		const from_outer = closure != (if keep(
+			ref kept4,
+			closure_value_base_rec_pool.at(outer.at_or(0, 0)).closure,
+		) != 0 -> kept4 else -> lambda)
+		ints.push(
+			function_node_pool.at(closure).captures,
+			make_name_type_is_move_rec(
+				name = strs.place(name),
+				type_ = capture_type(decl_value),
+				is_move = is_move == TRI_TRUE,
+				by_address = (!from_outer && stack_value_pool.at(decl_value).is_param) || false,
+			),
+		)
+	}
+	return true
+}
+
+pub func maybe_record_capture__filter = (int list, int decl_index, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if decl_index < closure_value_base_rec_pool.at(o).value_base {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func maybe_record_capture__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		made.push(closure_value_base_rec_pool.at(o).closure)
+	}
+	return mv made
+}
+
+pub func maybe_record_capture__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if name == (name_type_is_move_rec_pool.at(c).name as int) {
+			return true
+		}
+	}
+	return false
+}

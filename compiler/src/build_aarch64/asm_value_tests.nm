@@ -1,0 +1,620 @@
+import System
+import runtime
+
+// Two control-flow folds:
+//
+// 1. merge_value_tests_lines: a chain of equality tests whose arms each set
+//    one register to the tested value (or to a base plus it) becomes one
+//    unsigned range test — LLVM's switch-to-linear-map. The base-case idiom
+//    `if n == 0 { return 0 }` / `if n == 1 { return 1 }` is the common
+//    source; the arms may write any x register, not only the return value.
+//
+//        cbnz x23, L1                  cmp x23, #2
+//        add x0, x24, #0               b.hs L2
+//        b R                     →     add x0, x24, x23
+//      L1:                             b R
+//        cmp x23, #1                 L2:
+//        b.ne L2
+//        add x0, x24, #1
+//        b R
+//      L2:
+//
+//    Arm k produces `xA + k` (or `k`) in xD exactly when n == k, so the
+//    merged arm produces `xA + n` (or `n`) for every n in [0, m]:
+//    `(uint64)n < m + 1`. Every arm must write the same xD.
+//
+// 2. duplicate_loop_headers_lines: tail duplication for loops whose header
+//    test jumps INTO the body and falls through into an exit stub (the
+//    shape `rotate_loops_lines` can't rotate). The back-edge `b Lh` becomes
+//    a copy of the header chain, so each iteration runs one test instead of
+//    a test plus an unconditional branch.
+//
+//      Lh:                             Lh:
+//        cmp x23, #2                     cmp x23, #2
+//        b.hs Lb                         b.hs Lb
+//        add x0, x24, x23                add x0, x24, x23
+//        b R                             b R
+//      Lb:                     →       Lb:
+//        …body…                          …body…
+//        b Lh                            cmp x23, #2
+//                                        b.hs Lb
+//                                        add x0, x24, x23
+//                                        b R
+//
+//    The copied chain ends in an unconditional branch, so nothing falls out
+//    of the copy into the code after the old back-edge; labels inside the
+//    chain are renamed in the copy (only the copy jumps to them).
+//
+// Kill-switches: `set_value_tests_merge_enabled(false)`,
+// `set_loop_header_dup_enabled(false)`.
+pub var value_tests_merge_on = false
+pub var loop_header_dup_on = false
+pub var LABEL_RE__build_aarch64_asm_value_tests = 0
+pub var B_RE__build_aarch64_asm_value_tests = 0
+pub var COND_B_RE__build_aarch64_asm_value_tests = 0
+pub var CB_RE__build_aarch64_asm_value_tests = 0
+// Instructions that read the condition flags: neither fold may change the
+// flags a join reads.
+pub var FLAG_READ_RE = 0
+pub var MOV_RR_RE__build_aarch64_asm_value_tests = 0
+pub const MAX_DUP_INSTRUCTIONS = 10
+pub var DUP_BAD_RE = 0
+pub var dup_counter = NO_INT
+
+pub func init_build_aarch64_asm_value_tests = () {
+	value_tests_merge_on = true
+	loop_header_dup_on = true
+	LABEL_RE__build_aarch64_asm_value_tests = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	B_RE__build_aarch64_asm_value_tests = regex(277, "^b ([A-Za-z_.$][\\w.$]*)$", "")
+	COND_B_RE__build_aarch64_asm_value_tests = regex(762, "^b\\.(\\w+) ([A-Za-z_.$][\\w.$]*)$", "")
+	CB_RE__build_aarch64_asm_value_tests = regex(
+		553,
+		"^(cbz|cbnz) ([wx]\\d+), ([A-Za-z_.$][\\w.$]*)$",
+		"",
+	)
+	FLAG_READ_RE = regex(
+		850,
+		"^(b\\.|csel|csinc|csinv|csneg|cset|csetm|cinc|cinv|cneg|adc|sbc|ccmp|ccmn|fcsel)",
+		"",
+	)
+	MOV_RR_RE__build_aarch64_asm_value_tests = regex(235, "^mov (x\\d+), (x\\d+)$", "")
+	DUP_BAD_RE = regex(854, "^(?:bl|blr|br|svc|tbz|tbnz|eret|brk|hlt)\\b|^\\.|^#", "")
+	dup_counter = 0
+}
+
+pub func set_value_tests_merge_enabled = (bool enabled_) {
+	value_tests_merge_on = enabled_
+}
+
+pub func set_loop_header_dup_enabled = (bool enabled_) {
+	loop_header_dup_on = enabled_
+}
+
+pub func text_ = (int lines, int i, out string) {
+	const t = text_trim(strs.at(lines, i))
+	const c = t.index_of("//")
+	return (if c < 0 -> t.copy() else -> text_trim(text_slice(t, 0, c)))
+}
+
+// Next non-blank line index at or after `i`.
+pub func next_line = (int lines, int i, int end = NO_INT, out int) {
+	var i2 = i
+	const end2 = if end == NO_INT -> strs.length(lines) else -> end
+	while i2 < end2 && text_(lines, i2) == "" {
+		i2 += 1
+	}
+	return i2
+}
+
+// How many times each label is named as an operand (not defined).
+pub func label_uses = (int lines, out int) {
+	var kept = NO_INT
+	const uses = dicts.new()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_(lines, i)
+			if t == "" || regexes.test(LABEL_RE__build_aarch64_asm_value_tests, t) {
+				continue
+			}
+			const list = regexes.match_all(regex(851, "([A-Za-z_.$][\\w.$]*)", "g"), t)
+			const lent_list = LentInts(id = list)
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const m = ints.at(list, i2)
+				const unused = dicts.set_id(
+					uses,
+					strs.place_at(m, 1),
+					(if keep(
+						ref kept,
+						dicts.number_id(uses, strs.place_at(m, 1)),
+					) != NO_INT -> kept else -> 0) + 1,
+				)
+			}
+
+		}
+	}
+	return uses
+}
+
+pub func label_lines = (int lines, out int) {
+	const at_ = dicts.new()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const m = regexes.exec(LABEL_RE__build_aarch64_asm_value_tests, text_(lines, i))
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				const unused = dicts.set_id(at_, strs.place_at(m, 1), i)
+			}
+
+		}
+	}
+	return at_
+}
+
+// Whether the code at label `l` reads the flags before setting them.
+pub func label_reads_flags = (int lines, int at_, int l, out bool) {
+	const i = dicts.number_id(at_, l)
+	if i == NO_INT {
+		return true
+	}
+	var j = i + 1
+	while j < strs.length(lines); j += 1 {
+		const t = text_(lines, j)
+		if t == "" || regexes.test(LABEL_RE__build_aarch64_asm_value_tests, t) {
+			continue
+		}
+		return regexes.test(FLAG_READ_RE, t)
+
+	}
+	return false
+}
+
+// Whether any of `regs` may be read from line `i` on.
+pub func live_at = (int lines, int i, List<int> regs, out bool) {
+	if i == NO_INT {
+		return true
+	}
+	var brief1 = LentInts(id = 0)
+	const parts_ = live_at__find(brief1.hold(function_chunk_bounds(lines)), i)
+	const start = tuple_nn_pool.at(parts_).f0
+	const end = tuple_nn_pool.at(parts_).f1
+	const chunk = strs.slice_places(lines, start, end)
+	// A chain merged above holds several instructions in one entry.
+	if live_at__some(chunk) {
+		return true
+	}
+	const a = analyze_cfg(strs.join_places(chunk, "\n"))
+	const live = ints.at(
+		analysis_pool.at(a).live_in,
+		ints.number_at(analysis_pool.at(a).line_block, i - start),
+	)
+	return live == 0 || live_at__some_2(regs, live)
+}
+
+pub func live_at__find = (int list, int i2, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const s = tuple_nn_pool.at(parts_).f0
+		const e = tuple_nn_pool.at(parts_).f1
+		if s <= i2 && i2 < e {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func live_at__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		if l.contains("\n") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func live_at__some_2 = (List<int> list, int live, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = strs.text(list.at_or(i, 0)).copy()
+		if xw_live(live, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// `add xD, xA, #k` / `mov xD, xA` (k = 0) / `mov xD, #k`.
+pub func arm_value = (string t, int k, out int) {
+	var m = regexes.exec(regex(380, "^add (x\\d+), (x\\d+), #(\\d+)$", ""), t)
+	if m != 0 && text_to_number(strs.at(m, 3)) == k && strs.place_at(m, 2) != strs.place_at(m, 1) {
+		return make_arm_dest_base(dest = strs.place_at(m, 1), base = strs.place_at(m, 2))
+	}
+	m = strs.renew(m, regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t))
+	if m != 0 && k == 0 && strs.place_at(m, 2) != strs.place_at(m, 1) {
+		return make_arm_dest_base(dest = strs.place_at(m, 1), base = strs.place_at(m, 2))
+	}
+	m = strs.renew(m, regexes.exec(regex(226, "^mov (x\\d+), #(\\d+)$", ""), t))
+	if m != 0 && text_to_number(strs.at(m, 2)) == k {
+		return make_arm_dest_base(dest = strs.place_at(m, 1), base = 0)
+	}
+	return 0
+}
+
+pub func merge_value_tests_lines = (int input, out int) {
+	if !value_tests_merge_on {
+		return input
+	}
+	var out_ = 0
+	var uses = 0
+	var at_ = 0
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const lines = (if out_ != 0 -> out_ else -> input)
+			const t0 = text_(lines, i)
+			// Test 0: `cbnz xN, L1`, or `cmp xN, #0` + `b.ne L1`.
+			var n = NO_STR.copy()
+			var next_label = NO_STR.copy()
+			var p = NO_INT
+			const cb = regexes.exec(CB_RE__build_aarch64_asm_value_tests, t0)
+			const lent_cb = LentStrs(id = cb)
+			if cb != 0 && strs.place_at(
+				cb,
+				1,
+			) == N_cbnz && (strs.place_at(cb, 2) != 0 && strs.at(cb, 2).starts_with("x")) {
+				n = strs.at(cb, 2).copy()
+				next_label = strs.at(cb, 3).copy()
+				p = i + 1
+			} else {
+				const cm = regexes.exec(regex(852, "^cmp (x\\d+), #0$", ""), t0)
+				const lent_cm = LentStrs(id = cm)
+				if cm == 0 {
+					continue
+				}
+				const q = next_line(lines, i + 1)
+				const bm = (if q < strs.length(lines) -> regexes.exec(
+					COND_B_RE__build_aarch64_asm_value_tests,
+					text_(lines, q),
+				) else -> 0)
+				const lent_bm = LentStrs(id = bm)
+				if bm == 0 || strs.place_at(bm, 1) != N_ne {
+					continue
+				}
+				n = strs.at(cm, 1).copy()
+				next_label = strs.at(bm, 2).copy()
+				p = q + 1
+			}
+			// The movs right before test 0: later arms may repeat them (dead
+			// staging copies of xN) and drop them, since nothing between
+			// changes either register.
+			var pre_movs = Dict()
+			{
+				var q2 = i - 1
+				while q2 >= 0; q2 -= 1 {
+					const t = text_(lines, q2)
+					if t == "" {
+						continue
+					}
+					const mm = regexes.exec(MOV_RR_RE__build_aarch64_asm_value_tests, t)
+					const lent_mm = LentStrs(id = mm)
+					if mm == 0 || n != strs.text(strs.place_at(
+						mm,
+						2,
+					)) || strs.place_at(mm, 1) == N_x0 || n == strs.text(strs.place_at(mm, 1)) {
+						break
+					}
+					pre_movs.add_id(strs.place(t))
+
+				}
+			}
+			// A copy only a later test has moves above test 0.
+			var raised_ = Dict()
+			// Each arm's body and exit, from arm 0 on.
+			var base = NO_STR.copy()
+			var dest = NO_STR.copy()
+			var exit = NO_STR.copy()
+			var k = 0
+			var cursor = p
+			var ok = true
+			while true {
+				const b0 = next_line(lines, cursor)
+				const b1 = next_line(lines, b0 + 1)
+				if b1 >= strs.length(lines) {
+					ok = false
+					break
+				}
+				const arm = arm_value(text_(lines, b0), k)
+				const bm2 = regexes.exec(B_RE__build_aarch64_asm_value_tests, text_(lines, b1))
+				const lent_bm2 = LentStrs(id = bm2)
+				if arm == 0 || bm2 == 0 {
+					ok = false
+					break
+				}
+				if base == NO_STR {
+					base = strs.text(arm_pool.at(arm).base).copy()
+				}
+				if dest == NO_STR {
+					dest = strs.text(arm_pool.at(arm).dest).copy()
+				}
+				if base != strs.text(arm_pool.at(arm).base) || n == strs.text(arm_pool.at(arm).base) || dest != strs.text(arm_pool.at(arm).dest) {
+					ok = false
+					break
+				}
+				if exit == NO_STR {
+					exit = strs.at(bm2, 1).copy()
+				}
+				if exit != strs.text(strs.place_at(bm2, 1)) {
+					ok = false
+					break
+				}
+				// Is there another arm? `L(k+1):` [movs] `cmp xN, #k+1` `b.ne L`.
+				const l = next_line(lines, b1 + 1)
+				const lm = (if l < strs.length(lines) -> regexes.exec(
+					LABEL_RE__build_aarch64_asm_value_tests,
+					text_(lines, l),
+				) else -> 0)
+				const lent_lm = LentStrs(id = lm)
+				if lm == 0 || next_label != strs.text(strs.place_at(lm, 1)) {
+					ok = false
+					break
+				}
+				var q3 = next_line(lines, l + 1)
+				while q3 < strs.length(lines); q3 = next_line(lines, q3 + 1) {
+					const t2 = text_(lines, q3)
+					if pre_movs.has_id(strs.find_place(t2)) {
+						continue
+					}
+					const mm2 = regexes.exec(MOV_RR_RE__build_aarch64_asm_value_tests, t2)
+					const lent_mm2 = LentStrs(id = mm2)
+					if mm2 == 0 || n != strs.text(strs.place_at(
+						mm2,
+						2,
+					)) || n == strs.text(strs.place_at(mm2, 1)) {
+						break
+					}
+					raised_.add_id(strs.place(t2))
+
+				}
+				const cm2 = (if q3 < strs.length(lines) -> regexes.exec(
+					regex(853, "^cmp (x\\d+), #(\\d+)$", ""),
+					text_(lines, q3),
+				) else -> 0)
+				const lent_cm2 = LentStrs(id = cm2)
+				const q22 = next_line(lines, q3 + 1)
+				const bn = (if cm2 != 0 && q22 < strs.length(lines) -> regexes.exec(
+					COND_B_RE__build_aarch64_asm_value_tests,
+					text_(lines, q22),
+				) else -> 0)
+				const lent_bn = LentStrs(id = bn)
+				if cm2 == 0 || n != strs.text(strs.place_at(
+					cm2,
+					1,
+				)) || text_to_number(strs.at(cm2, 2)) != (k + 1) || bn == 0 || strs.place_at(bn, 1) != N_ne {
+					// No further arm: the chain ends at `next_label`.
+					break
+				}
+				if uses == 0 {
+					uses = dicts.renew(uses, label_uses(lines))
+				}
+				if dicts.number_id(uses, strs.find_place(next_label)) != 1 {
+					ok = false
+					break
+				}
+				k += 1
+				next_label = strs.at(bn, 2).copy()
+				cursor = q22 + 1
+
+			}
+			if !ok || k < 1 || exit == NO_STR || base == NO_STR || dest == NO_STR {
+				continue
+			}
+			if at_ == 0 {
+				at_ = dicts.renew(at_, label_lines(lines))
+			}
+			const tail = dicts.number_id(at_, strs.find_place(next_label))
+			if tail == NO_INT || tail <= i {
+				continue
+			}
+			if label_reads_flags(
+				lines,
+				at_,
+				strs.find_place(next_label),
+			) || label_reads_flags(lines, at_, strs.find_place(exit)) {
+				continue
+			}
+			const moved = merge_value_tests_lines__map(raised_.key_list())
+			if moved.length != 0 && (moved.contains((if base != NO_STR -> strs.find_place(base) else -> 1)) || live_at(
+				lines,
+				dicts.number_id(at_, strs.find_place(exit)),
+				moved,
+			)) {
+				continue
+			}
+			if out_ == 0 {
+				out_ = strs.brief(strs.duplicate(input))
+			}
+			{
+				var q4 = i
+				while q4 < tail; q4 += 1 {
+					strs.set_place(out_, q4, 1)
+
+				}
+			}
+			strs.set(
+				out_,
+				i,
+				strs.join_places(
+					list_with(
+						list_with(
+							list_with(
+								list_with(raised_.key_list(), strs.place("cmp \{n}, #\{k + 1}")),
+								strs.place("b.hs \{next_label}"),
+							),
+							(if base == NO_STR -> strs.place("mov \{dest}, \{n}") else -> strs.place("add \{dest}, \{base}, \{n}")),
+						),
+						strs.place("b \{exit}"),
+					),
+					"\n",
+				),
+			)
+			// Line numbers stay put (blanked in place); labels are unchanged
+			// except the dropped ones, which nothing else names.
+			uses = dicts.renew(uses, 0)
+
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func merge_value_tests_lines__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = strs.text(list.at_or(i, 0)).copy()
+		var brief1 = LentStrs(id = 0)
+		made.push(strs.place_at(
+			brief1.hold(regexes.exec(MOV_RR_RE__build_aarch64_asm_value_tests, t)),
+			1,
+		))
+	}
+	return mv made
+}
+
+pub func duplicate_loop_headers_lines = (int input, out int) {
+	if !loop_header_dup_on {
+		return input
+	}
+	var out_ = 0
+	const at_ = label_lines(input)
+	const lent_at_ = LentDict(id = at_)
+	{
+		var j = 0
+		while j < strs.length(input); j += 1 {
+			const bm = regexes.exec(B_RE__build_aarch64_asm_value_tests, text_(input, j))
+			const lent_bm = LentStrs(id = bm)
+			if bm == 0 {
+				continue
+			}
+			const lh = strs.place_at(bm, 1)
+			const h = dicts.number_id(at_, lh)
+			if h == NO_INT || h >= j {
+				continue
+			}
+			// The header chain: from the label to the body label Lb — the first
+			// label after an unconditional exit that a test in the chain targets.
+			var chain = List<int>()
+			var cond_targets = Dict()
+			var body = -1
+			var prev_uncond = false
+			var count_ = 0
+			var ok = true
+			{
+				var q = h + 1
+				while q < j; q += 1 {
+					const t = text_(input, q)
+					if t == "" {
+						continue
+					}
+					const lm = regexes.exec(LABEL_RE__build_aarch64_asm_value_tests, t)
+					const lent_lm = LentStrs(id = lm)
+					if lm != 0 {
+						if prev_uncond && cond_targets.has_id(strs.place_at(lm, 1)) {
+							body = q
+							break
+						}
+						chain.push(q)
+						continue
+					}
+					if regexes.test(
+						DUP_BAD_RE,
+						t,
+					) || (bump(ref count_, 1) + 1) > MAX_DUP_INSTRUCTIONS {
+						ok = false
+						break
+					}
+					const cm = regexes.exec(COND_B_RE__build_aarch64_asm_value_tests, t)
+					const lent_cm = LentStrs(id = cm)
+					const cb = regexes.exec(CB_RE__build_aarch64_asm_value_tests, t)
+					const lent_cb = LentStrs(id = cb)
+					if cm != 0 {
+						cond_targets.add_id(strs.place_at(cm, 2))
+					}
+					if cb != 0 {
+						cond_targets.add_id(strs.place_at(cb, 3))
+					}
+					prev_uncond = regexes.test(B_RE__build_aarch64_asm_value_tests, t) || t == "ret"
+					chain.push(q)
+
+				}
+			}
+			if !ok || body < 0 || chain.length == 0 {
+				continue
+			}
+			// Labels defined in the chain: renamed in the copy.
+			var rename_ = Dict()
+			var i = 0
+			while i < chain.length; i += 1 {
+				const q2 = chain.at_or(i, NO_INT)
+				const lm2 = regexes.exec(LABEL_RE__build_aarch64_asm_value_tests, text_(input, q2))
+				const lent_lm2 = LentStrs(id = lm2)
+				if lm2 != 0 {
+					rename_.set_id(
+						strs.place_at(lm2, 1),
+						strs.place("\{strs.at(lm2, 1)}_hd\{bump(ref dup_counter, 1)}"),
+					)
+				}
+			}
+			const copy_ = duplicate_loop_headers_lines__map(chain, input, rename_)
+			if out_ == 0 {
+				out_ = strs.brief(strs.duplicate(input))
+			}
+			if strs.place_at(out_, j) != strs.place_at(input, j) {
+				continue
+			}
+			strs.set(out_, j, strs.join_places(copy_, "\n"))
+
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func duplicate_loop_headers_lines__map_each = (int input, Dict rename_, int q, out string) {
+	var t = text_(input, q)
+	var entry = rename_.next(-1)
+	while entry >= 0; entry = rename_.next(entry) {
+		const from = strs.text(rename_.key_id(entry)).copy()
+		const to = strs.text(rename_.value(entry)).copy()
+		t = regexes.replace(
+			regexes.compile(
+				"(^|[\\s,])\{regexes.replace(regex(656, "[.$]", "g"), from, "\\$&")}(?=:?$)",
+				"",
+			),
+			t,
+			"$1\{to}",
+		)
+	}
+	return t.copy()
+}
+
+pub func duplicate_loop_headers_lines__map = (
+	List<int> list,
+	int input,
+	Dict rename_,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(strs.place(duplicate_loop_headers_lines__map_each(
+			input,
+			rename_,
+			list.at_or(i, NO_INT),
+		)))
+	}
+	return mv made
+}

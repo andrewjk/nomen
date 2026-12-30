@@ -1,0 +1,85 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Hoist any non-value params that produce a struct rvalue into temporary
+// `_param_N` declarations.
+//
+// Auto-generated tuple and anon-struct constructors (created in
+// check_array_values_node / check_anon_struct) bypass the normal parameter
+// hoisting in check_function_call. Without this, struct rvalues (e.g. a
+// nested tuple constructor result) reach the C backend, which emits
+// `(void *)&<rvalue>` — invalid C (cannot take the address of an rvalue).
+//
+// After hoisting, the builder sees an lvalue (`_param_N`) and can safely
+// take its address.
+pub func hoist_struct_params = (int constructor, int status) {
+	{
+		var i = 0
+		while i < ints.length(node_shared_pool.at(constructor).params); i += 1 {
+			const param = ints.at(node_shared_pool.at(constructor).params, i)
+			if (node_pool.at(param).node_type as int) == N_value {
+				continue
+			}
+			const param_type = type_from_value_node(param, status)
+			if !has_name(type_pool.at(param_type).name) {
+				continue
+			}
+			const struct_ = in_place_arg_tree_ok__find(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at(param_type).name,
+			))
+			const is_struct = struct_ != 0
+			// A data-carrying enum (`[1, word()]` with `word` returning
+			// `string ! E`): `#init` copies it, so the call's own value needs a
+			// named temp that scope exit frees (as check_function_call hoists a
+			// constructor's arguments).
+			const is_data_enum_ = type_is_array(param_type) != TRI_TRUE && hoist_struct_params__some(
+				status_pool.at(status).enums,
+				param_type,
+			)
+			// A view is passed as a pair, as to any constructor, and an owned value it
+			// is taken from has to live as long as the tuple.
+			const is_view_arg = !(!ints.includes(
+				node_extra_pool.at(constructor).view_param_indices,
+				i,
+			))
+			if !is_struct && !is_data_enum_ && !is_view_arg {
+				continue
+			}
+			const declaration_name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+			const hoisted = new_declaration_node(
+				node_pool.at(param).start,
+				N_private,
+				N_const,
+				strs.place(declaration_name),
+				param_type,
+				param,
+			)
+			const at_ = ints.length(status_pool.at(status).allocations)
+			ints.push(status_pool.at(status).allocations, hoisted)
+			const temp = new_value_node(node_pool.at(param).start, declaration_name, param_type)
+			// A tuple's init stores an owning struct (`[take(), 4]`) as it is: the
+			// temp moves in.
+			if strs.text(node_pool.at(constructor).name).starts_with("_Tuple_") && node_extra_pool.at(struct_).is_owning {
+				put_node_is_moved(temp, true)
+			}
+			ints.set(node_shared_pool.at(constructor).params, i, temp)
+			// The values before it still run first.
+			keep_values_first(node_shared_pool.at(constructor).params, i, at_, status)
+
+		}
+	}
+}
+
+pub func hoist_struct_params__some = (int list, int param_type, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(param_type).name as int) && enum_node_has_associated_data(e) {
+			return true
+		}
+	}
+	return false
+}

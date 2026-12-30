@@ -1,0 +1,22 @@
+import System
+import runtime
+
+// A pointer element access, `p[index]`, inside an `unsafe` context.
+//
+// `target` must be a `ptr T` value; `index` is an integer offset in
+// ELEMENTS (each backend scales by the element's byte width). In an rvalue
+// position the node loads a `T`; as an assignment target it stores one.
+// Both forms are compile errors outside `unsafe` code.
+pub func new_index_node = (int start, int target, int index, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "index"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	node_pool.edit(built).node_type = N_index as int32
+	node_pool.edit(built).target = target as int32
+	put_node_index(built, index)
+	return built
+}

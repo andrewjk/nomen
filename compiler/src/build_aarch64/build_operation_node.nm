@@ -1,0 +1,4571 @@
+import System
+import build_aarch64::utils
+import build_c
+import build_c::utils
+import build_common
+import check
+import check::utils
+import nodes
+import runtime
+
+pub const FLOAT_TREE_FIRST = 16
+pub var INLINE_BUFFER_ACCESSORS = 0
+// ---- Int expression-tree allocation (ASM_PLAN_2 tranche F) ----
+//
+// The int analog of build_float_tree: interior results of call-free
+// integer expression trees allocate into the emitter-untouched x10-x11
+// pool, promoted operands are read IN PLACE as instruction sources, and
+// the root lands directly in the assignment target's register. Same
+// ops, same order — bit-exact.
+//
+// Pool discipline (mirrors the float split: tree d16-d23 vs promotion
+// d24-d31): tree temps x10-x11 are live ONLY within the single
+// statement being emitted, and the only statement-level emitters that
+// touch x10/x11 (array-store write barriers, NEON preheader, trait
+// dispatch) cannot appear inside a call-free pure int-op tree; inline
+// accessor bodies use x0-x9 only. The loop promotion's caller-saved
+// ext pool lives in x12-x15 — disjoint from tree temps.
+pub const INT_TREE_FIRST = 10
+pub const INT_TREE_POOL = 2
+pub var INT_TREE_OPS = 0
+// Non-negative while an int expression tree is mid-build (its x10/x11
+// temps are live). Access-staging fills are gated on this being zero.
+pub var int_tree_depth = NO_INT
+pub var string_counter__build_aarch64_build_operation_node = NO_INT
+pub var coalesce_counter = NO_INT
+pub var view_cmp_counter = NO_INT
+pub var sc_counter = NO_INT
+pub var cond_branch_counter = NO_INT
+// A comparison with its operands swapped: `5 < x` is `x > 5`.
+pub var SWAPPED_CMP = 0
+pub var w32_divide_on = false
+// The ops whose result can leave a sized integer's range.
+pub var WRAPPING_OPS = 0
+pub var cond_join_counter = NO_INT
+
+pub func init_build_aarch64_build_operation_node = () {
+	INLINE_BUFFER_ACCESSORS = dicts.of_keys(
+		N_load_float,
+		N_store_float,
+		N_load_int,
+		N_store_int,
+		N_load_u32,
+		N_store_u32,
+	)
+	var brief1 = LentStrs(id = 0)
+	INT_TREE_OPS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_840,
+			N_841,
+			N_981,
+			N_992,
+			N_1023,
+			N_1024,
+			N_1025,
+			N_1026,
+			N_1027,
+		)),
+	)
+	int_tree_depth = 0
+	string_counter__build_aarch64_build_operation_node = 0
+	coalesce_counter = 0
+	view_cmp_counter = 0
+	sc_counter = 0
+	cond_branch_counter = 0
+	SWAPPED_CMP = dicts.of_pairs(
+		N_986,
+		N_988,
+		N_988,
+		N_986,
+		N_987,
+		N_989,
+		N_989,
+		N_987,
+		N_990,
+		N_990,
+		N_991,
+		N_991,
+	)
+	w32_divide_on = true
+	WRAPPING_OPS = dicts.of_keys(N_840, N_841, N_981, N_1023, N_1031)
+	cond_join_counter = 0
+}
+
+// Whether a tree may emit a call (or anything else that could clobber a
+// float expression tree's d16+ temps). Only the typed Buffer accessors and,
+// when `status` is given, an array `.at(i)` that inlines to a plain strided
+// load count as call-free: user inline methods do not, since their bodies
+// may build float trees of their own from the same register pool.
+pub func tree_has_call = (int node, int seen, int status = 0, out bool) {
+	if node == 0 || node == 0 || dicts.has_id(seen, mixed.node(node)) {
+		return false
+	}
+	const unused = dicts.add_id(seen, mixed.node(node))
+	const n = mixed.node(node)
+	if has_node_type(n, N_func_call) || has_node_type(n, N_spawn) {
+		return true
+	}
+	if has_node_type(n, N_access) {
+		const acc = mixed.as_node(any_access(n))
+		if acc != 0 && (node_pool.at(acc).node_type as int) == N_access_func {
+			const array_at = status != 0 && (node_pool.at(acc).name as int) == N_at && at_inline_is_call_free(
+				mixed.as_node(any_target(n)),
+				status,
+			)
+			if !dicts.has_id(
+				INLINE_BUFFER_ACCESSORS,
+				(if node_pool.at(acc).name != 0 -> (node_pool.at(acc).name as int) else -> 1),
+			) && !array_at {
+				return true
+			}
+		}
+	}
+	const list = object_links(n)
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(v) {
+				const list2 = mixed.items(v)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if tree_has_call(mixed.as_node(item), seen, status) {
+						return true
+					}
+				}
+			}
+			case mixed.truthy(v) && mixed.kind_at(v) == N_object && object_has(v, N_node_type) {
+				if tree_has_call(mixed.as_node(v), seen, status) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Status-aware call-free scan (ASM_PLAN_2 tranche F). Like tree_has_call,
+// but an inline METHOD whose aarch64 expansion cannot clobber
+// caller-saved registers counts as call-free: its body is raw `#arch:
+// aarch64` text (or statements with none of the same) containing no
+// `bl`/`blr`. This is what lets BigInt's `mul_wide_hi`/`load_int`/
+// `store_int`-shaped limb loops qualify for the caller-saved extension
+// pools. Flat `func_call`s stay calls (the flat inliner can bail to a
+// real `bl`), as do plain/trait/virtual method calls and any inline
+// method whose raw text branches to a subroutine (BigInt `div128` →
+// ___udivti3 is correctly NOT call-free).
+// Whether a `.at(i)` call inlines to a pure strided load/store with no `bl`
+// — the same shapes build_access_method's inline fast path covers: a value
+// target or a fixed-size struct-field target, non-class element. Fixed
+// arrays load inline regardless of the index expression; dynamic/class
+// shapes dispatch to a real method call. (ASM_PLAN_3: makes struct-array
+// loop bodies call-free so the ext pools can promote their locals —
+// nbody's advance inner loop.)
+pub func at_inline_is_call_free = (int target, int status, int checked = 0, out bool) {
+	if target == 0 {
+		return false
+	}
+	const t = at_inline_is_call_free__resolve_array_type(target)
+	if type_is_array(t) != TRI_TRUE {
+		return false
+	}
+	if checked != 0 {
+		return (node_pool.at(target).node_type as int) == N_value && is_checked_scalar_at(
+			t,
+			checked,
+		) && !dicts.has_id(status_pool.at(status).function_variadic_params, node_pool.at(target).value_text)
+	}
+	// A dynamic (heap) array of a scalar element, read through a plain local
+	// or parameter, always takes the inline strided path (build_access_node's
+	// can_inline arm). Any other dynamic shape (struct, string, enum or
+	// nested elements, or a field receiver) may dispatch to a real method
+	// call, so only fixed-length arrays qualify for those.
+	const fixed = type_pool.at(t).length != 0 && (if node_pool.at(type_pool.at(t).length).start != NO_INT -> node_pool.at(type_pool.at(t).length).start else -> -1) >= 0
+	if !fixed {
+		return (node_pool.at(target).node_type as int) == N_value && type_pool.at(t).elem == 0 && type_is_view(t) != TRI_TRUE && is_scalar_type((if type_pool.at(t).name != 0 -> (type_pool.at(t).name as int) else -> 1))
+	}
+	if (node_pool.at(target).node_type as int) == N_value {
+		const int name = node_pool.at(target).value_text
+		if name != 0 && dicts.has_id(status_pool.at(status).heap_array_vars, name) {
+			return false
+		}
+	}
+	const elem_struct = branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(t).name,
+	))
+	if node_extra_pool.at(elem_struct).is_class {
+		return false
+	}
+	return true
+}
+
+pub func at_inline_is_call_free__resolve_array_type = (int target, out int) {
+	if (node_pool.at(target).node_type as int) == N_value {
+		return type_from_value_node__build_c_type_from_value_node(target)
+	}
+	if (node_pool.at(target).node_type as int) == N_access {
+		const inner = target
+		if (node_pool.at((node_pool.at(inner).access as int)).node_type as int) != N_access_field {
+			return 0
+		}
+		const int field_type = node_pool.at((node_pool.at(inner).access as int)).type_
+		if type_is_array(field_type) == TRI_TRUE {
+			return field_type
+		}
+	}
+	return 0
+}
+
+// A fixed-length array's `set` of a SCALAR element is the same inline
+//  store `at` is a load (build_access_node's can_inline arm): no library
+//  call, no displaced-element destroy. Struct, string, enum and nested
+//  elements keep the conservative verdict — their `set` may copy or free.
+pub func set_inline_is_call_free = (int target, int status, out bool) {
+	if !at_inline_is_call_free(target, status) {
+		return false
+	}
+	const t = (if (node_pool.at(target).node_type as int) == N_value -> type_from_value_node__build_c_type_from_value_node(target) else -> (node_pool.at((node_pool.at(target).access as int)).type_ as int))
+	if t == 0 || type_pool.at(t).elem != 0 {
+		return false
+	}
+	return is_scalar_type((if type_pool.at(t).name != 0 -> (type_pool.at(t).name as int) else -> 1))
+}
+
+pub func tree_is_call_free = (int node, int status, int seen, out bool) {
+	var kept = ""
+	if node == 0 || node == 0 || dicts.has_id(seen, mixed.node(node)) {
+		return true
+	}
+	const unused = dicts.add_id(seen, mixed.node(node))
+	const n = mixed.node(node)
+	if has_node_type(n, N_spawn) {
+		return false
+	}
+	if has_node_type(n, N_func_call) {
+		return false
+	}
+	// A raw asm block that branches out (`bl _realloc`) is a call, wherever
+	// it sits — inline bodies wrap their raw arms in an `#if META.arch`.
+	if has_node_type(n, N_raw) {
+		const raw = n
+		return (if mixed.as_tri(any_is_c(raw)) == TRI_TRUE -> false else -> !regexes.test(
+			regex(977, "\\bbl\\b|\\bblr\\b", ""),
+			(if keep_some(
+				ref kept,
+				strs.text(mixed.text_place(any_value(raw))),
+			) -> kept.copy() else -> ""),
+		))
+	}
+	// A struct operator op (`s + t` → `bl string_add` + `bl _free`) emits
+	// real calls — an `op` node is NOT call-free just because it lowers
+	// through the operation builder. The deferred ==/!= marker counts too:
+	// it may resolve to a custom `eq`/`ne` call at emit time.
+	if has_node_type(n, N_op) && mixed.truthy(any_operator_func(n)) {
+		return false
+	}
+	// A null chain's method-call hop (`s?.hash()`) is a real `bl` on the
+	// non-null path (the hop is an access_func directly under the chain,
+	// not an `access` node, so the arm below never sees it).
+	if has_node_type(
+		n,
+		N_null_access,
+	) && (node_pool.at(mixed.as_node(any_access(n))).node_type as int) == N_access_func {
+		return false
+	}
+	if has_node_type(n, N_access) {
+		const acc = mixed.as_node(any_access(n))
+		if acc != 0 && (node_pool.at(acc).node_type as int) == N_access_func {
+			if !dicts.has_id(
+				INLINE_BUFFER_ACCESSORS,
+				(if node_pool.at(acc).name != 0 -> (node_pool.at(acc).name as int) else -> 1),
+			) && !((node_pool.at(acc).name as int) == N_at && at_inline_is_call_free(mixed.as_node(any_target(n)), status)) && !((node_pool.at(acc).name as int) == N_at_or_panic && at_inline_is_call_free(mixed.as_node(any_target(n)), status, acc)) && !((node_pool.at(acc).name as int) == N_set && set_inline_is_call_free(mixed.as_node(any_target(n)), status)) && string_at_inline_base(mixed.as_node(any_target(n)), acc, status) == 0 && !inline_method_is_call_free(mixed.as_node(any_target(n)), acc, status) {
+				return false
+			}
+		}
+	}
+	const list = object_links(n)
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(v) {
+				const list2 = mixed.items(v)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if is_child(item) {
+						if !tree_is_call_free(mixed.as_node(item), status, seen) {
+							return false
+						}
+					}
+				}
+			}
+			case mixed.truthy(v) && mixed.kind_at(v) == N_object && object_has(v, N_node_type) {
+				if !tree_is_call_free(mixed.as_node(v), status, seen) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+pub func inline_method_is_call_free = (int target, int acc, int status, out bool) {
+	var type_name_ = (if target != 0 -> strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(target)).name).copy() else -> NO_STR.copy())
+	if !has_text(type_name_) && (node_pool.at(target).node_type as int) == N_value && (node_pool.at(target).value_text as int) == N_self && status_pool.at(status).current_struct != 0 {
+		type_name_ = strs.text(node_pool.at((status_pool.at(status).current_struct as int)).name).copy()
+	}
+	if !has_text(type_name_) {
+		return false
+	}
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(type_name_),
+	).at_or(0, 0)
+	if struct_ == 0 {
+		return false
+	}
+	const func_ = inline_call_scratch_safe__find(
+		node_extra_pool.at(struct_).functions,
+		acc,
+		struct_,
+	)
+	if func_ == 0 {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentDict(id = 0)
+	return func_statements_call_free(
+		(if node_shared_pool.at(func_).statements != 0 -> (node_shared_pool.at(func_).statements as int) else -> brief1.hold(ints.new())),
+		status,
+		brief2.hold(dicts.new()),
+	)
+}
+
+pub func func_statements_call_free = (int statements, int status, int seen, out bool) {
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const stmt_ = ints.at(statements, i)
+		switch {
+			case (node_pool.at(stmt_).node_type as int) == N_raw {
+				const text = (if node_pool.at(stmt_).value_text != 0 -> strs.text(node_pool.at(stmt_).value_text).copy() else -> "")
+				if has_text(text) && regexes.test(regex(977, "\\bbl\\b|\\bblr\\b", ""), text) {
+					return false
+				}
+			}
+			case !tree_is_call_free(stmt_, status, seen) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+pub func float_tree_ok = (int node, int budget, out bool) {
+	if n_rec2_pool.at(budget).n <= 0 {
+		return false
+	}
+	n_rec2_pool.edit(budget).n -= 1
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		const int inner = node_pool.at(node).value
+		return inner != 0 && float_tree_ok(inner, budget)
+	}
+	if (node_pool.at(node).node_type as int) == N_op {
+		const op = node
+		if is_float_type__build_aarch64_build_operation_node(node) && !is_comparison(operation_node_pool.at(node).op) {
+			// `%` lowers to a libm `fmod` CALL — a call clobbers v0–v31, so
+			// it can never join a call-free float tree (the normal
+			// operation path emits the call).
+			if (operation_node_pool.at(op).op as int) == N_993 {
+				return false
+			}
+			// float binary: both sides must themselves be tree-able
+			if node_pool.at(op).left_value == 0 || node_pool.at(op).right_value == 0 {
+				return false
+			}
+			return float_tree_ok(
+				node_pool.at(op).left_value,
+				budget,
+			) && float_tree_ok(node_pool.at(op).right_value, budget)
+		}
+		// non-float or comparison op: leaf via build_float_operand
+		return true
+	}
+	// value / access / cast / etc.: materialized via build_float_operand
+	// or build_node (call-free verified by tree_has_call).
+	return true
+}
+
+// Next float-tree temp number (d16+), skipping v-registers that host a
+// live field-pair SLP lane (a scalar write to dM zeroes vM's upper half
+// — see slp_pair.ts). Pairs consume budget at the float_tree_ok gates
+// (call sites subtract the reserved count), so the skip never runs past
+// the pool for a tree that passed its budget check.
+pub func tree_temp = (int next, int status, out int) {
+	var idx = FLOAT_TREE_FIRST + bump(ref v_rec_pool.edit(next).v, 1)
+	while idx <= 31 && dicts.has_id(
+		status_pool.at(status).slp_pair_vregs,
+		strs.find_place("v\{idx}"),
+	) {
+		idx = FLOAT_TREE_FIRST + bump(ref v_rec_pool.edit(next).v, 1)
+	}
+	return idx
+}
+
+pub func alloc_float_tree_temp = (int next, int status, out string) {
+	return "d\{tree_temp(next, status)}"
+}
+
+pub func build_float_tree = (int node, string dest, int next, int status, out string) {
+	// Returns the register holding the node's value (usually `dest`).
+	// Promoted float variables are read IN PLACE as instruction sources —
+	// zero copies. Fresh d-temps (d16+) only materialize interior results;
+	// monotonic per-statement counter, so a 14-node tree fits the pool.
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		const int inner = node_pool.at(node).value
+		if inner != 0 {
+			return build_float_tree(inner, dest, next, status)
+		}
+		return dest.copy()
+	}
+	if (node_pool.at(node).node_type as int) == N_op {
+		const op = node
+		if is_float_type__build_aarch64_build_operation_node(node) && !is_comparison(operation_node_pool.at(node).op) && node_pool.at(op).left_value != 0 && node_pool.at(op).right_value != 0 {
+			// Field-pair SLP square-sum (ASM_PLAN_4): `X*X + Y*Y` where X/Y
+			// are a planned lane pair (X promoted to dN = lane 0, Y in
+			// vN.d[1]) squares both lanes with one fmul.2d and reduces with
+			// faddp — bit-identical to the scalar form (faddp computes
+			// v.d[0] + v.d[1], the same left+right operand order).
+			// Unrolled copies plan pairs too (try_emit_slp_pair), so Y's lane
+			// is filled whenever the pair is planned.
+			if slp_pair_enabled() && (operation_node_pool.at(op).op as int) == N_840 {
+				const xn = build_float_tree__square_name(status, node_pool.at(op).left_value)
+				const yn = (if has_text(xn) -> build_float_tree__square_name(
+					status,
+					node_pool.at(op).right_value,
+				) else -> NO_STR.copy())
+				if has_text(xn) && has_text(yn) {
+					// X in dN (lane 0), Y its planned partner in vN.d[1].
+					const int hints = status_pool.at(status).slp_pair_hints
+					if yn == strs.text(dicts.get_id(
+						hints,
+						strs.find_place(xn),
+					)) && !dicts.has_id(status_pool.at(status).register_allocations, strs.find_place(yn)) {
+						const xreg_place = dicts.get_id(
+							status_pool.at(status).register_allocations,
+							strs.find_place(xn),
+						)
+						const xreg = strs.text(xreg_place).copy()
+						if has_name(xreg_place) && xreg.starts_with("d") {
+							const n1 = digits_value(text_slice(xreg, 1), 10)
+							if n1 >= 3 {
+								const tmp = "v\{tree_temp(next, status)}"
+								emit_asm(status, "fmul \{tmp}.2d, v\{n1}.2d, v\{n1}.2d\n")
+								emit_asm(status, "faddp \{dest}, \{tmp}.2d\n")
+								return dest.copy()
+							}
+						}
+					}
+				}
+			}
+			const ls = build_float_tree__src_reg(status, node_pool.at(op).left_value)
+			const lreg = (if ls != NO_STR -> ls.copy() else -> "d\{tree_temp(next, status)}")
+			if !has_text(ls) {
+				const unused = build_float_tree(node_pool.at(op).left_value, lreg, next, status)
+			}
+			const rs = build_float_tree__src_reg(status, node_pool.at(op).right_value)
+			const rreg = (if rs != NO_STR -> rs.copy() else -> "d\{tree_temp(next, status)}")
+			if !has_text(rs) {
+				const unused2 = build_float_tree(node_pool.at(op).right_value, rreg, next, status)
+			}
+			emit_asm(
+				status,
+				"\{map_float_op(operation_node_pool.at(op).op)} \{dest}, \{lreg}, \{rreg}\n",
+			)
+			return dest.copy()
+		}
+	}
+	// Leaf: materialize into dest (promoted reg fmov, slot ldr, literal
+	// pool load, inline Buffer accessor, cast — call-free verified).
+	build_float_operand(node, dest, status)
+	return dest.copy()
+}
+
+pub func build_float_tree__square_name = (int status, int n, out string) {
+	if n == 0 || (node_pool.at(n).node_type as int) != N_op {
+		return NO_STR.copy()
+	}
+	const m = n
+	if (operation_node_pool.at(m).op as int) != N_981 || node_pool.at(m).left_value == 0 || node_pool.at(m).right_value == 0 {
+		return NO_STR.copy()
+	}
+	const int l = node_pool.at(m).left_value
+	const int r = node_pool.at(m).right_value
+	if (node_pool.at(l).node_type as int) != N_value || (node_pool.at(r).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int ln_place = node_pool.at(l).value_text
+	const ln = strs.text(ln_place).copy()
+	if ln_place == 0 || ln_place != (node_pool.at(r).value_text as int) {
+		return NO_STR.copy()
+	}
+	if dicts.has_id(status_pool.at(status).function_param_regs, ln_place) {
+		return NO_STR.copy()
+	}
+	if dicts.has_id(status_pool.at(status).induction_const, ln_place) {
+		return NO_STR.copy()
+	}
+	return ln.copy()
+}
+
+pub func build_float_tree__src_reg = (int status, int side, out string) {
+	if side == 0 || (node_pool.at(side).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int name = node_pool.at(side).value_text
+	if name == 0 || dicts.has_id(status_pool.at(status).function_param_regs, name) {
+		return NO_STR.copy()
+	}
+	// Index-constant unrolling: an induction read is the copy's
+	// compile-time constant — its (int) register never holds a float,
+	// but the invariant "an induction-constant name never resolves to a
+	// register" is enforced uniformly (mandelbrot corruption receipt).
+	if dicts.has_id(status_pool.at(status).induction_const, name) {
+		return NO_STR.copy()
+	}
+	const reg_place = dicts.get_id(status_pool.at(status).register_allocations, name)
+	const reg = strs.text(reg_place).copy()
+	return (if has_name(reg_place) && reg.starts_with("d") -> reg.copy() else -> NO_STR.copy())
+}
+
+// Number of fresh x-temps the tree needs (each non-promoted child of an
+//  arith node materializes into its own register; the root's register is
+//  provided by the caller).
+pub func count_int_tree_allocs = (int node, int status, out int) {
+	var n = node
+	while (node_pool.at(n).node_type as int) == N_grouped {
+		n = (node_pool.at(n).value as int)
+	}
+	if (node_pool.at(n).node_type as int) == N_op {
+		const op = n
+		if dicts.has_id(
+			INT_TREE_OPS,
+			operation_node_pool.at(op).op,
+		) && node_pool.at(op).left_value != 0 && node_pool.at(op).right_value != 0 && !is_float_type__build_aarch64_build_operation_node(n) {
+			var count_ = 0
+			if !has_text(count_int_tree_allocs__src_reg(status, node_pool.at(op).left_value)) {
+				count_ += 1 + count_int_tree_allocs(node_pool.at(op).left_value, status)
+			}
+			if !has_text(count_int_tree_allocs__src_reg(status, node_pool.at(op).right_value)) {
+				count_ += 1 + count_int_tree_allocs(node_pool.at(op).right_value, status)
+			}
+			return count_
+		}
+	}
+	return 0
+}
+
+pub func count_int_tree_allocs__src_reg = (int status, int side, out string) {
+	if side == 0 || (node_pool.at(side).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int name = node_pool.at(side).value_text
+	if name == 0 || dicts.has_id(status_pool.at(status).function_param_regs, name) {
+		return NO_STR.copy()
+	}
+	// Index-constant unrolling (ASM_PLAN_2 tranche E): an induction read
+	// must fold to the copy's compile-time constant via build_operand —
+	// the promoted register still holds the PRE-LOOP init during
+	// emission, so an in-place read would return a stale value (the
+	// mandelbrot corruption receipt, first bad commit 44e05e79).
+	if dicts.has_id(status_pool.at(status).induction_const, name) {
+		return NO_STR.copy()
+	}
+	const reg_place = dicts.get_id(status_pool.at(status).register_allocations, name)
+	const reg = strs.text(reg_place).copy()
+	return (if has_name(reg_place) && reg.starts_with("x") -> reg.copy() else -> NO_STR.copy())
+}
+
+pub func build_int_tree = (int node, string dest, int next, int status, out string) {
+	// Returns the register holding the node's value (usually `dest`).
+	// The depth marker fences cross-statement access-staging pins (tranche
+	// L): while a tree is mid-build its x10/x11 temps are LIVE, so an
+	// inline-Buffer-accessor leaf must not fill a pin register.
+	int_tree_depth += 1
+	const result = build_int_tree_inner(node, dest, next, status)
+	int_tree_depth -= 1
+	return result.copy()
+}
+
+pub func build_int_tree_inner = (int node, string dest, int next, int status, out string) {
+	var n = node
+	while (node_pool.at(n).node_type as int) == N_grouped {
+		n = (node_pool.at(n).value as int)
+	}
+	if (node_pool.at(n).node_type as int) == N_op {
+		const op = n
+		if dicts.has_id(
+			INT_TREE_OPS,
+			operation_node_pool.at(op).op,
+		) && node_pool.at(op).left_value != 0 && node_pool.at(op).right_value != 0 && !is_float_type__build_aarch64_build_operation_node(n) {
+			const ls = build_int_tree_inner__src_reg(status, node_pool.at(op).left_value)
+			const lreg = (if ls != NO_STR -> ls.copy() else -> "x\{INT_TREE_FIRST + bump(ref v_rec2_pool.edit(next).v, 1)}")
+			if !has_text(ls) {
+				const unused = build_int_tree(node_pool.at(op).left_value, lreg, next, status)
+			}
+			ensure_newline(status)
+			const rs = build_int_tree_inner__src_reg(status, node_pool.at(op).right_value)
+			const rreg = (if rs != NO_STR -> rs.copy() else -> "x\{INT_TREE_FIRST + bump(ref v_rec2_pool.edit(next).v, 1)}")
+			const unsigned_ = divide_is_unsigned(op, status)
+			// A literal divisor: its register holds the reciprocal instead.
+			const divisor = (if (operation_node_pool.at(op).op as int) == N_992 && !has_text(rs) -> literal_divisor(op) else -> 0)
+			if divisor != 0 && (emit_power_of_two_divide(
+				false,
+				dest,
+				lreg,
+				rreg,
+				divisor,
+				unsigned_,
+				status,
+			) || emit_constant_divide(dest, lreg, rreg, divisor, unsigned_, status)) {
+				if op_result_wraps(op) {
+					emit_sized_wrap(
+						dest,
+						type_pool.at((node_pool.at(op).type_ as int)).name,
+						status,
+					)
+				}
+				return dest.copy()
+			}
+			if !has_text(rs) {
+				const unused2 = build_int_tree(node_pool.at(op).right_value, rreg, next, status)
+			}
+			ensure_newline(status)
+			emit_asm(
+				status,
+				"\{map_op(operation_node_pool.at(op).op, unsigned_)} \{dest}, \{lreg}, \{rreg}\n",
+			)
+			if op_result_wraps(op) {
+				emit_sized_wrap(dest, type_pool.at((node_pool.at(op).type_ as int)).name, status)
+			}
+			return dest.copy()
+		}
+	}
+	// Leaf: materialize into dest (promoted-reg mov, slot ldr, immediate,
+	// inline Buffer accessor, cast, call — call-free verified upstream).
+	build_operand(n, dest, status)
+	ensure_newline(status)
+	return dest.copy()
+}
+
+pub func build_int_tree_inner__src_reg = (int status, int side, out string) {
+	if side == 0 || (node_pool.at(side).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int name = node_pool.at(side).value_text
+	if name == 0 || dicts.has_id(status_pool.at(status).function_param_regs, name) {
+		return NO_STR.copy()
+	}
+	// Index-constant unrolling (ASM_PLAN_2 tranche E): an induction
+	// read must fold to the copy's compile-time constant via
+	// build_operand — the promoted register still holds the
+	// PRE-LOOP init during emission, so an in-place read would
+	// return a stale value (the mandelbrot corruption receipt,
+	// first bad commit 44e05e79).
+	if dicts.has_id(status_pool.at(status).induction_const, name) {
+		return NO_STR.copy()
+	}
+	const reg_place = dicts.get_id(status_pool.at(status).register_allocations, name)
+	const reg = strs.text(reg_place).copy()
+	return (if has_name(reg_place) && reg.starts_with("x") -> reg.copy() else -> NO_STR.copy())
+}
+
+pub func reset_string_counter__build_aarch64_build_operation_node = () {
+	string_counter__build_aarch64_build_operation_node = 0
+	coalesce_counter = 0
+	view_cmp_counter = 0
+	sc_counter = 0
+	cond_branch_counter = 0
+}
+
+// Inverse of an AArch64 condition code.
+pub func invert_cond = (int c, out string) {
+	match c {
+		case N_eq {
+			return "ne"
+		}
+		case N_ne {
+			return "eq"
+		}
+		case N_lt {
+			return "ge"
+		}
+		case N_ge {
+			return "lt"
+		}
+		case N_le {
+			return "gt"
+		}
+		case N_gt {
+			return "le"
+		}
+		case N_lo {
+			return "hs"
+		}
+		case N_hs {
+			return "lo"
+		}
+		case N_ls {
+			return "hi"
+		}
+		case N_hi {
+			return "ls"
+		}
+		case N_mi {
+			return "pl"
+		}
+		case N_pl {
+			return "mi"
+		}
+		case _ {
+			return "ne"
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Condition code for a comparison operator after `fcmp`. The integer
+// mnemonics differ for the less-than family: fcmp sets N = "less than"
+// directly, so `<` is `mi` (not `lt`, which is N!=V and mis-fires on NaN
+// where V=1), and `<=` is `ls`. With these, NaN compares false for every
+// ordered condition and true for `ne` — matching IEEE 754 (and C)
+// semantics, where the historical raw bit-pattern integer `cmp` returned
+// wrong results for NaN and ordered -0.0 < +0.0.
+pub func map_float_cmp = (int op, out string) {
+	match op {
+		case N_988 {
+			return "gt"
+		}
+		case N_986 {
+			return "mi"
+		}
+		case N_990 {
+			return "eq"
+		}
+		case N_991 {
+			return "ne"
+		}
+		case N_989 {
+			return "ge"
+		}
+		case N_987 {
+			return "ls"
+		}
+		case _ {
+			return "eq"
+		}
+	}
+	return NO_STR.copy()
+}
+
+// A `&&` / `||` / `!` expression used as a VALUE (`return a && b`,
+// `ok = !(x || y)`): branch through it exactly like a condition
+// (emit_cond_branch — short-circuit order, compare-and-branch per leaf,
+// range folds) and load 1 or 0 at the two ends, instead of materializing
+// every leaf's 0/1 with `cset` and re-testing it at each level.
+pub func emit_logical_value = (int node, int status) {
+	const id = bump(ref sc_counter, 1)
+	const is_false = ".Lsc_skip_\{id}"
+	const done = ".Lsc_done_\{id}"
+	emit_cond_branch(node, is_false, false, status)
+	ensure_newline(status)
+	emit_asm(status, "mov x0, #1\n")
+	emit_asm(status, "b \{done}\n")
+	emit_asm(status, "\{is_false}:\n")
+	emit_asm(status, "mov x0, #0\n")
+	emit_asm(status, "\{done}:\n")
+}
+
+// Branch-aware condition lowering for `if` heads and `while` conditions.
+// Emits code that branches to `target` exactly when `node` evaluates to
+// `on_true`, else falls through. This replaces the generic
+// materialize-then-test shape (`cmp; cset x0, cc; cmp x0, #0; b.eq`) with a
+// direct `b.cc` / `b.<inverse-cc>` after the operand comparison, and lowers
+// `&&` / `||` chains as short-circuit branch trees — the bounds-check guard
+// idiom `i >= 0 && i < cap` drops from ~14 instructions to ~6. Operand
+// evaluation (right-then-left, spill discipline, unsigned condition codes)
+// matches build_operation_node's comparison path exactly, so semantics are
+// unchanged. Comparisons of two integer literals fall back to the value
+// path to keep the constant fold.
+pub func emit_cond_branch = (int node, string target, bool on_true, int status) {
+	var kept = ""
+	var kept2 = ""
+	var node2 = node
+	// Parentheses only group: `a || (b && c)` branches like `a || b && c`
+	// instead of materializing the group's 0/1 and testing it (build_node
+	// builds a group as its inner value).
+	while (node_pool.at(node2).node_type as int) == N_grouped {
+		node2 = (node_pool.at(node2).value as int)
+	}
+	if (node_pool.at(node2).node_type as int) == N_op {
+		const op_node = node2
+		const int op = operation_node_pool.at(op_node).op
+		if op == N_1028 && node_pool.at(op_node).right_value != 0 {
+			emit_cond_branch(node_pool.at(op_node).right_value, target, !on_true, status)
+			return
+		}
+		if (op == N_985 || op == N_984) && emit_range_cond_branch(
+			op_node,
+			target,
+			on_true,
+			status,
+		) {
+			return
+		}
+		if (op == N_985 || op == N_984) && emit_bounds_cond_branch(
+			op_node,
+			target,
+			on_true,
+			status,
+		) {
+			return
+		}
+		if op == N_985 && node_pool.at(op_node).left_value != 0 && node_pool.at(op_node).right_value != 0 {
+			if !on_true {
+				// False if either side is false: branch out on the first
+				// false (short-circuits the right side).
+				emit_cond_branch(node_pool.at(op_node).left_value, target, false, status)
+				emit_cond_branch(node_pool.at(op_node).right_value, target, false, status)
+				return
+			}
+			// True only if both are true: a false left side skips the
+			// (not taken) branch entirely.
+			const skip = ".Lcb_\{bump(ref cond_branch_counter, 1)}"
+			emit_cond_branch(node_pool.at(op_node).left_value, skip, false, status)
+			emit_cond_branch(node_pool.at(op_node).right_value, target, true, status)
+			emit_asm(status, "\{skip}:\n")
+			return
+		}
+		if op == N_984 && node_pool.at(op_node).left_value != 0 && node_pool.at(op_node).right_value != 0 {
+			if on_true {
+				emit_cond_branch(node_pool.at(op_node).left_value, target, true, status)
+				emit_cond_branch(node_pool.at(op_node).right_value, target, true, status)
+				return
+			}
+			const skip2 = ".Lcb_\{bump(ref cond_branch_counter, 1)}"
+			emit_cond_branch(node_pool.at(op_node).left_value, skip2, true, status)
+			emit_cond_branch(node_pool.at(op_node).right_value, target, false, status)
+			emit_asm(status, "\{skip2}:\n")
+			return
+		}
+		// Float comparisons branch directly off `fcmp` (IEEE semantics —
+		// see map_float_cmp). Applies whenever both operands are
+		// float-typed; build_float_operand handles literals, promoted
+		// d-register vars, stack vars, and nested expressions.
+		const left_f = node_pool.at(op_node).left_value != 0 && is_float_type__build_aarch64_build_operation_node(node_pool.at(op_node).left_value) && node_pool.at(op_node).right_value != 0
+		const right_f = node_pool.at(op_node).right_value != 0 && is_float_type__build_aarch64_build_operation_node(node_pool.at(op_node).right_value)
+		if is_comparison(op) && left_f && right_f {
+			status_pool.edit(status).float_result_in_d0 = false
+			// Spill-order elimination: complex-left builds FIRST; spill only
+			// when both sides are complex.
+			const left_simple_f = is_simple(node_pool.at(op_node).left_value)
+			const need_spill = !left_simple_f && !is_simple(node_pool.at(op_node).right_value)
+			if !left_simple_f {
+				build_float_operand(node_pool.at(op_node).left_value, "d0", status)
+				ensure_newline(status)
+				if need_spill {
+					emit_asm(status, "str d0, [sp, #-16]!\n")
+					build_float_operand(node_pool.at(op_node).right_value, "d0", status)
+					ensure_newline(status)
+					emit_asm(status, "fmov d1, d0\n")
+					emit_asm(status, "ldr d0, [sp], #16\n")
+				} else {
+					build_float_operand(node_pool.at(op_node).right_value, "d1", status)
+					ensure_newline(status)
+				}
+			} else {
+				build_float_operand(node_pool.at(op_node).right_value, "d1", status)
+				ensure_newline(status)
+				build_float_operand(node_pool.at(op_node).left_value, "d0", status)
+				ensure_newline(status)
+			}
+			emit_asm(status, "fcmp d0, d1\n")
+			const cond = map_float_cmp(op)
+			emit_asm(
+				status,
+				"b.\{(if on_true -> cond.copy() else -> invert_cond(strs.find_place(cond)))} \{target}\n",
+			)
+			return
+		}
+		// Direct-branch fast path for comparisons the value builder lowers
+		// to a plain `cmp x1, x2` on bit patterns: both operands plain
+		// non-literal value nodes of SCALAR type. Everything else — struct
+		// equality via operator_func, enum-with-data tag/payload compares,
+		// nullable-struct `== null`, string/view equality — must fall back
+		// to build_node, which performs the special lowering.
+		const left_scalar = node_pool.at(op_node).left_value != 0 && is_scalar_type((if keep_some(
+			ref kept,
+			strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(node_pool.at(op_node).left_value)).name),
+		) -> strs.find_place(kept) else -> 1))
+		const right_scalar = node_pool.at(op_node).right_value != 0 && is_scalar_type((if keep_some(
+			ref kept2,
+			strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(node_pool.at(op_node).right_value)).name),
+		) -> strs.find_place(kept2) else -> 1))
+		if is_comparison(op) && left_scalar && right_scalar && !left_f && !right_f && (node_pool.at((node_pool.at(op_node).left_value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(op_node).right_value as int)).node_type as int) == N_value && !is_int_literal(strs.text(node_pool.at((node_pool.at(op_node).left_value as int)).value_text)) && !is_int_literal(strs.text(node_pool.at((node_pool.at(op_node).right_value as int)).value_text)) {
+			// Spill-order elimination: complex-left builds FIRST; spill
+			// only when both sides are complex.
+			const left_simple_i = is_simple(node_pool.at(op_node).left_value)
+			const need_spill2 = !left_simple_i && !is_simple(node_pool.at(op_node).right_value)
+			if !left_simple_i {
+				build_operand(node_pool.at(op_node).left_value, "x1", status)
+				ensure_newline(status)
+				if need_spill2 {
+					emit_asm(status, "str x1, [sp, #-16]!\n")
+					build_operand(node_pool.at(op_node).right_value, "x1", status)
+					ensure_newline(status)
+					emit_asm(status, "mov x2, x1\n")
+					emit_asm(status, "ldr x1, [sp], #16\n")
+				} else {
+					build_operand(node_pool.at(op_node).right_value, "x2", status)
+					ensure_newline(status)
+				}
+			} else {
+				build_operand(node_pool.at(op_node).right_value, "x2", status)
+				ensure_newline(status)
+				build_operand(node_pool.at(op_node).left_value, "x1", status)
+				ensure_newline(status)
+			}
+			const unsigned_ = int_op_is_unsigned(op_node)
+			emit_asm(status, "cmp x1, x2\n")
+			const cond2 = map_cmp(op, unsigned_)
+			emit_asm(
+				status,
+				"b.\{(if on_true -> cond2.copy() else -> invert_cond(strs.find_place(cond2)))} \{target}\n",
+			)
+			return
+		}
+		if is_comparison(op) && emit_literal_cond_branch(
+			op_node,
+			target,
+			on_true,
+			status,
+			left_scalar,
+			right_scalar,
+		) {
+			return
+		}
+	}
+	// Fallback: materialize the boolean (0/1) into x0 and test it. Keeps
+	// the constant-fold path (literal comparisons) and arbitrary boolean
+	// expressions working unchanged.
+	if is_value_flow__build_aarch64_build_operation_node(node2) {
+		build_value_flow_in_x0(node2, status)
+	} else {
+		build_node__build_aarch64_build_node(node2, status)
+	}
+	ensure_newline(status)
+	emit_asm(status, "cmp x0, #0\n")
+	emit_asm(status, "\{(if on_true -> "bne" else -> "beq")} \{target}\n")
+}
+
+// The value of an integer or character literal; undefined for anything else.
+pub func scalar_literal = (int node, out int) {
+	const int_ = parse_int_literal_bigint(strs.text(node_pool.at(node).value_text).copy())
+	if int_ != 0 {
+		return int_
+	}
+	const char_ = decode_char_literal(strs.text(node_pool.at(node).value_text))
+	return (if char_ == NO_INT -> 0 else -> big_of(char_))
+}
+
+// One side of a range test: a bare integer or char variable against a
+//  literal, normalized to `x op k` (op ∈ <, <=, >, >=).
+pub func range_bound = (int node, out int) {
+	var node2 = node
+	while (node_pool.at(node2).node_type as int) == N_grouped {
+		node2 = (node_pool.at(node2).value as int)
+	}
+	if (node_pool.at(node2).node_type as int) != N_op {
+		return 0
+	}
+	const o = node2
+	if !list_of(N_986, N_987, N_988, N_989).contains(operation_node_pool.at(o).op) {
+		return 0
+	}
+	const int lv = node_pool.at(o).left_value
+	const int rv = node_pool.at(o).right_value
+	if (node_pool.at(lv).node_type as int) != N_value || (node_pool.at(rv).node_type as int) != N_value {
+		return 0
+	}
+	const l_lit = scalar_literal(lv) != 0
+	const r_lit = scalar_literal(rv) != 0
+	if l_lit == r_lit {
+		return 0
+	}
+	const var_node = (if l_lit -> rv else -> lv)
+	if !regexes.test(
+		regex(98, "^[A-Za-z_]\\w*$", ""),
+		strs.text(node_pool.at(var_node).value_text),
+	) || (node_pool.at(var_node).value_text as int) == N_self {
+		return 0
+	}
+	const type_ = type_from_value_node__build_c_type_from_value_node(var_node)
+	if type_ == 0 || type_pool.at(type_).is_nullable || is_float_type__build_aarch64_build_operation_node(var_node) || !is_scalar_type(type_pool.at(type_).name) {
+		return 0
+	}
+	const k = scalar_literal((if l_lit -> lv else -> rv))
+	if k == 0 {
+		return 0
+	}
+	return make_name_node_op_rec(
+		name = (node_pool.at(var_node).value_text as int),
+		node = var_node,
+		op = (if l_lit -> dicts.get_id(
+			SWAPPED_CMP,
+			operation_node_pool.at(o).op,
+		) else -> (operation_node_pool.at(o).op as int)),
+		k = k,
+	)
+}
+
+// Range tests on one variable fold to a single unsigned compare, as C
+// compilers do: `x >= lo && x <= hi` is `(x - lo) <=u (hi - lo)` for every
+// 64-bit x (the subtraction wraps values below lo past hi - lo), and
+// `x < lo || x > hi` is its negation. Bounds are literals with
+// 0 ≤ lo ≤ hi and both differences encodable as 12-bit immediates.
+pub func emit_range_cond_branch = (int op_node, string target, bool on_true, int status, out bool) {
+	var kept = 0
+	var kept2 = 0
+	var kept3 = 0
+	var kept4 = 0
+	const a = range_bound(node_pool.at(op_node).left_value)
+	const b = range_bound(node_pool.at(op_node).right_value)
+	if a == 0 || b == 0 || (name_node_op_rec_pool.at(a).name as int) != (name_node_op_rec_pool.at(b).name as int) {
+		return false
+	}
+	// Inclusive bounds: `x > k` is `x >= k + 1`, `x < k` is `x <= k - 1`.
+	var lo = 0
+	var hi = 0
+	if (operation_node_pool.at(op_node).op as int) == N_985 {
+		lo = (if keep(
+			ref kept,
+			emit_range_cond_branch__lower(a, a),
+		) != 0 -> kept else -> emit_range_cond_branch__lower(a, b))
+		hi = (if keep(
+			ref kept2,
+			emit_range_cond_branch__upper(a, a),
+		) != 0 -> kept2 else -> emit_range_cond_branch__upper(a, b))
+		if emit_range_cond_branch__lower(a, a) != 0 && emit_range_cond_branch__lower(a, b) != 0 {
+			return false
+		}
+	} else {
+		// `x < lo || x > hi`: the outside of [lo, hi].
+		if emit_range_cond_branch__below(a, a) != 0 && emit_range_cond_branch__below(a, b) != 0 {
+			return false
+		}
+		lo = (if keep(
+			ref kept3,
+			emit_range_cond_branch__below(a, a),
+		) != 0 -> kept3 else -> emit_range_cond_branch__below(a, b))
+		hi = (if keep(
+			ref kept4,
+			emit_range_cond_branch__above(a, a),
+		) != 0 -> kept4 else -> emit_range_cond_branch__above(a, b))
+	}
+	if lo == 0 || hi == 0 || big_compare(
+		lo,
+		big("0"),
+	) < 0 || big_compare(hi, lo) < 0 || big_compare(lo, big("4095")) > 0 || big_compare(big_sub(hi, lo), big("4095")) > 0 {
+		return false
+	}
+	const unsigned_ = is_unsigned_type(name_node_op_rec_pool.at(a).node)
+	if !unsigned_ && big_compare(hi, big("0x7fffffffffffffff")) > 0 {
+		return false
+	}
+	build_operand(name_node_op_rec_pool.at(a).node, "x1", status)
+	ensure_newline(status)
+	if big_compare(lo, big("0")) > 0 {
+		emit_asm(status, "sub x1, x1, #\{big_text(lo)}\n")
+	}
+	emit_asm(status, "cmp x1, #\{big_text(big_sub(hi, lo))}\n")
+	// In range ⇔ `ls`; the `||` form is true outside the range.
+	const in_range = (if (operation_node_pool.at(op_node).op as int) == N_985 -> on_true else -> !on_true)
+	emit_asm(status, "b.\{(if in_range -> "ls" else -> "hi")} \{target}\n")
+	return true
+}
+
+pub func emit_range_cond_branch__lower = (int a, int r, out int) {
+	return (if (name_node_op_rec_pool.at(r).op as int) == N_989 -> (name_node_op_rec_pool.at(r).k as int) else -> (if (name_node_op_rec_pool.at(r).op as int) == N_988 -> big_add(
+		name_node_op_rec_pool.at(r).k,
+		big("1"),
+	) else -> 0))
+}
+
+pub func emit_range_cond_branch__upper = (int a, int r, out int) {
+	return (if (name_node_op_rec_pool.at(r).op as int) == N_987 -> (name_node_op_rec_pool.at(r).k as int) else -> (if (name_node_op_rec_pool.at(r).op as int) == N_986 -> big_sub(
+		name_node_op_rec_pool.at(r).k,
+		big("1"),
+	) else -> 0))
+}
+
+pub func emit_range_cond_branch__below = (int a, int r, out int) {
+	return (if (name_node_op_rec_pool.at(r).op as int) == N_986 -> (name_node_op_rec_pool.at(r).k as int) else -> (if (name_node_op_rec_pool.at(r).op as int) == N_987 -> big_add(
+		name_node_op_rec_pool.at(r).k,
+		big("1"),
+	) else -> 0))
+}
+
+pub func emit_range_cond_branch__above = (int a, int r, out int) {
+	return (if (name_node_op_rec_pool.at(r).op as int) == N_988 -> (name_node_op_rec_pool.at(r).k as int) else -> (if (name_node_op_rec_pool.at(r).op as int) == N_989 -> big_sub(
+		name_node_op_rec_pool.at(r).k,
+		big("1"),
+	) else -> 0))
+}
+
+// `i >= 0 && i < buf.cap` → `cmp i, cap; b.lo` (and `i < 0 || i >= buf.cap`
+// → the same compare, branching on `hs`), when the bound is provably
+// non-negative — see bounds_fold.ts for the equivalence and the guarantee.
+// Operands build like the direct-branch fast path (the bound first, then
+// the plain index variable, which can't clobber x2).
+pub func emit_bounds_cond_branch = (
+	int op_node,
+	string target,
+	bool on_true,
+	int status,
+	out bool
+) {
+	const m = match_bounds_test(op_node, status)
+	if m == 0 {
+		return false
+	}
+	build_operand(bounds_test_pool.at(m).bound, "x2", status)
+	ensure_newline(status)
+	build_operand(bounds_test_pool.at(m).index, "x1", status)
+	ensure_newline(status)
+	emit_asm(status, "cmp x1, x2\n")
+	// In range ⇔ `lo`; the `||` form is true outside the range.
+	const in_range = (if (operation_node_pool.at(op_node).op as int) == N_985 -> on_true else -> !on_true)
+	emit_asm(status, "b.\{(if in_range -> "lo" else -> "hs")} \{target}\n")
+	return true
+}
+
+// Literal fast path for emit_cond_branch: a plain scalar value against an
+// integer or char literal (either side) branches straight off the value's register
+// instead of materializing a 0/1 and testing it. The value path compares
+// `cmp x1, x2` with the literal sign-extended into x2; these forms set the
+// same flags (or test the same bit) for the condition used:
+//   - `== 0` / `!= 0`        → `cbz` / `cbnz`
+//   - 0 ≤ k ≤ 4095           → `cmp x1, #k`
+//   - −4095 ≤ k < 0 (signed) → `cmn x1, #−k` (only C differs from the
+//     `cmp` form, and no signed or equality condition reads C)
+// Anything else returns false and takes the general path. (No `tbz`/`tbnz`
+// sign test: several asm passes don't treat them as branches — asm_opt's
+// store sinking, coalescing, liveness — so they stay unemitted.)
+pub func emit_literal_cond_branch = (
+	int op_node,
+	string target,
+	bool on_true,
+	int status,
+	bool left_scalar,
+	bool right_scalar,
+	out bool
+) {
+	const int lv = node_pool.at(op_node).left_value
+	const int rv = node_pool.at(op_node).right_value
+	if (node_pool.at(lv).node_type as int) != N_value || (node_pool.at(rv).node_type as int) != N_value {
+		return false
+	}
+	const l_lit = scalar_literal(lv) != 0
+	const r_lit = scalar_literal(rv) != 0
+	if l_lit == r_lit {
+		return false
+	}
+	const value_node = (if l_lit -> rv else -> lv)
+	if !(if l_lit -> right_scalar else -> left_scalar) {
+		return false
+	}
+	const type_ = type_from_value_node__build_c_type_from_value_node(value_node)
+	if type_ == 0 || type_pool.at(type_).is_nullable || is_float_type__build_aarch64_build_operation_node(value_node) {
+		return false
+	}
+	const big_ = scalar_literal((if l_lit -> lv else -> rv))
+	if big_ == 0 {
+		return false
+	}
+	if big_compare(big_, big("4095")) > 0 || big_compare(big_, big_negate(big("4095"))) < 0 {
+		return false
+	}
+	const k = big_to_number(big_)
+	const op = (if l_lit -> strs.text(dicts.get_id(
+		SWAPPED_CMP,
+		operation_node_pool.at(op_node).op,
+	)).copy() else -> strs.text(operation_node_pool.at(op_node).op).copy())
+	const unsigned_ = is_unsigned_type(value_node)
+	if k < 0 && unsigned_ {
+		return false
+	}
+	build_operand(value_node, "x1", status)
+	ensure_newline(status)
+	if k == 0 && (op == "==" || op == "!=") {
+		const branch_if_zero = (op == "==") == on_true
+		emit_asm(status, "\{(if branch_if_zero -> "cbz" else -> "cbnz")} x1, \{target}\n")
+		return true
+	}
+	emit_asm(status, (if k < 0 -> "cmn x1, #\{(0 - k)}\n" else -> "cmp x1, #\{k}\n"))
+	const cond = map_cmp(strs.find_place(op), unsigned_)
+	emit_asm(
+		status,
+		"b.\{(if on_true -> cond.copy() else -> invert_cond(strs.find_place(cond)))} \{target}\n",
+	)
+	return true
+}
+
+pub func is_comparison = (int op, out bool) {
+	return list_of(N_988, N_986, N_990, N_991, N_989, N_987).contains(op)
+}
+
+// Strip parenthesized wrappers: `(a < b)` parses to grouped(op).
+pub func unwrap_grouped__build_aarch64_build_operation_node = (int node, out int) {
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		return unwrap_grouped__build_aarch64_build_operation_node(node_pool.at(node).value)
+	}
+	return node
+}
+
+// Whether a condition can be materialized as a single `cset` by
+// emit_cond_cset: a comparison over two plain scalar value nodes (the
+// same gate emit_cond_branch's direct-branch fast path uses), optionally
+// negated by `!`. Compound conditions (`&&`/`||`), float comparisons,
+// literal-vs-literal (constant fold), and every special lowering
+// (struct equality, enum tags, nullable null-checks, strings) reject.
+pub func cond_is_cset_eligible = (int node, out bool) {
+	var kept = ""
+	var kept2 = ""
+	const n = unwrap_grouped__build_aarch64_build_operation_node(node)
+	if (node_pool.at(n).node_type as int) != N_op {
+		return false
+	}
+	const op_node = n
+	if (operation_node_pool.at(op_node).op as int) == N_1028 {
+		const inner = (if node_pool.at(op_node).left_value != 0 -> (node_pool.at(op_node).left_value as int) else -> (node_pool.at(op_node).right_value as int))
+		return inner != 0 && cond_is_cset_eligible(inner)
+	}
+	if !is_comparison(operation_node_pool.at(op_node).op) {
+		return false
+	}
+	const int lv = node_pool.at(op_node).left_value
+	const int rv = node_pool.at(op_node).right_value
+	if lv == 0 || rv == 0 {
+		return false
+	}
+	const lu = unwrap_grouped__build_aarch64_build_operation_node(lv)
+	const ru = unwrap_grouped__build_aarch64_build_operation_node(rv)
+	if (node_pool.at(lu).node_type as int) != N_value || (node_pool.at(ru).node_type as int) != N_value {
+		return false
+	}
+	if is_float_type__build_aarch64_build_operation_node(lu) || is_float_type__build_aarch64_build_operation_node(ru) {
+		return false
+	}
+	if !is_scalar_type((if keep_some(
+		ref kept,
+		strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(lu)).name),
+	) -> strs.find_place(kept) else -> 1)) {
+		return false
+	}
+	if !is_scalar_type((if keep_some(
+		ref kept2,
+		strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(ru)).name),
+	) -> strs.find_place(kept2) else -> 1)) {
+		return false
+	}
+	// Literal-vs-literal keeps the constant-fold path.
+	if is_int_literal(strs.text(node_pool.at(lu).value_text)) && is_int_literal(strs.text(node_pool.at(ru).value_text)) {
+		return false
+	}
+	return true
+}
+
+// Materialize a comparison into `cset x0, cc` with no branch — the
+// value-path analog of emit_cond_branch's direct-branch fast path, with
+// identical operand evaluation (right→x2, left→x1, spill-order
+// elimination, unsigned condition codes). Precondition:
+// cond_is_cset_eligible(node) returned true ( ASM_PLAN_3 tranche B).
+pub func emit_cond_cset = (int node, int status, string dest_reg = "x0") {
+	const n = unwrap_grouped__build_aarch64_build_operation_node(node)
+	const op_node = n
+	if (operation_node_pool.at(op_node).op as int) == N_1028 {
+		emit_cond_cset(
+			(if node_pool.at(op_node).left_value != 0 -> (node_pool.at(op_node).left_value as int) else -> (node_pool.at(op_node).right_value as int)),
+			status,
+		)
+		emit_asm(status, "eor x0, x0, #1\n")
+		if dest_reg != "x0" {
+			emit_asm(status, "mov \{dest_reg}, x0\n")
+		}
+		return
+	}
+	const lv = unwrap_grouped__build_aarch64_build_operation_node(node_pool.at(op_node).left_value)
+	const rv = unwrap_grouped__build_aarch64_build_operation_node(node_pool.at(op_node).right_value)
+	// Spill-order elimination: complex-left builds FIRST; spill only
+	// when both sides are complex.
+	const left_simple = is_simple(lv)
+	const need_spill = !left_simple && !is_simple(rv)
+	if !left_simple {
+		build_operand(lv, "x1", status)
+		ensure_newline(status)
+		if need_spill {
+			emit_asm(status, "str x1, [sp, #-16]!\n")
+			build_operand(rv, "x1", status)
+			ensure_newline(status)
+			emit_asm(status, "mov x2, x1\n")
+			emit_asm(status, "ldr x1, [sp], #16\n")
+		} else {
+			build_operand(rv, "x2", status)
+			ensure_newline(status)
+		}
+	} else {
+		build_operand(rv, "x2", status)
+		ensure_newline(status)
+		build_operand(lv, "x1", status)
+		ensure_newline(status)
+	}
+	const unsigned_ = int_op_is_unsigned(op_node)
+	emit_asm(status, "cmp x1, x2\n")
+	emit_asm(
+		status,
+		"cset \{dest_reg}, \{map_cmp(operation_node_pool.at(op_node).op, unsigned_)}\n",
+	)
+}
+
+// Load an enum-with-data operand's case tag (the case's ordinal index) into
+// `target_reg`. A static case reference emits its index immediately; a
+// runtime enum value is built — a variable or struct-field access yields the
+// tag word directly, while constructor forms and calls leave the ADDRESS of
+// a tag+payload temp in x0 (the same convention declarations rely on), whose
+// first word is the tag.
+pub func build_enum_tag_operand = (int operand, int enum_node, string target_reg, int status) {
+	var kept = NO_INT
+	const case_name = static_enum_case(operand, enum_node, status)
+	if has_text(case_name) {
+		const idx = get_enum_case_index__find_index(
+			node_extra_pool.at(enum_node).cases_list,
+			strs.find_place(case_name),
+		)
+		// Tag VALUE = declaration index (case monos carry the base tag).
+		emit_asm(
+			status,
+			"mov \{target_reg}, #\{(if keep(ref kept, node_extra_pool.at(ints.at(node_extra_pool.at(enum_node).cases_list, idx)).tag_index) != NO_INT -> kept else -> idx)}\n",
+		)
+		return
+	}
+	var node = operand
+	while (node_pool.at(node).node_type as int) == N_grouped {
+		node = (node_pool.at(node).value as int)
+	}
+	// An enum-with-data VARIABLE reference yields the ADDRESS of its
+	// tag+payload blob (build_value_node) — same as constructor forms — so
+	// the tag is loaded through it. Params in registers hold the blob address
+	// too (by-address convention).
+	const var_name = (if (node_pool.at(node).node_type as int) == N_value -> strs.text(node_pool.at(node).value_text).copy() else -> NO_STR.copy())
+	const is_enum_var = var_name != NO_STR && ((type_pool.at((node_pool.at(node).type_ as int)).name as int) == (node_pool.at(enum_node).name as int) || build_enum_tag_operand__some(
+		status_pool.at(status).scoped_declarations,
+		strs.find_place(var_name),
+		enum_node,
+	))
+	const yields_address = (node_pool.at(node).node_type as int) == N_func_call || ((node_pool.at(node).node_type as int) == N_value && node_extra_pool.at(node).is_enum_shorthand) || is_enum_var || ((node_pool.at(node).node_type as int) == N_access && (node_pool.at((node_pool.at(node).access as int)).node_type as int) == N_access_func)
+	build_operand(node, "x0", status)
+	ensure_newline(status)
+	switch {
+		case yields_address {
+			emit_asm(status, "ldr \{target_reg}, [x0]\n")
+		}
+		case target_reg != "x0" {
+			emit_asm(status, "mov \{target_reg}, x0\n")
+		}
+	}
+}
+
+pub func build_enum_tag_operand__some = (int list, int var_name, int enum_node, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if var_name == (node_pool.at(d).name as int) && (type_pool.at((node_pool.at(d).type_ as int)).name as int) == (node_pool.at(enum_node).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func map_cmp = (int op, bool unsigned_ = false, out string) {
+	if unsigned_ {
+		match op {
+			case N_988 {
+				return "hi"
+			}
+			case N_986 {
+				return "lo"
+			}
+			case N_990 {
+				return "eq"
+			}
+			case N_991 {
+				return "ne"
+			}
+			case N_989 {
+				return "hs"
+			}
+			case N_987 {
+				return "ls"
+			}
+			case _ {
+				return "eq"
+			}
+		}
+	}
+	match op {
+		case N_988 {
+			return "gt"
+		}
+		case N_986 {
+			return "lt"
+		}
+		case N_990 {
+			return "eq"
+		}
+		case N_991 {
+			return "ne"
+		}
+		case N_989 {
+			return "ge"
+		}
+		case N_987 {
+			return "le"
+		}
+		case _ {
+			return "eq"
+		}
+	}
+	return NO_STR.copy()
+}
+
+// The literal divisor of an integer `/` or `%` (`n / 10`) that
+// emit_constant_divide may replace with a reciprocal multiply. Not for
+// int32/uint32, which divide in w registers.
+pub func literal_divisor = (int node, out int) {
+	var kept = 0
+	if (operation_node_pool.at(node).op as int) != N_992 && (operation_node_pool.at(node).op as int) != N_993 {
+		return 0
+	}
+	if is_float_type__build_aarch64_build_operation_node(node) || is_float_type__build_aarch64_build_operation_node(node_pool.at(node).left_value) || is_float_type__build_aarch64_build_operation_node(node_pool.at(node).right_value) {
+		return 0
+	}
+	if has_text(w32_divide_type(node)) {
+		return 0
+	}
+	const int right = node_pool.at(node).right_value
+	if (node_pool.at(right).node_type as int) != N_value {
+		return 0
+	}
+	const int known_ = value_node_pool.at(right).const_int
+	if known_ != 0 {
+		return known_
+	}
+	const int text_place = node_pool.at(right).value_text
+	const text = strs.text(text_place).copy()
+	if text_place == 0 || !is_int_literal(text) {
+		return 0
+	}
+	return (if keep(ref kept, parse_int_literal_bigint(text)) != 0 -> kept else -> 0)
+}
+
+pub func map_op = (int op, bool unsigned_ = false, out string) {
+	match op {
+		case N_840 {
+			return "add"
+		}
+		case N_841 {
+			return "sub"
+		}
+		case N_981 {
+			return "mul"
+		}
+		case N_992 {
+			return (if unsigned_ -> "udiv" else -> "sdiv")
+		}
+		case N_993 {
+			return "mod"
+		}
+		case N_1023 {
+			return "lsl"
+		}
+		case N_1024 {
+			return (if unsigned_ -> "lsr" else -> "asr")
+		}
+		case N_1025 {
+			return "and"
+		}
+		case N_1026 {
+			return "orr"
+		}
+		case N_1027 {
+			return "eor"
+		}
+		case _ {
+			return "add"
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func emit_immediate__build_aarch64_build_operation_node = (
+	string target_reg,
+	string value,
+	int status
+) {
+	// Normalise any integer literal (hex/oct/bin/decimal, optional sign) to a
+	// decimal string — the aarch64 assembler only accepts decimal immediates
+	// (or a quoted `=N` literal-pool load), not `#0x..`/`#0o..`/`#0b..`. Use
+	// BigInt for the magnitude check so large 64-bit constants aren't rounded
+	// by JS's double (and so `parseInt(.., 10)` doesn't mis-parse hex as 0).
+	const dec = to_decimal_string(value)
+	const n = parse_int_literal_bigint(value)
+	if n != 0 && big_compare(n, big("0")) >= 0 && big_compare(n, big("65535")) <= 0 {
+		emit_asm(status, "mov \{target_reg}, #\{dec}\n")
+	} else {
+		emit_asm(status, "ldr \{target_reg}, =\{dec}\n")
+	}
+}
+
+pub func build_operand = (int node, string target_reg, int status) {
+	var kept = 0
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int raw_value_place = node_pool.at(node).value_text
+		const raw_value = strs.text(raw_value_place).copy()
+		// Bare `self` keyword only — see build_value_node.
+		const value = (if raw_value_place == N_self -> "_self" else -> raw_value.copy())
+		if value == "true" || value == "false" {
+			emit_immediate__build_aarch64_build_operation_node(
+				target_reg,
+				(if value == "true" -> "1" else -> "0"),
+				status,
+			)
+			return
+		}
+		if is_int_literal(value) {
+			emit_immediate__build_aarch64_build_operation_node(target_reg, value, status)
+			return
+		}
+		// Full-unroll index substitution (ASM_PLAN_2 tranche E): an
+		// induction read inside an unrolled copy is a compile-time
+		// constant (checked before the promoted lookup — the induction's
+		// register still holds its pre-loop init during emission).
+		const const_idx = (if raw_value_place != 0 -> dicts.number_id(
+			status_pool.at(status).induction_const,
+			raw_value_place,
+		) else -> NO_INT)
+		if const_idx != NO_INT {
+			emit_immediate__build_aarch64_build_operation_node(target_reg, "\{const_idx}", status)
+			return
+		}
+		// Promoted-operand direct-source (ASM_PLAN_2 tranche D): an integer
+		// variable living in a promoted x-register is read IN PLACE — one
+		// `mov` (or none when the target IS the register) instead of the
+		// `mov x0, xN; mov target, x0` double shuffle. Kills the per-
+		// iteration register shuffling in every loop condition and update.
+		if !dicts.has_id(
+			status_pool.at(status).function_param_regs,
+			raw_value_place,
+		) && !dicts.has_id(status_pool.at(status).function_param_regs, strs.find_place(value)) {
+			const promoted_place = dicts.get_id(
+				status_pool.at(status).register_allocations,
+				raw_value_place,
+			)
+			const promoted = strs.text(promoted_place).copy()
+			if has_name(promoted_place) && promoted.starts_with("x") {
+				if promoted != target_reg {
+					emit_asm(status, "mov \{target_reg}, \{promoted}\n")
+				}
+				return
+			}
+		}
+		const paramReg_place = dicts.get_id(
+			status_pool.at(status).function_param_regs,
+			strs.find_place(value),
+		)
+		const paramReg = strs.text(paramReg_place).copy()
+		if has_name(paramReg_place) {
+			switch {
+				case dicts.has_id(
+					status_pool.at(status).function_param_vars,
+					strs.find_place(value),
+				) || dicts.has_id(status_pool.at(status).function_ref_params, strs.find_place(value)) {
+					const int param_type_name = type_pool.at((node_pool.at(node).type_ as int)).name
+					// A trait-typed value is a POINTER (vtable-bearing instance),
+					// exactly like a class — the register holds the value itself,
+					// so it moves verbatim; only non-class/non-trait var/ref
+					// params ride the pointer-to-storage dereference.
+					const is_class = (if keep(
+						ref kept,
+						(if has_name(param_type_name) -> is_class_type__find(structs_named(
+							status_pool.at(status).structs,
+							param_type_name,
+						)) else -> 0),
+					) != 0 -> mixed.node(kept) else -> mixed.flag(!(!has_name(param_type_name)) && build_value_node__build_aarch64_build_value_node__find_2(status_pool.at(status).traits, param_type_name) != 0))
+					if mixed.truthy(is_class) {
+						if paramReg != target_reg {
+							emit_asm(status, "mov \{target_reg}, \{paramReg}\n")
+						}
+					} else {
+						emit_asm(status, "ldr \{target_reg}, [\{paramReg}]\n")
+					}
+				}
+				case paramReg != target_reg {
+					emit_asm(status, "mov \{target_reg}, \{paramReg}\n")
+				}
+			}
+			return
+		}
+		{
+			const slot_offset = dicts.number_id(
+				status_pool.at(status).stack_offsets,
+				strs.find_place(value),
+			)
+			const int vtype = node_pool.at(node).type_
+			const type_name_ = (if has_name(type_pool.at(vtype).name) -> strs.text(type_pool.at(vtype).name).copy() else -> "")
+			if slot_offset != NO_INT && type_is_array(vtype) != TRI_TRUE && type_name_ != "string" && type_name_ != "func" && !dicts.has_id(
+				status_pool.at(status).function_ref_params,
+				raw_value_place,
+			) && !dicts.has_id(status_pool.at(status).function_ref_params, strs.find_place(value)) && !dicts.has_id(status_pool.at(status).class_vars, raw_value_place) && !dicts.has_id(status_pool.at(status).class_vars, strs.find_place(value)) && !dicts.has_id(status_pool.at(status).register_allocations, raw_value_place) && !dicts.has_id(status_pool.at(status).register_allocations, strs.find_place(value)) && build_value_node__build_aarch64_build_value_node__find_3(status_pool.at(status).enums, strs.find_place(type_name_)) == 0 {
+				const size = aarch64_size(strs.find_place(type_name_))
+				const signed_ = is_signed_type(strs.find_place(type_name_))
+				switch {
+					case size == 1 {
+						emit_asm(
+							status,
+							(if signed_ -> "ldrsb \{target_reg}, [x29, #\{slot_offset}]\n" else -> "ldrb \{text_replace(target_reg, "x", "w")}, [x29, #\{slot_offset}]\n"),
+						)
+					}
+					case size == 2 {
+						emit_asm(
+							status,
+							(if signed_ -> "ldrsh \{target_reg}, [x29, #\{slot_offset}]\n" else -> "ldrh \{text_replace(target_reg, "x", "w")}, [x29, #\{slot_offset}]\n"),
+						)
+					}
+					case size == 4 {
+						emit_asm(
+							status,
+							(if signed_ -> "ldrsw \{target_reg}, [x29, #\{slot_offset}]\n" else -> "ldr \{text_replace(target_reg, "x", "w")}, [x29, #\{slot_offset}]\n"),
+						)
+					}
+					case _ {
+						emit_asm(status, "ldr \{target_reg}, [x29, #\{slot_offset}]\n")
+					}
+				}
+				return
+			}
+		}
+		const char_code = decode_char_literal(value)
+		if char_code != NO_INT {
+			if char_code <= 65535 {
+				emit_asm(status, "mov \{target_reg}, #\{char_code}\n")
+			} else {
+				emit_asm(status, "ldr \{target_reg}, =\{char_code}\n")
+			}
+			return
+		}
+		if value.starts_with("\"") {
+			const label = "_str_op_\{bump(ref string_counter__build_aarch64_build_operation_node, 1)}"
+			const unused = dicts.set_id(
+				status_pool.at(status).strings,
+				strs.place(label),
+				strs.place(value),
+			)
+			// Fat-string literal: emit the (ptr, len) pair.
+			emit_asm(status, "adr \{target_reg}, \{label}\n")
+			const n = digits_value(text_substring(target_reg, 1), 10)
+			emit_asm(status, "mov x\{n + 1}, #\{string_literal_length(value)}\n")
+			return
+		}
+	}
+	// Single-field direct-source (tranche H): `x.field` off a named receiver
+	// loads straight into the target register — no x0 round-trip. Every
+	// special-cased shape is rejected inside the helper and falls back to
+	// build_node unchanged.
+	if emit_direct_field_load(node, target_reg, status) {
+		return
+	}
+	build_node__build_aarch64_build_node(node, status)
+	if target_reg != "x0" {
+		ensure_newline(status)
+		emit_asm(status, "mov \{target_reg}, x0\n")
+	}
+}
+
+pub func is_simple = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_value
+}
+
+pub func is_float_type__build_aarch64_build_operation_node = (int node, out bool) {
+	const type_ = type_from_value_node__build_c_type_from_value_node(node)
+	return is_float_type((if has_name(type_pool.at(type_).name) -> (type_pool.at(type_).name as int) else -> 1))
+}
+
+pub func is_unsigned_type = (int node, out bool) {
+	const type_ = type_from_value_node__build_c_type_from_value_node(node)
+	return is_unsigned_int_type((if has_name(type_pool.at(type_).name) -> (type_pool.at(type_).name as int) else -> 1))
+}
+
+// Kill switch for the 32-bit `sdiv`/`udiv` form of int32/uint32 `/` and `%`.
+pub func set_w32_divide_enabled = (bool enabled_) {
+	w32_divide_on = enabled_
+}
+
+// The 32-bit division form: an int32/uint32 `/` or `%` whose operands are
+// both 32-bit-or-narrower ints divides in w registers (`sdiv w3, w1, w2`),
+// which is cheaper than the 64-bit form. Sub-word operands ride x
+// registers in their canonical form (sign-extended when signed,
+// zero-extended when unsigned), so the low 32 bits ARE the operands and
+// the 32-bit quotient is the 64-bit one — wrapped, for `INT32_MIN / -1`.
+// Returns the result type (the caller re-canonicalizes an int32 result
+// with `sxtw`; a w write already zero-extends a uint32 one), or undefined
+// when the operand types can't be established as 32-bit — then the 64-bit
+// form stays.
+pub func w32_divide_type = (int node, out string) {
+	var kept = ""
+	if !w32_divide_on || ((operation_node_pool.at(node).op as int) != N_992 && (operation_node_pool.at(node).op as int) != N_993) {
+		return NO_STR.copy()
+	}
+	const int result_place = type_pool.at((node_pool.at(node).type_ as int)).name
+	const result = strs.text(result_place).copy()
+	if result_place != N_int32 && result_place != N_uint32 {
+		return NO_STR.copy()
+	}
+	const list = list_of(node_pool.at(node).left_value, node_pool.at(node).right_value)
+	var i = 0
+	while i < list.length; i += 1 {
+		const side = list.at_or(i, 0)
+		if side == 0 {
+			return NO_STR.copy()
+		}
+		const info = get_built_in_type((if keep_some(
+			ref kept,
+			strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(side)).name),
+		) -> strs.find_place(kept) else -> 1))
+		if info == 0 || (built_in_type_info_pool.at(info).kind as int) != N_int || (if built_in_type_info_pool.at(info).bytes != NO_INT -> built_in_type_info_pool.at(info).bytes else -> 8) > 4 {
+			return NO_STR.copy()
+		}
+	}
+	return result.copy()
+}
+
+// `xN` → `wN` (operands of the 32-bit division form).
+pub func w_view = (string reg, out string) {
+	return "w\{text_slice(reg, 1)}"
+}
+
+// Register width of an integer operand's type.
+pub func int_operand_bits = (int node, out int) {
+	var kept = ""
+	var kept2 = NO_INT
+	return (if keep(
+		ref kept2,
+		type_bits((if keep_text(
+			ref kept,
+			strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(node)).name),
+		) -> strs.find_place(kept) else -> 1)),
+	) != 0 -> kept2 else -> 64)
+}
+
+pub func is_nonneg_int_literal = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) != N_value {
+		return false
+	}
+	const int value_place = node_pool.at(node).value_text
+	const value = strs.text(value_place).copy()
+	if value_place == 0 || !is_int_literal(value) {
+		return false
+	}
+	const big_ = parse_int_literal_bigint(value)
+	return big_ != 0 && big_ != 0 && big_compare(big_, big("0")) >= 0
+}
+
+// Whether an integer op's signedness-sensitive instruction (`/`, `%`, `>>`,
+// an ordering compare) takes the unsigned form. Same-signedness operands
+// decide it outright. A MIXED pair follows C's usual arithmetic conversions
+// (which the C backend gets for free), so the two backends agree:
+//
+// - `>>`: only the shifted value's type matters (asr vs lsr).
+// - a non-negative literal reads the same either way: the other side
+//   decides (`u32 / 10` keeps udiv).
+// - an unsigned operand of 16 bits or fewer — or a uint32 against a 64-bit
+//   signed one — converts to the signed type, so the op is signed. Both
+//   values sit exactly in 64-bit registers (zero- / sign-extended), so the
+//   signed 64-bit instruction gives the exact result (`int32 -100 /
+//   uint16 7` is -14; it used to pick udiv).
+// - otherwise (uint32 vs a 32-bit-or-narrower signed type, uint64 vs any
+//   signed type) C goes unsigned, and so does this.
+// Whether a `/` or `%` may take the unsigned form: an unsigned op, or a
+// signed 64-bit one whose dividend is known non-negative (utils/int_ranges)
+// and whose divisor is a positive constant, where both give the same
+// result. An `lsr` or `and` then replaces the signed fix-ups.
+pub func divide_is_unsigned = (int op, int status, out bool) {
+	if int_op_is_unsigned(op) {
+		return true
+	}
+	if (operation_node_pool.at(op).op as int) != N_992 && (operation_node_pool.at(op).op as int) != N_993 {
+		return false
+	}
+	const d = literal_divisor(op)
+	if d == 0 || big_compare(d, big("0")) <= 0 {
+		return false
+	}
+	if (type_pool.at(type_from_value_node__build_c_type_from_value_node(op)).name as int) != N_int {
+		return false
+	}
+	return int_nonneg(node_pool.at(op).left_value, status_pool.at(status).current_function)
+}
+
+pub func int_op_is_unsigned = (int op, out bool) {
+	const left_unsigned = is_unsigned_type(node_pool.at(op).left_value)
+	if (operation_node_pool.at(op).op as int) == N_1024 {
+		return left_unsigned
+	}
+	const right_unsigned = is_unsigned_type(node_pool.at(op).right_value)
+	if left_unsigned == right_unsigned {
+		return left_unsigned
+	}
+	const parts_ = (if left_unsigned -> new_tuple_hh(
+		node_pool.at(op).left_value,
+		node_pool.at(op).right_value,
+	) else -> new_tuple_hh(node_pool.at(op).right_value, node_pool.at(op).left_value))
+	const int u_side = tuple_hh_pool.at(parts_).f0
+	const int s_side = tuple_hh_pool.at(parts_).f1
+	if is_nonneg_int_literal(s_side) {
+		return true
+	}
+	const u_bits = int_operand_bits(u_side)
+	if u_bits <= 16 {
+		return false
+	}
+	if u_bits == 32 && int_operand_bits(s_side) == 64 {
+		return false
+	}
+	return true
+}
+
+// Whether an op's 64-bit register result can leave its sized integer type's
+// range, so it must be wrapped (emit_sized_wrap). `/` overflows for a signed
+// MIN / -1 (`int32 -2147483648 / -1` is 2^31 in the register) and for a
+// signed quotient in an unsigned-typed op (`uint16 / int32`, which the
+// checker accepts); `%` only for the latter.
+pub func op_result_wraps = (int op, out bool) {
+	if dicts.has_id(WRAPPING_OPS, operation_node_pool.at(op).op) {
+		return true
+	}
+	if (operation_node_pool.at(op).op as int) != N_992 && (operation_node_pool.at(op).op as int) != N_993 {
+		return false
+	}
+	const mixed_ = is_unsigned_type(node_pool.at(op).left_value) != is_unsigned_type(node_pool.at(op).right_value)
+	if mixed_ {
+		return true
+	}
+	return (operation_node_pool.at(op).op as int) == N_992 && !is_unsigned_type(node_pool.at(op).left_value)
+}
+
+pub func build_float_operand = (int node, string target_reg, int status) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int raw_place = node_pool.at(node).value_text
+		const raw = strs.text(raw_place).copy()
+		// Bare `self` keyword only — see build_value_node.
+		const value = (if raw_place == N_self -> "_self" else -> raw.copy())
+		if regexes.test(regex(34, "^(\\+|-)*\\d+.\\d+$", ""), value) {
+			const label = "_float_op_\{bump(ref string_counter__build_aarch64_build_operation_node, 1)}"
+			const data = "\{label}: .double \{value}\n.p2align 2\n"
+			if has_name(status_pool.at(status).function_return_label) {
+				if !has_text(status_pool.at(status).function_data) {
+					status_pool.edit(status).function_data = ""
+				}
+				status_pool.edit(status).function_data += data
+			} else {
+				emit_asm(status, data)
+			}
+			emit_asm(status, "adr x3, \{label}\n")
+			emit_asm(status, "ldr \{target_reg}, [x3]\n")
+			return
+		}
+		if regexes.test(regex(942, "^(\\+|-)*\\d+$", ""), value) {
+			emit_asm(status, "ldr x3, =\{to_decimal_string(value)}\n")
+			emit_asm(status, "scvtf \{target_reg}, x3\n")
+			return
+		}
+		// An inline body's float param rides an x callee-saved register as raw
+		// bits (function_param_regs). Check it BEFORE the promotion/slot fast
+		// paths — the caller's register_allocations / stack_offsets may hold a
+		// DIFFERENT variable with the same name (emit paths like this one are
+		// what made a same-named inline param alias the caller's local).
+		const param_reg_place = dicts.get_id(
+			status_pool.at(status).function_param_regs,
+			strs.find_place(value),
+		)
+		const param_reg = strs.text(param_reg_place).copy()
+		if has_name(param_reg_place) {
+			emit_asm(status, "fmov \{target_reg}, \{param_reg}\n")
+			return
+		}
+		const alloc_reg_op_place = dicts.get_id(
+			status_pool.at(status).register_allocations,
+			strs.find_place(value),
+		)
+		const alloc_reg_op = strs.text(alloc_reg_op_place).copy()
+		if has_name(alloc_reg_op_place) {
+			emit_asm(status, "fmov \{target_reg}, \{alloc_reg_op}\n")
+			return
+		}
+		const offset = dicts.number_id(status_pool.at(status).stack_offsets, strs.find_place(value))
+		if offset != NO_INT {
+			// A `ref`-bound local's slot holds a POINTER to the aliased slot
+			// (the element borrow) — load the pointer, then the value through
+			// it. The plain slot load would read the pointer's bits as the
+			// float.
+			if dicts.has_id(status_pool.at(status).function_ref_params, strs.find_place(value)) {
+				emit_asm(status, "ldr x9, [x29, #\{offset}]\n")
+				emit_asm(status, "ldr \{target_reg}, [x9]\n")
+				return
+			}
+			emit_asm(status, "ldr \{target_reg}, [x29, #\{offset}]\n")
+			return
+		}
+	}
+	const child_is_float = is_float_type__build_aarch64_build_operation_node(node)
+	if child_is_float {
+		status_pool.edit(status).float_result_in_d0 = true
+	}
+	build_node__build_aarch64_build_node(node, status)
+	ensure_newline(status)
+	if child_is_float && !status_pool.at(status).float_result_in_d0 {
+		if target_reg != "d0" {
+			emit_asm(status, "fmov \{target_reg}, d0\n")
+		}
+	} else {
+		status_pool.edit(status).float_result_in_d0 = false
+		emit_asm(status, "fmov \{target_reg}, x0\n")
+	}
+}
+
+pub func map_float_op = (int op, out string) {
+	match op {
+		case N_840 {
+			return "fadd"
+		}
+		case N_841 {
+			return "fsub"
+		}
+		case N_981 {
+			return "fmul"
+		}
+		case N_992 {
+			return "fdiv"
+		}
+		case _ {
+			return "fmul"
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func is_struct_type__build_aarch64_build_operation_node = (int node, int status, out bool) {
+	const type_ = type_from_value_node__build_c_type_from_value_node(node)
+	return branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	)) != 0
+}
+
+pub func build_operator_operand = (int node, string target_reg, int status) {
+	if (node_pool.at(node).node_type as int) == N_value && is_struct_type__build_aarch64_build_operation_node(
+		node,
+		status,
+	) {
+		const name = strs.text(node_pool.at(node).value_text).copy()
+		emit_var_address(status, target_reg, name)
+		return
+	}
+	// A struct/class field access operand (e.g. `self.funds`) must be passed by
+	// address — build_operand would load its first word as a value.
+	if (node_pool.at(node).node_type as int) == N_access && is_struct_type__build_aarch64_build_operation_node(
+		node,
+		status,
+	) {
+		emit_address_of(node, status)
+		ensure_newline(status)
+		if target_reg != "x0" {
+			emit_asm(status, "mov \{target_reg}, x0\n")
+		}
+		return
+	}
+	build_operand(node, target_reg, status)
+}
+
+// Emit a nullable-chain hop's null indicator into `x1` (nonzero = non-null):
+//  the in-band ptr half for strings, the `_has` companion word otherwise.
+pub func load_null_hop = (int hop, int _status, out bool) {
+	const t = type_from_value_node__build_c_type_from_value_node(hop)
+	if type_pool.at(t).is_nullable_array {
+		return true
+	}
+	// Only NULLABLE hops carry a condition (a non-nullable member's chain
+	// result is null exactly when an earlier hop is, already tested).
+	if !type_pool.at(t).is_nullable {
+		return false
+	}
+	return true
+}
+
+pub func emit_null_hop = (int hop, int status) {
+	const t = type_from_value_node__build_c_type_from_value_node(hop)
+	// A nullable heap array (in-band null pointer) or a nullable string (the
+	// in-band ptr half) loads its pointer word.
+	// A trait handle is an in-band null pointer too.
+	const trait_handle = !(!type_pool.at(t).is_nullable) && !type_pool.at(t).is_ref && type_owns_heap__some(
+		status_pool.at(status).traits,
+		t,
+	)
+	if type_pool.at(t).is_nullable_array || (type_pool.at(t).is_nullable && (type_pool.at(t).name as int) == N_string) || trait_handle {
+		build_operand(hop, "x1", status)
+		ensure_newline(status)
+	} else {
+		load_nullable_has(hop, "x1", status)
+	}
+}
+
+// Branch to `fail_label` when the chain has a null hop (all hops tested in
+//  order; hop paths are pure, so re-reading them is safe).
+pub func emit_null_hop_tests = (int hops, string fail_label, int status) {
+	var i = 0
+	while i < ints.length(hops); i += 1 {
+		const hop = ints.at(hops, i)
+		if !load_null_hop(hop, status) {
+			continue
+		}
+		emit_null_hop(hop, status)
+		ensure_newline(status)
+		emit_asm(status, "cmp x1, #0\n")
+		emit_asm(status, "b.eq \{fail_label}\n")
+	}
+}
+
+pub func build_operation_node__build_aarch64_build_operation_node = (int node, int status) {
+	// The assignment's destination hint belongs to THIS (root) op only: take
+	// it now, so a root that doesn't use it (`%`, a comparison, a
+	// short-circuit) can't leave it for a nested operand — `t = (t * 3 + k)
+	// % m` once emitted the inner `+` into t's register and dropped the `%`.
+	// An unused hint is re-armed afterwards: the assignment reads a hint
+	// still set as "not consumed" and emits its writeback mov.
+	const root = make_hint_used_rec_hint_used(
+		hint = (status_pool.at(status).int_dest_hint as int),
+		used = false,
+	)
+	status_pool.edit(status).int_dest_hint = 0
+	build_operation_node_root(join_nullable_operands(node, status), status, root)
+	if !hint_used_rec_pool.at(root).used && hint_used_rec_pool.at(root).hint != 0 {
+		status_pool.edit(status).int_dest_hint = ((hint_used_rec_pool.at(root).hint as int)) as int32
+	}
+	if op_result_wraps(node) {
+		// The root emits into the hint register when it took one (the same
+		// test the int direct-source path applies), else x0.
+		const dest = (if hint_used_rec_pool.at(root).used && has_name(hint_used_rec_pool.at(root).hint) && regexes.test(
+			regex(978, "^x(1[2-5]|2[3-8])$", ""),
+			strs.text(hint_used_rec_pool.at(root).hint),
+		) -> strs.text(hint_used_rec_pool.at(root).hint).copy() else -> "x0")
+		emit_sized_wrap(dest, type_pool.at((node_pool.at(node).type_ as int)).name, status)
+	}
+}
+
+// `(if c -> 0 else -> null) ?? 7`: the flag travels beside the value, so an
+// `if`/`match`/`switch` that can be null is joined into a local first.
+pub func join_nullable_operands = (int node, int status, out int) {
+	if (operation_node_pool.at(node).op as int) != N_1057 && (operation_node_pool.at(node).op as int) != N_990 && (operation_node_pool.at(node).op as int) != N_991 {
+		return node
+	}
+	const left_value = join_nullable_operands__hoist(status, node, node_pool.at(node).left_value)
+	const right_value = (if (operation_node_pool.at(node).op as int) == N_1057 -> (node_pool.at(node).right_value as int) else -> join_nullable_operands__hoist(
+		status,
+		node,
+		node_pool.at(node).right_value,
+	))
+	if left_value == (node_pool.at(node).left_value as int) && right_value == (node_pool.at(node).right_value as int) {
+		return node
+	}
+	return with_node_left_value_right_value(copy_node(node), left_value, right_value)
+}
+
+pub func join_nullable_operands__hoist = (int status, int node, int operand, out int) {
+	const type_ = (if operand != 0 -> type_from_value_node__build_c_type_from_value_node(operand) else -> 0)
+	const join_ = nullable_branch_join(type_, operand, status)
+	if join_ == 0 {
+		return operand
+	}
+	const parts_ = returned_nullable_join(node_pool.at(node).start, type_, join_, status)
+	const int statements = statements_value_rec_pool.at(parts_).statements
+	const int value = statements_value_rec_pool.at(parts_).value
+	const list = tuple_hh_as_array(statements)
+	var i = 0
+	while i < list.length; i += 1 {
+		const statement = list.at_or(i, 0)
+		build_node__build_aarch64_build_node(statement, status)
+	}
+	// `??` hands the local on; a test leaves it to its scope exit.
+	value_node_pool.edit(value).takes_temp = (operation_node_pool.at(node).op as int) == N_1057
+	return value
+}
+
+// Wrap `reg` to a sized integer type's width (SPEC "Integer Overflow"):
+// registers are 64-bit, so `uint8 200 + 100` computes 300 — a comparison or
+// a wider use would see it unless the result is narrowed here, the way a
+// store to the variable's slot narrows it.
+pub func emit_sized_wrap = (string reg, int type_name_, int status) {
+	const w = "w\{text_slice(reg, 1)}"
+	var line = NO_STR.copy()
+	match type_name_ {
+		case N_uint8 {
+			line = "and \{reg}, \{reg}, #0xFF"
+		}
+		case N_int8 {
+			line = "sxtb \{reg}, \{w}"
+		}
+		case N_uint16 {
+			line = "and \{reg}, \{reg}, #0xFFFF"
+		}
+		case N_int16 {
+			line = "sxth \{reg}, \{w}"
+		}
+		case N_uint32 {
+			line = "and \{reg}, \{reg}, #0xFFFFFFFF"
+		}
+		case N_int32 {
+			line = "sxtw \{reg}, \{w}"
+		}
+		case _ {
+		}
+	}
+	if !has_text(line) {
+		return
+	}
+	ensure_newline(status)
+	emit_asm(status, "\{line}\n")
+}
+
+pub func build_operation_node_root = (int node, int status, int root) {
+	var kept = ""
+	var kept2 = ""
+	var kept3 = ""
+	// Resolve a deferred == / != operator (set during generic-body checking
+	// when the operands were unresolved type params) against the now-concrete
+	// operand type. If the struct defines `eq`/`ne`, dispatch to it; otherwise
+	// clear the marker so the builtin comparison path handles it.
+	if struct_name_func_name_mangled_name_rec_pool.at(node_extra_pool.at(node).operator_func).deferred {
+		// After monomorphization, at least one operand has a concrete
+		// substituted type (ValueNodes are substituted; access-func results
+		// like `load_T()` may keep the generic "T"). Try both sides.
+		const left_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).left_value)
+		var struct_ = structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(left_type).name,
+		).at_or(0, 0)
+		if struct_ == 0 {
+			const right_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).right_value)
+			struct_ = structs_named(
+				status_pool.at(status).structs,
+				type_pool.at(right_type).name,
+			).at_or(0, 0)
+		}
+		const int target = struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).func_name
+		const dual = (if target == N_eq -> "ne" else -> "eq")
+		var func_ = build_operation_node_inner__find(node_extra_pool.at(struct_).functions, target)
+		var invert = false
+		if func_ == 0 && struct_ != 0 {
+			func_ = build_operation_node_inner__find_2(
+				node_extra_pool.at(struct_).functions,
+				strs.find_place(dual),
+			)
+			invert = func_ != 0
+		}
+		if func_ != 0 && struct_ != 0 {
+			put_node_operator_func(
+				node,
+				make_struct_name_func_name_mangled_name_rec_3(
+					struct_name = (node_pool.at(struct_).name as int),
+					func_name = (node_pool.at(func_).name as int),
+					invert = invert,
+				),
+			)
+		} else {
+			put_node_operator_func(node, 0)
+		}
+	}
+	if (operation_node_pool.at(node).op as int) == N_1028 {
+		// `!(a && b)` / `!(a || b)`: branch on the group like a condition
+		// (below) instead of materializing its 0/1 and inverting it.
+		var int inner = node_pool.at(node).right_value
+		while (node_pool.at(inner).node_type as int) == N_grouped {
+			inner = (node_pool.at(inner).value as int)
+		}
+		const inner_op = (if (node_pool.at(inner).node_type as int) == N_op -> strs.text(operation_node_pool.at(inner).op).copy() else -> NO_STR.copy())
+		if inner_op == "&&" || inner_op == "||" {
+			emit_logical_value(node, status)
+			return
+		}
+		build_node__build_aarch64_build_node(node_pool.at(node).right_value, status)
+		ensure_newline(status)
+		emit_asm(status, "cmp x0, #0\n")
+		emit_asm(status, "cset x0, eq\n")
+		return
+	}
+	// Unary minus: evaluate the operand into x0, then negate it.
+	if (operation_node_pool.at(node).op as int) == N_1031 {
+		build_node__build_aarch64_build_node(node_pool.at(node).right_value, status)
+		ensure_newline(status)
+		if is_float_type__build_aarch64_build_operation_node(node_pool.at(node).right_value) {
+			// A double's negation flips only the sign bit — integer `neg`
+			// (two's-complement of the bit pattern) is not that.
+			emit_asm(status, "fmov d0, x0\n")
+			emit_asm(status, "fneg d0, d0\n")
+			emit_asm(status, "fmov x0, d0\n")
+		} else {
+			emit_asm(status, "neg x0, x0\n")
+		}
+		return
+	}
+	// `!!` (result coalescing, ERRORS_PLAN): evaluate the Result once, pick
+	// the ok payload or the fallback. The Result value builds as an ADDRESS
+	// in x0 (call temps and struct locals alike); the tag word sits at +0
+	// and the payload at its layout offset. The spilled base pointer is
+	// RELOADED after the right operand's build (a call in the fallback
+	// clobbers every caller-saved register). A string payload loads as the
+	// (ptr, len) pair; a struct payload yields its address; anything else
+	// loads the slot (a `Box` payload is its pointer, so it loads too).
+	if (operation_node_pool.at(node).op as int) == N_982 {
+		const left_type2 = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).left_value)
+		const mono = (if type_pool.at(left_type2).name != 0 -> strs.text(type_pool.at(left_type2).name).copy() else -> "")
+		const found_ = find_enum_for_case("\{mono}_ok", status)
+		const ok_case = result_display_name__find(node_extra_pool.at((enum_node_case_name_rec_pool.at(found_).enum_node as int)).cases_list)
+		const field = (if keep_text(
+			ref kept,
+			(if has_name(operation_node_pool.at(node).coalesce_ok_field) -> strs.text(operation_node_pool.at(node).coalesce_ok_field).copy() else -> strs.text(node_pool.at(ints.at(
+				node_shared_pool.at(ok_case).params,
+				0,
+			)).name).copy()),
+		) -> kept.copy() else -> "value")
+		const tag_index = (if found_ != 0 -> get_enum_case_index(
+			strs.find_place(mono),
+			N_ok,
+			status,
+		) else -> 0)
+		const payload_off = get_enum_payload_offset(
+			strs.find_place(mono),
+			N_ok,
+			strs.find_place(field),
+			status,
+		)
+		// String ownership mirrors the C backend (audit-verified shapes in
+		// test/errors.test.ts): a PRODUCER arm (a call) transfers its fresh
+		// buffer; a variable read or a literal aliases its owner or rodata,
+		// so the pair is strdup'd into an independently owned copy.
+		const left_is_producer = is_owned_result(node_pool.at(node).left_value)
+		const right_is_producer = is_producer_call(mixed.node(node_pool.at(node).right_value))
+		const is_string_ = (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string
+		build_operand(node_pool.at(node).left_value, "x0", status)
+		drop_taken_temp(node_pool.at(node).left_value, status)
+		ensure_newline(status)
+		const spill = allocate_stack_space(status, 8)
+		emit_asm(status, "str x0, [x29, #\{spill}]\n")
+		emit_asm(status, "ldr w9, [x0]\n")
+		emit_asm(status, "cmp w9, #\{tag_index}\n")
+		const have_label = ".Lrcoalesce_have_\{bump(ref coalesce_counter, 1)}"
+		const done_label = ".Lrcoalesce_done_\{bump(ref coalesce_counter, 1)}"
+		emit_asm(status, "b.eq \{have_label}\n")
+		// The lowered `!! return` unwrap: the ok case is proven by the
+		// guard, so there is no fallback arm to build. An owning payload
+		// moves out (the checker stamps the hidden binding), so the
+		// binding's scope-exit reclaim must not free it too.
+		if operation_node_pool.at(node).unchecked_ok && (node_pool.at((node_pool.at(node).left_value as int)).node_type as int) == N_value && node_shared_pool.at(node_pool.at(node).left_value).is_moved {
+			if status_pool.at(status).moved == 0 {
+				status_pool.edit(status).moved = dicts.new() as int32
+			}
+			const unused = dicts.add_id(
+				status_pool.at(status).moved,
+				node_pool.at((node_pool.at(node).left_value as int)).value_text,
+			)
+		}
+		// A tuple holding strings: the binding owns every string field on
+		// both arms, so an arm copies the fields it doesn't hand over
+		// (tuple_join_copies.ts), into a slot of its own.
+		const tuple_fields = tuple_join_string_fields(node_pool.at(node).type_, status)
+		// Decided before the arms are built: building `mv s` drops `s` from
+		// the heap strings.
+		var brief1 = LentStrs(id = 0)
+		const left_copies = (if tuple_fields != 0 -> tuple_join_arm_copies(
+			node_pool.at(node).left_value,
+			tuple_fields,
+			status_pool.at(status).heap_strings,
+		) else -> brief1.hold(strs.new()))
+		var brief2 = LentStrs(id = 0)
+		const right_copies = (if tuple_fields != 0 -> tuple_join_arm_copies(
+			node_pool.at(node).right_value,
+			tuple_fields,
+			status_pool.at(status).heap_strings,
+		) else -> brief2.hold(strs.new()))
+		if !operation_node_pool.at(node).unchecked_ok {
+			// A call's Result is a temp nobody else owns: taking the fallback
+			// drops it, so an owning error payload (an `mv error` case carrying
+			// a string, say) is freed here. A variable's Result is reclaimed by
+			// its owner's scope exit instead. (The tag is already known not to
+			// be ok, and the walk is tag-guarded besides.)
+			if left_is_producer {
+				emit_asm(status, "ldr x0, [x29, #\{spill}]\n")
+				var brief3 = LentDict(id = 0)
+				emit_enum_payload_frees_at(
+					status,
+					strs.find_place(mono),
+					"x0",
+					0,
+					brief3.hold(dicts.add_id(dicts.new(), N_ok)),
+				)
+			}
+			build_operand(node_pool.at(node).right_value, "x0", status)
+			ensure_newline(status)
+			if is_string_ && !right_is_producer {
+				emit_strdup(status)
+				ensure_newline(status)
+			}
+			if tuple_fields != 0 {
+				emit_tuple_join_copy(
+					status,
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+					right_copies,
+				)
+			}
+			clear_fallback_moved_arrays(node_pool.at(node).right_value, status)
+		}
+		emit_asm(status, "b \{done_label}\n")
+		emit_asm(status, "\{have_label}:\n")
+		emit_asm(status, "ldr x9, [x29, #\{spill}]\n")
+		switch {
+			case tuple_fields != 0 && !operation_node_pool.at(node).unchecked_ok {
+				emit_asm(status, "add x0, x9, #\{payload_off}\n")
+				emit_tuple_join_copy(
+					status,
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+					left_copies,
+				)
+			}
+			case is_string_ {
+				emit_asm(status, "ldp x0, x1, [x9, #\{payload_off}]\n")
+				if !left_is_producer {
+					// ptr in x0, len rides x1 across the strdup (emit_strdup's ABI)
+					emit_strdup(status)
+				}
+			}
+			case type_is_array(node_pool.at(node).type_) == TRI_TRUE || (node_pool.at(node).type_ != 0 && !is_scalar_type(type_pool.at((node_pool.at(node).type_ as int)).name) && !is_box_type(
+				type_pool.at((node_pool.at(node).type_ as int)).name,
+				status_pool.at(status).structs,
+			) && !is_plain_enum(type_pool.at((node_pool.at(node).type_ as int)).name, status)) {
+				emit_asm(status, "add x0, x9, #\{payload_off}\n")
+			}
+			case _ {
+				emit_asm(status, "ldr x0, [x9, #\{payload_off}]\n")
+			}
+		}
+		emit_asm(status, "\{done_label}:\n")
+		// The coalesce yields an OWNED string on every arm (the alias arms
+		// strdup, the producer arms transfer) — report it so a declaration
+		// initializer marks the binding heap-owned and the scope-exit free
+		// fires (check_heap).
+		if is_string_ {
+			status_pool.edit(status).last_result_is_heap = true
+		}
+		return
+	}
+	// `!` postfix (ERRORS_PLAN): evaluate the Result once, then either
+	// RETURN the error from the enclosing function or yield the ok payload.
+	// Enum-with-data returns ride sret (the caller's x8 buffer, saved at
+	// [x29, return_buffer_stack_offset]) — the fail path writes the fail
+	// Result straight into that buffer (producer arms move the payload
+	// bytes; alias arms strdup strings), runs the destroy-walking early
+	// return (skipping the binding being initialized — its slot is empty),
+	// and branches to the return label. The ok path yields the payload with
+	// the `!!` ownership rules.
+	if (operation_node_pool.at(node).op as int) == N_1059 {
+		const left_type3 = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).left_value)
+		const mono2 = (if type_pool.at(left_type3).name != 0 -> strs.text(type_pool.at(left_type3).name).copy() else -> "")
+		const found_2 = find_enum_for_case("\{mono2}_ok", status)
+		const int enum_node = enum_node_case_name_rec_pool.at(found_2).enum_node
+		const ok_case2 = result_display_name__find(node_extra_pool.at(enum_node).cases_list)
+		const fail_case = result_display_name__find_2(node_extra_pool.at(enum_node).cases_list)
+		const ok_field = (if keep_text(
+			ref kept2,
+			(if has_name(operation_node_pool.at(node).coalesce_ok_field) -> strs.text(operation_node_pool.at(node).coalesce_ok_field).copy() else -> strs.text(node_pool.at(ints.at(
+				node_shared_pool.at(ok_case2).params,
+				0,
+			)).name).copy()),
+		) -> kept2.copy() else -> "value")
+		const fail_field = (if keep_text(
+			ref kept3,
+			(if has_name(operation_node_pool.at(node).propagate_fail_field) -> strs.text(operation_node_pool.at(node).propagate_fail_field).copy() else -> strs.text(node_pool.at(ints.at(
+				node_shared_pool.at(fail_case).params,
+				0,
+			)).name).copy()),
+		) -> kept3.copy() else -> "err")
+		const ok_tag = (if found_2 != 0 -> get_enum_case_index(
+			strs.find_place(mono2),
+			N_ok,
+			status,
+		) else -> 0)
+		const ok_off = get_enum_payload_offset(
+			strs.find_place(mono2),
+			N_ok,
+			strs.find_place(ok_field),
+			status,
+		)
+		const has_fail_payload = !(!has_number(ints.length_or_none(node_shared_pool.at(fail_case).params)))
+		const fail_off = (if has_fail_payload -> get_enum_payload_offset(
+			strs.find_place(mono2),
+			N_fail,
+			strs.find_place(fail_field),
+			status,
+		) else -> 0)
+		const left_is_producer2 = is_owned_result(node_pool.at(node).left_value)
+		const is_string_2 = (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string
+		const fail_string_payload = (type_pool.at((node_pool.at(ints.at(
+			node_shared_pool.at(fail_case).params,
+			0,
+		)).type_ as int)).name as int) == N_string
+		build_operand(node_pool.at(node).left_value, "x0", status)
+		drop_taken_temp(node_pool.at(node).left_value, status)
+		ensure_newline(status)
+		const spill2 = allocate_stack_space(status, 8)
+		emit_asm(status, "str x0, [x29, #\{spill2}]\n")
+		emit_asm(status, "ldr w9, [x0]\n")
+		emit_asm(status, "cmp w9, #\{ok_tag}\n")
+		const have_label2 = ".Lrprop_have_\{bump(ref coalesce_counter, 1)}"
+		const done_label2 = ".Lrprop_done_\{bump(ref coalesce_counter, 1)}"
+		emit_asm(status, "b.eq \{have_label2}\n")
+		// FAIL: write the fail Result into the caller's sret buffer. The tag
+		// store is 64-bit — the enum convention (`mov x1, #idx; str x1,
+		// [x0]` in the inline ctor, and the match's 64-bit `ldr x9, [x0]`
+		// tag reads) keeps the padding half zero; a 32-bit store would let
+		// stack garbage leak into every tag comparison downstream.
+		const int pi = operation_node_pool.at(node).propagate_into
+		const int payload_name = type_pool.at((node_pool.at(ints.at(
+			node_shared_pool.at(fail_case).params,
+			0,
+		)).type_ as int)).name
+		// Payload copy width: one word for scalars, the full aggregate size
+		// for struct/enum payloads (an enum payload is at least tag + union —
+		// a single-word copy truncates it). Enum sizes come from the enum
+		// layout (get_struct_size does not know enum monos).
+		const payload_enum = (if has_name(payload_name) -> build_operation_node_root__find(
+			status_pool.at(status).enums,
+			payload_name,
+		) else -> 0)
+		const payload_struct = (if payload_enum == 0 && has_name(payload_name) -> branching_join__find_2(structs_named(
+			status_pool.at(status).structs,
+			payload_name,
+		)) else -> 0)
+		const payload_size = (if payload_enum != 0 -> get_enum_size(
+			node_pool.at(payload_enum).name,
+			status,
+		) else -> (if payload_struct != 0 -> get_struct_size(node_pool.at(payload_struct).name, status) else -> 8))
+		const payload_words = ceil_div(payload_size, 8)
+		// The returned value is the ENCLOSING function's result mono — a unit
+		// enclosing (`out ! E`) shares the fail layout but not the ok case.
+		const rv_mono = (if type_pool.at((status_pool.at(status).function_return_type as int)).name != 0 -> strs.text(type_pool.at((status_pool.at(status).function_return_type as int)).name).copy() else -> mono2.copy())
+		const int ps = operation_node_pool.at(node).propagate_set
+		const wrap_ = (if pi != 0 -> pi else -> ps)
+		const outer_tag = (if wrap_ != 0 -> get_enum_case_index(
+			mono_case_field_rec_pool.at(wrap_).outer_mono,
+			N_fail,
+			status,
+		) else -> get_enum_case_index(strs.find_place(rv_mono), N_fail, status))
+		const outer_off = (if wrap_ != 0 -> get_enum_payload_offset(
+			mono_case_field_rec_pool.at(wrap_).outer_mono,
+			N_fail,
+			mono_case_field_rec_pool.at(wrap_).outer_field,
+			status,
+		) else -> get_enum_payload_offset(strs.find_place(rv_mono), N_fail, strs.find_place(fail_field), status))
+		emit_asm(
+			status,
+			"ldr x8, [x29, #\{(if status_pool.at(status).return_buffer_stack_offset != NO_INT -> status_pool.at(status).return_buffer_stack_offset else -> 0)}]\n",
+		)
+		emit_asm(status, "mov x10, #\{outer_tag}\n")
+		emit_asm(status, "str x10, [x8]\n")
+		switch {
+			case pi != 0 {
+				// Composed set widening: the origin-tagged member value narrates
+				// into the RETURN Result's fail slot — anon tag at +0 of the
+				// payload, member bytes at the anon case's payload offset.
+				const anon_tag = get_enum_case_index(
+					mono_case_field_rec_pool.at(pi).mono,
+					mono_case_field_rec_pool.at(pi).case_,
+					status,
+				)
+				const anon_off = get_enum_payload_offset(
+					mono_case_field_rec_pool.at(pi).mono,
+					mono_case_field_rec_pool.at(pi).case_,
+					mono_case_field_rec_pool.at(pi).field,
+					status,
+				)
+				emit_asm(status, "mov x10, #\{anon_tag}\n")
+				emit_asm(status, "str x10, [x8, #\{outer_off}]\n")
+				emit_asm(status, "ldr x9, [x29, #\{spill2}]\n")
+				{
+					var i = 0
+					while i < payload_words; i += 1 {
+						emit_asm(status, "ldr x2, [x9, #\{fail_off + (i * 8)}]\n")
+						emit_asm(status, "str x2, [x8, #\{(outer_off + anon_off) + (i * 8)}]\n")
+
+					}
+				}
+			}
+			case ps != 0 {
+				// The same from a smaller set: whichever member it holds.
+				const set_done = ".Lrprop_set_\{bump(ref coalesce_counter, 1)}"
+				emit_asm(status, "ldr x9, [x29, #\{spill2}]\n")
+				emit_asm(status, "ldr x10, [x9, #\{fail_off}]\n")
+				var i2 = -1
+				const int list = mono_case_field_rec_pool.at(ps).cases
+				var i3 = 0
+				while i3 < ints.length(list); i3 += 1 {
+					i2 += 1
+					const c = ints.at(list, i3)
+					const next = ".Lrprop_set_\{bump(ref coalesce_counter, 1)}"
+					const last = i2 == (ints.length(mono_case_field_rec_pool.at(ps).cases) - 1)
+					const from_off = fail_off + get_enum_payload_offset(
+						mono_case_field_rec_pool.at(ps).mono,
+						from_from_field_to_rec_pool.at(c).from,
+						from_from_field_to_rec_pool.at(c).from_field,
+						status,
+					)
+					const to_off = outer_off + get_enum_payload_offset(
+						mono_case_field_rec_pool.at(ps).into,
+						from_from_field_to_rec_pool.at(c).to,
+						from_from_field_to_rec_pool.at(c).to_field,
+						status,
+					)
+					if !last {
+						emit_asm(
+							status,
+							"cmp x10, #\{get_enum_case_index(mono_case_field_rec_pool.at(ps).mono, from_from_field_to_rec_pool.at(c).from, status)}\n",
+						)
+						emit_asm(status, "b.ne \{next}\n")
+					}
+					emit_asm(
+						status,
+						"mov x11, #\{get_enum_case_index(mono_case_field_rec_pool.at(ps).into, from_from_field_to_rec_pool.at(c).to, status)}\n",
+					)
+					emit_asm(status, "str x11, [x8, #\{outer_off}]\n")
+					{
+						var w = 0
+						while w < ceil_div(
+							get_enum_size(from_from_field_to_rec_pool.at(c).member, status),
+							8,
+						); w += 1 {
+							emit_asm(status, "ldr x2, [x9, #\{from_off + (w * 8)}]\n")
+							emit_asm(status, "str x2, [x8, #\{to_off + (w * 8)}]\n")
+
+						}
+					}
+					if !last {
+						emit_asm(status, "b \{set_done}\n")
+						emit_asm(status, "\{next}:\n")
+					}
+				}
+				emit_asm(status, "\{set_done}:\n")
+			}
+			case has_fail_payload {
+				emit_asm(status, "ldr x9, [x29, #\{spill2}]\n")
+				if fail_string_payload {
+					emit_asm(status, "ldp x0, x1, [x9, #\{fail_off}]\n")
+					if !left_is_producer2 {
+						// The alias arm strdups (ptr in x0, len rides x1).
+						emit_strdup(status)
+					}
+					ensure_newline(status)
+					emit_asm(status, "stp x0, x1, [x8, #\{outer_off}]\n")
+				} else {
+					{
+						var i4 = 0
+						while i4 < payload_words; i4 += 1 {
+							emit_asm(status, "ldr x2, [x9, #\{fail_off + (i4 * 8)}]\n")
+							emit_asm(status, "str x2, [x8, #\{outer_off + (i4 * 8)}]\n")
+
+						}
+					}
+				}
+			}
+		}
+		// The destroy-walking early return (the generic return epilogue's
+		// walk), skipping the binding being initialized.
+		emit_nursery_joins_on_return_a64(status)
+		var brief4 = LentDict(id = 0)
+		const finalized = (if status_pool.at(status).moved != 0 -> (status_pool.at(status).moved as int) else -> brief4.hold(dicts.new()))
+		const list2 = flatten(all_scope_frames(status))
+		var i5 = 0
+		while i5 < ints.length(list2); i5 += 1 {
+			const decl = ints.at(list2, i5)
+			// The in-flight binding (a user `var x = ...!`) and any HOISTED
+			// temp whose initializer IS this p! node hold nothing yet.
+			if has_name(operation_node_pool.at(node).in_flight_binding) && (node_pool.at(decl).name as int) == (operation_node_pool.at(node).in_flight_binding as int) {
+				continue
+			}
+			if mixed.same(any_value(mixed.node(decl)), mixed.node(node)) {
+				continue
+			}
+			if dicts.has_id(finalized, node_pool.at(decl).name) {
+				emit_moved_local_cleanup(status, decl)
+				continue
+			}
+			if emit_borrow_carrier_exit_free(status, decl) {
+				continue
+			}
+			if is_field_struct_borrow(decl) {
+				continue
+			}
+			emit_destroy_for_decl(
+				status,
+				strs.text(node_pool.at(decl).name).copy(),
+				strs.text(type_pool.at((node_pool.at(decl).type_ as int)).name).copy(),
+				NO_INT,
+				type_pool.at((node_pool.at(decl).type_ as int)).type_args,
+				type_pool.at(node_pool.at(decl).type_).is_nullable,
+			)
+		}
+		emit_heap_slots_cleanup_for_return(status)
+		emit_asm(status, "b \{strs.text(status_pool.at(status).function_return_label)}\n")
+		// OK: yield the payload (a value-less operand yields nothing).
+		emit_asm(status, "\{have_label2}:\n")
+		if !has_name(operation_node_pool.at(node).coalesce_ok_field) {
+			emit_asm(status, "mov x0, #0\n")
+		} else {
+			emit_asm(status, "ldr x9, [x29, #\{spill2}]\n")
+			switch {
+				case is_string_2 {
+					emit_asm(status, "ldp x0, x1, [x9, #\{ok_off}]\n")
+					if !left_is_producer2 {
+						emit_strdup(status)
+					}
+				}
+				case type_is_array(node_pool.at(node).type_) == TRI_TRUE || (node_pool.at(node).type_ != 0 && !is_scalar_type(type_pool.at((node_pool.at(node).type_ as int)).name) && !is_box_type(
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+					status_pool.at(status).structs,
+				) && !is_plain_enum(type_pool.at((node_pool.at(node).type_ as int)).name, status)) {
+					emit_asm(status, "add x0, x9, #\{ok_off}\n")
+				}
+				case _ {
+					emit_asm(status, "ldr x0, [x9, #\{ok_off}]\n")
+				}
+			}
+			// The propagated value is an OWNED string (the producer transfers,
+			// the alias arm dups) — report it so a declaration initializer
+			// marks the binding heap-owned and the scope-exit free fires.
+			if is_string_2 {
+				status_pool.edit(status).last_result_is_heap = true
+			}
+		}
+		emit_asm(status, "\{done_label2}:\n")
+		return
+	}
+	// `??` (null-coalescing) is lazy: the right operand is only evaluated when
+	// the left is null. This matters when the fallback allocates (e.g.
+	// `x ?? Box(99)`) — eagerly evaluating it would leak the unused instance.
+	if (operation_node_pool.at(node).op as int) == N_1057 && operation_node_pool.at(node).null_array_coalesce {
+		// `xs ?? fallback` on an `Array<T>?`: the left's buffer pointer, or
+		// (only when it is null) the fallback's — both borrowed.
+		const done_label3 = ".Lnac_done_\{bump(ref coalesce_counter, 1)}"
+		build_node__build_aarch64_build_node(node_pool.at(node).left_value, status)
+		ensure_newline(status)
+		if operation_node_pool.at(node).null_array_fallback {
+			const build_label = ".Lnac_build_\{bump(ref coalesce_counter, 1)}"
+			emit_asm(status, "cbz x0, \{build_label}\n")
+			emit_asm(status, "mov x0, xzr\n")
+			emit_asm(status, "b \{done_label3}\n")
+			emit_asm(status, "\{build_label}:\n")
+		} else {
+			emit_asm(status, "cbnz x0, \{done_label3}\n")
+		}
+		build_node__build_aarch64_build_node(node_pool.at(node).right_value, status)
+		ensure_newline(status)
+		emit_asm(status, "\{done_label3}:\n")
+		return
+	}
+	if (operation_node_pool.at(node).op as int) == N_1057 {
+		// Nullable chaining (ERRORS_PLAN): `a?.b ?? fallback` — test the
+		// chain's hops, build the guarded value path or the fallback (lazy)
+		// into a slot, then yield it. Strings ride the (x0, x1) pair slot.
+		const flat_chain = flatten_null_chain(
+			node_pool.at(node).left_value,
+			brief_held(hold(6, ints.with(ints.new(), status), 0)),
+		)
+		if flat_chain != 0 {
+			const is_str = (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string
+			const slot = allocate_stack_space(status, (if is_str -> 16 else -> 8))
+			const fallback_label = ".Lnull_coalesce_fb_\{bump(ref coalesce_counter, 1)}"
+			const done_label4 = ".Lnull_coalesce_done_\{bump(ref coalesce_counter, 1)}"
+			// Per-arm ownership (mirrors `!!`): a PRODUCER arm (a call) yields
+			// its fresh buffer directly; an alias arm (a variable/field read,
+			// a literal) is strdup'd into an independently owned copy.
+			const value_is_producer = is_producer_call(mixed.node(hops_value_rec_pool.at(flat_chain).value))
+			const right_is_producer2 = is_producer_call(mixed.node(node_pool.at(node).right_value))
+			// A final member that is itself nullable joins the null test
+			// (a field read only: a call would run twice).
+			const final_is_field = (node_pool.at((hops_value_rec_pool.at(flat_chain).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((hops_value_rec_pool.at(flat_chain).value as int)).access as int)).node_type as int) == N_access_field
+			var brief5 = LentInts(id = 0)
+			emit_null_hop_tests(
+				(if final_is_field -> brief5.hold(ints.with(
+					ints.duplicate(hops_value_rec_pool.at(flat_chain).hops),
+					hops_value_rec_pool.at(flat_chain).value,
+				)) else -> (hops_value_rec_pool.at(flat_chain).hops as int)),
+				fallback_label,
+				status,
+			)
+			build_operation_node_root__emit_arm(
+				status,
+				is_str,
+				slot,
+				hops_value_rec_pool.at(flat_chain).value,
+				value_is_producer,
+			)
+			emit_asm(status, "b \{done_label4}\n")
+			emit_asm(status, "\{fallback_label}:\n")
+			build_operation_node_root__emit_arm(
+				status,
+				is_str,
+				slot,
+				node_pool.at(node).right_value,
+				right_is_producer2,
+			)
+			emit_asm(status, "\{done_label4}:\n")
+			if is_str {
+				emit_asm(status, "ldp x0, x1, [x29, #\{slot}]\n")
+			} else {
+				emit_asm(status, "ldr x0, [x29, #\{slot}]\n")
+			}
+			if is_str {
+				status_pool.edit(status).last_result_is_heap = true
+			}
+			return
+		}
+		// Nullable struct/scalar `??` checks the `_has` flag instead of the
+		// value. The left operand's value (struct address or scalar) must
+		// survive across the flag load and be the result when non-null.
+		const left_t = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).left_value)
+		const left_is_nullable_struct = is_nullable_struct_type(left_t, status)
+		const left_is_nullable_scalar = is_nullable_scalar_type(left_t, status)
+		const left_is_nullable_enum = !(!type_pool.at(left_t).is_nullable) && get_enum_sret_size(
+			type_pool.at(left_t).name,
+			status,
+		) != NO_INT
+		const left_is_nullable_call = (left_is_nullable_struct || left_is_nullable_scalar || left_is_nullable_enum) && is_call_expression(mixed.node(node_pool.at(node).left_value))
+		// A struct builds to its address, whatever reads it.
+		if left_is_nullable_call {
+			// A nullable scalar/enum/struct CALL result (free call or method call)
+			// lives in a temp: x0 = temp address, the value blob at +0, and
+			// the flag word after the blob (+8 for scalars).
+			// Spill the whole value and build the call once only.
+			const by_address = left_is_nullable_enum || left_is_nullable_struct
+			const blob = (if left_is_nullable_enum -> get_enum_sret_size(
+				type_pool.at(left_t).name,
+				status,
+			) else -> (if left_is_nullable_struct -> get_struct_size(type_pool.at(left_t).name, status) else -> 8))
+			const flag_offset = blob
+			build_operand(node_pool.at(node).left_value, "x0", status)
+			ensure_newline(status)
+			const spill3 = allocate_stack_space(status, blob)
+			{
+				var off = 0
+				while off < blob; off += 8 {
+					emit_asm(status, "ldr x1, [x0, #\{off}]\n")
+					emit_asm(status, "str x1, [x29, #\{spill3 + off}]\n")
+
+				}
+			}
+			emit_asm(status, "ldr x2, [x0, #\{flag_offset}]\n")
+			const have_label3 = ".Lcoalesce_have_\{bump(ref coalesce_counter, 1)}"
+			const done_label5 = ".Lcoalesce_done_\{bump(ref coalesce_counter, 1)}"
+			emit_asm(status, "cmp x2, #0\n")
+			emit_asm(status, "b.ne \{have_label3}\n")
+			build_operation_node_root__build_right(left_is_nullable_struct, node, status)
+			ensure_newline(status)
+			emit_asm(status, "b \{done_label5}\n")
+			emit_asm(status, "\{have_label3}:\n")
+			// Yield the value: scalars as the word itself; enum/struct blobs
+			// as the ADDRESS of the spilled blob (structs build to addresses).
+			if by_address {
+				emit_asm(status, "add x0, x29, #\{spill3}\n")
+			} else {
+				// The callee stored only the scalar's own width: the rest of
+				// the word is whatever the buffer held.
+				emit_asm(status, "add x9, x29, #\{spill3}\n")
+				emit_asm(
+					status,
+					"\{scalar_load_instr(type_pool.at(left_t).name, aarch64_size(type_pool.at(left_t).name))}\n",
+				)
+			}
+			emit_asm(status, "\{done_label5}:\n")
+			return
+		}
+		if left_is_nullable_struct || left_is_nullable_scalar || left_is_nullable_enum {
+			drop_taken_temp(node_pool.at(node).left_value, status)
+			if left_is_nullable_struct {
+				get_source_address(node_pool.at(node).left_value, status)
+			} else {
+				build_operand(node_pool.at(node).left_value, "x0", status)
+			}
+			ensure_newline(status)
+			const spill4 = allocate_stack_space(status, 8)
+			emit_asm(status, "str x0, [x29, #\{spill4}]\n")
+			load_nullable_has(node_pool.at(node).left_value, "x0", status)
+			ensure_newline(status)
+			if takes_temp(mixed.node(node_pool.at(node).left_value)) {
+				mark_local_moved_flag(
+					status,
+					strs.text(node_pool.at((node_pool.at(node).left_value as int)).value_text).copy(),
+				)
+			}
+			const have_label4 = ".Lcoalesce_have_\{bump(ref coalesce_counter, 1)}"
+			const done_label6 = ".Lcoalesce_done_\{bump(ref coalesce_counter, 1)}"
+			emit_asm(status, "cmp x0, #0\n")
+			emit_asm(status, "b.ne \{have_label4}\n")
+			build_operation_node_root__build_right(left_is_nullable_struct, node, status)
+			ensure_newline(status)
+			emit_asm(status, "b \{done_label6}\n")
+			emit_asm(status, "\{have_label4}:\n")
+			emit_asm(status, "ldr x0, [x29, #\{spill4}]\n")
+			emit_asm(status, "\{done_label6}:\n")
+			return
+		}
+		// Nullable STRING `??`: null is the in-band fat zero — the null test
+		// is the ptr half (the pair rides x0/x1). Per-arm ownership (mirrors
+		// the chain `??` path and `!!`): a PRODUCER arm yields DIRECTLY —
+		// dup'ing a fresh buffer leaks the original; an alias arm (a
+		// variable/field read, a literal) is strdup'd into an independently
+		// owned copy. The producer test is the backend's owned-temp
+		// classifier (heap_returning_functions / owned_return / interpolation
+		// shapes): a plain free function returning a literal hands back a
+		// RODATA pair (this backend's borrow-return normalization only fires
+		// for methods/closures/heap-classified callees), so a node_type-only
+		// call test would alias rodata into a heap-marked binding and free it
+		// at scope exit. The result is owned on every arm, so the declaration
+		// initializer records the binding heap-owned and the scope-exit free
+		// fires (check_heap keys on the flag) — the same reporting the chain
+		// path does.
+		if type_pool.at(left_t).is_nullable && (type_pool.at(left_t).name as int) == N_string {
+			const slot2 = allocate_stack_space(status, 16)
+			const have_label5 = ".Lcoalesce_have_\{bump(ref coalesce_counter, 1)}"
+			const done_label7 = ".Lcoalesce_done_\{bump(ref coalesce_counter, 1)}"
+			const left_is_producer3 = is_owned_heap_temp__build_aarch64_build_operation_node(
+				node_pool.at(node).left_value,
+				status,
+			)
+			const right_is_producer3 = is_owned_heap_temp__build_aarch64_build_operation_node(
+				node_pool.at(node).right_value,
+				status,
+			)
+			build_operand(node_pool.at(node).left_value, "x0", status)
+			ensure_newline(status)
+			emit_asm(status, "cmp x0, #0\n")
+			emit_asm(status, "b.eq \{done_label7}\n")
+			if !left_is_producer3 {
+				emit_strdup(status)
+			}
+			ensure_newline(status)
+			emit_asm(status, "stp x0, x1, [x29, #\{slot2}]\n")
+			emit_asm(status, "b \{have_label5}\n")
+			emit_asm(status, "\{done_label7}:\n")
+			build_operand(node_pool.at(node).right_value, "x0", status)
+			ensure_newline(status)
+			if !right_is_producer3 {
+				emit_strdup(status)
+			}
+			ensure_newline(status)
+			emit_asm(status, "stp x0, x1, [x29, #\{slot2}]\n")
+			emit_asm(status, "\{have_label5}:\n")
+			emit_asm(status, "ldp x0, x1, [x29, #\{slot2}]\n")
+			status_pool.edit(status).last_result_is_heap = true
+			return
+		}
+		build_operand(node_pool.at(node).left_value, "x0", status)
+		ensure_newline(status)
+		emit_asm(status, "cmp x0, #0\n")
+		const label = ".Lcoalesce_have_\{bump(ref coalesce_counter, 1)}"
+		emit_asm(status, "b.ne \{label}\n")
+		build_operand(node_pool.at(node).right_value, "x0", status)
+		ensure_newline(status)
+		emit_asm(status, "\{label}:\n")
+		return
+	}
+	// Nullable chaining (ERRORS_PLAN): `a?.b != null` is "every hop is
+	// non-null"; `== null` is its negation.
+	if ((operation_node_pool.at(node).op as int) == N_990 || (operation_node_pool.at(node).op as int) == N_991) && is_null_literal__build_aarch64_build_operation_node(node_pool.at(node).left_value) != is_null_literal__build_aarch64_build_operation_node(node_pool.at(node).right_value) {
+		const chain_side = (if flatten_null_chain(
+			node_pool.at(node).left_value,
+			brief_held(hold(7, ints.with(ints.new(), status), 0)),
+		) != 0 -> (node_pool.at(node).left_value as int) else -> (if flatten_null_chain(node_pool.at(node).right_value, brief_held(hold(8, ints.with(ints.new(), status), 0))) != 0 -> (node_pool.at(node).right_value as int) else -> 0))
+		if chain_side != 0 {
+			const flat = flatten_null_chain(
+				chain_side,
+				brief_held(hold(9, ints.with(ints.new(), status), 0)),
+			)
+			const null_label = ".Lnull_cmp_null_\{bump(ref coalesce_counter, 1)}"
+			const done_label8 = ".Lnull_cmp_done_\{bump(ref coalesce_counter, 1)}"
+			emit_asm(status, "mov x0, #1\n")
+			emit_null_hop_tests(hops_value_rec_pool.at(flat).hops, null_label, status)
+			emit_asm(status, "b \{done_label8}\n")
+			emit_asm(status, "\{null_label}:\n")
+			emit_asm(status, "mov x0, #0\n")
+			emit_asm(status, "\{done_label8}:\n")
+			emit_asm(status, "cmp x0, #0\n")
+			emit_asm(
+				status,
+				"cset x0, \{(if (operation_node_pool.at(node).op as int) == N_990 -> "eq" else -> "ne")}\n",
+			)
+			return
+		}
+	}
+	// `x == null` / `x != null` on a fresh heap nullable string
+	// (`find(x) != null`): nothing else owns the string, so test its ptr
+	// half, free it, and yield the test.
+	if ((operation_node_pool.at(node).op as int) == N_990 || (operation_node_pool.at(node).op as int) == N_991) && is_null_literal__build_aarch64_build_operation_node(node_pool.at(node).left_value) != is_null_literal__build_aarch64_build_operation_node(node_pool.at(node).right_value) {
+		const side = (if is_null_literal__build_aarch64_build_operation_node(node_pool.at(node).left_value) -> (node_pool.at(node).right_value as int) else -> (node_pool.at(node).left_value as int))
+		const t = type_from_value_node__build_c_type_from_value_node(side)
+		if type_pool.at(t).is_nullable && (type_pool.at(t).name as int) == N_string && is_owned_heap_temp__build_aarch64_build_operation_node(
+			side,
+			status,
+		) {
+			build_operand(side, "x0", status)
+			ensure_newline(status)
+			emit_asm(status, "cmp x0, #0\n")
+			emit_asm(
+				status,
+				"cset x1, \{(if (operation_node_pool.at(node).op as int) == N_990 -> "eq" else -> "ne")}\n",
+			)
+			emit_asm(status, "str x1, [sp, #-16]!\n")
+			emit_free(status)
+			emit_asm(status, "ldr x0, [sp], #16\n")
+			return
+		}
+	}
+	// `x == null` / `x != null` against a nullable struct or nullable scalar:
+	// compare its companion `_has` flag rather than the value (0/false are
+	// real scalar values, so an in-band compare would conflate them).
+	if ((operation_node_pool.at(node).op as int) == N_990 || (operation_node_pool.at(node).op as int) == N_991) && is_null_literal__build_aarch64_build_operation_node(node_pool.at(node).left_value) != is_null_literal__build_aarch64_build_operation_node(node_pool.at(node).right_value) {
+		const nullable_side = (if build_operation_node_root__nullable_flagged_side(
+			status,
+			node_pool.at(node).left_value,
+		) -> (node_pool.at(node).left_value as int) else -> (node_pool.at(node).right_value as int))
+		const side_type = type_from_value_node__build_c_type_from_value_node(nullable_side)
+		if is_nullable_struct_type(
+			side_type,
+			status,
+		) || is_nullable_scalar_type(side_type, status) || is_nullable_enum_with_data(side_type, status) {
+			load_nullable_has(nullable_side, "x1", status)
+			ensure_newline(status)
+			// has==1 means non-null. `== null` → !has (eq 0); `!= null` → has (ne 0).
+			emit_asm(status, "cmp x1, #0\n")
+			emit_asm(
+				status,
+				"cset x0, \{(if (operation_node_pool.at(node).op as int) == N_990 -> "eq" else -> "ne")}\n",
+			)
+			return
+		}
+	}
+	// `==`/`!=` on an enum with associated data compares the TAG only. The
+	// operands are multi-word values (tag + payload): a variable or field
+	// access builds to its tag word, while constructor forms and calls leave
+	// the ADDRESS of a tag+payload temp in x0 — the generic path would compare
+	// a tag against an address. Mirrors `match`, which discriminates on the tag.
+	if ((operation_node_pool.at(node).op as int) == N_990 || (operation_node_pool.at(node).op as int) == N_991) && enum_with_data_side(
+		node_pool.at(node).left_value,
+		node_pool.at(node).right_value,
+		status,
+	) != 0 {
+		const enum_node2 = enum_with_data_side(
+			node_pool.at(node).left_value,
+			node_pool.at(node).right_value,
+			status,
+		)
+		build_enum_tag_operand(node_pool.at(node).right_value, enum_node2, "x2", status)
+		emit_asm(status, "str x2, [sp, #-16]!\n")
+		build_enum_tag_operand(node_pool.at(node).left_value, enum_node2, "x1", status)
+		emit_asm(status, "ldr x2, [sp], #16\n")
+		emit_asm(status, "cmp x1, x2\n")
+		emit_asm(
+			status,
+			"cset x0, \{(if (operation_node_pool.at(node).op as int) == N_990 -> "eq" else -> "ne")}\n",
+		)
+		return
+	}
+	// `a == b` with a nullable scalar side (a variable or field read) compares
+	// the null flags too: two nulls are equal, null never equals a value, and
+	// the values count only when both are present (a null slot's value is 0).
+	if ((operation_node_pool.at(node).op as int) == N_990 || (operation_node_pool.at(node).op as int) == N_991) && nullable_scalar_compare__build_aarch64_build_operation_node(
+		node,
+		status,
+	) {
+		// Each side lands as (value x0, flag x1).
+		// Left first; the comparison itself is symmetric.
+		build_operation_node_root__pair(status, node_pool.at(node).left_value)
+		emit_asm(status, "stp x0, x1, [sp, #-16]!\n")
+		build_operation_node_root__pair(status, node_pool.at(node).right_value)
+		emit_asm(status, "ldp x3, x2, [sp], #16\n")
+		emit_asm(status, "cmp x0, x3\n")
+		emit_asm(status, "cset x4, eq\n")
+		emit_asm(status, "cmp x1, #0\n")
+		emit_asm(status, "cset x5, eq\n")
+		emit_asm(status, "orr x4, x4, x5\n")
+		emit_asm(status, "cmp x1, x2\n")
+		emit_asm(status, "cset x5, eq\n")
+		emit_asm(status, "and x0, x4, x5\n")
+		if (operation_node_pool.at(node).op as int) == N_991 {
+			emit_asm(status, "eor x0, x0, #1\n")
+		}
+		return
+	}
+	// A string comparison (`a == b`) with a VIEW operand must not dispatch to
+	// string_eq/strcmp: a view into the middle of a buffer is not
+	// NUL-terminated. Compare as slices: equal lengths, then equal bytes
+	// (memcmp). An owned operand is measured with strlen for the comparison.
+	if ((operation_node_pool.at(node).op as int) == N_990 || (operation_node_pool.at(node).op as int) == N_991) && (struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).struct_name as int) == N_string && (is_view_value(
+		node_pool.at(node).left_value,
+		status,
+	) || is_view_value(node_pool.at(node).right_value, status)) {
+		const id = bump(ref view_cmp_counter, 1)
+		const len_ne_label = ".Lview_cmp_len_ne_\{id}"
+		const done_label9 = ".Lview_cmp_done_\{id}"
+		const left_owned = is_owned_heap_temp__build_aarch64_build_operation_node(
+			node_pool.at(node).left_value,
+			status,
+		)
+		const right_owned = is_owned_heap_temp__build_aarch64_build_operation_node(
+			node_pool.at(node).right_value,
+			status,
+		)
+		if left_owned || right_owned {
+			// An owned temp operand (`list.at_or_panic(i) == key`) is compared
+			// and then freed: nothing else owns it. Frame: left pair at
+			// [sp], right pair at [sp, #16], result at [sp, #32].
+			emit_view_string_arg(node_pool.at(node).left_value, status)
+			emit_asm(status, "stp x0, x1, [sp, #-48]!\n")
+			emit_view_string_arg(node_pool.at(node).right_value, status)
+			emit_asm(status, "stp x0, x1, [sp, #16]\n")
+			emit_asm(status, "ldr x2, [sp, #8]\n")
+			emit_asm(status, "cmp x1, x2\n")
+			emit_asm(status, "b.ne \{len_ne_label}\n")
+			emit_asm(status, "mov x2, x1\n")
+			emit_asm(status, "ldr x1, [sp]\n")
+			emit_asm(status, "bl _memcmp\n")
+			emit_asm(status, "cmp x0, #0\n")
+			emit_asm(
+				status,
+				"cset x0, \{(if (operation_node_pool.at(node).op as int) == N_990 -> "eq" else -> "ne")}\n",
+			)
+			emit_asm(status, "b \{done_label9}\n")
+			emit_asm(status, "\{len_ne_label}:\n")
+			emit_asm(
+				status,
+				"mov x0, #\{(if (operation_node_pool.at(node).op as int) == N_991 -> 1 else -> 0)}\n",
+			)
+			emit_asm(status, "\{done_label9}:\n")
+			emit_asm(status, "str x0, [sp, #32]\n")
+			if right_owned {
+				emit_asm(status, "ldr x0, [sp, #16]\n")
+				emit_free(status)
+			}
+			if left_owned {
+				emit_asm(status, "ldr x0, [sp]\n")
+				emit_free(status)
+			}
+			emit_asm(status, "ldr x0, [sp, #32]\n")
+			emit_asm(status, "add sp, sp, #48\n")
+			return
+		}
+		// (ptr, len) for the left operand, spilled; then the right.
+		emit_view_string_arg(node_pool.at(node).left_value, status)
+		emit_asm(status, "stp x0, x1, [sp, #-16]!\n")
+		emit_view_string_arg(node_pool.at(node).right_value, status)
+		emit_asm(status, "ldr x2, [sp, #8]\n")
+		emit_asm(status, "cmp x1, x2\n")
+		emit_asm(status, "b.ne \{len_ne_label}\n")
+		emit_asm(status, "mov x2, x1\n")
+		emit_asm(status, "ldr x1, [sp]\n")
+		emit_asm(status, "bl _memcmp\n")
+		emit_asm(status, "cmp x0, #0\n")
+		emit_asm(
+			status,
+			"cset x0, \{(if (operation_node_pool.at(node).op as int) == N_990 -> "eq" else -> "ne")}\n",
+		)
+		emit_asm(status, "b \{done_label9}\n")
+		emit_asm(status, "\{len_ne_label}:\n")
+		emit_asm(status, "mov x0, #0\n")
+		if (operation_node_pool.at(node).op as int) == N_991 {
+			emit_asm(status, "mov x0, #1\n")
+		}
+		emit_asm(status, "\{done_label9}:\n")
+		emit_asm(status, "add sp, sp, #16\n")
+		return
+	}
+	if node_extra_pool.at(node).operator_func != 0 {
+		// An enum-with-data operator result uses sret like a struct (see
+		// build_function_node) — preset x8 with a caller-owned temp.
+		const return_struct = in_place_arg_tree_ok__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((node_pool.at(node).type_ as int)).name,
+		))
+		const return_enum_size = get_enum_sret_size(
+			type_pool.at((node_pool.at(node).type_ as int)).name,
+			status,
+		)
+		var return_temp_offset = NO_INT
+		if return_struct != 0 || return_enum_size != NO_INT {
+			// Allocate the result sret buffer; x8 is (re)preset immediately
+			// before the operator call — see the note there.
+			return_temp_offset = allocate_stack_space(
+				status,
+				(if return_struct != 0 -> get_struct_size(
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+					status,
+				) else -> return_enum_size),
+			)
+		}
+		// Check if operands are owned heap temps before building them. A
+		// string COMPARISON (`a == b` dispatched to string's #op_eq/#op_ne)
+		// yields bool, so gating on the op's result type alone misses it —
+		// the strdup'd call result / concat consumed by the comparison never
+		// got freed (1 leak per operation; the C backend frees the same
+		// shapes via its is_string_cmp arm). Mirrors the result-string gate
+		// for `+`/`*`.
+		const is_string_cmp = ((operation_node_pool.at(node).op as int) == N_990 || (operation_node_pool.at(node).op as int) == N_991) && (struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).struct_name as int) == N_string
+		const right_is_heap = ((type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string || is_string_cmp) && is_owned_heap_temp__build_aarch64_build_operation_node(
+			node_pool.at(node).right_value,
+			status,
+		)
+		const left_is_heap = ((type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string || is_string_cmp) && is_owned_heap_temp__build_aarch64_build_operation_node(
+			node_pool.at(node).left_value,
+			status,
+		)
+		if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string || (struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).struct_name as int) == N_string {
+			// Fat-string operator call: each operand is a (ptr, len) pair.
+			// Evaluate left, spill its pair; evaluate right and move it to
+			// (x2, x3); reload left into (x0, x1); call. Owned-temp frees happen
+			// after the call (the callee has copied by then), and a string
+			// result's pair is spilled across the frees.
+			const left_spill_pair = allocate_stack_space(status, 16, 16)
+			build_operator_operand(node_pool.at(node).left_value, "x0", status)
+			ensure_newline(status)
+			emit_pair_store_x29(status, left_spill_pair)
+			// Self = left pair in (x0, x1); other = right pair in (x2, x3). The
+			// right one is only spilled when it has to be freed after the call.
+			const right_spill_pair = (if right_is_heap -> allocate_stack_space(
+				status,
+				16,
+				16,
+			) else -> 0)
+			build_operator_operand(node_pool.at(node).right_value, "x0", status)
+			ensure_newline(status)
+			if right_is_heap {
+				emit_pair_store_x29(status, right_spill_pair)
+			}
+			emit_asm(status, "mov x2, x0\n")
+			emit_asm(status, "mov x3, x1\n")
+			emit_pair_load_x29(status, left_spill_pair)
+			const op_label = (if has_name(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).mangled_name) -> strs.text(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).mangled_name).copy() else -> "\{strs.text(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).struct_name)}_\{strs.text(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).func_name)}")
+			emit_asm(status, "bl \{op_label}\n")
+			const returns_string = (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string
+			var result_pair_spill = NO_INT
+			if returns_string || left_is_heap || right_is_heap {
+				result_pair_spill = allocate_stack_space(status, 16, 16)
+				emit_pair_store_x29(status, result_pair_spill)
+			}
+			if left_is_heap {
+				emit_asm(status, "ldr x0, [x29, #\{left_spill_pair}]\n")
+				emit_free(status)
+			}
+			if right_is_heap {
+				emit_asm(status, "ldr x0, [x29, #\{right_spill_pair}]\n")
+				emit_free(status)
+			}
+			if result_pair_spill != NO_INT {
+				emit_pair_load_x29(status, result_pair_spill)
+			}
+			if struct_name_func_name_mangled_name_rec_pool.at(node_extra_pool.at(node).operator_func).invert {
+				emit_asm(status, "cmp x0, #0\n")
+				emit_asm(status, "cset x0, eq\n")
+			}
+			if returns_string {
+				status_pool.edit(status).last_result_is_heap = true
+			}
+			return
+		}
+		// Evaluate left, spill it (the right's evaluation may clobber x0),
+		// then the right, spilled for the free below.
+		const left_spill = allocate_stack_space(status, 8)
+		build_operator_operand(node_pool.at(node).left_value, "x0", status)
+		ensure_newline(status)
+		emit_asm(status, "str x0, [x29, #\{left_spill}]\n")
+		const right_spill = allocate_stack_space(status, 8)
+		build_operator_operand(node_pool.at(node).right_value, "x0", status)
+		ensure_newline(status)
+		emit_asm(status, "str x0, [x29, #\{right_spill}]\n")
+		emit_asm(status, "mov x1, x0\n")
+		emit_asm(status, "ldr x0, [x29, #\{left_spill}]\n")
+		// Re-establish the result sret buffer AFTER operand evaluation: a
+		// CALL operand clobbers x8 (the indirect-result register), so a
+		// preset made before the operands was lost and the operator wrote
+		// its result into the operand call's temp instead of ours (the
+		// `p + mk(...)` corruption — x0/x1 carry the operand addresses and
+		// are untouched by this add).
+		if return_temp_offset != NO_INT && (return_struct != 0 || return_enum_size != NO_INT) {
+			emit_asm(status, "add x8, x29, #\{return_temp_offset}\n")
+		}
+		const label2 = (if has_name(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).mangled_name) -> strs.text(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).mangled_name).copy() else -> "\{strs.text(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).struct_name)}_\{strs.text(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).func_name)}")
+		emit_asm(status, "bl \{label2}\n")
+		// Save result before freeing heap temps (emit_free clobbers x0).
+		const has_heap_temps = left_is_heap || right_is_heap
+		var result_spill = NO_INT
+		if has_heap_temps {
+			result_spill = allocate_stack_space(status, 8)
+			emit_asm(status, "str x0, [x29, #\{result_spill}]\n")
+		}
+		if return_temp_offset != NO_INT && (return_struct != 0 || return_enum_size != NO_INT) {
+			emit_asm(status, "add x0, x29, #\{return_temp_offset}\n")
+		}
+		// Free owned heap temp operands AFTER the operator has consumed them.
+		if left_is_heap {
+			emit_asm(status, "ldr x0, [x29, #\{left_spill}]\n")
+			emit_free(status)
+		}
+		if right_is_heap {
+			emit_asm(status, "ldr x0, [x29, #\{right_spill}]\n")
+			emit_free(status)
+		}
+		// Restore result if it was spilled.
+		if result_spill != NO_INT {
+			emit_asm(status, "ldr x0, [x29, #\{result_spill}]\n")
+		}
+		// `!=` dispatched to a struct's `eq` (or `==` to `ne`): invert the
+		// boolean call result in x0.
+		if struct_name_func_name_mangled_name_rec_pool.at(node_extra_pool.at(node).operator_func).invert {
+			emit_asm(status, "cmp x0, #0\n")
+			emit_asm(status, "cset x0, eq\n")
+		}
+		// Operator functions that return strings produce heap-allocated results.
+		if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string {
+			status_pool.edit(status).last_result_is_heap = true
+		}
+		return
+	}
+	const is_float = is_float_type__build_aarch64_build_operation_node(node) || is_float_type__build_aarch64_build_operation_node(node_pool.at(node).left_value) || is_float_type__build_aarch64_build_operation_node(node_pool.at(node).right_value)
+	// Constant folding: if both operands are literals, compute at compile
+	// time. BigInt arithmetic (the int_literal.ts route) keeps full 64-bit
+	// precision — a JS `number` rounds beyond 2^53 and its String() prints
+	// ~17 significant digits, so the old parseInt fold turned
+	// `-9223372036854775807 - 1` into the out-of-range literal
+	// `-9223372036854776000`, whose two's-complement bit pattern (wrapped
+	// into the register) reads back as 9223372036854775616. Arithmetic
+	// wraps to signed 64 bits — `add`/`sub`/`mul` wrap identically — and
+	// shift counts are masked to the low 6 bits like `lsl`/`asr` (LSLV/ASRV
+	// read the count register's low 6 bits, so a negative count folds the
+	// same way it runs).
+	if !is_float && (node_pool.at((node_pool.at(node).left_value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(node).right_value as int)).node_type as int) == N_value {
+		const lv_raw = strs.text(node_pool.at((node_pool.at(node).left_value as int)).value_text).copy()
+		const rv_raw = strs.text(node_pool.at((node_pool.at(node).right_value as int)).value_text).copy()
+		if regexes.test(
+			regex(942, "^(\\+|-)*\\d+$", ""),
+			lv_raw,
+		) && regexes.test(regex(942, "^(\\+|-)*\\d+$", ""), rv_raw) {
+			const left = parse_int_literal_bigint(lv_raw)
+			const right = parse_int_literal_bigint(rv_raw)
+			if left != 0 && right != 0 {
+				// Two's-complement wrap into signed 64 bits — the width of
+				// every register these folded constants land in.
+				var result = 0
+				match (operation_node_pool.at(node).op as int) {
+					case N_840 {
+						result = build_operation_node_root__wrap64(big_add(left, right))
+					}
+					case N_841 {
+						result = build_operation_node_root__wrap64(big_sub(left, right))
+					}
+					case N_981 {
+						result = build_operation_node_root__wrap64(big_mul(left, right))
+					}
+					case N_992 {
+						if big_compare(right, big("0")) != 0 {
+							result = big_div(left, right)
+						}
+					}
+					case N_993 {
+						if big_compare(right, big("0")) != 0 {
+							result = big_rem(left, right)
+						}
+					}
+					case N_1023 {
+						result = build_operation_node_root__wrap64(big_shl(
+							left,
+							big_and(right, big("63")),
+						))
+					}
+					case N_1024 {
+						result = big_shr(left, big_and(right, big("63")))
+					}
+					case N_1025 {
+						result = big_and(left, right)
+					}
+					case N_1026 {
+						result = big_or(left, right)
+					}
+					case N_1027 {
+						result = big_xor(left, right)
+					}
+					case N_985 {
+						result = (if big_compare(
+							left,
+							big("0"),
+						) != 0 && big_compare(right, big("0")) != 0 -> big("1") else -> big("0"))
+					}
+					case N_984 {
+						result = (if big_compare(
+							left,
+							big("0"),
+						) != 0 || big_compare(right, big("0")) != 0 -> big("1") else -> big("0"))
+					}
+					case N_990 {
+						result = (if big_compare(left, right) == 0 -> big("1") else -> big("0"))
+					}
+					case N_991 {
+						result = (if big_compare(left, right) != 0 -> big("1") else -> big("0"))
+					}
+					case N_986 {
+						result = (if big_compare(left, right) < 0 -> big("1") else -> big("0"))
+					}
+					case N_988 {
+						result = (if big_compare(left, right) > 0 -> big("1") else -> big("0"))
+					}
+					case N_987 {
+						result = (if big_compare(left, right) <= 0 -> big("1") else -> big("0"))
+					}
+					case N_989 {
+						result = (if big_compare(left, right) >= 0 -> big("1") else -> big("0"))
+					}
+					case _ {
+					}
+				}
+				if result != 0 {
+					emit_immediate__build_aarch64_build_operation_node(
+						"x0",
+						"\{big_text(result)}",
+						status,
+					)
+					ensure_newline(status)
+					return
+				}
+			}
+		}
+	}
+	if is_float && is_comparison(operation_node_pool.at(node).op) {
+		// Float comparisons lower to `fcmp` — IEEE semantics (NaN compares
+		// false for ordered conditions, -0.0 == +0.0) where the historical
+		// raw bit-pattern integer `cmp` gave wrong answers, and the flags
+		// are set directly for a following cset/branch.
+		status_pool.edit(status).float_result_in_d0 = false
+		// Spill-order elimination (ASM_PLAN_2 tranche B): complex-left +
+		// simple-right builds the left FIRST (nothing live to destroy) so
+		// the simple right lands in d1 untouched; only both-complex spills
+		// (the left, around the right's eval).
+		const left_simple = is_simple(node_pool.at(node).left_value)
+		const need_float_spill = !left_simple && !is_simple(node_pool.at(node).right_value)
+		if !left_simple {
+			build_float_operand(node_pool.at(node).left_value, "d0", status)
+			ensure_newline(status)
+			if need_float_spill {
+				emit_asm(status, "str d0, [sp, #-16]!\n")
+				build_float_operand(node_pool.at(node).right_value, "d0", status)
+				ensure_newline(status)
+				emit_asm(status, "fmov d1, d0\n")
+				emit_asm(status, "ldr d0, [sp], #16\n")
+			} else {
+				build_float_operand(node_pool.at(node).right_value, "d1", status)
+				ensure_newline(status)
+			}
+		} else {
+			build_float_operand(node_pool.at(node).right_value, "d1", status)
+			ensure_newline(status)
+			build_float_operand(node_pool.at(node).left_value, "d0", status)
+			ensure_newline(status)
+		}
+		emit_asm(status, "fcmp d0, d1\n")
+		emit_asm(status, "cset x0, \{map_float_cmp(operation_node_pool.at(node).op)}\n")
+		return
+	}
+	// ---- Float expression-tree v-register allocation (ASM_PLAN_2 tranche C)
+	//
+	// The float expression compiler used hardwired scratch (d0/d1): every
+	// complex operand paid a spill or a d0 round-trip, and every result a
+	// writeback fmov. When a float expression tree is CALL-FREE (calls
+	// clobber v0–v31) and small enough, allocate it into the untouched
+	// v16–v31 pool instead: every intermediate result gets its own v-reg,
+	// promoted operands are used in place, and the root lands directly in
+	// the assignment target's register. Bit-exact — same ops, same order.
+	if is_float && !is_comparison(operation_node_pool.at(node).op) {
+		const caller_wants_d0 = status_pool.at(status).float_result_in_d0
+		status_pool.edit(status).float_result_in_d0 = false
+		// Destination hint (tranche C): the ROOT float op emits directly
+		// into the assignment target's promoted register — no d0 + fmov
+		// writeback. Consume-once: cleared here so nested sub-operations
+		// keep the scratch discipline (and the target's OLD value stays
+		// readable until this final instruction, which reads its sources
+		// before writing).
+		const dest = (if has_name(status_pool.at(status).float_dest_hint) && regexes.test(
+			regex(979, "^[d][3-9]|d1[0-9]|d2[0-9]|d3[01]$", ""),
+			strs.text(status_pool.at(status).float_dest_hint),
+		) -> strs.text(status_pool.at(status).float_dest_hint).copy() else -> "d0")
+		const hinted = dest != "d0"
+		status_pool.edit(status).float_dest_hint = 0
+		// Float remainder: AArch64 has no scalar remainder instruction —
+		// lower to the libm `fmod` call (truncated semantics, matching the
+		// integer `%` sign rule; the result comes back in d0). A call
+		// clobbers caller-saved v-registers, so the dest hint above is
+		// consumed and the operands are always spilled instead of assuming
+		// `d1` survives a complex or call-bearing operand build.
+		if (operation_node_pool.at(node).op as int) == N_993 {
+			build_float_operand(node_pool.at(node).left_value, "d0", status)
+			ensure_newline(status)
+			emit_asm(status, "str d0, [sp, #-16]!\n")
+			build_float_operand(node_pool.at(node).right_value, "d0", status)
+			ensure_newline(status)
+			emit_asm(status, "fmov d1, d0\n")
+			emit_asm(status, "ldr d0, [sp], #16\n")
+			emit_asm(status, "bl _fmod\n")
+			if !caller_wants_d0 {
+				emit_asm(status, "fmov x0, d0\n")
+			}
+			return
+		}
+		// Promoted-operand direct-source selection (ASM_PLAN_2 tranche B):
+		// an operand that already lives in a promoted d-register is used
+		// IN PLACE as the instruction source — no fmov round-trips through
+		// the d0/d1 scratch pair. `fsub`/`fdiv` operand order is preserved
+		// by naming the left source first in the instruction.
+		const ls = build_operation_node_root__promoted_source(status, node_pool.at(node).left_value)
+		const rs = build_operation_node_root__promoted_source(
+			status,
+			node_pool.at(node).right_value,
+		)
+		if has_text(ls) && has_text(rs) {
+			build_operation_node_root__emit_fop(
+				status,
+				dest,
+				map_float_op(operation_node_pool.at(node).op),
+				ls,
+				rs,
+			)
+			build_operation_node_root__tail(hinted, caller_wants_d0, status)
+			return
+		}
+		if has_text(ls) {
+			build_float_operand(node_pool.at(node).right_value, "d0", status)
+			ensure_newline(status)
+			build_operation_node_root__emit_fop(
+				status,
+				dest,
+				map_float_op(operation_node_pool.at(node).op),
+				ls,
+				"d0",
+			)
+			build_operation_node_root__tail(hinted, caller_wants_d0, status)
+			return
+		}
+		if has_text(rs) {
+			build_float_operand(node_pool.at(node).left_value, "d0", status)
+			ensure_newline(status)
+			build_operation_node_root__emit_fop(
+				status,
+				dest,
+				map_float_op(operation_node_pool.at(node).op),
+				"d0",
+				rs,
+			)
+			build_operation_node_root__tail(hinted, caller_wants_d0, status)
+			return
+		}
+		// FMA contraction (fast_math — the `-ffp-contract=fast` analog):
+		// `a*b ± c` / `c ± a*b` fuse into a single-rounding fmadd family
+		// form. Uniform spill scheme keeps any operand shapes safe: c → d0
+		// → spill, n → d0 → spill, m → d0 → d1, pop n → d0 / c → d2.
+		if status_pool.at(status).fast_math && ((operation_node_pool.at(node).op as int) == N_840 || (operation_node_pool.at(node).op as int) == N_841) {
+			const fma_dest = (if has_name(status_pool.at(status).float_dest_hint) && regexes.test(
+				regex(980, "^[d]([3-9]|1[0-9]|2[0-9]|3[01])$", ""),
+				strs.text(status_pool.at(status).float_dest_hint),
+			) -> strs.text(status_pool.at(status).float_dest_hint).copy() else -> "d0")
+			const hinted_fma = fma_dest != "d0"
+			status_pool.edit(status).float_dest_hint = 0
+			const left_mul = build_operation_node_root__mul_of(node_pool.at(node).left_value)
+			const right_mul = (if left_mul != 0 -> 0 else -> build_operation_node_root__mul_of(node_pool.at(node).right_value))
+			const mul = (if left_mul != 0 -> left_mul else -> right_mul)
+			if mul != 0 && node_pool.at(mul).left_value != 0 && node_pool.at(mul).right_value != 0 && is_float_type__build_aarch64_build_operation_node(mul) {
+				const c_node = (if left_mul != 0 -> (node_pool.at(node).right_value as int) else -> (node_pool.at(node).left_value as int))
+				// `fmadd d, n, m, a` = a + n*m, `fmsub` = a - n*m,
+				// `fnmsub` = n*m - a (and `fnmadd` = -a - n*m, unused):
+				// left_mul:  n*m + c → fmadd,  n*m - c → fnmsub
+				// right_mul: c + n*m → fmadd,  c - n*m → fmsub
+				const mnemonic = (if (operation_node_pool.at(node).op as int) == N_840 -> "fmadd" else -> (if left_mul != 0 -> "fnmsub" else -> "fmsub"))
+				build_float_operand(c_node, "d0", status)
+				emit_asm(status, "str d0, [sp, #-16]!\n")
+				build_float_operand(node_pool.at(mul).left_value, "d0", status)
+				emit_asm(status, "str d0, [sp, #-16]!\n")
+				build_float_operand(node_pool.at(mul).right_value, "d0", status)
+				emit_asm(status, "fmov d1, d0\n")
+				emit_asm(status, "ldr d0, [sp], #16\n")
+				emit_asm(status, "ldr d2, [sp], #16\n")
+				emit_asm(status, "\{mnemonic} \{fma_dest}, d0, d1, d2\n")
+				switch {
+					case hinted_fma {
+					}
+					case caller_wants_d0 {
+						status_pool.edit(status).float_result_in_d0 = false
+					}
+					case _ {
+						emit_asm(status, "fmov x0, d0\n")
+					}
+				}
+				return
+			}
+		}
+		// Spill-order elimination (ASM_PLAN_2 tranche B): spill only when
+		// both sides are complex; complex-left + simple-right builds the
+		// left FIRST so the simple right never sits in a clobbered register.
+		const left_simple2 = is_simple(node_pool.at(node).left_value)
+		const need_float_spill2 = !left_simple2 && !is_simple(node_pool.at(node).right_value)
+		if !left_simple2 {
+			// Complex left evaluates first (nothing live to destroy). If the
+			// right is complex too, its eval would clobber d0 — spill the
+			// LEFT around it; a simple right just lands in d1 untouched.
+			build_float_operand(node_pool.at(node).left_value, "d0", status)
+			ensure_newline(status)
+			if need_float_spill2 {
+				emit_asm(status, "str d0, [sp, #-16]!\n")
+				build_float_operand(node_pool.at(node).right_value, "d0", status)
+				ensure_newline(status)
+				emit_asm(status, "fmov d1, d0\n")
+				emit_asm(status, "ldr d0, [sp], #16\n")
+			} else {
+				build_float_operand(node_pool.at(node).right_value, "d1", status)
+				ensure_newline(status)
+			}
+		} else {
+			build_float_operand(node_pool.at(node).right_value, "d1", status)
+			ensure_newline(status)
+			build_float_operand(node_pool.at(node).left_value, "d0", status)
+			ensure_newline(status)
+		}
+		emit_asm(status, "\{map_float_op(operation_node_pool.at(node).op)} \{dest}, d0, d1\n")
+		if caller_wants_d0 {
+			status_pool.edit(status).float_result_in_d0 = false
+		} else {
+			emit_asm(status, "fmov x0, d0\n")
+		}
+		return
+	}
+	// `&&` / `||` SHORT-CIRCUIT: the right operand must not be evaluated when
+	// the left decides the result (`i < n && items.at(i)...` — evaluating the
+	// right unconditionally reads past the end on the loop-exit iteration).
+	// Mirrors C's && / || semantics, which the C backend inherits for free.
+	if (operation_node_pool.at(node).op as int) == N_985 || (operation_node_pool.at(node).op as int) == N_984 {
+		emit_logical_value(node, status)
+		return
+	}
+	// ---- Int direct-source selection + destination hint (tranche F) ----
+	//
+	// Operands already living in promoted x-registers are used IN PLACE as
+	// instruction sources (the int analog of tranche B), and the ROOT op
+	// emits straight into the assignment/declaration target's register
+	// when int_dest_hint set one (callee-saved x23-x28 only — a call in
+	// the RHS would clobber caller-saved ext-pool registers x10-x15
+	// before this root reads its sources). Comparisons (cset), `%` (msub
+	// needs a fourth register) and short-circuits keep the x0 path.
+	if !is_float && !is_comparison(operation_node_pool.at(node).op) && (operation_node_pool.at(node).op as int) != N_993 {
+		const hint = (if has_name(hint_used_rec_pool.at(root).hint) && regexes.test(
+			regex(978, "^x(1[2-5]|2[3-8])$", ""),
+			strs.text(hint_used_rec_pool.at(root).hint),
+		) -> strs.text(hint_used_rec_pool.at(root).hint).copy() else -> NO_STR.copy())
+		hint_used_rec_pool.edit(root).used = true
+		const unsigned_ = divide_is_unsigned(node, status)
+		const mnemonic2 = map_op(operation_node_pool.at(node).op, unsigned_)
+		// `/` on int32/uint32 divides in w registers (w32_divide_type).
+		const w32 = w32_divide_type(node)
+		const ls2 = build_operation_node_root__int_source(status, node_pool.at(node).left_value)
+		const rs2 = build_operation_node_root__int_source(status, node_pool.at(node).right_value)
+		if has_text(ls2) && has_text(rs2) {
+			const dest2 = (if hint != NO_STR -> hint.copy() else -> "x0")
+			// A `const` divisor held in a register still divides by its
+			// known value.
+			const known_ = (if (operation_node_pool.at(node).op as int) == N_992 -> literal_divisor(node) else -> 0)
+			if known_ != 0 && (emit_power_of_two_divide(
+				false,
+				dest2,
+				ls2,
+				"x0",
+				known_,
+				unsigned_,
+				status,
+			) || emit_constant_divide(dest2, ls2, "x0", known_, unsigned_, status)) {
+				return
+			}
+			build_operation_node_root__emit_op(
+				strs.find_place(w32),
+				status,
+				mnemonic2,
+				dest2,
+				ls2,
+				rs2,
+			)
+			return
+		}
+		if has_text(ls2) {
+			const divisor = (if (operation_node_pool.at(node).op as int) == N_992 -> literal_divisor(node) else -> 0)
+			if divisor != 0 && (emit_power_of_two_divide(
+				false,
+				(if hint != NO_STR -> hint.copy() else -> "x0"),
+				ls2,
+				"x0",
+				divisor,
+				unsigned_,
+				status,
+			) || emit_constant_divide((if hint != NO_STR -> hint.copy() else -> "x0"), ls2, "x0", divisor, unsigned_, status)) {
+				return
+			}
+			build_operand(node_pool.at(node).right_value, "x0", status)
+			ensure_newline(status)
+			build_operation_node_root__emit_op(
+				strs.find_place(w32),
+				status,
+				mnemonic2,
+				(if hint != NO_STR -> hint.copy() else -> "x0"),
+				ls2,
+				"x0",
+			)
+			return
+		}
+		if has_text(rs2) {
+			build_operand(node_pool.at(node).left_value, "x0", status)
+			ensure_newline(status)
+			const known_2 = (if (operation_node_pool.at(node).op as int) == N_992 -> literal_divisor(node) else -> 0)
+			if known_2 != 0 && (emit_power_of_two_divide(
+				false,
+				(if hint != NO_STR -> hint.copy() else -> "x0"),
+				"x0",
+				"x1",
+				known_2,
+				unsigned_,
+				status,
+			) || emit_constant_divide((if hint != NO_STR -> hint.copy() else -> "x0"), "x0", "x1", known_2, unsigned_, status)) {
+				return
+			}
+			build_operation_node_root__emit_op(
+				strs.find_place(w32),
+				status,
+				mnemonic2,
+				(if hint != NO_STR -> hint.copy() else -> "x0"),
+				"x0",
+				rs2,
+			)
+			return
+		}
+		const hint_divisor = (if has_text(hint) && (operation_node_pool.at(node).op as int) == N_992 -> literal_divisor(node) else -> 0)
+		if has_text(hint) && hint_divisor != 0 {
+			build_operand(node_pool.at(node).left_value, "x1", status)
+			ensure_newline(status)
+			if emit_power_of_two_divide(false, hint, "x1", "x2", hint_divisor, unsigned_, status) {
+				return
+			}
+			if emit_constant_divide(hint, "x1", "x2", hint_divisor, unsigned_, status) {
+				return
+			}
+			build_operand(node_pool.at(node).right_value, "x2", status)
+			ensure_newline(status)
+			build_operation_node_root__emit_op(
+				strs.find_place(w32),
+				status,
+				mnemonic2,
+				hint,
+				"x1",
+				"x2",
+			)
+			return
+		}
+		if has_text(hint) {
+			// Both operands need materializing — build into the x1/x2
+			// scratch pair (same spill-order discipline as the generic
+			// path below) and emit straight into the target register.
+			const left_simple3 = is_simple(node_pool.at(node).left_value)
+			const need_spill = !left_simple3 && !is_simple(node_pool.at(node).right_value)
+			if !left_simple3 {
+				build_operand(node_pool.at(node).left_value, "x1", status)
+				ensure_newline(status)
+				if need_spill {
+					emit_asm(status, "str x1, [sp, #-16]!\n")
+					build_operand(node_pool.at(node).right_value, "x1", status)
+					ensure_newline(status)
+					emit_asm(status, "mov x2, x1\n")
+					emit_asm(status, "ldr x1, [sp], #16\n")
+				} else {
+					build_operand(node_pool.at(node).right_value, "x2", status)
+					ensure_newline(status)
+				}
+			} else {
+				build_operand(node_pool.at(node).right_value, "x2", status)
+				ensure_newline(status)
+				build_operand(node_pool.at(node).left_value, "x1", status)
+				ensure_newline(status)
+			}
+			build_operation_node_root__emit_op(
+				strs.find_place(w32),
+				status,
+				mnemonic2,
+				hint,
+				"x1",
+				"x2",
+			)
+			return
+		}
+	}
+	// A literal divisor (`n / 10`, `n % 10`): a high multiply by its
+	// reciprocal (utils/constant_divide.ts), the quotient into x0 (or x3,
+	// which `%`'s msub reads, with the divisor reloaded into x2).
+	const generic_divisor = (if !is_comparison(operation_node_pool.at(node).op) -> literal_divisor(node) else -> 0)
+	var operands_built = false
+	if generic_divisor != 0 {
+		build_operand(node_pool.at(node).left_value, "x1", status)
+		ensure_newline(status)
+		const divide_unsigned = divide_is_unsigned(node, status)
+		const remainder = (operation_node_pool.at(node).op as int) == N_993
+		if emit_power_of_two_divide(
+			remainder,
+			"x0",
+			"x1",
+			"x2",
+			generic_divisor,
+			divide_unsigned,
+			status,
+		) {
+			return
+		}
+		const quotient_ = (if (operation_node_pool.at(node).op as int) == N_993 -> "x3" else -> "x0")
+		if emit_constant_divide(quotient_, "x1", "x2", generic_divisor, divide_unsigned, status) {
+			if (operation_node_pool.at(node).op as int) == N_993 {
+				build_operand(node_pool.at(node).right_value, "x2", status)
+				ensure_newline(status)
+				emit_asm(status, "msub x0, x3, x2, x1\n")
+			}
+			return
+		}
+		build_operand(node_pool.at(node).right_value, "x2", status)
+		ensure_newline(status)
+		operands_built = true
+	}
+	// Spill-order elimination (ASM_PLAN_2 tranche B): complex-left builds
+	// FIRST (nothing live to destroy); spill only when both sides are
+	// complex (the right's eval would clobber x1).
+	const left_simple_op = is_simple(node_pool.at(node).left_value)
+	const need_spill2 = !left_simple_op && !is_simple(node_pool.at(node).right_value)
+	switch {
+		case operands_built {
+		}
+		case !left_simple_op {
+			build_operand(node_pool.at(node).left_value, "x1", status)
+			if need_spill2 {
+				ensure_newline(status)
+				emit_asm(status, "str x1, [sp, #-16]!\n")
+				build_operand(node_pool.at(node).right_value, "x1", status)
+				ensure_newline(status)
+				emit_asm(status, "mov x2, x1\n")
+				emit_asm(status, "ldr x1, [sp], #16\n")
+			} else {
+				build_operand(node_pool.at(node).right_value, "x2", status)
+				ensure_newline(status)
+			}
+		}
+		case _ {
+			build_operand(node_pool.at(node).right_value, "x2", status)
+			ensure_newline(status)
+			build_operand(node_pool.at(node).left_value, "x1", status)
+			ensure_newline(status)
+		}
+	}
+	const unsigned_2 = int_op_is_unsigned(node)
+	if is_comparison(operation_node_pool.at(node).op) {
+		emit_asm(status, "cmp x1, x2\n")
+		emit_asm(status, "cset x0, \{map_cmp(operation_node_pool.at(node).op, unsigned_2)}\n")
+	} else {
+		const op = map_op(operation_node_pool.at(node).op, unsigned_2)
+		const w322 = w32_divide_type(node)
+		switch {
+			case op == "mod" {
+				const div_op = (if unsigned_2 -> "udiv" else -> "sdiv")
+				if has_text(w322) {
+					emit_asm(status, "\{div_op} w3, w1, w2\n")
+					emit_asm(status, "msub w0, w3, w2, w1\n")
+					if w322 == "int32" {
+						emit_asm(status, "sxtw x0, w0\n")
+					}
+				} else {
+					emit_asm(status, "\{div_op} x3, x1, x2\n")
+					emit_asm(status, "msub x0, x3, x2, x1\n")
+				}
+			}
+			case has_text(w322) {
+				emit_asm(status, "\{op} w0, w1, w2\n")
+				if w322 == "int32" {
+					emit_asm(status, "sxtw x0, w0\n")
+				}
+			}
+			case _ {
+				emit_asm(status, "\{op} x0, x1, x2\n")
+			}
+		}
+	}
+}
+
+pub func build_operation_node_root__find = (int list, int payload_name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if payload_name == (node_pool.at(e).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_operation_node_root__each = (int status, int t, int f, out int) {
+	const st = lhs_field_access_owning__find_last(structs_named(status_pool.at(status).structs, t))
+	return node_pool.at(build_null_chain_value_c__find(node_extra_pool.at(st).fields, f)).type_
+}
+
+pub func build_operation_node_root__emit_arm = (
+	int status,
+	bool is_str,
+	int slot,
+	int arm,
+	bool producer
+) {
+	build_operand(arm, "x0", status)
+	ensure_newline(status)
+	if is_str && !producer {
+		emit_strdup(status)
+	}
+	ensure_newline(status)
+	if is_str {
+		emit_asm(status, "stp x0, x1, [x29, #\{slot}]\n")
+	} else {
+		emit_asm(status, "str x0, [x29, #\{slot}]\n")
+	}
+}
+
+pub func build_operation_node_root__build_right = (
+	bool left_is_nullable_struct,
+	int node,
+	int status
+) {
+	if left_is_nullable_struct {
+		get_source_address(node_pool.at(node).right_value, status)
+	} else {
+		build_operand(node_pool.at(node).right_value, "x0", status)
+	}
+	drop_taken_temp(node_pool.at(node).right_value, status)
+}
+
+pub func build_operation_node_root__each_ = (int status, int t, int f, out int) {
+	const st = lhs_field_access_owning__find_last(structs_named(status_pool.at(status).structs, t))
+	return node_pool.at(build_null_chain_value_c__find(node_extra_pool.at(st).fields, f)).type_
+}
+
+pub func build_operation_node_root__each__ = (int status, int t, int f, out int) {
+	const st = lhs_field_access_owning__find_last(structs_named(status_pool.at(status).structs, t))
+	return node_pool.at(build_null_chain_value_c__find(node_extra_pool.at(st).fields, f)).type_
+}
+
+pub func build_operation_node_root__each___ = (int status, int t, int f, out int) {
+	const st = lhs_field_access_owning__find_last(structs_named(status_pool.at(status).structs, t))
+	return node_pool.at(build_null_chain_value_c__find(node_extra_pool.at(st).fields, f)).type_
+}
+
+pub func build_operation_node_root__nullable_flagged_side = (int status, int n, out bool) {
+	const t = type_from_value_node__build_c_type_from_value_node(n)
+	const r = is_nullable_struct_type(
+		t,
+		status,
+	) || is_nullable_scalar_type(t, status) || (!(!type_pool.at(t).is_nullable) && get_enum_sret_size(type_pool.at(t).name, status) != NO_INT)
+	return r
+}
+
+pub func build_operation_node_root__pair = (int status, int side) {
+	var kept = 0
+	const t = (if keep(
+		ref kept,
+		chain_value_type(side),
+	) != 0 -> kept else -> type_from_value_node__build_c_type_from_value_node(side))
+	if nullable_scalar_temp_side(side, status) {
+		// A call or chain result: x0 = the ADDRESS of its temp,
+		// value @0 (natural width) and flag @+8.
+		build_operand(side, "x0", status)
+		ensure_newline(status)
+		emit_asm(status, "ldr x1, [x0, #8]\n")
+		emit_asm(status, "\{sized_scalar_load(strs.text(type_pool.at(t).name), "x0", "x0")}\n")
+		return
+	}
+	build_operand(side, "x0", status)
+	ensure_newline(status)
+	if is_nullable_scalar_type(t, status) {
+		emit_asm(status, "str x0, [sp, #-16]!\n")
+		load_nullable_has(side, "x1", status)
+		ensure_newline(status)
+		emit_asm(status, "ldr x0, [sp], #16\n")
+	} else {
+		emit_asm(status, "mov x1, #1\n")
+	}
+}
+
+pub func build_operation_node_root__wrap64 = (int v, out int) {
+	return big_sub(
+		big_rem(big_add(v, big_shl(big("1"), big("63"))), big_shl(big("1"), big("64"))),
+		big_shl(big("1"), big("63")),
+	)
+}
+
+pub func build_operation_node_root__promoted_source = (int status, int side, out string) {
+	if side == 0 || (node_pool.at(side).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int name = node_pool.at(side).value_text
+	if !has_name(name) || dicts.has_id(status_pool.at(status).function_param_regs, name) {
+		return NO_STR.copy()
+	}
+	// Index-constant unrolling: an induction read is the copy's
+	// compile-time constant — it can never be float-typed, but the
+	// invariant "an induction-constant name never resolves to a
+	// register" is enforced uniformly (mandelbrot corruption receipt).
+	if dicts.has_id(status_pool.at(status).induction_const, name) {
+		return NO_STR.copy()
+	}
+	const reg_place = dicts.get_id(status_pool.at(status).register_allocations, name)
+	const reg = strs.text(reg_place).copy()
+	return (if has_name(reg_place) && reg.starts_with("d") -> reg.copy() else -> NO_STR.copy())
+}
+
+pub func build_operation_node_root__emit_fop = (
+	int status,
+	string dest,
+	string mnemonic,
+	string a,
+	string b
+) {
+	emit_asm(status, "\{mnemonic} \{dest}, \{a}, \{b}\n")
+}
+
+pub func build_operation_node_root__tail = (bool hinted, bool caller_wants_d0, int status) {
+	if hinted {
+		// Result already in the target register.
+		return
+	}
+	if caller_wants_d0 {
+		status_pool.edit(status).float_result_in_d0 = false
+	} else {
+		emit_asm(status, "fmov x0, d0\n")
+	}
+}
+
+pub func build_operation_node_root__mul_of = (int side, out int) {
+	if side == 0 {
+		return 0
+	}
+	var n = side
+	while (node_pool.at(n).node_type as int) == N_grouped {
+		n = (node_pool.at(n).value as int)
+	}
+	if (node_pool.at(n).node_type as int) != N_op || (operation_node_pool.at(n).op as int) != N_981 {
+		return 0
+	}
+	return n
+}
+
+pub func build_operation_node_root__int_source = (int status, int side, out string) {
+	if side == 0 || (node_pool.at(side).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int name = node_pool.at(side).value_text
+	if name == 0 || dicts.has_id(status_pool.at(status).function_param_regs, name) {
+		return NO_STR.copy()
+	}
+	// Index-constant unrolling (ASM_PLAN_2 tranche E): an induction
+	// read must fold to the copy's compile-time constant via
+	// build_operand — the promoted register still holds the PRE-LOOP
+	// init during emission, so an in-place read would return a stale
+	// value (the mandelbrot corruption receipt, first bad commit
+	// 44e05e79).
+	if dicts.has_id(status_pool.at(status).induction_const, name) {
+		return NO_STR.copy()
+	}
+	const reg_place = dicts.get_id(status_pool.at(status).register_allocations, name)
+	const reg = strs.text(reg_place).copy()
+	return (if has_name(reg_place) && reg.starts_with("x") -> reg.copy() else -> NO_STR.copy())
+}
+
+pub func build_operation_node_root__emit_op = (
+	int w32,
+	int status,
+	string mnemonic,
+	string dest,
+	string a,
+	string b
+) {
+	if has_name(w32) {
+		emit_asm(status, "\{mnemonic} \{w_view(dest)}, \{w_view(a)}, \{w_view(b)}\n")
+		if w32 == N_int32 {
+			emit_asm(status, "sxtw \{dest}, \{w_view(dest)}\n")
+		}
+	} else {
+		emit_asm(status, "\{mnemonic} \{dest}, \{a}, \{b}\n")
+	}
+}
+
+// Whether an operand node produces a fresh heap string that is safe to free
+// once consumed (nested concat/repeat, interpolation, or a *_to_string call).
+// Variables, literals, and arbitrary function calls are NOT freed here because
+// they may be static or owned elsewhere.
+pub func is_owned_heap_temp__build_aarch64_build_operation_node = (
+	int node,
+	int status = 0,
+	out bool
+) {
+	if lazy_scope_value(mixed.node(node)) != 0 && (type_pool.at((node_shared_pool.at(node).return_type as int)).name as int) == N_string {
+		return true
+	}
+	// Method calls land in an `access` node wrapping an `access_func` (e.g.
+	// `Ansi.green(...)`). Unwrap and check the mangled `StructName_func` label,
+	// and pull the result type off the access_func since the wrapping access
+	// node doesn't always carry it.
+	var target_value = NO_STR.copy()
+	var target_type_name = NO_STR.copy()
+	var check_node_ = node
+	// A parenthesized operand `("a" + "b") + "c"` wraps the inner expression
+	// in a grouped node — the classification below keys on node_type, so a
+	// grouped owned temp escaped the spill-and-free and leaked (the C
+	// backend's is_owned_heap_temp has the same gap). Unwrap first.
+	while (node_pool.at(check_node_).node_type as int) == N_grouped {
+		check_node_ = (node_pool.at(check_node_).value as int)
+	}
+	var check_type_name = strs.text(type_pool.at((node_pool.at(check_node_).type_ as int)).name).copy()
+	if (node_pool.at(check_node_).node_type as int) == N_access {
+		const access_node = check_node_
+		if (node_pool.at((node_pool.at(access_node).access as int)).node_type as int) != N_access_func {
+			return false
+		}
+		target_value = strs.text(node_pool.at((node_pool.at(access_node).target as int)).value_text).copy()
+		target_type_name = strs.text(type_pool.at((node_pool.at((node_pool.at(access_node).target as int)).type_ as int)).name).copy()
+		if !has_text(target_type_name) && node_pool.at(node).target != 0 {
+			{
+				target_type_name = strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)).name).copy()
+			}
+		}
+		check_node_ = (node_pool.at(access_node).access as int)
+		check_type_name = strs.text(type_pool.at((node_pool.at((node_pool.at(access_node).access as int)).type_ as int)).name).copy()
+	}
+	// A borrow-position `to_string()` (STRING_PLAN tranche 3) passes the
+	// receiver's pair through — it is a borrow of the caller's string, not an
+	// owned temp, so the operator must not free it after consuming it.
+	if access_function_call_node_pool.at(check_node_).borrow_to_string {
+		return false
+	}
+	if check_type_name != "string" {
+		return false
+	}
+	if (node_pool.at(check_node_).node_type as int) == N_op {
+		return true
+	}
+	if (node_pool.at(check_node_).node_type as int) == N_func_call || (node_pool.at(check_node_).node_type as int) == N_access_func {
+		// A func-VALUE indirect call — `f()` on a func-typed param/local
+		// (is_func_param) or `s.render()` on a func-typed struct field
+		// (is_func_field_call). The callee's return classification is
+		// unknowable at the call site, so closures normalize their string
+		// returns to heap (build_return_node) and named-function thunks dup
+		// borrow returns (materialize_func_value_a64); every such string
+		// result is therefore owned and the operator must free it once it has
+		// consumed it. (The C backend has the same rule via its blanket
+		// string-call free.)
+		if type_is_view(node_pool.at(check_node_).type_) != TRI_TRUE && (function_call_node_pool.at(check_node_).is_func_param || access_function_call_node_pool.at(check_node_).is_func_field_call) {
+			return true
+		}
+		const int raw_name_place = node_pool.at(check_node_).name
+		const raw_name = strs.text(raw_name_place).copy()
+		const mangled = (if has_name(node_extra_pool.at(check_node_).mangled_name) -> strs.text(node_extra_pool.at(check_node_).mangled_name).copy() else -> raw_name.copy())
+		const dbg = (if has_text(environment("NOMEN_DBG_TEMP")) && mangled != NO_STR -> mixed.flag(mangled.index_of("replace") >= 0) else -> mixed.flag(false))
+		const int dbg_heap_set = status_pool.at(status).heap_returning_functions
+		const dbg_resolved = mixed.node(node_pool.at(check_node_).resolved_function)
+		if mixed.truthy(dbg) {
+			log_line("DBG temp: mangled=\{mangled} target=\{target_value} heap=\{dicts.has_id(dbg_heap_set, strs.find_place(mangled))} ownedret=\{!(!access_function_call_node_pool.at(check_node_).owned_return)} resborrow=\{mixed.as_tri(any_returns_string_borrow(dbg_resolved)) == TRI_TRUE}")
+		}
+		if mangled.starts_with("_string_interpolate_") {
+			return true
+		}
+		if mangled.ends_with("_to_string") && mangled != "string_to_string" {
+			return true
+		}
+		// A bare `.to_string()` on a non-string target (e.g. `n.to_string()`,
+		// emitted as `int_to_string`) returns a fresh owned heap string. The
+		// AST method name is just `to_string` with no type prefix, so match it
+		// via the target's type rather than the mangled label.
+		if raw_name_place == N_to_string && has_text(target_type_name) && target_type_name != "string" {
+			return true
+		}
+		// `.to_string()` on a `view string` receiver (named or an inline
+		// `.slice(...)` chain) MATERIALIZES a fresh owned heap copy — safe to
+		// free once consumed. (`to_string` on an owned string is the
+		// `string_to_string` identity, a borrow — excluded by is_view_value.)
+		if raw_name_place == N_to_string && status != 0 && (node_pool.at(node).node_type as int) == N_access && is_view_value(
+			node_pool.at(node).target,
+			status,
+		) {
+			return true
+		}
+		const int heap_set = status_pool.at(status).heap_returning_functions
+		if dicts.has_id(heap_set, strs.find_place(mangled)) {
+			return true
+		}
+		// Non-overloaded struct methods don't carry a precomputed mangled_name on
+		// the AST; the build phase emits them as `StructName_func`. Try that.
+		if heap_set != 0 && has_text(target_value) && dicts.has_id(
+			heap_set,
+			strs.find_place("\{target_value}_\{raw_name}"),
+		) {
+			return true
+		}
+		// A nested function's emission label is `<parent>_<name>` (e.g.
+		// `main_render`), which no AST name above carries — consult the
+		// resolved callee's own label (the same set is keyed by
+		// emission_label). Without this, an owned call result consumed by a
+		// string operator escaped the spill-and-free (a per-call leak).
+		const int resolved = node_pool.at(check_node_).resolved_function
+		if resolved != 0 {
+			if dicts.has_id(heap_set, strs.find_place(emission_label(resolved))) {
+				return true
+			}
+			if (function_node_pool.at(resolved).returns_string_borrow as int) == TRI_FALSE {
+				return true
+			}
+		}
+		// A `mov out string` call transfers ownership by signature — the
+		// checker stamps owned_return regardless of the name patterns above
+		// (this includes `string.to_string`, whose result is an OWNED copy
+		// since the signature flipped, even though the mangled label is still
+		// excluded by the identity carve-out).
+		if access_function_call_node_pool.at(check_node_).owned_return {
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+pub func is_null_literal__build_aarch64_build_operation_node = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_value && (node_pool.at(node).value_text as int) == N_null
+}
+
+// Load a nullable-struct lvalue's companion `_has` flag into `target_reg`.
+// Handles:
+//   - a bare LOCAL variable (flag at `has_flag_name(name)` stack offset)
+//   - a bare PARAMETER variable (the param's pointer is in a callee-saved
+//     register; the flag is at `[reg + struct_size]`, immediately after the
+//     inline struct value)
+//   - a field access `obj.field` (flag at the field's has-offset within obj)
+//   - a function call result (the call materialised the result into a temp
+//     with both the struct value and the flag; load the flag from
+//     `[temp + struct_size]`)
+pub func load_nullable_has = (int node, string target_reg, int status) {
+	var kept = NO_INT
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int name_place = node_pool.at(node).value_text
+		const name = strs.text(name_place).copy()
+		// A nullable struct PARAMETER: the param's pointer lives in a
+		// callee-saved register (callee_map / function_param_regs). The flag
+		// lives at `[ptr + struct_size]` in the caller's combined storage.
+		const param_reg_place = dicts.get_id(status_pool.at(status).function_param_regs, name_place)
+		const param_reg = strs.text(param_reg_place).copy()
+		if has_name(param_reg_place) {
+			const int t = node_pool.at(node).type_
+			if has_name(type_pool.at(t).name) {
+				const struct_size = get_struct_size(type_pool.at(t).name, status)
+				ensure_newline(status)
+				if target_reg != param_reg {
+					emit_asm(status, "mov \{target_reg}, \{param_reg}\n")
+				}
+				emit_asm(status, "ldr \{target_reg}, [\{target_reg}, #\{struct_size}]\n")
+				return
+			}
+		}
+		emit_var_load(status, target_reg, has_flag_name(name), 8)
+		return
+	}
+	if (node_pool.at(node).node_type as int) == N_access && (node_pool.at((node_pool.at(node).access as int)).node_type as int) == N_access_field {
+		const access = mixed.node(node)
+		const target_type = type_from_value_node__build_c_type_from_value_node(mixed.as_node(any_target(access)))
+		const field_name = any_name(any_access(access))
+		const target_trait = trait_of_target(target_type, status)
+		if target_trait != 0 {
+			// A trait-declared field: its address comes from the conformer's
+			// vtable; the flag sits at a fixed distance past the value.
+			emit_address_of(node, status)
+			ensure_newline(status)
+			if target_reg != "x0" {
+				emit_asm(status, "mov \{target_reg}, x0\n")
+			}
+			const flag_off = trait_field_flag_distance(
+				status,
+				target_trait,
+				strs.text(mixed.text_place(field_name)).copy(),
+			)
+			const scalar_field = is_nullable_scalar_type(
+				mixed.as_object(any_type(any_access(access)), REC_TYPE),
+				status,
+			)
+			const wreg = text_replace(target_reg, "x", "w")
+			const load_op = (if scalar_field -> "ldrb \{wreg}" else -> "ldr \{target_reg}")
+			emit_asm(status, "\{load_op}, [\{target_reg}, #\{flag_off}]\n")
+			return
+		}
+		if has_name(type_pool.at(target_type).name) {
+			const has_off = get_field_has_offset(
+				type_pool.at(target_type).name,
+				strs.text(mixed.text_place(field_name)).copy(),
+				status,
+			)
+			// Resolve the target object's base address into x0 (NOT its value —
+			// ref params must not be dereferenced here), then load the flag.
+			get_source_address(mixed.as_node(any_target(access)), status)
+			ensure_newline(status)
+			if target_reg != "x0" {
+				emit_asm(status, "mov \{target_reg}, x0\n")
+			}
+			// A nullable SCALAR field's flag is a single byte (matching C's
+			// `unsigned char <f>_has;` member); a nullable struct field's is
+			// an 8-byte word.
+			const scalar_field2 = is_nullable_scalar_type(
+				mixed.as_object(any_type(any_access(access)), REC_TYPE),
+				status,
+			)
+			const wreg2 = text_replace(target_reg, "x", "w")
+			const load_op2 = (if scalar_field2 -> "ldrb \{wreg2}" else -> "ldr \{target_reg}")
+			if has_off == 0 {
+				emit_asm(status, "\{load_op2}, [\{target_reg}]\n")
+			} else {
+				emit_asm(status, "\{load_op2}, [\{target_reg}, #\{has_off}]\n")
+			}
+			return
+		}
+	}
+	// Function call result — a free call or a method call (`access` wrapping
+	// an `access_func`): the call was materialised into a temp with the
+	// flag after the value (a nullable SCALAR return rides the x8 sret
+	// buffer's flag word at +8; a nullable struct's flag sits at
+	// `[temp + struct_size]`). Resolve the temp's address and load.
+	if (node_pool.at(node).node_type as int) == N_func_call || ((node_pool.at(node).node_type as int) == N_access && (node_pool.at((node_pool.at(node).access as int)).node_type as int) == N_access_func) {
+		const t2 = type_from_value_node__build_c_type_from_value_node(node)
+		if has_name(type_pool.at(t2).name) {
+			const flag_offset = (if is_nullable_scalar_type(
+				t2,
+				status,
+			) -> 8 else -> (if keep(ref kept, get_enum_sret_size(type_pool.at(t2).name, status)) != NO_INT -> kept else -> get_struct_size(type_pool.at(t2).name, status)))
+			// Build the call expression: it leaves x0 = address of the temp
+			// (struct value start). Load the flag from there.
+			build_operand(node, target_reg, status)
+			ensure_newline(status)
+			emit_asm(status, "ldr \{target_reg}, [\{target_reg}, #\{flag_offset}]\n")
+			return
+		}
+	}
+	// Fallback: build the value (shouldn't happen for valid nullable lvalues).
+	build_operand(node, target_reg, status)
+}
+
+// Whether `l == r` compares a nullable integer-like SCALAR (an lvalue: a
+// variable or a field read — a call result keeps its own lowering) against
+// another one or a plain value. A `null` literal side is the null test.
+pub func nullable_scalar_compare__build_aarch64_build_operation_node = (
+	int node,
+	int status,
+	out bool
+) {
+	const int l = node_pool.at(node).left_value
+	const int r = node_pool.at(node).right_value
+	if is_null_literal__build_aarch64_build_operation_node(l) || is_null_literal__build_aarch64_build_operation_node(r) {
+		return false
+	}
+	const ln = nullable_scalar_compare__build_aarch64_build_operation_node__nullable(status, l)
+	const rn = nullable_scalar_compare__build_aarch64_build_operation_node__nullable(status, r)
+	if !ln && !rn {
+		return false
+	}
+	return (!ln || nullable_scalar_compare__build_aarch64_build_operation_node__handled(
+		status,
+		l,
+	)) && (!rn || nullable_scalar_compare__build_aarch64_build_operation_node__handled(status, r))
+}
+
+pub func nullable_scalar_compare__build_aarch64_build_operation_node__nullable = (
+	int status,
+	int n,
+	out bool
+) {
+	var kept = 0
+	const t = (if keep(
+		ref kept,
+		chain_value_type(n),
+	) != 0 -> kept else -> type_from_value_node__build_c_type_from_value_node(n))
+	return !(!type_pool.at(t).is_nullable) && (type_pool.at(t).name as int) != N_string && !strs.text(type_pool.at(t).name).starts_with("float") && is_nullable_scalar_type(
+		t,
+		status,
+	)
+}
+
+pub func nullable_scalar_compare__build_aarch64_build_operation_node__is_lvalue = (
+	int n,
+	out bool
+) {
+	return (node_pool.at(n).node_type as int) == N_value || ((node_pool.at(n).node_type as int) == N_access && (node_pool.at((node_pool.at(n).access as int)).node_type as int) == N_access_field)
+}
+
+pub func nullable_scalar_compare__build_aarch64_build_operation_node__handled = (
+	int status,
+	int n,
+	out bool
+) {
+	return nullable_scalar_compare__build_aarch64_build_operation_node__is_lvalue(n) || nullable_scalar_temp_side(
+		n,
+		status,
+	)
+}
+
+// A nullable scalar operand that builds to the ADDRESS of a temp (value
+//  @0, flag @+8): a call returning one, or a chain (`a?.n`, `a?.b.n`).
+pub func nullable_scalar_temp_side = (int n, int status, out bool) {
+	var kept = 0
+	const t = (if keep(
+		ref kept,
+		chain_value_type(n),
+	) != 0 -> kept else -> type_from_value_node__build_c_type_from_value_node(n))
+	if !type_pool.at(t).is_nullable || !is_nullable_scalar_type(
+		t,
+		status,
+	) || strs.text(type_pool.at(t).name).starts_with("float") {
+		return false
+	}
+	return is_call_expression(mixed.node(n)) || has_null_chain(n)
+}
+
+// Load a scalar of `type_name` from `[addr]` into `dst` at its natural
+//  width (sign-extending signed ints).
+pub func sized_scalar_load = (string type_name_, string dst, string addr, out string) {
+	const size = aarch64_size(strs.find_place(type_name_))
+	const signed_ = regexes.test(regex(981, "^int\\d*$", ""), type_name_)
+	const w = regexes.replace(regex(982, "^x", ""), dst, "w")
+	if size == 1 {
+		return (if signed_ -> "ldrsb \{dst}, [\{addr}]" else -> "ldrb \{w}, [\{addr}]")
+	}
+	if size == 2 {
+		return (if signed_ -> "ldrsh \{dst}, [\{addr}]" else -> "ldrh \{w}, [\{addr}]")
+	}
+	if size == 4 {
+		return (if signed_ -> "ldrsw \{dst}, [\{addr}]" else -> "ldr \{w}, [\{addr}]")
+	}
+	return "ldr \{dst}, [\{addr}]"
+}
+
+// A `!!` fallback that hands a hoisted heap array to its owner (`!! [0]`,
+// the literal wrapped in a generic payload's ctor): clear the temp's slot
+// on this arm only, and null-guard its scope-exit free, so the ok path
+// (where the fallback never ran) still reclaims the buffer. The ctor may be
+// built inline, which skips the call-site move marking.
+pub func clear_fallback_moved_arrays = (int fallback, int status) {
+	if (node_pool.at(fallback).node_type as int) != N_func_call {
+		return
+	}
+	const call = fallback
+	const int list = node_extra_pool.at(call).move_param_indices
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const idx = ints.number_at(list, i)
+		const arg = ints.at(node_shared_pool.at(call).params, idx)
+		if (node_pool.at(arg).node_type as int) != N_value {
+			continue
+		}
+		const int name_place = node_pool.at(arg).value_text
+		const name = strs.text(name_place).copy()
+		if !dicts.has_id(status_pool.at(status).heap_array_vars, name_place) {
+			continue
+		}
+		emit_var_store(status, "xzr", name, 8)
+		if status_pool.at(status).nullable_heap_array_vars == 0 {
+			status_pool.edit(status).nullable_heap_array_vars = dicts.new() as int32
+		}
+		const unused = dicts.add_id(status_pool.at(status).nullable_heap_array_vars, name_place)
+	}
+}
+
+// A payload-free enum is a single tag word: a Result's ok payload of that
+// type loads by value (like a scalar), not by address.
+pub func is_plain_enum = (int name, int status, out bool) {
+	return is_plain_enum__some(status_pool.at(status).enums, name)
+}
+
+pub func is_plain_enum__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if name == (node_pool.at(e).name as int) && !enum_node_has_associated_data(e) {
+			return true
+		}
+	}
+	return false
+}
+
+// A value-position `if` / `match` / `switch` (not a statement).
+pub func is_value_flow__build_aarch64_build_operation_node = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) != N_if && (node_pool.at(node).node_type as int) != N_match && (node_pool.at(node).node_type as int) != N_switch {
+		return false
+	}
+	const n = node
+	return !node_shared_pool.at(n).in_statement_position && !node_extra_pool.at(n).is_statement
+}
+
+// Build a value-position `if`/`match`/`switch` used as a condition (`while if
+// c -> ok(s.substring(i, j)) else -> false`) into x0 through a join slot:
+// an arm's scope cleanup (freeing that substring) runs after its value is
+// computed and would clobber a value left in x0.
+pub func build_value_flow_in_x0 = (int node, int status) {
+	join_value_flow(node, 8, NO_INT, false, status)
+}
+
+// Build a value-position branch through a join slot of `size` bytes, leaving
+//  the value in x0 (a struct's address, a string's x0/x1 pair).
+pub func join_value_flow = (int node, int size, int struct_size, bool owned_string, int status) {
+	const temp = "_cond_join_\{bump(ref cond_join_counter, 1)}"
+	const unused = dicts.set_id(
+		status_pool.at(status).stack_offsets,
+		strs.place(temp),
+		allocate_stack_space(status, size, (if has_number(struct_size) -> 16 else -> 8)),
+	)
+	const int old_return_assign = status_pool.at(status).return_assign
+	const old_size = status_pool.at(status).return_assign_size
+	const old_struct_size = status_pool.at(status).return_assign_struct_size
+	const old_flag = status_pool.at(status).return_assign_flag_offset
+	const int old_tuple = status_pool.at(status).tuple_join_owned
+	const old_owned = tri(status_pool.at(status).join_needs_owned_string)
+	status_pool.edit(status).return_assign = strs.place(temp) as int32
+	status_pool.edit(status).return_assign_size = size
+	status_pool.edit(status).return_assign_struct_size = struct_size
+	status_pool.edit(status).return_assign_flag_offset = NO_INT
+	status_pool.edit(status).tuple_join_owned = 0
+	status_pool.edit(status).join_needs_owned_string = owned_string
+	build_if_else_or_flow(node, status)
+	status_pool.edit(status).return_assign = old_return_assign as int32
+	status_pool.edit(status).return_assign_size = old_size
+	status_pool.edit(status).return_assign_struct_size = old_struct_size
+	status_pool.edit(status).return_assign_flag_offset = old_flag
+	status_pool.edit(status).tuple_join_owned = old_tuple as int32
+	status_pool.edit(status).join_needs_owned_string = old_owned == TRI_TRUE
+	ensure_newline(status)
+	if has_number(struct_size) {
+		emit_var_address(status, "x0", temp)
+	} else {
+		emit_var_load(status, "x0", temp, size)
+	}
+}
+
+// The flow itself: build_node routes a lazy scope back here.
+pub func build_if_else_or_flow = (int node, int status) {
+	if (node_pool.at(node).node_type as int) == N_if {
+		build_if_else_node__build_aarch64_build_if_else_node(node, status)
+	} else {
+		build_node__build_aarch64_build_node(node, status)
+	}
+}
+
+// A value in a scope of its own (check/utils/scope_lazy_value.ts): its
+//  temporaries are freed in the arm, after the value reaches the join slot.
+pub func build_lazy_scope = (int node, int status) {
+	const int type_ = node_shared_pool.at(node).return_type
+	// A nullable call's value is the address of its (value, flag) temp.
+	const plain_ = type_is_array(type_) != TRI_TRUE && !type_pool.at(type_).is_ref && !type_pool.at(type_).is_pointer && !type_pool.at(type_).is_nullable
+	if (type_pool.at(type_).name as int) == N_string && type_is_array(type_) != TRI_TRUE {
+		join_value_flow(node, 16, NO_INT, type_is_view(type_) != TRI_TRUE, status)
+		return
+	}
+	const is_struct = plain_ && build_func_value_bytes__some(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	))
+	const struct_size = (if is_struct -> get_struct_size(
+		type_pool.at(type_).name,
+		status,
+	) else -> (if plain_ -> get_enum_sret_size(type_pool.at(type_).name, status) else -> NO_INT))
+	join_value_flow(
+		node,
+		(if struct_size != NO_INT -> struct_size else -> 8),
+		struct_size,
+		false,
+		status,
+	)
+}
+
+// x0 holds a tuple's address: when `copies` names fields, copy the tuple
+// into a slot of its own with those string fields duplicated, and leave the
+// slot's address in x0 (the source — a variable, a Result's payload — keeps
+// its own strings).
+pub func emit_tuple_join_copy = (int status, int struct_name, int copies) {
+	if strs.length(copies) == 0 {
+		return
+	}
+	const size = get_struct_size(struct_name, status)
+	const slot = allocate_stack_space(status, size, 16)
+	emit_tuple_join_copy__slot_address(status, slot, "x10")
+	{
+		var off = 0
+		while off < size; off += 8 {
+			emit_asm(status, "ldr x9, [x0, #\{off}]\n")
+			emit_asm(status, "str x9, [x10, #\{off}]\n")
+
+		}
+	}
+	var i = 0
+	while i < strs.length(copies); i += 1 {
+		const f = strs.at(copies, i).copy()
+		const off2 = get_field_offset(struct_name, f, status)
+		emit_tuple_join_copy__slot_address(status, slot, "x10")
+		emit_asm(status, "ldp x0, x1, [x10, #\{off2}]\n")
+		emit_strdup(status)
+		ensure_newline(status)
+		emit_tuple_join_copy__slot_address(status, slot, "x10")
+		emit_asm(status, "stp x0, x1, [x10, #\{off2}]\n")
+	}
+	emit_tuple_join_copy__slot_address(status, slot, "x0")
+}
+
+pub func emit_tuple_join_copy__slot_address = (int status, int slot, string reg) {
+	emit_asm(status, "mov \{reg}, #\{slot}\n")
+	emit_asm(status, "add \{reg}, x29, \{reg}\n")
+}

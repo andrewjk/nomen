@@ -1,0 +1,15 @@
+import System
+import runtime
+
+pub func new_access_node = (int start, int target, int access, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "access"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	node_pool.edit(built).target = target as int32
+	node_pool.edit(built).access = access as int32
+	return built
+}

@@ -1,0 +1,1318 @@
+import System
+import build_aarch64::utils
+import build_common
+import runtime
+
+// Read-only frame slots in callee-saved registers, for functions that call.
+//
+// keep_leaf_slots_in_registers keeps a leaf's read-only parameter slots in
+// caller-saved spares. A function that calls cannot: the call clobbers
+// them. So a loop such as json_parse_elements' — `string s` and `ref int
+// pos` homed in the frame, a call to json_parse_value every iteration —
+// reloads the pointer pair and the `ref` address from the frame several
+// times per iteration:
+//
+//     ldp x0, x1, [x29, #0]       ; s
+//     ldr x2, [x29, #16]          ; &pos
+//     bl json_parse_value
+//
+// A callee-saved register survives the call. When the function never names
+// one (x19–x28), the slot's value can live there for the whole body, at
+// the price of one save in the prologue and one restore per epilogue:
+//
+// - the slot's only write is one 64-bit `str xA, [x29, #N]` in the
+//   prologue (before any label or branch) with xA still its entry value;
+//   no other store touches its bytes, and x29 never escapes as an address
+//   (an `add xK, x29, #k` the next instruction overwrites unread is dead
+//   and doesn't count);
+// - the store STAYS (any other read of the slot still sees its value) and
+//   gains a `mov xR, xA`; each plain `ldr xD, [x29, #N]` becomes
+//   `mov xD, xR`, and an `ldp` over two promoted slots two moves;
+// - the frame has the standard shape (`stp x29, x30` entry, pushes,
+//   `sub sp, sp, #F`, `mov x29, sp`), every `ret` follows the frame
+//   restore `ldp x29, x30, [sp], #16`, no branch leaves the function, and
+//   no access reaches at or above F or reads sp in the prologue (incoming
+//   stack arguments would move with the extra push);
+// - it pays: at least one load sits inside a loop (between a label and a
+//   later backward branch to it), and at least two loads in all.
+//
+// Runs before the copy coalescer, which folds the moves into their uses.
+// Kill-switch: `set_call_slot_regs_enabled(false)`.
+pub var call_slot_regs_on = false
+pub var mutable_slots_on = false
+pub const STP_FRAME__build_aarch64_asm_call_slot_regs = "stp x29, x30, [sp, #-16]!"
+pub const LDP_FRAME__build_aarch64_asm_call_slot_regs = "ldp x29, x30, [sp], #16"
+// Highest first: the method ABI parks self and params in x19–x22.
+pub var CALLEE_SAVED = 0
+pub var MEM_RE = 0
+pub var LABEL_RE__build_aarch64_asm_call_slot_regs = 0
+pub var PLAIN_DEF_RE__build_aarch64_asm_call_slot_regs = 0
+pub var PAIR_RE = 0
+
+pub func init_build_aarch64_asm_call_slot_regs = () {
+	call_slot_regs_on = true
+	mutable_slots_on = true
+	CALLEE_SAVED = strs.of_places(
+		N_x28,
+		N_x27,
+		N_x26,
+		N_x25,
+		N_x24,
+		N_x23,
+		N_x22,
+		N_x21,
+		N_x20,
+		N_x19,
+	)
+	MEM_RE = regex(320, "\\[x29(?:, #(-?\\d+))?\\]", "")
+	LABEL_RE__build_aarch64_asm_call_slot_regs = regex(216, "^([\\w.$]+):$", "")
+	PLAIN_DEF_RE__build_aarch64_asm_call_slot_regs = regex(
+		321,
+		"^(ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ldur|mov|movz|movn|add|sub|and|orr|eor|lsl|lsr|asr|mul|madd|adrp|adr|csel|cset) [xw](\\d+), (.*)$",
+		"",
+	)
+	PAIR_RE = regex(324, "^(stp|ldp) (x\\d+|xzr), (x\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
+}
+
+pub func set_call_slot_locals_enabled = (bool enabled_) {
+	mutable_slots_on = enabled_
+}
+
+pub func call_slot_regs_enabled = (out bool) {
+	return call_slot_regs_on
+}
+
+pub func set_call_slot_regs_enabled = (bool enabled_) {
+	call_slot_regs_on = enabled_
+}
+
+pub func mentions__build_aarch64_asm_call_slot_regs = (string text, string num, out bool) {
+	return regexes.test(regexes.compile("\\b[xw]\{num}\\b", ""), text)
+}
+
+// `add xK, x29, #k` whose next code line overwrites xK without reading it.
+pub func dead_frame_address = (int lines, int i, int end, out bool) {
+	const m = regexes.exec(
+		regex(322, "^(?:add|sub) x(\\d+), x29, #\\d+$", ""),
+		text_trim(strs.at(lines, i)),
+	)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return false
+	}
+	{
+		var k = i + 1
+		while k < end; k += 1 {
+			const t = text_trim(strs.at(lines, k))
+			if t == "" || t.starts_with("//") {
+				continue
+			}
+			const d = regexes.exec(PLAIN_DEF_RE__build_aarch64_asm_call_slot_regs, t)
+			const lent_d = LentStrs(id = d)
+			if d == 0 || strs.place_at(d, 2) != strs.place_at(m, 1) {
+				return false
+			}
+			if regexes.test(regex(250, "!\\s*$|\\], #", ""), strs.at(d, 3)) {
+				return false
+			}
+			return !mentions__build_aarch64_asm_call_slot_regs(strs.at(d, 3), strs.at(m, 1))
+
+		}
+	}
+	return false
+}
+
+pub func store_bytes = (string op, string reg, out int) {
+	const pair = op == "stp" || op == "stnp"
+	var size = NO_INT
+	switch {
+		case op.ends_with("b") {
+			size = 1
+		}
+		case op.ends_with("h") {
+			size = 2
+		}
+		case code_at(reg, 0) == 119 || code_at(reg, 0) == 115 {
+			size = 4
+		}
+		case code_at(reg, 0) == 113 {
+			size = 16
+		}
+		case _ {
+			size = 8
+		}
+	}
+	return (if pair -> size * 2 else -> size)
+}
+
+pub func branch_target = (string t, out string) {
+	const m = regexes.exec(regex(323, "^(?:b|bl|b\\.\\w+|cbn?z|tbn?z)\\s+(.*)$", ""), t)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return NO_STR.copy()
+	}
+	const parts_ = strs.take_places(text_split(strs.at(m, 1).copy(), ","))
+	return text_trim(strs.text(parts_.at_or(parts_.length - 1, 0)))
+}
+
+// Bytes a frame access covers, from its mnemonic and first register.
+pub func access_bytes = (string op, string reg, out int) {
+	if regexes.test(regex(325, "^(ldp|stp|ldnp|stnp|ldpsw)$", ""), op) {
+		return store_bytes("stp", reg)
+	}
+	if regexes.test(regex(326, "^(ldrb|ldrsb|ldurb|strb|sturb)$", ""), op) {
+		return 1
+	}
+	if regexes.test(regex(327, "^(ldrh|ldrsh|ldurh|strh|sturh)$", ""), op) {
+		return 2
+	}
+	if regexes.test(regex(328, "^(ldrsw|ldursw)$", ""), op) {
+		return 4
+	}
+	return store_bytes("str", reg)
+}
+
+// Slots whose every access is `str xN|xzr, [x29, #off]` or
+// `ldr xN, [x29, #off]`: no other frame access overlaps their eight bytes.
+// With `pairs`, half of an `stp`/`ldp` of two such words counts too.
+pub func local_slots = (int lines, int body, int end, bool pairs = false, out int) {
+	var plain_ = Dict()
+	var other = List<int>()
+	{
+		var i = body
+		while i < end; i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			const mm = regexes.exec(MEM_RE, t)
+			const lent_mm = LentStrs(id = mm)
+			if mm == 0 {
+				continue
+			}
+			const off = (if strs.place_at(mm, 1) == 0 -> 0 else -> text_to_number(strs.at(mm, 1)))
+			const m = regexes.exec(regex(329, "^(\\w+)\\s+([xwsdqbh]\\d+|xzr|wzr)\\b", ""), t)
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				return ints.new()
+			}
+			if regexes.test(
+				regex(330, "^(?:str (?:x\\d+|xzr)|ldr x\\d+), \\[x29, #\\d+\\]$", ""),
+				t,
+			) {
+				const list = plain_.get_id(off)
+				if list != 0 {
+					ints.push(list, i)
+				} else {
+					plain_.set_id(off, ints.with(ints.new(), i))
+				}
+				continue
+			}
+			if pairs && regexes.test(PAIR_RE, t) {
+				const list2 = list_of(off, off + 8)
+				var i2 = 0
+				while i2 < list2.length; i2 += 1 {
+					const o = list2.at_or(i2, NO_INT)
+					const list3 = plain_.get_id(o)
+					if list3 != 0 {
+						ints.push(list3, i)
+					} else {
+						plain_.set_id(o, ints.with(ints.new(), i))
+					}
+				}
+				continue
+			}
+			other.push(new_tuple_nn(off, off + access_bytes(strs.at(m, 1), strs.at(m, 2))))
+
+		}
+	}
+	const out_ = ints.new()
+	var entry = plain_.next(-1)
+	while entry >= 0; entry = plain_.next(entry) {
+		const off2 = plain_.key_id(entry)
+		const list4 = plain_.value(entry)
+		if local_slots__some(other, off2) {
+			continue
+		}
+		var clash = false
+		var entry2 = plain_.next(-1)
+		while entry2 >= 0; entry2 = plain_.next(entry2) {
+			const o2 = plain_.key_id(entry2)
+			if o2 != off2 && number_abs(o2 - off2) < 8 {
+				clash = true
+			}
+		}
+		if !clash {
+			ints.push(out_, make_local2_off_lines(off = off2, lines = list4))
+		}
+	}
+	return out_
+}
+
+pub func local_slots__some = (List<int> list, int off, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const lo = tuple_nn_pool.at(parts_).f0
+		const hi = tuple_nn_pool.at(parts_).f1
+		if lo < (off + 8) && off < hi {
+			return true
+		}
+	}
+	return false
+}
+
+// The frame offset below which slots are reachable only as `[x29, #k]`:
+// Infinity when the whole frame is, null when nothing is known. An address
+// taken with `add xK, x29, #k` reaches its object at k and up (and the
+// length word an array keeps just below its data), never a slot under it —
+// the rule asm_frame_escape.ts uses. x29 must appear in no other form, and
+// no sp-relative access or address may reach up into the frame (sp sits
+// below x29 by whatever the code has pushed or reserved, tracked along the
+// text).
+pub func private_frame_top = (int lines, int start, int body, int end, int addresses = 0, out int) {
+	var top = 0x3FFFFFFFFFFFFFFF
+	var depth = 0
+	{
+		var i = body
+		while i < end; i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			if t == "" || t.starts_with("//") {
+				continue
+			}
+			const code_ = regexes.replace(regex(331, "\\s*//.*$", ""), t, "")
+			if code_ == LDP_FRAME__build_aarch64_asm_call_slot_regs {
+				continue
+			}
+			const address = regexes.exec(regex(332, "^add x\\d+, x29, #(\\d+)$", ""), code_)
+			const lent_address = LentStrs(id = address)
+			if address != 0 {
+				top = number_min(top, text_to_number(strs.at(address, 1)) - 8)
+				if addresses != 0 {
+					ints.push(addresses, text_to_number(strs.at(address, 1)))
+				}
+				continue
+			}
+			if regexes.test(
+				regex(333, "\\bx29\\b", ""),
+				regexes.replace(regex(334, "\\[x29(?:, #\\d+)?\\]", "g"), code_, ""),
+			) {
+				return NO_INT
+			}
+			if !regexes.test(regex(335, "\\bw?sp\\b", ""), code_) {
+				continue
+			}
+			var m = 0
+			switch {
+				case keep(
+					ref m,
+					strs.renew(m, regexes.exec(regex(307, "^sub sp, sp, #(\\d+)$", ""), code_)),
+				) != 0 {
+					depth += text_to_number(strs.at(m, 1))
+				}
+				case keep(
+					ref m,
+					strs.renew(m, regexes.exec(regex(336, "^add sp, sp, #(\\d+)$", ""), code_)),
+				) != 0 {
+					depth -= text_to_number(strs.at(m, 1))
+					// The function's own frame release, before the saved registers pop.
+					if depth < 0 {
+						depth = 0
+					}
+				}
+				case keep(
+					ref m,
+					strs.renew(m, regexes.exec(regex(337, "\\[sp, #-(\\d+)\\]!$", ""), code_)),
+				) != 0 {
+					depth += text_to_number(strs.at(m, 1))
+				}
+				case keep(
+					ref m,
+					strs.renew(m, regexes.exec(regex(338, "\\[sp\\], #(\\d+)$", ""), code_)),
+				) != 0 {
+					depth -= text_to_number(strs.at(m, 1))
+					if depth < 0 {
+						depth = 0
+					}
+				}
+				case keep(
+					ref m,
+					strs.renew(m, regexes.exec(regex(339, "\\[sp(?:, #(\\d+))?\\]$", ""), code_)),
+				) != 0 {
+					const k = (if strs.place_at(
+						m,
+						1,
+					) == 0 -> 0 else -> text_to_number(strs.at(m, 1)))
+					const access = regexes.exec(regex(340, "^(\\w+) (\\w+)", ""), code_)
+					const lent_access = LentStrs(id = access)
+					if access == 0 || (k + access_bytes(
+						strs.at(access, 1),
+						strs.at(access, 2),
+					)) > depth {
+						return NO_INT
+					}
+				}
+				case keep(
+					ref m,
+					strs.renew(m, regexes.exec(regex(341, "^add x\\d+, sp, #(\\d+)$", ""), code_)),
+				) != 0 {
+					// An address into the pushed area: assume it spans to its top.
+					if text_to_number(strs.at(m, 1)) >= depth {
+						return NO_INT
+					}
+				}
+				case _ {
+					return NO_INT
+				}
+			}
+
+		}
+	}
+	return top
+}
+
+// The frame's separately allocated objects as [start, end), from the
+//  prologue's fact line.
+pub func read_frame_objects = (int lines, int start, int body, out int) {
+	{
+		var i = start
+		while i < body; i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			if !t.starts_with(FRAME_OBJECTS) {
+				continue
+			}
+			return read_frame_objects__map(strs.take_places(text_split(
+				text_slice(t, FRAME_OBJECTS.length),
+				" ",
+			)))
+
+		}
+	}
+	return ints.new()
+}
+
+pub func read_frame_objects__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(text_to_number(strs.text(list.at_or(i, 0))))
+	}
+	return mv made
+}
+
+pub func read_frame_objects__map_each = (string o, out int) {
+	const parts_ = read_frame_objects__map_2(strs.take_places(text_split(o, ":")))
+	const at_ = parts_.at_or(0, NO_INT)
+	const size = parts_.at_or(1, NO_INT)
+	return new_tuple_nn(at_, at_ + size)
+}
+
+pub func read_frame_objects__map = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(made, read_frame_objects__map_each(strs.text(list.at_or(i, 0)).copy()))
+	}
+	return made
+}
+
+// Whether no address the function takes reaches the word at `off`: each lies
+// more than a length word above it, or inside objects that don't hold it.
+// (Codegen allocates every multi-word object whole. The word right after a
+// one-word object still isn't trusted to be separate from it.)
+pub func out_of_reach__build_aarch64_asm_call_slot_regs = (
+	int off,
+	int addresses,
+	int objects,
+	out bool
+) {
+	return out_of_reach__build_aarch64_asm_call_slot_regs__every(addresses, off, objects)
+}
+
+pub func out_of_reach__build_aarch64_asm_call_slot_regs__filter = (
+	int list,
+	int k,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const lo = tuple_nn_pool.at(parts_).f0
+		const hi = tuple_nn_pool.at(parts_).f1
+		if lo <= k && k < hi {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func out_of_reach__build_aarch64_asm_call_slot_regs__every_each_ = (
+	int off,
+	int given,
+	out bool
+) {
+	const lo = tuple_nn_pool.at(given).f0
+	const hi = tuple_nn_pool.at(given).f1
+	if off < hi && (lo - 8) < (off + 8) {
+		return false
+	}
+	return off != hi || (hi - lo) > 8
+}
+
+pub func out_of_reach__build_aarch64_asm_call_slot_regs__every_2 = (
+	List<int> list,
+	int off,
+	out bool
+) {
+	var i = 0
+	while i < list.length; i += 1 {
+		if !(out_of_reach__build_aarch64_asm_call_slot_regs__every_each_(off, list.at_or(i, 0))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func out_of_reach__build_aarch64_asm_call_slot_regs__every_each = (
+	int off,
+	int objects,
+	int k,
+	out bool
+) {
+	if (off + 8) <= (k - 8) {
+		return true
+	}
+	const homes = out_of_reach__build_aarch64_asm_call_slot_regs__filter(objects, k)
+	if homes.length == 0 {
+		return false
+	}
+	return out_of_reach__build_aarch64_asm_call_slot_regs__every_2(homes, off)
+}
+
+pub func out_of_reach__build_aarch64_asm_call_slot_regs__every = (
+	int list,
+	int off,
+	int objects,
+	out bool
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(out_of_reach__build_aarch64_asm_call_slot_regs__every_each(
+			off,
+			objects,
+			ints.number_at(list, i),
+		)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Which words of the frame no address the function takes reaches (see
+//  private_frame_top and out_of_reach), or null when nothing is known.
+pub func unreachable_slots = (int lines, int start, int body, int end, out int) {
+	const addresses = ints.new()
+	const top = private_frame_top(lines, start, body, end, addresses)
+	if top == NO_INT {
+		return 0
+	}
+	const objects = read_frame_objects(lines, start, body)
+	return hold(32, ints.list(top, addresses, objects), 0)
+}
+
+pub func unreachable_slots__each = (int top, int addresses, int objects, int off, out bool) {
+	return (off + 8) <= top || out_of_reach__build_aarch64_asm_call_slot_regs(
+		off,
+		addresses,
+		objects,
+	)
+}
+
+pub func rewrite_function = (int lines, int start, int end, out bool) {
+	// Frame shape.
+	var frame = -1
+	var body = -1
+	{
+		var i = start + 1
+		while i < end && i < (start + 40); i += 1 {
+			const t = rewrite_function__text(lines, i)
+			if t == "mov x29, sp" {
+				body = i + 1
+				break
+			}
+			const sm = regexes.exec(regex(307, "^sub sp, sp, #(\\d+)$", ""), t)
+			const lent_sm = LentStrs(id = sm)
+			if sm != 0 {
+				frame = text_to_number(strs.at(sm, 1))
+			}
+			// An incoming stack argument read off sp (`ldr x20, [sp, #48]`): its
+			// offset counts the pushes so far, and the saves added here would
+			// shift it.
+			if regexes.test(regex(342, "\\[sp(?:, #\\d+)?\\]$", ""), t) {
+				return false
+			}
+			if regexes.test(
+				LABEL_RE__build_aarch64_asm_call_slot_regs,
+				t,
+			) || regexes.test(regex(343, "^(b|b\\.\\w+|cbn?z|tbn?z|br|ret|bl|blr)\\b", ""), t) {
+				return false
+			}
+
+		}
+	}
+	if frame < 0 || body < 0 {
+		return false
+	}
+	var used = Dict()
+	var labels = Dict()
+	{
+		var i2 = start
+		while i2 < end; i2 += 1 {
+			const m = regexes.exec(
+				LABEL_RE__build_aarch64_asm_call_slot_regs,
+				rewrite_function__text(lines, i2),
+			)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				labels.set_id(strs.place_at(m, 1), i2)
+			}
+
+		}
+	}
+	const objects = read_frame_objects(lines, start, body)
+	const lent_objects = LentInts(id = objects)
+	const taken_addresses = ints.new()
+	const lent_taken_addresses = LentInts(id = taken_addresses)
+	var has_call_ = false
+	var rets = 0
+	var loop_ranges_ = List<int>()
+	var skips = List<int>()
+	var prev_code = ""
+	{
+		var i3 = start + 1
+		while i3 < end; i3 += 1 {
+			const t2 = rewrite_function__text(lines, i3)
+			if t2 == "" || t2.starts_with("//") {
+				continue
+			}
+			const list = regexes.match_all(regex(308, "\\b[xw](\\d+)\\b", "g"), t2)
+			const lent_list = LentInts(id = list)
+			var i4 = 0
+			while i4 < ints.length(list); i4 += 1 {
+				const m2 = ints.at(list, i4)
+				used.add_id(strs.place("x\{strs.at(m2, 1)}"))
+			}
+			if regexes.test(regex(344, "^(br|blr)\\b", ""), t2) {
+				return false
+			}
+			if t2 == STP_FRAME__build_aarch64_asm_call_slot_regs && i3 != start {
+				return false
+			}
+			if regexes.test(regex(345, "^bl\\b", ""), t2) {
+				has_call_ = true
+			}
+			if t2 == "ret" {
+				if prev_code != LDP_FRAME__build_aarch64_asm_call_slot_regs {
+					return false
+				}
+				rets += 1
+			}
+			const target = branch_target(t2)
+			if has_text(target) && !regexes.test(regex(345, "^bl\\b", ""), t2) {
+				const at_ = labels.number_id(strs.find_place(target))
+				if at_ == NO_INT {
+					return false
+				}
+				if at_ < i3 {
+					loop_ranges_.push(new_tuple_nn(at_, i3))
+				} else {
+					skips.push(new_tuple_nn(i3, at_))
+				}
+			}
+			if regexes.test(
+				regex(346, "^(add|sub|mov)\\s+[xw]\\d+, x29\\b", ""),
+				t2,
+			) && !dead_frame_address(lines, i3, end) {
+				const address = regexes.exec(regex(332, "^add x\\d+, x29, #(\\d+)$", ""), t2)
+				const lent_address = LentStrs(id = address)
+				if address == 0 || !mutable_slots_on {
+					return false
+				}
+				ints.push(taken_addresses, text_to_number(strs.at(address, 1)))
+			}
+			const mm = regexes.exec(MEM_RE, t2)
+			const lent_mm = LentStrs(id = mm)
+			if mm != 0 {
+				if regexes.test(
+					regex(347, "\\[x29[^\\]]*\\]!", ""),
+					t2,
+				) || regexes.test(regex(348, "\\[x29\\],", ""), t2) {
+					return false
+				}
+				const off = (if strs.place_at(
+					mm,
+					1,
+				) == 0 -> 0 else -> text_to_number(strs.at(mm, 1)))
+				if off < 0 || off >= frame {
+					return false
+				}
+			}
+			prev_code = t2.copy()
+
+		}
+	}
+	if !has_call_ || rets == 0 {
+		return false
+	}
+	var ldp_frames = List<int>()
+	{
+		var i5 = start + 1
+		while i5 < end; i5 += 1 {
+			if rewrite_function__text(lines, i5) == LDP_FRAME__build_aarch64_asm_call_slot_regs {
+				ldp_frames.push(i5)
+			}
+
+		}
+	}
+	if ldp_frames.length != rets {
+		return false
+	}
+	// The prologue: lines before the first label or branch.
+	var prologue_end = end
+	{
+		var i6 = body
+		while i6 < end; i6 += 1 {
+			const t3 = rewrite_function__text(lines, i6)
+			if regexes.test(
+				LABEL_RE__build_aarch64_asm_call_slot_regs,
+				t3,
+			) || regexes.test(regex(349, "^(b|b\\.\\w+|cbn?z|tbn?z|br|ret|bl|blr|svc)\\b", ""), t3) {
+				prologue_end = i6
+				break
+			}
+
+		}
+	}
+	// Frame stores: offset ranges written, and the candidate prologue stores.
+	var writes_ = List<int>()
+	var loads = Dict()
+	var ldps = List<int>()
+	{
+		var i7 = body
+		while i7 < end; i7 += 1 {
+			const t4 = rewrite_function__text(lines, i7)
+			const mm2 = regexes.exec(MEM_RE, t4)
+			const lent_mm2 = LentStrs(id = mm2)
+			if mm2 == 0 {
+				continue
+			}
+			const off2 = (if strs.place_at(
+				mm2,
+				1,
+			) == 0 -> 0 else -> text_to_number(strs.at(mm2, 1)))
+			const m3 = regexes.exec(
+				regex(350, "^(\\w+)\\s+([xwsdqb]\\d+|xzr|wzr)(?:, ([xwsdqb]\\d+|xzr|wzr))?", ""),
+				t4,
+			)
+			const lent_m3 = LentStrs(id = m3)
+			if m3 == 0 {
+				return false
+			}
+			if (strs.place_at(m3, 1) != 0 && strs.at(m3, 1).starts_with("st")) {
+				writes_.push(make_line_off_size_rec(
+					line = i7,
+					off = off2,
+					size = store_bytes(strs.at(m3, 1), strs.at(m3, 2)),
+				))
+				continue
+			}
+			if t4 == "ldr \{strs.at(m3, 2)}, [x29, #\{off2}]" && code_at(strs.at(m3, 2), 0) == 120 {
+				const list2 = loads.get_id(off2)
+				if list2 != 0 {
+					ints.push(list2, i7)
+				} else {
+					loads.set_id(off2, ints.with(ints.new(), i7))
+				}
+			}
+			if t4 == "ldp \{strs.at(m3, 2)}, \{strs.at(m3, 3)}, [x29, #\{off2}]" && code_at(
+				strs.at(m3, 2),
+				0,
+			) == 120 && code_at(strs.at(m3, 3), 0) == 120 {
+				ldps.push(make_line_off_a_rec(
+					line = i7,
+					off = off2,
+					a = strs.place_at(m3, 2),
+					b = strs.place_at(m3, 3),
+				))
+			}
+
+		}
+	}
+	var cands = Dict()
+	var i8 = 0
+	while i8 < writes_.length; i8 += 1 {
+		const w = writes_.at_or(i8, 0)
+		if line_off_size_rec_pool.at(w).size != 8 || line_off_size_rec_pool.at(w).line >= prologue_end {
+			continue
+		}
+		const t5 = rewrite_function__text(lines, line_off_size_rec_pool.at(w).line)
+		const m4 = regexes.exec(regex(351, "^str (x\\d+), \\[x29, #(\\d+)\\]$", ""), t5)
+		const lent_m4 = LentStrs(id = m4)
+		if m4 == 0 || text_to_number(strs.at(m4, 2)) != line_off_size_rec_pool.at(w).off {
+			continue
+		}
+		// The only write to the slot's bytes.
+		if rewrite_function__some(writes_, w) {
+			continue
+		}
+		// xA still holds its entry value at the store.
+		const num = text_slice(strs.at(m4, 1), 1)
+		var clobbered = false
+		{
+			var i9 = start + 1
+			while i9 < line_off_size_rec_pool.at(w).line; i9 += 1 {
+				const ti = rewrite_function__text(lines, i9)
+				const d = regexes.exec(regex(352, "^(\\w+)\\s+([xw]\\d+)(?:, ([xw]\\d+))?", ""), ti)
+				const lent_d = LentStrs(id = d)
+				if d == 0 {
+					continue
+				}
+				if regexes.test(regex(353, "^(str\\w*|stp|cmp|cmn|tst|ccmp)$", ""), strs.at(d, 1)) {
+					continue
+				}
+				if text_slice(
+					strs.at(d, 2),
+					1,
+				) == num || (strs.place_at(d, 1) == N_ldp && text_slice(strs.at(d, 3), 1) == num) {
+					clobbered = true
+					break
+				}
+
+			}
+		}
+		if clobbered || !out_of_reach__build_aarch64_asm_call_slot_regs(
+			line_off_size_rec_pool.at(w).off,
+			taken_addresses,
+			objects,
+		) {
+			continue
+		}
+		cands.set_id(
+			line_off_size_rec_pool.at(w).off,
+			make_cand(
+				off = line_off_size_rec_pool.at(w).off,
+				store = line_off_size_rec_pool.at(w).line,
+				src = strs.place_at(m4, 1),
+			),
+		)
+	}
+	// Profitability per slot: count its loads (an ldp over two candidates
+	// counts for both).
+	var uses = Dict()
+	var entry = loads.next(-1)
+	while entry >= 0; entry = loads.next(entry) {
+		const off3 = loads.key_id(entry)
+		const list3 = loads.value(entry)
+		if !cands.has_id(off3) {
+			continue
+		}
+		var i10 = 0
+		while i10 < ints.length(list3); i10 += 1 {
+			const l = ints.number_at(list3, i10)
+			rewrite_function__bump(ref uses, loop_ranges_, off3, l)
+		}
+	}
+	var i11 = 0
+	while i11 < ldps.length; i11 += 1 {
+		const p = ldps.at_or(i11, 0)
+		if cands.has_id(line_off_a_rec_pool.at(p).off) && cands.has_id(line_off_a_rec_pool.at(p).off + 8) {
+			rewrite_function__bump(
+				ref uses,
+				loop_ranges_,
+				line_off_a_rec_pool.at(p).off,
+				line_off_a_rec_pool.at(p).line,
+			)
+			rewrite_function__bump(
+				ref uses,
+				loop_ranges_,
+				line_off_a_rec_pool.at(p).off + 8,
+				line_off_a_rec_pool.at(p).line,
+			)
+		}
+	}
+	var chosen = List<int>()
+	var entry2 = cands.next(-1)
+	while entry2 >= 0; entry2 = cands.next(entry2) {
+		const c = cands.value(entry2)
+		const u = uses.get_id(cand_pool.at(c).off)
+		if u == 0 || total_looped_rec_pool.at(u).looped == 0 || total_looped_rec_pool.at(u).total < 2 {
+			continue
+		}
+		const reg = rewrite_function__find(CALLEE_SAVED, used)
+		if !has_text(reg) {
+			break
+		}
+		used.add_id(strs.place(reg))
+		cand_pool.edit(c).reg = strs.place(reg) as int32
+		chosen.push(c)
+	}
+	// Written locals: a slot whose every access is a whole 64-bit
+	// `str`/`ldr` lives in the register outright (no store kept).
+	var locals = List<int>()
+	const unreachable = (if mutable_slots_on -> unreachable_slots(
+		lines,
+		start,
+		body,
+		end,
+	) else -> 0)
+	if unreachable != 0 {
+		const taken = dict_plus_all(Dict(), rewrite_function__map(chosen))
+		var brief1 = LentInts(id = 0)
+		const found_ = rewrite_function__filter(
+			brief1.hold(local_slots(lines, body, end, true)),
+			taken,
+			unreachable,
+		)
+		const lent_found_ = LentInts(id = found_)
+		// One save and one restore per call of the function: worth it only
+		// for a slot a loop keeps coming back to (accesses on a straight
+		// path are often a rarely-run arm, such as a buffer's grow path).
+		// An access every iteration of a calling loop reaches is worth it
+		// alone, and counts for more than any number a forward branch may
+		// skip. Without a call in the loop, a scratch register holds the
+		// slot for free (asm_slot_scratch.ts).
+		const calling = rewrite_function__filter_2(loop_ranges_, lines)
+		var scores = Dict()
+		var i12 = 0
+		while i12 < ints.length(found_); i12 += 1 {
+			const l2 = ints.at(found_, i12)
+			const looped = rewrite_function__filter_3(local2_pool.at(l2).lines, loop_ranges_)
+			scores.set_id(
+				l2,
+				looped.length + (if rewrite_function__some_3(
+					looped,
+					calling,
+					skips,
+				) -> 1000 else -> 0),
+			)
+		}
+		const unused7 = rewrite_function__sort(found_, scores)
+		var i13 = 0
+		while i13 < ints.length(found_); i13 += 1 {
+			const l3 = ints.at(found_, i13)
+			if rewrite_function__score(scores, l3) < 2 {
+				continue
+			}
+			const reg2 = rewrite_function__find(CALLEE_SAVED, used)
+			if !has_text(reg2) {
+				break
+			}
+			used.add_id(strs.place(reg2))
+			local2_pool.edit(l3).reg = strs.place(reg2) as int32
+			locals.push(l3)
+		}
+	}
+	if chosen.length == 0 && locals.length == 0 {
+		return false
+	}
+	const by_off = tuple_nh_dict(rewrite_function__map_2(chosen))
+	const lent_by_off = LentDict(id = by_off)
+	const local_regs = tuple_ns_dict(rewrite_function__map_3(locals))
+	var split = Dict()
+	var i14 = 0
+	while i14 < locals.length; i14 += 1 {
+		const l4 = locals.at_or(i14, 0)
+		const int list4 = local2_pool.at(l4).lines
+		var i15 = 0
+		while i15 < ints.length(list4); i15 += 1 {
+			const i16 = ints.number_at(list4, i15)
+			if split.has_id(i16) {
+				continue
+			}
+			split.add_id(i16)
+			const pair = regexes.exec(PAIR_RE, rewrite_function__text(lines, i16))
+			const lent_pair = LentStrs(id = pair)
+			if pair != 0 {
+				const op = (if strs.place_at(pair, 1) == N_ldp -> "ldr" else -> "str")
+				const off4 = text_to_number(strs.at(pair, 4))
+				strs.set(
+					lines,
+					i16,
+					"\{rewrite_function__word(by_off, local_regs, op, strs.at(pair, 2), off4, i16)}\n\{rewrite_function__word(by_off, local_regs, op, strs.at(pair, 3), off4 + 8, i16)}",
+				)
+			} else {
+				const m5 = regexes.exec(
+					regex(354, "^(str|ldr) (x\\d+|xzr), ", ""),
+					rewrite_function__text(lines, i16),
+				)
+				const lent_m5 = LentStrs(id = m5)
+				strs.set(
+					lines,
+					i16,
+					rewrite_function__word(
+						by_off,
+						local_regs,
+						strs.at(m5, 1),
+						strs.at(m5, 2),
+						local2_pool.at(l4).off,
+						i16,
+					),
+				)
+			}
+		}
+	}
+	// Rewrite loads (they all sit after their prologue store).
+	var entry3 = loads.next(-1)
+	while entry3 >= 0; entry3 = loads.next(entry3) {
+		const off5 = loads.key_id(entry3)
+		const list5 = loads.value(entry3)
+		const c2 = dicts.get_id(by_off, off5)
+		if c2 == 0 {
+			continue
+		}
+		var i17 = 0
+		while i17 < ints.length(list5); i17 += 1 {
+			const l5 = ints.number_at(list5, i17)
+			if l5 < cand_pool.at(c2).store {
+				continue
+			}
+			const m6 = regexes.exec(
+				regex(355, "^ldr (x\\d+), ", ""),
+				rewrite_function__text(lines, l5),
+			)
+			const lent_m6 = LentStrs(id = m6)
+			strs.set(lines, l5, "mov \{strs.at(m6, 1)}, \{strs.text(cand_pool.at(c2).reg)}")
+		}
+	}
+	var i18 = 0
+	while i18 < ldps.length; i18 += 1 {
+		const p2 = ldps.at_or(i18, 0)
+		if split.has_id(line_off_a_rec_pool.at(p2).line) {
+			continue
+		}
+		const ca = dicts.get_id(by_off, line_off_a_rec_pool.at(p2).off)
+		const cb = dicts.get_id(by_off, line_off_a_rec_pool.at(p2).off + 8)
+		if ca == 0 || cb == 0 || line_off_a_rec_pool.at(p2).line < cand_pool.at(ca).store || line_off_a_rec_pool.at(p2).line < cand_pool.at(cb).store {
+			continue
+		}
+		strs.set(
+			lines,
+			line_off_a_rec_pool.at(p2).line,
+			"mov \{strs.text(line_off_a_rec_pool.at(p2).a)}, \{strs.text(cand_pool.at(ca).reg)}\nmov \{strs.text(line_off_a_rec_pool.at(p2).b)}, \{strs.text(cand_pool.at(cb).reg)}",
+		)
+	}
+	var i19 = 0
+	while i19 < chosen.length; i19 += 1 {
+		const c3 = chosen.at_or(i19, 0)
+		strs.set(
+			lines,
+			cand_pool.at(c3).store,
+			"\{rewrite_function__text(lines, cand_pool.at(c3).store)}\nmov \{strs.text(cand_pool.at(c3).reg)}, \{strs.text(cand_pool.at(c3).src)}",
+		)
+	}
+	// Saves after the frame record push, restores before each frame pop
+	// (reverse order).
+	const regs = list_joined(rewrite_function__map_4(chosen), rewrite_function__map_5(locals))
+	const saves = strs.join_places(rewrite_function__map_6(regs), "\n")
+	const restores = strs.join_places(rewrite_function__map_7(list_made_reverse(regs.copy())), "\n")
+	strs.set(lines, start, "\{rewrite_function__text(lines, start)}\n\{saves}")
+	var i20 = 0
+	while i20 < ldp_frames.length; i20 += 1 {
+		const l6 = ldp_frames.at_or(i20, NO_INT)
+		strs.set(lines, l6, "\{restores}\n\{rewrite_function__text(lines, l6)}")
+	}
+	return true
+}
+
+pub func rewrite_function__text = (int lines, int i, out string) {
+	return text_trim(strs.at(lines, i))
+}
+
+pub func rewrite_function__some = (List<int> list, int w, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		if o != w && line_off_size_rec_pool.at(o).off < (line_off_size_rec_pool.at(w).off + 8) && line_off_size_rec_pool.at(w).off < (line_off_size_rec_pool.at(o).off + line_off_size_rec_pool.at(o).size) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rewrite_function__some_2 = (List<int> list, int i2, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const a = tuple_nn_pool.at(parts_).f0
+		const b = tuple_nn_pool.at(parts_).f1
+		if a < i2 && i2 < b {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rewrite_function__in_loop = (List<int> loop_ranges_, int i, out bool) {
+	return rewrite_function__some_2(loop_ranges_, i)
+}
+
+pub func rewrite_function__bump = (ref Dict uses, List<int> loop_ranges_, int off, int line) {
+	var kept = 0
+	const u = (if keep(
+		ref kept,
+		uses.get_id(off),
+	) != 0 -> kept else -> make_total_looped_rec_total_looped(total = 0, looped = 0))
+	total_looped_rec_pool.edit(u).total += 1
+	if rewrite_function__in_loop(loop_ranges_, line) {
+		total_looped_rec_pool.edit(u).looped += 1
+	}
+	uses.set_id(off, u)
+}
+
+pub func rewrite_function__find = (int list, Dict used, out string) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.place_at(list, i)
+		if !used.has_id(r) {
+			return strs.at(list, i).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func rewrite_function__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		made.push(cand_pool.at(c).off)
+	}
+	return mv made
+}
+
+pub func rewrite_function__filter = (int list, Dict taken, int unreachable, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if !taken.has_id(local2_pool.at(l).off) && call_held_n_b(
+			unreachable,
+			local2_pool.at(l).off,
+		) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func rewrite_function__filter_each = (int lines, int given, out bool) {
+	const a = tuple_nn_pool.at(given).f0
+	const b = tuple_nn_pool.at(given).f1
+	{
+		var i = a
+		while i < b; i += 1 {
+			if regexes.test(regex(345, "^bl\\b", ""), rewrite_function__text(lines, i)) {
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+pub func rewrite_function__filter_2 = (List<int> list, int lines, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		if rewrite_function__filter_each(lines, list.at_or(i, 0)) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_function__filter_3 = (int list, List<int> loop_ranges_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if rewrite_function__in_loop(loop_ranges_, ints.number_at(list, i)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_function__some_5 = (List<int> list, int a, int i2, int b, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const s = tuple_nn_pool.at(parts_).f0
+		const e = tuple_nn_pool.at(parts_).f1
+		if a < s && s < i2 && i2 < e && e <= b {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rewrite_function__some_4 = (List<int> list, int i2, List<int> skips, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const a = tuple_nn_pool.at(parts_).f0
+		const b = tuple_nn_pool.at(parts_).f1
+		if a < i2 && i2 < b && !rewrite_function__some_5(skips, a, i2, b) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rewrite_function__steady = (List<int> calling, List<int> skips, int i, out bool) {
+	return rewrite_function__some_4(calling, i, skips)
+}
+
+pub func rewrite_function__some_3 = (List<int> list, List<int> calling, List<int> skips, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		if rewrite_function__steady(calling, skips, list.at_or(i, NO_INT)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rewrite_function__score = (Dict scores, int l, out int) {
+	return scores.number_id(l)
+}
+
+pub func rewrite_function__sort = (int list, Dict scores, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (rewrite_function__score(scores, b) - rewrite_function__score(scores, a)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func rewrite_function__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		made.push(new_tuple_nh(cand_pool.at(c).off, c))
+	}
+	return mv made
+}
+
+pub func rewrite_function__map_3 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		made.push(new_tuple_ns(local2_pool.at(l).off, local2_pool.at(l).reg))
+	}
+	return mv made
+}
+
+pub func rewrite_function__word = (
+	int by_off,
+	Dict local_regs,
+	string op,
+	string reg,
+	int off,
+	int line,
+	out string
+) {
+	var kept = ""
+	const c = dicts.get_id(by_off, off)
+	// A chosen slot is only read here: its one store is in the prologue.
+	const home = (if keep_some(
+		ref kept,
+		strs.text(local_regs.get_id(off)),
+	) -> kept.copy() else -> (if c != 0 && line > cand_pool.at(c).store -> strs.text(cand_pool.at(c).reg).copy() else -> NO_STR.copy()))
+	if !has_text(home) {
+		return "\{op} \{reg}, [x29, #\{off}]"
+	}
+	if op == "ldr" {
+		return "mov \{reg}, \{home}"
+	}
+	return (if reg == "xzr" -> "mov \{home}, #0" else -> "mov \{home}, \{reg}")
+}
+
+pub func rewrite_function__map_4 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		made.push(cand_pool.at(c).reg)
+	}
+	return mv made
+}
+
+pub func rewrite_function__map_5 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		made.push(local2_pool.at(l).reg)
+	}
+	return mv made
+}
+
+pub func rewrite_function__map_6 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place("str \{r}, [sp, #-16]!"))
+	}
+	return mv made
+}
+
+pub func rewrite_function__map_7 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place("ldr \{r}, [sp], #16"))
+	}
+	return mv made
+}
+
+pub func keep_call_slots_in_registers = (string code_, out string) {
+	return join_lines(keep_call_slots_in_registers_lines(split_lines(code_)))
+}
+
+// keep_call_slots_in_registers over lines: returns `input` itself when nothing changed.
+pub func keep_call_slots_in_registers_lines = (int input, out int) {
+	if !call_slot_regs_on {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	const entries = function_entries(lines)
+	var any = false
+	{
+		var c = 0
+		while c < entries.length; c += 1 {
+			const end = (if (c + 1) < entries.length -> entries.at_or(
+				c + 1,
+				NO_INT,
+			) else -> strs.length(lines))
+			if rewrite_function(lines, entries.at_or(c, NO_INT), end) {
+				any = true
+			}
+
+		}
+	}
+	return (if any -> lines else -> input)
+}

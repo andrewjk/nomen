@@ -1,0 +1,750 @@
+import System
+import runtime
+
+// Compare-with-zero branches.
+//
+// A test against zero is emitted as a compare and a conditional branch:
+//
+//     cmp x0, #0
+//     b.eq L            →   cbz x0, L        (b.ne → cbnz)
+//
+// and a single-bit test as a mask, a compare and a branch:
+//
+//     and x0, x9, #4
+//     cbz x0, L         →   tbz x9, #2, L    (cbnz → tbnz)
+//
+// and a materialized condition as a set and a test of it:
+//
+//     cset x0, eq
+//     cbz x0, L         →   b.ne L           (cbnz → b.eq)
+//
+// and a constant that reaches a zero test takes the test's branch itself
+// (an inlined predicate's `return false` running into the caller's `if`):
+//
+//     mov x0, #0
+//     b L               →   b T
+//   L:
+//     cbz x0, T
+//
+// The move goes too when its register is dead where the branch lands; a
+// constant that fails the test branches to a new label after it.
+//
+// Soundness:
+// - `cmp` only sets the flags, so dropping it needs the flags dead after
+//   the branch, on the taken path and on the fall-through. Each path is
+//   walked forward (through labels, unconditional branches, and both sides
+//   of a `cb*`/`tb*`) until something sets the flags — a compare, a
+//   flag-setting arithmetic op, a call or a return — before anything reads
+//   them. A reader first, an indirect branch, a target outside this text
+//   or a walk that runs out of budget keeps the pair.
+// - The bit test drops the `and`, so its result register must be dead on
+//   both paths, by the same kind of walk: a full write before any read. A
+//   call reads the argument registers and kills the other caller-saved
+//   ones; a return reads x0/x1.
+// - So does the set condition, whose register must be dead the same way.
+// - `tbz`/`tbnz` reach ±32 KiB, so the target must be defined within
+//   MAX_BIT_TEST_LINES lines of the branch.
+//
+// Kill-switch: `set_zero_branch_enabled(false)`.
+pub var zero_branch_on = false
+pub const MAX_BIT_TEST_LINES = 1500
+pub const WALK_BUDGET = 160
+pub var CMP_ZERO_RE = 0
+// The emitters spell conditional branches both `b.eq` and `beq`.
+pub var B_EQ_NE_RE = 0
+pub var COND_B_OP_RE = 0
+pub var CSET_RE = 0
+pub var INVERSE = 0
+pub var AND_BIT_RE = 0
+pub var CB_RE = 0
+pub var LABEL_RE = 0
+pub var TEST_BRANCH_RE = 0
+pub var B_RE = 0
+pub var LDP_RE = 0
+pub var MOV_IMM_RE__build_aarch64_asm_zero_branch = 0
+pub var FLAG_SETTERS = 0
+// Everything conditional reads the flags: b.cc, csel/cset/cinc/…, ccmp/…,
+// and the carry consumers.
+pub var FLAG_READER_RE = 0
+pub var CMP_REG_RE__build_aarch64_asm_zero_branch = 0
+
+pub func init_build_aarch64_asm_zero_branch = () {
+	zero_branch_on = true
+	CMP_ZERO_RE = regex(254, "^cmp ([wx]\\d+), #0(?:x0)?$", "")
+	B_EQ_NE_RE = regex(255, "^b\\.?(eq|ne) (\\S+)$", "")
+	COND_B_OP_RE = regex(256, "^b\\.?(?:eq|ne|lt|le|gt|ge|hi|ls|hs|lo|cs|cc|mi|pl|vs|vc)$", "")
+	CSET_RE = regex(257, "^cset ([xw])(\\d+), (eq|ne|lt|le|gt|ge|hi|ls|hs|lo|mi|pl)$", "")
+	INVERSE = dicts.of_pairs(
+		N_eq,
+		N_ne,
+		N_ne,
+		N_eq,
+		N_lt,
+		N_ge,
+		N_ge,
+		N_lt,
+		N_le,
+		N_gt,
+		N_gt,
+		N_le,
+		N_hi,
+		N_ls,
+		N_ls,
+		N_hi,
+		N_hs,
+		N_lo,
+		N_lo,
+		N_hs,
+		N_mi,
+		N_pl,
+		N_pl,
+		N_mi,
+	)
+	AND_BIT_RE = regex(258, "^and (x\\d+), (x\\d+), #(0x[0-9a-fA-F]+|\\d+)$", "")
+	CB_RE = regex(259, "^(cbz|cbnz) (x\\d+), (\\S+)$", "")
+	LABEL_RE = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	TEST_BRANCH_RE = regex(261, "^(?:cbz|cbnz|tbz|tbnz) .*?(\\S+)$", "")
+	B_RE = regex(262, "^b (\\S+)$", "")
+	LDP_RE = regex(263, "^ldp x\\d+, x\\d+, (\\[.*)$", "")
+	MOV_IMM_RE__build_aarch64_asm_zero_branch = regex(
+		264,
+		"^mov (x\\d+), #(-?\\d+|0x[0-9a-fA-F]+)$",
+		"",
+	)
+	var brief1 = LentStrs(id = 0)
+	FLAG_SETTERS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_cmp,
+			N_cmn,
+			N_tst,
+			N_ccmp,
+			N_ccmn,
+			N_fcmp,
+			N_fcmpe,
+			N_adds,
+			N_subs,
+			N_ands,
+			N_bics,
+			N_negs,
+		)),
+	)
+	FLAG_READER_RE = regex(265, "^(?:cs|cc|ci|cn|fcs|fcc|adc|sbc|ngc|mrs\\b)", "")
+	CMP_REG_RE__build_aarch64_asm_zero_branch = regex(227, "^cmp (x\\d+), (x\\d+)$", "")
+}
+
+pub func zero_branch_enabled = (out bool) {
+	return zero_branch_on
+}
+
+pub func set_zero_branch_enabled = (bool enabled_) {
+	zero_branch_on = enabled_
+}
+
+pub func code__build_aarch64_asm_zero_branch = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+// Whether the probed thing is dead on every path from line `from`. A path that
+//  comes back to a label already walked from has nothing new to say.
+pub func dead_from = (
+	int lines,
+	int labels,
+	int from,
+	func(string, string, out string) probe,
+	out bool
+) {
+	var seen = Dict()
+	var paths_ = list_of(from)
+	var steps = 0
+	while paths_.length != 0 {
+		var i = list_pop_number(ref paths_)
+		while true; i += 1 {
+			if i >= strs.length(lines) {
+				return false
+			}
+			const t = code__build_aarch64_asm_zero_branch(strs.at(lines, i))
+			if t == "" {
+				continue
+			}
+			if regexes.test(LABEL_RE, t) {
+				if seen.has_id(i) {
+					break
+				}
+				seen.add_id(i)
+				continue
+			}
+			if t.starts_with(".") || (bump(ref steps, 1) + 1) > WALK_BUDGET {
+				return false
+			}
+			const sp = t.index_of(" ")
+			const op = (if sp < 0 -> t.copy() else -> text_slice(t, 0, sp))
+			const verdict = probe(t, op)
+			if verdict == "dead" {
+				break
+			}
+			if verdict == "live" || op == "br" || op == "ret" {
+				return false
+			}
+			const b = regexes.exec(B_RE, t)
+			const lent_b = LentStrs(id = b)
+			const tb = (if b != 0 -> 0 else -> regexes.exec(TEST_BRANCH_RE, t))
+			const lent_tb = LentStrs(id = tb)
+			if b == 0 && tb == 0 && !regexes.test(COND_B_OP_RE, op) {
+				continue
+			}
+			const at_ = dicts.number_id(
+				labels,
+				(if b != 0 -> strs.place_at(
+					b,
+					1,
+				) else -> (if tb != 0 -> strs.place_at(tb, 1) else -> strs.find_place(text_trim(text_slice(t, sp + 1))))),
+			)
+			if at_ == NO_INT {
+				return false
+			}
+			if b != 0 {
+				i = at_ - 1
+			} else {
+				paths_.push(at_)
+			}
+
+		}
+	}
+	return true
+}
+
+pub func flags_probe = (string t, string op, out string) {
+	if regexes.test(COND_B_OP_RE, op) || regexes.test(FLAG_READER_RE, op) {
+		return "live"
+	}
+	if dicts.has_id(FLAG_SETTERS, strs.find_place(op)) || op == "bl" || op == "blr" || op == "ret" {
+		return "dead"
+	}
+	return "on"
+}
+
+pub func reg_probe = (string reg, out int) {
+	const n = text_to_number(text_slice(reg, 1))
+	const names_ = regexes.compile("\\b[xw]\{n}\\b", "")
+	const full_write = regexes.compile(
+		"^(?:mov|movz|movn|ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|add|sub|mul|and|orr|eor|lsl|lsr|asr|madd|msub|udiv|sdiv|umulh|smulh|neg|mvn|adrp|adr|fmov|cset|csel|cinc|fcvtzs|scvtf|ubfx|sbfx|sxtw|uxtw|sxtb|uxtb) [xw]\{n}, (.*)$",
+		"",
+	)
+	return hold(0, ints.list(names_, n, full_write), 0)
+}
+
+pub func reg_probe__each = (int names_, int n, int full_write, string t, int op, out string) {
+	if op == N_bl || op == N_blr {
+		if op == N_blr && regexes.test(names_, t) {
+			return "live"
+		}
+		if n <= 8 {
+			return "live"
+		}
+		return (if n <= 17 -> "dead" else -> "on")
+	}
+	if op == N_ret {
+		return (if n <= 1 -> "live" else -> "dead")
+	}
+	if op == N_svc {
+		return "live"
+	}
+	if !regexes.test(names_, t) {
+		return "on"
+	}
+	const w = regexes.exec(full_write, t)
+	const lent_w = LentStrs(id = w)
+	if w != 0 && !regexes.test(names_, strs.at(w, 1)) {
+		return "dead"
+	}
+	const pair = regexes.exec(LDP_RE, t)
+	const lent_pair = LentStrs(id = pair)
+	if pair != 0 && !regexes.test(names_, strs.at(pair, 1)) {
+		return "dead"
+	}
+	return "live"
+}
+
+// Whether `reg` holds zero at line `at`: walking back inside the block,
+//  its last write is `mov reg, #0` (or `xzr`). Anything else that names it
+//  as a destination, a label, a branch or a call ends the walk with no.
+pub func zero_before = (int lines, int at_, string reg, out bool) {
+	var kept = ""
+	var kept2 = ""
+	const n = text_slice(reg, 1)
+	const named_ = regexes.compile("\\b[xw]\{n}\\b", "")
+	{
+		var k = at_ - 1
+		var steps = 0
+		while k >= 0 && steps < 16; k -= 1 {
+			const t = code__build_aarch64_asm_zero_branch(strs.at(lines, k))
+			if t == "" {
+				continue
+			}
+			steps += 1
+			if t.ends_with(":") || t.starts_with(".") {
+				return false
+			}
+			const sp = t.index_of(" ")
+			const op = (if sp < 0 -> t.copy() else -> text_slice(t, 0, sp))
+			if op == "bl" || op == "blr" || op == "br" || op == "ret" || op == "svc" {
+				return false
+			}
+			if regexes.test(
+				COND_B_OP_RE,
+				op,
+			) || op == "b" || regexes.test(regex(266, "^(cbn?z|tbn?z)$", ""), op) {
+				return false
+			}
+			if t == "mov \{reg}, #0" || t == "mov \{reg}, xzr" {
+				return true
+			}
+			if !regexes.test(named_, t) {
+				continue
+			}
+			// Named as a source only (str/cmp/a later operand): keep walking.
+			const ops = text_slice(t, sp + 1)
+			var brief1 = LentStrs(id = 0)
+			const first = (if keep_some(
+				ref kept,
+				text_trim(strs.at(brief1.hold(text_split(ops, ",")), 0)),
+			) -> kept.copy() else -> "")
+			const stores = regexes.test(regex(267, "^(st|cmp|cmn|tst|ccmp|fcmp)", ""), op)
+			const writes_back_ = regexes.test(
+				regex(268, "\\]!|\\], #", ""),
+				ops,
+			) && regexes.test(regexes.compile("\\[[xw]\{n}\\b", ""), ops)
+			if writes_back_ {
+				return false
+			}
+			if !stores && regexes.test(named_, first) {
+				return false
+			}
+			var brief2 = LentStrs(id = 0)
+			if op == "ldp" && regexes.test(
+				named_,
+				(if keep_some(
+					ref kept2,
+					strs.at(brief2.hold(text_split(ops, ",")), 1),
+				) -> kept2.copy() else -> ""),
+			) {
+				return false
+			}
+
+		}
+	}
+	return false
+}
+
+// zero_branch over lines: returns `input` itself when nothing changed.
+pub func zero_branch_lines = (int input, out int) {
+	if !zero_branch_on {
+		return input
+	}
+	var any = false
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const line = strs.at(input, i).copy()
+			if line.contains("cmp ") || line.contains("and ") || line.contains("cb") {
+				any = true
+				break
+			}
+
+		}
+	}
+	if !any {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	// A name defined twice names no one place: it stays out of the map, and
+	// a branch to it keeps its compare.
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	var twice = Dict()
+	{
+		var i2 = 0
+		while i2 < strs.length(lines); i2 += 1 {
+			const m = regexes.exec(
+				LABEL_RE,
+				code__build_aarch64_asm_zero_branch(strs.at(lines, i2)),
+			)
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				continue
+			}
+			if dicts.has_id(labels, strs.place_at(m, 1)) {
+				twice.add_id(strs.place_at(m, 1))
+			}
+			const unused2 = dicts.set_id(labels, strs.place_at(m, 1), i2)
+
+		}
+	}
+	var entry = twice.next(-1)
+	while entry >= 0; entry = twice.next(entry) {
+		const name = twice.key_id(entry)
+		const unused3 = dicts.delete_id(labels, name)
+	}
+	var changed = false
+	// cmp xA, xB where xB was just set to zero  →  cmp xA, #0 (the null
+	// and zero tests stage their constant through a register).
+	{
+		var i3 = 0
+		while i3 < strs.length(lines); i3 += 1 {
+			const c = regexes.exec(
+				CMP_REG_RE__build_aarch64_asm_zero_branch,
+				code__build_aarch64_asm_zero_branch(strs.at(lines, i3)),
+			)
+			const lent_c = LentStrs(id = c)
+			if c == 0 || strs.place_at(c, 1) == strs.place_at(c, 2) {
+				continue
+			}
+			if zero_before(lines, i3, strs.at(c, 2).copy()) {
+				strs.set(
+					lines,
+					i3,
+					text_replace(
+						strs.at(lines, i3),
+						code__build_aarch64_asm_zero_branch(strs.at(lines, i3)),
+						"cmp \{strs.at(c, 1)}, #0",
+					),
+				)
+				changed = true
+			}
+
+		}
+	}
+	// cmp xN, #0 ; b.eq/b.ne L  →  cbz/cbnz xN, L
+	{
+		var i4 = 0
+		while i4 < strs.length(lines); i4 += 1 {
+			const c2 = regexes.exec(
+				CMP_ZERO_RE,
+				code__build_aarch64_asm_zero_branch(strs.at(lines, i4)),
+			)
+			const lent_c2 = LentStrs(id = c2)
+			if c2 == 0 {
+				continue
+			}
+			const j = zero_branch_lines__next_code(lines, i4 + 1)
+			if j >= strs.length(lines) {
+				break
+			}
+			const b = regexes.exec(
+				B_EQ_NE_RE,
+				code__build_aarch64_asm_zero_branch(strs.at(lines, j)),
+			)
+			const lent_b = LentStrs(id = b)
+			if b == 0 {
+				continue
+			}
+			const at_ = dicts.number_id(labels, strs.place_at(b, 2))
+			if at_ == NO_INT {
+				continue
+			}
+			if !dead_from(lines, labels, j + 1, flags_probe) {
+				continue
+			}
+			if !dead_from(lines, labels, at_ + 1, flags_probe) {
+				continue
+			}
+			strs.set_place(lines, i4, 1)
+			strs.set(
+				lines,
+				j,
+				"\{(if strs.place_at(b, 1) == N_eq -> "cbz" else -> "cbnz")} \{strs.at(c2, 1)}, \{strs.at(b, 2)}",
+			)
+			changed = true
+
+		}
+	}
+	// cset xA, cc ; cbz/cbnz xA, L  →  b.<cc> L
+	{
+		var i5 = 0
+		while i5 < strs.length(lines); i5 += 1 {
+			const set_ = regexes.exec(
+				CSET_RE,
+				code__build_aarch64_asm_zero_branch(strs.at(lines, i5)),
+			)
+			const lent_set_ = LentStrs(id = set_)
+			if set_ == 0 {
+				continue
+			}
+			const j2 = zero_branch_lines__next_code(lines, i5 + 1)
+			if j2 >= strs.length(lines) {
+				break
+			}
+			const b2 = regexes.exec(CB_RE, code__build_aarch64_asm_zero_branch(strs.at(lines, j2)))
+			const lent_b2 = LentStrs(id = b2)
+			if b2 == 0 || strs.at(b2, 2) != "x\{strs.at(set_, 2)}" {
+				continue
+			}
+			const at_2 = dicts.number_id(labels, strs.place_at(b2, 3))
+			if at_2 == NO_INT {
+				continue
+			}
+			const probe = reg_probe(strs.at(b2, 2))
+			const held = probe
+			if !dead_from(
+				lines,
+				labels,
+				j2 + 1,
+				(string a0, string a1, out string) => call_held_ss_s(held, a0, a1),
+			) {
+				continue
+			}
+			const held2 = probe
+			if !dead_from(
+				lines,
+				labels,
+				at_2 + 1,
+				(string a0, string a1, out string) => call_held_ss_s(held2, a0, a1),
+			) {
+				continue
+			}
+			strs.set_place(lines, i5, 1)
+			strs.set(
+				lines,
+				j2,
+				"b.\{(if strs.place_at(b2, 1) == N_cbnz -> strs.at(set_, 3).copy() else -> strs.text(dicts.get_id(INVERSE, strs.place_at(set_, 3))).copy())} \{strs.at(b2, 3)}",
+			)
+			changed = true
+
+		}
+	}
+	// and xA, xB, #bit ; cbz/cbnz xA, L  →  tbz/tbnz xB, #k, L
+	{
+		var i6 = 0
+		while i6 < strs.length(lines); i6 += 1 {
+			const a = regexes.exec(
+				AND_BIT_RE,
+				code__build_aarch64_asm_zero_branch(strs.at(lines, i6)),
+			)
+			const lent_a = LentStrs(id = a)
+			if a == 0 {
+				continue
+			}
+			const value = big(strs.at(a, 3).copy())
+			if big_compare(
+				value,
+				big("0"),
+			) == 0 || big_compare(big_and(value, big_sub(value, big("1"))), big("0")) != 0 {
+				continue
+			}
+			const j3 = zero_branch_lines__next_code(lines, i6 + 1)
+			if j3 >= strs.length(lines) {
+				break
+			}
+			const b3 = regexes.exec(CB_RE, code__build_aarch64_asm_zero_branch(strs.at(lines, j3)))
+			const lent_b3 = LentStrs(id = b3)
+			if b3 == 0 || strs.place_at(b3, 2) != strs.place_at(a, 1) {
+				continue
+			}
+			const at_3 = dicts.number_id(labels, strs.place_at(b3, 3))
+			if at_3 == NO_INT || number_abs(at_3 - j3) > MAX_BIT_TEST_LINES {
+				continue
+			}
+			const probe2 = reg_probe(strs.at(a, 1))
+			const held3 = probe2
+			if !dead_from(
+				lines,
+				labels,
+				j3 + 1,
+				(string a0, string a1, out string) => call_held_ss_s(held3, a0, a1),
+			) {
+				continue
+			}
+			const held4 = probe2
+			if !dead_from(
+				lines,
+				labels,
+				at_3 + 1,
+				(string a0, string a1, out string) => call_held_ss_s(held4, a0, a1),
+			) {
+				continue
+			}
+			var bit_ = 0
+			while big_compare(big_shr(value, big_of(bit_)), big("1")) != 0 {
+				bit_ += 1
+			}
+			strs.set_place(lines, i6, 1)
+			strs.set(
+				lines,
+				j3,
+				"\{(if strs.place_at(b3, 1) == N_cbz -> "tbz" else -> "tbnz")} \{strs.at(a, 2)}, #\{bit_}, \{strs.at(b3, 3)}",
+			)
+			changed = true
+
+		}
+	}
+	// mov xR, #c ; b L … L: cbz/cbnz xR, T  →  the branch the test would take
+	var after_test = Dict()
+	{
+		var i7 = 0
+		while i7 < strs.length(lines); i7 += 1 {
+			const mv_ = regexes.exec(
+				MOV_IMM_RE__build_aarch64_asm_zero_branch,
+				code__build_aarch64_asm_zero_branch(strs.at(lines, i7)),
+			)
+			const lent_mv_ = LentStrs(id = mv_)
+			if mv_ == 0 {
+				continue
+			}
+			const j4 = zero_branch_lines__next_code(lines, i7 + 1)
+			if j4 >= strs.length(lines) {
+				break
+			}
+			const tj = code__build_aarch64_asm_zero_branch(strs.at(lines, j4))
+			// The test right after the move: it always goes one way.
+			const direct_ = regexes.exec(CB_RE, tj)
+			const lent_direct_ = LentStrs(id = direct_)
+			if direct_ != 0 && strs.place_at(direct_, 2) == strs.place_at(mv_, 1) {
+				const taken = (big_compare(
+					big(strs.at(mv_, 2).copy()),
+					big("0"),
+				) == 0) == (strs.place_at(direct_, 1) == N_cbz)
+				const probe3 = reg_probe(strs.at(mv_, 1))
+				if taken {
+					const target = dicts.number_id(labels, strs.place_at(direct_, 3))
+					if target == NO_INT {
+						continue
+					}
+					strs.set(lines, j4, "b \{strs.at(direct_, 3)}")
+					const held5 = probe3
+					if dead_from(
+						lines,
+						labels,
+						target + 1,
+						(string a0, string a1, out string) => call_held_ss_s(held5, a0, a1),
+					) {
+						strs.set_place(lines, i7, 1)
+					}
+				} else {
+					strs.set_place(lines, j4, 1)
+					const held6 = probe3
+					if dead_from(
+						lines,
+						labels,
+						j4 + 1,
+						(string a0, string a1, out string) => call_held_ss_s(held6, a0, a1),
+					) {
+						strs.set_place(lines, i7, 1)
+					}
+				}
+				changed = true
+				continue
+			}
+			const jump = regexes.exec(B_RE, tj)
+			const lent_jump = LentStrs(id = jump)
+			const falls = regexes.exec(LABEL_RE, tj)
+			const lent_falls = LentStrs(id = falls)
+			var at_4 = NO_INT
+			switch {
+				case jump != 0 {
+					at_4 = dicts.number_id(labels, strs.place_at(jump, 1))
+				}
+				case falls != 0 && dicts.number_id(labels, strs.place_at(falls, 1)) == j4 {
+					at_4 = j4
+				}
+			}
+			if at_4 == NO_INT {
+				continue
+			}
+			var k = at_4 + 1
+			while k < strs.length(lines) && (code__build_aarch64_asm_zero_branch(strs.at(
+				lines,
+				k,
+			)) == "" || regexes.test(LABEL_RE, code__build_aarch64_asm_zero_branch(strs.at(lines, k)))) {
+				k += 1
+			}
+			if k >= strs.length(lines) {
+				continue
+			}
+			const test = regexes.exec(CB_RE, code__build_aarch64_asm_zero_branch(strs.at(lines, k)))
+			const lent_test = LentStrs(id = test)
+			if test == 0 || strs.place_at(test, 2) != strs.place_at(mv_, 1) {
+				continue
+			}
+			const zero_ = big_compare(big(strs.at(mv_, 2).copy()), big("0")) == 0
+			const taken2 = zero_ == (strs.place_at(test, 1) == N_cbz)
+			const probe4 = reg_probe(strs.at(mv_, 1))
+			var dest = NO_STR.copy()
+			var dead = false
+			if taken2 {
+				const target2 = dicts.number_id(labels, strs.place_at(test, 3))
+				if target2 == NO_INT {
+					continue
+				}
+				dest = strs.at(test, 3).copy()
+				const held7 = probe4
+				dead = dead_from(
+					lines,
+					labels,
+					target2 + 1,
+					(string a0, string a1, out string) => call_held_ss_s(held7, a0, a1),
+				)
+			} else {
+				const head = regexes.exec(
+					LABEL_RE,
+					code__build_aarch64_asm_zero_branch(strs.at(lines, at_4)),
+				)
+				const lent_head = LentStrs(id = head)
+				if head == 0 {
+					continue
+				}
+				const made_place = after_test.get_id(k)
+				const made = strs.text(made_place).copy()
+				const name2 = (if made_place != 0 -> made.copy() else -> "\{(if (strs.place_at(head, 1) != 0 && strs.at(head, 1).starts_with(".")) -> "" else -> ".")}\{strs.at(head, 1)}_nz")
+				if made_place == 0 && (dicts.has_id(
+					labels,
+					strs.find_place(name2),
+				) || twice.has_id(strs.find_place(name2))) {
+					continue
+				}
+				dest = name2.copy()
+				const held8 = probe4
+				dead = dead_from(
+					lines,
+					labels,
+					k + 1,
+					(string a0, string a1, out string) => call_held_ss_s(held8, a0, a1),
+				)
+				if jump == 0 && !dead {
+					continue
+				}
+				after_test.set_id(k, strs.place(name2))
+			}
+			if jump != 0 {
+				strs.set(lines, j4, "b \{dest}")
+				if dead {
+					strs.set_place(lines, i7, 1)
+				}
+			} else {
+				// Falling into the test: only worth a branch when the move goes.
+				if !dead {
+					continue
+				}
+				strs.set(lines, i7, "b \{dest}")
+			}
+			changed = true
+
+		}
+	}
+	var entry2 = after_test.next(-1)
+	while entry2 >= 0; entry2 = after_test.next(entry2) {
+		const k2 = after_test.key_id(entry2)
+		const name3 = strs.text(after_test.value(entry2)).copy()
+		strs.set(lines, k2, "\{strs.at(lines, k2)}\n\{name3}:")
+	}
+	return (if changed -> lines else -> input)
+}
+
+pub func zero_branch_lines__next_code = (int lines, int from, out int) {
+	var j = from
+	while j < strs.length(lines) && code__build_aarch64_asm_zero_branch(strs.at(lines, j)) == "" {
+		j += 1
+	}
+	return j
+}

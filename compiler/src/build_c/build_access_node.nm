@@ -1,0 +1,3738 @@
+import System
+import build_c::utils
+import build_common
+import check
+import check::utils
+import nodes
+import parse
+import runtime
+
+// The C type of a single element of a `view T` slice, used to cast the
+// universal `nomen_view.ptr` for `.at`/`.set`. `view string`'s element is a
+// `char`; every other view's element is its own type name.
+pub func view_element_c_type = (int view_type, int status, out string) {
+	// A view of a nested array's rows: each slot is a row buffer pointer.
+	if type_pool.at(view_type).elem != 0 {
+		return "struct Array_\{strs.text(type_pool.at(view_type).name)} *"
+	}
+	const elem_name = (if (type_pool.at(view_type).name as int) == N_string && !type_pool.at(view_type).view_of_elements -> "char" else -> strs.text(type_pool.at(view_type).name).copy())
+	const is_struct = branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(elem_name),
+	)) != 0
+	if is_struct {
+		return "struct \{elem_name}"
+	}
+	return c_type(elem_name)
+}
+
+// A call through a func-typed struct FIELD (`s.f(args)`): the field is a
+// `void *` slot holding a closure descriptor (CLOSURE.md) —
+// load { code, env } and call with the env first:
+// `((<ret> (*)(void *, <params>))((struct nomen_closure *)<field>)->code)
+//    (((struct nomen_closure *)<field>)->env, <args>)`.
+pub func build_func_field_call = (int node, int access_func, int status) {
+	const target_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(target_type).name,
+	).at_or(0, 0)
+	const field = method_self_is_ref__find(node_extra_pool.at(struct_).fields, access_func)
+	if field == 0 || node_extra_pool.at(field).func_params == 0 {
+		// The checker only marks real func fields; fall back to a plain
+		// field read so we never emit nothing.
+		build_node(node_pool.at(node).target, status)
+		return
+	}
+	const ret = c_return_type(node_extra_pool.at(field).func_return_type, status)
+	// An INLINE capturing lambda argument to the func-typed parameter is a
+	// one-shot heap descriptor the callee only borrows (CLOSURE.md) —
+	// capture each into a wrapper-declared temp at its argument position
+	// and reclaim once the call returns. (The func_field_call arg loop is
+	// a plain value build — no type-based routing to interference.)
+	const lambda_arg_temps = dicts.new()
+	const lent_lambda_arg_temps = LentDict(id = lambda_arg_temps)
+	{
+		var i = 0
+		while i < ints.length(node_shared_pool.at(access_func).params); i += 1 {
+			const p = ints.at(node_shared_pool.at(access_func).params, i)
+			if (node_pool.at(p).node_type as int) != N_func {
+				continue
+			}
+			if !has_number(ints.length_or_none(function_node_pool.at(p).captures)) {
+				continue
+			}
+			const fp = ints.at(node_extra_pool.at(field).func_params, i)
+			if fp == 0 || !is_func_param(fp) {
+				continue
+			}
+			const unused = dicts.set_id(lambda_arg_temps, i, strs.place(next_lambda_arg_temp(p)))
+
+		}
+	}
+	if dicts.size(lambda_arg_temps) > 0 {
+		status_pool.edit(status).code += "({ "
+		var entry = dicts.next(lambda_arg_temps, -1)
+		while entry >= 0; entry = dicts.next(lambda_arg_temps, entry) {
+			const tmp = strs.text(dicts.value(lambda_arg_temps, entry)).copy()
+			const more = lambda_arg_decl(tmp, status)
+			status_pool.edit(status).code += more
+		}
+	}
+	const lambda_ret_tmp = (if dicts.size(lambda_arg_temps) > 0 && ret != "void" -> next_lambda_ret_temp() else -> NO_STR.copy())
+	if has_text(lambda_ret_tmp) {
+		status_pool.edit(status).code += "\{ret} \{lambda_ret_tmp} = "
+	}
+	// The field access `receiver.field` — reuse the ordinary access path so
+	// `.`/`->` and ref receivers are handled uniformly. Built twice (code
+	// and env reads); both loads of the same descriptor slot.
+	const field_access_ = new_access_node(
+		node_pool.at(node).start,
+		node_pool.at(node).target,
+		new_access_field_node(
+			node_pool.at(node).start,
+			node_pool.at(access_func).name,
+			node_pool.at(field).type_,
+		),
+	)
+	const desc_code = build_func_field_call__capture(status, func() {
+			build_func_field_call__each(status, field_access_)
+		})
+	const desc_env = build_func_field_call__capture(status, func() {
+			build_func_field_call__each_(status, field_access_)
+		})
+	const int signature = node_extra_pool.at(field).func_params
+	const ret_held = ret.copy()
+	const desc_code_held = desc_code.copy()
+	const desc_env_held = desc_env.copy()
+	build_func_value_call(node_extra_pool.at(field).func_return_type, status, func(string a0) {
+			build_func_field_call__each__(
+				status,
+				ret_held,
+				signature,
+				desc_code_held,
+				desc_env_held,
+				access_func,
+				lambda_arg_temps,
+				a0,
+			)
+		})
+	if dicts.size(lambda_arg_temps) > 0 {
+		var entry2 = dicts.next(lambda_arg_temps, -1)
+		while entry2 >= 0; entry2 = dicts.next(lambda_arg_temps, entry2) {
+			const tmp2 = strs.text(dicts.value(lambda_arg_temps, entry2)).copy()
+			const more2 = "; \{closure_dispose_arm(tmp2)}"
+			status_pool.edit(status).code += more2
+		}
+		if has_text(lambda_ret_tmp) {
+			status_pool.edit(status).code += "; \{lambda_ret_tmp}"
+		}
+		status_pool.edit(status).code += "; })"
+	}
+	release_moved_args(access_func, status)
+}
+
+pub func build_func_field_call__capture = (int status, func() fn, out string) {
+	const saved = begin_code_scratch(status)
+	fn()
+	const out_ = mv status_pool.edit(status).code swap ""
+	status_pool.edit(status).code = mv saved
+	return out_.copy()
+}
+
+pub func build_func_field_call__each = (int status, int field_access_) {
+	status_pool.edit(status).code += "((struct nomen_closure *)"
+	build_node(field_access_, status)
+	status_pool.edit(status).code += ")->code"
+}
+
+pub func build_func_field_call__each_ = (int status, int field_access_) {
+	status_pool.edit(status).code += "((struct nomen_closure *)"
+	build_node(field_access_, status)
+	status_pool.edit(status).code += ")->env"
+}
+
+pub func build_func_field_call__each__ = (
+	int status,
+	string ret,
+	int signature,
+	string desc_code,
+	string desc_env,
+	int access_func,
+	int lambda_arg_temps,
+	string flag
+) {
+	status_pool.edit(status).code += "((\{ret} (*)(void *"
+	{
+		var i = 0
+		while i < ints.length(signature); i += 1 {
+			status_pool.edit(status).code += ", "
+			build_parameter_node(ints.at(signature, i), status)
+			if takes_has_flag(ints.at(signature, i), status) {
+				status_pool.edit(status).code += ", unsigned char"
+			}
+
+		}
+	}
+	if has_text(flag) {
+		status_pool.edit(status).code += ", unsigned char *"
+	}
+	status_pool.edit(status).code += "))\{desc_code})(\{desc_env}"
+	{
+		var i2 = 0
+		while i2 < ints.length(node_shared_pool.at(access_func).params); i2 += 1 {
+			status_pool.edit(status).code += ", "
+			const lambda_tmp_place = dicts.get_id(lambda_arg_temps, i2)
+			const lambda_tmp = strs.text(lambda_tmp_place).copy()
+			if has_name(lambda_tmp_place) {
+				status_pool.edit(status).code += "(\{lambda_tmp} = "
+			}
+			build_func_value_arg(
+				ints.at(node_shared_pool.at(access_func).params, i2),
+				ints.at(signature, i2),
+				!(!ints.includes(node_extra_pool.at(access_func).ref_param_indices, i2)),
+				status,
+			)
+			if has_name(lambda_tmp_place) {
+				status_pool.edit(status).code += ")"
+			}
+
+		}
+	}
+	if has_text(flag) {
+		status_pool.edit(status).code += ", &\{flag}"
+	}
+	status_pool.edit(status).code += ")"
+}
+
+// Compute a C expression that yields a `struct Nursery *` for the receiver of
+// a `name.spawn(...)` escape-hatch call. A `ref Nursery` parameter is already a
+// pointer; any other Nursery lvalue (the async block's named local, etc.)
+// needs its address taken.
+pub func nursery_pointer_expr = (int target, int status, out string) {
+	if (node_pool.at(target).node_type as int) == N_value {
+		const int name_place = node_pool.at(target).value_text
+		const name = strs.text(name_place).copy()
+		// ref Nursery param — emitted as `struct Nursery *name`.
+		if dicts.has_id(status_pool.at(status).function_ref_params, name_place) {
+			return name.copy()
+		}
+	}
+	// Any other Nursery lvalue: build it and take its address.
+	const saved = begin_code_scratch(status)
+	status_pool.edit(status).suppress_dereference = true
+	build_node(target, status)
+	status_pool.edit(status).suppress_dereference = false
+	const expr_ = end_code_scratch(status, mv saved)
+	return "&" + expr_
+}
+
+// Build a node for use as a vtable dispatch target. The vtable lives at offset
+// 0 of the struct (`_vt`), so `_get_trait_func` needs a POINTER to the struct
+// (not the by-value struct). When the target is the implicit `self` parameter,
+// it is already that pointer, so emit it directly (a value use would
+// dereference it). A ref/trait/class param is already a pointer; any
+// other lvalue (local variable) gets its address taken. `&*x` is valid C and
+// simplifies to `x`, so a ref param that slipped through still lands on its
+// pointer.
+pub func build_vtable_target = (int node, int status) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int name_place = node_pool.at(node).value_text
+		const name = strs.text(name_place).copy()
+		if name_place == N_self {
+			status_pool.edit(status).code += "self"
+			return
+		}
+		// A `ref` trait param points at the caller's boxed-handle slot
+		// (`void **`): the receiver is the HANDLE — deref once.
+		if name_place != N_self && dicts.has_id(
+			status_pool.at(status).ref_trait_params,
+			name_place,
+		) {
+			const more = "(*\{c_function_name(name)})"
+			status_pool.edit(status).code += more
+			return
+		}
+		// A CAPTURED trait/class receiver lives in the closure env as a
+		// pointer (`_env->name`); emit it directly — taking its address would
+		// pass the env slot, not the instance (CLOSURE.md Phase 2c).
+		const captured_shadowed = !(!wrap_uses__some(
+			node_shared_pool.at((status_pool.at(status).current_function as int)).params,
+			name_place,
+		)) || find_decl_in_c_scopes(status, name_place) != 0
+		if !captured_shadowed && dicts.has_id(status_pool.at(status).closure_env, name_place) {
+			const named_9619 = strs.text(dicts.get_id(
+				status_pool.at(status).closure_env,
+				name_place,
+			)).copy()
+			status_pool.edit(status).code += named_9619
+			return
+		}
+		// ref/trait/class param — emitted as `struct T *name`, already a
+		// pointer. A root-scope trait global is the same pointer storage
+		// (`void *name`), registered in the body-global map because
+		// class_vars is reset at each function body.
+		if dicts.has_id(
+			status_pool.at(status).function_ref_params,
+			name_place,
+		) || dicts.has_id(status_pool.at(status).class_vars, name_place) || dicts.has_id(status_pool.at(status).trait_class_globals, name_place) {
+			const more2 = c_function_name(name)
+			status_pool.edit(status).code += more2
+			return
+		}
+	}
+	// A class-typed RECEIVER EXPRESSION (a container element access like
+	// `rules.at(i)`, or any expression whose static type is a class) already
+	// evaluates to the instance pointer — vtable dispatch wants that pointer,
+	// not its address. `&expr` would be `&` of an rvalue (clang: "cannot take
+	// the address of an rvalue"). Bare locals are handled above; an inline
+	// value-struct-backed trait slot still takes its address below.
+	if (node_pool.at(node).node_type as int) != N_value {
+		const expr_type = type_from_value_node__build_c_type_from_value_node(node)
+		const expr_is_class = !(!has_name(type_pool.at(expr_type).name)) && is_class_type__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(expr_type).name,
+		)) != 0
+		// A trait-typed FIELD (`h.pet`) holds the boxed handle itself (B5):
+		// the field's value is already the instance pointer.
+		const expr_is_trait_field = is_field_chain(node) && !(!has_name(type_pool.at(expr_type).name)) && !type_pool.at(expr_type).is_ref && build_vtable_target__some(
+			status_pool.at(status).traits,
+			expr_type,
+		)
+		if expr_is_class || expr_is_trait_field {
+			status_pool.edit(status).suppress_dereference = true
+			build_node(node, status)
+			status_pool.edit(status).suppress_dereference = false
+			return
+		}
+	}
+	// Any other lvalue: build it without the ref-param deref and take its address.
+	const saved = begin_code_scratch(status)
+	status_pool.edit(status).suppress_dereference = true
+	build_node(node, status)
+	status_pool.edit(status).suppress_dereference = false
+	const expr_ = end_code_scratch(status, mv saved)
+	status_pool.edit(status).code += "&" + expr_
+}
+
+pub func build_vtable_target__some = (int list, int expr_type, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at(expr_type).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// A chain of field accesses rooted at a variable (`h.xs`, `a.b.xs`).
+pub func is_field_chain = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) != N_access {
+		return false
+	}
+	const access = node
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+		return false
+	}
+	return (node_pool.at((node_pool.at(access).target as int)).node_type as int) == N_value || is_field_chain(node_pool.at(access).target)
+}
+
+// A method receiver that is a plain C array (see array_receiver_wrap), as its
+// C name and element count.
+pub func plain_array_receiver = (int node, int target_type, int status, out int) {
+	var kept = NO_INT
+	if type_is_array(target_type) != TRI_TRUE {
+		return 0
+	}
+	// An inline fixed-size array FIELD (`h.xs`, `struct Holder { var
+	// int[3] xs }`) is a plain C array member: wrap it like a stack local,
+	// from its literal compile-time length.
+	switch {
+		case is_field_chain(node_pool.at(node).target) {
+			if type_is_array_heap(target_type) == TRI_TRUE || (node_pool.at((type_pool.at(target_type).length as int)).node_type as int) != N_value {
+				return 0
+			}
+			// The DECLARED field must be fixed-size (the struct layout's rule: a
+			// written length has a source position). An unsized `T[]` field holds
+			// a pointer; its type may only carry a length stamped from a call.
+			const int field_access_ = node_pool.at(node).target
+			const owner = type_from_value_node__build_c_type_from_value_node(node_pool.at(field_access_).target)
+			const int field_name = node_pool.at((node_pool.at(field_access_).access as int)).name
+			const field = swapped_field__find(
+				node_extra_pool.at(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at(owner).name,
+				).at_or(0, 0)).fields,
+				field_name,
+			)
+			if (node_pool.at((type_pool.at((node_pool.at(field).type_ as int)).length as int)).node_type as int) != N_value || (if keep(
+				ref kept,
+				node_pool.at(type_pool.at((node_pool.at(field).type_ as int)).length).start,
+			) != NO_INT -> kept else -> -1) < 0 {
+				return 0
+			}
+		}
+		case (node_pool.at((node_pool.at(node).target as int)).node_type as int) != N_value {
+			return 0
+		}
+	}
+	const target_value = (if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(node).target as int)).value_text).copy() else -> "")
+	if type_is_array_heap(target_type) == TRI_TRUE || dicts.has_id(
+		status_pool.at(status).heap_array_vars,
+		strs.find_place(target_value),
+	) {
+		return 0
+	}
+	// Element-count expression: the auto_free registration for mv
+	// stack arrays, the checker's stamped compile-time length, or a
+	// variadic param's hidden `_<name>_len`. Without one there is no sound
+	// wrap (e.g. a `T[]` param's runtime length), so leave the receiver
+	// untouched.
+	var length = NO_STR.copy()
+	switch {
+		case dicts.has_id(
+			status_pool.at(status).stack_array_lengths,
+			strs.find_place(target_value),
+		) {
+			length = strs.text(dicts.get_id(
+				status_pool.at(status).stack_array_lengths,
+				strs.find_place(target_value),
+			)).copy()
+		}
+		case type_pool.at(target_type).length != 0 {
+			const saved = begin_code_scratch(status)
+			build_node(type_pool.at(target_type).length, status)
+			length = end_code_scratch(status, mv saved)
+		}
+		case dicts.has_id(
+			status_pool.at(status).function_variadic_params,
+			strs.find_place(target_value),
+		) {
+			length = "_\{target_value}_len"
+		}
+	}
+	if !has_text(length) {
+		return 0
+	}
+	// Capture the receiver's C lvalue text (the bare array identifier).
+	const saved2 = begin_code_scratch(status)
+	status_pool.edit(status).suppress_dereference = true
+	build_node(node_pool.at(node).target, status)
+	status_pool.edit(status).suppress_dereference = false
+	const recv = end_code_scratch(status, mv saved2)
+	return make_recv_length_rec_recv_length(recv = strs.place(recv), length = strs.place(length))
+}
+
+// `xs.at_or_panic(i)` / `xs.at_or(i, fallback)` on a plain C array of scalars:
+// test the index in place. Calling the library's method copies the whole array
+// into a header temp first (array_receiver_wrap), once per element read.
+pub func build_plain_array_checked_read = (
+	int node,
+	int call,
+	int target_type,
+	int status,
+	out bool
+) {
+	const params = (if (node_pool.at(call).name as int) == N_at_or_panic -> 1 else -> (if (node_pool.at(call).name as int) == N_at_or -> 2 else -> 0))
+	if params == 0 || ints.length(node_shared_pool.at(call).params) != params {
+		return false
+	}
+	if type_pool.at(target_type).elem != 0 || !is_scalar_type(type_pool.at(target_type).name) {
+		return false
+	}
+	const plain_ = plain_array_receiver(node, target_type, status)
+	if plain_ == 0 {
+		return false
+	}
+	const id = keep(
+		ref status_pool.edit(status).label_counter,
+		(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+	)
+	const index = "_ati_\{id}"
+	status_pool.edit(status).code += "({ long long \{index} = "
+	build_node(ints.at(node_shared_pool.at(call).params, 0), status)
+	const in_range = "(\{index} >= 0L) && (\{index} < \{strs.text(recv_length_rec_pool.at(plain_).length)})"
+	if params == 2 {
+		const elem_c = c_type(strs.text(type_pool.at(target_type).name))
+		status_pool.edit(status).code += "; \{elem_c} _atf_\{id} = "
+		build_node(ints.at(node_shared_pool.at(call).params, 1), status)
+		const text_362 = "; (\{in_range}) ? \{strs.text(recv_length_rec_pool.at(plain_).recv)}[\{index}] : _atf_\{id}; })"
+		status_pool.edit(status).code += text_362
+		return true
+	}
+	const more = "; if (!(\{in_range})) { \{panic_code("index out of range", node_pool.at(node).start, status)}} "
+	status_pool.edit(status).code += more
+	const text_367 = "\{strs.text(recv_length_rec_pool.at(plain_).recv)}[\{index}]; })"
+	status_pool.edit(status).code += text_367
+	return true
+}
+
+// An Array method's `self` is a `struct Array_<T>*` — header `[0]=_vt`,
+// `[8]=length`, elements at `+16` — which is exactly what a heap receiver
+// (`struct Array_<T>*`) already is. A NON-heap receiver (a plain stack C
+// array `T w[N]`, or a variadic `...T` param lowered to `T *w`) would pass
+// the bare element pointer, so the callee's `self->length` and the raw
+// bodies' `(T*)((char*)self + sizeof(*self))` reads land on garbage
+// (`w[1]`, `w + 2`). When such a receiver with a usable length calls a
+// method on the mono `Array_<T>` struct, build a statement-expression
+// temporary carrying a proper header plus a copy of the elements — the
+// same wrap the binary-operator operand path uses
+// (build_array_operand_for_call). A `ref self` callee additionally gets
+// its element copy written back after the call, so mutations through
+// `self` reach the caller's array.
+pub func array_receiver_wrap = (
+	int node,
+	int target_type,
+	int target_method,
+	string mono_struct_name_,
+	int status,
+	out int
+) {
+	if target_type == 0 || !mono_struct_name_.starts_with("Array_") {
+		return 0
+	}
+	const plain_ = plain_array_receiver(node, target_type, status)
+	if plain_ == 0 {
+		return 0
+	}
+	const recv = strs.text(recv_length_rec_pool.at(plain_).recv).copy()
+	const length = strs.text(recv_length_rec_pool.at(plain_).length).copy()
+	const elem_c = c_type(mono_type_name(mixed.object(target_type, REC_TYPE)))
+	const id = keep(
+		ref status_pool.edit(status).label_counter,
+		(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+	)
+	const wrap_ = "_arrm_\{id}"
+	const method_self_is_ref_ = !(!is_indexable_slot_write__some_2(node_shared_pool.at(target_method).params))
+	const int ret = node_shared_pool.at(target_method).return_type
+	const ret_c = (if !has_name(type_pool.at(ret).name) -> "void" else -> (if type_is_array(ret) == TRI_TRUE -> "void*" else -> c_type(strs.text(type_pool.at(ret).name))))
+	const bytes = "\{length} * sizeof(\{elem_c})"
+	// A compile-time length sizes the wrap struct's inline `_d[N]` member
+	// directly. A runtime length (a variadic receiver's `_<name>_len`) can't
+	// — VLAs are illegal in struct members — so use a flat VLA byte buffer
+	// with the 16-byte header at its start and the elements memcpy'd to +16
+	// (exactly where `sizeof(struct Array_<T>)`-based reads expect them).
+	const length_is_literal = regexes.test(
+		regex(208, "^(\\d+L?|0x[0-9a-fA-F]+)$", ""),
+		text_trim(length),
+	)
+	var prefix = NO_STR.copy()
+	var self_expr = NO_STR.copy()
+	if length_is_literal {
+		prefix = "({ struct { struct \{mono_struct_name_} _h; \{elem_c} _d[\{length}]; } \{wrap_}; " + "\{wrap_}._h._vt = 0; \{wrap_}._h.length = \{length}; " + "memcpy(\{wrap_}._d, \{recv}, \{bytes}); " + (if method_self_is_ref_ && ret_c != "void" -> "\{ret_c} _arrm_r_\{id} = " else -> "")
+		self_expr = "(struct \{mono_struct_name_}*)&\{wrap_}"
+	} else {
+		prefix = "({ char \{wrap_}[sizeof(struct \{mono_struct_name_}) + \{bytes}]; " + "struct \{mono_struct_name_}* _arrm_p_\{id} = (struct \{mono_struct_name_}*)\{wrap_}; " + "_arrm_p_\{id}->_vt = 0; _arrm_p_\{id}->length = \{length}; " + "memcpy(\{wrap_} + sizeof(struct \{mono_struct_name_}), \{recv}, \{bytes}); " + (if method_self_is_ref_ && ret_c != "void" -> "\{ret_c} _arrm_r_\{id} = " else -> "")
+		self_expr = "_arrm_p_\{id}"
+	}
+	const copy_back_ = "memcpy(\{recv}, \{(if length_is_literal -> "\{wrap_}._d" else -> "\{wrap_} + sizeof(struct \{mono_struct_name_})")}, \{bytes}); "
+	const suffix = (if method_self_is_ref_ -> "; \{copy_back_}" + (if ret_c != "void" -> "_arrm_r_\{id}; " else -> "(void)0; ") else -> "") + "; })"
+	return make_prefix_self_expr_suffix_rec(
+		prefix = strs.place(prefix),
+		self_expr = strs.place(self_expr),
+		suffix = strs.place(suffix),
+	)
+}
+
+// The in-place receiver spelled as a C lvalue: a bare local's name, or —
+// the field-path tranche — the root plus one separator per hop. The root
+// is a pointer when it is a `ref` param (methods receive
+// `struct T* self`; a custom `#init`'s by-value self is not a ref param
+// and spells dots); a hop is `->` when its field type is a class instance
+// (the field slot holds the instance pointer), `.` for inline value-struct
+// storage.
+// The string `name` now belongs to someone else: its scope-exit free is
+//  skipped, through its runtime flag where it has one.
+pub func mark_string_donor_moved = (int status, int name) {
+	const src_flag_place = dicts.get_id(status_pool.at(status).c_mv_owns_flags, name)
+	const src_flag = strs.text(src_flag_place).copy()
+	if src_flag_place != 0 {
+		if status_pool.at(status).pending_mv_owns_sets == 0 {
+			status_pool.edit(status).pending_mv_owns_sets = strs.new() as int32
+		}
+		strs.push(status_pool.at(status).pending_mv_owns_sets, "\{src_flag} = 1;")
+	} else {
+		if status_pool.at(status).moved_string_vars == 0 {
+			status_pool.edit(status).moved_string_vars = dicts.new() as int32
+		}
+		const unused = dicts.add_id(status_pool.at(status).moved_string_vars, name)
+	}
+}
+
+pub func c_in_place_receiver = (int facts, int status, out string) {
+	const int fields = in_place_push_facts_pool.at(facts).receiver_field_path
+	const root = c_function_name(strs.text(in_place_push_facts_pool.at(facts).receiver))
+	if !has_number(strs.length_or_none(fields)) {
+		return root.copy()
+	}
+	var brief1 = LentInts(id = 0)
+	return c_field_path_spelling(
+		root,
+		fields,
+		(if in_place_push_facts_pool.at(facts).receiver_class_hops != 0 -> (in_place_push_facts_pool.at(facts).receiver_class_hops as int) else -> brief1.hold(ints.new())),
+		dicts.has_id(
+			status_pool.at(status).function_ref_params,
+			in_place_push_facts_pool.at(facts).receiver,
+		),
+	)
+}
+
+// The root hop's owner for a field-path receiver (undefined for a bare
+//  value target — the bare-local path uses the value type instead).
+pub func field_path_root_struct = (int status, int target, out string) {
+	const path = in_place_receiver_path(target)
+	if !has_number(strs.length_or_none(in_place_receiver_path_pool.at(path).fields)) {
+		return NO_STR.copy()
+	}
+	return in_place_field_path_root_struct_name(status, in_place_receiver_path_pool.at(path).root)
+}
+
+pub func build_access_node = (int node, int status) {
+	// `mv root.field` (a partial move): the root's teardown skips the field.
+	if access_node_pool.at(node).partial_move {
+		note_partial_move_c(node, status)
+	}
+	if (node_pool.at((node_pool.at(node).access as int)).node_type as int) != N_access_func {
+		build_access(node, status)
+		return
+	}
+	const int access = node_pool.at(node).access
+	const return_type = (if access_function_call_node_pool.at(access).is_func_field_call -> (node_shared_pool.at((node_pool.at(access).resolved_function as int)).return_type as int) else -> (node_pool.at(access).type_ as int))
+	with_ref_nullable_args(node_shared_pool.at(access).params, node_extra_pool.at(access).ref_nullable_args, return_type, status, func() {
+			build_access_node__each(access, return_type, status, node)
+		})
+}
+
+pub func build_access_node__each_ = (int node, int status) {
+	build_access(node, status)
+}
+
+pub func build_access_node__each = (int access, int return_type, int status, int node) {
+	with_ref_string_args(node_shared_pool.at(access).params, node_extra_pool.at(access).ref_param_indices, return_type, status, func() {
+			build_access_node__each_(node, status)
+		})
+}
+
+pub func build_access = (int node, int status) {
+	var kept = ""
+	var kept2 = NO_INT
+	var kept3 = 0
+	var kept4 = ""
+	var kept5 = 0
+	var kept6 = 0
+	var kept7 = ""
+	var kept8 = 0
+	var kept9 = 0
+	var kept10 = 0
+	var kept11 = ""
+	// D3 string-transfer bookkeeping: the resolved method (or trait default)
+	// is scoped to the access_func case, but the post-call move_param walk
+	// below needs the callee's param conventions — record it here.
+	var string_transfer_callee = 0
+	// PERF:
+	var target_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+	if !has_name(type_pool.at(target_type).name) && (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value {
+		const int name = node_pool.at((node_pool.at(node).target as int)).value_text
+		switch {
+			case name == N_self && status_pool.at(status).current_struct != 0 {
+				target_type = new_type(node_pool.at((status_pool.at(status).current_struct as int)).name)
+			}
+			case dicts.has_id(status_pool.at(status).variable_types, name) {
+				target_type = dicts.get_id(status_pool.at(status).variable_types, name)
+			}
+			case _ {
+				const decl = variable_sources__find_last(
+					status_pool.at(status).scoped_declarations,
+					name,
+				)
+				if has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) {
+					target_type = (node_pool.at(decl).type_ as int)
+				}
+			}
+		}
+	}
+	// Method-call result receiver (e.g. `self.keys.load_T(k).hash()` in a
+	// monomorphized generic body): the AccessFunctionCallNode's cached `.type`
+	// may carry a stale generic type param ("T") or be empty. Resolve the
+	// actual return type by walking the access chain through the structs.
+	if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access && (!has_name(type_pool.at(target_type).name) || structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(target_type).name,
+	).at_or(0, 0) == 0) {
+		const resolved = resolve_access_type(node_pool.at(node).target, status)
+		if has_name(type_pool.at(resolved).name) {
+			target_type = resolved
+		}
+	}
+	// A bare variable's ValueNode.type may not carry `is_view` (the checker
+	// stores the full declared type on the declaration, not always on each
+	// use-site ValueNode). Recover it from variable_types so view access ops
+	// (`.length`, `.at`, `.to_string`) are recognized.
+	if type_is_view(target_type) != TRI_TRUE && (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value && dicts.has_id(
+		status_pool.at(status).variable_types,
+		node_pool.at((node_pool.at(node).target as int)).value_text,
+	) {
+		const vt = dicts.get_id(
+			status_pool.at(status).variable_types,
+			node_pool.at((node_pool.at(node).target as int)).value_text,
+		)
+		if type_is_view(vt) == TRI_TRUE {
+			target_type = vt
+		}
+	}
+	const trait_ = check_function_call__find_4(status_pool.at(status).traits, target_type)
+	const enum_node = check_access_field_node__find_4(status_pool.at(status).enums, target_type)
+	const bitset_node = check_access_field_node__find_7(status_pool.at(status).bitsets, target_type)
+	match (node_pool.at((node_pool.at(node).access as int)).node_type as int) {
+		case N_access_field {
+			while true {
+				{
+					const int access_field = node_pool.at(node).access
+					// Variadic param .length → hidden _name_len parameter
+					if type_is_array(target_type) == TRI_TRUE && (node_pool.at(access_field).name as int) == N_length && (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value && dicts.has_id(
+						status_pool.at(status).function_variadic_params,
+						node_pool.at((node_pool.at(node).target as int)).value_text,
+					) {
+						const text_555 = "_\{strs.text(node_pool.at((node_pool.at(node).target as int)).value_text)}_len"
+						status_pool.edit(status).code += text_555
+						return
+					}
+					// Heap array .length → pointer field access (result->length)
+					if type_is_array(target_type) == TRI_TRUE && (node_pool.at(access_field).name as int) == N_length && (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value && dicts.has_id(
+						status_pool.at(status).heap_array_vars,
+						node_pool.at((node_pool.at(node).target as int)).value_text,
+					) {
+						build_node(node_pool.at(node).target, status)
+						status_pool.edit(status).code += "->length"
+						return
+					}
+					// Heap `Array<T>` field / expression .length → the value is a
+					// `struct Array_<T>*` pointer, so `.length` is `->length`.
+					if type_is_array(target_type) == TRI_TRUE && type_is_array_heap(target_type) == TRI_TRUE && (node_pool.at(access_field).name as int) == N_length {
+						build_node(node_pool.at(node).target, status)
+						status_pool.edit(status).code += "->length"
+						return
+					}
+					// HACK:
+					if type_is_array(target_type) == TRI_TRUE && (node_pool.at(access_field).name as int) == N_length {
+						// A fixed-array PARAMETER decays to a pointer in the C
+						// signature, so `sizeof(x) / sizeof(elem)` yields
+						// pointer-size / elem-size (0 for fat strings). When the
+						// checker stamped a compile-time length on the param's type
+						// (from the call site's array literal), emit it directly.
+						const target_is_param = (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value && !(!build_access__some(
+							node_shared_pool.at((status_pool.at(status).current_function as int)).params,
+							node,
+						))
+						if target_is_param && type_pool.at(target_type).length != 0 {
+							build_node(type_pool.at(target_type).length, status)
+							return
+						}
+						// No stamp: an uncalled function (see build_for_loop_node).
+						// `sizeof` of the decayed pointer would be meaningless.
+						// With no stamp, every caller passes a heap array (its data
+						// pointer, the header just before it).
+						if target_is_param && type_is_array_heap(target_type) != TRI_TRUE {
+							const header = "struct Array_\{strs.text(type_pool.at(target_type).name)}"
+							if build_access__some_2(status_pool.at(status).structs, target_type) {
+								status_pool.edit(status).code += "((\{header}*)((char*)("
+								build_node(node_pool.at(node).target, status)
+								status_pool.edit(status).code += ") - sizeof(\{header})))->length"
+							} else {
+								status_pool.edit(status).code += "0L"
+							}
+							return
+						}
+						// A binding that took the array by `mv` is a pointer in C
+						// (`long *m = a`), so `sizeof` would measure the pointer:
+						// use the compile-time length the checker carried over.
+						if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value && (node_pool.at((type_pool.at(target_type).length as int)).node_type as int) == N_value && regexes.test(
+							regex(25, "^\\d+$", ""),
+							strs.text(node_pool.at((type_pool.at(target_type).length as int)).value_text),
+						) {
+							build_node(type_pool.at(target_type).length, status)
+							return
+						}
+						// Cast to Nomen's `int` (long): the bare quotient is size_t,
+						// and `i < xs.length` would be a signed/unsigned compare.
+						const type_ = c_type(strs.text(type_pool.at(target_type).name))
+						status_pool.edit(status).code += "((long long)(sizeof("
+						build_node(node_pool.at(node).target, status)
+						status_pool.edit(status).code += ") / sizeof(\{type_})))"
+						return
+					}
+					// view T.length — the slice's stored length (a real field on the
+					// universal nomen_view struct, no strlen). Must precede the
+					// string.length case: a view string also has name "string".
+					if type_is_view(target_type) == TRI_TRUE && (node_pool.at(access_field).name as int) == N_length {
+						build_node(node_pool.at(node).target, status)
+						status_pool.edit(status).code += ".len"
+						return
+					}
+					// string.length — computed property that the check pass types as int
+					// (see check_access_node). There's no `length` field on the C `char*`,
+					// so lower it to `strlen`.
+					if (type_pool.at(target_type).name as int) == N_string && (node_pool.at(access_field).name as int) == N_length {
+						emit_string_length(node_pool.at(node).target, status)
+						return
+					}
+					if enum_node != 0 {
+						const enum_case = build_access__find(
+							node_extra_pool.at(enum_node).cases_list,
+							access_field,
+						)
+						if enum_case != 0 {
+							if enum_node_has_associated_data(enum_node) {
+								const text_632 = "\{strs.text(node_pool.at(enum_node).name)}_\{strs.text(node_pool.at(enum_case).name)}_init()"
+								status_pool.edit(status).code += text_632
+							} else {
+								const text_634 = "\{strs.text(node_pool.at(enum_node).name)}_\{strs.text(node_pool.at(enum_case).name)}"
+								status_pool.edit(status).code += text_634
+							}
+							return
+						}
+					}
+					// Enum payload field access (e.g. `insect.alive` where `alive` is
+					// a field of the `still_alive` case): lower to the union path
+					// `target._data._case_name.field_name`.
+					if enum_node_has_associated_data(enum_node) {
+						const int list = node_extra_pool.at(enum_node).cases_list
+						var i = 0
+						while i < ints.length(list); i += 1 {
+							const c = ints.at(list, i)
+							const param = build_access__find_2(
+								node_shared_pool.at(c).params,
+								access_field,
+							)
+							if param != 0 {
+								const target_value = (if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(node).target as int)).value_text).copy() else -> "")
+								const target_is_ref = !(!dicts.has_id(
+									status_pool.at(status).function_ref_params,
+									strs.find_place(target_value),
+								))
+								if target_is_ref {
+									status_pool.edit(status).suppress_dereference = true
+								}
+								build_node(node_pool.at(node).target, status)
+								status_pool.edit(status).suppress_dereference = false
+								status_pool.edit(status).code += (if target_is_ref -> "->_data._\{strs.text(node_pool.at(c).name)}.\{strs.text(node_pool.at(access_field).name)}" else -> "._data._\{strs.text(node_pool.at(c).name)}.\{strs.text(node_pool.at(access_field).name)}")
+								return
+							}
+						}
+					}
+					if bitset_node != 0 {
+						if strs.includes_place(
+							node_extra_pool.at(bitset_node).cases,
+							node_pool.at(access_field).name,
+						) {
+							const text_663 = "\{strs.text(node_pool.at(bitset_node).name)}_\{strs.text(node_pool.at(access_field).name)}"
+							status_pool.edit(status).code += text_663
+							return
+						}
+					}
+					// Static function reference (e.g. `Console.write` used as a value,
+					// not called). Emit the mangled C function name instead of the
+					// dotted Nomen name. A struct field with the same name as a method
+					// (e.g. Graph.edge_target) takes precedence — only treat this as a
+					// function reference when there is no colliding field.
+					if has_name(type_pool.at(target_type).name) {
+						const target_struct = build_access__find_3(
+							structs_named(
+								status_pool.at(status).structs,
+								type_pool.at(target_type).name,
+							),
+							access_field,
+						)
+						if target_struct != 0 {
+							// A static method reference as a VALUE materializes its
+							// closure descriptor (CLOSURE.md) — the target
+							// method's signature is unchanged; the descriptor's thunk
+							// forwards (env, args...). The method's emission label is
+							// the `Struct_method` convention (the same name the
+							// non-value path emits below).
+							const method = build_access__find_4(
+								node_extra_pool.at(target_struct).functions,
+								access_field,
+							)
+							if method != 0 {
+								const conventional = "\{strs.text(type_pool.at(target_type).name)}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(access_field).name), "")}"
+								if !has_name(function_node_pool.at(method).label_name) {
+									function_node_pool.edit(method).label_name = strs.place(conventional) as int32
+								}
+								const more = materialize_func_value(method, status)
+								status_pool.edit(status).code += more
+								return
+							}
+							const fn_c_name = regexes.replace(
+								regex(60, "#", "g"),
+								strs.text(node_pool.at(access_field).name),
+								"",
+							)
+							const text_692 = "\{strs.text(type_pool.at(target_type).name)}_\{fn_c_name}"
+							status_pool.edit(status).code += text_692
+							return
+						}
+					}
+					if trait_ != 0 {
+						// If the target is a trait, we need to call the get/set method
+						const traitField = build_access__find_4(
+							node_extra_pool.at(trait_).fields,
+							access_field,
+						)
+						const array_lvalue = trait_array_field_lvalue(node, status)
+						if has_text(array_lvalue) {
+							status_pool.edit(status).code += array_lvalue
+							break
+						}
+						const type_2 = trait_field_c_type(node_pool.at(traitField).type_, status)
+						const cast = "(\{type_2}(*)(void *))"
+						status_pool.edit(status).code += "(\{cast}_get_trait_func((void *)"
+						build_vtable_target(node_pool.at(node).target, status)
+						const trait_index = trait_slot(status, trait_)
+						const field_index = ints.length(node_extra_pool.at(trait_).functions) + (ints.index_of(
+							node_extra_pool.at(trait_).fields,
+							traitField,
+						) * 2)
+						status_pool.edit(status).code += ", \{trait_index}, \{field_index}))("
+						build_vtable_target(node_pool.at(node).target, status)
+						status_pool.edit(status).code += ")"
+						break
+					} else {
+						const target_value2 = (if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(node).target as int)).value_text).copy() else -> "")
+						// `self` is always emitted as a pointer in the generated C
+						// (matching aarch64). It lives in function_ref_params whenever
+						// it's a pointer param (regular/var/ref self) and is absent
+						// only for a custom #init's local by-value `self`. So the
+						// generic function_ref_params check is correct for self too,
+						// without the old `self_is_ref` special-casing.
+						// For chained access (e.g. `h2.content.value`), the target
+						// (`h2.content`) may be a class pointer even though it's not a
+						// bare variable — check target_type too.
+						const target_type_is_class = is_class_type__find(structs_named(
+							status_pool.at(status).structs,
+							type_pool.at(target_type).name,
+						)) != 0
+						const target_is_ref2 = !(!dicts.has_id(
+							status_pool.at(status).function_ref_params,
+							strs.find_place(target_value2),
+						)) || !(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(target_value2))) || target_type_is_class
+						// A `ref` class param is a double pointer (`struct T **`); a
+						// field read needs `(*target)->field`.
+						if dicts.has_id(
+							status_pool.at(status).ref_class_params,
+							strs.find_place(target_value2),
+						) {
+							const text_730 = "(*\{target_value2})->\{strs.text(node_pool.at(access_field).name)}"
+							status_pool.edit(status).code += text_730
+							break
+						}
+						if target_is_ref2 {
+							// The target is a pointer param; `->` dereferences it, so
+							// don't let build_value_node emit `*target`.
+							status_pool.edit(status).suppress_dereference = true
+						}
+						build_node(node_pool.at(node).target, status)
+						status_pool.edit(status).suppress_dereference = false
+						status_pool.edit(status).code += (if target_is_ref2 -> "->\{strs.text(node_pool.at(access_field).name)}" else -> ".\{strs.text(node_pool.at(access_field).name)}")
+					}
+					break
+				}
+				break
+			}
+		}
+		case N_access_func {
+			while true {
+				{
+					const int access_func = node_pool.at(node).access
+					// A handler registration (docs/HANDLERS.md): the checker hoisted
+					// the closure into a hidden method and checked the site into a
+					// dispatch arm — the registration itself emits no code.
+					if access_function_call_node_pool.at(access_func).is_handler_registration {
+						return
+					}
+					// Thread.start / Thread.detach / Coroutine.start are ordinary
+					// methods on the library classes (ASYNC.md).
+					// Escape hatch: `nursery.start(Thread(fn(args)))` — the single
+					// parameter is the Thread construction (or a Thread-typed
+					// expression); launch its packed closure and register the future
+					// with the receiver Nursery's runtime futures/count pointers.
+					// See ASYNC.md.
+					if access_function_call_node_pool.at(access_func).is_nursery_spawn {
+						const nursery_ptr = nursery_pointer_expr(node_pool.at(node).target, status)
+						build_nursery_spawn(access_func, nursery_ptr, status)
+						return
+					}
+					// `s.f(args)` where `f` is a func-typed FIELD: an indirect call
+					// through the stored code pointer, cast to the field's signature.
+					if access_function_call_node_pool.at(access_func).is_func_field_call {
+						build_func_field_call(node, access_func, status)
+						return
+					}
+					// `Array<Array<T>>.with(row, n)`: n slots, each a deep copy of
+					// the row (a heap row buffer — see check_nested_with).
+					if access_function_call_node_pool.at(access_func).nested_with && type_pool.at((node_pool.at(access_func).type_ as int)).elem != 0 {
+						const int outer = node_pool.at(access_func).type_
+						const int row = type_pool.at(outer).elem
+						const id = keep(
+							ref status_pool.edit(status).label_counter,
+							(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+						)
+						const header2 = "sizeof(struct Array_\{strs.text(type_pool.at(outer).name)})"
+						const slot = array_elem_c_type(outer)
+						const v = "_nw_v_\{id}"
+						const n = "_nw_n_\{id}"
+						const o = "_nw_o_\{id}"
+						const k = "_nw_k_\{id}"
+						const more2 = "({ \{slot} \{v} = \{build_access__scratch(status, ints.at(node_shared_pool.at(access_func).params, 0))}; long long \{n} = \{build_access__scratch(status, ints.at(node_shared_pool.at(access_func).params, 1))}; " + "struct Array_\{strs.text(type_pool.at(outer).name)}* \{o} = malloc(\{header2} + \{n} * sizeof(\{slot})); " + "\{o}->_vt = 0; \{o}->length = \{n}; " + "for (long long \{k} = 0; \{k} < \{n}; \{k}++) { " + "((\{slot}*)((char*)\{o} + \{header2}))[\{k}] = \{deep_array_copy_c(status, row, v)}; } " + "\{o}; })"
+						status_pool.edit(status).code += more2
+						return
+					}
+					// `xs + ys` / `xs * n` on a NESTED array (rewrite_array_operator):
+					// a fresh outer buffer, each slot a deep copy of a source row.
+					if has_name(access_function_call_node_pool.at(access_func).nested_op) && type_pool.at((node_pool.at(access_func).type_ as int)).elem != 0 {
+						const int outer2 = node_pool.at(access_func).type_
+						const int row2 = type_pool.at(outer2).elem
+						const id2 = keep(
+							ref status_pool.edit(status).label_counter,
+							(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+						)
+						const arr = "struct Array_\{strs.text(type_pool.at(outer2).name)}"
+						const header3 = "sizeof(\{arr})"
+						const slot2 = array_elem_c_type(outer2)
+						const a = "_no_a_\{id2}"
+						const b = "_no_b_\{id2}"
+						const na = "_no_na_\{id2}"
+						const n2 = "_no_n_\{id2}"
+						const o2 = "_no_o_\{id2}"
+						const k2 = "_no_k_\{id2}"
+						const src = "_no_s_\{id2}"
+						var head = NO_STR.copy()
+						var pick = NO_STR.copy()
+						if (access_function_call_node_pool.at(access_func).nested_op as int) == N_add {
+							head = "\{arr}* \{b} = (\{arr}*)(\{build_access__scratch_(status, ints.at(node_shared_pool.at(access_func).params, 0))}); " + "long long \{n2} = \{na} + \{b}->length; "
+							pick = "\{k2} < \{na} ? \{build_access__slots(slot2, header3, a)}[\{k2}] : \{build_access__slots(slot2, header3, b)}[\{k2} - \{na}]"
+						} else {
+							head = "long long \{b} = \{build_access__scratch_(status, ints.at(node_shared_pool.at(access_func).params, 0))}; " + "long long \{n2} = \{na} * (\{b} < 0 ? 0 : \{b}); "
+							pick = "\{build_access__slots(slot2, header3, a)}[\{k2} % \{na}]"
+						}
+						const more3 = "({ \{arr}* \{a} = (\{arr}*)(\{build_access__scratch_(status, node_pool.at(node).target)}); long long \{na} = \{a}->length; \{head}" + "\{arr}* \{o2} = malloc(\{header3} + \{n2} * sizeof(\{slot2})); " + "\{o2}->_vt = 0; \{o2}->length = \{n2}; " + "for (long long \{k2} = 0; \{k2} < \{n2}; \{k2}++) { \{slot2} \{src} = \{pick}; " + "\{build_access__slots(slot2, header3, o2)}[\{k2}] = \{deep_array_copy_c(status, row2, src)}; } " + "\{o2}; })"
+						status_pool.edit(status).code += more3
+						return
+					}
+					// `copy()` of a NESTED array: the library mono only sees the
+					// innermost element, so copy every row level inline.
+					if access_function_call_node_pool.at(access_func).deep_array_copy && node_pool.at(access_func).type_ != 0 {
+						const saved = begin_code_scratch(status)
+						build_node(node_pool.at(node).target, status)
+						const src2 = end_code_scratch(status, mv saved)
+						const more4 = deep_array_copy_c(
+							status,
+							node_pool.at(access_func).type_,
+							src2,
+						)
+						status_pool.edit(status).code += more4
+						return
+					}
+					// `view T` builtins operate on the universal (ptr, len) slice directly:
+					//   v.at(i)       →  ((Elem*)v.ptr)[i]
+					//   v.slice(s, e) →  re-rooted sub-view (string views; no copy)
+					//   v.to_string() →  malloc(len+1); memcpy; null-terminate (owned copy)
+					//     (slice/to_string are string-only; at works for any view.)
+					// Views are read-only — there is no `.set`.
+					if type_is_view(target_type) == TRI_TRUE {
+						if (node_pool.at(access_func).name as int) == N_at && ints.length(node_shared_pool.at(access_func).params) == 1 {
+							const elem = view_element_c_type(target_type, status)
+							status_pool.edit(status).code += "((\{elem}*)"
+							status_pool.edit(status).suppress_dereference = true
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).suppress_dereference = false
+							status_pool.edit(status).code += ".ptr)["
+							build_node(ints.at(node_shared_pool.at(access_func).params, 0), status)
+							status_pool.edit(status).code += "]"
+							return
+						}
+						if (node_pool.at(access_func).name as int) == N_slice && (type_pool.at(target_type).name as int) == N_string && ints.length(node_shared_pool.at(access_func).params) == 2 {
+							// view string slice → sub-view: re-root the (ptr, len)
+							// pair without copying. Without this arm a view receiver
+							// fell through to `string_slice(nomen_string, ...)` and
+							// failed to compile (nomen_view vs nomen_string).
+							const id3 = keep(
+								ref status_pool.edit(status).label_counter,
+								(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+							)
+							const tmp = "_vsl_\{id3}"
+							status_pool.edit(status).code += "({ nomen_view \{tmp} = "
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).code += "; long long _s = "
+							build_node(ints.at(node_shared_pool.at(access_func).params, 0), status)
+							status_pool.edit(status).code += "; nomen_view _r; _r.ptr = (void*)((char*)\{tmp}.ptr + _s); _r.len = (long long)("
+							build_node(ints.at(node_shared_pool.at(access_func).params, 1), status)
+							status_pool.edit(status).code += " - _s); _r; })"
+							return
+						}
+						if (node_pool.at(access_func).name as int) == N_to_string && (type_pool.at(target_type).name as int) == N_string {
+							// view string → owned fat string: the len is already on the
+							// view — copy exactly len bytes and NUL-terminate.
+							const id4 = keep(
+								ref status_pool.edit(status).label_counter,
+								(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+							)
+							const tmp2 = "_vts_\{id4}"
+							status_pool.edit(status).code += "({ nomen_view \{tmp2} = "
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).code += "; char* _p = nomen_string_malloc(\{tmp2}.len + 1); memcpy(_p, \{tmp2}.ptr, \{tmp2}.len); _p[\{tmp2}.len] = 0; (nomen_string){ _p, \{tmp2}.len }; })"
+							return
+						}
+					}
+					// Inline .at()/.set()/.first() on plain C arrays (target_type.is_array
+					// with a known length means a stack/local C array, not an Array_*
+					// struct). Variadic params are also plain C arrays (`T *name`),
+					// so they hit this path too. Heap arrays (returned from functions)
+					// must NOT inline — they use the Array_<T>_at/_first helpers.
+					// Heap arrays — locals/params registered in heap_array_vars AND
+					// `Array<T>`-typed fields (is_array_heap, whose field value is a
+					// `struct Array_<T>*` pointer) — must NOT inline; they use the
+					// Array_<T>_at/_set/_first helpers.
+					const target_is_heap_array = type_is_array_heap(target_type) == TRI_TRUE || ((node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value && !(!dicts.has_id(
+						status_pool.at(status).heap_array_vars,
+						node_pool.at((node_pool.at(node).target as int)).value_text,
+					)))
+					// An owning struct element of a heap array is read IN PLACE too
+					// (`h.at(i).m.get(...)`, `h.at(i).copy()`): the read is a borrow of
+					// the slot, and the helper's by-value return is not an lvalue the
+					// chain can take the address of.
+					const heap_owning_at = target_is_heap_array && type_pool.at(target_type).elem == 0 && (node_pool.at(access_func).name as int) == N_at && ints.length(node_shared_pool.at(access_func).params) == 1 && build_access__now(
+						status,
+						target_type,
+					)
+					const wants_inline = (if type_is_array(target_type) == TRI_TRUE -> tri((access_function_call_node_pool.at(access_func).inline_nested_access || heap_owning_at) || (!target_is_heap_array && (((node_pool.at(access_func).name as int) == N_at && ints.length(node_shared_pool.at(access_func).params) == 1) || ((node_pool.at(access_func).name as int) == N_set && ints.length(node_shared_pool.at(access_func).params) == 2) || ((node_pool.at(access_func).name as int) == N_first && ints.length(node_shared_pool.at(access_func).params) == 0) || ((node_pool.at(access_func).name as int) == N_slice && ints.length(node_shared_pool.at(access_func).params) == 2)))) else -> 0)
+					if build_plain_array_checked_read(node, access_func, target_type, status) {
+						return
+					}
+					if wants_inline == TRI_TRUE {
+						// A NESTED receiver (`g.at(0)`, `g.at(0).at(1)`,
+						// `g.at(0).set(1, v)`) — bare local, chained expression, param,
+						// or field — holds/produces a heap outer-buffer POINTER whose
+						// slots are row pointers: the data starts past the
+						// `Array_<T>` length header.
+						const chained_nested = access_function_call_node_pool.at(access_func).inline_nested_access
+						if (node_pool.at(access_func).name as int) == N_at {
+							if chained_nested || heap_owning_at {
+								build_access__emit_chained_base(target_type, status, node)
+								status_pool.edit(status).code += "["
+								build_node(
+									ints.at(node_shared_pool.at(access_func).params, 0),
+									status,
+								)
+								status_pool.edit(status).code += "]"
+								break
+							}
+							status_pool.edit(status).code += "("
+							status_pool.edit(status).suppress_dereference = true
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).suppress_dereference = false
+							status_pool.edit(status).code += "["
+							build_node(ints.at(node_shared_pool.at(access_func).params, 0), status)
+							status_pool.edit(status).code += "])"
+							break
+						}
+						if (node_pool.at(access_func).name as int) == N_set && type_pool.at(target_type).elem != 0 {
+							// Replacing a ROW (`g.set(i, row)`): the outer buffer owns
+							// its rows, so store a deep copy of the value (the checker
+							// made it a heap row buffer) and free the displaced row.
+							// The copy is taken first — the value may alias that row.
+							const id5 = keep(
+								ref status_pool.edit(status).label_counter,
+								(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+							)
+							const row_c = array_elem_c_type(target_type)
+							const slot3 = "_nset_\{id5}"
+							const fresh_ = "_nset_v_\{id5}"
+							const old = "_nset_o_\{id5}"
+							const saved2 = begin_code_scratch(status)
+							build_node(ints.at(node_shared_pool.at(access_func).params, 1), status)
+							const value = end_code_scratch(status, mv saved2)
+							const more5 = "({ \{row_c} \{fresh_} = \{deep_array_copy_c(status, type_pool.at(target_type).elem, value)}; "
+							status_pool.edit(status).code += more5
+							status_pool.edit(status).code += "\{row_c}* \{slot3} = &"
+							build_access__emit_chained_base(target_type, status, node)
+							status_pool.edit(status).code += "["
+							build_node(ints.at(node_shared_pool.at(access_func).params, 0), status)
+							status_pool.edit(status).code += "]; \{row_c} \{old} = *\{slot3};\n"
+							emit_row_free(status, type_pool.at(target_type).elem, old)
+							status_pool.edit(status).code += "*\{slot3} = \{fresh_}; })"
+							break
+						}
+						// A trait array's slot OWNS its boxed handle: the checker
+						// hoisted the value into a trait-typed box temp, which moves
+						// into the slot (its own teardown is spliced out) after the
+						// displaced handle is destroyed + freed. Scope exit reclaims
+						// the slots themselves (build_declaration_node's literal).
+						const trait_slot_ = check_function_call__find_4(
+							status_pool.at(status).traits,
+							target_type,
+						)
+						if (node_pool.at(access_func).name as int) == N_set && trait_slot_ != 0 && type_pool.at(target_type).elem == 0 && !chained_nested && (node_pool.at(ints.at(
+							node_shared_pool.at(access_func).params,
+							1,
+						)).node_type as int) == N_value {
+							const id6 = keep(
+								ref status_pool.edit(status).label_counter,
+								(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+							)
+							const slot4 = "_tset_\{id6}"
+							const int box = node_pool.at(ints.at(
+								node_shared_pool.at(access_func).params,
+								1,
+							)).value_text
+							status_pool.edit(status).code += "({ void **\{slot4} = &"
+							status_pool.edit(status).suppress_dereference = true
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).suppress_dereference = false
+							status_pool.edit(status).code += "["
+							build_node(ints.at(node_shared_pool.at(access_func).params, 0), status)
+							const text_958 = "]; \{strs.text(node_pool.at(trait_slot_).name)}_destroy(*\{slot4}); free(*\{slot4}); *\{slot4} = "
+							status_pool.edit(status).code += text_958
+							build_node(ints.at(node_shared_pool.at(access_func).params, 1), status)
+							status_pool.edit(status).code += "; })"
+							const unused = splice_decl_from_c_scopes(status, box)
+							break
+						}
+						if (node_pool.at(access_func).name as int) == N_set {
+							// A string-slot store deep-copies (below) — including a
+							// chained nested STRING ROW slot (`g.at(1).set(0, "z")`):
+							// the row owns its heap copies, so a raw pair store would
+							// leak the displaced copy and strand rodata in a walked
+							// slot. Only a level whose slots are row POINTERS
+							// (`target_type.elem`) takes the plain pointer store.
+							const set_is_string_slot = (type_pool.at(target_type).name as int) == N_string && type_pool.at(target_type).elem == 0
+							if chained_nested && !set_is_string_slot {
+								build_access__emit_chained_base(target_type, status, node)
+								status_pool.edit(status).code += "["
+								build_node(
+									ints.at(node_shared_pool.at(access_func).params, 0),
+									status,
+								)
+								status_pool.edit(status).code += "] = "
+								build_node(
+									ints.at(node_shared_pool.at(access_func).params, 1),
+									status,
+								)
+								break
+							}
+							// A string element array's slots are heap-OWNED (the literal
+							// initializer strdup's each row; the scope-exit walk frees
+							// them), so the store is the deep-copy form `Array_string.set`'s
+							// raw body runs: reclaim the displaced slot's bytes, then
+							// store a value the slot uniquely owns. A raw pair store would
+							// leak the displaced row and double-free the donor local's
+							// buffer at scope exit. Statement-expression so each operand
+							// evaluates once; the value lands in a temp that owns exactly
+							// one buffer — a fresh-heap producer result transfers as-is,
+							// anything else is strdup'd (the struct-field store's
+							// fresh_heap convention).
+							if set_is_string_slot {
+								const id7 = keep(
+									ref status_pool.edit(status).label_counter,
+									(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+								)
+								const slot5 = "_iset_\{id7}"
+								const val = "_iset_v_\{id7}"
+								const fresh_heap = is_owned_heap_temp(
+									ints.at(node_shared_pool.at(access_func).params, 1),
+									status,
+								)
+								status_pool.edit(status).code += "({ nomen_string* \{slot5} = &"
+								if chained_nested {
+									build_access__emit_chained_base(target_type, status, node)
+								} else {
+									status_pool.edit(status).suppress_dereference = true
+									build_node(node_pool.at(node).target, status)
+									status_pool.edit(status).suppress_dereference = false
+								}
+								status_pool.edit(status).code += "["
+								build_node(
+									ints.at(node_shared_pool.at(access_func).params, 0),
+									status,
+								)
+								status_pool.edit(status).code += "]; nomen_string \{val} = "
+								if !fresh_heap {
+									status_pool.edit(status).code += "nomen_str_dup("
+								}
+								build_node(
+									ints.at(node_shared_pool.at(access_func).params, 1),
+									status,
+								)
+								if !fresh_heap {
+									status_pool.edit(status).code += ")"
+								}
+								status_pool.edit(status).code += "; free(\{slot5}->ptr); *\{slot5} = \{val}; })"
+								break
+							}
+							// An owning value-struct slot (`Named[]`, `Named?[]`'s
+							// wrapper): the stored value moves in, so the displaced
+							// element is destroyed first — a raw store leaked it.
+							const slot_struct = (if type_pool.at(target_type).elem != 0 -> 0 else -> build_access__find_5(structs_named(
+								status_pool.at(status).structs,
+								type_pool.at(target_type).name,
+							)))
+							if slot_struct != 0 && struct_needs_destroy__build_common_destroy_analysis(
+								slot_struct,
+								status,
+							) {
+								const id8 = keep(
+									ref status_pool.edit(status).label_counter,
+									(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+								)
+								const slot6 = "_sset_\{id8}"
+								const val2 = "_sset_v_\{id8}"
+								const text_1025 = "({ struct \{strs.text(node_pool.at(slot_struct).name)}* \{slot6} = &"
+								status_pool.edit(status).code += text_1025
+								status_pool.edit(status).suppress_dereference = true
+								build_node(node_pool.at(node).target, status)
+								status_pool.edit(status).suppress_dereference = false
+								status_pool.edit(status).code += "["
+								build_node(
+									ints.at(node_shared_pool.at(access_func).params, 0),
+									status,
+								)
+								const text_1031 = "]; struct \{strs.text(node_pool.at(slot_struct).name)} \{val2} = "
+								status_pool.edit(status).code += text_1031
+								build_node(
+									ints.at(node_shared_pool.at(access_func).params, 1),
+									status,
+								)
+								status_pool.edit(status).code += "; "
+								emit_struct_destroys(status, slot_struct, "(*\{slot6})")
+								status_pool.edit(status).code += " *\{slot6} = \{val2}; })"
+								break
+							}
+							status_pool.edit(status).suppress_dereference = true
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).suppress_dereference = false
+							status_pool.edit(status).code += "["
+							build_node(ints.at(node_shared_pool.at(access_func).params, 0), status)
+							status_pool.edit(status).code += "] = "
+							build_node(ints.at(node_shared_pool.at(access_func).params, 1), status)
+							break
+						}
+						if (node_pool.at(access_func).name as int) == N_first {
+							status_pool.edit(status).code += "("
+							status_pool.edit(status).suppress_dereference = true
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).suppress_dereference = false
+							status_pool.edit(status).code += "[0])"
+							break
+						}
+						// slice on a plain C array: build a nomen_view (ptr, len) over
+						// [start, end) using C pointer arithmetic (the element width is
+						// implicit in the array's type). Statement-expression so each
+						// operand evaluates once.
+						if (node_pool.at(access_func).name as int) == N_slice {
+							status_pool.edit(status).code += "({ nomen_view _r; long long _s = "
+							build_node(ints.at(node_shared_pool.at(access_func).params, 0), status)
+							status_pool.edit(status).code += "; _r.ptr = (void*)("
+							status_pool.edit(status).suppress_dereference = true
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).suppress_dereference = false
+							status_pool.edit(status).code += " + _s); _r.len = (long long)("
+							build_node(ints.at(node_shared_pool.at(access_func).params, 1), status)
+							status_pool.edit(status).code += " - _s); _r; })"
+							break
+						}
+					}
+					if enum_node != 0 {
+						const enum_case2 = build_access__find_6(
+							node_extra_pool.at(enum_node).cases_list,
+							access_func,
+						)
+						if enum_case2 != 0 {
+							// An owned class/trait LOCAL passed to a mv case
+							// payload transfers ownership (check records the arg in
+							// move_param_indices): splice its declaration out of the
+							// scope frames so auto_free won't free the instance the
+							// payload now owns (double-free).
+							if has_number(ints.length_or_none(node_extra_pool.at(access_func).move_param_indices)) {
+								const int list2 = node_extra_pool.at(access_func).move_param_indices
+								var i2 = 0
+								while i2 < ints.length(list2); i2 += 1 {
+									const idx = ints.number_at(list2, i2)
+									const arg = ints.at(
+										node_shared_pool.at(access_func).params,
+										idx,
+									)
+									if (node_pool.at(arg).node_type as int) != N_value {
+										continue
+									}
+									// A `string` donor keeps caller ownership: the case
+									// ctor STRDUPS a string payload (a string payload is
+									// an OWNED copy — build_enum_node), so the original
+									// must still be freed here at scope exit. Resolve the
+									// type from the declaration (a bare variable
+									// reference's ValueNode.type is unset
+									// post-monomorphization) — mirrors the method-call
+									// move_param gate below.
+									const decl_hit = find_decl_in_c_scopes(
+										status,
+										node_pool.at(arg).value_text,
+									)
+									const donor_tname = (if keep_some(
+										ref kept,
+										strs.text(type_pool.at((node_pool.at(ints.at(
+											frame_index_rec_pool.at(decl_hit).frame,
+											frame_index_rec_pool.at(decl_hit).index,
+										)).type_ as int)).name),
+									) -> kept.copy() else -> strs.text(type_pool.at((node_pool.at(arg).type_ as int)).name).copy())
+									if donor_tname == "string" {
+										continue
+									}
+									if move_enum_payload_arg(
+										arg,
+										node_pool.at(ints.at(
+											frame_index_rec_pool.at(decl_hit).frame,
+											frame_index_rec_pool.at(decl_hit).index,
+										)).type_,
+										status,
+									) {
+										continue
+									}
+									if decl_hit != 0 {
+										release_payload_donor(decl_hit, status)
+									}
+								}
+							}
+							// The enum-payload in-place tranche (PERF_PLAN item 7): a
+							// stamped construction's string payload arguments are all
+							// direct calls (checker whole-site rule), and every C
+							// string call result is a fresh heap buffer the caller
+							// owns — the take variant claims them as the payloads
+							// instead of strdup'ing. Unstamped sites keep `_init`
+							// (its strdup makes the payload independent of the
+							// argument's storage); the take definition buffers at
+							// file scope (ensure_enum_case_take_c).
+							// A specialized generic body (`Result<T, E>.ok(self.unpack(n))`)
+							// was checked while the payload was still `T`, so its call
+							// argument was never hoisted into a freed temp: when every
+							// string payload's argument is still a call, take them too.
+							const unhoisted_calls = build_access__every(
+								node_shared_pool.at(enum_case2).params,
+								access_func,
+							)
+							const take_case = ((if keep(
+								ref kept2,
+								ints.length_or_none(node_extra_pool.at(access_func).in_place_payload_indices),
+							) != NO_INT -> kept2 else -> 0) > 0 || unhoisted_calls) && build_access__some_4(node_shared_pool.at(enum_case2).params)
+							if take_case {
+								ensure_enum_case_take_c(
+									enum_node,
+									ints.index_of(
+										node_extra_pool.at(enum_node).cases_list,
+										enum_case2,
+									),
+									status,
+								)
+							}
+							// A TRAIT-typed case payload rides as an owned heap handle,
+							// so a concrete value-struct conformer argument is boxed.
+							const text_1130 = "\{strs.text(node_pool.at(enum_node).name)}_\{strs.text(node_pool.at(enum_case2).name)}_init\{(if take_case -> "_take" else -> "")}("
+							status_pool.edit(status).code += text_1130
+							{
+								var i3 = 0
+								while i3 < ints.length(node_shared_pool.at(access_func).params); i3 += 1 {
+									if i3 > 0 {
+										status_pool.edit(status).code += ", "
+									}
+									if try_emit_boxed_trait_arg_c(
+										status,
+										ints.at(node_shared_pool.at(access_func).params, i3),
+										type_pool.at((node_pool.at(ints.at(
+											node_shared_pool.at(enum_case2).params,
+											i3,
+										)).type_ as int)).name,
+									) {
+										continue
+									}
+									build_node(
+										ints.at(node_shared_pool.at(access_func).params, i3),
+										status,
+									)
+
+								}
+							}
+							status_pool.edit(status).code += ")"
+							break
+						}
+					}
+					// Borrow-position `to_string()` elision (STRING_PLAN tranche 3): the
+					// checker verified the consumer takes the receiver's bytes as a plain
+					// `string` borrow and cannot mutate them — emit the receiver
+					// expression itself instead of `string_to_string(receiver)` (strdup);
+					// no temporary is created, so nothing is freed.
+					if access_function_call_node_pool.at(access_func).borrow_to_string && (type_pool.at(target_type).name as int) == N_string && type_is_view(target_type) != TRI_TRUE && type_is_array(target_type) != TRI_TRUE {
+						build_node(node_pool.at(node).target, status)
+						break
+					}
+					// `.to_string()` on a string-typed receiver compiles to
+					// `string_to_string(receiver)`, whose _raw_ body strdups its
+					// argument and returns a fresh owned copy. When the receiver is
+					// itself an owned heap temporary (e.g. a method call like
+					// `f.greet().to_string()` used inside a string interpolation),
+					// the strdup'd input leaks — nobody frees it. Wrap in a clang
+					// statement-expression that frees the temporary after
+					// string_to_string has copied it.
+					if (node_pool.at(access_func).name as int) == N_to_string && (type_pool.at(target_type).name as int) == N_string && is_owned_heap_temp(
+						node_pool.at(node).target,
+						status,
+					) {
+						const id9 = keep(
+							ref status_pool.edit(status).label_counter,
+							(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+						)
+						const tmp3 = "_sts_\{id9}"
+						status_pool.edit(status).code += "({ nomen_string \{tmp3} = "
+						build_node(node_pool.at(node).target, status)
+						status_pool.edit(status).code += "; nomen_string _sto_\{id9} = string_to_string(\{tmp3}); free(\{tmp3}.ptr); _sto_\{id9}; })"
+						break
+					}
+					if (node_pool.at(access_func).name as int) == N_to_string && (check_access_field_node__find_4(
+						status_pool.at(status).enums,
+						target_type,
+					) != 0 || check_access_field_node__find_7(status_pool.at(status).bitsets, target_type) != 0) {
+						const enum_node_for_ts = check_access_field_node__find_4(
+							status_pool.at(status).enums,
+							target_type,
+						)
+						status_pool.edit(status).code += "int_to_string("
+						build_node(node_pool.at(node).target, status)
+						if enum_node_has_associated_data(enum_node_for_ts) {
+							status_pool.edit(status).code += ".tag"
+						}
+						status_pool.edit(status).code += ")"
+						break
+					}
+					// to_string on a fixed-size C array (e.g. `Array(1, 2, 3)` which
+					// is lowered to `long arr[3] = {1, 2, 3}`). The array is NOT an
+					// Array<T> struct, so Array_int_to_string can't be called. Instead,
+					// inline a GCC statement expression that iterates the elements,
+					// calls `<elem>_to_string` on each, and appends the results at a
+					// tracked write cursor (memcpy of the known length). The old body
+					// did realloc + strcat per element — strcat rescans the whole
+					// accumulator, O(n²) in the element count.
+					if (node_pool.at(access_func).name as int) == N_to_string && type_is_array(target_type) == TRI_TRUE && type_pool.at(target_type).length != 0 {
+						const elem_name = strs.text(type_pool.at(target_type).name).copy()
+						const to_string_fn = "\{elem_name}_to_string"
+						const len = (if mixed.truthy(keep(
+							ref kept3,
+							any_value(mixed.node(type_pool.at(target_type).length)),
+						)) -> kept3 else -> mixed.text_at(N_0))
+						// Heap arrays (struct Array_T*) store data past the header struct;
+						// fixed-size C arrays (T arr[N]) index directly.
+						const target_name = (if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(node).target as int)).value_text).copy() else -> "")
+						const is_heap = !(!has_text(target_name)) && !(!dicts.has_id(
+							status_pool.at(status).heap_array_vars,
+							strs.find_place(target_name),
+						))
+						// Pre-size for the scalar case (an int/bool to_string fits in
+						// 21 bytes); the geometric grow covers longer elements.
+						// A nested array's elements are heap-array pointers.
+						const elem_c = (if type_pool.at(target_type).elem != 0 -> "struct Array_\{elem_name}*" else -> c_type(elem_name))
+						const text_1203 = "({ long long _ts_c = \{mixed.show(len)} * 21 + 1; char* _ts_r = (char*)malloc(_ts_c); long long _ts_n = 0; for (long long _i = 0; _i < \{mixed.show(len)}; _i++) { nomen_string _s = "
+						status_pool.edit(status).code += text_1203
+						status_pool.edit(status).code += (if type_pool.at(target_type).elem != 0 -> "({ \{elem_c} _ts_e = " else -> "\{to_string_fn}(")
+						if is_heap {
+							status_pool.edit(status).code += "((\{elem_c}*)((char*)"
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).code += " + sizeof(struct Array_\{elem_name})))[_i]"
+						} else {
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).code += "[_i]"
+						}
+						const more6 = (if type_pool.at(target_type).elem != 0 -> "; \{heap_array_to_string("_ts_e", type_pool.at(target_type).elem, 0)}; })" else -> ")")
+						status_pool.edit(status).code += more6
+						status_pool.edit(status).code += "; if (_ts_n + _s.len + 1 > _ts_c) { while (_ts_c < _ts_n + _s.len + 1) _ts_c *= 2; _ts_r = (char*)realloc(_ts_r, _ts_c); } memcpy(_ts_r + _ts_n, _s.ptr, _s.len); _ts_n += _s.len; free(_s.ptr); } _ts_r[_ts_n] = 0; (nomen_string){ _ts_r, _ts_n }; })"
+						status_pool.edit(status).last_result_is_heap = true
+						break
+					}
+					// The same for a heap array whose length is only known at run
+					// time (`a * 2`, `grid.copy()`): read it from the header.
+					if (node_pool.at(access_func).name as int) == N_to_string && type_is_array(target_type) == TRI_TRUE && type_pool.at(target_type).length == 0 {
+						const text_1222 = "({ struct Array_\{strs.text(type_pool.at(target_type).name)}* _ts_t = "
+						status_pool.edit(status).code += text_1222
+						build_node(node_pool.at(node).target, status)
+						const more7 = "; \{heap_array_to_string("_ts_t", target_type, 0)}; })"
+						status_pool.edit(status).code += more7
+						status_pool.edit(status).last_result_is_heap = true
+						break
+					}
+					if trait_ != 0 {
+						// Dispatch through the vtable: resolve the concrete function
+						// pointer via _get_trait_func(obj, trait_index, func_index),
+						// then call it. The function-pointer cast is derived from the
+						// trait method's declared signature so the call type-checks for
+						// any return type or arity. The vtable entry conforms to that
+						// signature: `self` (a struct pointer) appears only when the
+						// trait method declares it, followed by each real parameter.
+						// Struct/trait parameters are passed by pointer, matching how
+						// concrete methods lower them.
+						const trait_func = method_self_is_ref__find(
+							node_extra_pool.at(trait_).functions,
+							access_func,
+						)
+						const trait_index2 = trait_slot(status, trait_)
+						const func_index = ints.index_of(
+							node_extra_pool.at(trait_).functions,
+							trait_func,
+						)
+						const has_self = parse_function__some(node_shared_pool.at(trait_func).params)
+						// Devirtualization (PERF_PLAN item 11): the checker proved this
+						// receiver's binding holds one known conformer. Call the symbol
+						// the vtable slot holds DIRECTLY instead of resolving through
+						// _get_trait_func: the conformer's own method when it defines
+						// one, else the trait's DEFAULT body (`${Trait}_${method}`) it
+						// inherits. Re-derived here so the stamp and the lowering
+						// can't drift; the receiver expression, argument lowering, and
+						// every wrapper below stay the dispatch path's own.
+						const devirt_struct = peek_access_type__find(structs_named(
+							status_pool.at(status).structs,
+							access_function_call_node_pool.at(access_func).devirtualized_class,
+						))
+						const devirt_defines = !(!resolve_method__some(
+							node_extra_pool.at(devirt_struct).functions,
+							access_func,
+						))
+						const devirt_label = (if devirt_struct != 0 && (devirt_defines || (function_node_pool.at(trait_func).has_body as int) == TRI_TRUE) -> "\{(if devirt_defines -> strs.text(node_pool.at(devirt_struct).name).copy() else -> strs.text(node_pool.at(trait_).name).copy())}_\{strs.text(node_pool.at(access_func).name)}" else -> NO_STR.copy())
+						// An INLINE capturing lambda argument to the func-typed
+						// parameter is a one-shot heap descriptor the callee only
+						// borrows (CLOSURE.md) — capture each into a wrapper-declared
+						// temp at its argument position and reclaim once the dispatch
+						// returns. The wrapper opens here (outside the receiver temp's
+						// own statement expression) and closes after the dispatch.
+						const trait_callee_params = copy_protocol_method__filter(node_shared_pool.at(trait_func).params)
+						const lent_trait_callee_params = LentInts(id = trait_callee_params)
+						var lambda_arg_temps = Dict()
+						{
+							var i4 = 0
+							while i4 < ints.length(node_shared_pool.at(access_func).params); i4 += 1 {
+								const p = ints.at(node_shared_pool.at(access_func).params, i4)
+								if (node_pool.at(p).node_type as int) != N_func {
+									continue
+								}
+								if !has_number(ints.length_or_none(function_node_pool.at(p).captures)) {
+									continue
+								}
+								const tp = ints.at(trait_callee_params, i4)
+								if tp == 0 || !is_func_param(tp) {
+									continue
+								}
+								lambda_arg_temps.set_id(i4, strs.place(next_lambda_arg_temp(p)))
+
+							}
+						}
+						if lambda_arg_temps.size() > 0 {
+							status_pool.edit(status).code += "({ "
+							var entry = lambda_arg_temps.next(-1)
+							while entry >= 0; entry = lambda_arg_temps.next(entry) {
+								const tmp4 = strs.text(lambda_arg_temps.value(entry)).copy()
+								const more8 = lambda_arg_decl(tmp4, status)
+								status_pool.edit(status).code += more8
+							}
+						}
+						var lambda_ret_tmp = NO_STR.copy()
+						// A generic trait's method signature references its type params
+						// (e.g. `out T`), which are unresolved at the trait level. The
+						// per-conformer default bodies are synthesized + substituted, so
+						// the vtable entry returns the concrete type — but this dispatch
+						// cast is derived from the trait's declared signature, so it
+						// would emit an unknown C type (`T`). Resolve each type param
+						// against the receiver's declared type args when present
+						// (`Box<int>` → T=int), falling back to the erased word type
+						// (`long`) for a bare erased trait receiver.
+						var trait_subst = Dict()
+						if strs.length(node_shared_pool.at(trait_).type_params) > 0 {
+							{
+								var k3 = 0
+								while k3 < strs.length(node_shared_pool.at(trait_).type_params); k3 += 1 {
+									const int arg2 = type_pool.at(ints.at(
+										type_pool.at(target_type).type_args,
+										k3,
+									)).name
+									trait_subst.set_id(
+										strs.place_at(node_shared_pool.at(trait_).type_params, k3),
+										(if has_name(arg2) -> arg2 else -> N_1481),
+									)
+
+								}
+							}
+						}
+						// Nested too: `out Task<T>` through a `Spawnable<int>` receiver
+						// is `Task_int`, not the generic `Task`.
+						const ret_name = (if has_name(type_pool.at((node_shared_pool.at(trait_func).return_type as int)).name) -> build_access__bound_name(
+							trait_subst,
+							node_shared_pool.at(trait_func).return_type,
+						) else -> strs.text(type_pool.at((node_shared_pool.at(trait_func).return_type as int)).name).copy())
+						const ret_is_struct = !(!has_text(ret_name)) && branching_join__find_2(structs_named(
+							status_pool.at(status).structs,
+							strs.find_place(ret_name),
+						)) != 0
+						const ret_c = (if !has_name(type_pool.at((node_shared_pool.at(trait_func).return_type as int)).name) -> "void" else -> (if ret_is_struct -> "struct \{ret_name}" else -> c_type(ret_name)))
+						// The ret-forward temp is decided here (after the dispatch's own
+						// return type is known): when the owned-receiver path below
+						// already forwards the result (`recv_ret_temp`), its yield
+						// doubles as ours.
+						const lambda_ret_forwardable = lambda_arg_temps.size() > 0 && ret_c != "void"
+						var cast_params = List<int>()
+						if has_self {
+							cast_params.push(N_1482)
+						}
+						const int list3 = node_shared_pool.at(trait_func).params
+						var i5 = 0
+						while i5 < ints.length(list3); i5 += 1 {
+							const p2 = ints.at(list3, i5)
+							if parameter_node_pool.at(p2).is_self_param {
+								continue
+							}
+							const resolved_p = build_access__bound_name(
+								trait_subst,
+								node_pool.at(p2).type_,
+							)
+							const is_struct_or_trait = branching_join__find_2(structs_named(
+								status_pool.at(status).structs,
+								strs.find_place(resolved_p),
+							)) != 0 || build_access__find_7(status_pool.at(status).traits, strs.find_place(resolved_p)) != 0
+							// (A `ref` parameter takes the address of the caller's variable.)
+							const is_pointer = tri((is_struct_or_trait || parameter_node_pool.at(p2).is_ref) || type_pool.at(node_pool.at(p2).type_).is_ref)
+							cast_params.push((if is_pointer == TRI_TRUE -> N_1482 else -> strs.place(build_access__subst_c_type(
+								trait_subst,
+								status,
+								strs.text(type_pool.at((node_pool.at(p2).type_ as int)).name),
+							))))
+						}
+						const cast2 = "(\{ret_c} (*)(\{(if keep_text(ref kept4, strs.join_places(cast_params, ", ")) -> kept4.copy() else -> "void")}))"
+						// An rvalue receiver (a call result, e.g.
+						// `rules.at_or_panic(0).name()`): the call already yields the
+						// instance pointer, so taking `&` is both invalid C and the
+						// wrong value — and emitting the call twice would duplicate
+						// side effects. Materialize it once into a statement-expression
+						// temp and reuse that slot for both the vtable lookup and the
+						// self argument. (Plain values and field accesses are lvalues
+						// and keep the address-of path below.)
+						const recv_is_rvalue = (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_func_call || ((node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).target as int)).access as int)).node_type as int) == N_access_func)
+						var recv_temp = NO_STR.copy()
+						var recv_temp_owned = false
+						var recv_ret_temp = NO_STR.copy()
+						if recv_is_rvalue {
+							const saved3 = begin_code_scratch(status)
+							status_pool.edit(status).suppress_dereference = true
+							build_node(node_pool.at(node).target, status)
+							status_pool.edit(status).suppress_dereference = false
+							const recv_expr = end_code_scratch(status, mv saved3)
+							const id10 = keep(
+								ref status_pool.edit(status).label_counter,
+								(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+							)
+							recv_temp = "_trrecv_\{id10}"
+							status_pool.edit(status).code += "({ void *\{recv_temp} = (void*)(\{recv_expr}); "
+							// An owned receiver (a `mv out T` call like pop()): the
+							// temp owns the instance, so it must be destroyed after
+							// the dispatch — mirroring the scope-exit reclaim an
+							// owned trait-typed local gets. The dispatch result is
+							// carried out in its own temp so the free can run last.
+							recv_temp_owned = (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access && !(!access_function_call_node_pool.at(node_pool.at((node_pool.at(node).target as int)).access).owned_return)
+							if recv_temp_owned && ret_c != "void" {
+								recv_ret_temp = "_trret_\{id10}"
+								status_pool.edit(status).code += "\{ret_c} \{recv_ret_temp} = "
+							}
+						}
+						// Forward the dispatch value out of the lambda wrapper (the
+						// dispose arms after the call would otherwise void it).
+						if lambda_ret_forwardable && !has_text(recv_ret_temp) {
+							lambda_ret_tmp = next_lambda_ret_temp()
+							status_pool.edit(status).code += "\{ret_c} \{lambda_ret_tmp} = "
+						}
+						if has_text(devirt_label) {
+							status_pool.edit(status).code += "\{devirt_label}("
+						} else {
+							status_pool.edit(status).code += "(\{cast2}_get_trait_func("
+							if has_text(recv_temp) {
+								status_pool.edit(status).code += "(void *)\{recv_temp}"
+							} else {
+								build_vtable_target(node_pool.at(node).target, status)
+							}
+							status_pool.edit(status).code += ", \{trait_index2}, \{func_index}))("
+						}
+						// Receiver pointer is the first call argument only when the
+						// method declares self.
+						var need_comma = false
+						if has_self {
+							if has_text(recv_temp) {
+								status_pool.edit(status).code += "(void *)\{recv_temp}"
+							} else {
+								build_vtable_target(node_pool.at(node).target, status)
+							}
+							need_comma = true
+						}
+						{
+							var i6 = 0
+							while i6 < ints.length(node_shared_pool.at(access_func).params); i6 += 1 {
+								if need_comma {
+									status_pool.edit(status).code += ", "
+								}
+								need_comma = true
+								// An inline capturing lambda arg: capture its one-shot heap
+								// descriptor into the wrapper temp (handled before the
+								// type-based routing — the lambda's VALUE-node type is its
+								// RETURN type and must not select the struct/erasure paths).
+								const lambda_tmp_place = lambda_arg_temps.get_id(i6)
+								const lambda_tmp = strs.text(lambda_tmp_place).copy()
+								if has_name(lambda_tmp_place) {
+									status_pool.edit(status).code += "(\{lambda_tmp} = "
+									build_node(
+										ints.at(node_shared_pool.at(access_func).params, i6),
+										status,
+									)
+									status_pool.edit(status).code += ")"
+									continue
+								}
+								const param_type = type_from_value_node__build_c_type_from_value_node(ints.at(
+									node_shared_pool.at(access_func).params,
+									i6,
+								))
+								if (type_pool.at(param_type).name as int) == N_string && is_view_value(
+									ints.at(node_shared_pool.at(access_func).params, i6),
+									status,
+								) {
+									c_view_key_arg(
+										ints.at(node_shared_pool.at(access_func).params, i6),
+										status,
+									)
+									continue
+								}
+								const param_value = (if (node_pool.at(ints.at(
+									node_shared_pool.at(access_func).params,
+									i6,
+								)).node_type as int) == N_value -> strs.text(node_pool.at(ints.at(node_shared_pool.at(access_func).params, i6)).value_text).copy() else -> "")
+								// An array argument (`Array<Rec>`) is a pointer, whatever its element.
+								const arg_is_struct_or_trait = (type_is_array(param_type) != TRI_TRUE && branching_join__find_2(structs_named(
+									status_pool.at(status).structs,
+									type_pool.at(param_type).name,
+								)) != 0) || build_operand__build_c_build_operation_node__find(status_pool.at(status).traits, param_type) != 0 || !(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(param_value)))
+								switch {
+									case arg_is_struct_or_trait {
+										// A `ref T` callee param (T a class/trait) takes the
+										// caller's SLOT by pointer (`T **`). An arg that is
+										// itself a `ref` param already IS the slot pointer —
+										// forward it as-is. A plain class LOCAL is a single
+										// `T *` — pass `&local` (dropping the address-of made
+										// the callee dereference the instance as the slot).
+										// A non-ref `T` param takes the instance pointer: a
+										// class/trait-backed arg passes bare, a value-struct
+										// arg passes by pointer (`&`).
+										const non_self_trait_params = copy_protocol_method__filter(node_shared_pool.at(trait_func).params)
+										const lent_non_self_trait_params = LentInts(id = non_self_trait_params)
+										const trait_param = ints.at(non_self_trait_params, i6)
+										const callee_wants_ref = !(!(trait_param != 0 && (parameter_node_pool.at(trait_param).is_ref || type_pool.at(node_pool.at(trait_param).type_).is_ref)))
+										const arg_is_ref_slot = !(!dicts.has_id(
+											status_pool.at(status).ref_class_params,
+											strs.find_place(param_value),
+										)) || !(!dicts.has_id(status_pool.at(status).function_ref_params, strs.find_place(param_value)))
+										if callee_wants_ref {
+											if arg_is_ref_slot {
+												status_pool.edit(status).suppress_dereference = true
+											} else {
+												status_pool.edit(status).code += "&"
+											}
+										} else {
+											const arg_is_class_backed = is_class_type__find(structs_named(
+												status_pool.at(status).structs,
+												type_pool.at(param_type).name,
+											)) != 0 || build_operand__build_c_build_operation_node__find(status_pool.at(status).traits, param_type) != 0 || !(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(param_value)))
+											if !arg_is_class_backed {
+												status_pool.edit(status).code += "&"
+											} else {
+												status_pool.edit(status).suppress_dereference = true
+											}
+										}
+										build_node(
+											ints.at(node_shared_pool.at(access_func).params, i6),
+											status,
+										)
+										status_pool.edit(status).suppress_dereference = false
+									}
+									case ints.includes(
+										node_extra_pool.at(access_func).ref_param_indices,
+										i6,
+									) {
+										const is_pointer2 = !(!dicts.has_id(
+											status_pool.at(status).function_ref_params,
+											strs.find_place(param_value),
+										))
+										switch {
+											case is_pointer2 {
+												status_pool.edit(status).suppress_dereference = true
+											}
+											case !is_decaying_array_arg(
+												ints.at(
+													node_shared_pool.at(access_func).params,
+													i6,
+												),
+												param_type,
+												status,
+											) {
+												status_pool.edit(status).code += "&"
+											}
+										}
+										build_node(
+											ints.at(node_shared_pool.at(access_func).params, i6),
+											status,
+										)
+										status_pool.edit(status).suppress_dereference = false
+									}
+									case _ {
+										build_node(
+											ints.at(node_shared_pool.at(access_func).params, i6),
+											status,
+										)
+									}
+								}
+
+							}
+						}
+						status_pool.edit(status).code += ")"
+						if lambda_arg_temps.size() > 0 {
+							var entry2 = lambda_arg_temps.next(-1)
+							while entry2 >= 0; entry2 = lambda_arg_temps.next(entry2) {
+								const tmp5 = strs.text(lambda_arg_temps.value(entry2)).copy()
+								const more9 = "; \{closure_dispose_arm(tmp5)}"
+								status_pool.edit(status).code += more9
+							}
+							if has_text(lambda_ret_tmp) {
+								status_pool.edit(status).code += "; \{lambda_ret_tmp}"
+							}
+							if !has_text(recv_temp) {
+								// No receiver statement expression: this wrapper is the
+								// only one — close it here.
+								status_pool.edit(status).code += "; })"
+							}
+						}
+						if has_text(recv_temp) {
+							if recv_temp_owned {
+								const text_1495 = "; \{strs.text(node_pool.at(trait_).name)}_destroy(\{recv_temp}); free(\{recv_temp})"
+								status_pool.edit(status).code += text_1495
+								if has_text(recv_ret_temp) {
+									status_pool.edit(status).code += "; \{recv_ret_temp}"
+								}
+							}
+							status_pool.edit(status).code += "; })"
+						}
+					} else {
+						var method_type = target_type
+						if !has_name(type_pool.at(method_type).name) && (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access {
+							method_type = resolve_access_field_type(
+								node_pool.at(node).target,
+								status,
+							)
+						}
+						// If the AccessFieldNode type is an unresolved generic (e.g.
+						// Buffer<T> inside a monomorphized method body whose node
+						// types were not substituted), try resolving from the struct
+						// definition directly — the field's type WAS rewritten during
+						// monomorphization (Buffer<T> → HandleBuffer_Animal).
+						if has_number(ints.length_or_none(type_pool.at(method_type).type_args)) && (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access && peek_access_type__find(structs_named(
+							status_pool.at(status).structs,
+							strs.find_place(mono_type_name(mixed.object(method_type, REC_TYPE))),
+						)) == 0 {
+							const resolved2 = resolve_access_field_type(
+								node_pool.at(node).target,
+								status,
+							)
+							if has_name(type_pool.at(resolved2).name) {
+								method_type = resolved2
+							}
+						}
+						var mono_struct_name_ = (if type_is_array(method_type) == TRI_TRUE -> "Array_" + strs.text(type_pool.at(method_type).name) else -> (if method_type != 0 -> mono_type_name(mixed.object(
+							method_type,
+							REC_TYPE,
+						)) else -> ""))
+						if !has_name(node_extra_pool.at(access_func).mangled_name) && has_text(mono_struct_name_) && peek_access_type__find(structs_named(
+							status_pool.at(status).structs,
+							strs.find_place(mono_struct_name_),
+						)) == 0 {
+							// The checker resolved the call against THIS call site's
+							// monomorphization (`Array.with(Point(), n)` → Array_Point),
+							// so the struct that OWNS the resolved method is the truth.
+							// The name-prefix scan below cannot tell several element
+							// monos apart — with more than one `Array.with` element type
+							// in a program it emitted one mono's label for every call.
+							const owner = (if node_pool.at(access_func).resolved_function != 0 -> build_access__find_8(
+								status_pool.at(status).structs,
+								access_func,
+							) else -> 0)
+							if owner != 0 {
+								mono_struct_name_ = strs.text(node_pool.at(owner).name).copy()
+							} else {
+								const sname = mono_struct_name_ + "_"
+								const specialized = build_access__find_9(
+									status_pool.at(status).structs,
+									sname,
+									access_func,
+								)
+								if specialized != 0 {
+									mono_struct_name_ = strs.text(node_pool.at(specialized).name).copy()
+								}
+							}
+						}
+						// Look up the target method to detect type erasure (class
+						// pointer passed to a type-erased long parameter, e.g.
+						// HandleBuffer.store_int).
+						const target_struct_for_method = (if has_text(mono_struct_name_) -> peek_access_type__find(structs_named(
+							status_pool.at(status).structs,
+							strs.find_place(mono_struct_name_),
+						)) else -> 0)
+						const target_method = method_self_is_ref__find(
+							node_extra_pool.at(target_struct_for_method).functions,
+							access_func,
+						)
+						string_transfer_callee = target_method
+						// A value-struct method may overwrite the receiver's plain
+						// string fields through `self` — writes the caller's
+						// heap_string_fields records can't reflect (the method can't
+						// know the displaced values' ownership; see the
+						// `target_var !== "self"` gate in build_assignment_node). Drop
+						// the records for the fields the method writes so the
+						// receiver's scope-exit cleanup never frees a value the method
+						// replaced with a non-heap one. Conservative: a heap value the
+						// method wrote leaks instead of being freed.
+						if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value && target_struct_for_method != 0 && !node_extra_pool.at(target_struct_for_method).is_class && target_method != 0 {
+							var brief1 = LentDict(id = 0)
+							drop_self_written_string_field_records(
+								status,
+								strs.text(node_pool.at((node_pool.at(node).target as int)).value_text),
+								brief1.hold(scan_self_string_field_writes(
+									target_struct_for_method,
+									target_method,
+								)),
+							)
+						}
+						var self_offset = (if parse_function__some(node_shared_pool.at(target_method).params) -> 1 else -> 0)
+						// If the method doesn't exist on the struct, check if it's a
+						// trait default method inherited by this struct.
+						var trait_default_label = ""
+						var trait_default_func = 0
+						if has_text(mono_struct_name_) && !has_name(node_extra_pool.at(access_func).mangled_name) {
+							const struct_node = peek_access_type__find(structs_named(
+								status_pool.at(status).structs,
+								strs.find_place(mono_struct_name_),
+							))
+							if struct_node != 0 && method_self_is_ref__find(
+								node_extra_pool.at(struct_node).functions,
+								access_func,
+							) == 0 {
+								const int list4 = node_extra_pool.at(struct_node).traits
+								var i7 = 0
+								while i7 < strs.length(list4); i7 += 1 {
+									const trait_name_place = strs.place_at(list4, i7)
+									const trait_name = strs.text(trait_name_place).copy()
+									const trait_2 = struct_has_trait_declared_destroy_fields__find(
+										status_pool.at(status).traits,
+										trait_name_place,
+									)
+									if trait_2 != 0 {
+										const trait_func2 = build_access__find_10(
+											node_extra_pool.at(trait_2).functions,
+											access_func,
+										)
+										if trait_func2 != 0 {
+											trait_default_label = "\{trait_name}_\{strs.text(node_pool.at(access_func).name)}"
+											trait_default_func = trait_func2
+											string_transfer_callee = trait_func2
+											self_offset = (if parse_function__some(node_shared_pool.at(trait_func2).params) -> 1 else -> 0)
+											break
+										}
+									}
+								}
+							}
+						}
+						{
+							const ref_method = (if target_method != 0 -> target_method else -> trait_default_func)
+							if ref_method != 0 {
+								var brief2 = LentInts(id = 0)
+								transfer_ref_param_field_records(
+									ref_method,
+									(if node_shared_pool.at(access_func).params != 0 -> (node_shared_pool.at(access_func).params as int) else -> brief2.hold(ints.new())),
+									status,
+									(
+										string a0,
+										out bool
+									) => build_access__each(status, strs.find_place(a0)),
+								)
+							}
+						}
+						// An INLINE capturing lambda argument to the func-typed
+						// parameter is a one-shot heap descriptor the callee only
+						// borrows (CLOSURE.md) — capture each into a wrapper-declared
+						// temp at its argument position and reclaim once the call
+						// returns. The wrapper opens before the receiver/array
+						// statement expressions and closes after the call.
+						const method_callee_params = (if keep(
+							ref kept5,
+							node_shared_pool.at((if target_method != 0 -> target_method else -> trait_default_func)).params,
+						) != 0 -> copy_protocol_method__filter(kept5) else -> 0)
+						const lent_method_callee_params = LentInts(id = method_callee_params)
+						var lambda_arg_temps2 = Dict()
+						{
+							var i8 = 0
+							while i8 < ints.length(node_shared_pool.at(access_func).params); i8 += 1 {
+								const p3 = ints.at(node_shared_pool.at(access_func).params, i8)
+								if (node_pool.at(p3).node_type as int) != N_func {
+									continue
+								}
+								if !has_number(ints.length_or_none(function_node_pool.at(p3).captures)) {
+									continue
+								}
+								const mp = ints.at(method_callee_params, i8)
+								if mp == 0 || !is_func_param(mp) {
+									continue
+								}
+								lambda_arg_temps2.set_id(i8, strs.place(next_lambda_arg_temp(p3)))
+
+							}
+						}
+						// A raw array handed to an Array method's `Array<T>` param gets a
+						// header temp. Opened before the lambda wrapper so it closes
+						// after it (the temps must outlive the whole call).
+						var brief3 = LentInts(id = 0)
+						const arg_wraps = (if mono_struct_name_.starts_with("Array_") -> array_arg_wraps(
+							node_shared_pool.at(access_func).params,
+							brief3.hold((if keep(
+								ref kept6,
+								node_shared_pool.at((if target_method != 0 -> target_method else -> trait_default_func)).params,
+							) != 0 -> ints.slice(kept6, self_offset) else -> 0)),
+							status,
+						) else -> 0)
+						if arg_wraps != 0 {
+							const named_95372 = strs.text(prefix_args_rec_pool.at(arg_wraps).prefix).copy()
+							status_pool.edit(status).code += named_95372
+						}
+						if lambda_arg_temps2.size() > 0 {
+							status_pool.edit(status).code += "({ "
+							var entry3 = lambda_arg_temps2.next(-1)
+							while entry3 >= 0; entry3 = lambda_arg_temps2.next(entry3) {
+								const tmp6 = strs.text(lambda_arg_temps2.value(entry3)).copy()
+								const more10 = lambda_arg_decl(tmp6, status)
+								status_pool.edit(status).code += more10
+							}
+						}
+						const lambda_ret_c = (if lambda_arg_temps2.size() > 0 -> c_return_type(
+							node_shared_pool.at((if target_method != 0 -> target_method else -> trait_default_func)).return_type,
+							status,
+						) else -> NO_STR.copy())
+						const lambda_ret_tmp2 = (if has_text(lambda_ret_c) && lambda_ret_c != "void" -> next_lambda_ret_temp() else -> NO_STR.copy())
+						const label = (if keep_text(
+							ref kept7,
+							(if has_name(node_extra_pool.at(access_func).mangled_name) -> strs.text(node_extra_pool.at(access_func).mangled_name).copy() else -> trait_default_label.copy()),
+						) -> kept7.copy() else -> "\{mono_struct_name_}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(access_func).name), "")}")
+						// A non-heap Array receiver must be wrapped in a header temp
+						// before the callee's `struct Array_<T>* self` (see
+						// array_receiver_wrap) — decided here so the statement
+						// expression can surround the call text emitted below.
+						const array_wrap = array_receiver_wrap(
+							node,
+							method_type,
+							target_method,
+							mono_struct_name_,
+							status,
+						)
+						if array_wrap != 0 {
+							const named_96931 = strs.text(prefix_self_expr_suffix_rec_pool.at(array_wrap).prefix).copy()
+							status_pool.edit(status).code += named_96931
+						}
+						// A chained spawn-class construction receiver
+						// (`Thread(fn(args)).start()`) is a TEMPORARY instance: the
+						// launch transfers its handles out (the instance's #destroy
+						// is then a no-op) and the instance itself must be freed —
+						// the call is wrapped in a statement expression that does
+						// exactly that. A stored binding is freed by its owner.
+						// ASYNC.md: the old build_thread_start /
+						// build_thread_detach `target_is_temp` free, moved to the
+						// receiver emission now that start/detach are ordinary
+						// methods. Keyed on the construction flags, never the name.
+						const ctor_target_node = (if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_func_call -> (node_pool.at(node).target as int) else -> 0)
+						const ctor_temp_receiver = !(!(ctor_target_node != 0 && (function_call_node_pool.at(ctor_target_node).is_thread_ctor || function_call_node_pool.at(ctor_target_node).is_fiber_ctor || function_call_node_pool.at(ctor_target_node).is_awaitable_ctor)))
+						var ctor_temp_free = NO_STR.copy()
+						var ctor_temp_val = NO_STR.copy()
+						if ctor_temp_receiver {
+							const id11 = keep(
+								ref status_pool.edit(status).label_counter,
+								(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+							)
+							ctor_temp_free = "_ctorr_\{id11}"
+							const ctor_mono = mono_type_name(mixed.object(
+								type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target),
+								REC_TYPE,
+							))
+							status_pool.edit(status).code += "({ struct \{ctor_mono} *\{ctor_temp_free} = "
+							{
+								const saved_suppress = tri(status_pool.at(status).suppress_dereference)
+								status_pool.edit(status).suppress_dereference = true
+								build_node(node_pool.at(node).target, status)
+								status_pool.edit(status).suppress_dereference = saved_suppress == TRI_TRUE
+							}
+							status_pool.edit(status).code += "; "
+							// A non-void launch yields Task<T>: capture the call's
+							// result into a temp so the free can follow the call and
+							// the statement expression still yields the handle (the
+							// last EXPRESSION statement is the value). The type comes
+							// from the call's substituted type (the method's declared
+							// return is still generic — `Task<T>`).
+							const int ret = node_shared_pool.at((if target_method != 0 -> target_method else -> trait_default_func)).return_type
+							if has_name(type_pool.at(ret).name) && (type_pool.at(ret).name as int) != N_void {
+								const mono_ret = mono_type_name(mixed.object(
+									node_pool.at(access_func).type_,
+									REC_TYPE,
+								))
+								const ret_is_ptr = is_class_type__find(structs_named(
+									status_pool.at(status).structs,
+									strs.find_place(mono_ret),
+								)) != 0 || build_access__find_11(status_pool.at(status).traits, strs.find_place(mono_ret)) != 0
+								const ret_c2 = (if ret_is_ptr -> "struct \{mono_ret} *" else -> c_type(mono_ret))
+								ctor_temp_val = "_ctorv_\{id11}"
+								status_pool.edit(status).code += "\{ret_c2} \{ctor_temp_val} = "
+							}
+						}
+						// A string-yielding rvalue receiver (`make_string().to_lowercase()`,
+						// `list.at_or_panic(0).to_lowercase()`): EVERY string return hands
+						// the caller a fresh heap copy (the return boundary strdups
+						// literals and container borrows alike — build_return_node), so an
+						// inline receiver expression is an OWNED temp the call site must
+						// free. Wrap the call in a statement expression that materializes
+						// the receiver once and frees it after the call consumes it.
+						// Call-site borrow accessors (`at`/`first`/`load` without
+						// owned_return) and view-typed results are not owned — pass them
+						// through as before. (The spawn-ctor receiver above has its own
+						// free; a string receiver can never be one of those.)
+						// A string operator receiver (`(name ?? "").to_lowercase()`,
+						// `(a + b).trim()`) is owned the same way: `??` dups or yields a
+						// fresh producer, and `+` builds a new buffer.
+						var int recv_unwrapped = node_pool.at(node).target
+						while (node_pool.at(recv_unwrapped).node_type as int) == N_grouped {
+							recv_unwrapped = (node_pool.at(recv_unwrapped).value as int)
+						}
+						const owned_string_recv = !ctor_temp_receiver && ((node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_func_call || ((node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).target as int)).access as int)).node_type as int) == N_access_func) || ((node_pool.at(recv_unwrapped).node_type as int) == N_op && is_owned_heap_temp(
+							recv_unwrapped,
+							status,
+						))) && (type_pool.at(method_type).name as int) == N_string && type_is_view(method_type) != TRI_TRUE && type_is_array(method_type) != TRI_TRUE && !is_string_borrow__build_common_string_return_analysis(node_pool.at(node).target)
+						var owned_recv_temp = NO_STR.copy()
+						var owned_recv_val = NO_STR.copy()
+						if owned_string_recv {
+							const id12 = keep(
+								ref status_pool.edit(status).label_counter,
+								(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+							)
+							owned_recv_temp = "_osrecv_\{id12}"
+							status_pool.edit(status).code += "({ nomen_string \{owned_recv_temp} = "
+							{
+								// The receiver's own value: a `ref` or borrowed name inside
+								// it (`for f of xs { f.trim().to_uppercase() }`) is read.
+								const saved_suppress2 = tri(status_pool.at(status).suppress_dereference)
+								status_pool.edit(status).suppress_dereference = false
+								build_node(node_pool.at(node).target, status)
+								status_pool.edit(status).suppress_dereference = saved_suppress2 == TRI_TRUE
+							}
+							status_pool.edit(status).code += "; "
+							// A non-void method yields its result: capture it so the free
+							// can follow the call and the statement expression still
+							// yields the value (same shape as the launch capture above).
+							const recv_ret_c = c_return_type(
+								(if keep(
+									ref kept8,
+									node_shared_pool.at((if target_method != 0 -> target_method else -> trait_default_func)).return_type,
+								) != 0 -> kept8 else -> (node_pool.at(access_func).type_ as int)),
+								status,
+							)
+							if recv_ret_c != "void" {
+								owned_recv_val = "_osrecvv_\{id12}"
+								status_pool.edit(status).code += "\{recv_ret_c} \{owned_recv_val} = "
+							}
+						}
+						if has_text(lambda_ret_tmp2) {
+							status_pool.edit(status).code += "\{lambda_ret_c} \{lambda_ret_tmp2} = "
+						}
+						// Null-preserving `.copy()` on a `string?` receiver (the checker
+						// stamps the result `string?`): null in → null out. A plain call
+						// would strdup/malloc a null receiver into a non-null empty
+						// string — guard the call on the ptr half and yield a zero pair
+						// for null. An owned-rvalue receiver already materialized its
+						// pair into a wrapper temp (`owned_recv_temp`): reuse that pair
+						// for the guard, and the wrapper's post-call free stays correct
+						// (free(0) is a no-op).
+						var ncp_tmp = NO_STR.copy()
+						if !node_shared_pool.at(access_func).is_static && (node_pool.at(access_func).name as int) == N_copy && ints.length(node_shared_pool.at(access_func).params) == 0 && (type_pool.at(method_type).name as int) == N_string && type_pool.at(method_type).is_nullable && type_is_view(method_type) != TRI_TRUE && type_is_array(method_type) != TRI_TRUE && !has_text(ctor_temp_free) && array_wrap == 0 {
+							if has_text(owned_recv_temp) {
+								ncp_tmp = owned_recv_temp.copy()
+								status_pool.edit(status).code += "(\{owned_recv_temp}.ptr != 0 ? "
+							} else {
+								const id13 = keep(
+									ref status_pool.edit(status).label_counter,
+									(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+								)
+								ncp_tmp = "_ncp_\{id13}"
+								status_pool.edit(status).code += "({ nomen_string \{ncp_tmp} = "
+								build_node(node_pool.at(node).target, status)
+								status_pool.edit(status).code += "; (\{ncp_tmp}.ptr != 0 ? "
+							}
+						}
+						// In-place push — donor form: the preceding
+						// declaration constructed the element into the slot, so this
+						// statement is just the length bump. The checker's
+						// statement-position stamp keeps this out of expression
+						// contexts.
+						if access_function_call_node_pool.at(access_func).in_place_donor_name != 0 {
+							const path = in_place_receiver_path(node_pool.at(node).target)
+							const int bump__place = access_function_call_node_pool.at(access_func).in_place_push_bump_field
+							const bump_ = strs.text(bump__place).copy()
+							if path != 0 && strs.length(in_place_receiver_path_pool.at(path).fields) == 0 && has_name(bump__place) {
+								const text_1757 = "\{strs.text(in_place_receiver_path_pool.at(path).root)}.\{bump_} += 1L"
+								status_pool.edit(status).code += text_1757
+								return
+							}
+							// Field-path donor: the spelling must resolve exactly as
+							// the stamped declaration resolved it (the same walk) —
+							// otherwise both fall back to the ordinary lowering.
+							if path != 0 && has_name(bump__place) {
+								const root_struct = field_path_root_struct(
+									status,
+									node_pool.at(node).target,
+								)
+								const walk_ = (if has_text(root_struct) -> in_place_field_path_owners(
+									root_struct,
+									in_place_receiver_path_pool.at(path).fields,
+									status_pool.at(status).structs,
+								) else -> 0)
+								if walk_ != 0 {
+									const expr_ = c_field_path_spelling(
+										strs.text(in_place_receiver_path_pool.at(path).root),
+										in_place_receiver_path_pool.at(path).fields,
+										in_place_field_path_walk_pool.at(walk_).class_hops,
+										dicts.has_id(
+											status_pool.at(status).function_ref_params,
+											in_place_receiver_path_pool.at(path).root,
+										),
+									)
+									status_pool.edit(status).code += "\{expr_}.\{bump_} += 1L"
+									return
+								}
+							}
+						}
+						// In-place push: reserve the new slot, construct the
+						// argument call's result directly into it, bump the length. The
+						// checker stamps the index only when the whole shape is provably
+						// lowerable (bare local receiver, bl-free argument build,
+						// string/value-struct element — build_common/in_place_push.ts);
+						// any wrapper temp above means a context the splice must not
+						// host, and the fall-through keeps the ordinary hoisted
+						// lowering.
+						if access_function_call_node_pool.at(access_func).in_place_push_index != NO_INT && access_function_call_node_pool.at(access_func).in_place_store_kind == 0 && !has_text(ctor_temp_free) && !has_text(owned_recv_temp) && !has_text(ncp_tmp) && array_wrap == 0 && lambda_arg_temps2.size() == 0 {
+							const recv_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+							const facts = in_place_push_facts(
+								access_func,
+								node_pool.at(node).target,
+								(if recv_type != 0 -> mono_type_name(mixed.object(
+									recv_type,
+									REC_TYPE,
+								)) else -> NO_STR.copy()),
+								type_from_value_node__build_c_type_from_value_node(ints.at(
+									node_shared_pool.at(access_func).params,
+									access_function_call_node_pool.at(access_func).in_place_push_index,
+								)),
+								status_pool.at(status).structs,
+								false,
+								field_path_root_struct(status, node_pool.at(node).target),
+							)
+							if has_name(in_place_push_facts_pool.at(facts).bump_field) {
+								const elem_c2 = (if in_place_push_facts_pool.at(facts).elem_is_string -> "nomen_string" else -> "struct \{strs.text(in_place_push_facts_pool.at(facts).elem_name)}")
+								const recv_c = c_in_place_receiver(facts, status)
+								const more11 = "\{c_function_name("\{strs.text(in_place_push_facts_pool.at(facts).list_mono)}_reserve")}(&\{recv_c}, 1L);\n"
+								status_pool.edit(status).code += more11
+								// The container's raw append-slot primitive is the LHS —
+								// the same contract for every container (List's inline
+								// slot math moved into its own append_slot_ptr).
+								const more12 = "*( \{elem_c2}*)(unsigned long long)\{c_function_name("\{strs.text(in_place_push_facts_pool.at(facts).list_mono)}_append_slot_ptr")}(&\{recv_c}) = "
+								status_pool.edit(status).code += more12
+								build_node(in_place_push_facts_pool.at(facts).arg, status)
+								// No trailing terminator: the statement wrapper adds the
+								// final `;\n` after the length bump.
+								const text_1797 = ";\n\{recv_c}.\{strs.text(in_place_push_facts_pool.at(facts).bump_field)} += 1L"
+								status_pool.edit(status).code += text_1797
+								return
+							}
+						}
+						// A pushed string whose local owns its bytes: the slot takes the
+						// pair and the local is marked moved (string_take_index), where
+						// the push would copy the bytes and free the original.
+						if access_function_call_node_pool.at(access_func).string_take_index != NO_INT && !has_text(ctor_temp_free) && !has_text(owned_recv_temp) && !has_text(ncp_tmp) && array_wrap == 0 && lambda_arg_temps2.size() == 0 {
+							const arg3 = ints.at(
+								node_shared_pool.at(access_func).params,
+								access_function_call_node_pool.at(access_func).string_take_index,
+							)
+							const name2 = (if (node_pool.at(arg3).node_type as int) == N_value -> strs.text(node_pool.at(arg3).value_text).copy() else -> NO_STR.copy())
+							const recv_type2 = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+							const facts2 = (if has_text(name2) && string_transfer_donor_owns_heap(
+								status,
+								strs.find_place(name2),
+							) -> in_place_push_facts(access_func, node_pool.at(node).target, (if recv_type2 != 0 -> mono_type_name(mixed.object(recv_type2, REC_TYPE)) else -> NO_STR.copy()), (if keep(ref kept9, type_from_value_node__build_c_type_from_value_node(arg3)) != 0 -> kept9 else -> dicts.get_id(status_pool.at(status).variable_types, strs.find_place(name2))), status_pool.at(status).structs, false, field_path_root_struct(status, node_pool.at(node).target)) else -> 0)
+							if has_text(name2) && has_name(in_place_push_facts_pool.at(facts2).bump_field) && in_place_push_facts_pool.at(facts2).elem_is_string {
+								const recv_c2 = c_in_place_receiver(facts2, status)
+								const more13 = "\{c_function_name("\{strs.text(in_place_push_facts_pool.at(facts2).list_mono)}_reserve")}(&\{recv_c2}, 1L);\n"
+								status_pool.edit(status).code += more13
+								const more14 = "*(nomen_string*)(unsigned long long)\{c_function_name("\{strs.text(in_place_push_facts_pool.at(facts2).list_mono)}_append_slot_ptr")}(&\{recv_c2}) = "
+								status_pool.edit(status).code += more14
+								build_node(arg3, status)
+								const text_1816 = ";\n\{recv_c2}.\{strs.text(in_place_push_facts_pool.at(facts2).bump_field)} += 1L"
+								status_pool.edit(status).code += text_1816
+								mark_string_donor_moved(status, strs.place(name2))
+								return
+							}
+						}
+						// In-place store — the `set` siblings: `lst.set(i, f(x))` /
+						// `map.set(k, f(x))` construct the value argument straight into
+						// the destination slot instead of materializing a `_param_N`
+						// temp, deep-copying it at the store, and freeing it at scope
+						// exit (the checker's gates: build_common/in_place_push.ts, the
+						// store stamp in check_function_call.ts). List/Buffer-shaped
+						// containers: `slot_ptr(i)` addresses element i, the displaced
+						// value is reclaimed through the slot (the destroy half of
+						// replace — string free / guarded T_destroy / nothing for
+						// trivially-destructible elements), then the construct
+						// overwrites the slot. Map: `set_slot_ptr(key)` runs the whole
+						// set preamble + probe with the key, does the insert
+						// bookkeeping or the displaced reclaim, and returns the value
+						// slot — the key precedes the value in evaluation order, so
+						// the probe precedes the construct end to end.
+						if access_function_call_node_pool.at(access_func).in_place_store_kind != 0 && access_function_call_node_pool.at(access_func).in_place_push_index != NO_INT && !has_text(ctor_temp_free) && !has_text(owned_recv_temp) && !has_text(ncp_tmp) && array_wrap == 0 && lambda_arg_temps2.size() == 0 {
+							const recv_type3 = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+							const facts3 = in_place_push_facts(
+								access_func,
+								node_pool.at(node).target,
+								(if recv_type3 != 0 -> mono_type_name(mixed.object(
+									recv_type3,
+									REC_TYPE,
+								)) else -> NO_STR.copy()),
+								type_from_value_node__build_c_type_from_value_node(ints.at(
+									node_shared_pool.at(access_func).params,
+									access_function_call_node_pool.at(access_func).in_place_push_index,
+								)),
+								status_pool.at(status).structs,
+								type_is_array(recv_type3) == TRI_TRUE,
+								field_path_root_struct(status, node_pool.at(node).target),
+							)
+							if facts3 != 0 {
+								const elem_c3 = (if in_place_push_facts_pool.at(facts3).elem_is_string -> "nomen_string" else -> "struct \{strs.text(in_place_push_facts_pool.at(facts3).elem_name)}")
+								// The earlier arguments (index / key), emitted once into
+								// the slot primitive's call. The checker hoists every
+								// non-bare-value argument, so these are plain loads at
+								// build time — captured anyway rather than assumed.
+								const saved_early = begin_code_scratch(status)
+								{
+									var a2 = 0
+									while a2 < access_function_call_node_pool.at(access_func).in_place_push_index; a2 += 1 {
+										if a2 > 0 {
+											status_pool.edit(status).code += ", "
+										}
+										build_node(
+											ints.at(node_shared_pool.at(access_func).params, a2),
+											status,
+										)
+
+									}
+								}
+								const early_args = end_code_scratch(status, mv saved_early)
+								// The displaced-value reclaim — exactly the destroy half
+								// of Buffer.replace's specialized body: a string slot's
+								// displaced pointer is freed; an owning value struct's
+								// displaced value runs T_destroy, guarded on the `_vt`
+								// constructed stamp (grown-but-unwritten and moved-out
+								// slots are zeroed); a trivially-destructible element
+								// needs nothing.
+								var reclaim = ""
+								if in_place_push_facts_pool.at(facts3).elem_is_string {
+									reclaim = "free(_nomen_islot->ptr);"
+								} else {
+									const elem_struct = structs_named(
+										status_pool.at(status).structs,
+										in_place_push_facts_pool.at(facts3).elem_name,
+									).at_or(0, 0)
+									if elem_struct != 0 && (has_string_fields(
+										elem_struct,
+										status,
+									) || struct_needs_destroy__build_common_destroy_analysis(elem_struct, status)) {
+										reclaim = "if (_nomen_islot->_vt) { \{strs.text(in_place_push_facts_pool.at(facts3).elem_name)}_destroy(_nomen_islot); }"
+									}
+								}
+								const prim = (if (access_function_call_node_pool.at(access_func).in_place_store_kind as int) == N_set_slot_ptr -> "\{strs.text(in_place_push_facts_pool.at(facts3).list_mono)}_set_slot_ptr" else -> "\{strs.text(in_place_push_facts_pool.at(facts3).list_mono)}_slot_ptr")
+								// An Array receiver's element address is computed
+								// inline (no core struct method to look up): a heap
+								// array's local is `struct Array_<T>*` with the elements
+								// after the 16-byte header; an inline (stack) array local
+								// decays to its first element. Every struct container is
+								// addressed through its own slot primitive.
+								if in_place_push_facts_pool.at(facts3).receiver_is_array {
+									const elem_size_c = (if in_place_push_facts_pool.at(facts3).elem_is_string -> "nomen_string" else -> "struct \{strs.text(in_place_push_facts_pool.at(facts3).elem_name)}")
+									const is_heap2 = !(!dicts.has_id(
+										status_pool.at(status).heap_array_vars,
+										in_place_push_facts_pool.at(facts3).receiver,
+									))
+									const base = (if is_heap2 -> "((\{elem_size_c}*)((char*)\{strs.text(in_place_push_facts_pool.at(facts3).receiver)} + sizeof(struct \{strs.text(in_place_push_facts_pool.at(facts3).list_mono)})))" else -> "((\{elem_size_c}*)\{strs.text(in_place_push_facts_pool.at(facts3).receiver)})")
+									status_pool.edit(status).code += "{ \{elem_c3}* _nomen_islot = \{base} + (\{early_args}); "
+								} else {
+									const recv_c3 = c_in_place_receiver(facts3, status)
+									const more15 = "{ \{elem_c3}* _nomen_islot = (\{elem_c3}*)(unsigned long long)\{c_function_name(prim)}(&\{recv_c3}\{(if has_text(early_args) -> ", \{early_args}" else -> "")}); "
+									status_pool.edit(status).code += more15
+								}
+								if has_text(reclaim) {
+									status_pool.edit(status).code += "\{reclaim} "
+								}
+								status_pool.edit(status).code += "*_nomen_islot = "
+								build_node(in_place_push_facts_pool.at(facts3).arg, status)
+								// No trailing terminator: the statement wrapper adds the
+								// final `;\n`.
+								status_pool.edit(status).code += "; }"
+								return
+							}
+						}
+						status_pool.edit(status).code += "\{label}("
+						// A trait default method takes the TRAIT's `struct T *self`;
+						// the conformer's instance pointer is the same address under
+						// another struct type (-Wincompatible-pointer-types).
+						const default_self_cast = !node_shared_pool.at(access_func).is_static && !(!has_text(trait_default_label)) && self_offset == 1
+						if default_self_cast {
+							const text_1907 = "(struct \{text_slice(trait_default_label, 0, (0 - strs.text(node_pool.at(access_func).name).length) - 1)} *)("
+							status_pool.edit(status).code += text_1907
+						}
+						if !node_shared_pool.at(access_func).is_static {
+							switch {
+								case has_text(ctor_temp_free) {
+									// The wrapped temp is already the instance pointer.
+									status_pool.edit(status).code += ctor_temp_free
+								}
+								case has_text(owned_recv_temp) {
+									// The materialized owned-string receiver (see the wrap open).
+									status_pool.edit(status).code += owned_recv_temp
+								}
+								case has_text(ncp_tmp) {
+									// The null-guard temp (see the wrap open).
+									status_pool.edit(status).code += ncp_tmp
+								}
+								case array_wrap != 0 {
+									const named_118684 = strs.text(prefix_self_expr_suffix_rec_pool.at(array_wrap).self_expr).copy()
+									status_pool.edit(status).code += named_118684
+								}
+								case _ {
+									// Emit the receiver (`self`) for a method call. A plain local
+									// instance is passed by address (`&`); a pointer param/var is
+									// forwarded as-is; a `ref` class param (`struct T **`) is
+									// dereferenced once to yield the single pointer `self` expects.
+									// A `ref self` method (e.g. string.set) takes the caller's slot
+									// by pointer even for built-in types — its `T *self` param is
+									// one indirection deeper than the by-value convention the
+									// simple-type methods (string.at & co.) use.
+									const method_self_is_ref_ = !(!is_indexable_slot_write__some_2(node_shared_pool.at(target_method).params))
+									// A `view T` receiver calling a method whose `self` is the
+									// OWNED pair type (any string method on `view string`): the
+									// view and the owned pair share the same 16-byte (ptr, len)
+									// ABI, so alias the view into the callee's pair — no copy,
+									// matching what aarch64 gets for free. Sound because
+									// by-value self params are caller-owned (no string method
+									// frees self). Statement-expression so the receiver
+									// evaluates exactly once. (`ref self` methods are excluded
+									// — they take the caller's slot by pointer below, and
+									// views are read-only.)
+									const method_self = bind_default_clone__find(node_shared_pool.at(target_method).params)
+									var rvalue_receiver_built = false
+									const view_receiver_alias = !method_self_is_ref_ && method_type != 0 && is_built_in_type(type_pool.at(method_type).name) && (type_pool.at(method_type).name as int) == N_string && method_self != 0 && type_is_view(node_pool.at(method_self).type_) != TRI_TRUE && is_view_value(
+										node_pool.at(node).target,
+										status,
+									)
+									if !is_built_in_type((if has_name(type_pool.at(method_type).name) -> (type_pool.at(method_type).name as int) else -> 1)) || method_self_is_ref_ {
+										const target_value3 = (if (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(node).target as int)).value_text).copy() else -> "")
+										// See field-access branch: self is a pointer whenever
+										// it's in function_ref_params, so the generic check
+										// covers it.
+										const target_is_ref_class_param = !(!dicts.has_id(
+											status_pool.at(status).ref_class_params,
+											strs.find_place(target_value3),
+										))
+										const target_is_ref_param = !(!dicts.has_id(
+											status_pool.at(status).function_ref_params,
+											strs.find_place(target_value3),
+										)) || !(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(target_value3))) || !(!dicts.has_id(status_pool.at(status).heap_array_vars, strs.find_place(target_value3)))
+										// A class-typed RECEIVER EXPRESSION (e.g. a container
+										// element `rules.at(i)`) already evaluates to the
+										// instance pointer — pass it as-is; `&expr` would be
+										// `&` of an rvalue (clang: "cannot take the address of
+										// an rvalue"). Mirrors build_vtable_target.
+										const target_expr_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).target)
+										const target_expr_is_class = !(!has_name(type_pool.at(target_expr_type).name)) && is_class_type__find(structs_named(
+											status_pool.at(status).structs,
+											type_pool.at(target_expr_type).name,
+										)) != 0
+										// A heap `Array<T>` receiver (an `Array<T>` FIELD, say)
+										// is already the `struct Array_<T>*` its methods take.
+										const target_expr_is_heap_array = type_is_array_heap(target_expr_type) == TRI_TRUE
+										// A struct RVALUE receiver (`Point(2, 5).sum()`,
+										// `make().sum()`, `(a + b).sum()`) has no address: materialize it as a
+										// one-element compound literal, a block-scoped lvalue
+										// that decays to the `struct T *` self expects.
+										// An array's `at(i)` is the element itself, an lvalue
+										// (`xs.at(0).bump()` changes the element): its address,
+										// not a copy.
+										const target_is_array_element = (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).target as int)).access as int)).node_type as int) == N_access_func && (node_pool.at((node_pool.at((node_pool.at(node).target as int)).access as int)).name as int) == N_at && type_is_array(type_from_value_node__build_c_type_from_value_node(node_pool.at((node_pool.at(node).target as int)).target)) == TRI_TRUE
+										const ungrouped_target = strip_groups(node_pool.at(node).target)
+										const target_is_rvalue_struct = !target_is_array_element && ((node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_func_call || (node_pool.at(ungrouped_target).node_type as int) == N_op || ((node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).target as int)).access as int)).node_type as int) == N_access_func)) && !(!has_name(type_pool.at(target_expr_type).name)) && type_is_array(target_expr_type) != TRI_TRUE && !type_pool.at(target_expr_type).is_nullable && !type_pool.at(target_expr_type).is_ref && in_place_arg_tree_ok__find(structs_named(
+											status_pool.at(status).structs,
+											strs.find_place(mono_type_name(mixed.object(
+												target_expr_type,
+												REC_TYPE,
+											))),
+										)) != 0
+										switch {
+											case target_is_rvalue_struct {
+												const more16 = "(struct \{mono_type_name(mixed.object(target_expr_type, REC_TYPE))}[1]){ "
+												status_pool.edit(status).code += more16
+												build_node(node_pool.at(node).target, status)
+												status_pool.edit(status).code += " }"
+												status_pool.edit(status).suppress_dereference = false
+												rvalue_receiver_built = true
+											}
+											case !target_is_ref_param && !target_expr_is_class && !target_expr_is_heap_array {
+												status_pool.edit(status).code += "&"
+											}
+											case target_is_ref_class_param {
+											}
+											case _ {
+												// target is already a pointer (var/ref param, or a
+												// class-typed expression) — don't dereference it; we
+												// want the pointer itself.
+												status_pool.edit(status).suppress_dereference = true
+											}
+										}
+									}
+									switch {
+										case rvalue_receiver_built {
+										}
+										case view_receiver_alias {
+											const id14 = keep(
+												ref status_pool.edit(status).label_counter,
+												(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+											)
+											const tmp7 = "_vra_\{id14}"
+											status_pool.edit(status).code += "({ nomen_view \{tmp7} = "
+											build_node(node_pool.at(node).target, status)
+											status_pool.edit(status).code += "; (nomen_string){ (char*)\{tmp7}.ptr, \{tmp7}.len }; })"
+										}
+										case _ {
+											build_node(node_pool.at(node).target, status)
+										}
+									}
+									status_pool.edit(status).suppress_dereference = false
+								}
+							}
+						}
+						if default_self_cast {
+							status_pool.edit(status).code += ")"
+						}
+						{
+							var i9 = 0
+							while i9 < ints.length(node_shared_pool.at(access_func).params); i9 += 1 {
+								if !node_shared_pool.at(access_func).is_static || i9 > 0 {
+									status_pool.edit(status).code += ", "
+								}
+								// An inline capturing lambda arg: capture its one-shot heap
+								// descriptor into the wrapper temp (handled before the
+								// type-based routing — the lambda's VALUE-node type is its
+								// RETURN type and must not select the struct/erasure paths).
+								const lambda_tmp2_place = lambda_arg_temps2.get_id(i9)
+								const lambda_tmp2 = strs.text(lambda_tmp2_place).copy()
+								if has_name(lambda_tmp2_place) {
+									status_pool.edit(status).code += "(\{lambda_tmp2} = "
+									build_node(
+										ints.at(node_shared_pool.at(access_func).params, i9),
+										status,
+									)
+									status_pool.edit(status).code += ")"
+									continue
+								}
+								const wrapped_arg_place = dicts.get_id(
+									prefix_args_rec_pool.at(arg_wraps).args,
+									i9,
+								)
+								const wrapped_arg = strs.text(wrapped_arg_place).copy()
+								if has_name(wrapped_arg_place) {
+									status_pool.edit(status).code += wrapped_arg
+									continue
+								}
+								// A variadic pack (`Task.race(a, b)`): the (len, elements) pair.
+								if emit_variadic_pack_c(access_func, i9, status) {
+									continue
+								}
+								// A `view string` parameter receives a (ptr, len)
+								// nomen_view: a view-typed argument passes through; an
+								// owned string expression is borrowed into the pair.
+								if ints.includes(
+									node_extra_pool.at(access_func).view_param_indices,
+									i9,
+								) {
+									c_view_string_arg(
+										ints.at(node_shared_pool.at(access_func).params, i9),
+										status,
+									)
+									continue
+								}
+								const param_type2 = type_from_value_node__build_c_type_from_value_node(ints.at(
+									node_shared_pool.at(access_func).params,
+									i9,
+								))
+								if (type_pool.at(param_type2).name as int) == N_string && is_view_value(
+									ints.at(node_shared_pool.at(access_func).params, i9),
+									status,
+								) {
+									c_view_key_arg(
+										ints.at(node_shared_pool.at(access_func).params, i9),
+										status,
+									)
+									continue
+								}
+								const param_value2 = (if (node_pool.at(ints.at(
+									node_shared_pool.at(access_func).params,
+									i9,
+								)).node_type as int) == N_value -> strs.text(node_pool.at(ints.at(node_shared_pool.at(access_func).params, i9)).value_text).copy() else -> "")
+								// A `null` literal arg to a fat `string` parameter: the
+								// checker rewrote the arg's type to the param's. Emit the
+								// zero pair — a bare `0` is a C type error against the
+								// nomen_string param.
+								if (type_pool.at(param_type2).name as int) == N_string && type_is_view(param_type2) != TRI_TRUE && type_is_array(param_type2) != TRI_TRUE && (node_pool.at(ints.at(
+									node_shared_pool.at(access_func).params,
+									i9,
+								)).node_type as int) == N_value && (node_pool.at(ints.at(node_shared_pool.at(access_func).params, i9)).value_text as int) == N_null {
+									status_pool.edit(status).code += "(nomen_string){0, 0}"
+									continue
+								}
+								// Also treat class_vars as struct/class args — ValueNode types
+								// inside monomorphized method bodies may still be unresolved
+								// generic param names (e.g. `T` instead of `Animal`).
+								// An array argument (`Array<Rec>`) is a pointer, whatever its element.
+								const arg_is_struct_or_trait2 = (type_is_array(param_type2) != TRI_TRUE && branching_join__find_2(structs_named(
+									status_pool.at(status).structs,
+									type_pool.at(param_type2).name,
+								)) != 0) || build_operand__build_c_build_operation_node__find(status_pool.at(status).traits, param_type2) != 0 || !(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(param_value2)))
+								{
+									const callee_tp = ints.at(
+										node_shared_pool.at(target_method).params,
+										i9 + self_offset,
+									)
+									const callee_move_trait = !(!node_shared_pool.at(callee_tp).is_moved) && build_access__find_12(
+										status_pool.at(status).traits,
+										callee_tp,
+									) != 0
+									const box_arg_struct = (if callee_move_trait && (node_pool.at(ints.at(
+										node_shared_pool.at(access_func).params,
+										i9,
+									)).node_type as int) == N_value -> build_function_return__find_5(structs_named(status_pool.at(status).structs, type_pool.at(param_type2).name)) else -> 0)
+									const donor_name = (if (node_pool.at(ints.at(
+										node_shared_pool.at(access_func).params,
+										i9,
+									)).node_type as int) == N_value -> strs.text(node_pool.at(ints.at(node_shared_pool.at(access_func).params, i9)).value_text).copy() else -> NO_STR.copy())
+									if box_arg_struct != 0 && has_text(donor_name) && regexes.test(
+										regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+										donor_name,
+									) {
+										// Single implementation of "concrete value struct → trait
+										// slot" (see trait_box.emit_boxed_value_struct_c).
+										emit_boxed_value_struct_c(
+											status,
+											ints.at(node_shared_pool.at(access_func).params, i9),
+											box_arg_struct,
+										)
+										continue
+									}
+								}
+								// Type erasure: when a class pointer is passed to a
+								// type-erased long parameter (e.g. HandleBuffer.store_int
+								// takes `long val` but receives a `struct Animal *`),
+								// cast to (long). Only applies to class pointers — struct
+								// args use the normal &-pass-by-pointer path.
+								const arg_is_class = !(!dicts.has_id(
+									status_pool.at(status).class_vars,
+									strs.find_place(param_value2),
+								)) || (!(!has_name(type_pool.at(param_type2).name)) && is_class_type__find(structs_named(status_pool.at(status).structs, type_pool.at(param_type2).name)) != 0)
+								const target_param = ints.at(
+									node_shared_pool.at(target_method).params,
+									i9 + self_offset,
+								)
+								const target_param_is_erased = arg_is_class && target_param != 0 && branching_join__find_2(structs_named(
+									status_pool.at(status).structs,
+									type_pool.at((node_pool.at(target_param).type_ as int)).name,
+								)) == 0 && build_access__find_13(status_pool.at(status).traits, target_param) == 0
+								switch {
+									case target_param_is_erased {
+										if dicts.has_id(
+											status_pool.at(status).class_vars,
+											strs.find_place(param_value2),
+										) && !dicts.has_id(status_pool.at(status).ref_class_params, strs.find_place(param_value2)) {
+											status_pool.edit(status).suppress_dereference = true
+										}
+										status_pool.edit(status).code += "(long long)"
+										build_node(
+											ints.at(node_shared_pool.at(access_func).params, i9),
+											status,
+										)
+										status_pool.edit(status).suppress_dereference = false
+									}
+									case arg_is_struct_or_trait2 {
+										const callee_param_is_ref = tri(ints.includes(
+											node_extra_pool.at(access_func).ref_param_indices,
+											i9,
+										))
+										const param_is_ref_class_param = !(!dicts.has_id(
+											status_pool.at(status).ref_class_params,
+											strs.find_place(param_value2),
+										))
+										const param_is_ref_param = !(!dicts.has_id(
+											status_pool.at(status).function_ref_params,
+											strs.find_place(param_value2),
+										)) || !(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(param_value2)))
+										switch {
+											case callee_param_is_ref == TRI_TRUE && param_is_ref_class_param {
+												// Forwarding a `ref` class param to another `ref` param:
+												// the arg is already a double pointer (`struct T **`),
+												// which is exactly what the callee's ref param expects —
+												// forward it as-is (no `&`, no dereference).
+												status_pool.edit(status).suppress_dereference = true
+											}
+											case !param_is_ref_param {
+												status_pool.edit(status).code += "&"
+											}
+											case param_is_ref_class_param {
+											}
+											case _ {
+												status_pool.edit(status).suppress_dereference = true
+											}
+										}
+										build_node(
+											ints.at(node_shared_pool.at(access_func).params, i9),
+											status,
+										)
+										status_pool.edit(status).suppress_dereference = false
+									}
+									case _ {
+										// A scalar `ref T` param receives the caller's storage
+										// address (`long *r`) — emit `&` exactly like the free
+										// function call path (build_function_call_node). An
+										// argument that is itself a `ref` param or a class var
+										// (already a pointer) is forwarded as-is; suppress the
+										// dereference build_value_node would emit. A fixed-size
+										// array passes as itself: it decays to the callee's
+										// element pointer (`&a` would be a `T (*)[N]`).
+										// A heap-materialized fixed array passes its element
+										// pointer (see heap_array_ref_arg).
+										const int callee_fixed = node_pool.at(ints.at(
+											node_shared_pool.at((if target_method != 0 -> target_method else -> trait_default_func)).params,
+											i9 + self_offset,
+										)).type_
+										const heap_array_ref = (if ints.includes(
+											node_extra_pool.at(access_func).ref_param_indices,
+											i9,
+										) || ((type_pool.at(callee_fixed).storage_kind as int) == N_stack_array && type_is_view(callee_fixed) != TRI_TRUE && type_is_array_heap(callee_fixed) != TRI_TRUE && type_pool.at(callee_fixed).elem == 0) -> heap_array_ref_arg(ints.at(node_shared_pool.at(access_func).params, i9), param_type2, status) else -> NO_STR.copy())
+										switch {
+											case has_text(heap_array_ref) {
+											}
+											case ints.includes(
+												node_extra_pool.at(access_func).ref_param_indices,
+												i9,
+											) {
+												switch {
+													case (node_pool.at(ints.at(
+														node_shared_pool.at(access_func).params,
+														i9,
+													)).node_type as int) == N_value && (dicts.has_id(status_pool.at(status).function_ref_params, node_pool.at(ints.at(node_shared_pool.at(access_func).params, i9)).value_text) || dicts.has_id(status_pool.at(status).class_vars, node_pool.at(ints.at(node_shared_pool.at(access_func).params, i9)).value_text)) {
+														status_pool.edit(status).suppress_dereference = true
+													}
+													case !is_decaying_array_arg(
+														ints.at(
+															node_shared_pool.at(access_func).params,
+															i9,
+														),
+														param_type2,
+														status,
+													) {
+														status_pool.edit(status).code += "&"
+													}
+												}
+											}
+										}
+										// D3 transfer: a `mv string` method parameter receives
+										// OWNED bytes (the callee frees the pair at its exit). A
+										// donor the ownership predicate cannot vouch for — a
+										// rodata-backed const/literal alias, a borrow temp, a
+										// bare string param — is materialized into an owned copy
+										// here; a heap-owned donor passes as-is (its record drops
+										// in the move_param walk below).
+										const mvp = ints.at(
+											node_shared_pool.at((if target_method != 0 -> target_method else -> trait_default_func)).params,
+											i9 + self_offset,
+										)
+										const callee_mv_string = param_is_string_transfer(
+											(if target_method != 0 -> target_method else -> trait_default_func),
+											mvp,
+										)
+										const mv_string_arg_materialize = callee_mv_string && (node_pool.at(ints.at(
+											node_shared_pool.at(access_func).params,
+											i9,
+										)).node_type as int) == N_value && node_pool.at(ints.at(node_shared_pool.at(access_func).params, i9)).value_text != 0 && !string_transfer_donor_owns_heap(status, node_pool.at(ints.at(node_shared_pool.at(access_func).params, i9)).value_text)
+										if has_text(heap_array_ref) {
+											status_pool.edit(status).code += heap_array_ref
+										} else {
+											if mv_string_arg_materialize {
+												status_pool.edit(status).code += "nomen_str_dup("
+											}
+											build_node(
+												ints.at(
+													node_shared_pool.at(access_func).params,
+													i9,
+												),
+												status,
+											)
+											if mv_string_arg_materialize {
+												status_pool.edit(status).code += ")"
+											}
+										}
+										status_pool.edit(status).suppress_dereference = false
+									}
+								}
+								// A nullable struct/scalar method parameter (`T? p`) takes a
+								// companion `unsigned char <p>_has` flag as the very next C
+								// parameter (mirrors build_function_call_node's free-call
+								// forwarding; the signature declares it in
+								// build_struct_node). Forward the caller-side flag: a `null`
+								// literal → 0; a bare nullable variable / field access →
+								// its `_has` expression; anything else → 1 (assumed
+								// non-null).
+								if target_param != 0 && !parameter_node_pool.at(target_param).is_self_param && (is_nullable_struct_type(
+									node_pool.at(target_param).type_,
+									status,
+								) || is_nullable_scalar_type(node_pool.at(target_param).type_, status) || is_nullable_enum_with_data(node_pool.at(target_param).type_, status)) {
+									status_pool.edit(status).code += ", "
+									emit_nullable_arg_flag(
+										ints.at(node_shared_pool.at(access_func).params, i9),
+										status,
+									)
+								}
+
+							}
+						}
+						// A nullable method RETURN (struct or scalar) adds a hidden
+						// `unsigned char *_ret_has` out-parameter. Forward the
+						// consumer's pre-allocated flag when one exists; otherwise a
+						// disposable compound-literal address (the null-ness is
+						// discarded — the consumer treats the result as a value).
+						// A row-keyed nested call (`g.at_or_null(i)`) returns the ROW;
+						// `target_method` is the leaf mono's (`int?`).
+						const method_ret_type = (if access_function_call_node_pool.at(access_func).returns_row -> (node_pool.at(access_func).type_ as int) else -> (if keep(
+							ref kept10,
+							node_shared_pool.at((if target_method != 0 -> target_method else -> trait_default_func)).return_type,
+						) != 0 -> kept10 else -> (node_pool.at(access_func).type_ as int)))
+						if is_nullable_struct_type(
+							method_ret_type,
+							status,
+						) || is_nullable_scalar_type(method_ret_type, status) || is_nullable_enum_with_data(method_ret_type, status) {
+							const int flag_name_place = status_pool.at(status).current_nullable_call_flag
+							const flag_name = strs.text(flag_name_place).copy()
+							// A zero-argument static call (`Console.size()`) has no
+							// argument to follow.
+							if !status_pool.at(status).code.ends_with("(") {
+								status_pool.edit(status).code += ", "
+							}
+							status_pool.edit(status).code += (if has_name(flag_name_place) -> "&\{flag_name}" else -> "(unsigned char *)&(unsigned char){0}")
+						}
+						status_pool.edit(status).code += ")"
+						if has_text(ncp_tmp) {
+							// Close the null-guard ternary (see the wrap open): a null
+							// receiver yields the zero pair. The standalone form also
+							// closes its own statement expression; the owned-rvalue form
+							// leaves that to the wrapper's own close below.
+							status_pool.edit(status).code += (if ncp_tmp == owned_recv_temp -> " : (nomen_string){0, 0})" else -> " : (nomen_string){0, 0}); })")
+						}
+						if has_text(ctor_temp_free) {
+							// Close the temp-receiver statement expression: the
+							// launch consumed the handles, the instance is dead. A
+							// captured result is yielded as the final expression.
+							status_pool.edit(status).code += "; free(\{ctor_temp_free});"
+							if has_text(ctor_temp_val) {
+								status_pool.edit(status).code += " \{ctor_temp_val};"
+							}
+							status_pool.edit(status).code += " })"
+						}
+						if has_text(owned_recv_temp) {
+							// Close the owned-string-receiver wrapper: the callee has
+							// consumed the receiver's bytes, so reclaim the copy; the
+							// captured result (if any) is the yielded value.
+							const text_2229 = "; \{(if status_pool.at(status).audit -> "nomen_free_wrap" else -> "free")}(\{owned_recv_temp}.ptr);"
+							status_pool.edit(status).code += text_2229
+							if has_text(owned_recv_val) {
+								status_pool.edit(status).code += " \{owned_recv_val};"
+							}
+							status_pool.edit(status).code += " })"
+						}
+						if lambda_arg_temps2.size() > 0 {
+							var entry4 = lambda_arg_temps2.next(-1)
+							while entry4 >= 0; entry4 = lambda_arg_temps2.next(entry4) {
+								const tmp8 = strs.text(lambda_arg_temps2.value(entry4)).copy()
+								const more17 = "; \{closure_dispose_arm(tmp8)}"
+								status_pool.edit(status).code += more17
+							}
+							if has_text(lambda_ret_tmp2) {
+								status_pool.edit(status).code += "; \{lambda_ret_tmp2}"
+							}
+						}
+						if array_wrap != 0 {
+							const named_141454 = strs.text(prefix_self_expr_suffix_rec_pool.at(array_wrap).suffix).copy()
+							status_pool.edit(status).code += named_141454
+						}
+						if lambda_arg_temps2.size() > 0 {
+							status_pool.edit(status).code += "; })"
+						}
+						if arg_wraps != 0 {
+							status_pool.edit(status).code += "; })"
+						}
+					}
+					// mv parameter handling for method calls: same as
+					// build_function_call_node — remove moved class vars / temporaries
+					// from scoped_declarations so they won't be double-freed.
+					if node_extra_pool.at(access_func).move_param_indices != 0 {
+						const int list5 = node_extra_pool.at(access_func).move_param_indices
+						var i10 = 0
+						while i10 < ints.length(list5); i10 += 1 {
+							const idx2 = ints.number_at(list5, i10)
+							const param2 = ints.at(node_shared_pool.at(access_func).params, idx2)
+							if (node_pool.at(param2).node_type as int) == N_value {
+								const int vname_place = node_pool.at(param2).value_text
+								const vname = strs.text(vname_place).copy()
+								// D3 transfer: a `mv string` method argument hands the
+								// buffer to the callee — it frees the pair at its exit,
+								// so the donor's scope-exit free is suppressed (the
+								// runtime owns-flag when the donor carries one, else the
+								// moved record). A donor the predicate cannot vouch for
+								// was materialized into an owned copy at the argument
+								// expression above and has nothing to drop. Resolve the
+								// type from the declaration (a bare variable reference's
+								// ValueNode.type is unset post-monomorphization).
+								const decl_hit2 = find_decl_in_c_scopes(status, vname_place)
+								const tname = (if keep_some(
+									ref kept11,
+									strs.text(type_pool.at((node_pool.at(ints.at(
+										frame_index_rec_pool.at(decl_hit2).frame,
+										frame_index_rec_pool.at(decl_hit2).index,
+									)).type_ as int)).name),
+								) -> kept11.copy() else -> strs.text(type_pool.at((node_pool.at(param2).type_ as int)).name).copy())
+								// A heap `Array<T>` donor (a local or an owned `mv` param):
+								// clear it at the statement boundary — the move may sit on
+								// one branch only, and its null-guarded scope-exit free
+								// still reclaims the buffer on the paths that kept it.
+								const hit_decl = ints.at(
+									frame_index_rec_pool.at(decl_hit2).frame,
+									frame_index_rec_pool.at(decl_hit2).index,
+								)
+								if (type_pool.at((node_pool.at(hit_decl).type_ as int)).storage_kind as int) == N_heap_array && !type_pool.at(node_pool.at(hit_decl).type_).is_ref && dicts.has_id(
+									status_pool.at(status).heap_array_vars,
+									vname_place,
+								) {
+									if status_pool.at(status).pending_mv_owns_sets == 0 {
+										status_pool.edit(status).pending_mv_owns_sets = strs.new() as int32
+									}
+									strs.push(
+										status_pool.at(status).pending_mv_owns_sets,
+										"\{c_function_name(vname)} = NULL;",
+									)
+									if status_pool.at(status).c_moved_heap_arrays == 0 {
+										status_pool.edit(status).c_moved_heap_arrays = dicts.new() as int32
+									}
+									const unused5 = dicts.add_id(
+										status_pool.at(status).c_moved_heap_arrays,
+										vname_place,
+									)
+									continue
+								}
+								if tname == "string" {
+									const callee_params = (if node_shared_pool.at(string_transfer_callee).params != 0 -> copy_protocol_method__filter(node_shared_pool.at(string_transfer_callee).params) else -> 0)
+									const lent_callee_params = LentInts(id = callee_params)
+									if !param_is_string_transfer(
+										string_transfer_callee,
+										ints.at(callee_params, idx2),
+									) {
+										continue
+									}
+									if string_transfer_donor_owns_heap(status, vname_place) {
+										mark_string_donor_moved(status, vname_place)
+									}
+									continue
+								}
+								// An enum-with-data `mv` arg keeps caller ownership:
+								// the mv Buffer/List store_T deep-copies it
+								// (`<Enum>_copy`), so auto_free must reclaim the temp.
+								if has_text(tname) && release_moved_args__find(
+									status_pool.at(status).enums,
+									strs.find_place(tname),
+								) != 0 {
+									continue
+								}
+								const decl_struct = (if decl_hit2 != 0 -> branching_join__find_2(structs_named(
+									status_pool.at(status).structs,
+									strs.find_place(tname),
+								)) else -> 0)
+								const is_value_struct_ = decl_struct != 0 && !node_extra_pool.at(decl_struct).is_class
+								// An owning `mv` value-struct local handed to a `mv T`
+								// parameter (`Tx.commit(mv t)`) carries a runtime moved
+								// flag, as in build_function_call_node: a CONDITIONAL move
+								// keeps the local's scope-exit destroy live on the path
+								// that didn't move it, guarded on the flag.
+								var brief4 = LentInts(id = 0)
+								const callee_move_param = !(!node_shared_pool.at(ints.at(
+									brief4.hold((if node_shared_pool.at(string_transfer_callee).params != 0 -> copy_protocol_method__filter(node_shared_pool.at(string_transfer_callee).params) else -> 0)),
+									idx2,
+								)).is_moved)
+								const owns_flag_place = dicts.get_id(
+									status_pool.at(status).c_mv_owns_flags,
+									vname_place,
+								)
+								const owns_flag = strs.text(owns_flag_place).copy()
+								if has_name(owns_flag_place) && is_value_struct_ && callee_move_param && node_extra_pool.at(decl_struct).is_owning && !strs.text(node_pool.at(decl_struct).name).starts_with("_Tuple_") && !strs.text(node_pool.at(decl_struct).name).starts_with("_Anon_") {
+									const prefix = "\{vname}."
+									const list6 = strs.take_places(dict_keys(status_pool.at(status).heap_string_fields))
+									var i11 = 0
+									while i11 < list6.length; i11 += 1 {
+										const key_place = list6.at_or(i11, 0)
+										const key = strs.text(key_place).copy()
+										if key.starts_with(prefix) {
+											const unused6 = dicts.delete_id(
+												status_pool.at(status).heap_string_fields,
+												key_place,
+											)
+										}
+									}
+									strs.push(
+										(if status_pool.at(status).pending_mv_owns_sets != 0 -> (status_pool.at(status).pending_mv_owns_sets as int) else -> keep_id(
+											ref status_pool.edit(status).pending_mv_owns_sets,
+											strs.new(),
+										)),
+										"\{owns_flag} = 1;",
+									)
+									continue
+								}
+								// Splice from whichever scope frame holds the declaration —
+								// a `mv` inside an if/loop branch must also remove an
+								// OUTER-scope variable, or that scope's exit cleanup reclaims
+								// the value the callee now owns (double-free).
+								// A `mv` struct records the move at run time instead, since
+								// the call may sit on one path only.
+								const mark_moved_ = (if decl_hit2 != 0 && is_value_struct_ && node_shared_pool.at(ints.at(
+									node_shared_pool.at(access_func).params,
+									idx2,
+								)).is_moved -> mark_struct_moved(ints.at(frame_index_rec_pool.at(decl_hit2).frame, frame_index_rec_pool.at(decl_hit2).index), status) else -> NO_STR.copy())
+								switch {
+									case has_text(mark_moved_) {
+										strs.push_place(
+											(if status_pool.at(status).pending_mv_owns_sets != 0 -> (status_pool.at(status).pending_mv_owns_sets as int) else -> keep_id(
+												ref status_pool.edit(status).pending_mv_owns_sets,
+												strs.new(),
+											)),
+											strs.place(mark_moved_),
+										)
+									}
+									case decl_hit2 != 0 {
+										ints.remove(
+											frame_index_rec_pool.at(decl_hit2).frame,
+											frame_index_rec_pool.at(decl_hit2).index,
+											1,
+										)
+									}
+								}
+								// See build_function_call_node: a moved VALUE struct's
+								// recorded heap string fields are released here — the
+								// callee's store_T deep-copied them, and the splice
+								// removes the decl from auto_free's iteration. A
+								// TRANSFER arg (move_owned_param_indices — the callee
+								// byte-copied the value into a box) keeps its strings:
+								// drop the records WITHOUT freeing (the box owns them).
+								if is_value_struct_ {
+									const prefix2 = "\{vname}."
+									const transfer = ints.includes(
+										node_extra_pool.at(access_func).move_owned_param_indices,
+										idx2,
+									)
+									const list7 = strs.take_places(dict_keys(status_pool.at(status).heap_string_fields))
+									var i12 = 0
+									while i12 < list7.length; i12 += 1 {
+										const key2_place = list7.at_or(i12, 0)
+										const key2 = strs.text(key2_place).copy()
+										if key2.starts_with(prefix2) {
+											if !transfer {
+												if status_pool.at(status).pending_string_releases == 0 {
+													status_pool.edit(status).pending_string_releases = strs.new() as int32
+												}
+												strs.push(
+													status_pool.at(status).pending_string_releases,
+													"free(\{c_function_name(vname)}.\{text_slice(key2, prefix2.length)}.ptr);",
+												)
+											}
+											const unused7 = dicts.delete_id(
+												status_pool.at(status).heap_string_fields,
+												key2_place,
+											)
+										}
+									}
+								}
+							}
+						}
+					}
+					break
+				}
+				break
+			}
+		}
+		case _ {
+		}
+	}
+}
+
+pub func build_access__some = (int list, int node, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !parameter_node_pool.at(p).is_self_param && (node_pool.at(p).name as int) == (node_pool.at((node_pool.at(node).target as int)).value_text as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func build_access__some_2 = (int list, int target_type, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if strs.text(node_pool.at(s).name) == "Array_\{strs.text(type_pool.at(target_type).name)}" {
+			return true
+		}
+	}
+	return false
+}
+
+pub func build_access__find = (int list, int access_field, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if (node_pool.at(c).name as int) == (node_pool.at(access_field).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__find_2 = (int list, int access_field, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (node_pool.at(p).name as int) == (node_pool.at(access_field).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__some_3 = (int list, int access_field, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(access_field).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func build_access__find_3 = (List<int> list, int access_field, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if build_access__some_3(
+			node_extra_pool.at(s).functions,
+			access_field,
+		) && !build_access__some_3(node_extra_pool.at(s).fields, access_field) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func build_access__find_4 = (int list, int access_field, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(access_field).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__scratch = (int status, int n, out string) {
+	const saved = begin_code_scratch(status)
+	build_node(n, status)
+	return end_code_scratch(status, mv saved)
+}
+
+pub func build_access__scratch_ = (int status, int n, out string) {
+	const saved = begin_code_scratch(status)
+	build_node(n, status)
+	return end_code_scratch(status, mv saved)
+}
+
+pub func build_access__slots = (string slot, string header, string p, out string) {
+	return "((\{slot}*)((char*)\{p} + \{header}))"
+}
+
+pub func build_access__now = (int status, int target_type, out bool) {
+	const s = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(target_type).name,
+	).at_or(0, 0)
+	return !(!node_extra_pool.at(s).is_owning) && !node_extra_pool.at(s).is_class && !struct_node_pool.at(s).is_simple_type
+}
+
+pub func build_access__emit_chained_base = (int target_type, int status, int node) {
+	// The slot type: a level with `elem` holds row POINTERS
+	// (`struct Array_<T>*`), so the chained expression stays
+	// pointer-typed (`.length`/`.at` on the result dereference
+	// it); an innermost scalar level keeps the plain C type.
+	const slot_c = (if type_pool.at(target_type).elem != 0 -> array_elem_c_type(target_type) else -> c_type(strs.text(type_pool.at(target_type).name)))
+	status_pool.edit(status).code += "((\{slot_c}*)((char*)"
+	status_pool.edit(status).suppress_dereference = true
+	build_node(node_pool.at(node).target, status)
+	status_pool.edit(status).suppress_dereference = false
+	const text_2493 = " + sizeof(struct Array_\{strs.text(type_pool.at(target_type).name)})))"
+	status_pool.edit(status).code += text_2493
+}
+
+pub func build_access__find_5 = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const st = list.at_or(i, 0)
+		if !node_extra_pool.at(st).is_class && !struct_node_pool.at(st).is_simple_type && !node_extra_pool.at(st).is_generic {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func build_access__find_6 = (int list, int access_func, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if (node_pool.at(c).name as int) == (node_pool.at(access_func).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__is_string_param = (int p, out bool) {
+	return (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(p).type_) != TRI_TRUE && type_is_array(node_pool.at(p).type_) != TRI_TRUE
+}
+
+pub func build_access__is_call_arg = (int a, out bool) {
+	return (node_pool.at(a).node_type as int) == N_func_call || ((node_pool.at(a).node_type as int) == N_access && (node_pool.at((node_pool.at(a).access as int)).node_type as int) == N_access_func)
+}
+
+pub func build_access__every = (int list, int access_func, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		const i2 = i
+		if !(!build_access__is_string_param(p) || build_access__is_call_arg(ints.at(
+			node_shared_pool.at(access_func).params,
+			i2,
+		))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func build_access__some_4 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if build_access__is_string_param(ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func build_access__map = (int list, Dict trait_subst, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		ints.push(made, new_type(strs.place(build_access__bound_name(trait_subst, a))))
+	}
+	return made
+}
+
+pub func build_access__bound_name = (Dict trait_subst, int t, out string) {
+	var kept = ""
+	const name = (if keep_text(
+		ref kept,
+		strs.text(trait_subst.get_id(type_pool.at(t).name)),
+	) -> kept.copy() else -> strs.text(type_pool.at(t).name).copy())
+	var brief1 = LentInts(id = 0)
+	return (if has_number(ints.length_or_none(type_pool.at(t).type_args)) -> mono_type_name(
+		mixed.text_at(strs.place(name)),
+		brief1.hold(build_access__map(type_pool.at(t).type_args, trait_subst)),
+	) else -> name.copy())
+}
+
+pub func build_access__find_7 = (int list, int resolved_p, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if resolved_p == (node_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__subst_c_type = (Dict trait_subst, int status, string name, out string) {
+	var kept = ""
+	const resolved = (if keep_text(
+		ref kept,
+		strs.text(trait_subst.get_id(strs.find_place(name))),
+	) -> kept.copy() else -> name.copy())
+	const is_struct = branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(resolved),
+	)) != 0
+	return (if is_struct -> "struct \{resolved}" else -> c_type(resolved))
+}
+
+pub func build_access__find_8 = (int list, int access_func, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if !node_extra_pool.at(s).is_generic && ints.includes(
+			node_extra_pool.at(s).functions,
+			node_pool.at(access_func).resolved_function,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__find_9 = (int list, string sname, int access_func, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (if strs.text(node_pool.at(s).name).starts_with(sname) && !node_extra_pool.at(s).is_generic -> method_self_is_ref__find(
+			node_extra_pool.at(s).functions,
+			access_func,
+		) else -> 0) != 0 {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__find_10 = (int list, int access_func, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (if (node_pool.at(f2).name as int) == (node_pool.at(access_func).name as int) -> (function_node_pool.at(f2).has_body as int) else -> TRI_FALSE) == TRI_TRUE {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__each = (int status, int name, out bool) {
+	return find_decl_in_c_scopes(
+		status,
+		name,
+	) != 0 && !dicts.has_id(status_pool.at(status).function_ref_params, name) && !dicts.has_id(status_pool.at(status).ref_class_params, name) && !dicts.has_id(status_pool.at(status).class_vars, name)
+}
+
+pub func build_access__find_11 = (int list, int mono_ret, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if mono_ret == (node_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__find_12 = (int list, int callee_tp, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at((node_pool.at(callee_tp).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_access__find_13 = (int list, int target_param, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at((node_pool.at(target_param).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// A value's type for member resolution. Inside a monomorphized body a
+// parameter's or local's stamped type can still be the generic one (`Bag`
+// or `Bag<T>`, not the `Bag_int` mono); the current function's substituted
+// parameter type or the recorded declaration is the truth.
+pub func mono_value_type = (int name, int vtype, int status, out int) {
+	var kept = 0
+	if !has_name(type_pool.at(vtype).name) || mono_value_type__is_mono(status, vtype) {
+		return vtype
+	}
+	if container_element_args__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(vtype).name,
+	)) == 0 {
+		return vtype
+	}
+	const declared = (if keep(
+		ref kept,
+		node_pool.at(referenced_type__find(
+			node_shared_pool.at((status_pool.at(status).current_function as int)).params,
+			name,
+		)).type_,
+	) != 0 -> kept else -> dicts.get_id(status_pool.at(status).variable_types, name))
+	return (if has_name(type_pool.at(declared).name) && mono_value_type__is_mono(
+		status,
+		declared,
+	) -> declared else -> vtype)
+}
+
+pub func mono_value_type__is_mono = (int status, int t, out bool) {
+	return peek_access_type__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono_type_name(mixed.object(t, REC_TYPE))),
+	)) != 0
+}
+
+pub func resolve_access_field_type = (int node, int status, out int) {
+	var kept = 0
+	if (node_pool.at((node_pool.at(node).access as int)).node_type as int) != N_access_field {
+		return 0
+	}
+	const int field_name = node_pool.at((node_pool.at(node).access as int)).name
+	var base_type = 0
+	switch {
+		case (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_value {
+			const int name = node_pool.at((node_pool.at(node).target as int)).value_text
+			const vtype = mono_value_type(
+				name,
+				node_pool.at((node_pool.at(node).target as int)).type_,
+				status,
+			)
+			switch {
+				case has_name(type_pool.at(vtype).name) {
+					base_type = vtype
+				}
+				case name == N_self && status_pool.at(status).current_struct != 0 {
+					base_type = new_type(node_pool.at((status_pool.at(status).current_struct as int)).name)
+				}
+				case dicts.has_id(status_pool.at(status).variable_types, name) {
+					base_type = dicts.get_id(status_pool.at(status).variable_types, name)
+				}
+			}
+		}
+		case (node_pool.at((node_pool.at(node).target as int)).node_type as int) == N_access {
+			base_type = resolve_access_field_type(node_pool.at(node).target, status)
+		}
+	}
+	if !has_name(type_pool.at(base_type).name) {
+		return 0
+	}
+	// The monomorphized struct first: its field types are substituted
+	// (`Map<string, S>`'s `keys` is `Buffer<string>`, not `Buffer<TK>`).
+	const mono_name = mono_type_name(mixed.object(base_type, REC_TYPE))
+	const struct_ = (if keep(
+		ref kept,
+		stamp_devirtualized_trait_call__find(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(mono_name),
+		)),
+	) != 0 -> kept else -> branching_join__find_2(structs_named(status_pool.at(status).structs, type_pool.at(base_type).name)))
+	const field = swapped_field__find(node_extra_pool.at(struct_).fields, field_name)
+	return node_pool.at(field).type_
+}
+
+// Emit `string.length` as a `.len` field load on the fat nomen_string
+// value — O(1), no strlen. When the target is an OWNED heap string
+// temporary (e.g. `Json.stringify(...).length`), the caller keeps only the
+// length — wrap in a statement-expression that frees the temp's ptr after
+// reading `.len`.
+pub func emit_string_length = (int target, int status) {
+	if is_owned_heap_temp(target, status) {
+		const id = keep(
+			ref status_pool.edit(status).label_counter,
+			(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+		)
+		const tmp = "_slen_\{id}"
+		status_pool.edit(status).code += "({ nomen_string \{tmp} = "
+		build_node(target, status)
+		status_pool.edit(status).code += "; long long _slr_\{id} = \{tmp}.len; free(\{tmp}.ptr); _slr_\{id}; })"
+		return
+	}
+	status_pool.edit(status).code += "("
+	build_node(target, status)
+	status_pool.edit(status).code += ").len"
+}
+
+// Resolve the type of an access-chain expression by walking through the
+// monomorphized structs (field types and method return types). Used when a
+// cached node type is stale (a generic type param like "T" that wasn't
+// substituted because it belonged to a nested generic, not the enclosing one).
+pub func resolve_access_type = (int node, int status, out int) {
+	var kept = 0
+	const int inner = node_pool.at(node).access
+	if (node_pool.at(inner).node_type as int) == N_access_func {
+		const access_func = inner
+		const base_type = resolve_receiver_type(node_pool.at(node).target, status)
+		if !has_name(type_pool.at(base_type).name) {
+			return 0
+		}
+		const mono_name = mono_type_name(mixed.object(base_type, REC_TYPE))
+		const struct_ = (if keep(
+			ref kept,
+			peek_access_type__find(structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(mono_name),
+			)),
+		) != 0 -> kept else -> structs_named(status_pool.at(status).structs, type_pool.at(base_type).name).at_or(0, 0))
+		if struct_ == 0 {
+			return 0
+		}
+		const func_ = resolve_access_type__find(node_extra_pool.at(struct_).functions, access_func)
+		return (if node_shared_pool.at(func_).return_type != 0 -> (node_shared_pool.at(func_).return_type as int) else -> 0)
+	}
+	if (node_pool.at(inner).node_type as int) != N_access_field {
+		return 0
+	}
+	const int field_name = node_pool.at(inner).name
+	const base_type2 = resolve_receiver_type(node_pool.at(node).target, status)
+	if !has_name(type_pool.at(base_type2).name) {
+		return 0
+	}
+	const struct_2 = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(base_type2).name,
+	).at_or(0, 0)
+	if struct_2 == 0 {
+		return 0
+	}
+	const field = swapped_field__find(node_extra_pool.at(struct_2).fields, field_name)
+	return (if node_pool.at(field).type_ != 0 -> (node_pool.at(field).type_ as int) else -> 0)
+}
+
+pub func resolve_access_type__find = (int list, int access_func, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(access_func).name as int) || strs.text(node_pool.at(f2).name) == "#\{strs.text(node_pool.at(access_func).name)}" {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func resolve_receiver_type = (int node, int status, out int) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int name = node_pool.at(node).value_text
+		const int vtype = node_pool.at(node).type_
+		if has_name(type_pool.at(vtype).name) && structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(vtype).name,
+		).at_or(0, 0) != 0 {
+			return vtype
+		}
+		if name == N_self && status_pool.at(status).current_struct != 0 {
+			return new_type(node_pool.at((status_pool.at(status).current_struct as int)).name)
+		}
+		return (if has_name(type_pool.at(vtype).name) -> vtype else -> 0)
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const resolved = resolve_access_type(node, status)
+		if resolved != 0 {
+			return resolved
+		}
+		return type_from_value_node__build_c_type_from_value_node(node)
+	}
+	return 0
+}
+
+// A C expression for the `to_string` of the heap array `arr` (a
+// `struct Array_T*`): each element's string appended at a write cursor.
+// A nested array's elements are heap-array pointers, so it recurses.
+pub func heap_array_to_string = (string arr, int type_, int depth, out string) {
+	const name = strs.text(type_pool.at(type_).name).copy()
+	const d = "_\{depth}"
+	const elem_c = (if type_pool.at(type_).elem != 0 -> "struct Array_\{name}*" else -> c_type(name))
+	const elem = "((\{elem_c}*)((char*)\{arr} + sizeof(struct Array_\{name})))[_i\{d}]"
+	const elem_string = (if type_pool.at(type_).elem != 0 -> "({ \{elem_c} _ts_a\{d} = \{elem}; \{heap_array_to_string("_ts_a\{d}", type_pool.at(type_).elem, depth + 1)}; })" else -> "\{name}_to_string(\{elem})")
+	return "({ long long _ts_l\{d} = \{arr}->length; long long _ts_c\{d} = _ts_l\{d} * 21 + 1; char* _ts_r\{d} = (char*)malloc(_ts_c\{d}); long long _ts_n\{d} = 0; for (long long _i\{d} = 0; _i\{d} < _ts_l\{d}; _i\{d}++) { nomen_string _s\{d} = \{elem_string}; if (_ts_n\{d} + _s\{d}.len + 1 > _ts_c\{d}) { while (_ts_c\{d} < _ts_n\{d} + _s\{d}.len + 1) _ts_c\{d} *= 2; _ts_r\{d} = (char*)realloc(_ts_r\{d}, _ts_c\{d}); } memcpy(_ts_r\{d} + _ts_n\{d}, _s\{d}.ptr, _s\{d}.len); _ts_n\{d} += _s\{d}.len; free(_s\{d}.ptr); } _ts_r\{d}[_ts_n\{d}] = 0; (nomen_string){ _ts_r\{d}, _ts_n\{d} }; })"
+}
+
+pub func note_partial_move_c = (int node, int status) {
+	var kept = 0
+	const int root_place = node_pool.at((node_pool.at(node).target as int)).value_text
+	const root = strs.text(root_place).copy()
+	const int field_place = node_pool.at((node_pool.at(node).access as int)).name
+	const field = strs.text(field_place).copy()
+	const hit = (if keep(
+		ref kept,
+		find_decl_in_c_scopes(status, root_place),
+	) != 0 -> kept else -> find_decl_in_c_scopes(status, strs.find_place(c_function_name(root))))
+	if hit == 0 {
+		return
+	}
+	record_partial_move(
+		mixed.node(ints.at(frame_index_rec_pool.at(hit).frame, frame_index_rec_pool.at(hit).index)),
+		field_place,
+	)
+	// The field's heap-string record moves with it (never freed here).
+	if status_pool.at(status).heap_string_fields != 0 {
+		const unused = dicts.delete_id(
+			status_pool.at(status).heap_string_fields,
+			strs.find_place("\{root}.\{field}"),
+		)
+	}
+}
+
+// The expression inside any parentheses.
+pub func strip_groups = (int node, out int) {
+	var inner = node
+	while (node_pool.at(inner).node_type as int) == N_grouped {
+		inner = (node_pool.at(inner).value as int)
+	}
+	return inner
+}

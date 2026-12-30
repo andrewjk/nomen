@@ -1,0 +1,104 @@
+import System
+import build_common
+import runtime
+
+// Recursively collects all allocation declarations attached to a node and its
+// children, builds them as separate aarch64 statements. The walk is shared
+// with the C backend (`build_common/collect_allocations.ts`) — the aarch64
+// arm leaves `let_values` off (no LetNode ever materializes as a statement
+// here).
+//
+// Unlike the original per-backend copies this deliberately does NOT clear
+// `node.allocations`: the AST is shared between the aarch64 and C builds
+// (the test harness parses once and builds twice), so mutating it here
+// would starve the second build of its allocations. Duplicate emission
+// within a single aarch64 build is prevented by removing the inline
+// `if (node.allocations)` emission from `build_node` — this
+// `emit_allocations` (called per statement from `build_block_node`) is the
+// sole source.
+pub func emit_allocations__build_aarch64_emit_allocations = (int node, int status) {
+	if status_pool.at(status).emitted_allocations == 0 {
+		status_pool.edit(status).emitted_allocations = dicts.new() as int32
+	}
+	const allocations = collect_allocations(node)
+	const lent_allocations = LentInts(id = allocations)
+	// Access-staging forwarding (ASM_PLAN_3 tranche L): a `_param_N` hoisted
+	// temp with a pure scalar initializer is not emitted at all — the
+	// accessor paths re-build its tree at the single read, so the index sum
+	// never round-trips a frame slot. The map is ALWAYS reset here so a
+	// stale entry can never outlive its statement (build_block_node
+	// restores the enclosing statement's map afterwards).
+	const forwarded = dicts.new()
+	if ints.length(allocations) != 0 {
+		var i = 0
+		while i < ints.length(allocations); i += 1 {
+			const alloc = ints.at(allocations, i)
+			const tree = forwardable_hoisted_param(alloc, node)
+			if tree != 0 {
+				const unused = dicts.set_id(forwarded, node_pool.at(alloc).name, tree)
+			}
+		}
+	}
+	// Tranche M: value-numbered `_param_N` inits — the temp's chain had its
+	// invariant prefix hoisted to a preheader `_vn_N` declare, so the temp
+	// must not emit at all; the accessor's staging path re-builds the
+	// rewritten tree at the read. These entries win over the L gating
+	// (their soundness gates ran in the pass).
+	const vn_inits = dicts.get_id(status_pool.at(status).vn_param_inits, node)
+	if has_text(environment("VN_SPLICE_DBG")) && node_pool.at(node).start > 87900 && node_pool.at(node).start < 89400 {
+		var brief1 = LentStrs(id = 0)
+		var brief2 = LentStrs(id = 0)
+		log_line("EA node=\{node_pool.at(node).start} allocs=\{ints.length(allocations)} vn=\{(if vn_inits != 0 -> strs.join_places(strs.places(brief1.hold(dict_keys(vn_inits))), ",") else -> "none")} fwd=[\{strs.join_places(strs.places(brief2.hold(dict_keys(forwarded))), ",")}]")
+	}
+	if vn_inits != 0 {
+		var entry = dicts.next(vn_inits, -1)
+		while entry >= 0; entry = dicts.next(vn_inits, entry) {
+			const name = dicts.key_id(vn_inits, entry)
+			const tree2 = dicts.value(vn_inits, entry)
+			const unused2 = dicts.set_id(forwarded, name, tree2)
+		}
+	}
+	status_pool.edit(status).forwarded_param_inits = forwarded as int32
+	var i2 = 0
+	while i2 < ints.length(allocations); i2 += 1 {
+		const alloc2 = ints.at(allocations, i2)
+		if dicts.has_id(status_pool.at(status).emitted_allocations, mixed.node(alloc2)) {
+			continue
+		}
+		const unused3 = dicts.add_id(status_pool.at(status).emitted_allocations, mixed.node(alloc2))
+		// A hoisted temp whose initializer carries its own hoisted temps
+		// emits those first, even when the temp itself is forwarded (its
+		// tree re-builds at the read, but the temps it names must exist).
+		emit_nested_allocations(alloc2, status)
+		if dicts.has_id(forwarded, node_pool.at(alloc2).name) {
+			continue
+		}
+		build_node__build_aarch64_build_node(alloc2, status, true)
+	}
+}
+
+// Emit the hoisted temps hanging off `alloc`'s initializer, depth-first.
+// They nest: a nested array literal moved into a `_param_N` keeps its row
+// temps on the literal, and a call whose earlier arguments were hoisted
+// before a `switch` argument leaves those temps on the switch's first case
+// condition — so `f(a + b, (switch …), (switch …))` hangs arg 0's temp off
+// arg 1's, and arg 1's off arg 2's. One level missed arg 0 entirely: the
+// call then read an undefined `_param_N` global (test/differential).
+pub func emit_nested_allocations = (int alloc, int status) {
+	const int init = node_pool.at(alloc).value
+	if init == 0 {
+		return
+	}
+	const list = collect_allocations(init)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const inner = ints.at(list, i)
+		if dicts.has_id(status_pool.at(status).emitted_allocations, mixed.node(inner)) {
+			continue
+		}
+		const unused = dicts.add_id(status_pool.at(status).emitted_allocations, mixed.node(inner))
+		emit_nested_allocations(inner, status)
+		build_node__build_aarch64_build_node(inner, status, true)
+	}
+}

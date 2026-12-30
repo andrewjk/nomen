@@ -1,0 +1,393 @@
+import System
+import build_common
+import runtime
+
+pub var addr_fold_on = false
+pub var ADD_IMM_RE = 0
+// A register copy is Form A's `add xA, xB, #0` (a headerless Box wrapper's
+// `__value` hop is one: `mov x0, x19` then `str x2, [x0, #8]`).
+pub var MOV_REG_RE__build_aarch64_asm_addr_fold = 0
+pub var LSL_RE = 0
+pub var ADD_REG_RE = 0
+// A plain access through a register base with an optional immediate.
+pub var ACCESS_RE = 0
+pub var LABEL_RE__build_aarch64_asm_addr_fold = 0
+// Instructions that write their first operand outright, with no
+// write-back: a full (x) or zero-extending (w) definition.
+pub var PLAIN_DEF_RE = 0
+
+pub func init_build_aarch64_asm_addr_fold = () {
+	addr_fold_on = true
+	ADD_IMM_RE = regex(238, "^(\\s*)add (x\\d+), (x\\d+), #(\\d+)\\s*$", "")
+	MOV_REG_RE__build_aarch64_asm_addr_fold = regex(239, "^(\\s*)mov (x\\d+), (x\\d+)\\s*$", "")
+	LSL_RE = regex(240, "^\\s*lsl (x\\d+), (x\\d+), #(\\d+)\\s*$", "")
+	ADD_REG_RE = regex(241, "^\\s*add (x\\d+), (x\\d+), (x\\d+)\\s*$", "")
+	ACCESS_RE = regex(
+		242,
+		"^(\\s*)(ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|str|strb|strh) ([xwds]\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]\\s*$",
+		"",
+	)
+	LABEL_RE__build_aarch64_asm_addr_fold = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
+	PLAIN_DEF_RE = regex(
+		249,
+		"^\\s*(ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ldur|mov|movz|movn|add|sub|and|orr|eor|lsl|lsr|asr|mul|madd|adrp|adr|csel|cset) ([xw])(\\d+), (.*)$",
+		"",
+	)
+}
+
+pub func addr_fold_enabled = (out bool) {
+	return addr_fold_on
+}
+
+pub func set_addr_fold_enabled = (bool enabled_) {
+	addr_fold_on = enabled_
+}
+
+// Bytes the access moves (its natural scale).
+pub func access_bytes__build_aarch64_asm_addr_fold = (int op, string reg, out int) {
+	if op == N_ldrb || op == N_strb || op == N_ldrsb {
+		return 1
+	}
+	if op == N_ldrh || op == N_strh || op == N_ldrsh {
+		return 2
+	}
+	if op == N_ldrsw {
+		return 4
+	}
+	if regexes.test(regex(243, "^[xd]", ""), reg) {
+		return 8
+	}
+	return 4
+}
+
+pub func next_code = (int lines, int from, out int) {
+	var k = from
+	while k < strs.length(lines) {
+		const t = text_trim(strs.at(lines, k))
+		if t != "" && !t.starts_with("//") {
+			return k
+		}
+		k += 1
+	}
+	return -1
+}
+
+pub func mentions__build_aarch64_asm_addr_fold = (string line, string reg, out bool) {
+	return regexes.test(regexes.compile("\\b[xw]\{text_slice(reg, 1)}\\b", ""), line)
+}
+
+// Whether `line` may write `reg` (any view): conservatively, a mention in
+//  the destination position or any write-back/pair/call/flow.
+pub func may_write__build_aarch64_asm_addr_fold = (string line, string reg, out bool) {
+	const t = text_trim(line)
+	if regexes.test(regex(244, "^(bl|blr|svc)\\b", ""), t) {
+		return true
+	}
+	const m = regexes.exec(regex(245, "^\\w[\\w.]*\\s+([xw]\\d+)", ""), t)
+	const lent_m = LentStrs(id = m)
+	if m != 0 && text_slice(
+		strs.at(m, 1),
+		1,
+	) == text_slice(reg, 1) && !regexes.test(regex(246, "^(str|strb|strh|stur|stp|cmp|cmn|tst|ccmp|ccmn)\\b", ""), t) {
+		return true
+	}
+	var brief1 = LentStrs(id = 0)
+	if regexes.test(
+		regex(247, "^ldp\\b", ""),
+		t,
+	) && mentions__build_aarch64_asm_addr_fold(strs.at(brief1.hold(text_split(t, "[")), 0), reg) {
+		return true
+	}
+	if regexes.test(
+		regex(248, "!$|\\], #", ""),
+		t,
+	) && mentions__build_aarch64_asm_addr_fold(t, reg) {
+		return true
+	}
+	return false
+}
+
+// Whether `line` defines `reg` without reading it first.
+pub func overwrites_unread = (string line, string reg, out bool) {
+	const m = regexes.exec(PLAIN_DEF_RE, line)
+	const lent_m = LentStrs(id = m)
+	if m == 0 || strs.at(m, 3) != text_slice(reg, 1) {
+		return false
+	}
+	const rest = strs.at(m, 4).copy()
+	if regexes.test(regex(250, "!\\s*$|\\], #", ""), rest) {
+		return false
+	}
+	return !mentions__build_aarch64_asm_addr_fold(rest, reg)
+}
+
+pub func offset_ok = (int bytes, int k, string op, out bool) {
+	if k >= 0 && modulo(k, bytes) == 0 && exact_div(k, bytes) < 4096 {
+		return true
+	}
+	// Unscaled form (ldur/stur) for a misaligned or small negative offset.
+	return k >= (-256) && k <= 255 && !op.starts_with("ldrs")
+}
+
+pub func render_access = (
+	string indent_,
+	string op,
+	string reg,
+	string base,
+	int k,
+	int bytes,
+	out string
+) {
+	if k >= 0 && modulo(k, bytes) == 0 && exact_div(k, bytes) < 4096 {
+		return (if k == 0 -> "\{indent_}\{op} \{reg}, [\{base}]" else -> "\{indent_}\{op} \{reg}, [\{base}, #\{k}]")
+	}
+	const u = regexes.replace(
+		regex(252, "^str", ""),
+		regexes.replace(regex(251, "^ldr", ""), op, "ldur"),
+		"stur",
+	)
+	return "\{indent_}\{u} \{reg}, [\{base}, #\{k}]"
+}
+
+pub func fold_address_arithmetic = (string code_, out string) {
+	return join_lines(fold_address_arithmetic_lines(split_lines(code_)))
+}
+
+// fold_address_arithmetic over lines: returns `input` itself when nothing changed.
+pub func fold_address_arithmetic_lines = (int input, out int) {
+	if !addr_fold_on {
+		return input
+	}
+	if !lines_include(input, "add x") && !lines_include(input, "mov x") {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	var changed = false
+	var chunk_memo_ = Dict()
+	// Liveness is computed on the INPUT text: every rewrite here only
+	// removes reads of the folded registers, so "dead after" on the input
+	// stays true on the output.
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = strs.at(lines, i).copy()
+			// Form B: lsl + add + [xA].
+			const lm = regexes.exec(LSL_RE, t)
+			const lent_lm = LentStrs(id = lm)
+			if lm != 0 {
+				const xT = strs.at(lm, 1).copy()
+				const xI = strs.at(lm, 2).copy()
+				const sh_place = strs.place_at(lm, 3)
+				const sh = strs.text(sh_place).copy()
+				// `lsl x1, x1, #3` overwrote the index: nothing left to scale.
+				if xT == xI {
+					continue
+				}
+				const j = next_code(lines, i + 1)
+				if j < 0 {
+					continue
+				}
+				const am = regexes.exec(ADD_REG_RE, strs.at(lines, j).copy())
+				const lent_am = LentStrs(id = am)
+				if am == 0 {
+					continue
+				}
+				const xA = strs.at(am, 1).copy()
+				const s1 = strs.at(am, 2).copy()
+				const s2 = strs.at(am, 3).copy()
+				var xB = NO_STR.copy()
+				if s2 == xT && s1 != xT {
+					xB = s1.copy()
+				}
+				if s1 == xT && s2 != xT {
+					xB = s2.copy()
+				}
+				if !has_text(xB) {
+					continue
+				}
+				if xA == xI {
+					continue
+				}
+				const k = next_code(lines, j + 1)
+				if k < 0 {
+					continue
+				}
+				const m = regexes.exec(ACCESS_RE, strs.at(lines, k).copy())
+				const lent_m = LentStrs(id = m)
+				if m == 0 {
+					continue
+				}
+				const indent_ = strs.at(m, 1).copy()
+				const op_place = strs.place_at(m, 2)
+				const op = strs.text(op_place).copy()
+				const reg = strs.at(m, 3).copy()
+				const base = strs.at(m, 4).copy()
+				const off = strs.place_at(m, 5)
+				if base != xA || (off != 0 && off != N_0) {
+					continue
+				}
+				const bytes = access_bytes__build_aarch64_asm_addr_fold(op_place, reg)
+				if text_to_number(strs.text(sh_place)) != number_log2(bytes) && text_to_number(strs.text(sh_place)) != 0 {
+					continue
+				}
+				if text_to_number(strs.text(sh_place)) == 0 && bytes != 1 {
+					continue
+				}
+				const is_load = op.starts_with("ldr")
+				// A store reads its data register: it must not be xA (the add's
+				// result) or xT once those are folded away.
+				if !is_load && (text_slice(
+					reg,
+					1,
+				) == text_slice(xA, 1) || text_slice(reg, 1) == text_slice(xT, 1)) {
+					continue
+				}
+				const xa_dies = (is_load && text_slice(
+					reg,
+					1,
+				) == text_slice(xA, 1)) || fold_address_arithmetic_lines__dead_after(input, ref chunk_memo_, k, xA)
+				if !xa_dies {
+					continue
+				}
+				const lsl_text = (if sh_place == N_0 -> "[\{xB}, \{xI}]" else -> "[\{xB}, \{xI}, lsl #\{sh}]")
+				strs.set(lines, k, "\{indent_}\{op} \{reg}, \{lsl_text}")
+				strs.set_place(lines, j, 1)
+				if xT != xB && xT != xI && fold_address_arithmetic_lines__dead_after(
+					input,
+					ref chunk_memo_,
+					j,
+					xT,
+				) {
+					strs.set_place(lines, i, 1)
+				}
+				changed = true
+				i = k
+				continue
+			}
+			// Form A: add #k1 … ldr xA, [xA, #k2].
+			var m2 = regexes.exec(ADD_IMM_RE, t)
+			if m2 == 0 {
+				const mv_ = regexes.exec(MOV_REG_RE__build_aarch64_asm_addr_fold, t)
+				const lent_mv_ = LentStrs(id = mv_)
+				if mv_ != 0 {
+					m2 = strs.renew(
+						m2,
+						strs.of_places(
+							strs.place_at(mv_, 0),
+							strs.place_at(mv_, 1),
+							strs.place_at(mv_, 2),
+							strs.place_at(mv_, 3),
+							N_0,
+						),
+					)
+				}
+			}
+			if m2 == 0 {
+				continue
+			}
+			const xA2_place = strs.place_at(m2, 2)
+			const xA2 = strs.text(xA2_place).copy()
+			const xB2_place = strs.place_at(m2, 3)
+			const xB2 = strs.text(xB2_place).copy()
+			const k1s = strs.place_at(m2, 4)
+			// An address the next instruction overwrites without reading
+			// (`add x0, x29, #16` then `ldr x0, [x29, #16]`) is dead outright.
+			const n = next_code(lines, i + 1)
+			if n >= 0 && xA2 != xB2 && overwrites_unread(strs.at(lines, n).copy(), xA2) {
+				strs.set_place(lines, i, 1)
+				changed = true
+				continue
+			}
+			if xB2_place == N_sp || xA2 == xB2 || xB2_place == N_x29 {
+				continue
+			}
+			var k2 = i + 1
+			var steps = 0
+			var done = false
+			while k2 < strs.length(lines) && steps < 4 && !done {
+				const s = text_trim(strs.at(lines, k2))
+				if s == "" || s.starts_with("//") {
+					k2 += 1
+					continue
+				}
+				if regexes.test(
+					LABEL_RE__build_aarch64_asm_addr_fold,
+					s,
+				) || s.starts_with(".") || regexes.test(regex(253, "^(b|br|ret|cbz|cbnz|tbz|tbnz)\\b|^b\\.", ""), s) {
+					break
+				}
+				const am2 = regexes.exec(ACCESS_RE, strs.at(lines, k2).copy())
+				const lent_am2 = LentStrs(id = am2)
+				// The access through xA: a load that overwrites xA kills it on the
+				// spot; any other access needs xA dead after it (a store must not
+				// store xA itself).
+				const through = (if am2 != 0 && xA2_place == strs.place_at(
+					am2,
+					4,
+				) -> tri(((strs.place_at(am2, 2) != 0 && strs.at(am2, 2).starts_with("ldr")) && text_slice(strs.at(am2, 3), 1) == text_slice(xA2, 1)) || (text_slice(strs.at(am2, 3), 1) != text_slice(xA2, 1) && fold_address_arithmetic_lines__dead_after(input, ref chunk_memo_, k2, xA2))) else -> TRI_FALSE)
+				if am2 != 0 && through == TRI_TRUE {
+					const indent_2 = strs.at(am2, 1).copy()
+					const op2_place = strs.place_at(am2, 2)
+					const op2 = strs.text(op2_place).copy()
+					const reg2 = strs.at(am2, 3).copy()
+					const off2 = strs.place_at(am2, 5)
+					const k22 = (if off2 == 0 -> 0 else -> text_to_number(strs.text(off2)))
+					const total = text_to_number(strs.text(k1s)) + k22
+					const bytes2 = access_bytes__build_aarch64_asm_addr_fold(op2_place, reg2)
+					if offset_ok(bytes2, total, op2) {
+						strs.set(lines, k2, render_access(indent_2, op2, reg2, xB2, total, bytes2))
+						strs.set_place(lines, i, 1)
+						changed = true
+					}
+					done = true
+					break
+				}
+				if mentions__build_aarch64_asm_addr_fold(
+					s,
+					xA2,
+				) || may_write__build_aarch64_asm_addr_fold(s, xB2) {
+					break
+				}
+				steps += 1
+				k2 += 1
+			}
+
+		}
+	}
+	return (if changed -> lines else -> input)
+}
+
+pub func fold_address_arithmetic_lines__dead_after = (
+	int input,
+	ref Dict chunk_memo_,
+	int idx,
+	string reg,
+	out bool
+) {
+	var kept = NO_INT
+	const chunk = function_chunk_start(input, idx)
+	var entry = chunk_memo_.get_id(chunk)
+	if entry == 0 {
+		entry = analyze_function_at_lines(input, idx)
+		chunk_memo_.set_id(chunk, entry)
+	}
+	if entry == 0 {
+		return false
+	}
+	const f = idx - a_offset_rec_pool.at(entry).offset
+	if (if keep(
+		ref kept,
+		ints.number_at(analysis_pool.at((a_offset_rec_pool.at(entry).a as int)).line_block, f),
+	) != NO_INT -> kept else -> -1) < 0 {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	return !xw_live(
+		brief1.hold(live_before(
+			a_offset_rec_pool.at(entry).a,
+			analysis_pool.at((a_offset_rec_pool.at(entry).a as int)).live_in,
+			f,
+		)),
+		reg,
+	)
+}

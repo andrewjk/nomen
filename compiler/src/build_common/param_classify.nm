@@ -1,0 +1,67 @@
+import System
+import build_aarch64
+import check
+import check::utils
+import nodes
+import runtime
+
+// Classify how a parameter of the given (already backend-resolved) type
+// name is passed. The single source of the struct-vs-primitive,
+// pointer-count, and class-reference decisions shared by every C emission
+// site (free-function params, struct-method params, synthesized-constructor
+// params). The name resolution that PRECEDES this — self-param substitution,
+// heap `Array<T>` promotion, generic → monomorphized rewriting — is
+// per-call-site (each has its own context); this function starts from the
+// final name.
+pub func classify_param = (int type_, int type_name_, int flags, int table, out int) {
+	const struct_ = structs_named(status_pool.at(table).structs, type_name_).at_or(0, 0)
+	const trait_ = is_owning_ref_type__find(status_pool.at(table).traits, type_name_)
+	// A self param is struct-passed unless the struct is simple; a plain
+	// struct/trait param likewise. (For a simple struct the value is
+	// primitive-like — `c_type` spelling, no struct tag.)
+	const is_struct = (!(!param_classify_flags_pool.at(flags).is_self) || struct_ != 0 || trait_ != 0) && !struct_node_pool.at(struct_).is_simple_type
+	const is_simple_ = !(!struct_node_pool.at(struct_).is_simple_type)
+	const is_class = !(!node_extra_pool.at(struct_).is_class)
+	// A concrete enum is BY VALUE in C — an enum-with-data a tagged-union
+	// struct, a plain enum (and a bitset) a word: a `mv`/`var` param must not
+	// take the value-struct pointer convention (`T *value`), or the emitted
+	// body's `store_T(..., value)` and the caller's by-value argument
+	// disagree (`List<Color>.push`). Enums are never `is_struct` (the bare
+	// typedef name is the C type, not `struct Tag`).
+	const is_value_enum = classify_param__find(
+		status_pool.at(table).enums,
+		type_name_,
+	) != 0 || !(!specialize_function__some(status_pool.at(table).bitsets, type_name_))
+	// Pointer rules:
+	//   - struct / trait params: by reference
+	//   - `ref` / array params: by pointer (modifications propagate)
+	//   - `mv` on a SIMPLE type is by-value (the parser normalizes mv to
+	//     var+is_moved; for simple types that pointer is meaningless)
+	//   - `var` on a SIMPLE type is by-value too: the callee gets a mutable
+	//     local copy. Modifying it does not propagate to the caller (the
+	//     `ref` keyword is used for pass-by-reference).
+	const wants_pointer = is_struct || trait_ != 0 || !(!param_classify_flags_pool.at(flags).is_ref) || type_is_array(type_) == TRI_TRUE || (!is_simple_ && !is_value_enum && (param_classify_flags_pool.at(flags).declaration as int) == N_var)
+	const is_ref_class = !(!param_classify_flags_pool.at(flags).is_ref) && is_class && !param_classify_flags_pool.at(flags).is_self
+	const is_ref_trait = !(!param_classify_flags_pool.at(flags).is_ref) && trait_ != 0 && !param_classify_flags_pool.at(flags).is_self
+	return make_param_class(
+		struct_ = struct_,
+		trait_ = trait_,
+		is_struct = is_struct,
+		is_simple = is_simple_,
+		is_class = is_class,
+		is_ref_class = is_ref_class,
+		is_ref_trait = is_ref_trait,
+		wants_pointer = wants_pointer,
+	)
+}
+
+pub func classify_param__find = (int list, int type_name_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if type_name_ == (node_pool.at(e).name as int) && !node_extra_pool.at(e).is_generic {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

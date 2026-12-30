@@ -1,0 +1,166 @@
+import System
+import runtime
+
+// No weak-handle checks in a program that makes no weak handles.
+//
+// Every class destroy tests the WeakHandle registry before it runs
+// (emit_weak_invalidate_a64, frameless_wrapper_destroy):
+//
+//     Box_Node_destroy:
+//     adrp x9, ___nomen_weak_slots@PAGE
+//     add x9, x9, ___nomen_weak_slots@PAGEOFF
+//     ldr x9, [x9]
+//     cbz x9, .Lnoweak_Box_Node_destroy
+//     …                                      (the invalidate call)
+//     .Lnoweak_Box_Node_destroy:
+//     b Node_destroy
+//
+// The registry only exists once something registers a handle. In a whole
+// program where nothing does it stays NULL and the `cbz` is always taken, so
+// the lines from the `adrp` to the label go. A destroy left with nothing but
+// a jump is then called at its target: `bl Node_destroy`.
+//
+// The caller decides that nothing registers (registers_weak_handles over the
+// asm and all of the program's C); a split build keeps the checks, since its
+// other half may register. The C backend's counterpart is
+// drop_unneeded_weak_invalidates in build.ts.
+pub const SLOTS = "adrp x9, ___nomen_weak_slots@PAGE"
+pub var SKIP_RE__build_aarch64_asm_weak_guard = 0
+pub var JUMP_RE__build_aarch64_asm_weak_guard = 0
+pub var CALL_RE__build_aarch64_asm_weak_guard = 0
+
+pub func init_build_aarch64_asm_weak_guard = () {
+	SKIP_RE__build_aarch64_asm_weak_guard = regex(936, "^cbz x9, (\\.Lnoweak_([\\w.$]+))$", "")
+	JUMP_RE__build_aarch64_asm_weak_guard = regex(937, "^b ([A-Za-z_][\\w.$]*)$", "")
+	CALL_RE__build_aarch64_asm_weak_guard = regex(938, "^(\\s*)bl ([A-Za-z_][\\w.$]*)$", "")
+}
+
+pub func code__build_aarch64_asm_weak_guard = (string line, out string) {
+	return text_trim(regexes.replace(regex(51, "//.*$", ""), line, ""))
+}
+
+// Whether C or asm text registers a weak handle (its definition and
+//  declarations, `__nomen_weak_register(void *obj)`, don't count).
+pub func registers_weak_handles = (string text, out bool) {
+	return regexes.test(
+		regex(939, "__nomen_weak_register\\((?!void \\*obj\\))|bl _*nomen_weak_register\\b", ""),
+		text,
+	)
+}
+
+// Drops each guard, and calls the destroys that leaves as a jump at their
+//  target. Returns `input` itself when there is no guard.
+pub func drop_weak_guards_lines = (int input, out int) {
+	var kept = ""
+	var kept2 = ""
+	const out_ = strs.new()
+	var targets = Dict()
+	var changed = false
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			if code__build_aarch64_asm_weak_guard(strs.at(input, i)) != SLOTS {
+				strs.push_place(out_, strs.place_at(input, i))
+				continue
+			}
+			const skip = regexes.exec(
+				SKIP_RE__build_aarch64_asm_weak_guard,
+				code__build_aarch64_asm_weak_guard((if keep_some(
+					ref kept,
+					strs.at(input, i + 3),
+				) -> kept.copy() else -> "")),
+			)
+			const lent_skip = LentStrs(id = skip)
+			const end = (if skip != 0 -> drop_weak_guards_lines__find_index(
+				input,
+				i,
+				skip,
+			) else -> -1)
+			if skip == 0 || end < 0 {
+				strs.push_place(out_, strs.place_at(input, i))
+				continue
+			}
+			changed = true
+			i = end
+			// A jump right after the guard is the whole function only when nothing
+			// but the label and its exports came before the guard.
+			var next = end + 1
+			while next < strs.length(input) && code__build_aarch64_asm_weak_guard(strs.at(
+				input,
+				next,
+			)) == "" {
+				next += 1
+			}
+			const jump = regexes.exec(
+				JUMP_RE__build_aarch64_asm_weak_guard,
+				code__build_aarch64_asm_weak_guard((if keep_some(
+					ref kept2,
+					strs.at(input, next),
+				) -> kept2.copy() else -> "")),
+			)
+			const lent_jump = LentStrs(id = jump)
+			if jump == 0 {
+				continue
+			}
+			var above = strs.length(out_) - 1
+			while above >= 0 && regexes.test(
+				regex(940, "^$|^\\.globl | = ", ""),
+				code__build_aarch64_asm_weak_guard(strs.at(out_, above)),
+			) {
+				above -= 1
+			}
+			if above >= 0 && code__build_aarch64_asm_weak_guard(strs.at(
+				out_,
+				above,
+			)) == "\{strs.at(skip, 2)}:" {
+				targets.set_id(strs.place_at(skip, 2), strs.place_at(jump, 1))
+			}
+
+		}
+	}
+	if !changed {
+		return input
+	}
+	if targets.size() == 0 {
+		return out_
+	}
+	return drop_weak_guards_lines__map(out_, targets)
+}
+
+pub func drop_weak_guards_lines__find_index = (int list, int i2, int skip, out int) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		const k = i
+		if k > i2 && code__build_aarch64_asm_weak_guard(l) == "\{strs.at(skip, 1)}:" {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func drop_weak_guards_lines__map_each = (Dict targets, string l, out string) {
+	const m = regexes.exec(CALL_RE__build_aarch64_asm_weak_guard, l)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return l.copy()
+	}
+	var to = strs.at(m, 2).copy()
+	{
+		var hops = 0
+		while targets.has_id(strs.find_place(to)) && hops < targets.size(); hops += 1 {
+			to = strs.text(targets.get_id(strs.find_place(to))).copy()
+
+		}
+	}
+	return (if to == strs.at(m, 2) -> l.copy() else -> "\{strs.at(m, 1)}bl \{to}")
+}
+
+pub func drop_weak_guards_lines__map = (int list, Dict targets, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		strs.push(made, drop_weak_guards_lines__map_each(targets, strs.at(list, i).copy()))
+	}
+	return made
+}

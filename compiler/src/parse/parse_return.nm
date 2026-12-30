@@ -1,0 +1,51 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+pub func parse_return = (int status) {
+	const start = get_index(status)
+	const unused = accept("return", status)
+	var value = 0
+	// `=>` is the LAMBDA introducer — `return => expr` is not a spelling.
+	// Name the fix and recover as `return expr`.
+	const fat_arrow = (if peek_current(status) == "=>" -> get_index(status) else -> NO_INT)
+	if fat_arrow != NO_INT {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"arrow_introduces_lambda",
+			"'=>' introduces a lambda — write 'return expr'",
+			fat_arrow,
+		)
+		const unused2 = accept("=>", status)
+	}
+	if fat_arrow != NO_INT {
+		value = mixed.node(parse_expression(status))
+	} else {
+		const next = token_pool.at(ints.at(
+			parse_status_pool.at(status).tokens,
+			parse_status_pool.at(status).i,
+		)).value.copy()
+		if has_text(next) && next != "}" && next != ";" {
+			value = mixed.node(parse_expression(status))
+		}
+	}
+	const ret = new_return_node(start, mixed.as_node(value))
+	const unused3 = add_to_parent(ret, "Return statement", status)
+	{
+		var i = ints.length(parse_status_pool.at(status).stack) - 1
+		while i >= 0; i -= 1 {
+			if is_returning_node(mixed.node(ints.at(parse_status_pool.at(status).stack, i))) {
+				const returning = ints.at(parse_status_pool.at(status).stack, i)
+				put_node_has_return(returning, true)
+				if (node_pool.at(ints.at(
+					parse_status_pool.at(status).stack,
+					i,
+				)).node_type as int) == N_func {
+					break
+				}
+			}
+
+		}
+	}
+}

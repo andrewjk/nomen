@@ -1,0 +1,40 @@
+import System
+import runtime
+
+/**
+ * The major version of the Darwin kernel this runs on: macOS 14 has 23, and
+ * macOS 26 has 25. The product version is in a file; the kernel's isn't.
+ **/
+pub func darwin_version = (out int) {
+	const path = "/System/Library/CoreServices/SystemVersion.plist"
+	if !fs_exists(path) {
+		return 0
+	}
+	const text = fs_read_file(path)
+	const key = text.index_of("<key>ProductVersion</key>")
+	if key < 0 {
+		return 0
+	}
+	const rest = text_slice(text, key)
+	const at = rest.index_of("<string>")
+	const major = digits_value(text_slice(rest, at + 8), 10)
+	return if major >= 26 -> major - 1 else -> major + 9
+}
+
+/** The `file:` URL of an absolute path. **/
+pub func file_url = (string path, out string) {
+	const HEX = "0123456789ABCDEF"
+	var url = StringBuilder()
+	url.append_string_view("file://")
+	const length = path.length
+	for i of 0..length {
+		const c = path.char_code_at_or(i, 0)
+		const plain = (c >= 97 && c <= 122) || (c >= 64 && c <= 90) || (c >= 38 && c <= 59) || c == 33 || c == 36 || c == 61 || c == 95 || c == 126
+		if plain {
+			url.append_string_view(text_of_code(c))
+		} else {
+			url.append_string_view("%\{text_at(HEX, c >> 4)}\{text_at(HEX, c & 15)}")
+		}
+	}
+	return url.to_string()
+}

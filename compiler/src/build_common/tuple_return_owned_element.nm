@@ -1,0 +1,95 @@
+import System
+import runtime
+
+// Statically heap-producing call names (the normalization name set).
+pub func is_heap_producing_name = (string name, out bool) {
+	if name.starts_with("_string_interpolate_") {
+		return true
+	}
+	if name.ends_with("_to_string") && name != "string_to_string" {
+		return true
+	}
+	return false
+}
+
+// Whether a RETURN-position tuple-literal STRING element already owns a heap
+// buffer of its own, so the return boundary can leave it raw (normalization
+// skips it). Qualifying shapes:
+//
+//  - a bare local TRANSFERRED into the tuple (`mv`, or the last-use
+//    inference) whose buffer is genuinely heap — the callee's cleanup skips
+//    it, so the field owns the original allocation. A transferred RODATA
+//    local (a string literal on aarch64) does NOT qualify: the field would
+//    alias static storage and the caller's ownership would free static memory.
+//  - a free-call result whose callee is classified HEAP-returning (the
+//    scan's return-site heap producers, the name-based interpolation /
+//    `*_to_string` builtins, and `mv out string` signatures). A call to a
+//    BORROW-classified callee (a literal-returning function) does NOT own —
+//    treating it as owned made the field teardown free rodata
+//    (`var t = [1, make_str()]`).
+//  - a non-borrow container accessor/method result (methods normalize every
+//    string return to heap) and heap expressions (concat/repeat).
+//
+// Everything else (string literals, non-transferred locals, parameters,
+// borrow accessors such as `.at(0)`) must be strdup'd at the return so the
+// caller can uniformly own every string field of the returned tuple (see the
+// caller-side binding ownership).
+pub func tuple_return_owned_element = (
+	int element,
+	int context,
+	bool expr_owned = false,
+	out bool
+) {
+	// Backwards-compatible: a bare Set is the heap_strings set.
+	const ctx = (if mixed.is_map(context) -> make_status_heap_strings(heap_strings = mixed.as_ref(context)) else -> (if context != 0 -> mixed.as_object(
+		context,
+		REC_STATUS,
+	) else -> make_status()))
+	if (node_pool.at(element).node_type as int) == N_value {
+		const v = (if node_pool.at(element).value_text != 0 -> strs.text(node_pool.at(element).value_text).copy() else -> "")
+		if v == NO_STR {
+			return false
+		}
+		if v.starts_with("\"") {
+			return false
+		}
+		if !regexes.test(regex(61, "^[A-Za-z_]", ""), v) || v == "null" {
+			return false
+		}
+		return !(!node_shared_pool.at(element).is_moved) && !(!dicts.has_id(
+			status_pool.at(ctx).heap_strings,
+			strs.find_place(v),
+		))
+	}
+	// The C backend blanket-strdups every string return, so EVERY non-value
+	// expression element is already heap-owned there (its remit passes
+	// `expr_owned`).
+	if expr_owned {
+		return true
+	}
+	if (node_pool.at(element).node_type as int) == N_func_call {
+		const call = element
+		if is_heap_producing_name((if node_pool.at(call).name != 0 -> strs.text(node_pool.at(call).name).copy() else -> "")) {
+			return true
+		}
+		if function_node_pool.at(node_pool.at(call).resolved_function).returns_move {
+			return true
+		}
+		const label = emission_label((if node_pool.at(call).resolved_function != 0 -> (node_pool.at(call).resolved_function as int) else -> make_node_name(name = (node_pool.at(call).name as int))))
+		return !(!dicts.has_id(
+			status_pool.at(ctx).heap_returning_functions,
+			(if label != NO_STR -> strs.find_place(label) else -> 1),
+		))
+	}
+	if (node_pool.at(element).node_type as int) == N_op {
+		const op = element
+		return ((operation_node_pool.at(op).op as int) == N_840 || (operation_node_pool.at(op).op as int) == N_981) && (type_pool.at((node_pool.at(op).type_ as int)).name as int) == N_string
+	}
+	if (node_pool.at(element).node_type as int) == N_access {
+		// Methods normalize their string returns to heap, so a non-borrow
+		// accessor/method result is owned; the call-site borrow accessors
+		// (`.at`/`.first`/`.slice`/`load_*`) stay borrows.
+		return !is_string_borrow__build_common_string_return_analysis(element)
+	}
+	return false
+}

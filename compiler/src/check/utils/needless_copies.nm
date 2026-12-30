@@ -1,0 +1,756 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub var EXPRESSIONS = 0
+
+pub func init_needless_copies = () {
+	var brief1 = LentStrs(id = 0)
+	EXPRESSIONS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_access,
+			N_access_field,
+			N_access_func,
+			N_func_call,
+			N_op,
+			N_grouped,
+			N_array,
+			N_value,
+			N_range,
+			N_cast,
+			N_null_access,
+			N_index,
+			N_anon_struct,
+		)),
+	)
+}
+
+pub func find_needless_copies = (int func_, string source = NO_STR, mv out List<int>) {
+	const candidates = ints.with(ints.new(), if false -> 1 else -> 0)
+	const lent_candidates = LentInts(id = candidates)
+	const opaque = ints.with(ints.new(), if false -> 1 else -> 0)
+	const lent_opaque = LentInts(id = opaque)
+	walk__needless_copies(func_, func(int a0) {
+			find_needless_copies__each(candidates, opaque, a0)
+		})
+	if (ints.at(candidates, 0) != 1) || (ints.at(opaque, 0) == 1) {
+		return List<int>()
+	}
+	const body = new_function_body(func_)
+	var found_ = List<int>()
+	const int list = function_body_pool.at(body).entries
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const entry = ints.at(list, i)
+		if (node_pool.at((entry_pool.at(entry).node as int)).node_type as int) != N_declare {
+			continue
+		}
+		const copy_ = needless_copy(entry, body, source)
+		if copy_ != 0 {
+			found_.push(copy_)
+		}
+	}
+	return mv found_
+}
+
+pub func find_needless_copies__each = (int candidates, int opaque, int node) {
+	if (node_pool.at(node).node_type as int) == N_declare && copied_value(node) != 0 {
+		ints.set(candidates, 0, (if true -> 1 else -> 0))
+	}
+	// Its text can name anything.
+	if (node_pool.at(node).node_type as int) == N_raw || (node_pool.at(node).node_type as int) == N_unsafe {
+		ints.set(opaque, 0, (if true -> 1 else -> 0))
+	}
+}
+
+pub func new_function_body = (int func_, out int) {
+	const built = function_body_pool.add(FunctionBody())
+	function_body_pool.edit(built).entries = ints.brief(ints.new()) as int32
+	function_body_pool.edit(built).mentions = dicts.brief(dicts.new()) as int32
+	function_body_pool.edit(built).declares = dicts.brief(dicts.new()) as int32
+	function_body_pool.edit(built).links = dicts.brief(dicts.new()) as int32
+	function_body_pool.edit(built).params = tuple_sh_dict(init__map_6(
+		node_shared_pool.at(func_).params,
+		built,
+	)) as int32
+	const int list = node_shared_pool.at(func_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		function_body_add(built, stmt_)
+	}
+	const int list2 = function_body_pool.at(built).declares
+	var entry = dicts.next(list2, -1)
+	while entry >= 0; entry = dicts.next(list2, entry) {
+		const name = dicts.key_id(list2, entry)
+		const entries = dicts.value(list2, entry)
+		var i2 = 0
+		while i2 < ints.length(entries); i2 += 1 {
+			const parts_ = ints.at(entries, i2)
+			const int node = entry_pool.at(parts_).node
+			const int value = node_pool.at(node).value
+			const int type_ = node_pool.at(node).type_
+			if value == 0 || is_scalar__needless_copies(type_) {
+				continue
+			}
+			const list3 = borrowed_roots(value)
+			var i3 = 0
+			while i3 < list3.length; i3 += 1 {
+				const root = list3.at_or(i3, 0)
+				function_body_link(built, name, root)
+			}
+		}
+	}
+	return built
+}
+
+pub func init__map_6 = (int list, int built, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		made.push(new_tuple_sh(node_pool.at(p).name, p))
+	}
+	return mv made
+}
+
+// Every name that may share storage with `name`, itself included.
+pub func function_body_aliases = (int this, int name, mv out Dict) {
+	var out_ = dict_plus(Dict(), name)
+	var entry = out_.next(-1)
+	while entry >= 0; entry = out_.next(entry) {
+		const n = out_.key_id(entry)
+		const list = dicts.get_id(function_body_pool.at(this).links, n)
+		var entry2 = dicts.next(list, -1)
+		while entry2 >= 0; entry2 = dicts.next(list, entry2) {
+			const other = dicts.key_id(list, entry2)
+			out_.add_id(other)
+		}
+	}
+	return mv out_
+}
+
+pub func function_body_link = (int this, int a, int b) {
+	const list = list_of(strs.of_places(a, b), strs.of_places(b, a))
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const from = strs.place_at(parts_, 0)
+		const to = strs.place_at(parts_, 1)
+		if !dicts.has_id(function_body_pool.at(this).links, from) {
+			const unused = dicts.set_id(function_body_pool.at(this).links, from, dicts.new())
+		}
+		const unused2 = dicts.add_id(dicts.get_id(function_body_pool.at(this).links, from), to)
+	}
+}
+
+pub func function_body_add = (int this, int node, int parent = 0) {
+	const entry = make_entry(
+		node = node,
+		index = ints.length(function_body_pool.at(this).entries),
+		end = 0,
+		parent = parent,
+	)
+	ints.push(function_body_pool.at(this).entries, entry)
+	if (node_pool.at(node).node_type as int) == N_value {
+		push__needless_copies(
+			function_body_pool.at(this).mentions,
+			node_pool.at(node).value_text,
+			entry,
+		)
+	}
+	if (node_pool.at(node).node_type as int) == N_declare {
+		push__needless_copies(function_body_pool.at(this).declares, node_pool.at(node).name, entry)
+	}
+	const list = evaluation_order(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		function_body_add(this, child, entry)
+	}
+	entry_pool.edit(entry).end = ints.length(function_body_pool.at(this).entries)
+}
+
+pub func needless_copy = (int entry, int body, string source = NO_STR, out int) {
+	const int decl = entry_pool.at(entry).node
+	const copy_ = copied_value(decl)
+	if copy_ == 0 || node_pool.at(decl).start < 0 || node_pool.at(copy_).start < 0 {
+		return 0
+	}
+	if (node_pool.at(decl).declaration as int) != N_const && (node_pool.at(decl).declaration as int) != N_var {
+		return 0
+	}
+	const hoisted = strs.text(node_pool.at(decl).name).starts_with("_")
+	// What the copy was made from. `ps.at(0).copy()` reads a hoisted borrow.
+	const from = source_of(node_pool.at(copy_).target, body)
+	if from == 0 {
+		return 0
+	}
+	// The copy, and everything bound from it, within the block that holds it.
+	const block_end = (if entry_pool.at(entry_pool.at(entry).parent).end != NO_INT -> entry_pool.at(entry_pool.at(entry).parent).end else -> ints.length(function_body_pool.at(body).entries))
+	var uses = List<int>()
+	var names_ = dict_plus(Dict(), node_pool.at(decl).name)
+	var entry2 = names_.next(-1)
+	while entry2 >= 0; entry2 = names_.next(entry2) {
+		const name = names_.key_id(entry2)
+		const list = dicts.get_id(function_body_pool.at(body).mentions, name)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const use = ints.at(list, i)
+			if entry_pool.at(use).index <= entry_pool.at(entry).index || entry_pool.at(use).index >= block_end {
+				continue
+			}
+			uses.push(use)
+			const bound = enclosing_declare(use)
+			if bound == 0 || entry_pool.at(bound).index <= entry_pool.at(entry).index {
+				continue
+			}
+			const int d = entry_pool.at(bound).node
+			if !is_scalar__needless_copies(node_pool.at(d).type_) && borrowed_roots(node_pool.at(d).value).contains(name) {
+				names_.add_id(node_pool.at(d).name)
+			}
+		}
+	}
+	if uses.length == 0 {
+		return 0
+	}
+	// (A closure keeps what it captures, and can't capture a borrowed parameter.)
+	if needless_copy__some(uses) {
+		return 0
+	}
+	if needless_copy__some_2(names_.key_list(), decl, body) {
+		return 0
+	}
+	if copy_source_pool.at(from).root != 0 {
+		var brief1 = LentInts(id = 0)
+		const last = ints_max(brief1.hold(ints.from_list(needless_copy__map(uses, entry))))
+		var read_later_ = false
+		const list2 = function_body_aliases(body, copy_source_pool.at(from).root)
+		var entry3 = list2.next(-1)
+		while entry3 >= 0; entry3 = list2.next(entry3) {
+			const name2 = list2.key_id(entry3)
+			const list3 = dicts.get_id(function_body_pool.at(body).mentions, name2)
+			var i2 = 0
+			while i2 < ints.length(list3); i2 += 1 {
+				const use2 = ints.at(list3, i2)
+				if inside(use2, N_func) {
+					return 0
+				}
+				if entry_pool.at(use2).index < entry_pool.at(entry).end {
+					continue
+				}
+				read_later_ = true
+				if entry_pool.at(use2).index < last && !only_reads__needless_copies(use2, false) {
+					return 0
+				}
+			}
+		}
+		// A local's last use: the build moves it rather than copying it
+		// (last_use.ts), so there's nothing to save.
+		if !hoisted && !copy_source_pool.at(from).path && !read_later_ && !dicts.has_id(
+			function_body_pool.at(body).params,
+			copy_source_pool.at(from).root,
+		) {
+			if !inside(entry, N_for) && !inside(entry, N_while) {
+				return 0
+			}
+		}
+	}
+	const dot = node_pool.at(node_pool.at(copy_).access).start - 1
+	const text = text_slice(source, dot, dot + 7)
+	const what = (if copy_source_pool.at(from).root == 0 -> "a literal" else -> "'\{strs.text(copy_source_pool.at(from).root)}'")
+	const unchanged = (if copy_source_pool.at(from).root == 0 -> "" else -> ", and \{what} doesn't change while it's in use")
+	const instead = (if hoisted -> "drop the '.copy()'" else -> (if copy_source_pool.at(from).element -> "borrow it: 'ref \{strs.text(node_pool.at(decl).name)} = …' without the '.copy()'" else -> (if copy_source_pool.at(from).path -> "read it in place" else -> (if copy_source_pool.at(from).root == 0 -> "drop the '.copy()'" else -> "read \{what} itself"))))
+	return make_needless_copy(
+		start = node_pool.at(node_pool.at(copy_).access).start,
+		message = "This copy is only read\{unchanged} — \{instead}",
+		quick_fix = (if (hoisted || copy_source_pool.at(from).root == 0) && text == ".copy()" -> make_quick_fix_5(
+			title = N_3023,
+			replace_start = dot,
+			replace_end = dot + 7,
+			replace_text = 1,
+		) else -> 0),
+	)
+}
+
+pub func needless_copy__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const use = list.at_or(i, 0)
+		if inside(use, N_func) || !only_reads__needless_copies(use, true) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func needless_copy__some_2 = (List<int> list, int decl, int body, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const name = list.at_or(i, 0)
+		if name != (node_pool.at(decl).name as int) && !is_reader(name, body) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func needless_copy__map = (List<int> list, int entry, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const use = list.at_or(i, 0)
+		made.push(use_end(use, entry))
+	}
+	return mv made
+}
+
+// The `x.copy()` a declaration holds, when it makes a fresh deep copy.
+pub func copied_value = (int decl, out int) {
+	if (node_pool.at((node_pool.at(decl).value as int)).node_type as int) != N_access {
+		return 0
+	}
+	const int access = node_pool.at(decl).value
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_func {
+		return 0
+	}
+	const int call = node_pool.at(access).access
+	const int func_ = node_pool.at(call).resolved_function
+	if (node_pool.at(call).name as int) != N_copy || ints.length(node_shared_pool.at(call).params) != 0 || func_ == 0 {
+		return 0
+	}
+	// (A `copy` the user wrote may do more than copy.)
+	if !function_node_pool.at(func_).is_synthesized_copy && (node_shared_pool.at(func_).is_library as int) != TRI_TRUE {
+		return 0
+	}
+	if is_scalar__needless_copies(node_pool.at(decl).type_) && (type_pool.at((node_pool.at(decl).type_ as int)).name as int) != N_string {
+		return 0
+	}
+	return access
+}
+
+pub func source_of = (int target, int body, out int) {
+	var path = false
+	var element = false
+	var node = target
+	while true {
+		// A slice, or a value that may be null, isn't what its owner holds.
+		const int type_ = node_pool.at(node).type_
+		if type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+			return 0
+		}
+		if (node_pool.at(node).node_type as int) == N_access {
+			const int access = node_pool.at(node).access
+			const int inner = node_pool.at(access).type_
+			if type_is_view(inner) == TRI_TRUE || type_pool.at(inner).is_nullable {
+				return 0
+			}
+			switch {
+				case (node_pool.at(access).node_type as int) == N_access_func {
+					if !lends__needless_copies(access) {
+						return 0
+					}
+					// (`ref` can't bind a field, or an array's element.)
+					const int owner = node_pool.at((node_pool.at(node).target as int)).type_
+					if !path {
+						element = owner != 0 && type_is_array(owner) != TRI_TRUE
+					}
+				}
+				case (node_pool.at(access).node_type as int) != N_access_field {
+					return 0
+				}
+			}
+			path = true
+			node = (node_pool.at(node).target as int)
+			continue
+		}
+		if (node_pool.at(node).node_type as int) != N_value {
+			return 0
+		}
+		const int name_place = node_pool.at(node).value_text
+		const name = strs.text(name_place).copy()
+		if name.starts_with("\"") {
+			return make_copy_source_path_element(path = path, element = element)
+		}
+		if dicts.has_id(function_body_pool.at(body).params, name_place) {
+			const param = dicts.get_id(function_body_pool.at(body).params, name_place)
+			// Two `ref`s could reach the same value through a global.
+			if type_pool.at(node_pool.at(param).type_).is_ref && !parameter_node_pool.at(param).is_self_param {
+				return 0
+			}
+			if type_is_view(node_pool.at(param).type_) == TRI_TRUE || type_pool.at(node_pool.at(param).type_).is_nullable || parameter_node_pool.at(param).is_variadic {
+				return 0
+			}
+			return make_copy_source(root = name_place, path = path, element = element)
+		}
+		const decls = dicts.get_id(function_body_pool.at(body).declares, name_place)
+		if ints.length_or_none(decls) != 1 {
+			return 0
+		}
+		const int decl = entry_pool.at(ints.at(decls, 0)).node
+		if type_is_view(node_pool.at(decl).type_) == TRI_TRUE || type_pool.at(node_pool.at(decl).type_).is_nullable {
+			return 0
+		}
+		if name.starts_with("_recv_") && node_pool.at(decl).value != 0 && borrowed_roots(node_pool.at(decl).value).length != 0 {
+			node = (node_pool.at(decl).value as int)
+			continue
+		}
+		return make_copy_source(root = name_place, path = path, element = element)
+
+	}
+	return 0
+}
+
+// Whether a call hands out a borrow of its receiver without changing it.
+pub func lends__needless_copies = (int call, out bool) {
+	return !(!node_extra_pool.at(call).borrow_return) && !access_function_call_node_pool.at(call).owned_return && reads_receiver(call)
+}
+
+pub func reads_receiver = (int call, out bool) {
+	const self_ = bind_default_clone__find(node_shared_pool.at((node_pool.at(call).resolved_function as int)).params)
+	return self_ != 0 && (node_pool.at(self_).declaration as int) == N_const && !node_shared_pool.at(self_).is_moved && !type_pool.at(node_pool.at(self_).type_).is_ref
+}
+
+// The variables an expression borrows from; none for a fresh value.
+pub func borrowed_roots = (int value, mv out List<int>) {
+	if value == 0 {
+		return List<int>()
+	}
+	match (node_pool.at(value).node_type as int) {
+		case N_value {
+			return list_of(node_pool.at(value).value_text)
+		}
+		case N_access {
+			{
+				const int target = node_pool.at(value).target
+				const int access = node_pool.at(value).access
+				if (node_pool.at(access).node_type as int) == N_access_func {
+					const call = access
+					if node_pool.at(call).resolved_function != 0 && !may_borrow(
+						node_shared_pool.at((node_pool.at(call).resolved_function as int)).return_type,
+						call,
+					) {
+						return List<int>()
+					}
+					var brief1 = LentInts(id = 0)
+					return borrowed_roots__flat_map(brief1.hold(ints.extend(
+						ints.with(ints.new(), target),
+						node_shared_pool.at(call).params,
+					)))
+				}
+				return borrowed_roots(target)
+			}
+		}
+		case N_func_call {
+			{
+				const call2 = value
+				if node_pool.at(call2).resolved_function != 0 && !may_borrow(
+					node_shared_pool.at((node_pool.at(call2).resolved_function as int)).return_type,
+					call2,
+				) {
+					return List<int>()
+				}
+				return borrowed_roots__flat_map(node_shared_pool.at(call2).params)
+			}
+		}
+		case _ {
+			var brief2 = LentInts(id = 0)
+			return borrowed_roots__flat_map(brief2.hold(child_nodes(value)))
+		}
+	}
+	return List<int>()
+}
+
+pub func borrowed_roots__flat_map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		list_extend(ref made, borrowed_roots(ints.at(list, i)))
+	}
+	return mv made
+}
+
+// Whether a result can point into what the call was given.
+pub func may_borrow = (int type_, int call, out bool) {
+	if (node_pool.at(call).name as int) == N_copy {
+		return false
+	}
+	if node_extra_pool.at(call).borrow_return && !access_function_call_node_pool.at(call).owned_return {
+		return true
+	}
+	return !(is_scalar__needless_copies(type_) || (type_pool.at(type_).name as int) == N_string) || !(!type_pool.at(type_).is_ref) || type_is_view(type_) == TRI_TRUE
+}
+
+// Whether the statement or expression around a mention only reads it. `kept`
+// asks it of the copy, which also can't be given away: whoever takes it needs
+// its own.
+pub func only_reads__needless_copies = (int use, bool kept, out bool) {
+	var entry = use
+	while true {
+		const int node = entry_pool.at(entry).node
+		const int parent = entry_pool.at(entry).parent
+		if node_shared_pool.at(node).is_moved {
+			return false
+		}
+		if parent == 0 {
+			return true
+		}
+		const int outer = entry_pool.at(parent).node
+		match (node_pool.at(outer).node_type as int) {
+			case N_access {
+				{
+					const access = outer
+					if (node_pool.at(access).target as int) != node {
+						return false
+					}
+					switch {
+						case (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_func {
+							const int call = node_pool.at(access).access
+							if !reads_receiver(call) || starts_task(call) {
+								return false
+							}
+							if !may_borrow(
+								node_shared_pool.at((node_pool.at(call).resolved_function as int)).return_type,
+								call,
+							) {
+								return true
+							}
+						}
+						case (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+							return false
+						}
+					}
+					if is_scalar__needless_copies(node_pool.at((node_pool.at(access).access as int)).type_) {
+						return true
+					}
+				}
+			}
+			case N_func_call, N_access_func {
+				{
+					const call2 = outer
+					if !lends_argument(call2, node) {
+						return false
+					}
+					if !may_borrow(
+						node_shared_pool.at((node_pool.at(call2).resolved_function as int)).return_type,
+						call2,
+					) {
+						return true
+					}
+					// (The access around a method call: carry on from it.)
+					if (node_pool.at(outer).node_type as int) == N_access_func {
+						entry = (entry_pool.at(parent).parent as int)
+						continue
+					}
+				}
+			}
+			case N_grouped {
+			}
+			case N_op {
+				return is_scalar__needless_copies(node_pool.at(outer).type_) || (type_pool.at((node_pool.at(outer).type_ as int)).name as int) == N_string
+			}
+			case N_range, N_while {
+				return true
+			}
+			case N_for, N_block, N_branch {
+				// A statement of its own; a branch's value could be the block's.
+				return (node_pool.at(outer).node_type as int) != N_branch || (node_pool.at(node).node_type as int) != N_value
+			}
+			case N_if, N_switch {
+				return true
+			}
+			case N_match {
+				return !kept
+			}
+			case N_assign {
+				// A plain store of something that owns memory is an error, so what
+				// is left is a rebinding.
+				return false
+			}
+			case N_declare {
+				{
+					const decl = outer
+					if is_scalar__needless_copies(node_pool.at(decl).type_) {
+						return true
+					}
+					// A borrow of it, which the caller follows.
+					return (node_pool.at(decl).declaration as int) != N_mv && !((node_pool.at(decl).declaration as int) == N_ref && kept)
+				}
+			}
+			case _ {
+				return false
+			}
+		}
+		entry = parent
+
+	}
+	return false
+}
+
+// Whether `arg` goes to a plain parameter, which can only be read.
+pub func lends_argument = (int call, int arg, out bool) {
+	const int func_ = node_pool.at(call).resolved_function
+	const index = ints.index_of(node_shared_pool.at(call).params, arg)
+	if func_ == 0 || index < 0 || (node_pool.at(func_).name as int) == N_983 || starts_task(call) {
+		return false
+	}
+	if ints.includes(
+		node_extra_pool.at(call).move_param_indices,
+		index,
+	) || ints.includes(node_extra_pool.at(call).ref_param_indices, index) {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	const param = ints.at(
+		brief1.hold(copy_protocol_method__filter(node_shared_pool.at(func_).params)),
+		index,
+	)
+	if param == 0 || named_arg_slots__some(node_shared_pool.at(func_).params) {
+		return false
+	}
+	return (node_pool.at(param).declaration as int) == N_const && !node_shared_pool.at(param).is_moved && !type_pool.at(node_pool.at(param).type_).is_ref
+}
+
+// Whether what the call is given can outlive it, in a task.
+pub func starts_task = (int call, out bool) {
+	var kept = ""
+	const flags = call
+	const result = (if keep_some(
+		ref kept,
+		strs.text(type_pool.at((node_shared_pool.at((node_pool.at(call).resolved_function as int)).return_type as int)).name),
+	) -> kept.copy() else -> "")
+	return !(!function_call_node_pool.at(flags).is_thread_ctor) || !(!function_call_node_pool.at(flags).is_fiber_ctor) || !(!function_call_node_pool.at(flags).is_awaitable_ctor) || !(!access_function_call_node_pool.at(flags).is_nursery_spawn) || result.starts_with("Task")
+}
+
+// Whether a name bound from a copy is itself only a reader.
+pub func is_reader = (int name, int body, out bool) {
+	var kept = 0
+	var brief1 = LentInts(id = 0)
+	return is_reader__every((if keep(
+		ref kept,
+		dicts.get_id(function_body_pool.at(body).declares, name),
+	) != 0 -> kept else -> brief1.hold(ints.new())))
+}
+
+pub func is_reader__every_each = (int given, out bool) {
+	const int node = entry_pool.at(given).node
+	const int declaration = node_pool.at(node).declaration
+	return declaration == N_const || declaration == N_var
+}
+
+pub func is_reader__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(is_reader__every_each(ints.at(list, i))) {
+			return false
+		}
+	}
+	return true
+}
+
+// The index where a use is over: its whole expression, or the loop it's in.
+pub func use_end = (int use, int copy_, out int) {
+	var entry = use
+	while entry_pool.at(entry).parent != 0 && dicts.has_id(
+		EXPRESSIONS,
+		node_pool.at((entry_pool.at((entry_pool.at(entry).parent as int)).node as int)).node_type,
+	) {
+		entry = (entry_pool.at(entry).parent as int)
+	}
+	var end = entry_pool.at(entry).end
+	{
+		var int p = entry_pool.at(entry).parent
+		while p != 0 && p != (entry_pool.at(copy_).parent as int); p = (entry_pool.at(p).parent as int) {
+			if (node_pool.at((entry_pool.at(p).node as int)).node_type as int) == N_for || (node_pool.at((entry_pool.at(p).node as int)).node_type as int) == N_while {
+				end = entry_pool.at(p).end
+			}
+
+		}
+	}
+	return end
+}
+
+// A node's children, in the order they run.
+pub func evaluation_order = (int node, out int) {
+	const children = child_nodes(node)
+	if (node_pool.at(node).node_type as int) != N_assign {
+		return children
+	}
+	const int left_value = node_pool.at(node).left_value
+	return ints.with(ints.from_list(evaluation_order__filter(children, left_value)), left_value)
+}
+
+pub func evaluation_order__filter = (int list, int left_value, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if c != left_value {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func enclosing_declare = (int entry, out int) {
+	{
+		var int p = entry_pool.at(entry).parent
+		while p != 0; p = (entry_pool.at(p).parent as int) {
+			if (node_pool.at((entry_pool.at(p).node as int)).node_type as int) == N_declare {
+				return p
+			}
+			if !dicts.has_id(EXPRESSIONS, node_pool.at((entry_pool.at(p).node as int)).node_type) {
+				return 0
+			}
+
+		}
+	}
+	return 0
+}
+
+pub func inside = (int entry, int type_, out bool) {
+	{
+		var int p = entry_pool.at(entry).parent
+		while p != 0; p = (entry_pool.at(p).parent as int) {
+			if type_ == (node_pool.at((entry_pool.at(p).node as int)).node_type as int) {
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+pub func is_scalar__needless_copies = (int type_, out bool) {
+	return !(!has_name(type_pool.at(type_).name)) && (type_pool.at(type_).name as int) != N_string && strs.includes_place(
+		SIMPLE_TYPES,
+		type_pool.at(type_).name,
+	) && type_is_array(type_) != TRI_TRUE && !type_pool.at(type_).is_ref && type_is_view(type_) != TRI_TRUE
+}
+
+pub func push__needless_copies = (int map, int key, int value) {
+	const list = dicts.get_id(map, key)
+	if list != 0 {
+		ints.push(list, value)
+	} else {
+		const unused = dicts.set_id(map, key, ints.with(ints.new(), value))
+	}
+}
+
+pub func walk__needless_copies = (int root, func(int) visit_) {
+	var stack = list_of(root)
+	while stack.length != 0 {
+		const node = list_pop(ref stack)
+		visit_(node)
+		const list = child_nodes(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			stack.push(child)
+		}
+	}
+}

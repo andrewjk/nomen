@@ -1,694 +1,918 @@
 import System
+import runtime
 
-// Port of src/tokenize.ts.
-//
-// Differences from the original, all forced:
-// - Offsets are byte offsets, not UTF-16 code units.
-// - Characters are passed, not (input, index) pairs.
+pub var COMPOUND_SYMBOLS = 0
+pub var LONG_COMPOUND_SYMBOLS = 0
 
-pub mv struct Token {
-	pub mv string value
-	pub var int i
-	/** For `file_marker` tokens only: the path after `// file://`. **/
-	pub mv string file = ""
-	/** A string literal that reached a line break or EOF without closing. **/
-	pub var unterminated = false
+pub func init_tokenize = () {
+	COMPOUND_SYMBOLS = strs.of_places(
+		N_990,
+		N_991,
+		N_989,
+		N_987,
+		N_1024,
+		N_1023,
+		N_985,
+		N_984,
+		N_1057,
+		N_1169,
+		N_982,
+		N_995,
+		N_1056,
+		N_1058,
+		N_1132,
+		N_1133,
+		N_877,
+		N_1170,
+		N_1109,
+		N_1110,
+	)
+	LONG_COMPOUND_SYMBOLS = strs.of_places(N_1171, N_1172)
 }
 
-/**
- * A block comment's extent. `nested_at` is the first opener inside it, or -1;
- * `closed` is false when the input ended first.
- **/
-pub struct BlockComment {
-	pub var int start
-	pub var int end
-	pub var bool closed
-	pub var int nested_at
-}
-
-pub mv struct TokenizeStatus {
-	pub var i = 0
-	pub var start = 0
-	pub mv tokens = List<Token>()
-	/** Set by consume_string when the string it just scanned never closed. **/
-	pub var unterminated = false
-	pub mv block_comments = List<BlockComment>()
-}
-
-func is_long_compound_symbol = (char a, char b, char c, out bool) {
-	return a == '.' && b == '.' && (c == '.' || c == '=')
-}
-
-func is_compound_symbol = (char a, char b, out bool) {
-	return match a {
-		case '=' -> b == '=' || b == '>'
-		case '!' -> b == '=' || b == '!'
-		case '>' -> b == '=' || b == '>'
-		case '<' -> b == '=' || b == '<'
-		case '&' -> b == '&'
-		case '|' -> b == '|'
-		case '?' -> b == '?' || b == '.'
-		case '+' -> b == '='
-		case '-' -> b == '=' || b == '>'
-		case '*' -> b == '='
-		case '/' -> b == '='
-		case '%' -> b == '='
-		case '.' -> b == '.'
-		case ':' -> b == ':'
-		case _ -> false
-	}
-}
-
-pub func tokenize = (string input, bool preserve_source, mv out TokenizeStatus) {
-	var status = TokenizeStatus()
-	tokenize_into(input, preserve_source, ref status)
-	return status
-}
-
-func push_token = (ref TokenizeStatus status, string input, int start, int end, int at) {
-	status.tokens.push(Token(input.substring(start, end), at))
-}
-
-func tokenize_into = (string input, bool preserve_source, ref TokenizeStatus status) {
-	while status.i < input.length; status.i += 1 {
-		const c = char_at(input, status.i)
-		if is_word_char(c) {
-			continue
-		}
-		// A signed exponent with no decimal point (`1e-5`): the word so far is
-		// `1e`, so take the sign and its digits into the number.
-		if (c == '+' || c == '-') &&
-			is_exponent_prefix(input, status.start, status.i) &&
-			is_number_char(char_at(input, status.i + 1)) {
-			continue
-		}
-		// Add the previous word
-		if status.i > status.start {
-			push_token(ref status, input, status.start, status.i, status.start)
-		}
-
-		// Add the current symbol (and potentially a little more)
-		if is_whitespace_char(c) {
-			if preserve_source {
-				push_token(ref status, input, status.i, status.i + 1, status.start)
-			}
-			status.start = status.i + 1
-			continue
-		}
-		if c == '#' && is_raw_directive_at(input, status.i) {
-			tokenize_raw(input, ref status)
-			continue
-		}
-		tokenize_symbol(input, c, preserve_source, ref status)
-	}
-
-	// Add the last word
-	if input.length > status.start {
-		var value = input.substring(status.start, input.length)
-		if value.trim() != "" {
-			status.tokens.push(Token(mv value, status.start))
-		}
-	}
-}
-
-/**
- * `#raw`: the whole construct as tokens — `#`, `raw`, an optional argument
- * list, `{`, a `raw` marker, the BODY as one token, and `}`.
- **/
-func tokenize_raw = (string input, ref TokenizeStatus status) {
-	const directive_start = status.i
-	status.tokens.push(Token("#", directive_start))
-	status.tokens.push(Token("raw", directive_start + 1))
-	var k = skip_space(input, directive_start + 4)
-	if char_at(input, k) == '(' {
-		status.tokens.push(Token("(", k))
-		k += 1
-		while k < input.length && char_at(input, k) != ')' {
-			const c = char_at(input, k)
-			if is_whitespace_char(c) {
-				k += 1
-				continue
-			}
-			const from = k
-			switch {
-				case c == '"' {
-					// A plain literal: no interpolation can appear here.
-					k += 1
-					while k < input.length && char_at(input, k) != '"'; k += 1 {
-						if char_at(input, k) == '\\' {
-							k += 1
-						}
-					}
-					if k < input.length {
-						k += 1
-					}
+pub func tokenize = (string input, bool preserve_source = false, int block_comments = 0, out int) {
+	var kept = ""
+	const status = make_tokenize_status(
+		i = 0,
+		start = 0,
+		tokens = ints.new(),
+		block_comments = block_comments,
+	)
+	{
+		tokenize_status_pool.edit(status).i = 0
+		while tokenize_status_pool.at(status).i < input.length; tokenize_status_pool.edit(status).i += 1 {
+			if !is_word_char(input, tokenize_status_pool.at(status).i) {
+				// A signed exponent with no decimal point (`1e-5`): the word so far
+				// is `1e`, so take the sign and its digits into the number.
+				if (code_at(
+					input,
+					tokenize_status_pool.at(status).i,
+				) == 43 || code_at(input, tokenize_status_pool.at(status).i) == 45) && regexes.test(regex(132, "^\\d+[eE]$", ""), text_substring(input, tokenize_status_pool.at(status).start, tokenize_status_pool.at(status).i)) && is_number_char(input, tokenize_status_pool.at(status).i + 1) {
+					continue
 				}
-				case is_word_char(c) {
-					while k < input.length && is_word_char(char_at(input, k)); k += 1 {
-					}
+				// Add the previous word
+				if tokenize_status_pool.at(status).i > tokenize_status_pool.at(status).start {
+					const value = text_substring(
+						input,
+						tokenize_status_pool.at(status).start,
+						tokenize_status_pool.at(status).i,
+					)
+					ints.push(
+						tokenize_status_pool.at(status).tokens,
+						make_token_value_i(
+							value = value,
+							i = tokenize_status_pool.at(status).start,
+						),
+					)
 				}
-				case _ {
-					// `,`, or an unknown character for the parser to report.
-					k += 1
-				}
-			}
-			push_token(ref status, input, from, k, from)
-		}
-		if k < input.length {
-			status.tokens.push(Token(")", k))
-			k += 1
-		}
-	}
-	k = skip_space(input, k)
-	if char_at(input, k) == '{' {
-		status.tokens.push(Token("{", k))
-		const body_start = k + 1
-		const close = scan_raw_body_end(input, body_start)
-		status.tokens.push(Token("raw", body_start))
-		push_token(ref status, input, body_start, close, body_start)
-		if close < input.length {
-			status.tokens.push(Token("}", close))
-		}
-		status.i = close
-		status.start = status.i + 1
-		return
-	}
-	// No `{`: leave the opener tokens in place; parse_raw reports it.
-	status.i = k - 1
-	status.start = status.i + 1
-}
-
-func skip_space = (string input, int from, out int) {
-	var k = from
-	while k < input.length && is_whitespace_char(char_at(input, k)); k += 1 {
-	}
-	return k
-}
-
-/** One symbol, string, char literal, comment or signed number at `status.i`. **/
-func tokenize_symbol = (
-	string input,
-	char c,
-	bool preserve_source,
-	ref TokenizeStatus status,
-) {
-	const symbol_start = status.i
-	const next = char_at(input, status.i + 1)
-	var value = ""
-	switch {
-		case c == '"' {
-			// Process until the closing quote, including interpolations
-			const end = consume_string(input, ref status)
-			value = normalize_multiline_string(input.substring(status.i, end))
-			status.i = end - 1
-		}
-		case c == '\'' {
-			// A char literal. An escape pair or hex escape is one unit, left raw.
-			var k = status.i + 1
-			if char_at(input, k) == '\\' {
-				k += 1
-				if char_at(input, k) == 'x' {
-					k += 1
-					while k < input.length && is_hex_digit(char_at(input, k)); k += 1 {
+				// Add the current symbol (and potentially a little more)
+				if is_whitespace(text_at(input, tokenize_status_pool.at(status).i)) {
+					if preserve_source {
+						const value2 = text_at(input, tokenize_status_pool.at(status).i)
+						ints.push(
+							tokenize_status_pool.at(status).tokens,
+							make_token_value_i(
+								value = value2,
+								i = tokenize_status_pool.at(status).start,
+							),
+						)
 					}
 				} else {
-					k += 1
-				}
-			} else {
-				k += utf8_length(char_at(input, k))
-			}
-			if char_at(input, k) == '\'' {
-				value = input.substring(status.i, k + 1)
-				status.i = k
-			} else {
-				value = "'"
-			}
-		}
-		case c == '/' && next == '/' {
-			// `// file://<abs path>` at the start of a line attributes what
-			// follows to its file (docs/SCOPING.md).
-			if !preserve_source &&
-				(status.i == 0 || char_at(input, status.i - 1) == '\n') &&
-				input.substring(status.i, status.i + 10) == "// file://" {
-				const path_start = status.i + 10
-				var line_end = input.index_of_from("\n", path_start)
-				if line_end == -1 {
-					line_end = input.length
-				}
-				var marker = Token("file_marker", status.i)
-				marker.file = input.substring(path_start, line_end).trim()
-				status.tokens.push(mv marker)
-				status.i = line_end - 1
-				status.start = line_end
-				return
-			}
-			const end = consume_comment(input, status.i)
-			if !preserve_source {
-				status.i = end - 1
-				status.start = end
-				return
-			}
-			value = input.substring(status.i, end)
-			status.i = end - 1
-		}
-		case c == '/' && next == '*' {
-			const end = consume_block_comment(input, ref status)
-			if !preserve_source {
-				status.i = end - 1
-				status.start = end
-				return
-			}
-			value = input.substring(status.i, end)
-			status.i = end - 1
-		}
-		case is_long_compound_symbol(c, next, char_at(input, status.i + 2)) {
-			value = input.substring(status.i, status.i + 3)
-			status.i += 2
-		}
-		case is_compound_symbol(c, next) {
-			value = input.substring(status.i, status.i + 2)
-			status.i += 1
-		}
-		case c == '+' || c == '-' {
-			// It might be a sign, include any numbers afterwards
-			const j = scan_signed_number(input, status.i)
-			if j > status.i + 1 {
-				value = input.substring(status.i, j)
-				status.i = j - 1
-			} else {
-				value = input.substring(status.i, status.i + 1)
-			}
-		}
-		case c == '.' && is_digit(next) && last_token_is_number(status) {
-			// It's a float, add the decimal part to the previous token
-			const end = scan_fraction(input, status.i)
-			const last = status.tokens.length - 1
-			const joined = status.tokens.at_or_panic(last).value + input.substring(status.i, end)
-			const at = status.tokens.at_or_panic(last).i
-			status.tokens.set_or_panic(last, Token(mv joined, at))
-			status.start = end
-			status.i = end - 1
-			return
-		}
-		case c == '`' && next == '`' && char_at(input, status.i + 2) == '`' {
-			// LEGACY fence (retired): the scan keeps the stream in sync so the
-			// parser can point at the replacement.
-			value = "`"
-			const close = input.index_of_from("```", status.i + 1)
-			if close != -1 {
-				value = input.substring(status.i + 3, close)
-				status.i = close + 3
-			}
-			status.tokens.push(Token("raw_legacy", symbol_start))
-		}
-		case _ {
-			const length = utf8_length(c)
-			value = input.substring(status.i, status.i + length)
-			status.i += length - 1
-		}
-	}
-	var token = Token(mv value, symbol_start)
-	if status.unterminated {
-		token.unterminated = true
-		status.unterminated = false
-	}
-	status.tokens.push(mv token)
-	status.start = status.i + 1
-}
-
-/** The end of the signed literal whose sign is at `start` (`start + 1` if none). **/
-func scan_signed_number = (string input, int start, out int) {
-	var j = start + 1
-	// A sign may precede a hex/octal/binary literal: `-0xFF`, `+0b101`.
-	if char_at(input, j) == '0' {
-		const p = char_at(input, j + 1)
-		switch {
-			case p == 'x' || p == 'X' {
-				j += 2
-				while is_hex_char(char_at(input, j)); j += 1 {
-				}
-				return j
-			}
-			case p == 'o' || p == 'O' {
-				j += 2
-				while is_octal_char(char_at(input, j)); j += 1 {
-				}
-				return j
-			}
-			case p == 'b' || p == 'B' {
-				j += 2
-				while is_binary_char(char_at(input, j)); j += 1 {
-				}
-				return j
-			}
-		}
-	}
-	j = skip_number(input, j)
-	if char_at(input, j) == '.' && is_number_char(char_at(input, j + 1)) {
-		j = skip_number(input, j + 1)
-	}
-	// Scientific notation, with or without a decimal part
-	if j > start + 1 {
-		j = skip_exponent(input, j)
-	}
-	return j
-}
-
-/** The end of the `.123e-4` whose dot is at `dot`. **/
-func scan_fraction = (string input, int dot, out int) {
-	const end = skip_number(input, dot + 2)
-	const e = char_at(input, end)
-	if e != 'e' && e != 'E' {
-		return end
-	}
-	const after = char_at(input, end + 1)
-	if is_digit(after) {
-		return skip_number(input, end + 2)
-	}
-	if (after == '+' || after == '-') && is_digit(char_at(input, end + 2)) {
-		return skip_number(input, end + 3)
-	}
-	return end
-}
-
-func skip_number = (string input, int from, out int) {
-	var j = from
-	while is_number_char(char_at(input, j)); j += 1 {
-	}
-	return j
-}
-
-func skip_exponent = (string input, int from, out int) {
-	const e = char_at(input, from)
-	if e != 'e' && e != 'E' {
-		return from
-	}
-	const after = char_at(input, from + 1)
-	if is_number_char(after) {
-		return skip_number(input, from + 1)
-	}
-	if (after == '+' || after == '-') && is_number_char(char_at(input, from + 2)) {
-		return skip_number(input, from + 2)
-	}
-	return from
-}
-
-func last_token_is_number = (TokenizeStatus status, out bool) {
-	if status.tokens.length == 0 {
-		return false
-	}
-	return is_number(status.tokens.at_or_panic(status.tokens.length - 1).value)
-}
-
-func consume_string = (string input, ref TokenizeStatus status, out int) {
-	// Escape pairing: a backslash consumes the NEXT char as part of an escape
-	// pair, so `\\{` is not an interpolation and `\\"` does close the string.
-	var skip_next = false
-	// Whether a continuation line has made this a multiline string, whose last
-	// line may end without a closing quote.
-	var continued = false
-	var j = status.i + 1
-	while j < input.length; j += 1 {
-		const c = char_at(input, j)
-		switch {
-			case c == '\n' {
-				// A backslash right before a line break is not an escape here.
-				skip_next = false
-				const next_quote = find_next_line_quote(input, j + 1)
-				if next_quote == -1 {
-					if !continued {
-						status.unterminated = true
+					var value3 = text_at(input, tokenize_status_pool.at(status).i)
+					// `#raw` — a raw code block (C / assembly spliced verbatim).
+					// The tokenizer isolates the whole construct: `#`, `raw`, an
+					// optional `("dialect", "scope")` argument list tokenized
+					// normally, the opening `{`, a `raw` marker + the BODY as one
+					// token, and the closing `}`. The parser (parse_raw) consumes
+					// them. The body scan is brace-aware (strings/comments are
+					// stepped over — see src/raw_block.ts).
+					if value3 == "#" && is_raw_directive_at(
+						input,
+						tokenize_status_pool.at(status).i,
+					) {
+						const directive_start = tokenize_status_pool.at(status).i
+						ints.push(
+							tokenize_status_pool.at(status).tokens,
+							make_token_value_i(value = "#", i = directive_start),
+						)
+						ints.push(
+							tokenize_status_pool.at(status).tokens,
+							make_token_value_i(value = "raw", i = directive_start + 1),
+						)
+						var k = directive_start + 4
+						tokenize__skip_space(ref k, input)
+						if code_at(input, k) == 40 {
+							ints.push(
+								tokenize_status_pool.at(status).tokens,
+								make_token_value_i(value = "(", i = k),
+							)
+							k += 1
+							while k < input.length && code_at(input, k) != 41 {
+								if is_whitespace_char(input, k) {
+									k += 1
+									continue
+								}
+								if code_at(input, k) == 34 {
+									// A plain literal (`"c"`, `"file"`): no interpolation
+									// can appear in a #raw argument.
+									const quote_start = k
+									k += 1
+									while k < input.length && code_at(input, k) != 34 {
+										if code_at(input, k) == 92 {
+											k += 1
+										}
+										k += 1
+									}
+									if k < input.length {
+										k += 1
+									}
+									ints.push(
+										tokenize_status_pool.at(status).tokens,
+										make_token_value_i(
+											value = text_substring(input, quote_start, k),
+											i = quote_start,
+										),
+									)
+									continue
+								}
+								if code_at(input, k) == 44 {
+									ints.push(
+										tokenize_status_pool.at(status).tokens,
+										make_token_value_i(value = ",", i = k),
+									)
+									k += 1
+									continue
+								}
+								if is_word_char(input, k) {
+									const word_start = k
+									while k < input.length && is_word_char(input, k) {
+										k += 1
+									}
+									ints.push(
+										tokenize_status_pool.at(status).tokens,
+										make_token_value_i(
+											value = text_substring(input, word_start, k),
+											i = word_start,
+										),
+									)
+									continue
+								}
+								// Unknown argument character: let the parser report it
+								// via a token it can see rather than looping here.
+								ints.push(
+									tokenize_status_pool.at(status).tokens,
+									make_token_value_i(value = text_at(input, k), i = k),
+								)
+								k += 1
+							}
+							if k < input.length {
+								ints.push(
+									tokenize_status_pool.at(status).tokens,
+									make_token_value_i(value = ")", i = k),
+								)
+								k += 1
+							}
+						}
+						tokenize__skip_space(ref k, input)
+						if code_at(input, k) == 123 {
+							ints.push(
+								tokenize_status_pool.at(status).tokens,
+								make_token_value_i(value = "{", i = k),
+							)
+							const body_start = k + 1
+							const close = scan_raw_body_end(input, body_start)
+							const body = text_substring(input, body_start, close)
+							// The marker shares the body's offset, mirroring the
+							// historic fence marker the parser keys on.
+							ints.push(
+								tokenize_status_pool.at(status).tokens,
+								make_token_value_i(value = "raw", i = body_start),
+							)
+							ints.push(
+								tokenize_status_pool.at(status).tokens,
+								make_token_value_i(value = body, i = body_start),
+							)
+							if close < input.length {
+								ints.push(
+									tokenize_status_pool.at(status).tokens,
+									make_token_value_i(value = "}", i = close),
+								)
+							}
+							tokenize_status_pool.edit(status).i = close
+							tokenize_status_pool.edit(status).start = tokenize_status_pool.at(status).i + 1
+							continue
+						}
+						// No `{`: leave the opener tokens in place; parse_raw
+						// reports the missing brace.
+						tokenize_status_pool.edit(status).i = k - 1
+						tokenize_status_pool.edit(status).start = tokenize_status_pool.at(status).i + 1
+						continue
 					}
-					return j
+					// The symbol's own offset. `status.start` still names the last
+					// WORD's start here, so pushing with it stamped every
+					// word-adjacent symbol with the wrong position (a `)` right
+					// after `nothing` reported nothing's offset) — which left
+					// symbol-anchored errors and editor offsets one token behind.
+					const symbol_start = tokenize_status_pool.at(status).i
+					switch {
+						case value3 == "\"" {
+							// It's a string -- process until the next quote, including interpolations
+							const end = consume_string(input, status)
+							value3 = normalize_multiline_string(text_substring(
+								input,
+								tokenize_status_pool.at(status).i,
+								end,
+							))
+							tokenize_status_pool.edit(status).i = end - 1
+						}
+						case value3 == "'" {
+							// It's a char literal -- e.g. 'h'. An escape pair ('\\',
+							// '\n', '\'') or hex escape ('\xNN') is consumed as a
+							// unit and left raw for downstream decoding — the old
+							// fixed-width check mis-scanned any of those into stray
+							// backslash tokens.
+							var k2 = tokenize_status_pool.at(status).i + 1
+							if code_at(input, k2) == 92 {
+								k2 += 1
+								if code_at(input, k2) == 120 {
+									k2 += 1
+									while k2 < input.length && regexes.test(
+										regex(31, "[0-9a-fA-F]", ""),
+										text_at(input, k2),
+									) {
+										k2 += 1
+									}
+								} else {
+									k2 += 1
+								}
+							} else {
+								k2 += char_width(input, k2)
+							}
+							if code_at(input, k2) == 39 {
+								value3 = text_substring(
+									input,
+									tokenize_status_pool.at(status).i,
+									k2 + 1,
+								)
+								tokenize_status_pool.edit(status).i = k2
+							}
+						}
+						case value3 == "/" && code_at(
+							input,
+							tokenize_status_pool.at(status).i + 1,
+						) == 47 {
+							// A file marker (`// file://<abs path>`) at the start of a
+							// line: the joiner and the library builder inject one
+							// before each concatenated file's source, and the parser
+							// attributes every declaration to the file — and
+							// namespace — it came from (docs/SCOPING.md). Emit a
+							// marker token carrying the path instead of dropping the
+							// comment. The formatter (preserve_source) keeps it a
+							// plain comment.
+							if !preserve_source && (tokenize_status_pool.at(status).i == 0 || code_at(
+								input,
+								tokenize_status_pool.at(status).i - 1,
+							) == 10) && starts_with_at(input, "// file://", tokenize_status_pool.at(status).i) {
+								const path_start = tokenize_status_pool.at(status).i + "// file://".length
+								var line_end = input.index_of_from("\n", path_start)
+								if line_end == (-1) {
+									line_end = input.length
+								}
+								ints.push(
+									tokenize_status_pool.at(status).tokens,
+									make_token(
+										value = "file_marker",
+										i = tokenize_status_pool.at(status).i,
+										file = strs.place(text_trim(text_substring(
+											input,
+											path_start,
+											line_end,
+										))),
+									),
+								)
+								tokenize_status_pool.edit(status).i = line_end - 1
+								tokenize_status_pool.edit(status).start = line_end
+								continue
+							}
+							// It's a one-line comment -- process until the newline
+							const end2 = consume_comment(input, status)
+							if !preserve_source {
+								tokenize_status_pool.edit(status).i = end2 - 1
+								tokenize_status_pool.edit(status).start = tokenize_status_pool.at(status).i + 1
+								continue
+							}
+							value3 = text_substring(input, tokenize_status_pool.at(status).i, end2)
+							tokenize_status_pool.edit(status).i = end2 - 1
+						}
+						case value3 == "/" && code_at(
+							input,
+							tokenize_status_pool.at(status).i + 1,
+						) == 42 {
+							// It's a block comment -- process until the close, handling nested comments
+							const end3 = consume_block_comment(input, status)
+							if !preserve_source {
+								tokenize_status_pool.edit(status).i = end3 - 1
+								tokenize_status_pool.edit(status).start = tokenize_status_pool.at(status).i + 1
+								continue
+							}
+							value3 = text_substring(input, tokenize_status_pool.at(status).i, end3)
+							tokenize_status_pool.edit(status).i = end3 - 1
+						}
+						case strs.includes(
+							LONG_COMPOUND_SYMBOLS,
+							text_substring(
+								input,
+								tokenize_status_pool.at(status).i,
+								tokenize_status_pool.at(status).i + 3,
+							),
+						) {
+							// It's a compound symbol
+							value3 = text_substring(
+								input,
+								tokenize_status_pool.at(status).i,
+								tokenize_status_pool.at(status).i + 3,
+							)
+							tokenize_status_pool.edit(status).i += 2
+						}
+						case strs.includes(
+							COMPOUND_SYMBOLS,
+							text_substring(
+								input,
+								tokenize_status_pool.at(status).i,
+								tokenize_status_pool.at(status).i + 2,
+							),
+						) {
+							// It's a compound symbol
+							value3 = text_substring(
+								input,
+								tokenize_status_pool.at(status).i,
+								tokenize_status_pool.at(status).i + 2,
+							)
+							tokenize_status_pool.edit(status).i += 1
+						}
+						case value3 == "+" || value3 == "-" {
+							// It might be a sign, include any numbers afterwards
+							var j = tokenize_status_pool.at(status).i + 1
+							// A sign may precede a hex/octal/binary literal: `-0xFF`, `+0b101`.
+							const prefix = text_substring(input, j, j + 2)
+							switch {
+								case prefix == "0x" || prefix == "0X" {
+									j += 2
+									while j < input.length; j += 1 {
+										if !is_hex_char(input, j) {
+											break
+										}
+
+									}
+								}
+								case prefix == "0o" || prefix == "0O" {
+									j += 2
+									while j < input.length; j += 1 {
+										if !is_octal_char(input, j) {
+											break
+										}
+
+									}
+								}
+								case prefix == "0b" || prefix == "0B" {
+									j += 2
+									while j < input.length; j += 1 {
+										if !is_binary_char(input, j) {
+											break
+										}
+
+									}
+								}
+								case _ {
+									while j < input.length; j += 1 {
+										if !is_number_char(input, j) {
+											break
+										}
+
+									}
+									// Check for decimal part
+									if j < input.length && code_at(
+										input,
+										j,
+									) == 46 && (j + 1) < input.length && is_number_char(input, j + 1) {
+										j += 1
+										while j < input.length; j += 1 {
+											if !is_number_char(input, j) {
+												break
+											}
+
+										}
+									}
+									// Check for scientific notation (with or without a
+									// decimal part: `-2.5e-3`, `-1e5`)
+									if j > (tokenize_status_pool.at(status).i + 1) && j < input.length && (code_at(
+										input,
+										j,
+									) == 101 || code_at(input, j) == 69) && (j + 1) < input.length && (is_number_char(input, j + 1) || ((code_at(input, j + 1) == 43 || code_at(input, j + 1) == 45) && (j + 2) < input.length && is_number_char(input, j + 2))) {
+										j += 1
+										if code_at(input, j) == 43 || code_at(input, j) == 45 {
+											j += 1
+										}
+										while j < input.length; j += 1 {
+											if !is_number_char(input, j) {
+												break
+											}
+
+										}
+									}
+								}
+							}
+							if j > (tokenize_status_pool.at(status).i + 1) {
+								value3 = text_substring(input, tokenize_status_pool.at(status).i, j)
+								tokenize_status_pool.edit(status).i = j - 1
+							}
+						}
+						case value3 == "." && is_number__tokenize(text_at(
+							input,
+							tokenize_status_pool.at(status).i + 1,
+						)) && is_number__tokenize((if keep_some(ref kept, token_pool.at(ints.last(tokenize_status_pool.at(status).tokens)).value) -> kept.copy() else -> "")) {
+							// It's a float, add the decimal part to the previous token
+							const previous_token = ints.last(tokenize_status_pool.at(status).tokens)
+							var end4 = tokenize_status_pool.at(status).i + 2
+							{
+								var j2 = tokenize_status_pool.at(status).i + 2
+								while j2 < input.length; j2 += 1 {
+									if !is_number_char(input, j2) {
+										end4 = j2
+										break
+									}
+									end4 = j2 + 1
+
+								}
+							}
+							// Check for scientific notation: e/E followed by optional +/- and digits
+							if end4 < input.length && (code_at(
+								input,
+								end4,
+							) == 101 || code_at(input, end4) == 69) && (end4 + 1) < input.length && (is_number__tokenize(text_at(input, end4 + 1)) || ((code_at(input, end4 + 1) == 43 || code_at(input, end4 + 1) == 45) && (end4 + 2) < input.length && is_number__tokenize(text_at(input, end4 + 2)))) {
+								var exp_end = end4 + 2
+								if code_at(
+									input,
+									end4 + 1,
+								) == 43 || code_at(input, end4 + 1) == 45 {
+									exp_end = end4 + 3
+								}
+								{
+									var j3 = exp_end
+									while j3 < input.length; j3 += 1 {
+										if !is_number_char(input, j3) {
+											break
+										}
+										exp_end = j3 + 1
+
+									}
+								}
+								end4 = exp_end
+							}
+							const text_312 = text_substring(
+								input,
+								tokenize_status_pool.at(status).i,
+								end4,
+							)
+							token_pool.edit(previous_token).value += text_312
+							tokenize_status_pool.edit(status).start = end4
+							tokenize_status_pool.edit(status).i = end4 - 1
+							continue
+						}
+						case value3 == "`" && text_substring(
+							input,
+							tokenize_status_pool.at(status).i,
+							tokenize_status_pool.at(status).i + 3,
+						) == "```" {
+							// LEGACY fence (retired): ``` bodies became `#raw { … }`.
+							// The scan is kept so the stream stays in sync and the
+							// parser can point at the replacement; the marker value is
+							// distinct so nothing treats it as a real raw block.
+							{
+								var j4 = tokenize_status_pool.at(status).i + 1
+								while j4 < input.length; j4 += 1 {
+									if code_at(
+										input,
+										j4,
+									) == 96 && text_substring(input, j4, j4 + 3) == "```" {
+										value3 = text_substring(
+											input,
+											tokenize_status_pool.at(status).i + 3,
+											j4,
+										)
+										tokenize_status_pool.edit(status).i = j4 + 3
+										break
+									}
+
+								}
+							}
+							ints.push(
+								tokenize_status_pool.at(status).tokens,
+								make_token_value_i(value = "raw_legacy", i = symbol_start),
+							)
+						}
+					}
+					const token = make_token_value_i(value = value3, i = symbol_start)
+					if tokenize_status_pool.at(status).unterminated {
+						token_pool.edit(token).unterminated = true
+						tokenize_status_pool.edit(status).unterminated = false
+					}
+					ints.push(tokenize_status_pool.at(status).tokens, token)
 				}
-				continued = true
-				j = skip_space(input, next_quote + 1) - 1
+				tokenize_status_pool.edit(status).start = tokenize_status_pool.at(status).i + 1
 			}
-			case skip_next {
-				// The second half of an escape pair.
-				skip_next = false
+
+		}
+	}
+	// Add the last word
+	if input.length > tokenize_status_pool.at(status).start {
+		const value4 = text_substring(input, tokenize_status_pool.at(status).start, input.length)
+		if text_trim(value4) != "" {
+			ints.push(
+				tokenize_status_pool.at(status).tokens,
+				make_token_value_i(value = value4, i = tokenize_status_pool.at(status).start),
+			)
+		}
+	}
+	return tokenize_status_pool.at(status).tokens
+}
+
+pub func tokenize__skip_space = (ref int k, string input) {
+	while k < input.length && is_whitespace_char(input, k) {
+		k += 1
+	}
+}
+
+pub func consume_string = (string input, int status, out int) {
+	// Escape pairing: a backslash consumes the NEXT char as part of an escape
+	// pair (`\\`, `\n`, `\"`, ...). Without this, `\{` was misread as an
+	// interpolation start and `\\"` misread as an escaped closing quote —
+	// i.e. literal backslashes were hazardous. The pairing is tracked
+	// left-to-right: an odd run of N backslashes escapes its successor; the
+	// check `input[j + 1] === "{"` is therefore only reached when the
+	// backslash at j is itself NOT escaped.
+	var skip_next = false
+	// Whether a continuation line (one starting with `"`) has made this a
+	// multiline string, whose last line may end without a closing quote. A
+	// string that reaches a line break (or EOF) without one never closed.
+	var continued = false
+	{
+		var j = tokenize_status_pool.at(status).i + 1
+		while j < input.length; j += 1 {
+			switch {
+				case code_at(input, j) == 10 {
+					// A backslash immediately before a line break is not an escape
+					// here (keeps the historical multiline-continuation scan).
+					skip_next = false
+					const next_quote = find_next_line_quote(input, j + 1)
+					if next_quote != (-1) {
+						continued = true
+						var next = next_quote + 1
+						while next < input.length && is_whitespace_char(input, next) {
+							next += 1
+						}
+						j = next - 1
+					} else {
+						if !continued {
+							tokenize_status_pool.edit(status).unterminated = true
+						}
+						return j
+					}
+				}
+				case skip_next {
+					// The second half of an escape pair — consumed as a unit.
+					skip_next = false
+				}
+				case code_at(input, j) == 92 && code_at(input, j + 1) == 123 {
+					ints.push(
+						tokenize_status_pool.at(status).tokens,
+						make_token_value_i(
+							value = text_substring(input, tokenize_status_pool.at(status).i, j),
+							i = tokenize_status_pool.at(status).i,
+						),
+					)
+					tokenize_status_pool.edit(status).i = j
+					ints.push(
+						tokenize_status_pool.at(status).tokens,
+						make_token_value_i(value = "\\{", i = tokenize_status_pool.at(status).i),
+					)
+					const end = consume_interpolated_expression(
+						input,
+						tokenize_status_pool.at(status).i,
+					)
+					var fragment = text_substring(input, tokenize_status_pool.at(status).i + 2, end)
+					// A format spec (`\{expr:.2}`, `\{x:08x}`) rides after the
+					// expression's top-level `:`. Emit it as ONE raw token so the
+					// expression tokenizer never sees it (a bare `:` has no meaning in
+					// an expression, and `03`/`>8`/`.2` would mis-lex as literals or
+					// operators). The suffix must match the spec charset and run to
+					// the end of the fragment; anything else stays part of the
+					// expression (e.g. a lambda constraint's `:`).
+					const spec_at = find_format_spec_split(fragment)
+					var spec_token = 0
+					if spec_at != (-1) {
+						spec_token = make_token_value_i(
+							value = text_substring(fragment, spec_at),
+							i = (tokenize_status_pool.at(status).i + 2) + spec_at,
+						)
+						fragment = text_substring(fragment, 0, spec_at)
+					}
+					tokenize_status_pool.edit(status).i = tokenize_status_pool.at(status).i + 2
+					const list = tokenize(fragment)
+					var i = 0
+					while i < ints.length(list); i += 1 {
+						const subtoken = ints.at(list, i)
+						token_pool.edit(subtoken).i += tokenize_status_pool.at(status).i
+						ints.push(tokenize_status_pool.at(status).tokens, subtoken)
+					}
+					if spec_token != 0 {
+						ints.push(tokenize_status_pool.at(status).tokens, spec_token)
+					}
+					tokenize_status_pool.edit(status).i = end
+					ints.push(
+						tokenize_status_pool.at(status).tokens,
+						make_token_value_i(value = "}", i = tokenize_status_pool.at(status).i),
+					)
+					tokenize_status_pool.edit(status).i = tokenize_status_pool.at(status).i + 1
+					// Skip past the interpolation so the outer scan doesn't re-walk the
+					// expression body (which could contain `"` or `\n` and confuse the
+					// surrounding string scan).
+					j = end
+				}
+				case code_at(input, j) == 92 {
+					// Start of an escape pair — its successor is payload, so the
+					// next iteration skips it instead of scanning it.
+					skip_next = true
+				}
+				case code_at(input, j) == 34 {
+					return j + 1
+				}
 			}
-			case c == '\\' && char_at(input, j + 1) == '{' {
-				push_token(ref status, input, status.i, j, status.i)
-				status.i = j
-				status.tokens.push(Token("\\{", j))
-				const end = consume_interpolated_expression(input, j)
-				tokenize_interpolation(input.substring(j + 2, end), j + 2, ref status)
-				status.i = end
-				status.tokens.push(Token("}", end))
-				status.i = end + 1
-				// Skip past the interpolation so the scan doesn't re-walk it.
-				j = end
-			}
-			case c == '\\' {
-				skip_next = true
-			}
-			case c == '"' {
-				return j + 1
-			}
+
 		}
 	}
 	if !continued {
-		status.unterminated = true
+		tokenize_status_pool.edit(status).unterminated = true
 	}
-	// Unterminated at EOF: always move past the opening quote, or the main
-	// loop would re-enter here forever.
-	const last = input.length - 1
-	if last > status.i + 1 {
-		return last
-	}
-	return status.i + 1
+	// Unterminated at EOF: return one PAST the opening quote at minimum, so
+	// the tokenizer's `status.i = end - 1` advance always moves forward. A
+	// string whose opening quote sits at (or adjacent to) EOF otherwise
+	// returned its own index, and the main loop re-entered here forever —
+	// an infinite token run that ended in heap exhaustion.
+	return number_max(input.length - 1, tokenize_status_pool.at(status).i + 1)
 }
 
-/** The tokens of an interpolation body that starts at `offset`. **/
-func tokenize_interpolation = (string fragment, int offset, ref TokenizeStatus status) {
-	// A format spec (`\{expr:.2}`) is ONE raw token, so the expression
-	// tokenizer never sees it.
-	const spec_at = find_format_spec_split(fragment)
-	var expression_end = fragment.length
-	if spec_at != -1 {
-		expression_end = spec_at
-	}
-	var inner = tokenize(fragment.substring(0, expression_end), false)
-	for t of 0..inner.tokens.length {
-		var token = inner.tokens.at_or_panic(t).copy()
-		token.i += offset
-		status.tokens.push(mv token)
-	}
-	if spec_at != -1 {
-		push_token(ref status, fragment, spec_at, fragment.length, offset + spec_at)
-	}
-}
-
-func find_next_line_quote = (string input, int line_start, out int) {
+pub func find_next_line_quote = (string input, int line_start, out int) {
 	var k = line_start
-	while char_at(input, k) != '\n' && is_whitespace_char(char_at(input, k)); k += 1 {
+	while k < input.length && code_at(input, k) != 10 && is_whitespace_char(input, k) {
+		k += 1
 	}
-	if char_at(input, k) == '"' {
+	if k < input.length && code_at(input, k) == 34 {
 		return k
 	}
 	return -1
 }
 
-func consume_interpolated_expression = (string input, int i, out int) {
+pub func consume_interpolated_expression = (string input, int i, out int) {
 	var depth = 0
-	for j of i..input.length {
-		const c = char_at(input, j)
-		if c == '{' {
-			depth += 1
-		}
-		if c == '}' {
-			depth -= 1
-			if depth == 0 {
-				return j
+	{
+		var j = i
+		while j < input.length; j += 1 {
+			switch {
+				case code_at(input, j) == 123 {
+					depth += 1
+				}
+				case code_at(input, j) == 125 {
+					depth -= 1
+					if depth == 0 {
+						return j
+					}
+				}
 			}
+
 		}
 	}
 	return input.length - 1
 }
 
-/**
- * Index of the `:` starting a format spec in an interpolation body, or -1. The
- * spec runs to the end of the fragment, so the RIGHTMOST top-level `:` wins.
- **/
-func find_format_spec_split = (string fragment, out int) {
+// Index of the `:` starting a format spec in an interpolation body, or -1.
+//  The spec (if any) always runs to the end of the fragment, so the
+//  RIGHTMOST top-level `:` wins; colons inside string/char literals and
+//  parentheses/brackets are skipped. The parse layer validates the spec
+//  grammar — a top-level `:` has no other meaning in an expression, so any
+//  one found here is treated as a spec attempt and reported there.
+pub func find_format_spec_split = (string fragment, out int) {
 	var depth = 0
 	var candidate = -1
 	var in_string = false
 	var in_char = false
-	var j = 0
-	while j < fragment.length; j += 1 {
-		const c = char_at(fragment, j)
-		switch {
-			case in_string || in_char {
+	{
+		var j = 0
+		while j < fragment.length; j += 1 {
+			const c = text_at(fragment, j)
+			if in_string || in_char {
 				switch {
-					case c == '\\' {
+					case c == "\\" {
 						j += 1
 					}
-					case in_string && c == '"' {
+					case in_string && c == "\"" {
 						in_string = false
 					}
-					case in_char && c == '\'' {
+					case in_char && c == "'" {
 						in_char = false
 					}
 				}
+				continue
 			}
-			case c == '"' {
-				in_string = true
-			}
-			case c == '\'' {
-				in_char = true
-			}
-			case c == '(' || c == '[' {
-				depth += 1
-			}
-			case c == ')' || c == ']' {
-				depth -= 1
-			}
-			case c == ':' && depth == 0 {
-				// A `::` namespace separator is not a spec.
-				if char_at(fragment, j + 1) != ':' && char_at(fragment, j - 1) != ':' {
-					candidate = j
+			switch {
+				case c == "\"" {
+					in_string = true
+				}
+				case c == "'" {
+					in_char = true
+				}
+				case c == "(" || c == "[" {
+					depth += 1
+				}
+				case c == ")" || c == "]" {
+					depth -= 1
+				}
+				case c == ":" && depth == 0 {
+					// A `::` namespace separator (`Text::Regex.test(x)`), not a spec.
+					if code_at(fragment, j + 1) != 58 && code_at(fragment, j - 1) != 58 {
+						candidate = j
+					}
 				}
 			}
+
 		}
 	}
 	return candidate
 }
 
-func consume_comment = (string input, int i, out int) {
-	const end = input.index_of_from("\n", i + 1)
-	if end == -1 {
-		return last_char_start(input)
+pub func consume_comment = (string input, int status, out int) {
+	{
+		var j = tokenize_status_pool.at(status).i + 1
+		while j < input.length; j += 1 {
+			if code_at(input, j) == 10 {
+				return j
+			}
+
+		}
 	}
-	return end
+	return input.length - 1
 }
 
-/** The start of the last (possibly multi-byte) character. **/
-func last_char_start = (string input, out int) {
-	var i = input.length - 1
-	while i > 0 && is_continuation_byte(char_at(input, i)); i -= 1 {
-	}
-	return i
-}
-
-func is_continuation_byte = (char c, out bool) {
-	const code = c as int
-	return code >= 128 && code < 192
-}
-
-/** How many bytes the UTF-8 character starting with `c` takes. **/
-func utf8_length = (char c, out int) {
-	const code = c as int
-	return switch {
-		case code >= 240 -> 4
-		case code >= 224 -> 3
-		case code >= 192 -> 2
-		case _ -> 1
-	}
-}
-
-func consume_block_comment = (string input, ref TokenizeStatus status, out int) {
+pub func consume_block_comment = (string input, int status, out int) {
 	var depth = 0
-	var nested_at = -1
-	for j of status.i..input.length {
-		const c = char_at(input, j)
-		const next = char_at(input, j + 1)
-		if c == '/' && next == '*' {
-			if depth > 0 && nested_at == -1 {
-				nested_at = j
+	var nested_at = NO_INT
+	{
+		var j = tokenize_status_pool.at(status).i
+		while j < input.length; j += 1 {
+			switch {
+				case code_at(input, j) == 47 && code_at(input, j + 1) == 42 {
+					if depth > 0 && nested_at == NO_INT {
+						nested_at = j
+					}
+					depth += 1
+				}
+				case code_at(input, j) == 42 && code_at(input, j + 1) == 47 {
+					depth -= 1
+					if depth == 0 {
+						if tokenize_status_pool.at(status).block_comments != 0 {
+							ints.push(
+								tokenize_status_pool.at(status).block_comments,
+								make_block_comment(
+									start = tokenize_status_pool.at(status).i,
+									end = j + 2,
+									closed = true,
+									nested_at = nested_at,
+								),
+							)
+						}
+						return j + 2
+					}
+				}
 			}
-			depth += 1
-		}
-		if c == '*' && next == '/' {
-			depth -= 1
-			if depth == 0 {
-				status.block_comments.push(BlockComment(status.i, j + 2, true, nested_at))
-				return j + 2
-			}
+
 		}
 	}
-	status.block_comments.push(BlockComment(status.i, input.length, false, nested_at))
-	return last_char_start(input)
+	if tokenize_status_pool.at(status).block_comments != 0 {
+		ints.push(
+			tokenize_status_pool.at(status).block_comments,
+			make_block_comment(
+				start = tokenize_status_pool.at(status).i,
+				end = input.length,
+				closed = false,
+				nested_at = nested_at,
+			),
+		)
+	}
+	return input.length - 1
 }
 
-func normalize_multiline_string = (string value, out string) {
+//function is_word(input: string) {
+//  for (let i = 0; i < input.length; i++) {
+//    if (!is_word_char(input, i)) {
+//      return false;
+//    }
+//  }
+//  return true;
+//}
+pub func is_word_char = (string input, int i, out bool) {
+	const code_ = code_at(input, i)
+	return (code_ > 47 && code_ < 58) || (code_ > 64 && code_ < 91) || (code_ > 96 && code_ < 123) || code_ == 95
+}
+
+pub func is_number__tokenize = (string input, out bool) {
+	var start = 0
+	if code_at(input, 0) == 45 || code_at(input, 0) == 43 {
+		start = 1
+	}
+	if start >= input.length {
+		return false
+	}
+	// A valid number must start with an actual digit (0-9), not just an
+	// underscore — otherwise identifiers like `_0` are mistaken for numbers
+	// and `._0` after them is tokenized as a float extension.
+	if code_at(input, start) < 48 || code_at(input, start) > 57 {
+		return false
+	}
+	{
+		var i = start
+		while i < input.length; i += 1 {
+			if !is_number_char(input, i) {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+pub func is_number_char = (string input, int i, out bool) {
+	const code_ = code_at(input, i)
+	return (code_ > 47 && code_ < 58) || code_ == 95
+}
+
+pub func is_hex_char = (string input, int i, out bool) {
+	const code_ = code_at(input, i)
+	return (code_ > 47 && code_ < 58) || (code_ > 64 && code_ < 71) || (code_ > 96 && code_ < 103) || code_ == 95
+}
+
+pub func is_octal_char = (string input, int i, out bool) {
+	const code_ = code_at(input, i)
+	// 0-7
+	return (code_ > 47 && code_ < 56) || code_ == 95
+}
+
+pub func is_binary_char = (string input, int i, out bool) {
+	const code_ = code_at(input, i)
+	// 0-1
+	return code_ == 48 || code_ == 49 || code_ == 95
+}
+
+pub func normalize_multiline_string = (string value, out string) {
 	if !value.contains("\n") {
 		return value.copy()
 	}
-	var result = StringBuilder()
-	var first = true
-	for line of value.split("\n") {
-		if first {
-			first = false
-			result.append_string_view(line)
-			continue
-		}
-		result.append_char('\n')
-		const stripped = line.trim_start()
-		if stripped.starts_with("\"") {
-			result.append(stripped.substring(1, stripped.length))
-		} else {
-			result.append_string_view(line)
+	const lines = strs.take_places(text_split(value, "\n"))
+	if lines.length <= 1 {
+		return value.copy()
+	}
+	var result = strs.text(lines.at_or(0, 0)).copy()
+	{
+		var i = 1
+		while i < lines.length; i += 1 {
+			const stripped = text_trim_start(strs.text(lines.at_or(i, 0)))
+			if stripped.starts_with("\"") {
+				result += "\n" + text_substring(stripped, 1)
+			} else {
+				result += "\n" + strs.text(lines.at_or(i, 0))
+			}
+
 		}
 	}
 	if !result.ends_with("\"") {
-		result.append_char('"')
+		result += "\""
 	}
-	return result.to_string()
+	return result.copy()
 }
 
-/** Digits then a final `e`/`E`: the `1e` of `1e-5`. **/
-func is_exponent_prefix = (string input, int start, int end, out bool) {
-	if end - start < 2 {
-		return false
-	}
-	const last = char_at(input, end - 1)
-	if last != 'e' && last != 'E' {
-		return false
-	}
-	for i of start..end - 1 {
-		if !is_digit(char_at(input, i)) {
-			return false
+pub func is_whitespace = (string input, out bool) {
+	{
+		var i = 0
+		while i < input.length; i += 1 {
+			if !is_whitespace_char(input, i) {
+				return false
+			}
+
 		}
 	}
 	return true
 }
 
-pub inline func is_digit = (char c, out bool) => c >= '0' && c <= '9'
-
-pub func is_word_char = (char c, out bool) {
-	return is_digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+pub func is_whitespace_char = (string input, int i, out bool) {
+	const code_ = code_at(input, i)
+	return code_ == 32 || (code_ >= 9 && code_ <= 13)
 }
-
-pub func is_number = (string input, out bool) {
-	const first = char_at(input, 0)
-	var start = 0
-	if first == '-' || first == '+' {
-		start = 1
-	}
-	// Must start with a digit, so `_0` is an identifier.
-	if !is_digit(char_at(input, start)) {
-		return false
-	}
-	for i of start..input.length {
-		if !is_number_char(char_at(input, i)) {
-			return false
-		}
-	}
-	return true
-}
-
-pub inline func is_number_char = (char c, out bool) => is_digit(c) || c == '_'
-
-pub func is_hex_digit = (char c, out bool) {
-	return is_digit(c) || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')
-}
-
-func is_hex_char = (char c, out bool) => is_hex_digit(c) || c == '_'
-
-func is_octal_char = (char c, out bool) => (c >= '0' && c <= '7') || c == '_'
-
-func is_binary_char = (char c, out bool) => c == '0' || c == '1' || c == '_'
-
-pub inline func is_whitespace_char = (char c, out bool) => c == ' ' || (c >= '\t' && c <= '\r')

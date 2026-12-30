@@ -1,0 +1,503 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub var ARITHMETIC_OPS = 0
+pub var BOOL_OPS = 0
+
+pub func init_function_overload = () {
+	var brief1 = LentStrs(id = 0)
+	ARITHMETIC_OPS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_840,
+			N_841,
+			N_981,
+			N_992,
+			N_993,
+			N_1023,
+			N_1024,
+			N_1025,
+			N_1026,
+			N_1027,
+		)),
+	)
+	var brief2 = LentStrs(id = 0)
+	BOOL_OPS = add_strs(
+		dicts.new(),
+		brief2.hold(strs.of_places(N_990, N_991, N_988, N_989, N_986, N_987, N_985, N_984, N_1028)),
+	)
+}
+
+// The argument types overload resolution compares. An array literal isn't
+// typed until it's checked against the chosen parameter, so its type here
+// comes from its first element (`["a"]` is a `string` array); an empty `[]`
+// is an array of unknown element type, which fits any array parameter.
+pub func overload_arg_types = (int args, int status, mv out List<int>) {
+	return overload_arg_types__map(args, status)
+}
+
+pub func overload_arg_types__map_each = (int status, int arg, out int) {
+	var kept = 0
+	var kept2 = 0
+	var kept3 = 0
+	const type_ = type_from_value_node(arg, status)
+	if (node_pool.at(arg).node_type as int) == N_access && !has_name(type_pool.at(type_).name) {
+		return (if keep(ref kept, peek_access_type(arg, status)) != 0 -> kept else -> type_)
+	}
+	if ((node_pool.at(arg).node_type as int) == N_op || (node_pool.at(arg).node_type as int) == N_grouped) && !has_name(type_pool.at(type_).name) {
+		return (if keep(ref kept2, peek_operation_type(arg, status)) != 0 -> kept2 else -> type_)
+	}
+	if is_branch_expression(arg) && !has_name(type_pool.at(type_).name) {
+		return (if keep(ref kept3, peek_branch_type(arg, status)) != 0 -> kept3 else -> type_)
+	}
+	if (node_pool.at(arg).node_type as int) != N_array || has_name(type_pool.at(type_).name) {
+		return type_
+	}
+	const first = ints.at(array_values_node_pool.at(arg).values, 0)
+	const elem = (if first != 0 -> type_from_value_node(first, status) else -> 0)
+	const literal_ = new_type(
+		(if type_pool.at(elem).name != 0 -> (type_pool.at(elem).name as int) else -> 1),
+		false,
+		true,
+	)
+	return literal_
+}
+
+pub func overload_arg_types__map = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(overload_arg_types__map_each(status, ints.at(list, i)))
+	}
+	return mv made
+}
+
+// The type of a not-yet-checked `if`, `switch` or `match` argument, read from
+// the first arm whose value has one. Without it `sb.append(if am -> "AM" else
+// -> "PM")` fell to the last overload (`char`).
+pub func peek_branch_type = (int node, int status, out int) {
+	const int if_branch = if_else_node_pool.at(node).if_branch
+	const int cases = node_extra_pool.at(node).cases_list
+	const int else_branch = node_shared_pool.at(node).else_branch
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	const branches = list_with(
+		list_joined(
+			list_of(if_branch),
+			ints.to_list(brief2.hold(peek_branch_type__map((if cases != 0 -> cases else -> brief1.hold(ints.new()))))),
+		),
+		else_branch,
+	)
+	var i = 0
+	while i < branches.length; i += 1 {
+		const branch = branches.at_or(i, 0)
+		const last = ints.last(node_shared_pool.at(branch).statements)
+		if (node_pool.at(last).node_type as int) != N_let {
+			continue
+		}
+		const int value = node_pool.at(last).value
+		var brief3 = LentInts(id = 0)
+		const type_ = (if value != 0 -> overload_arg_types(
+			brief3.hold(ints.with(ints.new(), value)),
+			status,
+		).at_or(0, 0) else -> 0)
+		if has_name(type_pool.at(type_).name) {
+			return type_
+		}
+	}
+	return 0
+}
+
+pub func peek_branch_type__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		ints.push(made, node_extra_pool.at(c).branch)
+	}
+	return made
+}
+
+// The type of a not-yet-checked `a.field` / `a.method(...)` argument (an
+// access node is only typed once checked, after the overload is chosen),
+// read structurally from the receiver's struct: the field's declared type, or
+// the method's return type when every overload of that name agrees. Without
+// it `sb.append(v.text)` fell to the last overload (`char`). Undefined when
+// the receiver isn't a plain registered struct.
+pub func peek_access_type = (int node, int status, out int) {
+	const access = node
+	const target_type = (if (node_pool.at((node_pool.at(access).target as int)).node_type as int) == N_access -> peek_access_type(
+		node_pool.at(access).target,
+		status,
+	) else -> type_from_value_node(node_pool.at(access).target, status))
+	if !has_name(type_pool.at(target_type).name) || has_number(ints.length_or_none(type_pool.at(target_type).type_args)) || type_is_array(target_type) == TRI_TRUE {
+		return 0
+	}
+	const struct_ = peek_access_type__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(target_type).name,
+	))
+	if struct_ == 0 {
+		return 0
+	}
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+		const field = peek_access_type__find_2(node_extra_pool.at(struct_).fields, access)
+		if has_name(type_pool.at((node_pool.at(field).type_ as int)).name) {
+			return node_pool.at(field).type_
+		}
+		// The built-in `length` (strings carry no declared field for it).
+		return (if (node_pool.at((node_pool.at(access).access as int)).name as int) == N_length -> new_type(N_int) else -> 0)
+	}
+	const methods = peek_access_type__filter(node_extra_pool.at(struct_).functions, access)
+	const returns = peek_access_type__map(methods)
+	const lent_returns = LentInts(id = returns)
+	if ints.length(returns) == 0 || !has_name(type_pool.at(ints.at(returns, 0)).name) {
+		return 0
+	}
+	if peek_access_type__some(returns, returns) {
+		return 0
+	}
+	return ints.at(returns, 0)
+}
+
+pub func peek_access_type__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !node_extra_pool.at(s).is_generic {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func peek_access_type__find_2 = (int list, int access, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at((node_pool.at(access).access as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func peek_access_type__filter = (int list, int access, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at((node_pool.at(access).access as int)).name as int) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func peek_access_type__map = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		ints.push(made, node_shared_pool.at(f2).return_type)
+	}
+	return made
+}
+
+pub func peek_access_type__some = (int list, int returns, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		if (type_pool.at(r).name as int) != (type_pool.at(ints.at(
+			returns,
+			0,
+		)).name as int) || !(!has_number(ints.length_or_none(type_pool.at(r).type_args))) {
+			return true
+		}
+	}
+	return false
+}
+
+// The type of a not-yet-checked operation argument (an operation node is
+// only typed once checked, after the overload is chosen), read from its
+// operands: arithmetic takes its operands' type, a comparison is a `bool`.
+// Without it `sb.append(i - k)` fell to the last overload (`char`).
+pub func peek_operation_type = (int node, int status, out int) {
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		return peek_operation_type__peek(status, node_pool.at(node).value)
+	}
+	const op = node
+	if dicts.has_id(BOOL_OPS, operation_node_pool.at(op).op) {
+		return new_type(N_bool)
+	}
+	if (operation_node_pool.at(op).op as int) == N_1031 {
+		return peek_operation_type__peek(status, node_pool.at(op).left_value)
+	}
+	if !dicts.has_id(ARITHMETIC_OPS, operation_node_pool.at(op).op) {
+		return 0
+	}
+	const left = peek_operation_type__peek(status, node_pool.at(op).left_value)
+	const right = peek_operation_type__peek(status, node_pool.at(op).right_value)
+	if has_name(type_pool.at(left).name) && has_name(type_pool.at(right).name) && (type_pool.at(left).name as int) != (type_pool.at(right).name as int) {
+		return 0
+	}
+	const t = (if has_name(type_pool.at(left).name) -> left else -> right)
+	return (if has_name(type_pool.at(t).name) && type_is_array(t) != TRI_TRUE && !type_pool.at(t).is_nullable -> t else -> 0)
+}
+
+pub func peek_operation_type__peek = (int status, int n, out int) {
+	const t = type_from_value_node(n, status)
+	if has_name(type_pool.at(t).name) {
+		return t
+	}
+	if (node_pool.at(n).node_type as int) == N_access {
+		return peek_access_type(n, status)
+	}
+	if (node_pool.at(n).node_type as int) == N_op || (node_pool.at(n).node_type as int) == N_grouped {
+		return peek_operation_type(n, status)
+	}
+	return 0
+}
+
+pub func find_function_by_params = (
+	int functions,
+	string name,
+	List<int> arg_types,
+	int arg_names = 0,
+	out int
+) {
+	var kept = 0
+	// The private field-wise `#init` a synthesized `copy()` builds with is
+	// bound by that call directly (check_function_call_node), never by
+	// overload resolution.
+	const candidates = find_function_by_params__filter(functions, strs.find_place(name))
+	if candidates.length == 0 {
+		return 0
+	}
+	if candidates.length == 1 {
+		return candidates.at_or(0, 0)
+	}
+	// Named arguments: a candidate fits when every name is one of its
+	// parameters and its other parameters are filled by position or have
+	// defaults; argument types are compared against the slot each fills.
+	if has_named_args(arg_names) {
+		var fitting = List<int>()
+		var i = 0
+		while i < candidates.length; i += 1 {
+			const func_ = candidates.at_or(i, 0)
+			const params = copy_protocol_method__filter(node_shared_pool.at(func_).params)
+			const lent_params = LentInts(id = params)
+			const slots = named_arg_slots(params, arg_names, arg_types.length, name)
+			if mixed.kind_at(slots) == N_string {
+				continue
+			}
+			fitting.push(func_)
+			if find_function_by_params__every(
+				mixed.as_array(slots, KIND_NUMBER),
+				params,
+				arg_types,
+			) {
+				return func_
+			}
+		}
+		return (if keep(
+			ref kept,
+			fitting.at_or(0, 0),
+		) != 0 -> kept else -> candidates.at_or(candidates.length - 1, 0))
+	}
+	var i2 = 0
+	while i2 < candidates.length; i2 += 1 {
+		const func_2 = candidates.at_or(i2, 0)
+		const params2 = copy_protocol_method__filter(node_shared_pool.at(func_2).params)
+		const lent_params2 = LentInts(id = params2)
+		if ints.length(params2) != arg_types.length {
+			continue
+		}
+		var match_ = true
+		{
+			var i3 = 0
+			while i3 < ints.length(params2); i3 += 1 {
+				if !types_match(node_pool.at(ints.at(params2, i3)).type_, arg_types.at_or(i3, 0)) {
+					match_ = false
+					break
+				}
+
+			}
+		}
+		if match_ {
+			return func_2
+		}
+	}
+	// No exact match: an overload whose extra trailing parameters all have
+	// defaults fits a shorter call (`Label("q")` against
+	// `#init(string prefix, int n = 1)`); the call check fills the defaults.
+	var i4 = 0
+	while i4 < candidates.length; i4 += 1 {
+		const func_3 = candidates.at_or(i4, 0)
+		const params3 = copy_protocol_method__filter(node_shared_pool.at(func_3).params)
+		const lent_params3 = LentInts(id = params3)
+		if ints.length(params3) <= arg_types.length || named_arg_slots__some(params3) {
+			continue
+		}
+		var brief1 = LentStrs(id = 0)
+		if mixed.kind_at(named_arg_slots(
+			params3,
+			brief1.hold(strs.new()),
+			arg_types.length,
+			name,
+		)) == N_string {
+			continue
+		}
+		if find_function_by_params__every_2(arg_types, params3) {
+			return func_3
+		}
+	}
+	// Still nothing: prefer an overload whose arity fits, so the full
+	// argument check reports a type error against the right signature
+	// instead of "Too many parameters" against another one.
+	const same_arity = find_function_by_params__filter_2(candidates, arg_types)
+	if same_arity.length != 0 {
+		return same_arity.at_or(same_arity.length - 1, 0)
+	}
+	return candidates.at_or(candidates.length - 1, 0)
+}
+
+pub func find_function_by_params__filter = (int list, int name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if name == (node_pool.at(f2).name as int) && !function_node_pool.at(f2).is_copy_shell_init {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func find_function_by_params__every = (int list, int params, List<int> arg_types, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const slot = ints.number_at(list, i)
+		const i2 = i
+		if !(types_match(node_pool.at(ints.at(params, slot)).type_, arg_types.at_or(i2, 0))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func find_function_by_params__every_2 = (List<int> list, int params, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		const i2 = i
+		if !(types_match(node_pool.at(ints.at(params, i2)).type_, t)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func find_function_by_params__filter_2 = (
+	List<int> list,
+	List<int> arg_types,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		var brief1 = LentInts(id = 0)
+		if ints.length(brief1.hold(copy_protocol_method__filter(node_shared_pool.at(f2).params))) == arg_types.length {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func types_match = (int param_type, int arg_type, out bool) {
+	if arg_type == 0 {
+		return false
+	}
+	// An empty array literal (or one whose elements aren't typed yet).
+	if type_is_array(arg_type) == TRI_TRUE && !has_name(type_pool.at(arg_type).name) {
+		return type_is_array(param_type) == TRI_TRUE
+	}
+	if !has_name(type_pool.at(param_type).name) && !has_name(type_pool.at(arg_type).name) {
+		return true
+	}
+	if (type_pool.at(param_type).name as int) == (type_pool.at(arg_type).name as int) {
+		if type_is_array(param_type) == TRI_TRUE && type_is_array(arg_type) == TRI_TRUE {
+			// A heap `Array<T>` (or unsized) parameter takes any length; a
+			// fixed `T[n]` one compares literal lengths when both are known.
+			if type_is_array_heap(param_type) == TRI_TRUE || type_pool.at(param_type).length == 0 || type_pool.at(arg_type).length == 0 {
+				return true
+			}
+			const pl = any_value(mixed.node(type_pool.at(param_type).length))
+			const al = any_value(mixed.node(type_pool.at(arg_type).length))
+			return pl == 0 || al == 0 || "\{mixed.show(pl)}" == "\{mixed.show(al)}"
+		}
+		return type_is_array(param_type) == type_is_array(arg_type)
+	}
+	return false
+}
+
+pub func is_overloaded = (int struct_, int func_name, out bool) {
+	// The copy shell has its own label (mangled_label) and is never resolved
+	// by overloading, so it doesn't make a written `#init` overloaded: that
+	// `#init` keeps its plain `<Struct>_init` label wherever it's called from.
+	return is_overloaded__filter(node_extra_pool.at(struct_).functions, func_name).length > 1
+}
+
+pub func is_overloaded__filter = (int list, int func_name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if func_name == (node_pool.at(f2).name as int) && !function_node_pool.at(f2).is_copy_shell_init {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func sanitize_label = (string name, out string) {
+	return regexes.replace(regex(60, "#", "g"), name, "")
+}
+
+pub func mangled_label = (int func_, string struct_name, out string) {
+	// The private field-wise `#init` a synthesized `copy()` builds with
+	// (copy_synthesis) has its own label: its parameter types may match a
+	// written `#init`'s exactly. (`<Struct>__…` — a method label is
+	// `<Struct>_<name>`, and an `#init` overload's `<Struct>_init__<types>`.)
+	if function_node_pool.at(func_).is_copy_shell_init {
+		return "\{struct_name}__copy_init"
+	}
+	const non_self = copy_protocol_method__filter(node_shared_pool.at(func_).params)
+	const lent_non_self = LentInts(id = non_self)
+	const func_name = sanitize_label(strs.text(node_pool.at(func_).name))
+	if function_node_pool.at(func_).keeps_plain_label {
+		return "\{struct_name}_\{func_name}"
+	}
+	if ints.length(non_self) == 0 {
+		return "\{struct_name}_\{func_name}\{(if function_node_pool.at(func_).is_extension -> "__" else -> "")}"
+	}
+	const suffix = strs.join_places(mangled_label__map(non_self), "_")
+	// A DOUBLE underscore separates the method name from its parameter types:
+	// a single `_` makes an overloaded `append(string)` spell exactly like a
+	// distinct method named `append_string` (`Struct_append_string`), a real
+	// collision (StringBuilder.append vs StringBuilder.append_string).
+	return "\{struct_name}_\{func_name}__\{suffix}"
+}
+
+pub func mangled_label__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		made.push((if has_name(type_pool.at((node_pool.at(p).type_ as int)).name) -> (type_pool.at((node_pool.at(p).type_ as int)).name as int) else -> N_any))
+	}
+	return mv made
+}

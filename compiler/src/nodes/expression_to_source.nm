@@ -1,0 +1,121 @@
+import System
+import runtime
+
+// How tightly each operator that a constraint may use binds.
+pub var PRECEDENCE = 0
+
+pub func init_expression_to_source = () {
+	PRECEDENCE = dicts.of_pairs(
+		N_984,
+		1,
+		N_985,
+		2,
+		N_986,
+		3,
+		N_987,
+		3,
+		N_988,
+		3,
+		N_989,
+		3,
+		N_990,
+		3,
+		N_991,
+		3,
+		N_840,
+		4,
+		N_841,
+		4,
+		N_981,
+		5,
+		N_992,
+		5,
+		N_993,
+		5,
+	)
+}
+
+// Render a constraint expression AST back to a source-like string.
+pub func expression_to_source = (int node, out string) {
+	var kept = NO_INT
+	if node == 0 {
+		return ""
+	}
+	if (node_pool.at(node).node_type as int) == N_value {
+		return strs.text(node_pool.at(node).value_text).copy()
+	}
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		return "(\{expression_to_source(node_pool.at(node).value)})"
+	}
+	if (node_pool.at(node).node_type as int) == N_func_call {
+		return call_source(node)
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const access = node
+		const target = expression_to_source(node_pool.at(access).target)
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+			const name = strs.text(node_pool.at((node_pool.at(access).access as int)).name).copy()
+			return (if has_text(target) -> "\{target}.\{name}" else -> name.copy())
+		}
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_func {
+			const call = call_source(node_pool.at(access).access)
+			return (if has_text(target) -> "\{target}.\{call}" else -> call.copy())
+		}
+		return target.copy()
+	}
+	if (node_pool.at(node).node_type as int) == N_cast {
+		const int value = node_pool.at(node).value
+		const int target_type = cast_node_pool.at(node).target_type
+		return "\{expression_to_source(value)} as \{strs.text(type_pool.at(target_type).name)}"
+	}
+	if (node_pool.at(node).node_type as int) == N_op {
+		const int op_place = operation_node_pool.at(node).op
+		const op = strs.text(op_place).copy()
+		const int left_value = node_pool.at(node).left_value
+		const int right_value = node_pool.at(node).right_value
+		if op_place == N_1028 {
+			return "!\{expression_to_source(right_value)}"
+		}
+		if op_place == N_1031 {
+			return "-\{expression_to_source(right_value)}"
+		}
+		// (The parser drops a constraint's parentheses, so put back the ones that count.)
+		const own = (if keep(
+			ref kept,
+			dicts.number_id(PRECEDENCE, op_place),
+		) != NO_INT -> kept else -> 6)
+		return "\{expression_to_source__side(op_place, own, left_value, false)} \{op} \{expression_to_source__side(op_place, own, right_value, true)}"
+	}
+	return ""
+}
+
+pub func expression_to_source__side = (int op, int own, int value, bool is_right, out string) {
+	var kept = NO_INT
+	const text = expression_to_source(value)
+	if (node_pool.at(value).node_type as int) == N_cast {
+		return "(\{text})"
+	}
+	if (node_pool.at(value).node_type as int) != N_op {
+		return text.copy()
+	}
+	const inner = (if keep(
+		ref kept,
+		dicts.number_id(PRECEDENCE, operation_node_pool.at(value).op),
+	) != NO_INT -> kept else -> 6)
+	const joins = op == N_985 || op == N_984
+	return (if inner < own || (inner == own && is_right && !joins) -> "(\{text})" else -> text.copy())
+}
+
+pub func call_source = (int call, out string) {
+	var brief1 = LentInts(id = 0)
+	return "\{strs.text(node_pool.at(call).name)}(\{strs.join_places(call_source__map((if node_shared_pool.at(call).params != 0 -> (node_shared_pool.at(call).params as int) else -> brief1.hold(ints.new()))), ", ")})"
+}
+
+pub func call_source__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(strs.place(expression_to_source(ints.at(list, i))))
+	}
+	return mv made
+}

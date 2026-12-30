@@ -1,0 +1,295 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+// The string paths of a tuple struct: its string fields, and those of the
+// tuples nested in it (`[[int, string], string]` → `_0._1`, `_1`). A tuple
+// owns its strings path by path (C's `heap_string_fields` keys
+// `<local>.<path>`, aarch64's `heap_string_tuple_fields` offsets).
+pub func tuple_string_paths = (int struct_name, int status, out int) {
+	const st = branching_join__find_2(structs_named(status_pool.at(status).structs, struct_name))
+	if st == 0 {
+		return strs.new()
+	}
+	const paths_ = strs.new()
+	const int list = node_extra_pool.at(st).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f = ints.at(list, i)
+		const int t = node_pool.at(f).type_
+		if type_pool.at(t).is_ref || type_is_view(t) == TRI_TRUE || type_is_array(t) == TRI_TRUE || type_pool.at(t).is_nullable {
+			continue
+		}
+		switch {
+			case (type_pool.at(t).name as int) == N_string {
+				strs.push_place(paths_, node_pool.at(f).name)
+			}
+			case (type_pool.at(t).name != 0 && strs.text(type_pool.at(t).name).starts_with("_Tuple_")) && struct_name != (type_pool.at(t).name as int) {
+				const list2 = tuple_string_paths(type_pool.at(t).name, status)
+				const lent_list2 = LentStrs(id = list2)
+				var i2 = 0
+				while i2 < strs.length(list2); i2 += 1 {
+					const inner = strs.at(list2, i2).copy()
+					strs.push(paths_, "\{strs.text(node_pool.at(f).name)}.\{inner}")
+				}
+			}
+		}
+	}
+	return paths_
+}
+
+// `r !! fallback` yielding a tuple that holds strings: the binding owns every
+// string path, on both arms. Returns those paths, or undefined when the type
+// isn't a tuple with strings.
+pub func tuple_join_string_fields = (int type_, int status, out int) {
+	if !(type_pool.at(type_).name != 0 && strs.text(type_pool.at(type_).name).starts_with("_Tuple_")) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return 0
+	}
+	const paths_ = tuple_string_paths(type_pool.at(type_).name, status)
+	return (if strs.length(paths_) != 0 -> paths_ else -> 0)
+}
+
+// Whether `value` hands over an owned string at `path` (empty: `value` is
+// the string itself): a tuple literal by its element, nested literals by
+// theirs; a call's or `!!` join's result owns everything; a moved local
+// what it recorded; a variable's value nothing (its owner keeps it).
+pub func owns_path = (int value, int path, int ctx, out bool) {
+	var v = value
+	while (node_pool.at(v).node_type as int) == N_grouped {
+		v = (node_pool.at(v).value as int)
+	}
+	if strs.length(path) == 0 {
+		if owns_context_pool.at(ctx).moved_owns && (node_pool.at(v).node_type as int) == N_value && node_shared_pool.at(v).is_moved {
+			return true
+		}
+		return tuple_return_owned_element(
+			v,
+			owns_context_pool.at(ctx).heap_strings,
+			(if owns_context_pool.at(ctx).expr_owned != 0 -> (owns_context_pool.at(ctx).expr_owned as int) == TRI_TRUE else -> true),
+		)
+	}
+	match (node_pool.at(v).node_type as int) {
+		case N_func_call {
+			{
+				const call = v
+				if !(if node_pool.at(call).name != 0 -> strs.text(node_pool.at(call).name).copy() else -> "").starts_with("_Tuple_") {
+					return is_producer_call(mixed.node(v))
+				}
+				const element = ints.at(
+					node_shared_pool.at(call).params,
+					digits_value(regexes.replace(regex(62, "^_", ""), strs.at(path, 0), ""), 10),
+				)
+				var brief1 = LentStrs(id = 0)
+				return element != 0 && owns_path(element, brief1.hold(strs.slice(path, 1)), ctx)
+			}
+		}
+		case N_op {
+			return (operation_node_pool.at(v).op as int) == N_982 || is_producer_call(mixed.node(v))
+		}
+		case N_if, N_match, N_switch {
+			return true
+		}
+		case N_value {
+			{
+				const named_ = v
+				if value_node_pool.at(named_).moves_payload || value_node_pool.at(named_).takes_temp {
+					return true
+				}
+				if !node_shared_pool.at(named_).is_moved || owns_context_pool.at(ctx).recorded == 0 {
+					return false
+				}
+				return call_held_s_d(
+					owns_context_pool.at(ctx).recorded,
+					strs.text(node_pool.at(named_).value_text).copy(),
+				).has_id(strs.find_place(strs.join(path, ".")))
+			}
+		}
+		case _ {
+			return is_producer_call(mixed.node(v))
+		}
+	}
+	return false
+}
+
+// The paths of a fresh tuple value (a call's result, a literal) that it
+// hands over owned: everything for a call, and for a literal the paths
+// whose element owns its string (see owns_path). `moved_owns` as for
+// tuple_join_arm_copies.
+pub func tuple_owned_paths = (
+	int value,
+	int paths_,
+	int heap_strings,
+	bool moved_owns = false,
+	bool expr_owned = true,
+	out int
+) {
+	const ctx = make_owns_context(
+		heap_strings = heap_strings,
+		moved_owns = moved_owns,
+		expr_owned = tri(expr_owned),
+	)
+	return tuple_owned_paths__filter(paths_, value, ctx)
+}
+
+pub func tuple_owned_paths__filter = (int list, int value, int ctx, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const p = strs.at(list, i).copy()
+		var brief1 = LentStrs(id = 0)
+		if owns_path(value, brief1.hold(text_split(p, ".")), ctx) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// The string paths `arm` of a `!!` must copy (see tuple_join_string_fields):
+// none for a call's result or a hidden temp it takes over, the paths of a tuple literal whose element
+// doesn't already own its string, and every path of a variable's value.
+// `moved_owns`: a moved string always hands over an owned buffer (the C
+// backend, where every string local owns its buffer and isn't listed in
+// `heap_strings`).
+pub func tuple_join_arm_copies = (
+	int arm,
+	int fields,
+	int heap_strings,
+	bool moved_owns = false,
+	out int
+) {
+	if takes_temp(mixed.node(arm)) {
+		return strs.brief(strs.new())
+	}
+	if (node_pool.at(arm).node_type as int) == N_value {
+		return fields
+	}
+	const ctx = make_owns_context_heap_strings_moved_owns(
+		heap_strings = mixed.map(heap_strings, KIND_TEXT),
+		moved_owns = moved_owns,
+	)
+	return tuple_join_arm_copies__filter(fields, arm, ctx)
+}
+
+pub func tuple_join_arm_copies__filter = (int list, int arm, int ctx, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const f2 = strs.at(list, i).copy()
+		var brief1 = LentStrs(id = 0)
+		if !owns_path(arm, brief1.hold(text_split(f2, ".")), ctx) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// The string paths a store of `value` into a tuple that owns every string
+// path must copy: what the value doesn't hand over. A branch's arms and a
+// `!!` join copy for themselves; a match binding whose payload the match
+// hands out (`moves_payload`) hands over everything; a moved tuple local
+// the paths its owner had recorded as owned (`recorded`); any other
+// variable nothing (its owner keeps its own).
+pub func tuple_store_copies = (
+	int value,
+	int fields,
+	int heap_strings,
+	int recorded,
+	bool moved_owns = false,
+	out int
+) {
+	const ctx = make_owns_context_2(
+		heap_strings = mixed.map(heap_strings, KIND_TEXT),
+		recorded = recorded,
+		moved_owns = moved_owns,
+	)
+	return tuple_store_copies__filter(fields, value, ctx)
+}
+
+pub func tuple_store_copies__filter = (int list, int value, int ctx, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const f2 = strs.at(list, i).copy()
+		var brief1 = LentStrs(id = 0)
+		if !owns_path(value, brief1.hold(text_split(f2, ".")), ctx) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// The string fields of a tuple local that owns all of them, or undefined
+// when it keeps the per-field records (only the fields its initializer
+// handed over are its own). A local owns every field when stores into it
+// could otherwise leave it owning some fields on one path and not another:
+// a `var` the function assigns as a whole later, and a local a branch
+// (`match`, `if`, `switch`) yields into. Each store then copies what its
+// value doesn't hand over (tuple_store_copies).
+pub func tuple_local_owned_fields = (int decl, int status, out int) {
+	if strs.text(node_pool.at(decl).name).starts_with("_tuple_dst_") || node_pool.at(decl).value == 0 {
+		return 0
+	}
+	if (node_pool.at(decl).declaration as int) != N_var && (node_pool.at(decl).declaration as int) != N_const {
+		return 0
+	}
+	const fields = tuple_join_string_fields(node_pool.at(decl).type_, status)
+	if fields == 0 {
+		return 0
+	}
+	var int init = node_pool.at(decl).value
+	while (node_pool.at(init).node_type as int) == N_grouped {
+		init = (node_pool.at(init).value as int)
+	}
+	if init != 0 && ((node_pool.at(init).node_type as int) == N_if || (node_pool.at(init).node_type as int) == N_match || (node_pool.at(init).node_type as int) == N_switch) {
+		return fields
+	}
+	const int func_ = status_pool.at(status).current_function
+	if (node_pool.at(decl).declaration as int) == N_var && func_ != 0 && is_whole_assigned(
+		func_,
+		node_pool.at(decl).name,
+	) {
+		return fields
+	}
+	return 0
+}
+
+// The string paths a tuple-literal enum payload (`.ok([4, "x4"])`) must
+// copy: the case ctor takes a tuple as is and its payload freer frees every
+// path, so what the literal doesn't own (a literal, a borrow) is copied —
+// the return boundary's rule. Not a literal: none.
+pub func tuple_literal_payload_copies = (int arg, int status, mv out List<int>) {
+	if (node_pool.at(arg).node_type as int) != N_func_call {
+		return List<int>()
+	}
+	const name = (if node_pool.at(arg).name != 0 -> strs.text(node_pool.at(arg).name).copy() else -> "")
+	if !name.starts_with("_Tuple_") {
+		return List<int>()
+	}
+	const paths_ = tuple_string_paths(strs.find_place(name), status)
+	const lent_paths_ = LentStrs(id = paths_)
+	var brief1 = LentStrs(id = 0)
+	const owned = dict_plus_all(
+		Dict(),
+		strs.places(brief1.hold(tuple_owned_paths(
+			arg,
+			paths_,
+			mixed.object(status, REC_STATUS),
+			false,
+			false,
+		))),
+	)
+	return tuple_literal_payload_copies__filter(paths_, owned)
+}
+
+pub func tuple_literal_payload_copies__filter = (int list, Dict owned, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const p = strs.place_at(list, i)
+		if !owned.has_id(p) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}

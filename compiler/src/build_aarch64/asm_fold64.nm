@@ -1,0 +1,581 @@
+import System
+import build_common
+import runtime
+
+pub var fold64_on = false
+pub var MASK64__build_aarch64_asm_fold64 = 0
+pub var MASK16__build_aarch64_asm_fold64 = 0
+// The chunk-chain forms expand_large_mov_immediates emits (decimal
+//  immediates, `lsl` chunk position on every movk link). The operand parser
+//  absorbs the `lsl` qualifier into the immediate, so the bit position is
+//  re-extracted from the text.
+pub var MOVZ_RE = 0
+pub var MOVN_RE = 0
+pub var MOVK_RE = 0
+pub var INDENT_RE = 0
+// Guard for the pathological scan-past-the-function case (a function whose
+//  body never rets): the pc-relative literal reach is ±1 MB, and the pool
+//  must sit within it of every load it serves. 100k lines of worst-case
+//  8-byte instructions stays comfortably inside.
+pub const MAX_POOL_DISTANCE_LINES = 100000
+
+pub func init_build_aarch64_asm_fold64 = () {
+	fold64_on = true
+	MASK64__build_aarch64_asm_fold64 = big_sub(big_shl(big("1"), big("64")), big("1"))
+	MASK16__build_aarch64_asm_fold64 = big("0xffff")
+	MOVZ_RE = regex(479, "^(\\s*)movz (x\\d+|w\\d+), #(\\d+)$", "")
+	MOVN_RE = regex(480, "^(\\s*)movn (x\\d+|w\\d+), #(\\d+)$", "")
+	MOVK_RE = regex(481, "^(\\s*)movk (x\\d+|w\\d+), #(\\d+), lsl #(\\d+)$", "")
+	INDENT_RE = regex(272, "^\\s*", "")
+}
+
+pub func fold64_enabled = (out bool) {
+	return fold64_on
+}
+
+pub func set_fold64_enabled = (bool enabled_) {
+	fold64_on = enabled_
+}
+
+pub func classify = (int lines, out int) {
+	var brief1 = LentInts(id = 0)
+	const parsed = live_after_lines__map(brief1.hold(ints.of_length(strs.length(lines), 0)))
+	const kind = classify__map(ints.take_list(ints.of_length(strs.length(lines), 0)))
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			switch {
+				case t == "" || t.starts_with("//") {
+					strs.set_place(kind, i, N_blank)
+					ints.set(parsed, i, 0)
+				}
+				case t.starts_with(".") || t.ends_with(":") || is_alias_line(t) {
+					// Label, directive, or alias: a control-flow/data boundary no
+					// fold may cross.
+					strs.set_place(kind, i, N_hard)
+					ints.set(parsed, i, 0)
+				}
+				case _ {
+					ints.set(
+						parsed,
+						i,
+						parse_asm_instruction_shared(strs.at(lines, i).copy(), i + 1),
+					)
+					strs.set_place(kind, i, (if ints.at(parsed, i) != 0 -> N_instr else -> N_hard))
+				}
+			}
+
+		}
+	}
+	return make_parsed_kind_rec_parsed_kind(parsed = parsed, kind = kind)
+}
+
+pub func classify__map = (List<int> list, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < list.length; i += 1 {
+		strs.push_place(made, N_blank)
+	}
+	return made
+}
+
+// The next line after `from` that is anything but blank/comment — the
+//  fold shapes require straight-line adjacency, and this is the nearest
+//  candidate (an instruction or a hard boundary). -1 at the end.
+pub func next_meaningful = (int kind, int from, out int) {
+	{
+		var k = from + 1
+		while k < strs.length(kind); k += 1 {
+			if strs.place_at(kind, k) == N_blank {
+				continue
+			}
+			return k
+
+		}
+	}
+	return -1
+}
+
+pub func is_branch_op__build_aarch64_asm_fold64 = (string op, out bool) {
+	if op == "b" || op == "cbz" || op == "cbnz" || op == "tbz" || op == "tbnz" {
+		return true
+	}
+	if op.starts_with("b.") {
+		return true
+	}
+	return regexes.test(regex(482, "^b(eq|ne|lt|le|gt|ge|hs|lo|ls|hi|mi|pl)$", ""), op)
+}
+
+// Whether `reg` is redefined before anything reads it, scanning forward
+//  from `from`. A control-flow boundary (label, branch, call, ret) refuses —
+//  the scan is deliberately local, no CFG. Never true at the end of text.
+pub func dead_until_redefined = (int parsed, int kind, int from, int reg, out bool) {
+	{
+		var k = from
+		while k < ints.length(parsed); k += 1 {
+			if strs.place_at(kind, k) == N_blank {
+				continue
+			}
+			if strs.place_at(kind, k) != N_instr {
+				return false
+			}
+			const instr = ints.at(parsed, k)
+			if is_branch_op__build_aarch64_asm_fold64(strs.text(asm_label_pool.at(instr).op)) || (asm_label_pool.at(instr).op as int) == N_bl || (asm_label_pool.at(instr).op as int) == N_blr || (asm_label_pool.at(instr).op as int) == N_ret {
+				return false
+			}
+			var brief1 = LentStrs(id = 0)
+			if strs.includes_place(brief1.hold(reads_of(instr)), reg) {
+				return false
+			}
+			var brief2 = LentStrs(id = 0)
+			if strs.includes_place(brief2.hold(exact_defs(instr)), reg) {
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+// Fold 1 — `mov xR, #N` + `lsl/lsr/asr xD, xS, xR` → the immediate form.
+//  Returns whether anything changed.
+pub func fold_immediate_shifts = (int lines, int parsed, int kind, out bool) {
+	var kept = ""
+	var changed = false
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const mov = ints.at(parsed, i)
+			if mov == 0 || (asm_label_pool.at(mov).op as int) != N_mov || ints.length(asm_label_pool.at(mov).operands) != 2 {
+				continue
+			}
+			const int parts_ = asm_label_pool.at(mov).operands
+			const dst = ints.at(parts_, 0)
+			const imm_ = ints.at(parts_, 1)
+			if (parsed_mem_pool.at(dst).kind as int) != N_reg || (parsed_mem_pool.at(imm_).kind as int) != N_imm {
+				continue
+			}
+			if !regexes.test(
+				regex(483, "^(x|w)\\d+$", ""),
+				strs.text(parsed_mem_pool.at(dst).name),
+			) {
+				continue
+			}
+			const n = mixed.as_ref(parsed_mem_pool.at(imm_).value)
+			if big_compare(n, big("0")) < 0 || big_compare(n, big("63")) > 0 {
+				continue
+			}
+			const j = next_meaningful(kind, i)
+			if j == (-1) {
+				continue
+			}
+			const shift = ints.at(parsed, j)
+			if shift == 0 || !list_of(N_lsl, N_lsr, N_asr).contains(asm_label_pool.at(shift).op) {
+				continue
+			}
+			if ints.length(asm_label_pool.at(shift).operands) != 3 {
+				continue
+			}
+			const int parts_2 = asm_label_pool.at(shift).operands
+			const s_dst = ints.at(parts_2, 0)
+			const s_src = ints.at(parts_2, 1)
+			const s_cnt = ints.at(parts_2, 2)
+			if (parsed_mem_pool.at(s_dst).kind as int) != N_reg || (parsed_mem_pool.at(s_src).kind as int) != N_reg || (parsed_mem_pool.at(s_cnt).kind as int) != N_reg {
+				continue
+			}
+			if (parsed_mem_pool.at(s_cnt).name as int) != (parsed_mem_pool.at(dst).name as int) {
+				continue
+			}
+			if (parsed_mem_pool.at(s_src).name as int) == (parsed_mem_pool.at(dst).name as int) {
+				continue
+			}
+			// Immediate shift amounts: 6 bits for a 64-bit destination, 5 for
+			// a 32-bit one — out of range keeps the register form.
+			if big_compare(
+				n,
+				(if strs.text(parsed_mem_pool.at(s_dst).name).starts_with("x") -> big("63") else -> big("31")),
+			) > 0 {
+				continue
+			}
+			// A count register the shift does not redefine must be provably
+			// dead after the shift (no reader observes the deleted mov).
+			// When that can't be shown (a loop's back-edge ends the walk) the
+			// mov stays and only the shift takes the immediate: the register
+			// holds exactly N there, so the two forms agree.
+			const keep_mov = (parsed_mem_pool.at(s_dst).name as int) != (parsed_mem_pool.at(dst).name as int) && !dead_until_redefined(
+				parsed,
+				kind,
+				j + 1,
+				parsed_mem_pool.at(dst).name,
+			)
+			var brief1 = LentStrs(id = 0)
+			const indent_ = (if keep_some(
+				ref kept,
+				strs.at(brief1.hold(regexes.match(INDENT_RE, strs.at(lines, i).copy())), 0),
+			) -> kept.copy() else -> "")
+			if !keep_mov {
+				strs.set_place(lines, i, 1)
+			}
+			strs.set(
+				lines,
+				j,
+				"\{indent_}\{strs.text(asm_label_pool.at(shift).op)} \{strs.text(parsed_mem_pool.at(s_dst).name)}, \{strs.text(parsed_mem_pool.at(s_src).name)}, #\{big_text(n)}",
+			)
+			changed = true
+
+		}
+	}
+	return changed
+}
+
+// Fold 2 — a store to `[xS, #K]` followed (across blank lines only) by the
+//  same slot's reload forwards the stored register. The reload may re-derive
+//  the receiver first (`mov xT, xS`). Returns whether anything changed.
+pub func forward_field_stores = (int lines, int parsed, int kind, out bool) {
+	var kept = ""
+	var changed = false
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const st = ints.at(parsed, i)
+			if st == 0 || (asm_label_pool.at(st).op as int) != N_str || ints.length(asm_label_pool.at(st).operands) != 2 {
+				continue
+			}
+			const int parts_ = asm_label_pool.at(st).operands
+			const val = ints.at(parts_, 0)
+			const mem = ints.at(parts_, 1)
+			if (parsed_mem_pool.at(val).kind as int) != N_reg || (parsed_mem_pool.at(mem).kind as int) != N_mem {
+				continue
+			}
+			if !regexes.test(
+				regex(483, "^(x|w)\\d+$", ""),
+				strs.text(parsed_mem_pool.at(val).name),
+			) || (parsed_mem_pool.at(val).name as int) == N_xzr || (parsed_mem_pool.at(val).name as int) == N_wzr {
+				continue
+			}
+			if parsed_mem_pool.at(mem).scale != NO_INT || parsed_mem_pool.at(mem).writeback != 0 || parsed_mem_pool.at(mem).postOffset != 0 {
+				continue
+			}
+			if parsed_mem_pool.at(mem).offset == 0 || (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) != N_imm {
+				continue
+			}
+			if (parsed_mem_pool.at(mem).base as int) != N_sp && !regexes.test(
+				regex(483, "^(x|w)\\d+$", ""),
+				strs.text(parsed_mem_pool.at(mem).base),
+			) {
+				continue
+			}
+			const off = mixed.as_ref(parsed_mem_pool.at(parsed_mem_pool.at(mem).offset).value)
+			const j = next_meaningful(kind, i)
+			if j == (-1) {
+				continue
+			}
+			// Optional receiver re-derivation between the store and the reload.
+			var ldr_idx = j
+			var addr_base = strs.text(parsed_mem_pool.at(mem).base).copy()
+			const between = ints.at(parsed, j)
+			if between != 0 && (asm_label_pool.at(between).op as int) == N_mov && ints.length(asm_label_pool.at(between).operands) == 2 && (parsed_mem_pool.at(ints.at(
+				asm_label_pool.at(between).operands,
+				0,
+			)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 1)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 1)).name as int) == (parsed_mem_pool.at(mem).base as int) && regexes.test(regex(483, "^(x|w)\\d+$", ""), strs.text(parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name)) && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name as int) != N_xzr && (parsed_mem_pool.at(ints.at(asm_label_pool.at(between).operands, 0)).name as int) != N_wzr {
+				const j2 = next_meaningful(kind, j)
+				if j2 == (-1) {
+					continue
+				}
+				ldr_idx = j2
+				addr_base = strs.text(parsed_mem_pool.at(ints.at(
+					asm_label_pool.at(between).operands,
+					0,
+				)).name).copy()
+			}
+			const ld = ints.at(parsed, ldr_idx)
+			if ld == 0 || (asm_label_pool.at(ld).op as int) != N_ldr || ints.length(asm_label_pool.at(ld).operands) != 2 {
+				continue
+			}
+			const int parts_2 = asm_label_pool.at(ld).operands
+			const dst = ints.at(parts_2, 0)
+			const lmem = ints.at(parts_2, 1)
+			if (parsed_mem_pool.at(dst).kind as int) != N_reg || (parsed_mem_pool.at(lmem).kind as int) != N_mem {
+				continue
+			}
+			if !regexes.test(
+				regex(483, "^(x|w)\\d+$", ""),
+				strs.text(parsed_mem_pool.at(dst).name),
+			) || (parsed_mem_pool.at(dst).name as int) == N_xzr || (parsed_mem_pool.at(dst).name as int) == N_wzr {
+				continue
+			}
+			if addr_base != strs.text(parsed_mem_pool.at(lmem).base) {
+				continue
+			}
+			if parsed_mem_pool.at(lmem).scale != NO_INT || parsed_mem_pool.at(lmem).writeback != 0 || parsed_mem_pool.at(lmem).postOffset != 0 {
+				continue
+			}
+			if parsed_mem_pool.at(lmem).offset == 0 || (parsed_mem_pool.at((parsed_mem_pool.at(lmem).offset as int)).kind as int) != N_imm || !mixed.same(
+				parsed_mem_pool.at(parsed_mem_pool.at(lmem).offset).value,
+				mixed.big(off),
+			) {
+				continue
+			}
+			// Width match: an x-store forwards to an x-reload, a w-store to a
+			// w-reload (the zero-extension discipline is identical).
+			if text_at(
+				strs.text(parsed_mem_pool.at(val).name),
+				0,
+			) != text_at(strs.text(parsed_mem_pool.at(dst).name), 0) {
+				continue
+			}
+			var brief1 = LentStrs(id = 0)
+			const indent_ = (if keep_some(
+				ref kept,
+				strs.at(brief1.hold(regexes.match(INDENT_RE, strs.at(lines, j).copy())), 0),
+			) -> kept.copy() else -> "")
+			const replacement = (if (parsed_mem_pool.at(dst).name as int) == (parsed_mem_pool.at(val).name as int) -> "" else -> "\{indent_}mov \{strs.text(parsed_mem_pool.at(dst).name)}, \{strs.text(parsed_mem_pool.at(val).name)}")
+			if ldr_idx == j {
+				strs.set_place(lines, j, strs.place(replacement))
+			} else {
+				strs.set_place(lines, j, 1)
+				strs.set_place(lines, ldr_idx, strs.place(replacement))
+			}
+			changed = true
+
+		}
+	}
+	return changed
+}
+
+pub func find_chains = (int lines, mv out List<int>) {
+	var chains = List<int>()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const zm = regexes.exec(MOVZ_RE, strs.at(lines, i).copy())
+			const lent_zm = LentStrs(id = zm)
+			const nm_ = (if zm != 0 -> 0 else -> regexes.exec(MOVN_RE, strs.at(lines, i).copy()))
+			const lent_nm_ = LentStrs(id = nm_)
+			if zm == 0 && nm_ == 0 {
+				continue
+			}
+			const m = (if zm != 0 -> zm else -> nm_)
+			const reg = strs.place_at(m, 2)
+			var value = big(strs.at(m, 3).copy())
+			if zm == 0 {
+				value = big_and(
+					big_sub(big_negate(value), big("1")),
+					MASK64__build_aarch64_asm_fold64,
+				)
+			}
+			var tail = i
+			var movk_count = 0
+			var expected_shift = 16
+			var k = i + 1
+			while k < strs.length(lines) {
+				const km = regexes.exec(MOVK_RE, strs.at(lines, k).copy())
+				const lent_km = LentStrs(id = km)
+				if km == 0 {
+					const t = text_trim(strs.at(lines, k))
+					if t == "" || t.starts_with("//") {
+						k += 1
+						continue
+					}
+					break
+				}
+				if reg != strs.place_at(km, 2) {
+					break
+				}
+				const shift = text_to_number(strs.at(km, 4))
+				if shift != expected_shift {
+					break
+				}
+				value = big_or(
+					big_and(
+						value,
+						big_sub(
+							big_negate(big_shl(MASK16__build_aarch64_asm_fold64, big_of(shift))),
+							big("1"),
+						),
+					),
+					big_shl(big(strs.at(km, 3).copy()), big_of(shift)),
+				)
+				expected_shift += 16
+				tail = k
+				movk_count += 1
+				k += 1
+			}
+			// Only the full-width chains the item targets — a lone movk link is
+			// 2 instructions and pooling it would grow the text (an 8-byte pool
+			// word for one instruction saved).
+			if movk_count < 2 {
+				continue
+			}
+			chains.push(make_chain(
+				head = i,
+				tail = tail,
+				reg = reg,
+				value = big_and(value, MASK64__build_aarch64_asm_fold64),
+				movk_count = movk_count,
+			))
+			i = tail
+
+		}
+	}
+	return mv chains
+}
+
+// The function-final `ret` at or after `from` — the pool's insertion
+//  point. A `ret` terminates execution, so data bytes after it are never
+//  fallen into; a ret followed by a dot-local label (`.return_0:`) is not
+//  the function's last word, so the scan continues. -1 when none is found.
+pub func final_ret_after = (int lines, int from, out int) {
+	{
+		var k = from
+		while k < strs.length(lines); k += 1 {
+			if text_trim(strs.at(lines, k)) != "ret" {
+				continue
+			}
+			var m = k + 1
+			while m < strs.length(lines) {
+				const t = text_trim(strs.at(lines, m))
+				if t == "" || t.starts_with("//") {
+					m += 1
+					continue
+				}
+				break
+			}
+			if m >= strs.length(lines) {
+				return k
+			}
+			const t2 = text_trim(strs.at(lines, m))
+			if t2.ends_with(":") && t2.starts_with(".") {
+				continue
+			}
+			return k
+
+		}
+	}
+	return -1
+}
+
+pub func pool_chains = (int lines, List<int> chains, out bool) {
+	var kept = ""
+	if chains.length == 0 {
+		return false
+	}
+	var pools = Dict()
+	var label_counter = 0
+	var folded = 0
+	var i = 0
+	while i < chains.length; i += 1 {
+		const c = chains.at_or(i, 0)
+		const ret = final_ret_after(lines, chain_pool.at(c).tail)
+		if ret == (-1) || (ret - chain_pool.at(c).head) > MAX_POOL_DISTANCE_LINES {
+			continue
+		}
+		var by_value = pools.get_id(ret)
+		if by_value == 0 {
+			by_value = dicts.new()
+			pools.set_id(ret, by_value)
+		}
+		var label = strs.text(dicts.get_id(by_value, chain_pool.at(c).value)).copy()
+		if label == NO_STR {
+			label = ".LC64_\{bump(ref label_counter, 1)}"
+			const unused2 = dicts.set_id(by_value, chain_pool.at(c).value, strs.place(label))
+		}
+		var brief1 = LentStrs(id = 0)
+		const indent_ = (if keep_some(
+			ref kept,
+			strs.at(
+				brief1.hold(regexes.match(INDENT_RE, strs.at(lines, chain_pool.at(c).head).copy())),
+				0,
+			),
+		) -> kept.copy() else -> "")
+		strs.set(
+			lines,
+			chain_pool.at(c).head,
+			"\{indent_}ldr \{strs.text(chain_pool.at(c).reg)}, \{label}",
+		)
+		{
+			var k = chain_pool.at(c).head + 1
+			while k <= chain_pool.at(c).tail; k += 1 {
+				strs.set_place(lines, k, 1)
+
+			}
+		}
+		folded += 1
+	}
+	if folded == 0 {
+		return false
+	}
+	// Insert the pools (descending so earlier splices keep later indexes).
+	const rets = pool_chains__sort(ints.from_list(pools.key_list()))
+	const lent_rets = LentInts(id = rets)
+	var i2 = 0
+	while i2 < ints.length(rets); i2 += 1 {
+		const ret2 = ints.number_at(rets, i2)
+		var block_ = List<int>()
+		const list = pools.get_id(ret2)
+		var entry = dicts.next(list, -1)
+		while entry >= 0; entry = dicts.next(list, entry) {
+			const value = dicts.key_id(list, entry)
+			const label2 = strs.text(dicts.value(list, entry)).copy()
+			// ≥ 2^63 patterns go out signed — an unsigned .quad literal
+			// overflows the assembler's range check.
+			const signed_ = (if big_compare(
+				value,
+				big_shl(big("1"), big("63")),
+			) >= 0 -> big_sub(value, big_shl(big("1"), big("64"))) else -> value)
+			block_.push(strs.place("\t\{label2}:"))
+			block_.push(strs.place("\t.quad \{big_text(signed_)}"))
+		}
+		var brief2 = LentStrs(id = 0)
+		const unused3 = strs.splice(lines, ret2 + 1, 0, brief2.hold(strs.from_places(block_)))
+	}
+	return true
+}
+
+pub func pool_chains__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.number_at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.number_at(made, j)
+			const b = value
+			if (b - a) <= 0 {
+				break
+			}
+			const moved = ints.number_at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+// The tranche entry point: all three folds, kill-switchable.
+pub func fold_64bit_arithmetic = (string code_, out string) {
+	return join_lines(fold_64bit_arithmetic_lines(split_lines(code_)))
+}
+
+// fold_64bit_arithmetic over lines: returns `input` itself when nothing changed.
+pub func fold_64bit_arithmetic_lines = (int input, out int) {
+	if !fold64_on {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	{
+		const parts_ = classify(lines)
+		const int parsed = parsed_kind_rec_pool.at(parts_).parsed
+		const int kind = parsed_kind_rec_pool.at(parts_).kind
+		const unused = fold_immediate_shifts(lines, parsed, kind)
+	}
+	{
+		const parts_2 = classify(lines)
+		const int parsed2 = parsed_kind_rec_pool.at(parts_2).parsed
+		const int kind2 = parsed_kind_rec_pool.at(parts_2).kind
+		const unused2 = forward_field_stores(lines, parsed2, kind2)
+	}
+	const unused3 = pool_chains(lines, find_chains(lines))
+	return lines
+}

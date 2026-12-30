@@ -1,0 +1,256 @@
+import System
+import nodes
+import runtime
+
+// Flatten a nullable chain (`a?.b`, `a?.b?.c`, `a?.b.c`, `a?.m(args)`,
+// `f()?.x` — after the checker hoisted the call base) into the pieces the
+// checkers and builders need:
+//
+// - `hops` — one entry per conditional step, each a plain access-path
+//   expression (`a`, then `a.b`). A hop whose type is NULLABLE carries a
+//   null condition (the in-band ptr half for strings, the `_has` companion
+//   for scalars and inline structs); a non-nullable hop adds none — its
+//   chain result is null exactly when an earlier hop is.
+// - `value` — the guarded VALUE path, an ordinary (non-null) access chain
+//   (`a.b.c`) or the checked method call (`a.m(args)`) built only when
+//   every hop is non-null. Plain access nodes — already understood by both
+//   backends — so the chain needs no bespoke field emission. With a
+//   `resolve_field` callback the synthesized steps carry their field types
+//   (hops derive their null tests from them).
+//
+// Returns undefined when the chain has no `?.` step (nothing to flatten).
+pub func flatten_null_chain = (int expr_, int resolve_field = 0, out int) {
+	// Type of an expression already in the chain: a null-access node's own
+	// type, an access step's field type, or a value's stamped type.
+	// A fresh access step, typed from the field declaration when a resolver
+	// is available (the synthesized steps have no stamps of their own).
+	// The chain's value path for one `?.` step: a synthesized field read, or
+	// the CHECKED method call (`a?.m(args)` — the checker keeps the checked
+	// `AccessNode` on the node so its stamps ride along).
+	// The call, in the scope that holds its arguments' temporaries.
+	const result = flatten_null_chain__walk(resolve_field, expr_)
+	if !has_number(ints.length_or_none(hops_value_rec_pool.at(result).hops)) {
+		return 0
+	}
+	// A chain whose FINAL member is itself a flagged nullable (`a?.b.c`, c
+	// a nullable scalar/struct): the field's own `_has` flag becomes one
+	// more hop — the chain result is null exactly when an earlier hop OR
+	// the member itself is. (Strings carry null IN BAND, so a nullable
+	// string member rides the value pair and needs no test.)
+	const final_t = flatten_null_chain__type_of(hops_value_rec_pool.at(result).value)
+	if type_pool.at(final_t).is_nullable && (type_pool.at(final_t).name as int) != N_string && ints.at(
+		hops_value_rec_pool.at(result).hops,
+		ints.length(hops_value_rec_pool.at(result).hops) - 1,
+	) != (hops_value_rec_pool.at(result).value as int) {
+		ints.push(hops_value_rec_pool.at(result).hops, hops_value_rec_pool.at(result).value)
+	}
+	return result
+}
+
+pub func flatten_null_chain__type_of = (int n, out int) {
+	if (node_pool.at(n).node_type as int) == N_null_access {
+		return node_pool.at(n).type_
+	}
+	if (node_pool.at(n).node_type as int) == N_access {
+		const an = n
+		if (node_pool.at((node_pool.at(an).access as int)).node_type as int) == N_access_field {
+			return node_pool.at((node_pool.at(an).access as int)).type_
+		}
+		return 0
+	}
+	return node_pool.at(n).type_
+}
+
+pub func flatten_null_chain__scoped = (int na, int call, out int) {
+	if null_access_node_pool.at(na).scoped_call == 0 {
+		return call
+	}
+	node_pool.edit(ints.at(
+		node_shared_pool.at((if_else_node_pool.at((null_access_node_pool.at(na).scoped_call as int)).if_branch as int)).statements,
+		0,
+	)).value = call as int32
+	return null_access_node_pool.at(na).scoped_call
+}
+
+pub func flatten_null_chain__step = (int resolve_field, int start, int target, int field, out int) {
+	const target_type = flatten_null_chain__type_of(target)
+	const step_type = (if has_name(type_pool.at(target_type).name) && resolve_field != 0 -> call_held_ss_n(
+		resolve_field,
+		type_pool.at(target_type).name,
+		field,
+	) else -> 0)
+	return new_access_node(start, target, new_access_field_node(start, field, step_type))
+}
+
+pub func flatten_null_chain__chain_value_step = (
+	int resolve_field,
+	int na,
+	int base_path,
+	out int
+) {
+	// A checked hop (`?.` on a nullable array keeps its member access
+	// too, field or method) is emitted exactly as checked.
+	if node_extra_pool.at(na).call != 0 {
+		// A nullable-array hop reached through an earlier `?.`
+		// (`p?.xs?.length`): the checked access targets the chain node;
+		// re-root it at the plain path (`p.xs`), which the hops guard.
+		// Likewise a method on a chained member (`a?.b?.copy()`): the
+		// checked call targets the inner chain node.
+		if (node_pool.at((node_extra_pool.at(na).call as int)).target as int) != base_path && (type_pool.at(flatten_null_chain__type_of(node_pool.at((node_extra_pool.at(na).call as int)).target)).is_nullable_array || (node_pool.at((node_extra_pool.at(na).call as int)).target as int) == (node_pool.at(na).target as int)) {
+			return flatten_null_chain__scoped(
+				na,
+				new_access_node(
+					node_pool.at(na).start,
+					base_path,
+					node_pool.at((node_extra_pool.at(na).call as int)).access,
+				),
+			)
+		}
+		return flatten_null_chain__scoped(na, node_extra_pool.at(na).call)
+	}
+	if (node_pool.at((node_pool.at(na).access as int)).node_type as int) == N_access_func {
+		return new_access_node(node_pool.at(na).start, base_path, node_pool.at(na).access)
+	}
+	return flatten_null_chain__step(
+		resolve_field,
+		node_pool.at(na).start,
+		base_path,
+		node_pool.at((node_pool.at(na).access as int)).name,
+	)
+}
+
+pub func flatten_null_chain__walk = (int resolve_field, int node, out int) {
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		// A grouped chain `(a?.b)`: flatten its inner chain — the hop
+		// tests and the value path are unchanged.
+		return flatten_null_chain__walk(resolve_field, node_pool.at(node).value)
+	}
+	if (node_pool.at(node).node_type as int) == N_null_access {
+		const na = node
+		const inner = flatten_null_chain__walk(resolve_field, node_pool.at(na).target)
+		if inner == 0 {
+			// The base of the chain: a value or a field path.
+			var int hop = node_pool.at(na).target
+			while (node_pool.at(hop).node_type as int) == N_grouped {
+				hop = (node_pool.at(hop).value as int)
+			}
+			return make_hops_value_rec_hops_value(
+				hops = ints.with(ints.brief(ints.new()), hop),
+				value = flatten_null_chain__chain_value_step(resolve_field, na, hop),
+			)
+		}
+		// A chained hop: the test applies to the member path the inner
+		// chain produced, and the value continues from the same path.
+		return make_hops_value_rec_hops_value(
+			hops = ints.with(
+				ints.brief(ints.duplicate(hops_value_rec_pool.at(inner).hops)),
+				hops_value_rec_pool.at(inner).value,
+			),
+			value = flatten_null_chain__chain_value_step(
+				resolve_field,
+				na,
+				hops_value_rec_pool.at(inner).value,
+			),
+		)
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const an = node
+		const inner2 = flatten_null_chain__walk(resolve_field, node_pool.at(an).target)
+		if inner2 == 0 {
+			return 0
+		}
+		// A plain access after a conditional hop continues the value path.
+		if (node_pool.at((node_pool.at(an).access as int)).node_type as int) != N_access_field {
+			return 0
+		}
+		const int af = node_pool.at(an).access
+		return make_hops_value_rec_hops_value(
+			hops = (hops_value_rec_pool.at(inner2).hops as int),
+			value = flatten_null_chain__step(
+				resolve_field,
+				node_pool.at(an).start,
+				hops_value_rec_pool.at(inner2).value,
+				node_pool.at(af).name,
+			),
+		)
+	}
+	// A bare base (no chain anywhere) — only reached through the recursive
+	// walk before a `?.` step exists.
+	return 0
+}
+
+// True when the expression contains a nullable-chaining step.
+pub func has_null_chain = (int expr_, out bool) {
+	if expr_ == 0 {
+		return false
+	}
+	if (node_pool.at(expr_).node_type as int) == N_null_access {
+		return true
+	}
+	if (node_pool.at(expr_).node_type as int) == N_access {
+		const an = expr_
+		return (if node_pool.at(an).target != 0 -> has_null_chain(node_pool.at(an).target) else -> false)
+	}
+	if (node_pool.at(expr_).node_type as int) == N_grouped {
+		return has_null_chain(node_pool.at(expr_).value)
+	}
+	return false
+}
+
+// The nullable type of a chain VALUE: a `?.` node's stamped type, or for a
+//  field read after a hop (`a?.b.c`) the field's type made nullable (the
+//  checker types the read that way; the member node keeps its own type).
+//  Undefined for anything else.
+pub func chain_value_type = (int node, out int) {
+	if (node_pool.at(node).node_type as int) == N_null_access {
+		return node_pool.at(node).type_
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return 0
+	}
+	const an = node
+	if (node_pool.at((node_pool.at(an).access as int)).node_type as int) != N_access_field || !has_null_chain(node_pool.at(an).target) {
+		return 0
+	}
+	const int member = node_pool.at((node_pool.at(an).access as int)).type_
+	if !has_name(type_pool.at(member).name) {
+		return member
+	}
+	const t = clone_type__clone_node(member)
+	type_pool.edit(t).is_nullable = true
+	return t
+}
+
+// Whether a hop's nullable representation is the in-band string null
+//  (`ptr == 0`) rather than a companion `_has` flag.
+pub func nullable_hop_is_string = (int t, out bool) {
+	return t != 0 && type_pool.at(t).is_nullable && (type_pool.at(t).name as int) == N_string
+}
+
+// The base binding name of a chain (`a` in `a.b?.c`), for the target-style
+//  checks (the base must be a name / field path, never a call).
+pub func null_chain_base = (int expr_, out int) {
+	if (node_pool.at(expr_).node_type as int) == N_value {
+		return expr_
+	}
+	if (node_pool.at(expr_).node_type as int) == N_access {
+		return null_chain_base(node_pool.at(expr_).target)
+	}
+	if (node_pool.at(expr_).node_type as int) == N_null_access {
+		return null_chain_base(node_pool.at(expr_).target)
+	}
+	return 0
+}
+
+// Whether `value` is the null-chain read of a generic wrapper's value
+// (`<_unwrap_N>?.value`, generic_arg_wrap — `list.at_or_null(0)` on a
+// `List<Named?>`): a struct binding of it aliases the temp's bytes, a view
+// exactly like the non-null `<_unwrap_N>.value` field read, so the temp
+// alone reclaims them.
+pub func is_generic_unwrap_chain = (int value, out bool) {
+	if (node_pool.at(value).node_type as int) != N_null_access {
+		return false
+	}
+	const int access = node_pool.at(value).access
+	return (node_pool.at(access).node_type as int) == N_access_field && !(!access_field_node_pool.at(access).generic_unwrap)
+}

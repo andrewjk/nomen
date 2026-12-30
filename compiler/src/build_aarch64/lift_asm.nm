@@ -1,0 +1,1698 @@
+import System
+import build_common
+import nir
+import runtime
+
+pub var COND_TOKEN_RE = 0
+pub var SHIFT_TOKEN_RE = 0
+// Parse an operand list (already comma-split at top level). Shift tokens
+//  (`lsl #3`) attach to the preceding register operand — a shifted source
+//  still just reads that register. Returns null on any unknown token.
+// Ops whose bare-word operands are code labels, never condition codes: a
+// function named like one (`hi`, `eq`, `lo`) is a label there (`bl hi`).
+// libc entry points the empty-string runtime (a64_empty_string_runtime in
+// build.ts) tail-branches to: defined at link time, never in the file.
+pub var LIBC_TAIL_TARGETS = 0
+pub var LABEL_OPS = 0
+// Parse a single instruction line into structured form (null when the line
+// is not an instruction — label, directive, comment, blank, OR an
+// instruction outside the contract table). Shared by the validator and the
+// phase-2 optimizer so both see identical shapes.
+//
+// Memoized by raw text: the post-processing pipeline (frame slots, coalesce,
+// loop promote, if-convert, float forwarding, widen masks, …) plus the
+// validators each re-parse the SAME instruction texts — prologue/epilogue
+// lines repeat across every function, so the hit rate is very high. Every
+// call returns a PRIVATE deep copy (the passes treat parsed instructions as
+// mutable IR — coalesce renames operands in place — so sharing a parsed
+// object would corrupt the memo and cross-pass state).
+pub var parse_memo = 0
+pub const PARSE_MEMO_CAP = 200000
+pub var IMM_RE = 0
+// `#1.0` / `#-0.5` — the FP modified-immediate form `fmov Dd, #imm` takes.
+//  The shape check only needs the operand KIND (the structured `value` slot
+//  is integer-typed), so the bit value rides `raw` verbatim.
+pub var FLOAT_IMM_RE = 0
+// The delta of something this can't work out.
+pub var UNKNOWN__build_aarch64_lift_asm = NO_INT
+pub var BRANCH_OPS = 0
+// Conditional branches ride both spellings the emitters and raw blocks use:
+// the dotted form (`b.hs`, the aarch64 canonical) and the ARM32-style alias
+// (`bhs`). Without the dot the balance dataflow never sees the branch — the
+// target block gets no predecessors, stays at bottom, and its ret is
+// silently unchecked.
+pub var BRANCH_ALIAS_RE = 0
+pub var LABEL_RE__build_aarch64_lift_asm = 0
+pub var TARGET_RE = 0
+
+pub func init_build_aarch64_lift_asm = () {
+	COND_TOKEN_RE = regex(7, "^(eq|ne|gt|ge|lt|le|hi|hs|lo|ls|mi|pl)$", "")
+	SHIFT_TOKEN_RE = regex(8, "^(?:lsl|lsr|asr)\\s+#(\\d+)$", "")
+	var brief1 = LentStrs(id = 0)
+	LIBC_TAIL_TARGETS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N__free,
+			N__nomen_free,
+			N__nomen_free_wrap,
+			N__realloc,
+			N__malloc,
+			N__malloc_type_malloc,
+			N__nomen_string_malloc,
+		)),
+	)
+	var brief2 = LentStrs(id = 0)
+	LABEL_OPS = add_strs(
+		dicts.new(),
+		brief2.hold(strs.of_places(N_b, N_bl, N_cbz, N_cbnz, N_tbz, N_tbnz, N_adr, N_adrp)),
+	)
+	parse_memo = dicts.new()
+	IMM_RE = regex(10, "^#(-?)(0x[0-9a-fA-F]+|\\d+)$", "")
+	FLOAT_IMM_RE = regex(12, "^#-?\\d+\\.\\d+$", "")
+	UNKNOWN__build_aarch64_lift_asm = -9007199254740991
+	BRANCH_OPS = dicts.of_keys(N_b, N_cbz, N_cbnz, N_tbz, N_tbnz)
+	BRANCH_ALIAS_RE = regex(27, "^b\\.?(eq|ne|lt|le|gt|ge|hs|lo|ls|hi|mi|pl)$", "")
+	LABEL_RE__build_aarch64_lift_asm = regex(24, "^([A-Za-z_.$][\\w.$]*|\\d+):(.*)$", "")
+	TARGET_RE = regex(28, "^[A-Za-z_.$][\\w.$]*$|^\\d+[fb]$", "")
+}
+
+pub func try_parse_operands = (List<int> parts_, int op = 0, out int) {
+	const operands = ints.new()
+	const labels_only = op != 0 && dicts.has_id(LABEL_OPS, op)
+	{
+		var p = 0
+		while p < parts_.length; p += 1 {
+			const tok_place = parts_.at_or(p, 0)
+			const tok = strs.text(tok_place).copy()
+			if tok.starts_with("[") {
+				const mem = parse_mem(parts_, p)
+				if mem == 0 {
+					return 0
+				}
+				ints.push(
+					operands,
+					with_parsed_mem_kind(copy_parsed_mem(mem_next_rec_pool.at(mem).mem), N_mem),
+				)
+				p = mem_next_rec_pool.at(mem).next - 1
+				continue
+			}
+			const cond_m = (if labels_only -> 0 else -> regexes.exec(COND_TOKEN_RE, tok))
+			const lent_cond_m = LentStrs(id = cond_m)
+			if cond_m != 0 {
+				ints.push(
+					operands,
+					make_parsed_mem_kind_code(kind = N_cond, code = strs.at(cond_m, 1)),
+				)
+				continue
+			}
+			const parsed = parse_operand(tok)
+			if mixed.says_at(parsed, N_labelish) {
+				ints.push(operands, make_parsed_mem_kind_name(kind = N_label, name = tok_place))
+				continue
+			}
+			if parsed != 0 {
+				ints.push(operands, mixed.as_object(parsed, REC_PARSED_MEM))
+				continue
+			}
+			// Shift qualifier on the previous register or immediate operand —
+			// `add x0, x1, x2, lsl #3` rides the register; `movk x0, #1, lsl #16`
+			// is part of the immediate's own encoding (bit position).
+			const shift_m = regexes.exec(SHIFT_TOKEN_RE, tok)
+			const lent_shift_m = LentStrs(id = shift_m)
+			if shift_m != 0 && ints.length(operands) > 0 {
+				const prev = ints.at(operands, ints.length(operands) - 1)
+				if (parsed_mem_pool.at(prev).kind as int) == N_reg || (parsed_mem_pool.at(prev).kind as int) == N_imm {
+					continue
+				}
+			}
+			return 0
+
+		}
+	}
+	return operands
+}
+
+pub func clone_parsed = (int c, int line, out int) {
+	return make_asm_label(
+		text = asm_label_pool.at(c).text.copy(),
+		op = (asm_label_pool.at(c).op as int),
+		setsFlags = asm_label_pool.at(c).setsFlags,
+		readsFlags = asm_label_pool.at(c).readsFlags,
+		operands = clone_parsed__map(asm_label_pool.at(c).operands),
+		line = line,
+	)
+}
+
+pub func clone_parsed__map_each = (int o, out int) {
+	const copy_ = copy_parsed_mem(o)
+	if (parsed_mem_pool.at(copy_).kind as int) == N_mem && parsed_mem_pool.at(copy_).offset != 0 {
+		parsed_mem_pool.edit(copy_).offset = copy_parsed_mem(parsed_mem_pool.at(copy_).offset) as int32
+	}
+	return copy_
+}
+
+pub func clone_parsed__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, clone_parsed__map_each(ints.at(list, i)))
+	}
+	return made
+}
+
+pub func parse_asm_instruction = (string text, int line, out int) {
+	const cached = dicts.get_id(parse_memo, strs.find_place(text))
+	if cached != 0 {
+		return clone_parsed(cached, line)
+	}
+	if dicts.has_id(parse_memo, strs.find_place(text)) {
+		return 0
+	}
+	const parsed = parse_asm_instruction_uncached(text, line)
+	if dicts.size(parse_memo) >= PARSE_MEMO_CAP {
+		dicts.clear(parse_memo)
+	}
+	const unused = dicts.set_id(
+		parse_memo,
+		strs.place(text),
+		(if parsed != 0 -> clone_parsed(parsed, 0) else -> 0),
+	)
+	return parsed
+}
+
+// Memoized parse returning the SHARED cached object. For READ-ONLY consumers
+// only (analysis passes that never mutate the instruction or its operands):
+// the mutating passes go through `parse_asm_instruction`, whose per-call deep
+// copy protects the memo. Read-only paths (build_tables, the CFG analyzers,
+// validate_asm) dominate instruction parses on every build, and cloning on
+// each hit allocated an instruction + operand array + operand objects per
+// line per pass per round.
+pub func parse_asm_instruction_shared = (string text, int line, out int) {
+	const cached = dicts.get_id(parse_memo, strs.find_place(text))
+	if cached != 0 || dicts.has_id(parse_memo, strs.find_place(text)) {
+		return (if cached != 0 -> cached else -> 0)
+	}
+	const parsed = parse_asm_instruction_uncached(text, line)
+	if dicts.size(parse_memo) >= PARSE_MEMO_CAP {
+		dicts.clear(parse_memo)
+	}
+	const unused = dicts.set_id(parse_memo, strs.place(text), (if parsed != 0 -> parsed else -> 0))
+	return parsed
+}
+
+pub func parse_asm_instruction_uncached = (string text, int line, out int) {
+	const t = text_trim(strip_comment(text))
+	const m = regexes.exec(regex(9, "^([a-z][a-z0-9.]*)\\s*(.*)$", ""), t)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return 0
+	}
+	const op = strs.at(m, 1).to_lowercase()
+	const sig = dicts.get_id(MNEMONICS, strs.find_place(op))
+	if sig == 0 {
+		return 0
+	}
+	const operands = try_parse_operands(
+		split_operands(text_trim(strs.at(m, 2))),
+		strs.find_place(op),
+	)
+	if operands == 0 {
+		return 0
+	}
+	return make_asm_label_2(
+		text = text,
+		line = line,
+		op = strs.place(op),
+		operands = operands,
+		setsFlags = !(!mnemonic_sig_pool.at(sig).setsFlags),
+		readsFlags = !(!mnemonic_sig_pool.at(sig).readsFlags),
+	)
+}
+
+pub func strip_comment = (string line, out string) {
+	// `//` never appears inside .asciz strings in our emitters' output; even
+	// if it did, the directive is passed through verbatim (round-trip), only
+	// validation skips it.
+	const idx = line.index_of("//")
+	return (if idx == (-1) -> line.copy() else -> text_slice(line, 0, idx))
+}
+
+// Split an operand list on top-level commas (brackets are not nested).
+pub func split_operands = (string s, mv out List<int>) {
+	var parts_ = List<int>()
+	var depth = 0
+	var cur = ""
+	var i = 0
+	while i < s.length; i += 1 {
+		const ch = text_at(s, i)
+		if ch == "[" {
+			depth += 1
+		}
+		if ch == "]" {
+			depth -= 1
+		}
+		if ch == "," && depth == 0 {
+			parts_.push(strs.place(text_trim(cur)))
+			cur = ""
+		} else {
+			cur += ch
+		}
+	}
+	if has_text(text_trim(cur)) {
+		parts_.push(strs.place(text_trim(cur)))
+	}
+	return mv parts_
+}
+
+pub func parse_imm = (string tok, out int) {
+	const m = regexes.exec(IMM_RE, tok)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return 0
+	}
+	const sign = (if has_name(strs.place_at(m, 1)) -> big_negate(big("1")) else -> big("1"))
+	const body = (if strs.at(
+		m,
+		2,
+	).to_lowercase().starts_with("0x") -> big(strs.at(m, 2).copy()) else -> big(strs.at(m, 2).copy()))
+	return big_mul(sign, body)
+}
+
+// `ldr x0, =N` — the emitter's 64-bit load-literal pseudo-instruction.
+pub func parse_pseudo_imm = (string tok, out int) {
+	const t = text_trim(tok)
+	if !t.starts_with("=") {
+		return 0
+	}
+	const v = parse_imm("#" + text_slice(t, 1))
+	return (if v == 0 && regexes.test(
+		regex(11, "^=\\d+$", ""),
+		t,
+	) -> big(text_slice(t, 1)) else -> v)
+}
+
+pub func parse_reg = (string tok, out string) {
+	const t = text_trim(tok).to_lowercase()
+	if has_text(reg_class(t)) {
+		return t.copy()
+	}
+	return NO_STR.copy()
+}
+
+pub func parse_float_imm = (string tok, out bool) {
+	return regexes.test(FLOAT_IMM_RE, text_trim(tok))
+}
+
+// Parse `[base, ...]` with optional trailing `!`, plus a post-index `#imm`
+//  that may follow the bracket group as its own comma part.
+pub func parse_mem = (List<int> parts_, int start, out int) {
+	const first_place = parts_.at_or(start, 0)
+	const first = strs.text(first_place).copy()
+	if !has_name(first_place) || !first.starts_with("[") {
+		return 0
+	}
+	const has_close = first.contains("]")
+	var inner = first.copy()
+	var writeback = NO_STR.copy()
+	if first.ends_with("!") {
+		writeback = "pre"
+		inner = text_slice(first, 0, -1)
+	}
+	if !has_close {
+		// Address expression split across comma parts: `[x0, x1, lsl #3]`
+		var acc = inner.copy()
+		var j = start + 1
+		while j < parts_.length && !acc.contains("]") {
+			acc += "," + strs.text(parts_.at_or(j, 0))
+			j += 1
+		}
+		inner = acc.copy()
+		if !inner.contains("]") {
+			return 0
+		}
+		const close_idx = inner.index_of("]")
+		const tail = text_trim(text_slice(inner, close_idx + 1))
+		inner = text_slice(inner, 0, close_idx)
+		switch {
+			case tail == "!" {
+				writeback = "pre"
+			}
+			case has_text(tail) {
+				return 0
+			}
+		}
+		const parsed_inner = parse_mem_inner(inner)
+		if parsed_inner == 0 {
+			return 0
+		}
+		return make_mem_next_rec_mem_next(
+			mem = with_parsed_mem_writeback(copy_parsed_mem(parsed_inner), strs.place(writeback)),
+			next = j,
+		)
+	}
+	inner = text_slice(inner, 1, -1)
+	const parsed_inner2 = parse_mem_inner(inner)
+	if parsed_inner2 == 0 {
+		return 0
+	}
+	// Post-index: the NEXT comma part is a bare immediate.
+	var next = start + 1
+	var postOffset = 0
+	if next < parts_.length && !strs.text(parts_.at_or(next, 0)).starts_with("[") {
+		const v = parse_imm(strs.text(parts_.at_or(next, 0)).copy())
+		if v != 0 && parsed_mem_pool.at(parsed_inner2).offset == 0 && !has_number(parsed_mem_pool.at(parsed_inner2).scale) {
+			postOffset = v
+			next += 1
+		}
+	}
+	return make_mem_next_rec_mem_next(
+		mem = with_parsed_mem_writeback_postOffset(
+			copy_parsed_mem(parsed_inner2),
+			(if writeback != NO_STR -> strs.place(writeback) else -> (if postOffset != 0 -> N_post else -> 0)),
+			postOffset,
+		),
+		next = next,
+	)
+}
+
+pub func parse_mem_inner = (string inner, out int) {
+	const comps = parse_mem_inner__filter(parse_mem_inner__map(strs.take_places(text_split(
+		inner,
+		",",
+	))))
+	const lent_comps = LentStrs(id = comps)
+	if strs.length(comps) == 0 {
+		return 0
+	}
+	const base = parse_reg(strs.at(comps, 0))
+	if !has_text(base) {
+		return 0
+	}
+	const mem = make_parsed_mem_base(base = strs.place(base))
+	{
+		var k = 1
+		while k < strs.length(comps); k += 1 {
+			const comp_place = strs.place_at(comps, k)
+			const comp = strs.text(comp_place).copy()
+			const imm_ = parse_imm(comp)
+			if imm_ != 0 {
+				parsed_mem_pool.edit(mem).offset = make_parsed_mem_kind_value(
+					kind = N_imm,
+					value = mixed.big(imm_),
+				) as int32
+				continue
+			}
+			const shift_m = regexes.exec(regex(13, "^lsl\\s+#(\\d+)$", ""), comp)
+			const lent_shift_m = LentStrs(id = shift_m)
+			if shift_m != 0 && parsed_mem_pool.at(mem).offset != 0 && (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) == N_reg {
+				parsed_mem_pool.edit(mem).scale = bit_shl(1, digits_value(strs.at(shift_m, 1), 10))
+				continue
+			}
+			const reg = parse_reg(regexes.replace(regex(14, "\\s*lsl.*$", ""), comp, ""))
+			if has_text(reg) {
+				parsed_mem_pool.edit(mem).offset = make_parsed_mem_kind_name(
+					kind = N_reg,
+					name = strs.place(reg),
+				) as int32
+				const tail_shift = regexes.exec(regex(15, "lsl\\s+#(\\d+)$", ""), comp)
+				const lent_tail_shift = LentStrs(id = tail_shift)
+				if tail_shift != 0 {
+					parsed_mem_pool.edit(mem).scale = bit_shl(
+						1,
+						digits_value(strs.at(tail_shift, 1), 10),
+					)
+				}
+				continue
+			}
+			// A symbol offset carrying a Mach-O relocation suffix — the GOT load
+			// form external data symbols need on Mach-O:
+			//   adrp x0, _sym@GOTPAGE
+			//   ldr  x0, [x0, _sym@GOTPAGEOFF]
+			// The suffix'd name rides the reg-offset slot verbatim; it is an
+			// opaque ANALYSIS token (no pass may treat it as a register — it
+			// matches no register pattern, so renames/slot-tracking skip it),
+			// and re-emission echoes the original line text anyway.
+			if regexes.test(regex(16, "^[A-Za-z_.$][\\w.$]*@[A-Za-z0-9_]+$", ""), comp) {
+				parsed_mem_pool.edit(mem).offset = make_parsed_mem_kind_name(
+					kind = N_reg,
+					name = comp_place,
+				) as int32
+				continue
+			}
+			return 0
+
+		}
+	}
+	return mem
+}
+
+pub func parse_mem_inner__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place(text_trim(c)))
+	}
+	return mv made
+}
+
+pub func parse_mem_inner__filter = (List<int> list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		if has_name(list.at_or(i, 0)) {
+			strs.push_place(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+pub func parse_operand = (string tok, out int) {
+	const trimmed = text_trim(tok)
+	const reg = parse_reg(trimmed)
+	if has_text(reg) {
+		const cls = reg_class(reg)
+		const is_floating = cls == "fpr"
+		// d = scalar double (64), q / vector forms (v0.2d, v0.d[0]) = 128,
+		// s = scalar single (32).
+		const width = (if !is_floating -> 64 else -> (if reg.starts_with("d") -> 64 else -> (if regexes.test(
+			regex(17, "^[vs]\\d+$", ""),
+			reg,
+		) -> 32 else -> 128)))
+		return mixed.object(
+			make_parsed_mem(
+				kind = N_reg,
+				name = strs.place(reg),
+				cls = strs.place(cls),
+				width = width,
+			),
+			REC_PARSED_MEM,
+		)
+	}
+	const imm_ = parse_imm(trimmed)
+	if imm_ != 0 {
+		return mixed.object(
+			make_parsed_mem_2(kind = N_imm, value = mixed.big(imm_), raw = strs.place(trimmed)),
+			REC_PARSED_MEM,
+		)
+	}
+	if parse_float_imm(trimmed) {
+		return mixed.object(
+			make_parsed_mem_2(kind = N_imm, value = mixed.big(big("0")), raw = strs.place(trimmed)),
+			REC_PARSED_MEM,
+		)
+	}
+	const pseudo = parse_pseudo_imm(trimmed)
+	if pseudo != 0 {
+		return mixed.object(
+			make_parsed_mem_2(kind = N_imm, value = mixed.big(pseudo), raw = strs.place(trimmed)),
+			REC_PARSED_MEM,
+		)
+	}
+	if regexes.test(regex(18, "^[A-Za-z_.$][\\w.$]*$", ""), trimmed) {
+		return mixed.text_at(N_labelish)
+	}
+	// GNU numeric local labels (`1:`) with forward/backward references
+	// (`1f` / `1b`) — raw library blocks use them for short branches.
+	if regexes.test(regex(19, "^\\d+[fb]?$", ""), trimmed) {
+		return mixed.text_at(N_labelish)
+	}
+	// Symbol with a Mach-O relocation suffix (`_Sym@PAGE`, `_Sym@PAGEOFF`,
+	// `@GOTPAGE`, …) — the adrp/add vtable idiom. The suffix rides the label
+	// operand verbatim: it references an external data symbol, so the
+	// branch-target existence check does not apply.
+	if regexes.test(regex(16, "^[A-Za-z_.$][\\w.$]*@[A-Za-z0-9_]+$", ""), trimmed) {
+		return mixed.text_at(N_labelish)
+	}
+	return 0
+}
+
+pub func lift_shared = (string code_, int options, out int) {
+	return lift_shared_lines(split_lines(code_), options)
+}
+
+// lift_shared over already-split program lines (read only).
+pub func lift_shared_lines = (int lines, int options, out int) {
+	const errors = ints.brief(ints.new())
+	// Pass 1: collect labels + call targets so branch targets and function
+	// entries are known before validation. GNU numeric local labels (`1:`)
+	// are collected separately with their line indices: they may be
+	// REDEFINED, and references are directional (`1f` = nearest below,
+	// `1b` = nearest above), so existence depends on position.
+	const labels = dicts.brief(dicts.new())
+	const numeric_labels = dicts.brief(dicts.new())
+	const bl_targets = dicts.brief(dicts.new())
+	const stripped = strs.brief(strs.new())
+	const prev_nonblank = ints.brief(ints.new())
+	var last_nonblank = -1
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_trim(strip_comment(strs.at(lines, i)))
+			strs.push_place(stripped, strs.place(t))
+			ints.push(prev_nonblank, last_nonblank)
+			if has_text(t) {
+				last_nonblank = i
+			}
+			const lm = regexes.exec(regex(20, "^([A-Za-z_.$][\\w.$]*):", ""), t)
+			const lent_lm = LentStrs(id = lm)
+			if lm != 0 {
+				const unused = dicts.add_id(labels, strs.place_at(lm, 1))
+			}
+			const nm_ = regexes.exec(regex(21, "^(\\d+):", ""), t)
+			const lent_nm_ = LentStrs(id = nm_)
+			if nm_ != 0 {
+				const defs_ = dicts.get_id(numeric_labels, strs.place_at(nm_, 1))
+				if defs_ != 0 {
+					ints.push(defs_, i)
+				} else {
+					const unused2 = dicts.set_id(
+						numeric_labels,
+						strs.place_at(nm_, 1),
+						ints.with(ints.new(), i),
+					)
+				}
+			}
+			const bm = regexes.exec(regex(22, "^\\s*bl\\s+([A-Za-z_.$][\\w.$]*)", ""), t)
+			const lent_bm = LentStrs(id = bm)
+			if bm != 0 {
+				const unused3 = dicts.add_id(bl_targets, strs.place_at(bm, 1))
+			}
+
+		}
+	}
+	// Pass 2: per-line validation with function-scoped sp/flags tracking.
+	var delta = 0
+	var have_entry = false
+	var flags_known = false
+	var current_function_ = "<file>"
+	var at_function_boundary = Dict()
+	// One error reporter for the whole scan (a closure per instruction line
+	// was a measurable share of this hot loop).
+	var err_line = 0
+	// The per-line scan is its own function so the outer loop holds no inner
+	// loops: inlined array builtins (find/some, the shape match) in the loop
+	// body made V8 OSR an inner loop and deopt on every exit (~12k deopts,
+	// ~100 ms on a 31k-line program).
+	{
+		var i2 = 0
+		while i2 < strs.length(lines); i2 += 1 {
+			lift_shared_lines__scan_line(
+				stripped,
+				ref at_function_boundary,
+				ref flags_known,
+				bl_targets,
+				prev_nonblank,
+				ref have_entry,
+				ref delta,
+				ref current_function_,
+				ref err_line,
+				numeric_labels,
+				labels,
+				options,
+				errors,
+				lines,
+				i2,
+			)
+
+		}
+	}
+	return make_lift_shared(
+		lines = lines,
+		stripped = stripped,
+		prev_nonblank = prev_nonblank,
+		labels = labels,
+		numeric_labels = numeric_labels,
+		bl_targets = bl_targets,
+		errors = errors,
+	)
+}
+
+pub func lift_shared_lines__err = (
+	int errors,
+	string current_function_,
+	int err_line,
+	int lines,
+	string message,
+	out int
+) {
+	ints.push(
+		errors,
+		make_lift_error(
+			message = "\{message} [in \{current_function_}]",
+			line = err_line + 1,
+			text = strs.at(lines, err_line),
+		),
+	)
+	return NO_INT
+}
+
+pub func lift_shared_lines__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		made.push(strs.place(strs.join(s, "/")))
+	}
+	return mv made
+}
+
+pub func lift_shared_lines__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_label {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func lift_shared_lines__some = (int list, int num, int i2, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const line = ints.number_at(list, i)
+		if (if strs.place_at(num, 2) == N_f -> line > i2 else -> line < i2) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func lift_shared_lines__scan_line = (
+	int stripped,
+	ref Dict at_function_boundary,
+	ref bool flags_known,
+	int bl_targets,
+	int prev_nonblank,
+	ref bool have_entry,
+	ref int delta,
+	ref string current_function_,
+	ref int err_line,
+	int numeric_labels,
+	int labels,
+	int options,
+	int errors,
+	int lines,
+	int i
+) {
+	var kept = 0
+	const t_place = strs.place_at(stripped, i)
+	const t = strs.text(t_place).copy()
+	if !has_name(t_place) {
+		return
+	}
+	// Alias (`_sym = sym`) and directives pass through.
+	if is_alias_line(t) {
+		return
+	}
+	if t.starts_with(".") {
+		if regexes.test(regex(23, "^\\.globl\\s+", ""), t) {
+			at_function_boundary.add_id(strs.place(text_trim(regexes.replace(
+				regex(23, "^\\.globl\\s+", ""),
+				t,
+				"",
+			))))
+		}
+		return
+	}
+	const lm = regexes.exec(regex(24, "^([A-Za-z_.$][\\w.$]*|\\d+):(.*)$", ""), t)
+	const lent_lm = LentStrs(id = lm)
+	if lm != 0 {
+		const name_place = strs.place_at(lm, 1)
+		const name = strs.text(name_place).copy()
+		if has_text(text_trim(strs.at(lm, 2))) {
+			return
+		}
+		// Any label is a control-flow merge point — incoming flag state is
+		// unknown regardless of whether it starts a new function.
+		flags_known = false
+		// GNU numeric local labels are always LOCAL: never function
+		// entries, never bl/globl targets — they only reset flag state.
+		if regexes.test(regex(25, "^\\d+$", ""), name) {
+			return
+		}
+		// Function entries are non-dot labels reached as call targets,
+		// declared .globl, preceded by a section/alignment marker, or
+		// following the previous function's ret. Local labels (`.L…`,
+		// `.while…`, `.return…`) and mid-block labels (`else_N:`, `end_N:`)
+		// stay within the enclosing function so stack/flag tracking keeps
+		// running across them.
+		const is_entry = !name.starts_with(".") && (dicts.has_id(
+			bl_targets,
+			name_place,
+		) || at_function_boundary.has_id(name_place) || prev_is_entry_marker(stripped, prev_nonblank, i) || prev_ends_function(stripped, prev_nonblank, i))
+		switch {
+			case is_entry {
+				have_entry = true
+				delta = 0
+				current_function_ = name.copy()
+			}
+			case !have_entry {
+				have_entry = true
+				current_function_ = name.copy()
+			}
+		}
+		return
+	}
+	if !have_entry {
+		have_entry = true
+		current_function_ = "<file>"
+	}
+	err_line = i
+	const m = regexes.exec(regex(9, "^([a-z][a-z0-9.]*)\\s*(.*)$", ""), t)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		const unused2 = lift_shared_lines__err(
+			errors,
+			current_function_,
+			err_line,
+			lines,
+			"unparseable instruction",
+		)
+		return
+	}
+	const op = strs.at(m, 1).to_lowercase()
+	const rest = text_trim(strs.at(m, 2))
+	const sig = dicts.get_id(MNEMONICS, strs.find_place(op))
+	if sig == 0 {
+		const unused3 = lift_shared_lines__err(
+			errors,
+			current_function_,
+			err_line,
+			lines,
+			"unknown mnemonic '\{op}'",
+		)
+		return
+	}
+	// Memoized parse (shared object — read-only here): the validator runs
+	// over the WHOLE program on every lift, and the same instruction texts
+	// were just parsed by every optimization pass. The old inline
+	// try_parse_operands re-parsed each line from scratch per call.
+	const instr = parse_asm_instruction_shared(t, i + 1)
+	var operands = 0
+	if instr != 0 && op == strs.text(asm_label_pool.at(instr).op) {
+		operands = (asm_label_pool.at(instr).operands as int)
+	} else {
+		operands = try_parse_operands(split_operands(rest), strs.find_place(op))
+	}
+	if operands == 0 {
+		const unused4 = lift_shared_lines__err(
+			errors,
+			current_function_,
+			err_line,
+			lines,
+			"malformed operand(s) for '\{op}'",
+		)
+		return
+	}
+	var labelish_count = 0
+	var i2 = 0
+	while i2 < ints.length(operands); i2 += 1 {
+		const o = ints.at(operands, i2)
+		if (parsed_mem_pool.at(o).kind as int) == N_label {
+			labelish_count += 1
+		}
+	}
+	// Shape check against the mnemonic's allowed signatures.
+	if !shape_matches(operands, mnemonic_sig_pool.at(sig).shapes) {
+		const unused5 = lift_shared_lines__err(
+			errors,
+			current_function_,
+			err_line,
+			lines,
+			"'\{op}' operand shape mismatch: got \{describe__build_aarch64_lift_asm(operands)}, expected \{strs.join_places(lift_shared_lines__map(mnemonic_sig_pool.at(sig).shapes), " | ")}",
+		)
+		return
+	}
+	// Flags discipline: conditional ops need flags established since the
+	// last label/call (AArch64 calls clobber NZCV; labels merge unknown
+	// paths).
+	if mnemonic_sig_pool.at(sig).readsFlags && !flags_known {
+		const unused6 = lift_shared_lines__err(
+			errors,
+			current_function_,
+			err_line,
+			lines,
+			"conditional '\{op}' with no preceding flag-setting instruction",
+		)
+	}
+	if mnemonic_sig_pool.at(sig).setsFlags {
+		flags_known = true
+	}
+	if op == "bl" || op == "blr" {
+		flags_known = false
+	}
+	// Branch targets must exist somewhere in the file. Numeric local
+	// references resolve DIRECTIONALLY against the (possibly redefined)
+	// numeric label definitions: `1f` needs a `1:` below, `1b` above.
+	if (op == "b" || op.starts_with("b.") || op == "cbz" || op == "cbnz") && labelish_count > 0 {
+		const int target_place = parsed_mem_pool.at(lift_shared_lines__find(operands)).name
+		const target = strs.text(target_place).copy()
+		const num = regexes.exec(regex(26, "^(\\d+)([fb])$", ""), target)
+		const lent_num = LentStrs(id = num)
+		var brief1 = LentInts(id = 0)
+		const defined = (if num != 0 -> lift_shared_lines__some(
+			(if keep(
+				ref kept,
+				dicts.get_id(numeric_labels, strs.place_at(num, 1)),
+			) != 0 -> kept else -> brief1.hold(ints.new())),
+			num,
+			i,
+		) else -> dicts.has_id(labels, target_place) || dicts.has_id(LIBC_TAIL_TARGETS, target_place))
+		if !defined && !validate_asm_options_pool.at(options).allow_external_branch_targets {
+			const unused7 = lift_shared_lines__err(
+				errors,
+				current_function_,
+				err_line,
+				lines,
+				"branch to undefined label '\{target}'",
+			)
+		}
+	}
+	// NOTE: stack-balance validation is deliberately NOT done here. A
+	// linear scan double-counts sp adjustments across diamond control
+	// flow (`b .epilogue` skipping the sibling path's `add sp`), which
+	// false-positives on ordinary two-path functions. Balance needs
+	// per-block dataflow — phase 2, on the lifted structure.
+}
+
+pub func validate_asm = (string code_, int options = 0, out int) {
+	const options2 = if options == 0 -> make_validate_asm_options() else -> options
+	return lift_shared_pool.at(lift_shared(code_, options2)).errors
+}
+
+// --- Stack-balance validation (per-block sp dataflow) ------------------------
+// The deferred phase-1 check: every function's sp must return to its entry
+// value at each `ret`. A LINEAR scan double-counts across diamond control
+// flow (`b .epilogue` skipping the sibling path's `add sp` — the classic
+// false positive on bool_to_string), so this runs a per-block dataflow over
+// the lifted function bodies:
+//
+// - Block splitting: labels and branch/terminator instructions bound blocks,
+//   exactly like the CFG the emitters produce.
+// - Per-instruction sp effects: pre-indexed `stp/str [sp, #-N]!` subtracts,
+//   post-indexed `ldp/ldr [sp], #N` adds, `sub/add sp, sp, #imm` adjusts;
+//   any other sp write (`mov sp, xN`, register-scaled adds, `ldr sp, …`)
+//   is UNKNOWN and conservatively poisons downstream deltas.
+// - Join = require equal deltas or unknown: a label reached by paths with
+//   differing deltas becomes unknown; only a KNOWN non-zero delta at a
+//   `ret` is reported. Unknown never errors — the check is conservative by
+//   construction (no false positives, only silence).
+// - `bl`/`blr` preserve sp (the callee rebalances under the ABI) and do not
+//   terminate blocks; `br xN` (tail-jump) ends propagation with no check;
+//   `svc` continues (the kernel preserves sp).
+// - Branch targets resolve within the function, including the numeric local
+//   form raw `#arch` blocks use (`1:` / `b.hs 1f` — forward/backward by
+//   suffix); an unresolvable target makes downstream deltas unknown.
+// - A non-dot label that is redefined in the body or sits under an entry
+//   marker (.p2align / .text) or its own `.globl` starts a FRESH delta-0
+//   root, the same way a new function does (its fall-through edge from the
+//   block above is cut, and its entry delta is seeded at 0). The lift keeps
+//   adjacent entries (two `_main:` labels — the parse_with_imports wrapper
+//   plus the user's own main) in one body when a `.globl` line sits between
+//   the marker and the label; without the re-rooting, the second entry
+//   inherited the stub's `stp …, [sp, #-16]!` delta and every downstream
+//   ret reported `sp offset -16`.
+pub func validate_stack_balance = (string code_, out int) {
+	const parts_ = lift_functions(code_)
+	const int result = result_rec_pool.at(parts_).result
+	return stack_balance_errors_from_lift(result)
+}
+
+// Stack-balance check over an ALREADY-lifted result — lets the build
+//  pipeline lift+validate once and share the structured functions between
+//  the shape/branch validation and the balance pass (lift_functions runs
+//  validate_asm internally, so re-lifting per check doubled the cost).
+pub func stack_balance_errors_from_lift = (int result, out int) {
+	const errors = ints.new()
+	if !lift_result_pool.at(result).ok {
+		return ints.new()
+	}
+	const int list = lift_result_pool.at(result).functions
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const fn = ints.at(list, i)
+		check_function_balance(fn, errors)
+	}
+	return errors
+}
+
+pub func branch_target_token = (string op, string rest, out string) {
+	// The label is the only operand for b/b.cond, the LAST for cbz/cbnz/
+	// tbz/tbnz. Numeric suffixes (1f/1b) ride along verbatim.
+	const parts_ = parse_mem_inner__filter(branch_target_token__map(strs.take_places(text_split(
+		rest,
+		",",
+	))))
+	const lent_parts_ = LentStrs(id = parts_)
+	if strs.length(parts_) == 0 {
+		return NO_STR.copy()
+	}
+	const token = strs.at(parts_, strs.length(parts_) - 1).copy()
+	return (if regexes.test(TARGET_RE, token) -> token.copy() else -> NO_STR.copy())
+}
+
+pub func branch_target_token__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const p = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place(text_trim(p)))
+	}
+	return mv made
+}
+
+pub func line_effect = (string text, out int) {
+	const t = text_trim(strip_comment(text))
+	const m = regexes.exec(regex(9, "^([a-z][a-z0-9.]*)\\s*(.*)$", ""), t)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return make_line_effect(
+			delta = NO_INT,
+			branch = 0,
+			cond = false,
+			ret = false,
+			unknown_jump = false,
+		)
+	}
+	const op = strs.at(m, 1).to_lowercase()
+	const rest = text_trim(strs.at(m, 2))
+	if op == "ret" {
+		return make_line_effect(
+			delta = NO_INT,
+			branch = 0,
+			cond = false,
+			ret = true,
+			unknown_jump = false,
+		)
+	}
+	if op == "br" {
+		return make_line_effect(
+			delta = NO_INT,
+			branch = 0,
+			cond = false,
+			ret = false,
+			unknown_jump = true,
+		)
+	}
+	if dicts.has_id(BRANCH_OPS, strs.find_place(op)) || regexes.test(BRANCH_ALIAS_RE, op) {
+		return make_line_effect(
+			delta = NO_INT,
+			branch = strs.place(branch_target_token(op, rest)),
+			cond = op != "b",
+			ret = false,
+			unknown_jump = false,
+		)
+	}
+	// Structured operand parse for the sp-effect ops.
+	const instr = parse_asm_instruction_shared(t, 0)
+	if instr == 0 {
+		return make_line_effect(
+			delta = NO_INT,
+			branch = 0,
+			cond = false,
+			ret = false,
+			unknown_jump = false,
+		)
+	}
+	const int operands = asm_label_pool.at(instr).operands
+	const dest = ints.at(operands, 0)
+	if op == "add" || op == "sub" {
+		if (parsed_mem_pool.at(dest).kind as int) == N_reg && (parsed_mem_pool.at(dest).name as int) == N_sp {
+			const src = ints.at(operands, 1)
+			const last = ints.at(operands, ints.length(operands) - 1)
+			if (parsed_mem_pool.at(src).kind as int) == N_reg && (parsed_mem_pool.at(src).name as int) == N_sp && (parsed_mem_pool.at(last).kind as int) == N_imm {
+				const n = mixed.to_number(parsed_mem_pool.at(last).value)
+				return make_line_effect(
+					delta = (if op == "add" -> n else -> (0 - n)),
+					branch = 0,
+					cond = false,
+					ret = false,
+					unknown_jump = false,
+				)
+			}
+			return make_line_effect(
+				delta = UNKNOWN__build_aarch64_lift_asm,
+				branch = 0,
+				cond = false,
+				ret = false,
+				unknown_jump = false,
+			)
+		}
+		return make_line_effect(
+			delta = NO_INT,
+			branch = 0,
+			cond = false,
+			ret = false,
+			unknown_jump = false,
+		)
+	}
+	if op == "stp" || op == "ldp" || op == "str" || op == "ldr" {
+		const mem = line_effect__find(operands)
+		if mem != 0 && (parsed_mem_pool.at(mem).kind as int) == N_mem && (parsed_mem_pool.at(mem).base as int) == N_sp {
+			if (parsed_mem_pool.at(mem).writeback as int) == N_pre && (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) == N_imm {
+				return make_line_effect(
+					delta = mixed.to_number(parsed_mem_pool.at(parsed_mem_pool.at(mem).offset).value),
+					branch = 0,
+					cond = false,
+					ret = false,
+					unknown_jump = false,
+				)
+			}
+			if (parsed_mem_pool.at(mem).writeback as int) == N_post && parsed_mem_pool.at(mem).postOffset != 0 {
+				return make_line_effect(
+					delta = big_to_number(parsed_mem_pool.at(mem).postOffset),
+					branch = 0,
+					cond = false,
+					ret = false,
+					unknown_jump = false,
+				)
+			}
+		}
+	}
+	// A direct write to sp with an unknown value (`mov sp, xN`, `ldr sp, …`).
+	if (parsed_mem_pool.at(dest).kind as int) == N_reg && (parsed_mem_pool.at(dest).name as int) == N_sp {
+		return make_line_effect(
+			delta = UNKNOWN__build_aarch64_lift_asm,
+			branch = 0,
+			cond = false,
+			ret = false,
+			unknown_jump = false,
+		)
+	}
+	return make_line_effect(
+		delta = NO_INT,
+		branch = 0,
+		cond = false,
+		ret = false,
+		unknown_jump = false,
+	)
+}
+
+pub func line_effect__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Resolve a branch target token to a body line index, or null when the
+//  target is outside this function. Backed by the per-function label maps
+//  built once in check_function_balance — a linear rescan of the body per
+//  pending branch used to be the single hottest spot in large builds
+//  (branches × body-length re-stripping + regex). Numeric `Nf`/`Nb` forms
+//  resolve directionally against the (possibly redefined) definitions,
+//  matching the assembler's semantics; a named label resolves to its FIRST
+//  definition (the old body scan returned the first match too).
+pub func resolve_target = (
+	string token,
+	int from,
+	Dict named_labels,
+	Dict numeric_labels,
+	out int
+) {
+	var kept = NO_INT
+	const numeric = regexes.exec(regex(26, "^(\\d+)([fb])$", ""), token)
+	const lent_numeric = LentStrs(id = numeric)
+	if numeric != 0 {
+		const defs_ = numeric_labels.get_id(strs.place_at(numeric, 1))
+		if defs_ == 0 {
+			return NO_INT
+		}
+		if strs.place_at(numeric, 2) == N_f {
+			{
+				var k = 0
+				while k < ints.length(defs_); k += 1 {
+					if ints.number_at(defs_, k) > from {
+						return ints.number_at(defs_, k)
+					}
+
+				}
+			}
+			return NO_INT
+		}
+		{
+			var k2 = ints.length(defs_) - 1
+			while k2 >= 0; k2 -= 1 {
+				if ints.number_at(defs_, k2) < from {
+					return ints.number_at(defs_, k2)
+				}
+
+			}
+		}
+		return NO_INT
+	}
+	return (if keep(
+		ref kept,
+		named_labels.number_id(strs.find_place(token)),
+	) != NO_INT -> kept else -> NO_INT)
+}
+
+pub func check_function_balance = (int fn, int errors) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	const int body = lifted_function_pool.at(fn).body
+	// Pass 1: per-line decomposition — stripped text, label prefix, sp
+	// effect, code flag — computed ONCE and reused by every later pass
+	// (pass 2's block sweep, and branch-target resolution via the label
+	// maps below). Re-strip + re-regex per pass was a measured hotspot.
+	var stripped_text = List<int>()
+	var effects = List<int>()
+	var is_code = List<int>()
+	// Entry-candidate labels: a non-dot, non-numeric label that is REDEFINED
+	// in this body (two `_main:` labels — the parse_with_imports wrapper's
+	// no-arg main plus the user's own) or that sits under an entry marker
+	// (.p2align / .text) or its own `.globl`. Each starts a fresh delta-0
+	// root below, the same way a new function does: the lift only cuts
+	// bodies at bl-target / entry-marker labels, so a `.globl`-declared
+	// label (the `.globl` line sits BETWEEN the marker and the label) can
+	// share a lifted body with the function above it — and the previous
+	// body's fall-through then leaks its delta into the entry (seeding ONLY
+	// block 0 made a duplicated `_main:` pair report the real entry's ret
+	// at the wrapper stub's `stp …, [sp, #-16]!` offset).
+	var entry_roots = List<int>()
+	// Branch-target maps: named label → FIRST definition line; numeric
+	// label → every definition line in order (Nf/Nb resolve directionally).
+	var named_labels = Dict()
+	var numeric_labels = Dict()
+	var last_nonblank = -1
+	{
+		var i = 0
+		while i < ints.length(body); i += 1 {
+			const t = text_trim(strip_comment(asm_label_pool.at(ints.at(body, i)).text))
+			stripped_text.push(strs.place(t))
+			const prev_nb = last_nonblank
+			if has_text(t) {
+				last_nonblank = i
+			}
+			effects.push(make_line_effect(
+				delta = NO_INT,
+				branch = 0,
+				cond = false,
+				ret = false,
+				unknown_jump = false,
+			))
+			is_code.push((if false -> 1 else -> 0))
+			entry_roots.push((if false -> 1 else -> 0))
+			const lm = regexes.exec(LABEL_RE__build_aarch64_lift_asm, t)
+			const lent_lm = LentStrs(id = lm)
+			if lm != 0 {
+				if regexes.test(regex(25, "^\\d+$", ""), strs.at(lm, 1)) {
+					const defs_ = numeric_labels.get_id(strs.place_at(lm, 1))
+					if defs_ != 0 {
+						ints.push(defs_, i)
+					} else {
+						numeric_labels.set_id(strs.place_at(lm, 1), ints.with(ints.new(), i))
+					}
+				} else {
+					const repeated = named_labels.has_id(strs.place_at(lm, 1))
+					if !repeated {
+						named_labels.set_id(strs.place_at(lm, 1), i)
+					}
+					list_set(
+						ref entry_roots,
+						i,
+						(if !(strs.place_at(
+							lm,
+							1,
+						) != 0 && strs.at(lm, 1).starts_with(".")) && (repeated || entry_marker_above(stripped_text, prev_nb, strs.place_at(lm, 1))) -> 1 else -> 0),
+					)
+				}
+			}
+			if !has_text(t) {
+				continue
+			}
+			const rest = (if lm != 0 -> text_trim(strs.at(lm, 2)) else -> t.copy())
+			if rest.starts_with(".") || is_alias_line(rest) || !has_text(rest) {
+				continue
+			}
+			list_set(ref is_code, i, (if true -> 1 else -> 0))
+			list_set(ref effects, i, line_effect(rest))
+
+		}
+	}
+	// Pass 2: block assignment — one sweep, so EVERY line's block is known
+	// before any branch target resolves (forward branches are the norm).
+	var blocks = List<int>()
+	var line_block = Dict()
+	var pending = List<int>()
+	const roots = ints.new()
+	const lent_roots = LentInts(id = roots)
+	var cur = -1
+	var terminated = true
+	{
+		var i2 = 0
+		while i2 < ints.length(body); i2 += 1 {
+			const t2_place = stripped_text.at_or(i2, 0)
+			const t2 = strs.text(t2_place).copy()
+			if !has_name(t2_place) {
+				continue
+			}
+			if regexes.test(LABEL_RE__build_aarch64_lift_asm, t2) {
+				cur += 1
+				blocks.push(make_balance_block(
+					lines = ints.brief(ints.new()),
+					delta = 0,
+					ret = false,
+					cond = false,
+					targets = ints.brief(ints.new()),
+				))
+				if (entry_roots.at_or(i2, 0) == 1) {
+					ints.push(roots, cur)
+				}
+				line_block.set_id(i2, cur)
+				terminated = false
+				continue
+			}
+			if (is_code.at_or(i2, 0) != 1) {
+				continue
+			}
+			if terminated {
+				cur += 1
+				blocks.push(make_balance_block(
+					lines = ints.brief(ints.new()),
+					delta = 0,
+					ret = false,
+					cond = false,
+					targets = ints.brief(ints.new()),
+				))
+				terminated = false
+			}
+			line_block.set_id(i2, cur)
+			const blk = blocks.at_or(cur, 0)
+			ints.push(balance_block_pool.at(blk).lines, i2)
+			const eff = effects.at_or(i2, 0)
+			// null delta = the instruction does not touch sp — never poisons.
+			switch {
+				case line_effect_pool.at(eff).delta == UNKNOWN__build_aarch64_lift_asm {
+					balance_block_pool.edit(blk).delta = UNKNOWN__build_aarch64_lift_asm
+				}
+				case line_effect_pool.at(eff).delta != NO_INT && balance_block_pool.at(blk).delta != UNKNOWN__build_aarch64_lift_asm {
+					balance_block_pool.edit(blk).delta += line_effect_pool.at(eff).delta
+				}
+			}
+			switch {
+				case line_effect_pool.at(eff).ret {
+					balance_block_pool.edit(blk).ret = true
+					terminated = true
+				}
+				case line_effect_pool.at(eff).unknown_jump {
+					terminated = true
+				}
+				case line_effect_pool.at(eff).branch != 0 {
+					pending.push(make_block_token_from_rec(
+						block = cur,
+						token = (line_effect_pool.at(eff).branch as int),
+						from = i2,
+					))
+					balance_block_pool.edit(blk).cond = line_effect_pool.at(eff).cond
+					terminated = true
+				}
+			}
+
+		}
+	}
+	// Pass 3: resolve branch targets against the label maps (O(1) named,
+	// directional over the short numeric def lists).
+	var i3 = 0
+	while i3 < pending.length; i3 += 1 {
+		const p = pending.at_or(i3, 0)
+		const line = resolve_target(
+			strs.text(block_token_from_rec_pool.at(p).token).copy(),
+			block_token_from_rec_pool.at(p).from,
+			named_labels,
+			numeric_labels,
+		)
+		ints.push(
+			balance_block_pool.at(blocks.at_or(block_token_from_rec_pool.at(p).block, 0)).targets,
+			(if line == NO_INT -> NO_INT else -> (if keep(
+				ref kept,
+				line_block.number_id(line),
+			) != NO_INT -> kept else -> NO_INT)),
+		)
+	}
+	// Pass 4: successors + predecessors. Fallthrough goes to the next block,
+	// EXCEPT into an entry root: a true function entry is only reached by
+	// bl/b (the ABI delivers sp at the entry value), so the previous body's
+	// fall-through edge never feeds it — cutting it is what keeps a
+	// duplicated entry label from inheriting the stub above it.
+	const is_root = dict_plus_all(Dict(), ints.to_list(roots))
+	var brief1 = LentInts(id = 0)
+	const preds = check_function_balance__map(brief1.hold(ints.of_length(blocks.length, 0)))
+	const lent_preds = LentInts(id = preds)
+	{
+		var b = 0
+		while b < blocks.length; b += 1 {
+			const blk2 = blocks.at_or(b, 0)
+			if balance_block_pool.at(blk2).ret {
+				continue
+			}
+			const fallthrough = (if (b + 1) < blocks.length && !is_root.has_id(b + 1) -> b + 1 else -> NO_INT)
+			var brief2 = LentInts(id = 0)
+			var brief3 = LentInts(id = 0)
+			var brief4 = LentInts(id = 0)
+			const succs = (if ints.length(balance_block_pool.at(blk2).targets) > 0 -> (if balance_block_pool.at(blk2).cond && fallthrough != NO_INT -> brief2.hold(ints.with(
+				ints.duplicate(balance_block_pool.at(blk2).targets),
+				fallthrough,
+			)) else -> (balance_block_pool.at(blk2).targets as int)) else -> (if fallthrough != NO_INT -> brief3.hold(ints.with(ints.new(), fallthrough)) else -> brief4.hold(ints.new())))
+			var i4 = 0
+			while i4 < ints.length(succs); i4 += 1 {
+				const s = ints.number_at(succs, i4)
+				if s != NO_INT && s != NO_INT {
+					ints.push(ints.at(preds, s), b)
+				}
+			}
+
+		}
+	}
+	// A block's EXIT delta = its entry delta composed with its own effects.
+	// Pass 5: dataflow fixpoint on ENTRY deltas. null = bottom (unreached),
+	// UNKNOWN = top (conflicting joins / poisoned effects).
+	// Block 0 is the body's entry; every entry-candidate label (pass 1)
+	// seeds its own root at 0 — a fresh function's sp always starts at its
+	// entry value, regardless of what the text above it left on sp.
+	var in_delta = check_function_balance__map_2(ints.take_list(ints.of_length(blocks.length, 0)))
+	if blocks.length > 0 {
+		list_set(ref in_delta, 0, 0)
+	}
+	var i5 = 0
+	while i5 < ints.length(roots); i5 += 1 {
+		const r = ints.number_at(roots, i5)
+		list_set(ref in_delta, r, 0)
+	}
+	var changed = true
+	var guard = (blocks.length * blocks.length) + 8
+	while changed && bump(ref guard, -1) > 0 {
+		changed = false
+		{
+			var b2 = 1
+			while b2 < blocks.length; b2 += 1 {
+				var merged = NO_INT
+				const list = ints.at(preds, b2)
+				var i6 = 0
+				while i6 < ints.length(list); i6 += 1 {
+					const p2 = ints.number_at(list, i6)
+					merged = check_function_balance__join(
+						merged,
+						check_function_balance__combine(
+							in_delta.at_or(p2, NO_INT),
+							balance_block_pool.at(blocks.at_or(p2, 0)).delta,
+						),
+					)
+				}
+				if merged != NO_INT && merged != in_delta.at_or(b2, NO_INT) {
+					list_set(ref in_delta, b2, merged)
+					changed = true
+				}
+
+			}
+		}
+	}
+	// Pass 6: check every `ret` against the delta AT the ret (entry plus the
+	// block's own effects). Unknown never errors — conservative by design.
+	{
+		var b3 = 0
+		while b3 < blocks.length; b3 += 1 {
+			const blk3 = blocks.at_or(b3, 0)
+			if !balance_block_pool.at(blk3).ret {
+				continue
+			}
+			const at_ret = check_function_balance__combine(
+				in_delta.at_or(b3, NO_INT),
+				balance_block_pool.at(blk3).delta,
+			)
+			if at_ret != NO_INT && at_ret != UNKNOWN__build_aarch64_lift_asm && at_ret != 0 {
+				const line2 = ints.at(
+					body,
+					(if keep(
+						ref kept2,
+						ints.number_at(
+							balance_block_pool.at(blk3).lines,
+							ints.length(balance_block_pool.at(blk3).lines) - 1,
+						),
+					) != NO_INT -> kept2 else -> 0),
+				)
+				ints.push(
+					errors,
+					make_lift_error(
+						message = "unbalanced stack: sp offset \{at_ret} at ret",
+						line = asm_label_pool.at(line2).line,
+						text = asm_label_pool.at(line2).text,
+					),
+				)
+			}
+
+		}
+	}
+}
+
+pub func check_function_balance__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, ints.new())
+	}
+	return made
+}
+
+pub func check_function_balance__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(NO_INT)
+	}
+	return mv made
+}
+
+pub func check_function_balance__join = (int a, int b, out int) {
+	if a == NO_INT {
+		return b
+	}
+	if b == NO_INT {
+		return a
+	}
+	if a == UNKNOWN__build_aarch64_lift_asm || b == UNKNOWN__build_aarch64_lift_asm {
+		return UNKNOWN__build_aarch64_lift_asm
+	}
+	return (if a == b -> a else -> UNKNOWN__build_aarch64_lift_asm)
+}
+
+pub func check_function_balance__combine = (int entry, int delta, out int) {
+	if entry == NO_INT || entry == UNKNOWN__build_aarch64_lift_asm || delta == UNKNOWN__build_aarch64_lift_asm {
+		return (if entry == NO_INT -> NO_INT else -> UNKNOWN__build_aarch64_lift_asm)
+	}
+	return entry + delta
+}
+
+pub func prev_is_entry_marker = (int stripped, int prev_nonblank, int i, out bool) {
+	const j = ints.number_at(prev_nonblank, i)
+	if j < 0 {
+		return false
+	}
+	const t_place = strs.place_at(stripped, j)
+	const t = strs.text(t_place).copy()
+	return t.starts_with(".p2align") || t_place == N_1475
+}
+
+// True when a label starts a fresh sp-root: the first non-blank line above
+//  it is an entry marker (.p2align / .text) or the label's own `.globl`.
+//  Mirrors prev_is_entry_marker plus the `.globl` arm — a `.globl` line
+//  between the marker and the label is why the lift keeps adjacent function
+//  entries in ONE body (only bl targets and marker-preceded labels cut).
+pub func entry_marker_above = (List<int> stripped, int prev_nb, int name, out bool) {
+	if prev_nb < 0 {
+		return false
+	}
+	const t_place = stripped.at_or(prev_nb, 0)
+	const t = strs.text(t_place).copy()
+	if t.starts_with(".p2align") || t_place == N_1475 {
+		return true
+	}
+	const gm = regexes.exec(regex(29, "^\\.glob(?:al|l)\\s+(\\S+)$", ""), t)
+	const lent_gm = LentStrs(id = gm)
+	return gm != 0 && name == strs.place_at(gm, 1)
+}
+
+pub func prev_ends_function = (int stripped, int prev_nonblank, int i, out bool) {
+	const j = ints.number_at(prev_nonblank, i)
+	if j < 0 {
+		return false
+	}
+	const t_place = strs.place_at(stripped, j)
+	const t = strs.text(t_place).copy()
+	return t_place == N_ret || t.starts_with(".data")
+}
+
+pub func shape_matches = (int operands, int shapes, out bool) {
+	return shape_matches__some(shapes, operands)
+}
+
+pub func shape_matches__every = (int list, int operands, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const pos = strs.place_at(list, i)
+		const i2 = i
+		if !(operand_matches(pos, ints.at(operands, i2))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func shape_matches__some = (int list, int operands, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const shape = ints.at(list, i)
+		if strs.length(shape) == ints.length(operands) && shape_matches__every(shape, operands) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func operand_matches = (int pos, int o, out bool) {
+	match pos {
+		case N_r {
+			return (parsed_mem_pool.at(o).kind as int) == N_reg && (parsed_mem_pool.at(o).cls as int) == N_gpr
+		}
+		case N_f {
+			return (parsed_mem_pool.at(o).kind as int) == N_reg && (parsed_mem_pool.at(o).cls as int) == N_fpr
+		}
+		case N_i {
+			return (parsed_mem_pool.at(o).kind as int) == N_imm
+		}
+		case N_c {
+			return (parsed_mem_pool.at(o).kind as int) == N_cond
+		}
+		case N_l {
+			return (parsed_mem_pool.at(o).kind as int) == N_label
+		}
+		case N_m {
+			return (parsed_mem_pool.at(o).kind as int) == N_mem
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func describe__build_aarch64_lift_asm = (int operands, out string) {
+	var kept = ""
+	return (if keep_text(
+		ref kept,
+		strs.join_places(describe__build_aarch64_lift_asm__map(operands), ","),
+	) -> kept.copy() else -> "(none)")
+}
+
+pub func describe__build_aarch64_lift_asm__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		made.push(parsed_mem_pool.at(o).kind)
+	}
+	return mv made
+}
+
+// Structured lift for dataflow phases: same parser, returns lines grouped by
+// function entry (bl-target / globl / boundary-heuristic labels). Validation
+// errors are returned alongside — callers should check them first.
+//
+// One pass over the text: the classification reuses the validator's
+// stripped/bl_targets arrays (lift_shared) instead of re-splitting,
+// re-stripping, and re-collecting bl targets per line.
+pub func lift_functions = (string code_, int options = 0, out int) {
+	const options2 = if options == 0 -> make_validate_asm_options() else -> options
+	return lift_functions_lines(split_lines(code_), options2)
+}
+
+// lift_functions over already-split program lines (read only).
+pub func lift_functions_lines = (int program, int options = 0, out int) {
+	const options2 = if options == 0 -> make_validate_asm_options() else -> options
+	const parts_ = lift_shared_lines(program, options2)
+	const int lines_split = lift_shared_pool.at(parts_).lines
+	const int stripped = lift_shared_pool.at(parts_).stripped
+	const int prev_nonblank = lift_shared_pool.at(parts_).prev_nonblank
+	const int bl_targets = lift_shared_pool.at(parts_).bl_targets
+	const int errors = lift_shared_pool.at(parts_).errors
+	const lines = ints.brief(ints.new())
+	const functions = ints.brief(ints.new())
+	var current = 0
+	{
+		var i = 0
+		while i < strs.length(lines_split); i += 1 {
+			const text = strs.at(lines_split, i).copy()
+			const t_place = strs.place_at(stripped, i)
+			const t = strs.text(t_place).copy()
+			const lm = regexes.exec(regex(30, "^([A-Za-z_.$][\\w.$]*):(.*)$", ""), t)
+			const lent_lm = LentStrs(id = lm)
+			const is_global_label = (if lm != 0 && !has_text(text_trim(strs.at(
+				lm,
+				2,
+			))) && !(strs.place_at(lm, 1) != 0 && strs.at(lm, 1).starts_with(".")) -> tri(dicts.has_id(bl_targets, strs.place_at(lm, 1)) || prev_is_entry_marker(stripped, prev_nonblank, i)) else -> TRI_FALSE)
+			if is_global_label == TRI_TRUE && lm != 0 {
+				current = make_lifted_function_name_body(
+					name = strs.place_at(lm, 1),
+					body = ints.brief(ints.new()),
+				)
+				ints.push(functions, current)
+			}
+			if current == 0 {
+				current = make_lifted_function_name_body(
+					name = N_2996,
+					body = ints.brief(ints.new()),
+				)
+				ints.push(functions, current)
+			}
+			// Blank and comment-only lines carry no structure but MUST be kept —
+			// re-emission is byte-identical only if every input line survives.
+			if !has_name(t_place) || t.starts_with("//") {
+				ints.push(lines, make_asm_label_3(kind = N_directive, text = text, line = i + 1))
+				ints.push(
+					lifted_function_pool.at(current).body,
+					ints.at(lines, ints.length(lines) - 1),
+				)
+				continue
+			}
+			switch {
+				case lm != 0 {
+					ints.push(
+						lines,
+						make_asm_label_4(
+							kind = N_label,
+							name = strs.place_at(lm, 1),
+							text = text,
+							line = i + 1,
+						),
+					)
+				}
+				case t.starts_with(".") || is_alias_line(t) {
+					ints.push(
+						lines,
+						make_asm_label_3(kind = N_directive, text = text, line = i + 1),
+					)
+				}
+				case _ {
+					ints.push(
+						lines,
+						make_asm_label_3(kind = N_directive, text = text, line = i + 1),
+					)
+				}
+			}
+			ints.push(lifted_function_pool.at(current).body, ints.at(lines, ints.length(lines) - 1))
+
+		}
+	}
+	return make_result_rec_result(result = make_lift_result(
+		ok = ints.length(errors) == 0,
+		errors = errors,
+		lines = lines,
+		functions = functions,
+	))
+}

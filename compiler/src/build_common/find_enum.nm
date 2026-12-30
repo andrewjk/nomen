@@ -1,0 +1,75 @@
+import System
+import check::utils
+import runtime
+
+// Resolve a checker-rewritten enum case value (`Enum_case`, e.g.
+// `Result_int_string_ok`) to the enum that actually declares the case.
+// Iterating instead of taking the first prefix match matters for generic
+// enums: the value of a monomorphized case (`Option_int_none`) prefix-matches
+// the bare generic (`Option_`) whose case set does NOT contain
+// `int_none` — only the mono (`Option_int`) has the case. Case-existence is
+// the disambiguator, so the longest-name match always wins naturally.
+pub func find_enum_for_case = (string value, int status, out int) {
+	const int list = status_pool.at(status).enums
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if !value.starts_with(strs.text(node_pool.at(e).name) + "_") {
+			continue
+		}
+		const case_name = text_substring(value, strs.text(node_pool.at(e).name).length + 1)
+		if type_from_value__some_2(node_extra_pool.at(e).cases_list, strs.find_place(case_name)) {
+			return make_enum_node_case_name_rec_enum_node_case_name(
+				enum_node = e,
+				case_name = strs.place(case_name),
+			)
+		}
+	}
+	return 0
+}
+
+// Find an enum by either its emission `name` (the normal case, already
+// rewritten by the checker) or its `source_name` — a nested enum whose source
+// name collides with another type in the program is emitted under a
+// scope-unique label, but build paths that reach it through a raw source
+// identifier (e.g. the `Color` in `Color.green`) still carry the source name.
+pub func find_enum = (int name, int status, out int) {
+	var kept = 0
+	if !has_name(name) {
+		return 0
+	}
+	return (if keep(
+		ref kept,
+		get_or_create_anon_enum__find(status_pool.at(status).enums, name),
+	) != 0 -> kept else -> find_enum__find(status_pool.at(status).enums, name))
+}
+
+pub func find_enum__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if name == (node_extra_pool.at(e).source_name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The enum that `Name.case` reads, or undefined if `Name` is a variable that
+// hides it (`func f = (Box Shade) => Shade.light`): a variable has a type, and
+// it isn't the enum.
+pub func find_target_enum = (string type_name_, string target_name, int status, out int) {
+	const by_type = find_enum(strs.find_place(type_name_), status)
+	if by_type != 0 {
+		return by_type
+	}
+	var brief1 = LentInts(id = 0)
+	const is_variable_ = !(!has_text(type_name_)) && type_name_ != target_name && (get_built_in_type(strs.find_place(type_name_)) != 0 || is_shared_reference_type__some(
+		brief1.hold(ints.extend(
+			ints.duplicate(status_pool.at(status).structs),
+			status_pool.at(status).traits,
+		)),
+		strs.find_place(type_name_),
+	))
+	return (if is_variable_ -> 0 else -> find_enum(strs.find_place(target_name), status))
+}

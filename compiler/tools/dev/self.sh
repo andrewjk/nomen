@@ -3,7 +3,7 @@
 # programs, the first by the TypeScript compiler (build.sh), must be the same but for their numbering. ~10 min.
 . "$(dirname "$0")/env.sh"
 # (Not a folder called `self`: the paths in `#line` would count as uses of a parameter.)
-S=$W/own; mkdir -p "$S"; rm -rf "$S/src" "$S/build" "$S"/stage*; cp -r "$W/new" "$S/src"
+S=$W/own; mkdir -p "$S"; rm -rf "$S/src" "$S/build" "$S"/stage*; cp -r compiler/src "$S/src"
 cp "$W/pall/package.jsonc" "$S/"; cd "$S" || exit 1; ulimit -s 65520; port=${PORT:-$W/pall/compiler_o2}
 tidy() { grep -v "^#line" "$1" | python3 "$DEV/renumber.py"; }
 tidy "$W/pall/build/main.m" > "$S/stage0.m"

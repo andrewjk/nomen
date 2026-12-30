@@ -1,0 +1,186 @@
+import System
+import runtime
+
+// A float on its way to memory skips the detour through a frame slot.
+//
+// An inlined generic call takes its argument in an integer register
+// whatever the type, so a float passed to it (`cr.set(l, xloc.load(i))`)
+// crosses over through the frame:
+//
+//     str d0, [x29, #440]             str d0, [x29, #440]
+//     ldr x0, [x29, #440]      →      ldr x0, [x29, #440]
+//     str x0, [x29, #224]             str d0, [x29, #224]
+//
+// The final store then waits on store-to-load forwarding of the slot; d0
+// has had the same 64 bits all along. The load usually reads for nothing
+// now, and late_dce drops it.
+//
+// Straight-line only: a label, branch, call, writeback of x29 or any line
+// the parser doesn't know forgets everything. A slot's register is
+// forgotten when either is written, and by any store that isn't to other
+// bytes at a constant offset from x29 (another base may alias the slot).
+//
+// Kill-switch: `set_float_slot_store_enabled(false)`.
+pub var on = false
+pub var SPILL_RE = 0
+pub var RELOAD_RE = 0
+pub var STORE_X_RE = 0
+pub var FRAME_STORE_RE__build_aarch64_asm_float_slot_store = 0
+// Ops that write memory, or registers in ways x_defs doesn't model.
+pub var UNMODELLED_RE = 0
+
+pub func init_build_aarch64_asm_float_slot_store = () {
+	on = true
+	SPILL_RE = regex(468, "^str d(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+	RELOAD_RE = regex(469, "^ldr x(\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+	STORE_X_RE = regex(470, "^(stu?r) x(\\d+), (\\[.*)$", "")
+	FRAME_STORE_RE__build_aarch64_asm_float_slot_store = regex(
+		471,
+		"^st(?:p|u?rb?|u?rh) .*\\[x29(?:, #(-?\\d+))?\\]$",
+		"",
+	)
+	UNMODELLED_RE = regex(
+		472,
+		"^(?:st|swp|cas|ld(?:add|clr|set|eor|smax|smin|umax|umin|x|ax|1|2|3|4))",
+		"",
+	)
+}
+
+pub func float_slot_store_enabled = (out bool) {
+	return on
+}
+
+pub func set_float_slot_store_enabled = (bool enabled_) {
+	on = enabled_
+}
+
+// float_slot_store over lines: returns `input` itself when nothing changed.
+pub func float_slot_store_lines = (int input, out int) {
+	if !on {
+		return input
+	}
+	var out_ = 0
+	// Slot offset → the d register it was stored from.
+	var slots = Dict()
+	// x register → the d register that holds the same bits.
+	var same_ = Dict()
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const raw = strs.at(input, i).copy()
+			if slots.size() == 0 && same_.size() == 0 && !raw.contains("str d") {
+				continue
+			}
+			const c = raw.index_of("//")
+			const t = text_trim((if c < 0 -> raw.copy() else -> text_slice(raw, 0, c)))
+			if t == "" {
+				continue
+			}
+			var brief1 = LentStrs(id = 0)
+			if t.contains("\n") || t.starts_with(".") || t.ends_with(":") || ends_straight_line(strs.at(
+				brief1.hold(regexes.split(regex(463, "\\s", ""), t)),
+				0,
+			)) || parse_asm_instruction_shared(t, i + 1) == 0 {
+				float_slot_store_lines__forget(ref slots, ref same_)
+				continue
+			}
+			const reload = regexes.exec(RELOAD_RE, t)
+			const lent_reload = LentStrs(id = reload)
+			if reload != 0 {
+				const x = text_to_number(strs.at(reload, 1))
+				const d = slots.number_id((if strs.place_at(
+					reload,
+					2,
+				) != 0 -> text_to_number(strs.at(reload, 2)) else -> 0))
+				if d == NO_INT {
+					const unused = same_.delete_id(x)
+				} else {
+					same_.set_id(x, d)
+				}
+				continue
+			}
+			const st = regexes.exec(STORE_X_RE, t)
+			const lent_st = LentStrs(id = st)
+			const from = (if st != 0 -> same_.number_id(text_to_number(strs.at(
+				st,
+				2,
+			))) else -> NO_INT)
+			if st != 0 && from != NO_INT {
+				strs.set(
+					(if out_ != 0 -> out_ else -> keep(
+						ref out_,
+						strs.brief(strs.duplicate(input)),
+					)),
+					i,
+					"\{strs.at(st, 1)} d\{from}, \{strs.at(st, 3)}",
+				)
+			}
+			if regexes.test(UNMODELLED_RE, t) {
+				const f = regexes.exec(FRAME_STORE_RE__build_aarch64_asm_float_slot_store, t)
+				const lent_f = LentStrs(id = f)
+				if f == 0 {
+					slots.clear()
+				} else {
+					// Up to 32 bytes from the offset (a pair of q registers).
+					const lo = (if strs.place_at(
+						f,
+						1,
+					) != 0 -> text_to_number(strs.at(f, 1)) else -> 0)
+					var entry = slots.next(-1)
+					while entry >= 0; entry = slots.next(entry) {
+						const off = slots.key_id(entry)
+						if off < (lo + 32) && lo < (off + 8) {
+							const unused3 = slots.delete_id(off)
+						}
+					}
+					const spill = regexes.exec(SPILL_RE, t)
+					const lent_spill = LentStrs(id = spill)
+					if spill != 0 {
+						slots.set_id(lo, text_to_number(strs.at(spill, 1)))
+					}
+				}
+				if !regexes.test(regex(473, "^st(?:p|u?r[bh]?) ", ""), t) {
+					float_slot_store_lines__forget(ref slots, ref same_)
+				}
+			}
+			const list = fp_written(t)
+			var i2 = 0
+			while i2 < list.length; i2 += 1 {
+				const d2 = list.at_or(i2, NO_INT)
+				var entry2 = slots.next(-1)
+				while entry2 >= 0; entry2 = slots.next(entry2) {
+					const k = slots.key_id(entry2)
+					const v = slots.number(entry2)
+					if v == d2 {
+						const unused5 = slots.delete_id(k)
+					}
+				}
+				var entry3 = same_.next(-1)
+				while entry3 >= 0; entry3 = same_.next(entry3) {
+					const k2 = same_.key_id(entry3)
+					const v2 = same_.number(entry3)
+					if v2 == d2 {
+						const unused6 = same_.delete_id(k2)
+					}
+				}
+			}
+			const list2 = x_defs(t)
+			const lent_list2 = LentInts(id = list2)
+			var i3 = 0
+			while i3 < ints.length(list2); i3 += 1 {
+				const x2 = ints.number_at(list2, i3)
+				if x2 == 29 {
+					float_slot_store_lines__forget(ref slots, ref same_)
+				}
+				const unused7 = same_.delete_id(x2)
+			}
+
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func float_slot_store_lines__forget = (ref Dict slots, ref Dict same_) {
+	slots.clear()
+	same_.clear()
+}

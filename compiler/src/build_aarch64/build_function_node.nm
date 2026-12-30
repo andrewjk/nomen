@@ -1,0 +1,2488 @@
+import System
+import build_aarch64::utils
+import build_c::utils
+import build_common
+import check::utils
+import nir
+import nodes
+import parse
+import runtime
+
+pub var label_counter_ = NO_INT
+pub var VECTOR_SAVED_RE = 0
+
+pub func init_build_aarch64_build_function_node = () {
+	label_counter_ = 0
+	VECTOR_SAVED_RE = regex(954, "\\b[vqdsb](8|9|1[0-5])\\b", "g")
+}
+
+pub func reset_label_counter = () {
+	label_counter_ = 0
+}
+
+pub func peephole_optimize = (string code_, out string) {
+	// Each condition's exact negation, for fusing a `beq` (branch when the
+	// cset produced 0). `mi`/`pl` matter: a float `<` materializes as
+	// `cset x0, mi` (map_float_cmp), and a `switch` case tests it with
+	// `cmp x0, #0; beq`. A condition missing here is left unfused — never
+	// guessed.
+	const conditions = dict_with(
+		dict_with(
+			dict_with(
+				dict_with(
+					dict_with(
+						dict_with(
+							dict_with(
+								dict_with(
+									dict_with(
+										dict_with(
+											dict_with(
+												dict_with(
+													dict_with(
+														dict_with(
+															dict_with(
+																dict_with(Dict(), N_eq, N_ne),
+																N_ne,
+																N_eq,
+															),
+															N_gt,
+															N_le,
+														),
+														N_ge,
+														N_lt,
+													),
+													N_lt,
+													N_ge,
+												),
+												N_le,
+												N_gt,
+											),
+											N_hi,
+											N_ls,
+										),
+										N_hs,
+										N_lo,
+									),
+									N_lo,
+									N_hs,
+								),
+								N_ls,
+								N_hi,
+							),
+							N_cs,
+							N_cc,
+						),
+						N_cc,
+						N_cs,
+					),
+					N_mi,
+					N_pl,
+				),
+				N_pl,
+				N_mi,
+			),
+			N_vs,
+			N_vc,
+		),
+		N_vc,
+		N_vs,
+	)
+	var lines = strs.brief(text_split(code_, "\n"))
+	{
+		const out_ = strs.brief(strs.new())
+		{
+			var i = 0
+			while i < strs.length(lines); i += 1 {
+				if text_trim(strs.at(lines, i)) == "" {
+					strs.push_place(out_, strs.place_at(lines, i))
+					continue
+				}
+				const cset_match = regexes.match(
+					regex(950, "^(\\s*)cset x0, (\\w+)\\s*$", ""),
+					strs.at(lines, i).copy(),
+				)
+				const lent_cset_match = LentStrs(id = cset_match)
+				if cset_match != 0 && has_name(conditions.get_id(strs.place_at(cset_match, 2))) {
+					var j = i + 1
+					while j < strs.length(lines) && text_trim(strs.at(lines, j)) == "" {
+						j += 1
+					}
+					if j < strs.length(lines) {
+						const cmp_match = regexes.match(
+							regex(951, "^(\\s*)cmp x0, #0\\s*$", ""),
+							strs.at(lines, j).copy(),
+						)
+						const lent_cmp_match = LentStrs(id = cmp_match)
+						if cmp_match != 0 {
+							var k = j + 1
+							while k < strs.length(lines) && text_trim(strs.at(lines, k)) == "" {
+								k += 1
+							}
+							if k < strs.length(lines) {
+								const branch_match = regexes.match(
+									regex(952, "^(\\s*)b(eq|ne)\\s+(\\S+)\\s*$", ""),
+									strs.at(lines, k).copy(),
+								)
+								const lent_branch_match = LentStrs(id = branch_match)
+								if branch_match != 0 {
+									const indent_ = strs.at(cset_match, 1).copy()
+									const cond_place = strs.place_at(cset_match, 2)
+									const cond = strs.text(cond_place).copy()
+									const branch_cond = strs.place_at(branch_match, 2)
+									const label = strs.at(branch_match, 3).copy()
+									if branch_cond == N_eq {
+										strs.push(
+											out_,
+											"\{indent_}b.\{strs.text(conditions.get_id(cond_place))} \{label}",
+										)
+									} else {
+										strs.push(out_, "\{indent_}b.\{cond} \{label}")
+									}
+									i = k
+									continue
+								}
+							}
+						}
+					}
+				}
+				strs.push_place(out_, strs.place_at(lines, i))
+
+			}
+		}
+		lines = out_
+	}
+	{
+		const out_2 = strs.brief(strs.new())
+		{
+			var i2 = 0
+			while i2 < strs.length(lines); i2 += 1 {
+				const push_match = regexes.match(
+					regex(953, "^\\s*str (x\\d+|d\\d+), \\[sp, #-16\\]!\\s*$", ""),
+					strs.at(lines, i2).copy(),
+				)
+				const lent_push_match = LentStrs(id = push_match)
+				if push_match != 0 {
+					const reg = strs.at(push_match, 1).copy()
+					var j2 = i2 + 1
+					while j2 < strs.length(lines) && text_trim(strs.at(lines, j2)) == "" {
+						j2 += 1
+					}
+					if j2 < strs.length(lines) {
+						const esc_reg = regexes.replace(
+							regex(81, "[.*+?^${}()|[\\]\\\\]", "g"),
+							reg,
+							"\\$&",
+						)
+						const pop_re = regexes.compile(
+							"^\\s*ldr \{esc_reg}, \\[sp\\], #16\\s*$",
+							"",
+						)
+						if regexes.test(pop_re, strs.at(lines, j2)) {
+							i2 = j2
+							continue
+						}
+					}
+				}
+				strs.push_place(out_2, strs.place_at(lines, i2))
+
+			}
+		}
+		lines = out_2
+	}
+	// Disabled - causes incorrect code generation for some patterns
+	// {
+	// 	const out: string[] = [];
+	// 	for (let i = 0; i < lines.length; i++) {
+	// 		const push_match = lines[i].match(/^(\s*)str x3, \[sp, #-16\]!\s*$/);
+	// 		if (push_match) {
+	// 			let j = i + 1;
+	// 			let safe = true;
+	// 			while (j < lines.length && !/^(\s*)ldr x3, \[sp\], #16\s*$/.test(lines[j])) {
+	// 				const trimmed = lines[j].trim();
+	// 				if (trimmed === "" || trimmed.startsWith("//")) {
+	// 					j++;
+	// 					continue;
+	// 				}
+	// 				if (/\bx3\b/.test(trimmed) || /\bsp\b/.test(trimmed)) {
+	// 					safe = false;
+	// 					break;
+	// 				}
+	// 				j++;
+	// 			}
+	// 			if (safe && j < lines.length && /^(\s*)ldr x3, \[sp\], #16\s*$/.test(lines[j])) {
+	// 				i = j;
+	// 				continue;
+	// 			}
+	// 		}
+	// 		out.push(lines[i]);
+	// 	}
+	// 	lines.length = 0;
+	// 	lines.push(...out);
+	// }
+	return strs.join(lines, "\n")
+}
+
+// `peephole_optimize` for a function that was emitted straight into the
+// shared code buffer (struct methods, trait methods, constructors and
+// destructors in build_struct_node), unlike a free function, which builds
+// into its own buffer and runs the pass on that. Only the text from the
+// function's `label:` line to the end is rewritten. Call it on the result
+// of the function's last whole-buffer patch, before its epilogue: the code
+// is already materialized there, so this adds no extra join of the chunk
+// buffer.
+pub func peephole_function_body = (string code_, string label, out string) {
+	const start = code_.last_index_of("\n\{label}:\n")
+	if start < 0 {
+		return code_.copy()
+	}
+	return text_slice(code_, 0, start + 1) + peephole_optimize(text_slice(code_, start + 1))
+}
+
+// The callee-saved float registers a function's body names. The vector loops
+// (neon_emit.ts) and raw assembly use v8–v15 as scratch without claiming them,
+// and a caller may hold a float in d8–d15 across the call.
+pub func vector_saves = (string body, mv out Dict) {
+	var regs = Dict()
+	const list = regexes.match_all(VECTOR_SAVED_RE, body)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		regs.add_id(strs.place("d\{strs.at(m, 1)}"))
+	}
+	return mv regs
+}
+
+pub func build_function_node__build_aarch64_build_function_node = (int node, int status) {
+	var kept = 0
+	var kept2 = NO_INT
+	var kept3 = NO_INT
+	var kept4 = NO_INT
+	var kept5 = ""
+	var node2 = node
+	if node_extra_pool.at(node2).is_generic {
+		return
+	}
+	if function_node_pool.at(node2).body_skipped {
+		strs.push(
+			(if status_pool.at(status).skipped_labels != 0 -> (status_pool.at(status).skipped_labels as int) else -> keep_id(
+				ref status_pool.edit(status).skipped_labels,
+				strs.new(),
+			)),
+			emission_label(node2),
+		)
+		return
+	}
+	if function_node_pool.at(node2).is_foreign {
+		if has_name(status_pool.at(status).function_return_label) {
+			// Declared inside a function body: the adapter is a function of
+			// its own, so it joins the hoisted nested definitions (after the
+			// enclosing function's `ret`) — built inline, it landed mid-body
+			// and its `ret` ended the enclosing function there.
+			const outer_code = begin_code_scratch(status)
+			build_foreign__build_aarch64_build_foreign(node2, status)
+			if status_pool.at(status).nested_functions == NO_STR {
+				status_pool.edit(status).nested_functions = ""
+			}
+			status_pool.edit(status).nested_functions += status_pool.at(status).code
+			status_pool.edit(status).code = mv outer_code
+		} else {
+			build_foreign__build_aarch64_build_foreign(node2, status)
+		}
+		return
+	}
+	if check_c_fallback(node2, NO_STR, status) {
+		return
+	}
+	// Accumulator tail-recursion elimination builds a rewritten copy (the
+	// original AST is shared with the C build).
+	// A trace counts the calls that rewrite would remove.
+	if !status_pool.at(status).trace {
+		node2 = (if keep(ref kept, accumulator_tre(node2)) != 0 -> kept else -> node2)
+	}
+	const int old_function_name = status_pool.at(status).current_function_name
+	status_pool.edit(status).current_function_name = strs.place(emission_label(node2)) as int32
+	// The body's own FunctionNode (its `ref out` return contract is read at
+	// the return boundary — current_function_returns_borrow).
+	const int old_current_function = status_pool.at(status).current_function
+	status_pool.edit(status).current_function = node2 as int32
+	// Closures are only reachable through a descriptor, so their string
+	// returns must be uniformly heap-owned (build_return_node normalizes
+	// borrows when this is set). Save/restore around the body build.
+	const old_is_closure = tri(status_pool.at(status).current_function_is_closure)
+	status_pool.edit(status).current_function_is_closure = !(!function_node_pool.at(node2).is_closure)
+	// The nursery_stack depth at body-entry: a `return` inside this body may
+	// only route through enclosing async nurseries at or above this depth
+	// (ids below belong to an OUTER function's frame — e.g. this is a lambda
+	// defined inside an `async { }` block, whose stack id leaks into this
+	// build for lexical spawn captures).
+	status_pool.edit(status).function_nursery_depth = (if keep(
+		ref kept2,
+		ints.length_or_none(status_pool.at(status).nursery_stack),
+	) != NO_INT -> kept2 else -> 0)
+	const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+	status_pool.edit(status).scoped_declarations = ints.new() as int32
+	// A nested function (a lambda inside a loop body) starts with no outer
+	// frames: a return in it must not destroy the enclosing function's
+	// locals, as build_inline_method already ensures.
+	const int old_outer_scope_declarations = status_pool.at(status).outer_scope_declarations
+	status_pool.edit(status).outer_scope_declarations = ints.new() as int32
+	status_pool.edit(status).last_result_is_heap = false
+	// heap_strings / heap_string_arrays / heap_class_arrays are GLOBAL
+	// structures that mark_heap_string / array-anchor paths append to. They
+	// must be reset per function, or names marked by an EARLIER function leak
+	// into a LATER function's scope-exit cleanup (which frees any local whose
+	// name is in the set) — the canonical System build exposes this,
+	// double-freeing unrelated locals (an int named `v`, an Array<char>
+	// `letters`) after some other function marked the same name. Save/restore
+	// so each function sees only its own marks.
+	const int old_heap_strings = status_pool.at(status).heap_strings
+	status_pool.edit(status).heap_strings = dicts.new() as int32
+	const int old_partial_param_moves = status_pool.at(status).partial_param_moves
+	status_pool.edit(status).partial_param_moves = 0
+	// The string owns-flags are name-keyed frame offsets: one function's
+	// entry for `b` would otherwise be reused by a later function's own `b`
+	// — never allocated or zeroed in that frame, and an offset that may lie
+	// outside it (over the saved x29/x30).
+	const int old_string_owns_flags = status_pool.at(status).string_owns_flags
+	status_pool.edit(status).string_owns_flags = 0
+	const int old_heap_string_arrays = status_pool.at(status).heap_string_arrays
+	status_pool.edit(status).heap_string_arrays = 0
+	const int old_heap_owned_string_arrays = status_pool.at(status).heap_owned_string_arrays
+	status_pool.edit(status).heap_owned_string_arrays = 0
+	const int old_heap_class_arrays = status_pool.at(status).heap_class_arrays
+	status_pool.edit(status).heap_class_arrays = 0
+	const int old_heap_array_vars = status_pool.at(status).heap_array_vars
+	status_pool.edit(status).heap_array_vars = 0
+	const int old_owned_array_params = status_pool.at(status).owned_array_params
+	status_pool.edit(status).owned_array_params = 0
+	// heap_string_fields ("var.field" records) is name-keyed like the sets
+	// above: a record a callee added for its `ref` param would leak into a
+	// LATER function's build — a same-named local of an unrelated struct
+	// would free a field holding rodata at its scope exit (invalid free).
+	// Records cross the call boundary only deliberately, via the call-site
+	// ref-param write transfer (scan_ref_param_string_field_writes).
+	const int old_heap_string_fields = status_pool.at(status).heap_string_fields
+	status_pool.edit(status).heap_string_fields = 0
+	// heap_cleanup_stack holds the per-scope heap anchor slots (class
+	// instances, mv temporaries). Like heap_strings, it must be isolated
+	// per function: a lambda's return-path cleanup iterates the whole stack,
+	// and without a function boundary it would reclaim the ENCLOSING
+	// function's anchors from inside the lambda (double-free). The function's
+	// own body block pushes its frame from this empty base.
+	const int old_heap_cleanup_stack = status_pool.at(status).heap_cleanup_stack
+	status_pool.edit(status).heap_cleanup_stack = 0
+	// trait_class_frames is scope-keyed per body and must not leak across
+	// functions for the same reason: a trait-typed local named `v` in one
+	// function (e.g. the monomorphized List<Trait>.copy from the core
+	// library) otherwise makes a LATER function's unrelated local named `v`
+	// dispatch-reclaim through Trait_destroy.
+	const int old_trait_class_frames = status_pool.at(status).trait_class_frames
+	status_pool.edit(status).trait_class_frames = 0
+	const int old_moved = status_pool.at(status).moved
+	status_pool.edit(status).moved = 0
+	const int old_mv_owns_flag = status_pool.at(status).mv_owns_flag
+	status_pool.edit(status).mv_owns_flag = 0
+	// The remaining name-keyed ownership trackers, for the same reason as
+	// heap_strings above: a tuple local `a` whose string fields one function
+	// recorded as heap-owned made a LATER function's unrelated `a` free its
+	// fields at scope exit (a free of rodata, or of a scalar slot).
+	const int old_heap_string_tuple_fields = status_pool.at(status).heap_string_tuple_fields
+	status_pool.edit(status).heap_string_tuple_fields = 0
+	const int old_tuple_pending_field_strdups = status_pool.at(status).tuple_pending_field_strdups
+	status_pool.edit(status).tuple_pending_field_strdups = 0
+	const int old_heap_struct_arrays = status_pool.at(status).heap_struct_arrays
+	status_pool.edit(status).heap_struct_arrays = 0
+	const int old_heap_nested_array_types = status_pool.at(status).heap_nested_array_types
+	status_pool.edit(status).heap_nested_array_types = 0
+	const int old_stack_buffer_arrays = status_pool.at(status).stack_buffer_arrays
+	status_pool.edit(status).stack_buffer_arrays = 0
+	// Access-staging pins are per-function (prologue patching shifts code
+	// positions at function exit — ASM_PLAN_3 tranche L).
+	status_pool.edit(status).access_pins = 0
+	status_pool.edit(status).forwarded_param_inits = 0
+	const param_regs = list_of(N_x0, N_x1, N_x2, N_x3, N_x4, N_x5, N_x6, N_x7)
+	const int old_return_label = status_pool.at(status).function_return_label
+	const return_label = ".return_\{label_counter_}"
+	const keep_prefix = ".Lkeep_\{label_counter_}"
+	label_counter_ += 1
+	status_pool.edit(status).function_return_label = strs.place(return_label) as int32
+	// A function built while another function's body is open is NESTED —
+	// INCLUDING a `main`. The parse_with_imports test harness wraps user
+	// programs in `pub func main = () { ... }`, so a pasted full program
+	// redeclares `main` inside the wrapper. Nesting used to exclude `main`,
+	// which emitted the nested main's prologue/epilogue INLINE in the
+	// enclosing body and re-emitted the global `_main` label — clang rejects
+	// the duplicate symbol, and the enclosing main's epilogue sat unreachable
+	// after the nested `ret`. A nested main is an ordinary function under its
+	// uniquified `label_name` (emission_label); only the top-level main is
+	// the process entry point.
+	const is_nested = !(!has_name(old_return_label))
+	const is_entry_main = (node_pool.at(node2).name as int) == N_main && !is_nested
+	const old_entry_main_body = tri(status_pool.at(status).entry_main_body)
+	status_pool.edit(status).entry_main_body = is_entry_main
+	// EVERY function body builds into a fresh buffer (the nested path always
+	// did; the quadratic-fix makes it universal). Per-function isolation keeps
+	// the exit passes (peephole split/join, placeholder patching, prologue
+	// splices) and the emitter's newline guards O(function) instead of
+	// O(accumulated file) — the whole-file scans made builds quadratic.
+	// The body rejoins the outer text with a single O(1) rope append.
+	const old_code = mv status_pool.edit(status).code swap ""
+	const int old_local_data_labels = status_pool.at(status).local_data_labels
+	status_pool.edit(status).local_data_labels = 0
+	// The pooled data too, for a nested function (a lambda in the body): it
+	// flushes its own data into its text, which must not carry the enclosing
+	// function's pending data — that is renamed (rename_local_data_labels)
+	// only when the enclosing function finishes. A top-level function keeps
+	// flushing whatever is pending (constructors built outside this pool
+	// into it).
+	const old_function_data = (if is_nested -> status_pool.at(status).function_data.copy() else -> NO_STR.copy())
+	if is_nested {
+		status_pool.edit(status).function_data = NO_STR.copy()
+	}
+	status_pool.edit(status).code = ""
+	// A `view T` return is a (ptr, len) pair in x0/x1 — never a sret struct,
+	// even when the element T is itself a struct. Exclude views here so a
+	// `view User` slice return isn't misclassified as a struct return.
+	// An ARRAY-typed return (`out Array<T>`) is a heap buffer POINTER in x0 —
+	// never sret, even when the element type is a struct.
+	// First, normalize a generic-annotated return type (`Wrapper<List<int>>`)
+	// to its mono struct form — layout/size resolution below keys on
+	// `.name`, which would otherwise hit the bare generic (type-param fields
+	// have no concrete size).
+	put_node_return_type(node2, resolve_mono_type(node_shared_pool.at(node2).return_type, status))
+	// An enum-with-data return also uses sret: a plain x0 return hands the
+	// caller a pointer into THIS function's frame, which dies at `ret` —
+	// any intervening call on the caller's side would clobber the bytes.
+	// An enum-with-data return also uses sret: a plain x0 return hands the
+	// caller a pointer into THIS function's frame, which dies at `ret` —
+	// any intervening call on the caller's side would clobber the bytes.
+	// A `ptr T` return is a bare machine word in x0 — never sret, even when
+	// the pointee T is a struct (the element-borrow primitive,
+	// docs/HANDLERS.md Stage 4, returns exactly this shape).
+	const return_struct = type_is_view(node_shared_pool.at(node2).return_type) != TRI_TRUE && type_is_array(node_shared_pool.at(node2).return_type) != TRI_TRUE && !type_pool.at(node_shared_pool.at(node2).return_type).is_pointer && (in_place_arg_tree_ok__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at((node_shared_pool.at(node2).return_type as int)).name,
+	)) != 0 || get_enum_sret_size(type_pool.at((node_shared_pool.at(node2).return_type as int)).name, status) != NO_INT)
+	// A nullable SCALAR return (`out int?`) also rides the x8 sret buffer:
+	// the callee must hand back BOTH the value and its companion `_has` flag,
+	// which a single x0 return cannot carry.
+	const nullable_scalar_ret = is_nullable_scalar_type(
+		node_shared_pool.at(node2).return_type,
+		status,
+	) && !type_pool.at(node_shared_pool.at(node2).return_type).is_ref
+	const uses_sret = return_struct || nullable_scalar_ret
+	// Save the ENCLOSING function's sret state: a nested function (e.g. a
+	// lambda closure built while evaluating a ctor argument) is built through
+	// here, and its own sret setup must not leak into — nor be discarded in
+	// favour of — the enclosing body. Without the restore a nested build left
+	// `struct_return_buffer` undefined for the caller, so a value-struct ctor
+	// in an `out`-returning function lost its sret destination and emitted
+	// `add x0, x29, #undefined`.
+	const int old_struct_return_buffer = status_pool.at(status).struct_return_buffer
+	const old_return_buffer_stack_offset = status_pool.at(status).return_buffer_stack_offset
+	const int old_function_return_type = status_pool.at(status).function_return_type
+	status_pool.edit(status).struct_return_buffer = ((if uses_sret -> N_x8 else -> 0)) as int32
+	status_pool.edit(status).function_return_type = ((node_shared_pool.at(node2).return_type as int)) as int32
+	const old_stack_size = status_pool.at(status).stack_size
+	const int old_stack_offsets = status_pool.at(status).stack_offsets
+	// This body's folded-string labels shadow the caller's only while it builds.
+	const int old_string_literal_labels = status_pool.at(status).string_literal_labels
+	status_pool.edit(status).string_literal_labels = dicts.duplicate(old_string_literal_labels) as int32
+	status_pool.edit(status).stack_size = 0
+	status_pool.edit(status).stack_offsets = dicts.new() as int32
+	const has_body = (if (function_node_pool.at(node2).has_body as int) == TRI_TRUE -> tri(ints.length(node_shared_pool.at(node2).statements) > 0) else -> (function_node_pool.at(node2).has_body as int))
+	// A closure target (an unnamed lambda — CLOSURE.md) carries the
+	// hidden env parameter in the FIRST ABI slot (x0); the visible params
+	// start one slot later. Capture-free in Phase 1, so the env register is
+	// never read.
+	const closure_slot_offset = (if function_node_pool.at(node2).is_closure -> 1 else -> 0)
+	const callee_saved = list_of(N_x19, N_x20, N_x21, N_x22)
+	var callee_map = Dict()
+	var callee_param_slots = Dict()
+	var callee_idx = 0
+	emit_asm(status, ".p2align 2\n")
+	if is_entry_main {
+		emit_asm(status, ".globl _main\n")
+	}
+	// Make user functions visible to the companion C file (spawn trampolines
+	// call user functions defined in assembly). On macOS, C symbols have a
+	// leading _ prefix, so we define both the bare label (for bl references
+	// from other assembly) and the _-prefixed label (for C linkage). A
+	// nested function emits under its uniquified label_name (siblings
+	// sharing a source name, or mono clones of one generic parent, must not
+	// collide); top-level functions keep their own name.
+	const label_name = emission_label(node2)
+	const unused = trace_function(
+		status,
+		strs.place(label_name),
+		node_pool.at(node2).name,
+		(node_shared_pool.at(node2).is_library as int) == TRI_TRUE,
+	)
+	if is_entry_main {
+		emit_asm(status, "_main:\n")
+	} else {
+		emit_asm(status, ".globl \{label_name}\n")
+		emit_asm(status, "\{label_name}:\n")
+		if (status_pool.at(status).platform as int) != N_windows {
+			emit_asm(status, ".globl _\{label_name}\n")
+			emit_asm(status, "_\{label_name} = \{label_name}\n")
+		}
+		if has_body == TRI_TRUE {
+			emit_function_facts(
+				node_shared_pool.at(node2).params,
+				node_shared_pool.at(node2).return_type,
+				uses_sret,
+				label_name,
+				closure_slot_offset,
+				status,
+			)
+		}
+	}
+	const debug_outer_function = enter_asm_function(
+		status_pool.at(status).debug,
+		(if is_entry_main -> N__main else -> strs.place(label_name)),
+		(if has_name(node_pool.at(node2).name) -> strs.text(node_pool.at(node2).name).copy() else -> label_name.copy()),
+		node_pool.at(node2).start,
+		node_shared_pool.at(node2).params,
+	)
+	emit_asm(status, "stp x29, x30, [sp, #-16]!\n")
+	const is_main_with_init = (if is_entry_main && has_body == TRI_TRUE && ints.length(node_shared_pool.at(node2).params) > 0 -> tri((type_pool.at((node_pool.at(ints.at(
+		node_shared_pool.at(node2).params,
+		0,
+	)).type_ as int)).name as int) == N_Init) else -> TRI_FALSE)
+	var init_struct_size = 0
+	if is_main_with_init == TRI_TRUE {
+		const vt_size = 8
+		const argc_offset = vt_size
+		const args_offset = vt_size + 8
+		const args_count = 16
+		// `is_tty` (bool, 1 byte) is the last Init field, after the fat
+		// `string[16] args` array, stored INLINE like every fixed-array field
+		// (16×16-byte {ptr, len} elements, no length prefix — the fallback
+		// below keeps the historical 264). Resolve its offset and the total struct
+		// size from the layout helpers so this stays correct if the struct
+		// changes, and round the frame up to 16 for AAPCS64 alignment.
+		const is_tty_offset = (if keep(
+			ref kept3,
+			get_field_offset(N_Init, "is_tty", status),
+		) != 0 -> kept3 else -> args_offset + 264)
+		init_struct_size = ceil_div(
+			(if keep(
+				ref kept4,
+				get_struct_size(N_Init, status),
+			) != 0 -> kept4 else -> is_tty_offset + 1),
+			16,
+		) * 16
+		// `argv` (every argument, an Array<string>: a length, then the fat
+		// {ptr, len} elements) is one heap block of (argc + 1) * 16 bytes that
+		// lives as long as the process, like the strings it points at. Not in
+		// main's frame: storing a frame address would make the optimizer treat
+		// main's locals as reachable through any pointer (asm_frame_escape).
+		// aligned_alloc, because audit builds count malloc as the program's own.
+		const argv_offset = get_field_offset(N_Init, "argv", status)
+		// The word above the struct keeps the caller's x20 while the loop below
+		// uses it.
+		const x20_offset = init_struct_size
+		init_struct_size += 16
+		emit_asm(status, "sub sp, sp, #\{init_struct_size}\n")
+		emit_asm(status, "str x0, [sp, #\{argc_offset}]\n")
+		emit_asm(status, "str x20, [sp, #\{x20_offset}]\n")
+		emit_asm(status, "mov x20, x1\n")
+		emit_asm(status, "add x1, x0, #1\n")
+		emit_asm(status, "lsl x1, x1, #4\n")
+		emit_asm(status, "mov x0, #16\n")
+		emit_asm(status, "bl _aligned_alloc\n")
+		emit_asm(status, "ldr x3, [sp, #\{argc_offset}]\n")
+		emit_asm(status, "str x3, [x0]\n")
+		emit_asm(status, "str x0, [sp, #\{argv_offset}]\n")
+		// Static storage points at the block too: main's frame is gone when
+		// `leaks` looks, and nothing frees the block before then.
+		status_pool.edit(status).function_data = "\{(if status_pool.at(status).function_data != NO_STR -> status_pool.at(status).function_data.copy() else -> "")}.data\n.p2align 3\n_init_argv_block: .quad 0\n.text\n"
+		emit_asm(status, "adr x3, _init_argv_block\n")
+		emit_asm(status, "str x0, [x3]\n")
+		// Every slot starts as the empty string, so the slots past argc read
+		// as "" (a `for s of init.args` walks all 16) instead of stack garbage.
+		// The "" comes from the string-literal pool (data in the function
+		// body would split it for every reader of the emitted code).
+		const empty_label = "_str_init_empty"
+		const unused2 = dicts.set_id(
+			status_pool.at(status).strings,
+			strs.place(empty_label),
+			N_1148,
+		)
+		emit_asm(status, "adr x5, \{empty_label}\n")
+		{
+			var k = 0
+			while k < args_count; k += 1 {
+				emit_asm(status, "stp x5, xzr, [sp, #\{args_offset + (k * 16)}]\n")
+
+			}
+		}
+		emit_asm(status, "mov x2, #0\n")
+		const loop_label = ".Linit_loop_\{label_counter_}"
+		const end_label = ".Linit_end_\{label_counter_}"
+		const next_label = ".Linit_next_\{label_counter_}"
+		label_counter_ += 1
+		emit_asm(status, "\{loop_label}:\n")
+		emit_asm(status, "ldr x3, [sp, #\{argc_offset}]\n")
+		emit_asm(status, "cmp x2, x3\n")
+		emit_asm(status, "b.ge \{end_label}\n")
+		// Copy argv[i] into the fat-string element {ptr, len} of `argv`, and of
+		// `args` for the first 16 — the len half
+		// is strlen(argv[i]) (argv strings are NUL-terminated C strings).
+		// i (x2) and argv[i] are spilled across the strlen call; x20 (argv)
+		// is callee-saved and survives it.
+		emit_asm(status, "ldr x0, [x20, x2, lsl #3]\n")
+		emit_asm(status, "stp x2, x0, [sp, #-16]!\n")
+		emit_asm(status, "bl _strlen\n")
+		emit_asm(status, "ldp x2, x1, [sp], #16\n")
+		emit_asm(status, "ldr x4, [sp, #\{argv_offset}]\n")
+		emit_asm(status, "add x4, x4, x2, lsl #4\n")
+		emit_asm(status, "stp x1, x0, [x4, #8]\n")
+		emit_asm(status, "cmp x2, #\{args_count}\n")
+		emit_asm(status, "b.ge \{next_label}\n")
+		emit_asm(status, "mov x4, #\{args_offset}\n")
+		emit_asm(status, "add x4, x4, x2, lsl #4\n")
+		emit_asm(status, "str x1, [sp, x4]\n")
+		emit_asm(status, "add x4, x4, #8\n")
+		emit_asm(status, "str x0, [sp, x4]\n")
+		emit_asm(status, "\{next_label}:\n")
+		emit_asm(status, "add x2, x2, #1\n")
+		emit_asm(status, "b \{loop_label}\n")
+		emit_asm(status, "\{end_label}:\n")
+		emit_asm(status, "ldr x20, [sp, #\{x20_offset}]\n")
+		// `init.is_tty = isatty(1)` — whether stdout is a terminal, for
+		// renderer selection. Done after the argv loop (x2/x3 are dead
+		// here) and before any callee-saved param regs are live.
+		emit_asm(status, "mov x0, #1\n")
+		emit_asm(status, "bl _isatty\n")
+		emit_asm(status, "strb w0, [sp, #\{is_tty_offset}]\n")
+		emit_asm(status, "mov x0, sp\n")
+	}
+	if has_body == TRI_TRUE {
+		// Track the AAPCS64 register slot index (variadic = 2 slots, array = 1,
+		// everything else = 1). The previous loop used the raw params index,
+		// which under-counted in the presence of a variadic param and so read
+		// the wrong register for a struct param that followed one.
+		var first_pass_slot = closure_slot_offset
+		{
+			var i = 0
+			while i < ints.length(node_shared_pool.at(node2).params); i += 1 {
+				const param = ints.at(node_shared_pool.at(node2).params, i)
+				// Array-typed params (including variadic) hold a pointer, not a
+				// struct value — don't classify them as struct params.
+				if parameter_node_pool.at(param).is_variadic {
+					first_pass_slot += 2
+					continue
+				}
+				if type_is_array(node_pool.at(param).type_) == TRI_TRUE {
+					first_pass_slot += 1
+					continue
+				}
+				// A fat `string` or `view T` param arrives as a (ptr, len)
+				// REGISTER PAIR — two AAPCS64 slots. A nullable SCALAR param
+				// (`int? x`) arrives as a (value, flag) pair — also two slots.
+				// Neither is a by-address struct param (excluded from the
+				// callee-saved pool; spilled to a 16-byte stack slot in the
+				// second pass below). (`ref string` params are excluded — they
+				// arrive as ONE slot holding &caller-storage, matching the
+				// second pass's is_ref exclusion; without it the trailing
+				// params' ABI slots shift by one and every callee reads them
+				// one register too high.)
+				if type_is_view(node_pool.at(param).type_) == TRI_TRUE || ((type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_string && !type_pool.at(node_pool.at(param).type_).is_ref) {
+					first_pass_slot += 2
+					continue
+				}
+				if is_nullable_scalar_type(node_pool.at(param).type_, status) {
+					first_pass_slot += 2
+					continue
+				}
+				// A class param is a reference type (a heap pointer), but the body
+				// accesses it as a pointer VALUE — so it still belongs in the
+				// callee-saved register path (saved like a struct param and read
+				// back as a value). Excluding it here would spill it to a stack
+				// slot that the method-receiver load treats as a by-address struct
+				// (address-of instead of load), corrupting class params. See
+				// trait_dispatch / class-mv / memory-var-class-param tests.
+				const is_struct_type_ = branching_join__find_2(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at((node_pool.at(param).type_ as int)).name,
+				)) != 0
+				// A trait-typed param arrives as a pointer to the concrete struct
+				// (whose vtable lives at offset 0), so save it in a callee-saved
+				// register like a struct param — trait-typed dispatch reads the
+				// receiver pointer from there.
+				const is_trait_type_ = moved_variadic_elem_trait__find(
+					status_pool.at(status).traits,
+					param,
+				) != 0
+				const is_enum_with_data = !(!(if type_is_array(node_pool.at(param).type_) == TRI_TRUE -> false else -> build_function_node__build_aarch64_build_function_node__find(
+					status_pool.at(status).enums,
+					param,
+				) != 0))
+				if (is_struct_type_ || is_trait_type_ || is_enum_with_data) && callee_idx < callee_saved.length {
+					const saved_reg_place = callee_saved.at_or(bump(ref callee_idx, 1), 0)
+					const saved_reg = strs.text(saved_reg_place).copy()
+					emit_asm(status, "str \{saved_reg}, [sp, #-16]!\n")
+					if first_pass_slot < NUM_REG_ARGS {
+						emit_asm(
+							status,
+							"mov \{saved_reg}, \{strs.text(param_regs.at_or(first_pass_slot, 0))}\n",
+						)
+					} else {
+						// Overflow: this arg arrived in the caller's outgoing stack
+						// area. After the push above, sp = caller_sp - 16 -
+						// 16*callee_idx, so the k-th stack arg (slot 8+k) lives at
+						// [sp, #(16 + 16*callee_idx + k*8)].
+						const k2 = first_pass_slot - NUM_REG_ARGS
+						emit_asm(
+							status,
+							"ldr \{saved_reg}, [sp, #\{(16 + (16 * callee_idx)) + (k2 * 8)}]\n",
+						)
+					}
+					callee_map.set_id(node_pool.at(param).name, saved_reg_place)
+					callee_param_slots.set_id(node_pool.at(param).name, first_pass_slot)
+				}
+				first_pass_slot += 1
+
+			}
+		}
+	}
+	const stack_placeholder = "STACK_SIZE_\{label_name}"
+	emit_asm(status, "sub sp, sp, #\{stack_placeholder}\n")
+	emit_asm(status, "mov x29, sp\n")
+	if uses_sret {
+		const return_buffer_stack_offset = allocate_stack_space(status, 8, 8)
+		emit_asm(status, "str x8, [x29, #\{return_buffer_stack_offset}]\n")
+		status_pool.edit(status).return_buffer_stack_offset = return_buffer_stack_offset
+	}
+	// A capturing lambda (docs/CLOSURE.md Phase 2): park the hidden env
+	// parameter (x0) in a frame slot and record each capture's field offset
+	// (8 bytes each, scalar captures). Body reads of a captured name load the
+	// env from the slot and the field from the env. Saved/restored with the
+	// other per-function state so nested lambdas can't leak their map.
+	const old_closure_env_slot = status_pool.at(status).closure_env_slot
+	const int old_closure_env_offsets = status_pool.at(status).closure_env_offsets
+	if function_node_pool.at(node2).is_closure && has_number(ints.length_or_none(function_node_pool.at(node2).captures)) {
+		const env_slot = allocate_stack_space(status, 8, 8)
+		emit_asm(status, "str x0, [x29, #\{env_slot}]\n")
+		status_pool.edit(status).closure_env_slot = env_slot
+		status_pool.edit(status).closure_env_offsets = ((offsets_size_rec_pool.at(closure_env_layout_a64(
+			node2,
+			status,
+		)).offsets as int)) as int32
+		// A captured CLASS-BACKED trait reference is a pointer to the heap
+		// instance; register it so vtable dispatch dereferences the env field
+		// (trait_class_for) exactly like a trait-typed local (CLOSURE.md
+		// Phase 2c).
+		const int list = function_node_pool.at(node2).captures
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const cap = ints.at(list, i2)
+			if emit_env_free_a64__find_2(status_pool.at(status).traits, cap) != 0 {
+				set_trait_class_local(
+					status,
+					name_type_is_move_rec_pool.at(cap).name,
+					type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name,
+				)
+			}
+		}
+	} else {
+		status_pool.edit(status).closure_env_slot = NO_INT
+		status_pool.edit(status).closure_env_offsets = 0
+	}
+	// Save the enclosing function's param-tracking sets so a nested function
+	// build doesn't leak its params into the enclosing scope's statement
+	// phase (e.g. a nested `ref Nursery pool` colliding with a same-named
+	// local in the enclosing body). Restored after the body is built.
+	const int old_function_param_regs = status_pool.at(status).function_param_regs
+	const int old_function_param_vars = status_pool.at(status).function_param_vars
+	const int old_function_array_params = status_pool.at(status).function_array_params
+	const int old_function_ref_params = status_pool.at(status).function_ref_params
+	const int old_ref_slot_vars = status_pool.at(status).ref_slot_vars
+	const int old_ref_class_slots = status_pool.at(status).ref_class_slots
+	const int old_struct_param_slots = status_pool.at(status).function_struct_param_slots
+	const int old_function_param_types = status_pool.at(status).function_param_types
+	const int old_function_local_types = status_pool.at(status).function_local_types
+	// variable_types is a per-body NAME→Type map for bare-identifier typing.
+	// Scope it to THIS body like the maps above: a flat map shared across
+	// function builds let a previous function's local (`view string v` in
+	// some library method) answer this body's lookup and mis-type a
+	// same-named scalar. Declarations register into the fresh map; the
+	// enclosing body's map returns on the way out.
+	const int old_variable_types = status_pool.at(status).variable_types
+	status_pool.edit(status).function_param_regs = dicts.new() as int32
+	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_array_params = dicts.new() as int32
+	status_pool.edit(status).function_ref_params = dicts.new() as int32
+	status_pool.edit(status).ref_slot_vars = dicts.new() as int32
+	status_pool.edit(status).ref_class_slots = dicts.new() as int32
+	const int old_ref_trait_slots = status_pool.at(status).ref_trait_slots
+	const int old_ref_trait_param_traits = status_pool.at(status).ref_trait_param_traits
+	status_pool.edit(status).ref_trait_slots = dicts.new() as int32
+	status_pool.edit(status).ref_trait_param_traits = dicts.new() as int32
+	status_pool.edit(status).function_struct_param_slots = dicts.new() as int32
+	status_pool.edit(status).function_param_types = dicts.new() as int32
+	status_pool.edit(status).function_local_types = dicts.new() as int32
+	status_pool.edit(status).variable_types = dicts.new() as int32
+	const int old_variadic_params_aarch64 = status_pool.at(status).function_variadic_params
+	const int old_view_params = status_pool.at(status).function_view_params
+	status_pool.edit(status).function_variadic_params = dicts.new() as int32
+	status_pool.edit(status).function_view_params = dicts.new() as int32
+	status_pool.edit(status).moved_class_params = dicts.new() as int32
+	// Save moved class param values for cleanup at return
+	var moved_param_save_slots = Dict()
+	// Whole-function register allocation (phase 4): reserve callee-saved
+	// registers for the body's hottest scalar locals AND params before
+	// building the prologue's param spills, so a promoted param initializes
+	// its register directly instead of spilling (and every later access is
+	// register-resident with no loop brackets). Seeding
+	// `callee_saved_regs_used` first also keeps loop promotion and Buffer
+	// data-pointer caches off these registers. Snapshot the enclosing state so
+	// a nested function build (a `func` statement inside this body) can't leak
+	// its own bindings into ours — or clobber our claimed-register set.
+	const int old_register_allocations = status_pool.at(status).register_allocations
+	const int old_nir_site_allocs = status_pool.at(status).nir_site_allocs
+	const int old_callee_saved_regs = status_pool.at(status).callee_saved_regs_used
+	const int old_nir_caller_claimed = status_pool.at(status).nir_caller_saved_claimed
+	// ONE canonical lowering per function (phase 4 stage 2): the NIR drives
+	// both the promotion planner here and the emission path below via
+	// `status.nir_emit_ctx`.
+	const nir = (if has_body == TRI_TRUE -> lower_function(node2) else -> 0)
+	if nir != 0 && dicts.size(nir_function_pool.at(nir).unknown_kinds) > 0 {
+		// Lowering is total over the checked AST — a residual kind is a
+		// compiler bug, not user error. Fail loudly instead of silently
+		// re-walking the AST (the whole-function fallback is retired).
+		var brief1 = LentStrs(id = 0)
+		fail("NIR lowering gap in \{(if has_name(node_pool.at(node2).name) -> strs.text(node_pool.at(node2).name).copy() else -> label_name.copy())}: \{strs.join_places(strs.places(brief1.hold(dict_keys(nir_function_pool.at(nir).unknown_kinds))), ", ")}")
+		return
+	}
+	// Tranche M (ASM_PLAN_3): loop value numbering runs BETWEEN lowering and
+	// the register plan, so the allocator sees the hoisted temps' traffic
+	// (the plan computed here is the plan the emitter below will honor —
+	// both run the same deterministic rewrite). The AST splices ride the
+	// body build and are undone right after it (the AST is shared with the
+	// C backend and re-lowered per inline expansion).
+	var vn = 0
+	var plan_nir = nir
+	if nir != 0 {
+		vn = value_number_loops(
+			nir_function_pool.at(nir).body,
+			node_shared_pool.at(node2).statements,
+			status,
+			true,
+		)
+		if (vn_plan_pool.at(vn).stmts as int) != (nir_function_pool.at(nir).body as int) {
+			plan_nir = with_nir_function_body(copy_nir_function(nir), vn_plan_pool.at(vn).stmts)
+		}
+	}
+	// Tranche G stage 1 (ASM_PLAN_2): when the NIR-level allocator is
+	// enabled it replaces the legacy pass entirely — statement-granularity
+	// liveness, interference sharing, caller-saved ext pool for
+	// call-free-contained int ranges. Off (default) keeps the legacy
+	// expressions verbatim: byte-identical output.
+	var fn_allocs = 0
+	var fn_callee_saved = 0
+	// Vector-scratch clobber set (value-level lane allocator): loops whose
+	// bodies contain a vector-plannable loop — their bracket promotions must
+	// keep off the NEON pin pool (x11-x15). Published on status for the
+	// loop builders' promotion decisions (see build_while_loop_node).
+	if plan_nir != 0 {
+		status_pool.edit(status).vector_scratch_loops = dicts.from_dict(collect_vector_scratch_loops(
+			nir_function_pool.at(plan_nir).body,
+			status,
+		)) as int32
+	}
+	if nir != 0 {
+		if nir_regalloc_enabled() {
+			// status rides along for the field-pair SLP hint scan (ASM_PLAN_4).
+			const plan = plan_nir_registers(
+				node2,
+				plan_nir,
+				make_nir_register_plan_options_status_vector_loops(
+					status = status,
+					vector_loops = (status_pool.at(status).vector_scratch_loops as int),
+				),
+			)
+			// Stage 3: split plain-name bindings (live from function entry —
+			// the prologue initializes params into them) from decl-site
+			// bindings (the emitter binds those at each declare site, so
+			// same-named locals in sibling scopes never fight over one map
+			// entry). allocs carries both for the invariant tests; only the
+			// plain half installs here.
+			const plain_ = dicts.new()
+			const site_table = dicts.new()
+			const int list2 = nir_register_plan_pool.at(plan).allocs
+			var entry = dicts.next(list2, -1)
+			while entry >= 0; entry = dicts.next(list2, entry) {
+				const key = dicts.key_id(list2, entry)
+				const reg = dicts.value(list2, entry)
+				const site = dicts.get_id(nir_register_plan_pool.at(plan).sites, key)
+				if site != 0 {
+					const unused5 = dicts.set_id(site_table, key, site)
+				} else {
+					const unused6 = dicts.set_id(plain_, key, reg)
+				}
+			}
+			fn_allocs = plain_
+			status_pool.edit(status).nir_site_allocs = ((if dicts.size(site_table) > 0 -> site_table else -> 0)) as int32
+			// Always defined under the new pass (possibly empty): the
+			// caller-saved ext regs must never ride the prologue's save set.
+			fn_callee_saved = (nir_register_plan_pool.at(plan).callee_saved as int)
+			// Interference facts so loop promotion shares function-claimed
+			// registers when its candidates provably never overlap them.
+			status_pool.edit(status).nir_alloc_shared = make_adj_pinned_source_keys_rec(
+				adj = (nir_register_plan_pool.at(plan).adj as int),
+				pinned = (nir_register_plan_pool.at(plan).pinned as int),
+				source_keys = (nir_register_plan_pool.at(plan).source_keys as int),
+			) as int32
+			// Caller-saved ext claims ride a set that SURVIVES inline
+			// expansions (which clear register_allocations), so loop
+			// promotion inside an inlined body can't reclaim one while a
+			// variable is live across the expansion.
+			var brief2 = LentStrs(id = 0)
+			var brief3 = LentStrs(id = 0)
+			status_pool.edit(status).nir_caller_saved_claimed = add_strs(
+				dicts.new(),
+				brief3.hold(strs.from_places(seed_function_allocations__filter(strs.places(brief2.hold(dict_strs(nir_register_plan_pool.at(plan).allocs)))))),
+			) as int32
+			if dicts.size(status_pool.at(status).nir_caller_saved_claimed) == 0 {
+				status_pool.edit(status).nir_caller_saved_claimed = 0
+			}
+			// Field-pair SLP (ASM_PLAN_4): publish the plan's lane pairs —
+			// the emission fuses consult the hints, and the reserved
+			// v-registers fence the float-tree temp pool.
+			publish_slp_pairs(nir_register_plan_pool.at(plan).pairs, status)
+			// Region-scoped pool claims (ASM_PLAN_5): the while-dispatch
+			// bracket looks up this loop by its AST node.
+			status_pool.edit(status).nir_region_free = dicts.from_dict(tuple_hh_dict(seed_function_allocations__map(nir_register_plan_pool.at(plan).region_free))) as int32
+			if dicts.size(status_pool.at(status).nir_region_free) == 0 {
+				status_pool.edit(status).nir_region_free = 0
+			}
+			status_pool.edit(status).region_preseed = 0
+			// Loop-carried registers (see the computation site): the
+			// emit-side loop promotion refuses to claim or share these.
+			status_pool.edit(status).nir_loop_carry_regs = ((if dicts.size(nir_register_plan_pool.at(plan).loop_carry_regs) > 0 -> (nir_register_plan_pool.at(plan).loop_carry_regs as int) else -> 0)) as int32
+		} else {
+			fn_allocs = plan_function_promotions(node2, plan_nir)
+			// Legacy pass has no decl-site table — clear any enclosing
+			// function's so this body's declare keys can't resolve against it.
+			status_pool.edit(status).nir_site_allocs = 0
+			status_pool.edit(status).nir_region_free = 0
+			status_pool.edit(status).region_preseed = 0
+			status_pool.edit(status).nir_loop_carry_regs = 0
+		}
+	} else {
+		// No body (no NIR): nothing of this function can bind; drop any
+		// enclosing table for the duration of the build.
+		status_pool.edit(status).nir_site_allocs = 0
+	}
+	status_pool.edit(status).register_allocations = ((if fn_allocs != 0 && dicts.size(fn_allocs) > 0 -> fn_allocs else -> 0)) as int32
+	var brief4 = LentStrs(id = 0)
+	status_pool.edit(status).callee_saved_regs_used = ((if fn_callee_saved != 0 -> (if dicts.size(fn_callee_saved) > 0 -> fn_callee_saved else -> 0) else -> (if fn_allocs != 0 && dicts.size(fn_allocs) > 0 -> add_strs(
+		dicts.new(),
+		brief4.hold(dict_strs(fn_allocs)),
+	) else -> 0))) as int32
+	// Raw `#arch: aarch64` param-reload lines collected by the prologue below
+	// (empty when there is no body); installed around the body build.
+	var raw_reload_plan_lines = ints.new()
+	if has_body == TRI_TRUE {
+		var param_idx = closure_slot_offset
+		// Raw `#arch: aarch64` reload plan (see utils/raw_reload.ts): one
+		// line per entry ABI register whose value the prologue parks
+		// somewhere restorable. Overflow args (slot >= 8) never ride a
+		// register at entry, so they get no entry.
+		const raw_reloads = ints.new()
+		{
+			var i3 = 0
+			while i3 < ints.length(node_shared_pool.at(node2).params); i3 += 1 {
+				const param2 = ints.at(node_shared_pool.at(node2).params, i3)
+				// Recorded before the per-shape branches below (view/string spill
+				// paths `continue` early) so loop promotion can resolve ANY param's
+				// type — a float param must not fall into the ""→int pool default.
+				const unused7 = dicts.set_id(
+					status_pool.at(status).function_param_types,
+					node_pool.at(param2).name,
+					node_pool.at(param2).type_,
+				)
+				if parameter_node_pool.at(param2).is_variadic {
+					const unused8 = dicts.add_id(
+						status_pool.at(status).function_variadic_params,
+						node_pool.at(param2).name,
+					)
+					// Hidden _name_len param (takes a register slot before the array ptr)
+					const len_offset = allocate_stack_space(status, 8, 8)
+					const unused9 = dicts.set_id(
+						status_pool.at(status).stack_offsets,
+						strs.place("_\{strs.text(node_pool.at(param2).name)}_len"),
+						len_offset,
+					)
+					if param_idx < NUM_REG_ARGS {
+						const len_reg_place = param_regs.at_or(param_idx, 0)
+						const len_reg = strs.text(len_reg_place).copy()
+						emit_asm(status, "str \{len_reg}, [x29, #\{len_offset}]\n")
+						ints.push(
+							raw_reloads,
+							make_raw_param_reload_line_reg_asm_(
+								reg = len_reg_place,
+								asm_ = "ldr \{len_reg}, [x29, #\{len_offset}]",
+							),
+						)
+					} else {
+						const k3 = param_idx - NUM_REG_ARGS
+						emit_asm(
+							status,
+							"ldr x9, [x29, #\{overflow_placeholder(label_name, k3)}]\n",
+						)
+						emit_asm(status, "str x9, [x29, #\{len_offset}]\n")
+					}
+					param_idx += 1
+				}
+				// A `view T` param is a (ptr, len) pair: spill BOTH halves from
+				// their two register slots (or the caller's outgoing stack area)
+				// into a 16-byte local so `.length` / `.at` / forwarding read the
+				// correct pair. Consumes two param register slots — matching the
+				// call site's pair passing — so skip the generic single-slot
+				// spill and the trailing param_idx++.
+				if type_is_view(node_pool.at(param2).type_) == TRI_TRUE {
+					const offset = allocate_stack_space(status, 16, 16)
+					const unused10 = dicts.set_id(
+						status_pool.at(status).stack_offsets,
+						node_pool.at(param2).name,
+						offset,
+					)
+					const unused11 = dicts.add_id(
+						status_pool.at(status).function_view_params,
+						node_pool.at(param2).name,
+					)
+					// Each half comes from its own register slot, or from the
+					// caller's outgoing stack area when its slot is past x7 (the
+					// pair can straddle the boundary: ptr in x7, len at [sp]).
+					const list3 = tuple_nn_as_array(new_tuple_nn(0, 1))
+					var i4 = 0
+					while i4 < list3.length; i4 += 1 {
+						const half = list3.at_or(i4, NO_INT)
+						const p_slot = param_idx + half
+						if p_slot < NUM_REG_ARGS {
+							emit_asm(
+								status,
+								"str \{strs.text(param_regs.at_or(p_slot, 0))}, [x29, #\{offset + (half * 8)}]\n",
+							)
+							ints.push(
+								raw_reloads,
+								make_raw_param_reload_line_reg_asm_(
+									reg = param_regs.at_or(p_slot, 0),
+									asm_ = "ldr \{strs.text(param_regs.at_or(p_slot, 0))}, [x29, #\{offset + (half * 8)}]",
+								),
+							)
+						} else {
+							const k4 = p_slot - NUM_REG_ARGS
+							emit_asm(
+								status,
+								"ldr x9, [x29, #\{overflow_placeholder(label_name, k4)}]\n",
+							)
+							emit_asm(status, "str x9, [x29, #\{offset + (half * 8)}]\n")
+						}
+					}
+					param_idx += 2
+					continue
+				}
+				// A nullable SCALAR param (`int? x`) arrives as a (value, flag)
+				// register pair: spill the value half at its natural width and
+				// the flag half as a full word into a sibling `<name>_has` slot.
+				// The flag slot registers in stack_offsets exactly like a local's
+				// companion flag, so reads (load_nullable_has) and writes work
+				// unchanged. Consumes two param register slots.
+				if is_nullable_scalar_type(
+					node_pool.at(param2).type_,
+					status,
+				) && !type_pool.at(node_pool.at(param2).type_).is_ref && type_is_array(node_pool.at(param2).type_) != TRI_TRUE {
+					const size = aarch64_size(type_pool.at((node_pool.at(param2).type_ as int)).name)
+					const offset2 = allocate_stack_space(status, size, size)
+					const unused12 = dicts.set_id(
+						status_pool.at(status).stack_offsets,
+						node_pool.at(param2).name,
+						offset2,
+					)
+					const flag_offset = allocate_stack_space(status, 8, 8)
+					const unused13 = dicts.set_id(
+						status_pool.at(status).stack_offsets,
+						strs.place(has_flag_name(strs.text(node_pool.at(param2).name))),
+						flag_offset,
+					)
+					const list4 = tuple_nn_as_array(new_tuple_nn(0, 1))
+					var i5 = 0
+					while i5 < list4.length; i5 += 1 {
+						const half2 = list4.at_or(i5, NO_INT)
+						const p_slot2 = param_idx + half2
+						if p_slot2 < NUM_REG_ARGS {
+							const reg2_place = param_regs.at_or(p_slot2, 0)
+							const reg2 = strs.text(reg2_place).copy()
+							if half2 == 0 {
+								switch {
+									case size == 1 {
+										emit_asm(
+											status,
+											"strb \{text_replace(reg2, "x", "w")}, [x29, #\{offset2}]\n",
+										)
+									}
+									case size == 2 {
+										emit_asm(
+											status,
+											"strh \{text_replace(reg2, "x", "w")}, [x29, #\{offset2}]\n",
+										)
+									}
+									case size == 4 {
+										emit_asm(
+											status,
+											"str \{text_replace(reg2, "x", "w")}, [x29, #\{offset2}]\n",
+										)
+									}
+									case _ {
+										emit_asm(status, "str \{reg2}, [x29, #\{offset2}]\n")
+									}
+								}
+								ints.push(
+									raw_reloads,
+									make_raw_param_reload_line_reg_asm_(
+										reg = reg2_place,
+										asm_ = raw_slot_reload_line(reg2, offset2, size),
+									),
+								)
+							} else {
+								emit_asm(status, "str \{reg2}, [x29, #\{flag_offset}]\n")
+								ints.push(
+									raw_reloads,
+									make_raw_param_reload_line_reg_asm_(
+										reg = reg2_place,
+										asm_ = "ldr \{reg2}, [x29, #\{flag_offset}]",
+									),
+								)
+							}
+						} else {
+							const k5 = p_slot2 - NUM_REG_ARGS
+							emit_asm(
+								status,
+								"ldr x9, [x29, #\{overflow_placeholder(label_name, k5)}]\n",
+							)
+							if half2 == 0 {
+								switch {
+									case size == 1 {
+										emit_asm(status, "strb w9, [x29, #\{offset2}]\n")
+									}
+									case size == 2 {
+										emit_asm(status, "strh w9, [x29, #\{offset2}]\n")
+									}
+									case size == 4 {
+										emit_asm(status, "str w9, [x29, #\{offset2}]\n")
+									}
+									case _ {
+										emit_asm(status, "str x9, [x29, #\{offset2}]\n")
+									}
+								}
+							} else {
+								emit_asm(status, "str x9, [x29, #\{flag_offset}]\n")
+							}
+						}
+					}
+					param_idx += 2
+					if (node_pool.at(param2).declaration as int) == N_var {
+						const unused14 = dicts.add_id(
+							status_pool.at(status).function_param_vars,
+							node_pool.at(param2).name,
+						)
+					}
+					continue
+				}
+				// A fat `string` param is a (ptr, len) pair: spill BOTH halves
+				// from their two register slots (or the caller's outgoing stack
+				// area) into a 16-byte local — identical shape to `view T`.
+				// Consumes two param register slots, so skip the generic
+				// single-slot spill and the trailing param_idx++.
+				// (`ref string` params are excluded — they arrive as ONE slot
+				// holding &caller-storage; param.is_ref only covers `ref self`,
+				// so test the TYPE's ref flag. String ARRAY params
+				// (`Array<string>` / `string[]`, also typed name="string") are
+				// excluded too — they arrive as ONE buffer-pointer slot.)
+				if (type_pool.at((node_pool.at(param2).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(param2).type_) != TRI_TRUE && !type_pool.at(node_pool.at(param2).type_).is_ref && type_is_array(node_pool.at(param2).type_) != TRI_TRUE {
+					const offset3 = allocate_stack_space(status, 16, 16)
+					const unused15 = dicts.set_id(
+						status_pool.at(status).stack_offsets,
+						node_pool.at(param2).name,
+						offset3,
+					)
+					const list5 = tuple_nn_as_array(new_tuple_nn(0, 1))
+					var i6 = 0
+					while i6 < list5.length; i6 += 1 {
+						const half3 = list5.at_or(i6, NO_INT)
+						const p_slot3 = param_idx + half3
+						if p_slot3 < NUM_REG_ARGS {
+							emit_asm(
+								status,
+								"str \{strs.text(param_regs.at_or(p_slot3, 0))}, [x29, #\{offset3 + (half3 * 8)}]\n",
+							)
+							ints.push(
+								raw_reloads,
+								make_raw_param_reload_line_reg_asm_(
+									reg = param_regs.at_or(p_slot3, 0),
+									asm_ = "ldr \{strs.text(param_regs.at_or(p_slot3, 0))}, [x29, #\{offset3 + (half3 * 8)}]",
+								),
+							)
+						} else {
+							const k6 = p_slot3 - NUM_REG_ARGS
+							emit_asm(
+								status,
+								"ldr x9, [x29, #\{overflow_placeholder(label_name, k6)}]\n",
+							)
+							emit_asm(status, "str x9, [x29, #\{offset3 + (half3 * 8)}]\n")
+						}
+					}
+					param_idx += 2
+					if (node_pool.at(param2).declaration as int) == N_var {
+						const unused16 = dicts.add_id(
+							status_pool.at(status).function_param_vars,
+							node_pool.at(param2).name,
+						)
+					}
+					continue
+				}
+				if callee_map.has_id(node_pool.at(param2).name) {
+					const reg3_place = callee_map.get_id(node_pool.at(param2).name)
+					const reg3 = strs.text(reg3_place).copy()
+					const unused17 = dicts.set_id(
+						status_pool.at(status).function_param_regs,
+						node_pool.at(param2).name,
+						reg3_place,
+					)
+					const abi_slot = callee_param_slots.number_id(node_pool.at(param2).name)
+					var reload_pushed = false
+					// A `ref` class param's register currently holds the ADDRESS of the
+					// caller's pointer slot (the call site passes &slot so the callee
+					// can reassign it). Field access expects the register to hold the
+					// instance, so dereference once — and save &slot separately (in a
+					// dedicated slot) for the reassignment write-back path.
+					if type_pool.at(node_pool.at(param2).type_).is_ref {
+						const is_class = is_class_type__find(structs_named(
+							status_pool.at(status).structs,
+							type_pool.at((node_pool.at(param2).type_ as int)).name,
+						)) != 0
+						// A `ref` trait param is the same shape with a boxed-handle
+						// slot: save &slot for the write-back, then deref the
+						// register to the current handle (the instance pointer every
+						// use site already expects).
+						const is_trait = moved_variadic_elem_trait__find(
+							status_pool.at(status).traits,
+							param2,
+						) != 0
+						if is_class || is_trait {
+							const ref_slot = allocate_stack_space(status, 8, 8)
+							emit_asm(status, "str \{reg3}, [x29, #\{ref_slot}]\n")
+							emit_asm(status, "ldr \{reg3}, [\{reg3}]\n")
+							if is_class {
+								if status_pool.at(status).ref_class_slots != 0 {
+									const unused18 = dicts.set_id(
+										status_pool.at(status).ref_class_slots,
+										node_pool.at(param2).name,
+										ref_slot,
+									)
+								}
+							} else {
+								if status_pool.at(status).ref_trait_slots == 0 {
+									status_pool.edit(status).ref_trait_slots = dicts.new() as int32
+								}
+								const unused19 = dicts.set_id(
+									status_pool.at(status).ref_trait_slots,
+									node_pool.at(param2).name,
+									ref_slot,
+								)
+								if status_pool.at(status).ref_trait_param_traits == 0 {
+									status_pool.edit(status).ref_trait_param_traits = dicts.new() as int32
+								}
+								const unused20 = dicts.set_id(
+									status_pool.at(status).ref_trait_param_traits,
+									node_pool.at(param2).name,
+									type_pool.at((node_pool.at(param2).type_ as int)).name,
+								)
+							}
+							if abi_slot != NO_INT && abi_slot < NUM_REG_ARGS {
+								// The raw entry value is &caller-storage, not the
+								// dereferenced instance — reload it from the saved
+								// &slot, not from the (mutated) callee-saved register.
+								const abi_reg_place = param_regs.at_or(abi_slot, 0)
+								const abi_reg = strs.text(abi_reg_place).copy()
+								ints.push(
+									raw_reloads,
+									make_raw_param_reload_line_reg_asm_(
+										reg = abi_reg_place,
+										asm_ = "ldr \{abi_reg}, [x29, #\{ref_slot}]",
+									),
+								)
+								reload_pushed = true
+							}
+						}
+					}
+					if !reload_pushed && abi_slot != NO_INT && abi_slot < NUM_REG_ARGS {
+						const abi_reg2_place = param_regs.at_or(abi_slot, 0)
+						const abi_reg2 = strs.text(abi_reg2_place).copy()
+						// The parked callee-saved register still holds the entry
+						// value (it is preserved across the function's own calls).
+						ints.push(
+							raw_reloads,
+							make_raw_param_reload_line_reg_asm_(
+								reg = abi_reg2_place,
+								asm_ = "mov \{abi_reg2}, \{reg3}",
+							),
+						)
+					}
+				} else {
+					// A `ref T` param receives an 8-byte pointer to the caller's
+					// storage regardless of T's size, so the local slot must always
+					// be 8 bytes (spilling `ref bool` as `strb` truncates the
+					// address). The element width only matters at the dereference.
+					// A fixed-length array param is a pointer too: its type name
+					// is the ELEMENT's, so a `uint32[16]` would otherwise spill
+					// (and reload) its address as 32 bits.
+					const is_ref_ = tri(type_pool.at(node_pool.at(param2).type_).is_ref)
+					const is_pointer = is_ref_ == TRI_TRUE || type_is_array(node_pool.at(param2).type_) == TRI_TRUE
+					const size2 = (if is_pointer -> 8 else -> aarch64_size(type_pool.at((node_pool.at(param2).type_ as int)).name))
+					const offset4 = allocate_stack_space(
+						status,
+						size2,
+						(if is_pointer -> 8 else -> size2),
+					)
+					const unused21 = dicts.set_id(
+						status_pool.at(status).stack_offsets,
+						node_pool.at(param2).name,
+						offset4,
+					)
+					// A struct/trait/enum-with-data/class param that missed the
+					// callee-saved register pool still follows the by-address
+					// convention: its slot holds the POINTER to the caller's
+					// struct, not the inline value. Record it so emit_var_address
+					// loads the pointer instead of taking the slot's address (a
+					// double indirection that corrupts every consumer — forwarding,
+					// field access, method calls). `ref` params are excluded: the
+					// function_ref_params / is_local_ref_var mechanism already
+					// dereferences their slots, and array params have their own
+					// pointer conventions.
+					if is_ref_ != TRI_TRUE && type_is_array(node_pool.at(param2).type_) != TRI_TRUE && !parameter_node_pool.at(param2).is_variadic {
+						const spilled_is_structish = branching_join__find_2(structs_named(
+							status_pool.at(status).structs,
+							type_pool.at((node_pool.at(param2).type_ as int)).name,
+						)) != 0 || moved_variadic_elem_trait__find(status_pool.at(status).traits, param2) != 0 || !(!(if type_is_array(node_pool.at(param2).type_) == TRI_TRUE -> false else -> build_function_node__build_aarch64_build_function_node__find(status_pool.at(status).enums, param2) != 0))
+						if spilled_is_structish {
+							const unused22 = dicts.add_id(
+								status_pool.at(status).function_struct_param_slots,
+								node_pool.at(param2).name,
+							)
+						}
+					}
+					// Whole-function-promoted param: initialize the callee-saved
+					// register instead of (or in addition to) spilling. 8-byte params
+					// (int64/uint64, every float — floats ride an x param register as
+					// raw bits) mv/load straight into the register and SKIP the
+					// spill: the home slot stays dead until an eventual
+					// emit_var_address flush. Sub-word params keep the spill and add a
+					// width-aware load, so the register holds exactly the zero-extended
+					// value a body read of the slot would produce.
+					const promoted_reg_place = dicts.get_id(
+						status_pool.at(status).register_allocations,
+						node_pool.at(param2).name,
+					)
+					const promoted_reg = strs.text(promoted_reg_place).copy()
+					const param_is_float = !is_pointer && strs.includes_place(
+						ALL_FLOAT_TYPES,
+						type_pool.at((node_pool.at(param2).type_ as int)).name,
+					)
+					if param_idx < NUM_REG_ARGS {
+						const reg4_place = param_regs.at_or(param_idx, 0)
+						const reg4 = strs.text(reg4_place).copy()
+						if has_name(promoted_reg_place) && size2 == 8 {
+							if param_is_float {
+								emit_asm(status, "fmov \{promoted_reg}, \{reg4}\n")
+								ints.push(
+									raw_reloads,
+									make_raw_param_reload_line_reg_asm_(
+										reg = reg4_place,
+										asm_ = "fmov \{reg4}, \{promoted_reg}",
+									),
+								)
+							} else {
+								emit_asm(status, "mov \{promoted_reg}, \{reg4}\n")
+								ints.push(
+									raw_reloads,
+									make_raw_param_reload_line_reg_asm_(
+										reg = reg4_place,
+										asm_ = "mov \{reg4}, \{promoted_reg}",
+									),
+								)
+							}
+						} else {
+							switch {
+								case size2 == 1 {
+									emit_asm(
+										status,
+										"strb \{text_replace(reg4, "x", "w")}, [x29, #\{offset4}]\n",
+									)
+								}
+								case size2 == 2 {
+									emit_asm(
+										status,
+										"strh \{text_replace(reg4, "x", "w")}, [x29, #\{offset4}]\n",
+									)
+								}
+								case size2 == 4 {
+									emit_asm(
+										status,
+										"str \{text_replace(reg4, "x", "w")}, [x29, #\{offset4}]\n",
+									)
+								}
+								case _ {
+									emit_asm(status, "str \{reg4}, [x29, #\{offset4}]\n")
+								}
+							}
+							// The slot holds the entry value (sub-word spills store
+							// the param's declared width; the matching load
+							// zero-extends exactly like the emitters' slot reads).
+							ints.push(
+								raw_reloads,
+								make_raw_param_reload_line_reg_asm_(
+									reg = reg4_place,
+									asm_ = raw_slot_reload_line(reg4, offset4, size2),
+								),
+							)
+							if has_name(promoted_reg_place) {
+								emit_promoted_load(
+									status,
+									promoted_reg,
+									offset4,
+									type_pool.at((node_pool.at(param2).type_ as int)).name,
+								)
+							}
+						}
+					} else {
+						// Overflow: arg arrived on the caller's stack. Load via x9
+						// (caller-saved scratch — free at the prologue) and store
+						// with the param's declared width so the local slot matches
+						// what the register path would have produced.
+						const k7 = param_idx - NUM_REG_ARGS
+						if has_name(promoted_reg_place) && size2 == 8 {
+							emit_asm(
+								status,
+								"ldr \{promoted_reg}, [x29, #\{overflow_placeholder(label_name, k7)}]\n",
+							)
+						} else {
+							emit_asm(
+								status,
+								"ldr x9, [x29, #\{overflow_placeholder(label_name, k7)}]\n",
+							)
+							switch {
+								case size2 == 1 {
+									emit_asm(status, "strb w9, [x29, #\{offset4}]\n")
+								}
+								case size2 == 2 {
+									emit_asm(status, "strh w9, [x29, #\{offset4}]\n")
+								}
+								case size2 == 4 {
+									emit_asm(status, "str w9, [x29, #\{offset4}]\n")
+								}
+								case _ {
+									emit_asm(status, "str x9, [x29, #\{offset4}]\n")
+								}
+							}
+							if has_name(promoted_reg_place) {
+								emit_promoted_load(
+									status,
+									promoted_reg,
+									offset4,
+									type_pool.at((node_pool.at(param2).type_ as int)).name,
+								)
+							}
+						}
+					}
+				}
+				param_idx += 1
+				if (node_pool.at(param2).declaration as int) == N_var {
+					const unused23 = dicts.add_id(
+						status_pool.at(status).function_param_vars,
+						node_pool.at(param2).name,
+					)
+				}
+				// OWNED value-struct parameter (pass-by-value): the caller
+				// materialized a uniformly heap-owned shell and passed its
+				// address (the by-address convention). Register the param as
+				// mutable (field writes proceed), seed its string-field records
+				// (writes see old_was_heap and reclaim displaced buffers), and
+				// push a cleanup decl so scope exit frees the surviving fields
+				// through the shell pointer. String-only structs only: structs
+				// with class/nested-mv fields keep by-address aliasing.
+				//
+				// The gates mirror the C callee seeding exactly — they must stay
+				// in lockstep with the call-site materialization conditions:
+				//   - free functions only (methods / mono container clones get
+				//     slots by address for in-place access — seeding would free
+				//     the container's storage at the method's exit);
+				//   - NOT address-escaped (a func-typed binding invokes through
+				//     a pointer with a BORROWED argument — e.g. a lambda passed
+				//     to Buffer.modify must not free the slot's strings);
+				//   - the callee is in the materializing registry (the pre-pass
+				//     registered it; in split builds a library callee is not in
+				//     the user-TU registry and keeps by-address aliasing).
+				//
+				// A `mv`-declared param of the same shape seeds TOO — the
+				// TRANSFER row: the argument's string ownership moved into the
+				// callee (callers stamped move_owned_param_indices drop their
+				// records instead of freeing). The shell is the caller's stack
+				// storage there, so only the fields are freed (never the case on
+				// aarch64 — there is no owned_heap_shell concept).
+				const is_free_function = (node_shared_pool.at(node2).scope == 0 || (node_pool.at((node_shared_pool.at(node2).scope as int)).node_type as int) == N_root || (node_pool.at((node_shared_pool.at(node2).scope as int)).node_type as int) == N_func) && !parse_function__some(node_shared_pool.at(node2).params)
+				const owned_value_param = (if !parameter_node_pool.at(param2).is_self_param && !parameter_node_pool.at(param2).is_variadic && !type_pool.at(node_pool.at(param2).type_).is_ref && !type_pool.at(node_pool.at(param2).type_).is_nullable && type_is_view(node_pool.at(param2).type_) != TRI_TRUE && type_is_array(node_pool.at(param2).type_) != TRI_TRUE && has_name(type_pool.at((node_pool.at(param2).type_ as int)).name) -> borrowed_param_transfer_error__find(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at((node_pool.at(param2).type_ as int)).name,
+				)) else -> 0)
+				var brief5 = LentInts(id = 0)
+				var brief6 = LentStrs(id = 0)
+				if is_free_function && !function_node_pool.at(node2).address_escaped && owned_value_param != 0 && ints.length(brief5.hold(direct_string_fields(owned_value_param))) > 0 && !(strs.length((if node_extra_pool.at(owned_value_param).traits != 0 -> (node_extra_pool.at(owned_value_param).traits as int) else -> brief6.hold(strs.new()))) != 0) && !struct_needs_destroy__build_common_destroy_analysis(
+					owned_value_param,
+					status,
+				) && !node_extra_pool.at(owned_value_param).is_owning && (dicts.has_id(status_pool.at(status).normalized_struct_returners, node_pool.at(node2).name) || dicts.has_id(status_pool.at(status).normalized_struct_returners, strs.find_place(label_name))) && !dicts.has_id(status_pool.at(status).func_address_taken, node_pool.at(node2).name) && !dicts.has_id(status_pool.at(status).func_address_taken, strs.find_place(label_name)) {
+					const unused24 = dicts.add_id(
+						status_pool.at(status).function_param_vars,
+						node_pool.at(param2).name,
+					)
+					const param_decl = new_declaration_node(
+						node_pool.at(param2).start,
+						N_private,
+						N_var,
+						node_pool.at(param2).name,
+						node_pool.at(param2).type_,
+					)
+					declaration_node_pool.edit(param_decl).string_fields_via_pointer = true
+					ints.push(status_pool.at(status).scoped_declarations, param_decl)
+					if status_pool.at(status).heap_string_fields == 0 {
+						status_pool.edit(status).heap_string_fields = dicts.new() as int32
+					}
+					const list6 = direct_string_fields(owned_value_param)
+					const lent_list6 = LentInts(id = list6)
+					var i7 = 0
+					while i7 < ints.length(list6); i7 += 1 {
+						const field = ints.at(list6, i7)
+						const unused25 = dicts.add_id(
+							status_pool.at(status).heap_string_fields,
+							strs.place("\{strs.text(node_pool.at(param2).name)}.\{strs.text(node_pool.at(field).name)}"),
+						)
+					}
+				}
+				if type_is_array(node_pool.at(param2).type_) == TRI_TRUE {
+					// An `Array<T>` parameter (parse-rewritten to `{name: T, is_array:
+					// true}`) is a heap `struct Array_<T>*` pointer when the mono
+					// `Array_<T>` struct exists (i.e. the type was instantiated — e.g.
+					// by an `Array<T>.with(...)` call) — register it in
+					// `heap_array_vars` so `.length`/`.at`/`.set` and for-loop
+					// iteration use the struct layout (length at [ptr+0], data at
+					// [ptr+8]). When the struct does NOT exist (the param is only used
+					// for raw `for n of` iteration with a stack-array arg), keep the
+					// raw `function_array_params` data-pointer layout. This mirrors
+					// the C backend's build_parameter_node promotion, so the body and
+					// the signature stay consistent. Variadic `...T` params are
+					// excluded by the `is_variadic` guard.
+					const arr_struct = (if !parameter_node_pool.at(param2).is_variadic -> (if type_pool.at((node_pool.at(param2).type_ as int)).elem != 0 -> "Array_\{strs.text(type_pool.at((node_pool.at(param2).type_ as int)).name)}" else -> array_struct_name(
+						node_pool.at(param2).type_,
+						status,
+					)) else -> NO_STR.copy())
+					if has_text(arr_struct) {
+						if status_pool.at(status).heap_array_vars == 0 {
+							status_pool.edit(status).heap_array_vars = dicts.new() as int32
+						}
+						const unused26 = dicts.add_id(
+							status_pool.at(status).heap_array_vars,
+							node_pool.at(param2).name,
+						)
+						// A `mv Array<T>` param: the caller handed its buffer over
+						// (and cleared its own slot), so the callee owns it like a
+						// local — the scope-exit free reclaims it unless a move out
+						// (a field store, a forwarded `mv`) cleared the param first.
+						if node_shared_pool.at(param2).is_moved && !type_pool.at(node_pool.at(param2).type_).is_ref && type_is_view(node_pool.at(param2).type_) != TRI_TRUE && (type_pool.at((node_pool.at(param2).type_ as int)).storage_kind as int) == N_heap_array && !is_entry_main {
+							ints.push(
+								status_pool.at(status).scoped_declarations,
+								new_declaration_node(
+									node_pool.at(param2).start,
+									N_private,
+									N_var,
+									node_pool.at(param2).name,
+									node_pool.at(param2).type_,
+								),
+							)
+							if status_pool.at(status).owned_array_params == 0 {
+								status_pool.edit(status).owned_array_params = dicts.new() as int32
+							}
+							const unused27 = dicts.set_id(
+								status_pool.at(status).owned_array_params,
+								node_pool.at(param2).name,
+								node_pool.at(param2).type_,
+							)
+						}
+					} else {
+						const unused28 = dicts.add_id(
+							status_pool.at(status).function_array_params,
+							node_pool.at(param2).name,
+						)
+					}
+				}
+				// A `ref Array<T>` param is a single `struct Array_<T>*` (mutation is
+				// in-place via `.set`, not write-back through a double pointer), so it
+				// must NOT be registered in `function_ref_params` — that set steers the
+				// access/value paths to treat the slot as a pointer-to-pointer
+				// (`is_local_ref_var`), which would dereference the heap pointer as if
+				// it were an address. Skip the ref registration when the param was
+				// already claimed as a heap-array struct above.
+				if type_pool.at(node_pool.at(param2).type_).is_ref && !dicts.has_id(
+					status_pool.at(status).heap_array_vars,
+					node_pool.at(param2).name,
+				) {
+					const unused29 = dicts.add_id(
+						status_pool.at(status).function_ref_params,
+						node_pool.at(param2).name,
+					)
+				}
+
+			}
+		}
+		// An sret return parks the caller's result buffer (x8) in its own slot
+		// so the return path can reload it after the body's calls — a mid-body
+		// raw block that stores through x8 needs the same reload.
+		if uses_sret && status_pool.at(status).return_buffer_stack_offset != NO_INT {
+			ints.push(
+				raw_reloads,
+				make_raw_param_reload_line_reg_asm_(
+					reg = N_x8,
+					asm_ = "ldr x8, [x29, #\{status_pool.at(status).return_buffer_stack_offset}]",
+				),
+			)
+		}
+		raw_reload_plan_lines = raw_reloads
+	}
+	const moved_before = dicts.to_dict(status_pool.at(status).moved)
+	// Track moved class params for cleanup at return. This runs regardless of
+	// whether the function has a body: a `mv Box x` param is owned by the
+	// callee and must be reclaimed (with its #destroy + field destroys) even
+	// when the body is empty. The incoming value is saved from whichever
+	// register holds it at entry — the callee-saved register assigned during
+	// the prologue, or the incoming param register when none was assigned.
+	var pidx = 0
+	{
+		var i8 = 0
+		while i8 < ints.length(node_shared_pool.at(node2).params); i8 += 1 {
+			const param3 = ints.at(node_shared_pool.at(node2).params, i8)
+			switch {
+				case parameter_node_pool.at(param3).is_variadic {
+					pidx += 2
+				}
+				case type_is_array(node_pool.at(param3).type_) == TRI_TRUE {
+					pidx += 1
+				}
+				case (type_pool.at((node_pool.at(param3).type_ as int)).name as int) == N_string || type_is_view(node_pool.at(param3).type_) == TRI_TRUE {
+					pidx += 2
+				}
+			}
+			if parameter_node_pool.at(param3).is_variadic {
+				// A `mv ...T` pack: the callee owns every element (the caller
+				// marked each donor moved). Save the element pointer for the
+				// return path's per-element destroy loop.
+				const elem_struct = moved_variadic_elem_struct(node2, param3, status)
+				const elem_trait = (if elem_struct != 0 -> 0 else -> moved_variadic_elem_trait(
+					node2,
+					param3,
+					status,
+				))
+				const len_offset2 = dicts.number_id(
+					status_pool.at(status).stack_offsets,
+					strs.find_place("_\{strs.text(node_pool.at(param3).name)}_len"),
+				)
+				const reg5_place = callee_map.get_id(node_pool.at(param3).name)
+				const reg5 = strs.text(reg5_place).copy()
+				const slot = dicts.number_id(
+					status_pool.at(status).stack_offsets,
+					node_pool.at(param3).name,
+				)
+				if (elem_struct != 0 || elem_trait != 0) && len_offset2 != NO_INT && (has_name(reg5_place) || slot != NO_INT) {
+					var save_offset = slot
+					if has_name(reg5_place) {
+						save_offset = allocate_stack_space(status, 8)
+						emit_asm(status, "str \{reg5}, [x29, #\{save_offset}]\n")
+					}
+					moved_param_save_slots.set_id(
+						node_pool.at(param3).name,
+						make_moved_variadic_slot(
+							offset = save_offset,
+							type_name = (node_pool.at((if elem_struct != 0 -> elem_struct else -> elem_trait)).name as int),
+							variadic_elem = elem_struct,
+							variadic_trait = (node_pool.at(elem_trait).name as int),
+							len_offset = len_offset2,
+						),
+					)
+				}
+				pidx += 1
+				continue
+			}
+			if node_shared_pool.at(param3).is_moved {
+				const is_class2 = is_class_type__find(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at((node_pool.at(param3).type_ as int)).name,
+				)) != 0
+				// A trait-typed value is a reference to a heap instance (a pointer
+				// with a vtable), so `mv Trait` transfers ownership exactly like
+				// `mv Class`: the callee reclaims it at exit through the trait's
+				// `<Trait>_destroy` shim (emit_destroy_for_anchor_slot dispatches
+				// traits polymorphically). Registering it in moved_class_params
+				// also lets a forwarded `mv`/`return` recognize it.
+				const is_trait2 = moved_variadic_elem_trait__find(
+					status_pool.at(status).traits,
+					param3,
+				) != 0
+				// A mv VALUE-struct param (`mv Box box`, Box a container
+				// struct) rides by address — the caller's storage — so the callee
+				// owns the CONTENTS. The return path runs the field destroys on
+				// the saved address (reclaiming the fields' owned resources: a
+				// container slab, nested mv fields — mirroring the C
+				// backend's moved_value_struct_param scoped declaration).
+				// `struct_needs_destroy` (NOT the auto form): string-only structs
+				// are handled by the param record seeding/release above — the
+				// narrow gate keeps the two regimes disjoint. Mono-resolved
+				// lookup: a generic body's param can still carry the template
+				// type, which is not in the struct table.
+				const vstruct = (if !is_class2 && !is_trait2 -> resolve_struct_type(
+					node_pool.at(param3).type_,
+					status,
+				) else -> 0)
+				var brief7 = LentInts(id = 0)
+				const is_owning_value_struct_ = (if vstruct != 0 && !node_extra_pool.at(vstruct).is_class && !type_pool.at(node_pool.at(param3).type_).is_nullable -> tri(struct_needs_destroy__build_common_destroy_analysis(
+					vstruct,
+					status,
+				) || (node_extra_pool.at(vstruct).is_owning && ints.length(brief7.hold(direct_string_fields(vstruct))) > 0)) else -> TRI_FALSE)
+				if is_class2 || is_trait2 || is_owning_value_struct_ == TRI_TRUE {
+					const reg6 = (if keep_some(
+						ref kept5,
+						strs.text(callee_map.get_id(node_pool.at(param3).name)),
+					) -> kept5.copy() else -> strs.text(param_regs.at_or(pidx, 0)).copy())
+					if is_class2 || is_trait2 {
+						const unused31 = dicts.set_id(
+							status_pool.at(status).moved_class_params,
+							node_pool.at(param3).name,
+							strs.place(reg6),
+						)
+					}
+					const save_offset2 = allocate_stack_space(status, 8)
+					emit_asm(status, "str \{reg6}, [x29, #\{save_offset2}]\n")
+					moved_param_save_slots.set_id(
+						node_pool.at(param3).name,
+						make_moved_variadic_slot_2(
+							offset = save_offset2,
+							type_name = (type_pool.at((node_pool.at(param3).type_ as int)).name as int),
+							type_args = (type_pool.at((node_pool.at(param3).type_ as int)).type_args as int),
+							is_nullable = type_pool.at(node_pool.at(param3).type_).is_nullable,
+							value_struct_destroy_name = (if is_owning_value_struct_ == TRI_TRUE -> (node_pool.at(vstruct).name as int) else -> 0),
+						),
+					)
+					// Seed the transferred string fields' records so the teardown's
+					// release_heap_string_fields sees them. Safe even when the
+					// destroy walk fires: emit_field_destroys SKIPS string fields
+					// (they may be rodata literals), so the records are the only
+					// reclaimer — a user `#destroy` owns the whole sequence and
+					// records stay unseeded there.
+					if vstruct != 0 && !has_destroy(vstruct) {
+						if status_pool.at(status).heap_string_fields == 0 {
+							status_pool.edit(status).heap_string_fields = dicts.new() as int32
+						}
+						const list7 = direct_string_fields(vstruct)
+						const lent_list7 = LentInts(id = list7)
+						var i9 = 0
+						while i9 < ints.length(list7); i9 += 1 {
+							const field2 = ints.at(list7, i9)
+							const unused33 = dicts.add_id(
+								status_pool.at(status).heap_string_fields,
+								strs.place("\{strs.text(node_pool.at(param3).name)}.\{strs.text(node_pool.at(field2).name)}"),
+							)
+						}
+					}
+				}
+			}
+			pidx += 1
+
+		}
+	}
+	const int old_force_heap = status_pool.at(status).force_heap_strings
+	status_pool.edit(status).force_heap_strings = scan_force_heap_strings(
+		node_shared_pool.at(node2).statements,
+		status_pool.at(status).structs,
+		node_shared_pool.at(node2).params,
+	) as int32
+	const int old_reassigned_vars = status_pool.at(status).reassigned_vars
+	status_pool.edit(status).reassigned_vars = scan_reassigned_vars(node_shared_pool.at(node2).statements) as int32
+	// Each function body starts with a fresh Buffer data-pointer cache so a
+	// cache entry established while building an earlier function can't leak in
+	// and produce a bogus "hit" that skips the data-pointer load.
+	const int old_buffer_data_cache = status_pool.at(status).buffer_data_cache
+	status_pool.edit(status).buffer_data_cache = 0
+	const int old_array_ptr_cache = status_pool.at(status).array_ptr_cache
+	status_pool.edit(status).array_ptr_cache = 0
+	// NIR-driven emission: the ctx is published for EVERY function body (the
+	// whole-function AST fallback is retired — emission dispatches through
+	// emit_stmt_from_nir). `nir_emission_enabled()` is the per-statement
+	// delegation toggle used by the byte-identity A/B tests. Restored after
+	// the body so a nested function build hands ours back. Stage 4 (see
+	// forward.ts) rewrites single-use forwards against the plan installed
+	// above and reports write-only flag names; the prepared list (a fresh
+	// spine when anything rewrote) is what gets published, not nir.body —
+	// the shared lowering object stays untouched.
+	const int old_nir_ctx = status_pool.at(status).nir_emit_ctx
+	if plan_nir != 0 && nir_emission_enabled() {
+		const prepared = prepare_nir_forwarding(
+			nir_function_pool.at(plan_nir).body,
+			status,
+			vn_plan_pool.at(vn).host_stmts,
+		)
+		// Merge the value-numbering use sites with the forwarder's: the two
+		// pass gates keep any single host from carrying overlapping splices,
+		// so plain concatenation is enough.
+		const use_sites = dicts.duplicate(stmts_write_only_use_sites_rec_pool.at(prepared).use_sites)
+		if vn != 0 && dicts.size(vn_plan_pool.at(vn).use_sites) > 0 {
+			const int list8 = vn_plan_pool.at(vn).use_sites
+			var entry2 = dicts.next(list8, -1)
+			while entry2 >= 0; entry2 = dicts.next(list8, entry2) {
+				const host = dicts.key_id(list8, entry2)
+				const use = dicts.value(list8, entry2)
+				const existing = dicts.get_id(use_sites, host)
+				if existing != 0 {
+					const unused34 = ints.extend(
+						forward_use_pool.at(existing).splices,
+						forward_use_pool.at(use).splices,
+					)
+				} else {
+					const unused35 = dicts.set_id(use_sites, host, use)
+				}
+			}
+		}
+		status_pool.edit(status).nir_emit_ctx = make_nir_emit_ctx(
+			stmts = (stmts_write_only_use_sites_rec_pool.at(prepared).stmts as int),
+			ast = (node_shared_pool.at(node2).statements as int),
+			write_only = (stmts_write_only_use_sites_rec_pool.at(prepared).write_only as int),
+			use_sites = use_sites,
+			forward_defs = (stmts_write_only_use_sites_rec_pool.at(prepared).forward_defs as int),
+			vn_temp_defs = (vn_plan_pool.at(vn).temp_defs as int),
+		) as int32
+	} else {
+		status_pool.edit(status).nir_emit_ctx = 0
+	}
+	// Raw `#arch: aarch64` blocks spliced by this body reload their params
+	// from the plan (a nested function build swaps in its own and the
+	// finally below restores ours).
+	const int old_raw_param_reloads = status_pool.at(status).raw_param_reloads
+	const unused36 = install_raw_reload_plan(status, raw_reload_plan_lines)
+	// Entry-dup the ref-param string fields the body stores through
+	// CONDITIONALLY (ref_param_entry_dup_fields) — mirrors the C backend:
+	// `field = strdup(field)` at entry, recorded, makes the field heap-owned
+	// on every path out of this function so the call-site record transfer is
+	// sound (the allmark port's branch-store repro D leak).
+	emit_ref_param_entry_dups__build_aarch64_build_function_node(node2, status)
+	const end_ref_string_entries = begin_ref_string_entries__build_aarch64_ref_string_args(
+		node2,
+		status,
+	)
+	build_block_node__build_aarch64_build_block_node(node2, status)
+	call_held__v(end_ref_string_entries)
+	status_pool.edit(status).raw_param_reloads = old_raw_param_reloads as int32
+	status_pool.edit(status).nir_emit_ctx = old_nir_ctx as int32
+	if vn_plan_pool.at(vn).undo != 0 {
+		call_held__v(vn_plan_pool.at(vn).undo)
+	}
+	status_pool.edit(status).buffer_data_cache = old_buffer_data_cache as int32
+	status_pool.edit(status).array_ptr_cache = old_array_ptr_cache as int32
+	status_pool.edit(status).force_heap_strings = old_force_heap as int32
+	status_pool.edit(status).reassigned_vars = old_reassigned_vars as int32
+	var loop_regs = dicts.to_dict(status_pool.at(status).callee_saved_regs_used)
+	const list9 = vector_saves(status_pool.at(status).code)
+	var entry3 = list9.next(-1)
+	while entry3 >= 0; entry3 = list9.next(entry3) {
+		const reg7 = list9.key_id(entry3)
+		loop_regs.add_id(reg7)
+	}
+	const loop_regs_used = strs.made_sort_places(loop_regs.key_list())
+	// Restore the ENCLOSING function's state (previously cleared to undefined,
+	// which dropped an outer function's claimed registers when a nested
+	// function was built mid-body — its prologue saves went missing).
+	leave_asm_function(status_pool.at(status).debug, debug_outer_function)
+	status_pool.edit(status).callee_saved_regs_used = old_callee_saved_regs as int32
+	status_pool.edit(status).register_allocations = old_register_allocations as int32
+	status_pool.edit(status).nir_site_allocs = old_nir_site_allocs as int32
+	status_pool.edit(status).nir_caller_saved_claimed = old_nir_caller_claimed as int32
+	status_pool.edit(status).nir_alloc_shared = 0
+	if loop_regs_used.length > 0 && has_body == TRI_TRUE {
+		const func_label = "\{(if is_entry_main -> "_" else -> "")}\{label_name}:"
+		const func_start = status_pool.at(status).code.index_of(func_label)
+		const search_for = "sub sp, sp, #\{stack_placeholder}"
+		const after_prologue = (if func_start != (-1) -> status_pool.at(status).code.index_of_from(
+			search_for,
+			func_start,
+		) else -> -1)
+		if after_prologue != (-1) {
+			var saves = ""
+			var i10 = 0
+			while i10 < loop_regs_used.length; i10 += 1 {
+				const reg8 = strs.text(loop_regs_used.at_or(i10, 0)).copy()
+				saves += "str \{reg8}, [sp, #-16]!\n"
+			}
+			status_pool.edit(status).code = (text_slice(
+				status_pool.at(status).code,
+				0,
+				after_prologue,
+			) + saves) + text_slice(status_pool.at(status).code, after_prologue)
+		}
+	}
+	const int moved_after = status_pool.at(status).moved
+	const int heap_after = status_pool.at(status).heap_strings
+	if moved_after != 0 {
+		var entry4 = dicts.next(moved_after, -1)
+		while entry4 >= 0; entry4 = dicts.next(moved_after, entry4) {
+			const name = dicts.key_id(moved_after, entry4)
+			if moved_before.has_id(name) {
+				continue
+			}
+			if dicts.has_id(heap_after, name) {
+				if status_pool.at(status).heap_returning_functions == 0 {
+					status_pool.edit(status).heap_returning_functions = dicts.new() as int32
+				}
+				const unused38 = dicts.add_id(
+					status_pool.at(status).heap_returning_functions,
+					strs.place(label_name),
+				)
+				break
+			}
+		}
+	}
+	const return_is_class = referenced_type__some(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at((node_shared_pool.at(node2).return_type as int)).name,
+	))
+	if return_is_class {
+		if status_pool.at(status).heap_returning_functions == 0 {
+			status_pool.edit(status).heap_returning_functions = dicts.new() as int32
+		}
+		const unused39 = dicts.add_id(
+			status_pool.at(status).heap_returning_functions,
+			strs.place(label_name),
+		)
+	}
+	// Collapse the tail branch-to-next: the last statement's `b
+	// .return_X` sits immediately before the label it targets. It used to
+	// be the only work the `--release` text passes ever found — emitting
+	// none makes `--release` a true no-op on aarch64 and debug output
+	// identical to release. (Strip only the branch itself — the preceding
+	// newline belongs to the last instruction.)
+	const tail_branch = "b \{return_label}\n"
+	if status_pool.at(status).code.ends_with(tail_branch) {
+		status_pool.edit(status).code = text_slice(
+			status_pool.at(status).code,
+			0,
+			status_pool.at(status).code.length - tail_branch.length,
+		)
+	}
+	emit_asm(status, "\{return_label}:\n")
+	if is_entry_main {
+		emit_string_global_frees__build_aarch64_string_global(status)
+		// In audit mode, call nomen_audit_check at main exit (linked from
+		// audit_runtime.c). If the pool was used (spawn was emitted), shut
+		// it down first so workers are joined and freed — otherwise the
+		// pool's atexit handler runs after audit_check and the workers
+		// array shows up as a false-positive leak. (Run before `mov x0, #0`
+		// so the void audit_check doesn't clobber main's return value.)
+		// Fibers: run anything still queued before the audit check (the
+		// companion defines __nomen_fiber_drain_all as a global symbol).
+		if status_pool.at(status).used_fibers {
+			emit_asm(status, "bl ___nomen_fiber_drain_all\n")
+			// Tear the netpoller down before the audit check (see the C backend).
+			emit_asm(status, "bl ___nomen_io_shutdown\n")
+		}
+		if status_pool.at(status).audit {
+			if (status_pool.at(status).file_scope_c != NO_STR && status_pool.at(status).file_scope_c.contains("__nomen_pool_submit")) {
+				emit_asm(status, "bl ___nomen_pool_shutdown\n")
+			}
+			emit_asm(status, "bl _nomen_audit_check\n")
+		}
+		emit_asm(status, "mov x0, #0\n")
+	}
+	// Reclaim moved class params: run #destroy + field destroys (which free
+	// owned class fields) then free the instance itself. Skip params that were
+	// moved out within the body. When the function returns a class, also skip a
+	// param whose value is the return value — it is handed back to the caller.
+	// The return value lives in x0 and the destroy/free calls clobber it, so
+	// for ANY non-void return it is spilled across the reclaim and reloaded
+	// afterwards (the equality guard is only meaningful for class returns,
+	// where a returned instance may be the param itself).
+	const int moved_set = status_pool.at(status).moved
+	if moved_param_save_slots.size() > 0 && !is_entry_main {
+		const need_guard = return_is_class
+		const need_save = !(!has_name(type_pool.at((node_shared_pool.at(node2).return_type as int)).name))
+		// A string return rides the (x0, x1) fat pair — save BOTH halves
+		// around the reclaim calls. Any `bl` may clobber x1 (the allmark
+		// port's Arena-chain destroy zeroed the caller's length half,
+		// handing back a (ptr, 0) pair that printed fine via strlen but
+		// failed every `.length`/`==` read).
+		const returns_fat_pair = (type_pool.at((node_shared_pool.at(node2).return_type as int)).name as int) == N_string && type_is_array(node_shared_pool.at(node2).return_type) != TRI_TRUE
+		var return_save = NO_INT
+		if need_guard || need_save {
+			return_save = allocate_stack_space(status, (if returns_fat_pair -> 16 else -> 8))
+			if returns_fat_pair {
+				emit_return_pair_save(status, return_save)
+			} else {
+				emit_asm(status, "str x0, [x29, #\{return_save}]\n")
+			}
+		}
+		var entry5 = moved_param_save_slots.next(-1)
+		while entry5 >= 0; entry5 = moved_param_save_slots.next(entry5) {
+			const name2_place = moved_param_save_slots.key_id(entry5)
+			const name2 = strs.text(name2_place).copy()
+			const info = moved_param_save_slots.value(entry5)
+			if dicts.has_id(moved_set, name2_place) {
+				continue
+			}
+			// A param whose ownership escapes into an outliving value (stored
+			// into a container, forwarded, returned) is not the callee's to
+			// free — mirrors the C backend's registration gate. A method call
+			// on the param only counts when the callee may retain its receiver.
+			if moved_param_is_consumed(
+				node2,
+				name2_place,
+				moved_variadic_slot_pool.at(info).type_name,
+				status_pool.at(status).structs,
+				status_pool.at(status).traits,
+			) {
+				continue
+			}
+			if need_guard {
+				emit_asm(status, "ldr x0, [x29, #\{moved_variadic_slot_pool.at(info).offset}]\n")
+				emit_asm(status, "ldr x1, [x29, #\{return_save}]\n")
+				emit_asm(status, "cmp x0, x1\n")
+				emit_asm(status, "beq \{keep_prefix}_\{name2}\n")
+			}
+			if moved_variadic_slot_pool.at(info).variadic_elem != 0 || has_name(moved_variadic_slot_pool.at(info).variadic_trait) {
+				emit_moved_variadic_teardown(status, info)
+				continue
+			}
+			if has_name(moved_variadic_slot_pool.at(info).value_struct_destroy_name) {
+				// Owning value-struct param: the storage is the caller's (never
+				// freed). Mirror emit_destroy_for_decl's LOCAL semantics: release
+				// the recorded heap string fields first (the field walk skips
+				// strings — they may be rodata literals), then destroy the
+				// mv fields. A user `#destroy` owns the whole sequence —
+				// `<T>_destroy` is the only call (it frees fields+strings).
+				const vstruct2 = structs_named(
+					status_pool.at(status).structs,
+					moved_variadic_slot_pool.at(info).value_struct_destroy_name,
+				).at_or(0, 0)
+				release_heap_string_fields(
+					status,
+					name2,
+					moved_variadic_slot_pool.at(info).value_struct_destroy_name,
+				)
+				// A partial move (`mv p.field`) took some fields: free the rest.
+				const moved_fields = param_partial_moves(status, name2_place)
+				switch {
+					case vstruct2 != 0 && moved_fields != 0 {
+						emit_field_destroys(
+							status,
+							vstruct2,
+							name2,
+							NO_INT,
+							false,
+							has_destroy(vstruct2) && owns_strings_uniformly(vstruct2),
+							moved_fields,
+						)
+					}
+					case vstruct2 != 0 && has_destroy(vstruct2) {
+						emit_asm(
+							status,
+							"ldr x0, [x29, #\{moved_variadic_slot_pool.at(info).offset}]\n",
+						)
+						emit_asm(
+							status,
+							"bl \{strs.text(moved_variadic_slot_pool.at(info).value_struct_destroy_name)}_destroy\n",
+						)
+					}
+					case vstruct2 != 0 {
+						emit_field_destroys(status, vstruct2, name2, NO_INT, false, false)
+					}
+				}
+				if need_guard {
+					emit_asm(status, "\{keep_prefix}_\{name2}:\n")
+				}
+				continue
+			}
+			emit_destroy_for_anchor_slot(
+				status,
+				moved_variadic_slot_pool.at(info).offset,
+				strs.text(moved_variadic_slot_pool.at(info).type_name).copy(),
+				moved_variadic_slot_pool.at(info).type_args,
+				moved_variadic_slot_pool.at(info).is_nullable,
+			)
+			emit_asm(status, "ldr x0, [x29, #\{moved_variadic_slot_pool.at(info).offset}]\n")
+			emit_free(status)
+			if need_guard {
+				emit_asm(status, "\{keep_prefix}_\{name2}:\n")
+			}
+		}
+		if need_guard || need_save {
+			if returns_fat_pair {
+				emit_return_pair_restore(status, return_save)
+			} else {
+				emit_asm(status, "ldr x0, [x29, #\{return_save}]\n")
+			}
+		}
+	}
+	const total_stack = ceil_div(
+		(if status_pool.at(status).stack_size != 0 -> status_pool.at(status).stack_size else -> 0),
+		16,
+	) * 16
+	status_pool.edit(status).code = text_replace(
+		status_pool.at(status).code,
+		"sub sp, sp, #\{stack_placeholder}",
+		frame_reservation(status, total_stack),
+	)
+	// Now that the local frame size is known, resolve the per-overflow-arg
+	// placeholders emitted in the second prologue pass to their concrete x29
+	// offsets. Each `str xN, [sp, #-16]!` between `stp x29, x30, [sp, #-16]!`
+	// and `sub sp, sp, #STACK_SIZE` pushes sp 16 bytes further below the
+	// caller's outgoing stack args, so the offset from x29 to slot 8+k grows
+	// by 16 per push: 16 + 16*(callee_idx + loop_regs_used.length) +
+	// total_stack + k*8. (loop_regs_used saves are inserted just above
+	// `sub sp, sp, #STACK_SIZE` after the body is built, but they sit in the
+	// emitted instruction stream between the first-pass saves and the sub, so
+	// they count here.)
+	if total_stack > 0 {
+		emit_asm(status, "add sp, sp, #\{total_stack}\n")
+	}
+	status_pool.edit(status).code = patch_overflow_placeholders(
+		status_pool.at(status).code,
+		label_name,
+		callee_idx + loop_regs_used.length,
+		total_stack,
+	)
+	{
+		var i11 = loop_regs_used.length - 1
+		while i11 >= 0; i11 -= 1 {
+			emit_asm(status, "ldr \{strs.text(loop_regs_used.at_or(i11, 0))}, [sp], #16\n")
+
+		}
+	}
+	{
+		var ci = callee_idx - 1
+		while ci >= 0; ci -= 1 {
+			emit_asm(status, "ldr \{strs.text(callee_saved.at_or(ci, 0))}, [sp], #16\n")
+
+		}
+	}
+	if init_struct_size > 0 {
+		emit_asm(status, "add sp, sp, #\{init_struct_size}\n")
+	}
+	emit_asm(status, "ldp x29, x30, [sp], #16\n")
+	emit_asm(status, "ret\n")
+	status_pool.edit(status).code = peephole_optimize(status_pool.at(status).code)
+	rename_local_data_labels(status, label_name)
+	status_pool.edit(status).local_data_labels = old_local_data_labels as int32
+	if is_nested {
+		if has_text(status_pool.at(status).function_data) {
+			emit_asm(status, status_pool.at(status).function_data.copy())
+		}
+		status_pool.edit(status).function_data = old_function_data.copy()
+		if !has_text(status_pool.at(status).nested_functions) {
+			status_pool.edit(status).nested_functions = ""
+		}
+		status_pool.edit(status).nested_functions += status_pool.at(status).code
+		status_pool.edit(status).code = mv old_code
+	} else {
+		// Rejoin the outer text with one append. The literal-pool data and
+		// nested/closure definitions flush AFTER this in the dead zone, so
+		// the emitted order matches the historical whole-file accumulation.
+		const added_1608 = mv status_pool.edit(status).code swap ""
+		status_pool.edit(status).code = mv old_code
+		status_pool.edit(status).code += added_1608
+		if has_text(status_pool.at(status).function_data) {
+			emit_asm(status, status_pool.at(status).function_data.copy())
+			status_pool.edit(status).function_data = NO_STR.copy()
+		}
+		if has_text(status_pool.at(status).nested_functions) {
+			emit_asm(status, status_pool.at(status).nested_functions.copy())
+			status_pool.edit(status).nested_functions = NO_STR.copy()
+		}
+		// Closure thunks + descriptors (CLOSURE.md) flush in the same
+		// dead zone: after the function's `ret`, before the next label.
+		if has_text(status_pool.at(status).closure_definitions) {
+			emit_asm(status, status_pool.at(status).closure_definitions.copy())
+			status_pool.edit(status).closure_definitions = NO_STR.copy()
+		}
+	}
+	status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+	status_pool.edit(status).outer_scope_declarations = old_outer_scope_declarations as int32
+	status_pool.edit(status).moved = old_moved as int32
+	status_pool.edit(status).mv_owns_flag = old_mv_owns_flag as int32
+	status_pool.edit(status).heap_string_tuple_fields = old_heap_string_tuple_fields as int32
+	status_pool.edit(status).tuple_pending_field_strdups = old_tuple_pending_field_strdups as int32
+	status_pool.edit(status).heap_struct_arrays = old_heap_struct_arrays as int32
+	status_pool.edit(status).heap_nested_array_types = old_heap_nested_array_types as int32
+	status_pool.edit(status).stack_buffer_arrays = old_stack_buffer_arrays as int32
+	status_pool.edit(status).heap_string_fields = old_heap_string_fields as int32
+	status_pool.edit(status).heap_strings = old_heap_strings as int32
+	status_pool.edit(status).partial_param_moves = old_partial_param_moves as int32
+	status_pool.edit(status).string_owns_flags = old_string_owns_flags as int32
+	status_pool.edit(status).heap_string_arrays = old_heap_string_arrays as int32
+	status_pool.edit(status).heap_owned_string_arrays = old_heap_owned_string_arrays as int32
+	status_pool.edit(status).heap_class_arrays = old_heap_class_arrays as int32
+	status_pool.edit(status).heap_array_vars = old_heap_array_vars as int32
+	status_pool.edit(status).owned_array_params = old_owned_array_params as int32
+	status_pool.edit(status).heap_cleanup_stack = old_heap_cleanup_stack as int32
+	status_pool.edit(status).trait_class_frames = old_trait_class_frames as int32
+	status_pool.edit(status).current_function_name = old_function_name as int32
+	status_pool.edit(status).current_function = old_current_function as int32
+	status_pool.edit(status).current_function_is_closure = old_is_closure == TRI_TRUE
+	status_pool.edit(status).stack_size = old_stack_size
+	status_pool.edit(status).stack_offsets = old_stack_offsets as int32
+	status_pool.edit(status).string_literal_labels = old_string_literal_labels as int32
+	status_pool.edit(status).closure_env_slot = old_closure_env_slot
+	status_pool.edit(status).closure_env_offsets = old_closure_env_offsets as int32
+	status_pool.edit(status).function_param_regs = old_function_param_regs as int32
+	status_pool.edit(status).function_param_vars = old_function_param_vars as int32
+	status_pool.edit(status).function_array_params = old_function_array_params as int32
+	status_pool.edit(status).function_ref_params = old_function_ref_params as int32
+	status_pool.edit(status).ref_slot_vars = old_ref_slot_vars as int32
+	status_pool.edit(status).ref_class_slots = old_ref_class_slots as int32
+	status_pool.edit(status).ref_trait_slots = old_ref_trait_slots as int32
+	status_pool.edit(status).ref_trait_param_traits = old_ref_trait_param_traits as int32
+	status_pool.edit(status).function_struct_param_slots = old_struct_param_slots as int32
+	status_pool.edit(status).function_param_types = old_function_param_types as int32
+	status_pool.edit(status).function_local_types = old_function_local_types as int32
+	status_pool.edit(status).variable_types = old_variable_types as int32
+	status_pool.edit(status).function_variadic_params = old_variadic_params_aarch64 as int32
+	status_pool.edit(status).function_view_params = old_view_params as int32
+	status_pool.edit(status).function_return_label = old_return_label as int32
+	status_pool.edit(status).entry_main_body = old_entry_main_body == TRI_TRUE
+	status_pool.edit(status).struct_return_buffer = old_struct_return_buffer as int32
+	status_pool.edit(status).return_buffer_stack_offset = old_return_buffer_stack_offset
+	status_pool.edit(status).function_return_type = old_function_return_type as int32
+}
+
+pub func build_function_node__build_aarch64_build_function_node__find = (
+	int list,
+	int param,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at((node_pool.at(param).type_ as int)).name as int) && enum_node_has_associated_data(e) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Entry-dup the ref-param string fields the body stores through
+// CONDITIONALLY (see ref_param_entry_dup_fields): load the field pair's
+// ptr half, strdup it, store the fresh pointer back — with the field
+// recorded in heap_string_fields — so the field is heap-owned on every
+// path out of the function and the call-site record transfer is sound.
+// Mirrors the C backend's emit_ref_param_entry_dups; the len half is
+// unchanged by a dup, so only the ptr half is rewritten. A nullable
+// string field guards the dup (strdup(NULL) traps; a null pair stores as
+// null and every reclaim path no-ops on free(NULL)).
+pub func emit_ref_param_entry_dups__build_aarch64_build_function_node = (int node, int status) {
+	const dups = ref_param_entry_dup_fields(node, status_pool.at(status).structs)
+	const lent_dups = LentDict(id = dups)
+	if dicts.size(dups) == 0 {
+		return
+	}
+	const int list = node_shared_pool.at(node).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		if parameter_node_pool.at(param).is_self_param {
+			continue
+		}
+		if !(parameter_node_pool.at(param).is_ref || type_pool.at(node_pool.at(param).type_).is_ref) {
+			continue
+		}
+		const fields = dicts.get_id(dups, node_pool.at(param).name)
+		if !has_number(dicts.size_or_none(fields)) {
+			continue
+		}
+		const struct_ = in_place_arg_tree_ok__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((node_pool.at(param).type_ as int)).name,
+		))
+		var entry = dicts.next(fields, -1)
+		while entry >= 0; entry = dicts.next(fields, entry) {
+			const field_place = dicts.key_id(fields, entry)
+			const field = strs.text(field_place).copy()
+			const offset = get_field_offset(
+				type_pool.at((node_pool.at(param).type_ as int)).name,
+				field,
+				status,
+			)
+			// The base address of the ref param's storage — the same
+			// resolution the field-store path uses for a value target.
+			const paramReg_place = dicts.get_id(
+				status_pool.at(status).function_param_regs,
+				node_pool.at(param).name,
+			)
+			const paramReg = strs.text(paramReg_place).copy()
+			switch {
+				case has_name(paramReg_place) {
+					emit_asm(status, "mov x0, \{paramReg}\n")
+				}
+				case is_local_ref_var(node_pool.at(param).name, status) {
+					emit_deref_var_address(status, "x0", strs.text(node_pool.at(param).name))
+				}
+				case _ {
+					emit_var_address(status, "x0", strs.text(node_pool.at(param).name))
+				}
+			}
+			emit_asm(status, "str x0, [sp, #-16]!\n")
+			emit_asm(status, "ldr x1, [x0, #\{offset + 8}]\n")
+			emit_asm(status, "ldr x0, [x0, #\{offset}]\n")
+			const nullable = !(!type_pool.at(node_pool.at(field_type_of__field_effects__find(
+				node_extra_pool.at(struct_).fields,
+				field_place,
+			)).type_).is_nullable)
+			var skip_label = NO_STR.copy()
+			if nullable {
+				skip_label = ".Lentry_dup_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+				emit_asm(status, "cbz x0, \{skip_label}\n")
+			}
+			emit_strdup(status)
+			if has_text(skip_label) {
+				emit_asm(status, "\{skip_label}:\n")
+			}
+			emit_asm(status, "ldr x1, [sp], #16\n")
+			emit_asm(status, "str x0, [x1, #\{offset}]\n")
+			if status_pool.at(status).heap_string_fields == 0 {
+				status_pool.edit(status).heap_string_fields = dicts.new() as int32
+			}
+			const unused = dicts.add_id(
+				status_pool.at(status).heap_string_fields,
+				strs.place("\{strs.text(node_pool.at(param).name)}.\{field}"),
+			)
+		}
+	}
+}
+
+// Give the function's local static arrays (status.local_data_labels) a label
+// of their own — `<function>__<name>` — in its text and its pooled data.
+pub func rename_local_data_labels = (int status, string label_name) {
+	if !has_number(dicts.size_or_none(status_pool.at(status).local_data_labels)) {
+		return
+	}
+	const int list = status_pool.at(status).local_data_labels
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = strs.text(dicts.key_id(list, entry)).copy()
+		// Only where an instruction or directive names the label — its
+		// definition, `@PAGE`/`@PAGEOFF`, `adr`, `ldr =` — never a mnemonic,
+		// register or string literal that happens to be spelled the same
+		// (a local array named `b`).
+		const pattern = regexes.compile(
+			"^([ \\t]*)\{name}(?=:)" + "|(?<![\\w.$])\{name}(?=@PAGE)" + "|(?<=\\badr[ \\t]+\\w+,[ \\t]*)\{name}(?![\\w$.])" + "|(?<=\\bldr[ \\t]+\\w+,[ \\t]*=)\{name}(?![\\w$.])",
+			"gm",
+		)
+		const label = "\{label_name}__\{name}"
+		status_pool.edit(status).code = rename_local_data_labels__rename(
+			pattern,
+			label,
+			status_pool.at(status).code,
+		)
+		if has_text(status_pool.at(status).function_data) {
+			status_pool.edit(status).function_data = rename_local_data_labels__rename(
+				pattern,
+				label,
+				status_pool.at(status).function_data,
+			)
+		}
+	}
+}
+
+pub func rename_local_data_labels__replace = (string text, int pattern, string label, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const _ = strs.at(found, 0).copy()
+		const indent__place = strs.place_at(found, 1)
+		const indent_ = strs.text(indent__place).copy()
+		made += text_slice(text, from, match_index(found))
+		const text_1796 = "\{(if indent__place != 0 -> indent_.copy() else -> "")}\{label}"
+		made += text_1796
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func rename_local_data_labels__rename = (int pattern, string label, string text, out string) {
+	return rename_local_data_labels__replace(text, pattern, label)
+}
+
+// Reclaim every element of an owned variadic pack at a function's return:
+// a value struct's destroys in place, or a trait box's destroy and free.
+// Shared by free functions and methods.
+pub func emit_moved_variadic_teardown = (int status, int info) {
+	const int elem = moved_variadic_slot_pool.at(info).variadic_elem
+	const size = (if elem != 0 -> get_struct_size(node_pool.at(elem).name, status) else -> 8)
+	const idx_slot = allocate_stack_space(status, 8)
+	const cur_slot = allocate_stack_space(status, 8)
+	const id = keep(
+		ref status_pool.edit(status).label_counter,
+		(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+	)
+	emit_asm(status, "str xzr, [x29, #\{idx_slot}]\n")
+	emit_asm(status, ".Lvdestroy_top_\{id}:\n")
+	emit_asm(status, "ldr x9, [x29, #\{idx_slot}]\n")
+	emit_asm(status, "ldr x10, [x29, #\{moved_variadic_slot_pool.at(info).len_offset}]\n")
+	emit_asm(status, "cmp x9, x10\n")
+	emit_asm(status, "b.ge .Lvdestroy_end_\{id}\n")
+	emit_asm(status, "ldr x10, [x29, #\{moved_variadic_slot_pool.at(info).offset}]\n")
+	emit_asm(status, "mov x11, #\{size}\n")
+	emit_asm(status, "madd x10, x9, x11, x10\n")
+	emit_asm(status, "str x10, [x29, #\{cur_slot}]\n")
+	if elem != 0 {
+		emit_destroy_for_array_elem(status, elem, func() {
+				emit_moved_variadic_teardown__each(status, cur_slot)
+			}, 0)
+	} else {
+		// The slot holds the element's box pointer: destroy through
+		// the trait, then free it (the single `mv Trait` reclaim).
+		emit_asm(status, "ldr x10, [x29, #\{cur_slot}]\n")
+		emit_asm(status, "ldr x10, [x10]\n")
+		emit_asm(status, "str x10, [x29, #\{cur_slot}]\n")
+		emit_destroy_for_anchor_slot(
+			status,
+			cur_slot,
+			strs.text(moved_variadic_slot_pool.at(info).variadic_trait).copy(),
+		)
+		emit_asm(status, "ldr x0, [x29, #\{cur_slot}]\n")
+		emit_free(status)
+	}
+	emit_asm(status, "ldr x9, [x29, #\{idx_slot}]\n")
+	emit_asm(status, "add x9, x9, #1\n")
+	emit_asm(status, "str x9, [x29, #\{idx_slot}]\n")
+	emit_asm(status, "b .Lvdestroy_top_\{id}\n")
+	emit_asm(status, ".Lvdestroy_end_\{id}:\n")
+}
+
+pub func emit_moved_variadic_teardown__each = (int status, int cur_slot) {
+	emit_asm(status, "ldr x0, [x29, #\{cur_slot}]\n")
+}

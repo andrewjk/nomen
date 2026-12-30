@@ -1,0 +1,6 @@
+import System
+import runtime
+
+pub func is_operation_node = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_op
+}

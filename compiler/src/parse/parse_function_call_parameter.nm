@@ -1,0 +1,55 @@
+import System
+import parse::utils
+import runtime
+
+pub func parse_function_call_parameter = (int node, int status) {
+	// A named argument: `name = value`. Assignment is a statement, so an `=`
+	// right after a bare name inside a call's parentheses always names the
+	// parameter.
+	var param_name = NO_STR.copy()
+	const current = peek_current(status)
+	if has_text(current) && regexes.test(
+		regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+		current,
+	) && peek_next(status) == "=" {
+		param_name = current.copy()
+		parse_status_pool.edit(status).i += 2
+	}
+	const is_ref_ = accept("ref", status)
+	const is_move = accept("mv", status)
+	const param = parse_expression(status)
+	ints.push(node_shared_pool.at(node).params, param)
+	const param_index = ints.length(node_shared_pool.at(node).params) - 1
+	if param_name != NO_STR {
+		if node_extra_pool.at(node).param_names == 0 {
+			put_node_param_names(node, strs.new())
+		}
+		strs.set_place(node_extra_pool.at(node).param_names, param_index, strs.place(param_name))
+	}
+	if is_ref_ {
+		if node_extra_pool.at(node).ref_param_indices == 0 {
+			put_node_ref_param_indices(node, ints.new())
+		}
+		ints.push(node_extra_pool.at(node).ref_param_indices, param_index)
+	}
+	if is_move && !mark_moved_unwrap(param) {
+		if node_extra_pool.at(node).move_param_indices == 0 {
+			put_node_move_param_indices(node, ints.new())
+		}
+		ints.push(node_extra_pool.at(node).move_param_indices, param_index)
+	}
+	if peek_current(status) == "swap" {
+		const unused = accept("swap", status)
+		if node_extra_pool.at(node).swap_params == 0 {
+			put_node_swap_params(node, dicts.new())
+		}
+		const swap_expr = parse_expression(status)
+		const unused2 = dicts.set_id(node_extra_pool.at(node).swap_params, param_index, swap_expr)
+	}
+	if accept(",", status) {
+		if peek_current(status) == ")" {
+			return
+		}
+		parse_function_call_parameter(node, status)
+	}
+}

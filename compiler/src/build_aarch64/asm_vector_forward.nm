@@ -1,0 +1,969 @@
+import System
+import runtime
+
+// Vector store-to-load forwarding and dead vector stores, on straight-line
+// code.
+//
+// Unrolled vector code keeps its state in memory between copies: each copy
+// of a fully unrolled loop stores its lanes and the next copy loads them
+// straight back, so every copy waits on store-to-load forwarding.
+//
+//     str q0, [x12, #0]                str q0, [x12, #0]      (dead: below)
+//     …                          →     …
+//     add x12, x29, #88                add x12, x29, #88
+//     ldr q13, [x12, #0]               mov v13.16b, v0.16b
+//     …                                …
+//     str q4, [x12, #0]                str q4, [x12, #0]
+//
+// 1. A 16-byte load of a cell whose contents a vector register still holds
+//    (it stored them, or loaded them) becomes a register move.
+// 2. A 16-byte store that a later 16-byte store to the same cell
+//    overwrites, with nothing in between that may read the cell, is
+//    deleted.
+//
+// Addresses are symbolic: each x register has a base key and an offset.
+// x29 is the frame (`fp`), `add`/`sub` of an immediate and `mov` carry a
+// key along, a 64-bit load names the loaded pointer by the cell it came
+// from (two loads of one pointer agree while the cell is unchanged), and
+// any other def starts a fresh, unknown key. Two accesses with one key and
+// immediate offsets touch the same bytes exactly when their ranges overlap;
+// a register offset (`[x11, x10, lsl #4]`) may touch any byte of its key;
+// and accesses through different keys may alias, so they are assumed to —
+// except a frame cell no escaped address reaches against an access through
+// a register that can't hold a frame address (`asm_frame_escape.ts`): a
+// local array and memory reached through a pointer are disjoint.
+//
+// Soundness:
+// - Straight line only: labels something jumps to, unconditional branches,
+//   calls, returns and unparsed lines forget everything (a label nothing
+//   names, like an unrolled loop's end label, is only fallen into). A conditional branch's fall-through
+//   continues the scan, but its taken path may read memory, so it forgets
+//   the stores still waiting to be proven dead.
+// - A forwarded load reads a cell no store may have touched since its
+//   register took the value, from a register that has not been written
+//   since (each def of a vector register starts a new version).
+// - A store is deleted only when a later store covers all its bytes under
+//   the same key, and no load, pair load or unparsed memory access between
+//   them may alias it.
+//
+// Kill-switch: `set_vector_forward_enabled(false)`.
+pub var vector_forward_on = false
+// Caller-saved vector registers a spare copy may take.
+pub var SPARE_VREGS = 0
+
+pub func init_build_aarch64_asm_vector_forward = () {
+	vector_forward_on = true
+	SPARE_VREGS = init__map_9(ints.take_list(ints.of_length(16, 0)))
+}
+
+pub func set_vector_forward_enabled = (bool enabled_) {
+	vector_forward_on = enabled_
+}
+
+// Whether two accesses may touch the same bytes. `escape_from`: frame
+//  offsets below it are private to the function.
+pub func may_alias = (int a, int b, int escape_from, out bool) {
+	if (access5_pool.at(a).key as int) != (access5_pool.at(b).key as int) {
+		if may_alias__private_cell(escape_from, a) && !access5_pool.at(b).may_frame {
+			return false
+		}
+		if may_alias__private_cell(escape_from, b) && !access5_pool.at(a).may_frame {
+			return false
+		}
+		return true
+	}
+	if access5_pool.at(a).off == NO_INT || access5_pool.at(b).off == NO_INT {
+		return true
+	}
+	return access5_pool.at(a).off < (access5_pool.at(b).off + access5_pool.at(b).bytes) && access5_pool.at(b).off < (access5_pool.at(a).off + access5_pool.at(a).bytes)
+}
+
+pub func may_alias__private_cell = (int escape_from, int x, out bool) {
+	return (access5_pool.at(x).key as int) == N_fp && access5_pool.at(x).off != NO_INT && (access5_pool.at(x).off + access5_pool.at(x).bytes) <= escape_from
+}
+
+// Bytes one register of a load or store moves.
+pub func reg_bytes__build_aarch64_asm_vector_forward = (string name, out int) {
+	const c = text_at(name, 0)
+	if c == "q" || c == "v" {
+		return 16
+	}
+	if c == "x" || c == "d" {
+		return 8
+	}
+	if c == "w" || c == "s" {
+		return 4
+	}
+	if c == "h" {
+		return 2
+	}
+	if c == "b" {
+		return 1
+	}
+	return 16
+}
+
+// Bytes an access moves, from its mnemonic and register operands.
+pub func access_bytes__build_aarch64_asm_vector_forward = (int ins, out int) {
+	if regexes.test(
+		regex(865, "^(ldrb|strb|ldrsb|ldurb|sturb|ldursb)$", ""),
+		strs.text(asm_label_pool.at(ins).op),
+	) {
+		return 1
+	}
+	if regexes.test(
+		regex(866, "^(ldrh|strh|ldrsh|ldurh|sturh|ldursh)$", ""),
+		strs.text(asm_label_pool.at(ins).op),
+	) {
+		return 2
+	}
+	if regexes.test(regex(328, "^(ldrsw|ldursw)$", ""), strs.text(asm_label_pool.at(ins).op)) {
+		return 4
+	}
+	const regs = access_bytes__build_aarch64_asm_vector_forward__filter(asm_label_pool.at(ins).operands)
+	if regs.length == 0 {
+		return 16
+	}
+	const one = reg_bytes__build_aarch64_asm_vector_forward(strs.text(parsed_mem_pool.at(regs.at_or(
+		0,
+		0,
+	)).name))
+	return (if regexes.test(
+		regex(325, "^(ldp|stp|ldnp|stnp|ldpsw)$", ""),
+		strs.text(asm_label_pool.at(ins).op),
+	) -> one * 2 else -> one)
+}
+
+pub func access_bytes__build_aarch64_asm_vector_forward__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_reg {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Per line, the spare registers its function never names: functions are
+//  delimited by their alignment directives, so a register absent from the
+//  whole chunk holds nothing the function reads.
+pub func spare_registers__build_aarch64_asm_vector_forward = (int input, out int) {
+	var brief1 = LentInts(id = 0)
+	const per_line = check_function_balance__map(brief1.hold(ints.of_length(strs.length(input), 0)))
+	var start = 0
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const t = text_trim(strs.at(input, i))
+			if t.starts_with(".p2align") || t.starts_with(".text") || t.starts_with(".data") {
+				spare_registers__build_aarch64_asm_vector_forward__flush(
+					ref start,
+					input,
+					per_line,
+					i,
+				)
+			}
+
+		}
+	}
+	spare_registers__build_aarch64_asm_vector_forward__flush(
+		ref start,
+		input,
+		per_line,
+		strs.length(input),
+	)
+	return per_line
+}
+
+pub func init__map_9 = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const _ = list.at_or(i, NO_INT)
+		const k = i
+		ints.push(made, 16 + k)
+	}
+	return made
+}
+
+pub func spare_registers__build_aarch64_asm_vector_forward__flush = (
+	ref int start,
+	int input,
+	int per_line,
+	int end
+) {
+	var named_ = Dict()
+	{
+		var i = start
+		while i < end; i += 1 {
+			const list = regexes.match_all(
+				regex(867, "\\b[vqdsbh](\\d+)\\b", "g"),
+				strs.at(input, i).copy(),
+			)
+			const lent_list = LentInts(id = list)
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const m = ints.at(list, i2)
+				named_.add_id(text_to_number(strs.at(m, 1)))
+			}
+
+		}
+	}
+	const free = forward_pushes__filter(SPARE_VREGS, named_)
+	{
+		var i3 = start
+		while i3 < end; i3 += 1 {
+			ints.set(per_line, i3, free)
+
+		}
+	}
+	start = end
+}
+
+// The vector register number a def names (`v9.2d`, `q9`, `d9`, `s9`), or null.
+pub func vector_def = (string d, out int) {
+	const m = regexes.exec(regex(868, "^[bhsdqv](\\d+)", ""), d)
+	const lent_m = LentStrs(id = m)
+	return (if m != 0 -> text_to_number(strs.at(m, 1)) else -> NO_INT)
+}
+
+pub func vector_forward_lines = (int input, out int) {
+	var kept = 0
+	var kept2 = NO_INT
+	var kept3 = NO_INT
+	if !vector_forward_on {
+		return input
+	}
+	if !vector_forward_lines__some(input) {
+		return input
+	}
+	var out_ = 0
+	// x register → base key and offset; absent: the register's own version.
+	var base = Dict()
+	// Registers whose key names the cell they were loaded from.
+	var loaded_from = Dict()
+	// Slots pointers were loaded from, each with a version that changes
+	// whenever a store may write it: a loaded pointer's key names the slot
+	// AND its version, so a reload after the slot changes is a new pointer
+	// (cells under the old key may stay — they name the old pointer's
+	// memory, and no access reaches them through the new one).
+	var slots = ints.brief(ints.new())
+	var xver = Dict()
+	var vver = Dict()
+	var cells = ints.brief(ints.new())
+	var pending = ints.brief(ints.new())
+	// Spare copies: the moves inserted after a line, and each spare
+	// register's last read (a spare is reused only past it).
+	var after_ = Dict()
+	var spare_last_read = Dict()
+	var spares = 0
+	var next_version = 1_000_000
+	// The current function's frame facts, computed when first needed.
+	var chunk_start = 0
+	var chunk_end = strs.length(input)
+	var facts = 0
+	chunk_end = vector_forward_lines__chunk_end_from(input, 0)
+	// Labels some instruction or directive names: only those can be entered
+	// other than by falling into them.
+	var named_ = Dict()
+	var i = 0
+	while i < strs.length(input); i += 1 {
+		const l = strs.at(input, i).copy()
+		const t = text_trim(l)
+		if regexes.test(regex(2, "^[\\w.$]+:", ""), t) {
+			continue
+		}
+		const list = regexes.match_all(regex(285, "[A-Za-z_.$][\\w.$]*", "g"), t)
+		const lent_list = LentInts(id = list)
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const m = ints.at(list, i2)
+			named_.add_id(strs.place_at(m, 0))
+		}
+	}
+	// Forget what a write to `acc` may change.
+	// A read of `acc`: the stores it may see are needed.
+	{
+		var i3 = 0
+		while i3 < strs.length(input); i3 += 1 {
+			if i3 >= chunk_end {
+				vector_forward_lines__reset(
+					ref base,
+					ref loaded_from,
+					ref slots,
+					ref cells,
+					ref pending,
+				)
+				chunk_start = i3
+				chunk_end = vector_forward_lines__chunk_end_from(input, i3)
+				facts = 0
+			}
+			const raw = strs.at(input, i3).copy()
+			const c = raw.index_of("//")
+			const t2 = text_trim((if c < 0 -> raw.copy() else -> text_slice(raw, 0, c)))
+			if !has_text(t2) {
+				continue
+			}
+			const label = regexes.exec(regex(304, "^([\\w.$]+):", ""), t2)
+			const lent_label = LentStrs(id = label)
+			if label != 0 {
+				if named_.has_id(strs.place_at(label, 1)) || t2 != "\{strs.at(label, 1)}:" {
+					vector_forward_lines__reset(
+						ref base,
+						ref loaded_from,
+						ref slots,
+						ref cells,
+						ref pending,
+					)
+				}
+				continue
+			}
+			if t2.starts_with(".") {
+				continue
+			}
+			const ins = parse_asm_instruction_shared(t2, i3 + 1)
+			if ins == 0 {
+				vector_forward_lines__reset(
+					ref base,
+					ref loaded_from,
+					ref slots,
+					ref cells,
+					ref pending,
+				)
+				continue
+			}
+			if is_unconditional_exit(strs.text(asm_label_pool.at(ins).op)) || is_call__build_aarch64_asm_classify(strs.text(asm_label_pool.at(ins).op)) {
+				vector_forward_lines__reset(
+					ref base,
+					ref loaded_from,
+					ref slots,
+					ref cells,
+					ref pending,
+				)
+				continue
+			}
+			if is_conditional_branch(strs.text(asm_label_pool.at(ins).op)) {
+				pending = ints.brief(ints.new())
+			}
+			const is_store = may_write_memory(strs.text(asm_label_pool.at(ins).op))
+			const is_load = !is_store && may_read_memory(strs.text(asm_label_pool.at(ins).op))
+			const acc = (if is_store || is_load -> vector_forward_lines__access_of(
+				chunk_start,
+				base,
+				xver,
+				ref facts,
+				input,
+				chunk_end,
+				ins,
+				i3,
+			) else -> 0)
+			if (is_store || is_load) && acc == 0 {
+				vector_forward_lines__reset(
+					ref base,
+					ref loaded_from,
+					ref slots,
+					ref cells,
+					ref pending,
+				)
+				continue
+			}
+			const q_load = regexes.exec(
+				regex(870, "^ldr q(\\d+), \\[x\\d+(?:, #-?\\d+)?\\]$", ""),
+				t2,
+			)
+			const lent_q_load = LentStrs(id = q_load)
+			const q_store = regexes.exec(
+				regex(871, "^str q(\\d+), \\[x\\d+(?:, #-?\\d+)?\\]$", ""),
+				t2,
+			)
+			const lent_q_store = LentStrs(id = q_store)
+			if is_load && acc != 0 {
+				if q_load != 0 && access5_pool.at(acc).off != NO_INT {
+					const dest = text_to_number(strs.at(q_load, 1))
+					const same_ = vector_forward_lines__filter(cells, acc)
+					var hit = vector_forward_lines__find(same_, vver)
+					if hit == 0 && same_.length > 0 {
+						// Every register that held the contents has been written
+						// since: copy them, where they were held, into a spare
+						// register nothing else in the function names.
+						const held = vector_forward_lines__reduce(same_, same_.at_or(0, 0))
+						if spares == 0 {
+							spares = ints.renew(
+								spares,
+								spare_registers__build_aarch64_asm_vector_forward(input),
+							)
+						}
+						const busy = dict_plus_all(Dict(), vector_forward_lines__map(cells))
+						const spare = vector_forward_lines__find_2(
+							ints.at(spares, i3),
+							busy,
+							spare_last_read,
+							held,
+						)
+						if spare != NO_INT {
+							const list2 = (if keep(
+								ref kept,
+								after_.get_id(cell2_pool.at(held).line),
+							) != 0 -> kept else -> strs.new())
+							strs.push(list2, "mov v\{spare}.16b, v\{cell2_pool.at(held).vreg}.16b")
+							after_.set_id(cell2_pool.at(held).line, list2)
+							vver.set_id(spare, bump(ref next_version, 1))
+							hit = with_cell2_vreg_vver(
+								copy_cell2(held),
+								spare,
+								vector_forward_lines__vversion(vver, spare),
+							)
+							ints.push(cells, hit)
+						}
+					}
+					if hit != 0 {
+						if out_ == 0 {
+							out_ = strs.renew(out_, strs.duplicate(input))
+						}
+						strs.set(
+							out_,
+							i3,
+							(if cell2_pool.at(hit).vreg == dest -> "" else -> "mov v\{dest}.16b, v\{cell2_pool.at(hit).vreg}.16b"),
+						)
+						if cell2_pool.at(hit).vreg >= 16 {
+							spare_last_read.set_id(cell2_pool.at(hit).vreg, i3)
+						}
+						if cell2_pool.at(hit).vreg != dest {
+							vver.set_id(dest, vector_forward_lines__vversion(vver, dest) + 1)
+							ints.push(
+								cells,
+								make_cell2(
+									key = (access5_pool.at(acc).key as int),
+									off = access5_pool.at(acc).off,
+									may_frame = access5_pool.at(acc).may_frame,
+									vreg = dest,
+									vver = vector_forward_lines__vversion(vver, dest),
+									line = i3,
+								),
+							)
+						}
+						continue
+					}
+				}
+				vector_forward_lines__read(
+					ref pending,
+					ref facts,
+					input,
+					chunk_start,
+					chunk_end,
+					acc,
+				)
+			}
+			if is_store && acc != 0 {
+				if q_store != 0 && access5_pool.at(acc).off != NO_INT {
+					// An earlier store this one fully covers, unread since, is dead.
+					const dead = vector_forward_lines__filter_3(pending, acc)
+					var i4 = 0
+					while i4 < dead.length; i4 += 1 {
+						const p = dead.at_or(i4, 0)
+						if out_ == 0 {
+							out_ = strs.renew(out_, strs.duplicate(input))
+						}
+						strs.set_place(out_, cell2_pool.at(p).line, 1)
+					}
+					pending = vector_forward_lines__filter_4(pending, acc)
+				}
+				vector_forward_lines__clobber(
+					ref cells,
+					slots,
+					ref next_version,
+					ref loaded_from,
+					ref base,
+					ref xver,
+					ref facts,
+					input,
+					chunk_start,
+					chunk_end,
+					acc,
+				)
+				if q_store != 0 && access5_pool.at(acc).off != NO_INT {
+					const src = text_to_number(strs.at(q_store, 1))
+					ints.push(
+						cells,
+						make_cell2(
+							key = (access5_pool.at(acc).key as int),
+							off = access5_pool.at(acc).off,
+							may_frame = access5_pool.at(acc).may_frame,
+							vreg = src,
+							vver = vector_forward_lines__vversion(vver, src),
+							line = i3,
+						),
+					)
+					ints.push(
+						pending,
+						make_cell2_2(
+							key = (access5_pool.at(acc).key as int),
+							off = access5_pool.at(acc).off,
+							may_frame = access5_pool.at(acc).may_frame,
+							line = i3,
+						),
+					)
+				}
+			}
+			// Register facts. A derived address is read before the defs below
+			// (`add x9, x9, #8` names the old x9).
+			var derived = 0
+			var m2 = regexes.exec(regex(358, "^(add|sub) (x\\d+), (x\\d+), #(\\d+)$", ""), t2)
+			if m2 != 0 && strs.place_at(
+				m2,
+				2,
+			) != N_x29 && (strs.place_at(m2, 3) == N_x29 || strs.place_at(m2, 2) != strs.place_at(m2, 3) || base.has_id(strs.place_at(m2, 3))) {
+				const from = vector_forward_lines__address(base, xver, strs.at(m2, 3).copy())
+				const k = text_to_number(strs.at(
+					m2,
+					4,
+				)) * (if strs.place_at(m2, 1) == N_add -> 1 else -> -1)
+				derived = make_reg_at_from_rec_reg_at(
+					reg = strs.place_at(m2, 2),
+					at = make_key_off_rec_key_off(
+						key = (key_off_rec_pool.at(from).key as int),
+						off = key_off_rec_pool.at(from).off + k,
+					),
+				)
+			}
+			m2 = strs.renew(m2, regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t2))
+			if m2 != 0 && strs.place_at(m2, 1) != N_x29 {
+				derived = make_reg_at_from_rec_reg_at(
+					reg = strs.place_at(m2, 1),
+					at = vector_forward_lines__address(base, xver, strs.at(m2, 2).copy()),
+				)
+			}
+			m2 = strs.renew(
+				m2,
+				regexes.exec(regex(872, "^ldr (x\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", ""), t2),
+			)
+			if m2 != 0 && strs.place_at(
+				m2,
+				1,
+			) != strs.place_at(m2, 2) && strs.place_at(m2, 1) != N_x29 && acc != 0 && access5_pool.at(acc).off != NO_INT {
+				var slot = vector_forward_lines__find_3(slots, acc)
+				if slot == 0 {
+					slot = make_acc_ver_rec_acc_ver(acc = acc, ver = 0)
+					ints.push(slots, slot)
+				}
+				derived = make_reg_at_from_rec(
+					reg = strs.place_at(m2, 1),
+					at = make_key_off_rec_key_off(
+						key = strs.place("*\{strs.text(access5_pool.at(acc).key)}+\{access5_pool.at(acc).off}#\{acc_ver_rec_pool.at(slot).ver}"),
+						off = 0,
+					),
+					from = acc,
+				)
+			}
+			const list3 = exact_defs(ins)
+			const lent_list3 = LentStrs(id = list3)
+			var i5 = 0
+			while i5 < strs.length(list3); i5 += 1 {
+				const d = strs.at(list3, i5).copy()
+				const v = vector_def(d)
+				if v != NO_INT {
+					vver.set_id(v, vector_forward_lines__vversion(vver, v) + 1)
+					continue
+				}
+				const x = regexes.replace(regex(418, "^w", ""), d, "x")
+				if !regexes.test(regex(215, "^x\\d+$", ""), x) || x == "x29" {
+					continue
+				}
+				xver.set_id(
+					strs.place(x),
+					(if keep(
+						ref kept2,
+						xver.number_id(strs.find_place(x)),
+					) != NO_INT -> kept2 else -> 0) + 1,
+				)
+				const unused8 = base.delete_id(strs.find_place(x))
+				const unused9 = loaded_from.delete_id(strs.find_place(x))
+			}
+			const int list4 = asm_label_pool.at(ins).operands
+			var i6 = 0
+			while i6 < ints.length(list4); i6 += 1 {
+				const o = ints.at(list4, i6)
+				if (parsed_mem_pool.at(o).kind as int) == N_mem && parsed_mem_pool.at(o).writeback != 0 && (parsed_mem_pool.at(o).base as int) != N_x29 {
+					xver.set_id(
+						parsed_mem_pool.at(o).base,
+						(if keep(
+							ref kept3,
+							xver.number_id(parsed_mem_pool.at(o).base),
+						) != NO_INT -> kept3 else -> 0) + 1,
+					)
+					const unused11 = base.delete_id(parsed_mem_pool.at(o).base)
+					const unused12 = loaded_from.delete_id(parsed_mem_pool.at(o).base)
+				}
+			}
+			if is_load && q_load != 0 && acc != 0 && access5_pool.at(acc).off != NO_INT {
+				const dest2 = text_to_number(strs.at(q_load, 1))
+				ints.push(
+					cells,
+					make_cell2(
+						key = (access5_pool.at(acc).key as int),
+						off = access5_pool.at(acc).off,
+						may_frame = access5_pool.at(acc).may_frame,
+						vreg = dest2,
+						vver = vector_forward_lines__vversion(vver, dest2),
+						line = i3,
+					),
+				)
+			}
+			if derived != 0 {
+				base.set_id(
+					reg_at_from_rec_pool.at(derived).reg,
+					reg_at_from_rec_pool.at(derived).at,
+				)
+				if reg_at_from_rec_pool.at(derived).from != 0 {
+					loaded_from.set_id(
+						reg_at_from_rec_pool.at(derived).reg,
+						reg_at_from_rec_pool.at(derived).from,
+					)
+				}
+			}
+
+		}
+	}
+	if out_ == 0 {
+		return input
+	}
+	const result = strs.brief(strs.new())
+	{
+		var i7 = 0
+		while i7 < strs.length(out_); i7 += 1 {
+			if strs.place_at(out_, i7) != 1 {
+				strs.push_place(result, strs.place_at(out_, i7))
+			}
+			const list5 = after_.get_id(i7)
+			var i8 = 0
+			while i8 < strs.length(list5); i8 += 1 {
+				const l2 = strs.place_at(list5, i8)
+				strs.push_place(result, l2)
+			}
+
+		}
+	}
+	return result
+}
+
+pub func vector_forward_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(regex(869, "^\\s*(str|ldr) q\\d+, ", ""), l) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func vector_forward_lines__chunk_end_from = (int input, int from, out int) {
+	{
+		var j = from + 1
+		while j < strs.length(input); j += 1 {
+			const t = text_trim(strs.at(input, j))
+			if t.starts_with(".p2align") || t.starts_with(".text") || t.starts_with(".data") {
+				return j
+			}
+
+		}
+	}
+	return strs.length(input)
+}
+
+pub func vector_forward_lines__reset = (
+	ref Dict base,
+	ref Dict loaded_from,
+	ref int slots,
+	ref int cells,
+	ref int pending
+) {
+	base.clear()
+	loaded_from.clear()
+	slots = ints.brief(ints.new())
+	cells = ints.brief(ints.new())
+	pending = ints.brief(ints.new())
+}
+
+pub func vector_forward_lines__address = (Dict base, Dict xver, string x, out int) {
+	var kept = NO_INT
+	var kept2 = 0
+	if x == "x29" {
+		return make_key_off_rec_key_off(key = N_fp, off = 0)
+	}
+	return (if keep(
+		ref kept2,
+		base.get_id(strs.find_place(x)),
+	) != 0 -> kept2 else -> make_key_off_rec_key_off(key = strs.place("\{x}@\{(if keep(ref kept, xver.number_id(strs.find_place(x))) != NO_INT -> kept else -> 0)}"), off = 0))
+}
+
+pub func vector_forward_lines__frame_facts = (
+	ref int facts,
+	int input,
+	int chunk_start,
+	int chunk_end,
+	out int
+) {
+	if facts == 0 {
+		facts = frame_escapes(input, chunk_start, chunk_end)
+	}
+	return facts
+}
+
+pub func vector_forward_lines__access_of = (
+	int chunk_start,
+	Dict base,
+	Dict xver,
+	ref int facts,
+	int input,
+	int chunk_end,
+	int ins,
+	int i,
+	out int
+) {
+	const mem = line_effect__find(asm_label_pool.at(ins).operands)
+	if mem == 0 || (parsed_mem_pool.at(mem).kind as int) != N_mem {
+		return 0
+	}
+	const at_ = vector_forward_lines__address(
+		base,
+		xver,
+		strs.text(parsed_mem_pool.at(mem).base).copy(),
+	)
+	const bytes = access_bytes__build_aarch64_asm_vector_forward(ins)
+	var may_frame = true
+	if (key_off_rec_pool.at(at_).key as int) != N_fp && (parsed_mem_pool.at(mem).base as int) != N_sp {
+		const reg = regexes.exec(
+			regex(805, "^x(\\d+)$", ""),
+			strs.text(parsed_mem_pool.at(mem).base).copy(),
+		)
+		const lent_reg = LentStrs(id = reg)
+		const st = (if reg != 0 -> ints.at(
+			frame_facts_pool.at(vector_forward_lines__frame_facts(
+				ref facts,
+				input,
+				chunk_start,
+				chunk_end,
+			)).before,
+			i - chunk_start,
+		) else -> 0)
+		may_frame = st == 0 || ints.number_at(
+			st,
+			text_to_number(strs.at(reg, 1)),
+		) != 0x3FFFFFFFFFFFFFFF
+	}
+	const off = (if (parsed_mem_pool.at(mem).writeback as int) == N_post || parsed_mem_pool.at(mem).offset == 0 -> key_off_rec_pool.at(at_).off else -> (if (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) == N_imm -> key_off_rec_pool.at(at_).off + mixed.to_number(parsed_mem_pool.at(parsed_mem_pool.at(mem).offset).value) else -> NO_INT))
+	return make_access5(
+		key = (key_off_rec_pool.at(at_).key as int),
+		off = off,
+		bytes = bytes,
+		may_frame = may_frame,
+	)
+}
+
+pub func vector_forward_lines__filter = (int list, int acc, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if (cell2_pool.at(c).key as int) == (access5_pool.at(acc).key as int) && cell2_pool.at(c).off == access5_pool.at(acc).off {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func vector_forward_lines__vversion = (Dict vver, int n, out int) {
+	var kept = NO_INT
+	return (if keep(ref kept, vver.number_id(n)) != NO_INT -> kept else -> 0)
+}
+
+pub func vector_forward_lines__find = (List<int> list, Dict vver, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		if cell2_pool.at(c).vver == vector_forward_lines__vversion(vver, cell2_pool.at(c).vreg) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func vector_forward_lines__reduce = (List<int> list, int start, out int) {
+	var so_far = start
+	var i = 1
+	while i < list.length; i += 1 {
+		const a = so_far
+		const b = list.at_or(i, 0)
+		so_far = (if cell2_pool.at(b).line > cell2_pool.at(a).line -> b else -> a)
+	}
+	return so_far
+}
+
+pub func vector_forward_lines__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		made.push(cell2_pool.at(c).vreg)
+	}
+	return mv made
+}
+
+pub func vector_forward_lines__find_2 = (
+	int list,
+	Dict busy,
+	Dict spare_last_read,
+	int held,
+	out int
+) {
+	var kept = NO_INT
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.number_at(list, i)
+		if !busy.has_id(r) && (if keep(
+			ref kept,
+			spare_last_read.number_id(r),
+		) != NO_INT -> kept else -> -1) < cell2_pool.at(held).line {
+			return ints.number_at(list, i)
+		}
+	}
+	return NO_INT
+}
+
+pub func vector_forward_lines__escape_from = (
+	ref int facts,
+	int input,
+	int chunk_start,
+	int chunk_end,
+	out int
+) {
+	var kept = NO_INT
+	return (if keep(
+		ref kept,
+		frame_facts_pool.at(vector_forward_lines__frame_facts(
+			ref facts,
+			input,
+			chunk_start,
+			chunk_end,
+		)).escape_from,
+	) != NO_INT -> kept else -> (0 - 0x3FFFFFFFFFFFFFFF))
+}
+
+pub func vector_forward_lines__cell_access = (int c, out int) {
+	return make_access5(
+		key = (cell2_pool.at(c).key as int),
+		off = cell2_pool.at(c).off,
+		bytes = 16,
+		may_frame = cell2_pool.at(c).may_frame,
+	)
+}
+
+pub func vector_forward_lines__filter_2 = (int list, int acc, int ef, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !may_alias(acc, vector_forward_lines__cell_access(p), ef) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func vector_forward_lines__read = (
+	ref int pending,
+	ref int facts,
+	int input,
+	int chunk_start,
+	int chunk_end,
+	int acc
+) {
+	const ef = vector_forward_lines__escape_from(ref facts, input, chunk_start, chunk_end)
+	pending = vector_forward_lines__filter_2(pending, acc, ef)
+}
+
+pub func vector_forward_lines__filter_3 = (int list, int acc, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (cell2_pool.at(p).key as int) == (access5_pool.at(acc).key as int) && cell2_pool.at(p).off == access5_pool.at(acc).off {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func vector_forward_lines__filter_4 = (int list, int acc, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !((cell2_pool.at(p).key as int) == (access5_pool.at(acc).key as int) && cell2_pool.at(p).off == access5_pool.at(acc).off) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func vector_forward_lines__filter_5 = (int list, int acc, int ef, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if !may_alias(acc, vector_forward_lines__cell_access(c), ef) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func vector_forward_lines__clobber = (
+	ref int cells,
+	int slots,
+	ref int next_version,
+	ref Dict loaded_from,
+	ref Dict base,
+	ref Dict xver,
+	ref int facts,
+	int input,
+	int chunk_start,
+	int chunk_end,
+	int acc
+) {
+	var kept = NO_INT
+	const ef = vector_forward_lines__escape_from(ref facts, input, chunk_start, chunk_end)
+	cells = vector_forward_lines__filter_5(cells, acc, ef)
+	var i = 0
+	while i < ints.length(slots); i += 1 {
+		const slot = ints.at(slots, i)
+		if may_alias(acc, acc_ver_rec_pool.at(slot).acc, ef) {
+			acc_ver_rec_pool.edit(slot).ver = bump(ref next_version, 1)
+		}
+	}
+	var entry = loaded_from.next(-1)
+	while entry >= 0; entry = loaded_from.next(entry) {
+		const x = loaded_from.key_id(entry)
+		const src = loaded_from.value(entry)
+		if !may_alias(acc, src, ef) {
+			continue
+		}
+		const unused = loaded_from.delete_id(x)
+		const unused2 = base.delete_id(x)
+		xver.set_id(x, (if keep(ref kept, xver.number_id(x)) != NO_INT -> kept else -> 0) + 1)
+	}
+}
+
+pub func vector_forward_lines__find_3 = (int list, int acc, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const sl = ints.at(list, i)
+		if (access5_pool.at((acc_ver_rec_pool.at(sl).acc as int)).key as int) == (access5_pool.at(acc).key as int) && access5_pool.at(acc_ver_rec_pool.at(sl).acc).off == access5_pool.at(acc).off {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

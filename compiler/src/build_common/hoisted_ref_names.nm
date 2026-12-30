@@ -1,0 +1,52 @@
+import System
+import nodes
+import runtime
+
+// The variables passed by `ref` inside temporaries hoisted out of `node`
+// (`id(bump(ref t))` builds `bump(ref t)` first). The expression itself only
+// names the temporary, but the callee writes the variable's slot all the
+// same, so it can't live in a register.
+pub func hoisted_ref_names = (int node, out int) {
+	const names_ = strs.new()
+	const list = collect_allocations(
+		node,
+		make_collect_allocations_options_let_values(let_values = true),
+	)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const temp = ints.at(list, i)
+		hoisted_ref_names__visit(names_, temp)
+	}
+	return names_
+}
+
+pub func hoisted_ref_names__visit = (int names_, int n) {
+	if (node_pool.at(n).node_type as int) == N_func {
+		return
+	}
+	if (node_pool.at(n).node_type as int) == N_func_call || (node_pool.at(n).node_type as int) == N_access_func {
+		const call = n
+		const int list = node_extra_pool.at(call).ref_param_indices
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const i2 = ints.number_at(list, i)
+			if (node_pool.at(ints.at(
+				node_shared_pool.at(call).params,
+				i2,
+			)).node_type as int) == N_value {
+				strs.push_place(
+					names_,
+					node_pool.at(ints.at(node_shared_pool.at(call).params, i2)).value_text,
+				)
+			}
+		}
+	}
+	const list2 = child_nodes(n)
+	const lent_list2 = LentInts(id = list2)
+	var i3 = 0
+	while i3 < ints.length(list2); i3 += 1 {
+		const child = ints.at(list2, i3)
+		hoisted_ref_names__visit(names_, child)
+	}
+}

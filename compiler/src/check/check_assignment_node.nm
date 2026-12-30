@@ -1,0 +1,2431 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// The most elements a fixed-size array assignment from another array
+//  copies with one store each; a longer one copies in a loop.
+pub const MAX_ELEMENTWISE = 256
+
+// `b = a` (or `b = [1, 2, 3]`, `h.xs = a`) where `b` is a fixed-size array:
+// the backends can't assign one array's storage to another (aarch64 left
+// `b` unchanged, C rejects `b = h.xs`, and an inline field took garbage), so
+// the statement becomes a block of element stores — `b.set(i, a.at(i))`, or
+// `b.set(i, <literal element i>)` — which every backend builds (an array
+// source longer than MAX_ELEMENTWISE copies in a `while` loop), and which
+// leaves `b`'s length (and its index proofs) as they were. Returns false
+// (the ordinary assignment) for any other shape: nested arrays keep their
+// own rules, and a source of a different length is left to the type check.
+// A `string` array rides the same stores: `set` copies each element in and
+// frees the one it displaces.
+pub func copy_fixed_array_assignment = (int assign_, int status, out bool) {
+	const parent = ints.last(status_pool.at(status).stack)
+	if parent == 0 || node_shared_pool.at(parent).statements == 0 {
+		return false
+	}
+	const index = ints.index_of(node_shared_pool.at(parent).statements, assign_)
+	if index == (-1) {
+		return false
+	}
+	const int left = node_pool.at(assign_).left_value
+	const int right = node_pool.at(assign_).right_value
+	if !is_place(left) || node_shared_pool.at(right).is_moved {
+		return false
+	}
+	// A `const` target keeps the ordinary assignment's one error.
+	var root = left
+	while (node_pool.at(root).node_type as int) == N_access {
+		root = (node_pool.at(root).target as int)
+	}
+	const int root_name_ = node_pool.at(root).value_text
+	if (stack_value_pool.at(copy_fixed_array_assignment__find_last(
+		status_pool.at(status).values,
+		root_name_,
+	)).declaration as int) == N_const {
+		return false
+	}
+	const lt = type_from_value_node(left, status)
+	if !is_fixed_array__check_assignment_node(lt) {
+		return false
+	}
+	const length = static_length(lt)
+	if !(length > 0) {
+		return false
+	}
+	const start = node_pool.at(assign_).start
+	var elements = 0
+	var unproven_source = NO_STR.copy()
+	switch {
+		case (node_pool.at(right).node_type as int) == N_array {
+			elements = (array_values_node_pool.at(right).values as int)
+			if ints.length(elements) != length {
+				return copy_fixed_array_assignment__wrong_length(
+					status,
+					lt,
+					length,
+					right,
+					ints.length(elements),
+				)
+			}
+		}
+		case is_place(right) {
+			const probe = clone_node(right)
+			if !check_node(probe, status) {
+				return false
+			}
+			const rt = type_from_value_node(probe, status)
+			if type_is_array(rt) != TRI_TRUE || type_pool.at(rt).elem != 0 || type_is_view(rt) == TRI_TRUE || type_pool.at(rt).is_ref || type_pool.at(rt).is_nullable_array || (type_pool.at(rt).name as int) != (type_pool.at(lt).name as int) {
+				return false
+			}
+			// A fixed-size source of a known length must match. A source whose
+			// length isn't static (an `int[]` param, an `Array<int>`) is copied
+			// too: its `.at(i)` reads must then be provable, which is reported
+			// as one error below.
+			const right_length = (if is_fixed_array__check_assignment_node(rt) -> static_length(rt) else -> NOT_A_NUMBER)
+			if right_length != NOT_A_NUMBER && right_length != length {
+				return copy_fixed_array_assignment__wrong_length(
+					status,
+					lt,
+					length,
+					right,
+					right_length,
+				)
+			}
+			unproven_source = (if right_length == NOT_A_NUMBER -> expr_to_string(
+				right,
+				status,
+			) else -> NO_STR.copy())
+			elements = ints.new()
+			if length > MAX_ELEMENTWISE {
+				// `var _copy_i = 0; while _copy_i < N; _copy_i += 1 { b.set(_copy_i, a.at(_copy_i)) }`
+				const index2 = "_copy_i_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+				const store = new_access_node(
+					start,
+					clone_node(left),
+					new_access_function_call_node(
+						start,
+						N_set,
+						0,
+						ints.list(
+							copy_fixed_array_assignment__index_value(start, index2),
+							new_access_node(
+								start,
+								clone_node(right),
+								new_access_function_call_node(
+									start,
+									N_at,
+									0,
+									ints.with(
+										ints.new(),
+										copy_fixed_array_assignment__index_value(start, index2),
+									),
+								),
+							),
+						),
+					),
+				)
+				const loop_ = new_while_loop_node(
+					start,
+					new_operation_node(
+						start,
+						N_986,
+						copy_fixed_array_assignment__index_value(start, index2),
+						new_value_node(start, "\{length}"),
+					),
+					ints.with(ints.new(), store),
+					new_assignment_node(
+						start,
+						copy_fixed_array_assignment__index_value(start, index2),
+						new_value_node(start, "1", new_type(N_int)),
+						N_995,
+					),
+				)
+				const declaration = new_declaration_node(
+					start,
+					N_private,
+					N_var,
+					strs.place(index2),
+					new_type(N_int),
+					new_value_node(start, "0", new_type(N_int)),
+				)
+				elements = ints.list(declaration, loop_)
+			}
+			{
+				var i = 0
+				while i < length && length <= MAX_ELEMENTWISE; i += 1 {
+					ints.push(
+						elements,
+						new_access_node(
+							start,
+							clone_node(right),
+							new_access_function_call_node(
+								start,
+								N_at,
+								0,
+								ints.with(ints.new(), new_value_node(start, "\{i}")),
+							),
+						),
+					)
+
+				}
+			}
+		}
+		case _ {
+			return false
+		}
+	}
+	const stores = (if is_place(right) && length > MAX_ELEMENTWISE -> elements else -> copy_fixed_array_assignment__map(
+		elements,
+		start,
+		left,
+	))
+	const block_ = new_nested_block_node(start, stores)
+	ints.set(node_shared_pool.at(parent).statements, index, block_)
+	const errors_before = ints.length(status_pool.at(status).errors)
+	const ok = check_node(block_, status)
+	if unproven_source != NO_STR {
+		const added = ints.take_list(ints.splice(
+			status_pool.at(status).errors,
+			errors_before,
+			ints.length(status_pool.at(status).errors),
+			0,
+		))
+		const unproven = copy_fixed_array_assignment__filter(added)
+		var brief1 = LentInts(id = 0)
+		const unused = ints.extend(
+			status_pool.at(status).errors,
+			brief1.hold(ints.from_list(copy_fixed_array_assignment__filter_2(added, unproven))),
+		)
+		if unproven.length > 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"array_assign_length_unproven",
+				"Assigning to \{strs.text(type_pool.at(lt).name)}[\{length}] copies \{length} elements, but '\{unproven_source}' " + "isn't known to hold \{length} --> constrain its length (`\{unproven_source}.length == \{length}`)",
+				node_pool.at(right).start,
+			)
+			return false
+		}
+	}
+	return ok
+}
+
+pub func copy_fixed_array_assignment__find_last = (int list, int root_name_, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if root_name_ == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func copy_fixed_array_assignment__wrong_length = (
+	int status,
+	int lt,
+	int length,
+	int right,
+	int got,
+	out bool
+) {
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"type_mismatch_assignment",
+		"Type mismatch in assignment: \{strs.text(type_pool.at(lt).name)}[\{got}] (expected \{strs.text(type_pool.at(lt).name)}[\{length}])",
+		node_pool.at(right).start,
+	)
+	return true
+}
+
+pub func copy_fixed_array_assignment__index_value = (int start, string index, out int) {
+	return new_value_node(start, index, new_type(N_int))
+}
+
+pub func copy_fixed_array_assignment__map = (int list, int start2, int left, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const element = ints.at(list, i)
+		const i2 = i
+		ints.push(
+			made,
+			new_access_node(
+				start2,
+				clone_node(left),
+				new_access_function_call_node(
+					start2,
+					N_set,
+					0,
+					ints.list(new_value_node(start2, "\{i2}"), element),
+				),
+			),
+		)
+	}
+	return made
+}
+
+pub func copy_fixed_array_assignment__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const e = list.at_or(i, 0)
+		if compile_error_pool.at(e).message.starts_with("Parameter constraint cannot be verified") {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func copy_fixed_array_assignment__filter_2 = (
+	List<int> list,
+	List<int> unproven,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const e = list.at_or(i, 0)
+		if !unproven.contains(e) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// `xs.at(i) = v` (or `xs.at(i) += v`) where `xs` is a fixed-size array —
+// including a `ref T[N]` parameter. Arrays are modified via `.set()` (SPEC,
+// Arrays); the call-shaped target has no store lowering on aarch64, which
+// dropped the write. The statement becomes `xs.set(i, v)` (compound:
+// `xs.set(i, xs.at(i) op v)`), which every backend builds. A compound form
+// whose index is not a plain name or literal keeps the ordinary path, since
+// the rewrite would evaluate the index twice. Element-member stores
+// (`xs.at(i).x = v`) are a different shape and are not touched.
+pub func element_set_assignment = (int assign_, int status, out bool) {
+	if node_extra_pool.at(assign_).swap_ != 0 {
+		return false
+	}
+	const parent = ints.last(status_pool.at(status).stack)
+	if parent == 0 || node_shared_pool.at(parent).statements == 0 {
+		return false
+	}
+	const index = ints.index_of(node_shared_pool.at(parent).statements, assign_)
+	if index == (-1) {
+		return false
+	}
+	const int left = node_pool.at(assign_).left_value
+	if (node_pool.at(left).node_type as int) != N_access {
+		return false
+	}
+	const int access = node_pool.at(left).access
+	if (node_pool.at(access).node_type as int) != N_access_func {
+		return false
+	}
+	const call = access
+	if (node_pool.at(call).name as int) != N_at || ints.length(node_shared_pool.at(call).params) != 1 {
+		return false
+	}
+	const int target = node_pool.at(left).target
+	const target_type = type_from_value_node(target, status)
+	if type_is_array(target_type) != TRI_TRUE || (type_pool.at(target_type).storage_kind as int) != N_stack_array || type_pool.at(target_type).elem != 0 || type_is_view(target_type) == TRI_TRUE || type_pool.at(target_type).is_nullable_array {
+		return false
+	}
+	const elem_index = ints.at(node_shared_pool.at(call).params, 0)
+	var int value = node_pool.at(assign_).right_value
+	if has_name(assignment_node_pool.at(assign_).operator) {
+		if (node_pool.at(elem_index).node_type as int) != N_value {
+			return false
+		}
+		value = new_operation_node(
+			node_pool.at(left).start,
+			strs.place(text_slice(strs.text(assignment_node_pool.at(assign_).operator), 0, -1)),
+			clone_node(left),
+			value,
+		)
+	}
+	const store = new_access_node(
+		node_pool.at(left).start,
+		clone_node(target),
+		new_access_function_call_node(
+			node_pool.at(left).start,
+			N_set,
+			0,
+			ints.list(clone_node(elem_index), value),
+		),
+	)
+	ints.set(node_shared_pool.at(parent).statements, index, store)
+	return check_node(store, status)
+}
+
+// `xs.at(i) = v` / `buf.load(i) += v` on a struct container: the accessor
+// hands the element back by value, so the store goes through the
+// container's `set` (`xs.set(i, v)`, `buf.set(i, buf.load(i) + v)`), as an
+// array's `at` store does above. A container without a matching `set` is an
+// error: the write would change a copy.
+pub func accessor_set_assignment = (int assign_, int status, out int) {
+	if node_extra_pool.at(assign_).swap_ != 0 {
+		return 0
+	}
+	const int left = node_pool.at(assign_).left_value
+	const found_ = container_accessor_call(left, status)
+	if found_ == 0 {
+		return 0
+	}
+	const int call = call_struct_rec_pool.at(found_).call
+	const int struct_ = call_struct_rec_pool.at(found_).struct_
+	const set_ = matching_set_method(call, struct_)
+	const parent = ints.last(status_pool.at(status).stack)
+	const index = (if parent != 0 && node_shared_pool.at(parent).statements != 0 -> ints.index_of(
+		node_shared_pool.at(parent).statements,
+		assign_,
+	) else -> -1)
+	// A compound store reads the element again, so its arguments must be
+	// plain values (the checker hoists anything else into a temp first).
+	const args_simple = accessor_set_assignment__every(node_shared_pool.at(call).params)
+	if set_ == 0 || index == (-1) || (has_name(assignment_node_pool.at(assign_).operator) && !args_simple) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_assign_returns",
+			"Cannot assign to '.\{strs.text(node_pool.at(call).name)}(...)': it returns a copy of the element; store the new value with '.set(...)'",
+			node_pool.at(left).start,
+		)
+		return TRI_FALSE
+	}
+	var int value = node_pool.at(assign_).right_value
+	if has_name(assignment_node_pool.at(assign_).operator) {
+		value = new_operation_node(
+			node_pool.at(left).start,
+			strs.place(text_slice(strs.text(assignment_node_pool.at(assign_).operator), 0, -1)),
+			clone_node(left),
+			value,
+		)
+	}
+	const int target = node_pool.at(left).target
+	var brief1 = LentInts(id = 0)
+	const store = new_access_node(
+		node_pool.at(left).start,
+		clone_node(target),
+		new_access_function_call_node(
+			node_pool.at(left).start,
+			N_set,
+			0,
+			ints.with(
+				ints.duplicate(brief1.hold(clone_type__clone_node__map_3(node_shared_pool.at(call).params))),
+				value,
+			),
+		),
+	)
+	ints.set(node_shared_pool.at(parent).statements, index, store)
+	return tri(check_node(store, status))
+}
+
+pub func accessor_set_assignment__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !((node_pool.at(p).node_type as int) == N_value) {
+			return false
+		}
+	}
+	return true
+}
+
+// The call whose result `left` would change (`p.count() = 4`, `make().n = 4`), when it hands back a value rather than
+// a place: a pointer, a borrow and an array's own `at` can all be written through.
+pub func lost_call_result = (int left, int status, out string) {
+	var base = left
+	while (node_pool.at(base).node_type as int) == N_access && (node_pool.at((node_pool.at(base).access as int)).node_type as int) == N_access_field {
+		base = (node_pool.at(base).target as int)
+	}
+	var name = NO_STR.copy()
+	switch {
+		case (node_pool.at(base).node_type as int) == N_func_call {
+			name = strs.text(node_pool.at(base).name).copy()
+		}
+		case (node_pool.at(base).node_type as int) == N_access && (node_pool.at((node_pool.at(base).access as int)).node_type as int) == N_access_func {
+			const container = type_from_value_node(node_pool.at(base).target, status)
+			if !has_name(type_pool.at(container).name) || type_is_array(container) == TRI_TRUE || type_is_view(container) == TRI_TRUE {
+				return NO_STR.copy()
+			}
+			if type_pool.at(container).is_pointer {
+				return NO_STR.copy()
+			}
+			name = ".\{strs.text(node_pool.at((node_pool.at(base).access as int)).name)}"
+		}
+		case _ {
+			return NO_STR.copy()
+		}
+	}
+	if call_returns_borrow(mixed.node(base)) {
+		return NO_STR.copy()
+	}
+	const type_ = type_from_value_node(base, status)
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_pool.at(type_).is_pointer || type_is_view(type_) == TRI_TRUE {
+		return NO_STR.copy()
+	}
+	if base == left {
+		return name.copy()
+	}
+	const struct_ = has_string_fields__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	))
+	return (if struct_ != 0 && !node_extra_pool.at(struct_).is_class -> name.copy() else -> NO_STR.copy())
+}
+
+pub func is_fixed_array__check_assignment_node = (int t, out bool) {
+	return type_is_array(t) == TRI_TRUE && (type_pool.at(t).storage_kind as int) == N_stack_array && type_pool.at(t).elem == 0 && type_is_view(t) != TRI_TRUE && !type_pool.at(t).is_ref && !type_pool.at(t).is_nullable_array
+}
+
+pub func static_length = (int t, out int) {
+	return (if (node_pool.at((type_pool.at(t).length as int)).node_type as int) == N_value -> digits_value(
+		strs.text(node_pool.at((type_pool.at(t).length as int)).value_text),
+		0,
+	) else -> NOT_A_NUMBER)
+}
+
+pub func check_assignment_node = (int assign_, int status, out bool) {
+	var kept = ""
+	node_pool.edit(assign_).right_value = copy_early_exit_operand(
+		node_pool.at(assign_).right_value,
+		status,
+	) as int32
+	// `x = f() ?? return` reads the hidden binding the exit was hoisted into
+	// (lower_early_exits.ts): an owner transfers out of it, as the original
+	// rvalue would have, instead of tripping the copy rule.
+	mark_early_exit_transfer(node_pool.at(assign_).right_value, status)
+	// For compound assignment (x += 1), the left value is read, so check is_set.
+	// For regular assignment (x = 5), the left value is only written.
+	const is_compound = !(!has_name(assignment_node_pool.at(assign_).operator))
+	if !is_compound {
+		status_pool.edit(status).is_assignment_target = true
+	}
+	// Reassigning a whole moved variable (`a = ...`, not `a.field = ...`)
+	// revalidates it: drop it from the moved set before the left value is
+	// checked, so the read of the target here is not itself flagged. A field
+	// assignment (`a.field = ...`) does NOT revalidate `a` and is left to error.
+	var reinit_after_move = false
+	if !is_compound && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && is_moved(
+		strs.text(node_pool.at((node_pool.at(assign_).left_value as int)).value_text),
+		status,
+	) {
+		forget_move(
+			strs.text(node_pool.at((node_pool.at(assign_).left_value as int)).value_text),
+			status,
+		)
+		reinit_after_move = true
+		const donor_node = dicts.get_id(
+			status_pool.at(status).move_donor_nodes,
+			node_pool.at((node_pool.at(assign_).left_value as int)).value_text,
+		)
+		if donor_node != 0 {
+			put_node_donor_reinit(donor_node, true)
+		}
+	}
+	{
+		var int n = node_pool.at(assign_).left_value
+		while (node_pool.at(n).node_type as int) == N_access; n = (node_pool.at(n).target as int) {
+			access_node_pool.edit(n).is_assign_lhs = true
+
+		}
+	}
+	const was_set = (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) != N_value || (stack_value_pool.at(check_assignment_node__find_last(
+		status_pool.at(status).values,
+		assign_,
+	)).is_set as int) == TRI_TRUE
+	if !check_node(node_pool.at(assign_).left_value, status) {
+		status_pool.edit(status).is_assignment_target = false
+		return false
+	}
+	status_pool.edit(status).is_assignment_target = false
+	if !is_compound && !reinit_after_move && was_set {
+		report_overwritten(
+			node_pool.at(assign_).left_value,
+			type_from_value_node(node_pool.at(assign_).left_value, status),
+			status,
+		)
+	}
+	{
+		var int base = node_pool.at(assign_).left_value
+		while (node_pool.at(base).node_type as int) == N_access && (node_pool.at((node_pool.at(base).access as int)).node_type as int) == N_access_field {
+			base = (node_pool.at(base).target as int)
+		}
+		const copied_by = (if base != (node_pool.at(assign_).left_value as int) -> element_copy_accessor(
+			base,
+			status,
+		) else -> NO_STR.copy())
+		if has_text(copied_by) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_assign_field",
+				"Cannot assign to a field here: \{element_copy_advice(strs.text(type_pool.at(type_from_value_node(base, status)).name), copied_by)}",
+				node_pool.at(node_pool.at(assign_).left_value).start,
+			)
+			return false
+		}
+	}
+	if !is_compound && replaces_ref_array(node_pool.at(assign_).left_value, status) {
+		return false
+	}
+	if !is_compound && copy_fixed_array_assignment(assign_, status) {
+		return true
+	}
+	if element_set_assignment(assign_, status) {
+		return true
+	}
+	const accessor_set = accessor_set_assignment(assign_, status)
+	if accessor_set != 0 {
+		return accessor_set == TRI_TRUE
+	}
+	const lost_in = lost_call_result(node_pool.at(assign_).left_value, status)
+	if has_text(lost_in) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_assign_returns",
+			"Cannot assign to the result of '\{lost_in}(...)': it is a new value, so the change would be lost",
+			node_pool.at(node_pool.at(assign_).left_value).start,
+		)
+		return false
+	}
+	// Declared field effects (FIELD_EFFECTS.md) rule 1: a write through a
+	// clause-bound `ref` parameter (`item.name = …`) must target a declared
+	// field; un-annotated parameters pass but are recorded for the lint.
+	verify_field_effects_at_assignment(
+		node_pool.at(assign_).left_value,
+		status,
+		node_pool.at(node_pool.at(assign_).left_value).start,
+	)
+	// COMPOUND ASSIGNMENT OPERATOR DISPATCH (SPEC, Operator Functions):
+	// `x op= y` routes to the same operator functions as `x op y` when the
+	// left operand is a struct with the matching `#op_*` defined — and the
+	// scalar `/=`/`%=` forms have no raw store lowering on either backend
+	// (the aarch64 compound store only has add/sub/mul arms; C `%=` is
+	// int-only). Rather than teach both assignment builders the
+	// compound-operator store, REWRITE the node into the explicit spelling
+	// `x = x op y` — the exact AST the hand-written form parses into — so
+	// the operation check (operand match, `#op_*` discovery, the
+	// no-operator error) and both backends' tested binary lowerings do the
+	// work with zero assignment-side changes. Scalars keep the compound
+	// node for `+=`/`-=`/`*=` (the raw store the loop/NEON machinery
+	// specializes on), and pointers keep it for every op (raw pointer
+	// arithmetic). A `swap` suffix stays on the compound path.
+	if is_compound && node_extra_pool.at(assign_).swap_ == 0 {
+		const lhs_type = type_from_value_node(node_pool.at(assign_).left_value, status)
+		const int lhs_name = type_pool.at(lhs_type).name
+		const arith = text_slice(strs.text(assignment_node_pool.at(assign_).operator), 0, -1)
+		const is_primitive = !(!has_name(lhs_name)) && !type_pool.at(lhs_type).is_nullable && !type_pool.at(lhs_type).is_pointer && type_is_array(lhs_type) != TRI_TRUE && (strs.includes_place(
+			ALL_INT_TYPES,
+			lhs_name,
+		) || strs.includes_place(ALL_FLOAT_TYPES, lhs_name) || lhs_name == N_bool || lhs_name == N_char)
+		const lhs_struct = !(!has_name(lhs_name)) && branching_join__find_2(structs_named(
+			status_pool.at(status).structs,
+			lhs_name,
+		)) != 0
+		const scalar_divmod = is_primitive && (arith == "/" || arith == "%")
+		// `s += t` on a string has no compound store on either backend (C
+		// would emit `+=` on two structs): rewrite it to `s = s + t`, which
+		// frees the displaced string (other operators get the binary form's
+		// checking).
+		const string_concat = lhs_name == N_string && type_is_array(lhs_type) != TRI_TRUE && !type_pool.at(lhs_type).is_pointer
+		if ((lhs_struct || type_is_array(lhs_type) == TRI_TRUE) && !type_pool.at(lhs_type).is_pointer) || scalar_divmod || string_concat || (is_primitive && writes_place(
+			node_pool.at(assign_).right_value,
+			node_pool.at(assign_).left_value,
+			status,
+		)) {
+			// The rewritten op starts at the LEFT operand — the same position
+			// the binary spelling's op node carries — so operator errors
+			// ("No operator % defined for type …") point where the
+			// hand-written form's would.
+			node_pool.edit(assign_).right_value = new_operation_node(
+				node_pool.at(node_pool.at(assign_).left_value).start,
+				strs.place(arith),
+				node_pool.at(assign_).left_value,
+				node_pool.at(assign_).right_value,
+				lhs_type,
+			) as int32
+			assignment_node_pool.edit(assign_).operator = 0
+		}
+	}
+	// May-be-null path tracking for a dotted field assignment (`o.inner = null`
+	// marks the path may-be-null; `o.inner = Inner(…)` clears it), mirroring
+	// the per-variable `is_null` update below.
+	if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access {
+		const lhs_path = expr_to_string(node_pool.at(assign_).left_value)
+		if has_text(lhs_path) {
+			const rhs_is_null = value_may_be_null(node_pool.at(assign_).right_value, status)
+			if status_pool.at(status).null_paths == 0 {
+				status_pool.edit(status).null_paths = dicts.new() as int32
+			}
+			if rhs_is_null {
+				const unused = dicts.add_id(status_pool.at(status).null_paths, strs.place(lhs_path))
+			} else {
+				const unused2 = dicts.delete_id(
+					status_pool.at(status).null_paths,
+					strs.find_place(lhs_path),
+				)
+			}
+		}
+	}
+	// If the RHS is a lambda and the LHS is a function-typed variable, infer the
+	// lambda's parameter and return types from the declared function signature.
+	// A func-typed FIELD target (`r.f = (x) => …`) infers from the field's
+	// func_params/func_return_type the same way.
+	const lhs_value_name = value_from_value_node(node_pool.at(assign_).left_value)
+	const lhs_value = check_assignment_node__find_last_2(
+		status_pool.at(status).values,
+		strs.find_place(lhs_value_name),
+	)
+	var lambda_signature = make_params_return_type_rec()
+	switch {
+		case (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access {
+			const int field = node_pool.at((node_pool.at(assign_).left_value as int)).access
+			if (node_pool.at(field).node_type as int) == N_access_field {
+				// The field's Type carries only the "func" name — the signature
+				// lives on the struct's field declaration.
+				const target_type = type_from_value_node(
+					node_pool.at((node_pool.at(assign_).left_value as int)).target,
+					status,
+				)
+				const struct_ = structs_named(
+					status_pool.at(status).structs,
+					type_pool.at(target_type).name,
+				).at_or(0, 0)
+				const fd = check_anon_struct_with_base__find(
+					node_extra_pool.at(struct_).fields,
+					field,
+				)
+				lambda_signature = make_params_return_type_rec_params_return_type(
+					params = (node_extra_pool.at(fd).func_params as int),
+					return_type = (node_extra_pool.at(fd).func_return_type as int),
+				)
+			}
+		}
+		case stack_value_pool.at(lhs_value).func_params != 0 {
+			lambda_signature = make_params_return_type_rec_params_return_type(
+				params = (stack_value_pool.at(lhs_value).func_params as int),
+				return_type = (stack_value_pool.at(lhs_value).func_return_type as int),
+			)
+		}
+	}
+	// A ZERO-PARAMETER signature (`var func (out int) f`) carries func_params
+	// === []: the gate is "the target declares a func signature", not "it has
+	// parameters". Gating on .length left zero-param lambda assignments
+	// unnamed, and the backends then emitted an empty descriptor label.
+	if (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_func && params_return_type_rec_pool.at(lambda_signature).params != 0 {
+		// A capture-free declaration-lambda binding (`var func f = () => …`)
+		// pushes no values entry — the binding IS the emitted function, with
+		// no reassignable storage. A lambda (or any descriptor) assignment to
+		// it cannot lower; say so instead of emitting a nameless descriptor.
+		if lhs_value == 0 && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_assign_lambda",
+				"cannot assign a lambda to '\{lhs_value_name}' — the binding was initialized with a capture-free lambda and has no reassignable slot; declare it with '= null' (or from a named function) to reassign",
+				node_pool.at(node_pool.at(assign_).right_value).start,
+			)
+			return false
+		}
+		const int rhs_func = node_pool.at(assign_).right_value
+		if !has_name(node_pool.at(rhs_func).name) || (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+			// The lambda needs a program-unique EMISSION name. A bare variable
+			// target used to borrow the variable's name, but the variable is a
+			// SLOT here (the capture-free declaration-lambda shape — where the
+			// binding IS the function — has no values entry and errors above):
+			// calls resolve through the slot's descriptor, never through the
+			// lambda's name, and two assignments to one variable would
+			// otherwise emit two same-named functions ("symbol already
+			// defined"). Field targets have always synthesized.
+			const unused3 = synthesize_lambda_name(rhs_func, status)
+		}
+		if ints.length(node_shared_pool.at(rhs_func).params) == ints.length(params_return_type_rec_pool.at(lambda_signature).params) {
+			{
+				var i = 0
+				while i < ints.length(node_shared_pool.at(rhs_func).params); i += 1 {
+					if !has_name(type_pool.at((node_pool.at(ints.at(
+						node_shared_pool.at(rhs_func).params,
+						i,
+					)).type_ as int)).name) && has_name(type_pool.at((node_pool.at(ints.at(params_return_type_rec_pool.at(lambda_signature).params, i)).type_ as int)).name) {
+						node_pool.edit(ints.at(
+							node_shared_pool.at(rhs_func).params,
+							i,
+						)).type_ = ((node_pool.at(ints.at(params_return_type_rec_pool.at(lambda_signature).params, i)).type_ as int)) as int32
+						if !node_shared_pool.at(ints.at(
+							node_shared_pool.at(rhs_func).params,
+							i,
+						)).is_moved {
+							node_shared_pool.edit(ints.at(
+								node_shared_pool.at(rhs_func).params,
+								i,
+							)).is_moved = node_shared_pool.at(ints.at(params_return_type_rec_pool.at(lambda_signature).params, i)).is_moved
+						}
+					}
+
+				}
+			}
+		}
+		if params_return_type_rec_pool.at(lambda_signature).return_type != 0 && !has_name(type_pool.at((node_shared_pool.at(rhs_func).return_type as int)).name) {
+			put_node_return_type(
+				rhs_func,
+				params_return_type_rec_pool.at(lambda_signature).return_type,
+			)
+			check_merged_missing_return(rhs_func, status)
+		}
+	}
+	const int old_expected_type = status_pool.at(status).expected_type
+	status_pool.edit(status).expected_type = type_from_value_node(
+		node_pool.at(assign_).left_value,
+		status,
+	) as int32
+	// Assigning a may-be-null value to a nullable target is safe — the
+	// target's own null-ness tracks the RHS (`x = y` where both are `T?`).
+	// Without this, `field = nullableParam` errors "Variable '…' may be null"
+	// even though the value is merely being stored.
+	const old_allow_null = tri(status_pool.at(status).allow_null_value)
+	if type_pool.at(status_pool.at(status).expected_type).is_nullable || type_pool.at(status_pool.at(status).expected_type).is_nullable_array {
+		status_pool.edit(status).allow_null_value = true
+	}
+	// The assignment is on the stack while its value is checked (like a
+	// declaration's): a temp hoisted out of the value (a chain's call base)
+	// then joins this statement's allocations, declared before it, instead
+	// of attaching to a node inside the value.
+	watch_assigned_arms(assign_, status)
+	ints.push(status_pool.at(status).stack, assign_)
+	var result = false
+	result = check_node(node_pool.at(assign_).right_value, status)
+	if result {
+		node_pool.edit(assign_).right_value = copy_borrowed_coalesce(
+			node_pool.at(assign_).right_value,
+			status,
+		) as int32
+	}
+	const unused4 = ints.pop(status_pool.at(status).stack)
+	status_pool.edit(status).allow_null_value = old_allow_null == TRI_TRUE
+	status_pool.edit(status).expected_type = old_expected_type as int32
+	if !result {
+		return false
+	}
+	check_heap_array_store(assign_, status)
+	// `s = a.at(1)` of a `mv` struct array element: the read aliases the
+	// slot, so the copy must be spelled.
+	if !has_name(assignment_node_pool.at(assign_).operator) && node_extra_pool.at(assign_).swap_ == 0 {
+		const message = element_read_owner_error(
+			node_pool.at(assign_).right_value,
+			type_from_value_node(node_pool.at(assign_).right_value, status),
+			status,
+		)
+		if has_text(message) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"element_read_needs_copy",
+				message,
+				node_pool.at(node_pool.at(assign_).right_value).start,
+			)
+		}
+	}
+	// The mv rule (mv_rule.ts — the same predicate parameters, fields, and
+	// bindings enforce): `x = mv y` where y's type owns nothing transfers
+	// nothing, so the marker is rejected. Runs BEFORE the trait-boxing
+	// block below, which stamps implicit `is_moved` on boxing donors (its
+	// shape must not read as a written mv). The one-shot flag keeps a
+	// re-dispatched check from seeing a LATER synthetic stamp as a written
+	// mv. A func-typed local's slot types carry its RETURN type and the mv
+	// marker there transfers the closure descriptor — exempt. A
+	// monomorphized clone's re-check stands down (the substituted `mv T`
+	// shape degrades to a no-op against a non-owning concrete type).
+	// An owned `Array<T>` field (`self.xs = …`, mv structs only): its
+	// struct frees the buffer, so the stored value must be one the field
+	// can own — a fresh array or an explicit `mv` transfer. A plain
+	// variable or field read would share its buffer (double free).
+	const lhs_field_type = (if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(assign_).left_value as int)).access as int)).node_type as int) == N_access_field -> type_from_value_node(
+		node_pool.at(assign_).left_value,
+		status,
+	) else -> 0)
+	const stores_owned_array_field = !has_name(assignment_node_pool.at(assign_).operator) && node_extra_pool.at(assign_).swap_ == 0 && (type_pool.at(lhs_field_type).storage_kind as int) == N_heap_array && !type_pool.at(lhs_field_type).is_ref
+	if stores_owned_array_field {
+		const int rhs = node_pool.at(assign_).right_value
+		const rhs_is_named = ((node_pool.at(rhs).node_type as int) == N_value && !node_shared_pool.at(rhs).is_moved && regexes.test(
+			regex(98, "^[A-Za-z_]\\w*$", ""),
+			strs.text(node_pool.at(rhs).value_text),
+		) && !list_of(N_null, N_true, N_false).contains(node_pool.at(rhs).value_text)) || ((node_pool.at(rhs).node_type as int) == N_access && (node_pool.at((node_pool.at(rhs).access as int)).node_type as int) == N_access_field)
+		if rhs_is_named && (type_pool.at(type_from_value_node(
+			rhs,
+			status,
+		)).storage_kind as int) == N_heap_array {
+			const src = check_assignment_node__path_text(rhs)
+			const fix_ = (if (node_pool.at(rhs).node_type as int) == N_value -> "transfer it with `mv \{src}`" else -> "store a fresh array (e.g. `Array.with(…)`)")
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"array_store_shares_buffer",
+				"Storing '\{src}' in the Array<T> field '\{check_assignment_node__path_text(node_pool.at(assign_).left_value)}' would share its buffer --> \{fix_}",
+				node_pool.at(rhs).start,
+			)
+		}
+	}
+	if !status_pool.at(status).is_mono_body_recheck && (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value && node_shared_pool.at(node_pool.at(assign_).right_value).is_moved && !node_extra_pool.at(node_pool.at(assign_).right_value).mv_type_checked {
+		node_extra_pool.edit(node_pool.at(assign_).right_value).mv_type_checked = true
+		const src_sv = check_assignment_node__find_last_3(status_pool.at(status).values, assign_)
+		const src_type = type_from_value_node(node_pool.at(assign_).right_value, status)
+		// `field = mv arr` / `local = mv arr` hands an `Array<T>` buffer to
+		// an owned slot.
+		const lhs_heap = type_from_value_node(node_pool.at(assign_).left_value, status)
+		const array_transfer = (stores_owned_array_field || ((node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && (type_pool.at(lhs_heap).storage_kind as int) == N_heap_array && !type_pool.at(lhs_heap).is_ref)) && (type_pool.at(src_type).storage_kind as int) == N_heap_array
+		if stack_value_pool.at(src_sv).func_params == 0 && !array_transfer {
+			const mv_error = mv_type_error(src_type, status)
+			if has_text(mv_error) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"mv_not_allowed_for_type",
+					mv_error,
+					node_pool.at(node_pool.at(assign_).right_value).start,
+				)
+			}
+		}
+	}
+	// STRUCT_PLAN_3 N3: a WeakHandle binds ONCE, at its declaration (the
+	// creation is the marker — the same const-pointer discipline as §A3.2).
+	// The aarch64 packer only implements the declaration context; rather
+	// than emit a half-supported re-point, the assignment form is rejected
+	// outright. (Get a fresh handle instead — handles are cheap.) Runs AFTER
+	// the RHS check: the gate reads the is_weak_ctor stamp the check sets.
+	if (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_func_call && function_call_node_pool.at(node_pool.at(assign_).right_value).is_weak_ctor {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"weakhandle_bind_declaration",
+			"'\{value_from_value_node(node_pool.at(assign_).left_value)}' is a WeakHandle — bind it at the declaration; a handle is not re-pointed",
+			node_pool.at(node_pool.at(assign_).right_value).start,
+		)
+		status_pool.edit(status).is_assignment_target = false
+		return false
+	}
+	// Make sure the left value exists and can be assigned to
+	// * If this is a variable, it's the variable itself e.g. for `x = 5` we would
+	//   check that `x` exists and can be assigned to
+	// * If this is an access, it's the root target e.g. for `person.address.zip =
+	//   1234` we would check that `person` exists and can be assigned to
+	const left_value_name = value_from_value_node(node_pool.at(assign_).left_value)
+	// Innermost (last-pushed) declaration wins: core library bodies are checked
+	// through clones of the ambient status, so their locals share the values
+	// array with caller/global values of the same name. First-match resolution
+	// would let an outer same-named const shadow the function's own local
+	// here ("Assignment to const" for code the user never wrote). This mirrors
+	// the read path, which resolves through findLast everywhere.
+	const left_value = check_assignment_node__find_last_4(
+		status_pool.at(status).values,
+		strs.find_place(left_value_name),
+	)
+	// A write to a match payload is one to the matched value (mark_lent_payloads).
+	if has_name(stack_value_pool.at(left_value).case_binding_of) {
+		if status_pool.at(status).mutated_local_names != 0 {
+			const unused5 = dicts.add_id(
+				status_pool.at(status).mutated_local_names,
+				strs.place(left_value_name),
+			)
+		}
+	}
+	// A view declared outside a `with` block can't take a borrow of the locked
+	// value: it would still point into it after the block unlocks.
+	const lock_root = (if left_value != 0 -> lock_root_of(
+		node_pool.at(assign_).right_value,
+		status,
+	) else -> 0)
+	if left_value != 0 && lock_root != 0 && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && (type_is_view(stack_value_pool.at(left_value).type_) == TRI_TRUE || type_pool.at(stack_value_pool.at(left_value).type_).is_ref) && (if stack_value_pool.at(left_value).decl_depth != NO_INT -> stack_value_pool.at(left_value).decl_depth else -> 0) < stack_value_pool.at(lock_root).lock_depth {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"lock_borrow_escapes",
+			lock_escape_message(
+				strs.text(stack_value_pool.at(lock_root).name),
+				"be kept in '\{strs.text(stack_value_pool.at(left_value).name)}'",
+			),
+			node_pool.at(node_pool.at(assign_).right_value).start,
+		)
+		status_pool.edit(status).is_assignment_target = false
+		return false
+	}
+	switch {
+		case left_value == 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"unknown_variable",
+				"Unknown variable: \{left_value_name}",
+				node_pool.at(node_pool.at(assign_).left_value).start,
+			)
+			return false
+		}
+		case stack_value_pool.at(left_value).is_slot_borrow && !stack_value_pool.at(left_value).read_only_borrow && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && !has_name(assignment_node_pool.at(assign_).operator) {
+		}
+		case stack_value_pool.at(left_value).is_loop_item && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+			// A plain loop item is const for every element type. A string or struct
+			// one borrows its slot, so a store would replace the element (or a
+			// map's key); `for ref` is how to ask for that.
+			const hint = (if stack_value_pool.at(left_value).is_slot_walk_item -> "" else -> " — write 'for ref \{left_value_name} of …' to change the element")
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"assign_to_const",
+				"Assignment to const: \{left_value_name}\{hint}",
+				node_pool.at(node_pool.at(assign_).left_value).start,
+			)
+			return false
+		}
+		case stack_value_pool.at(left_value).is_ref_binding && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+			// Re-pointing a `ref` alias adopts the assignment into the alias's
+			// OWN slot. The alias model is instance-alias, not variable-alias:
+			// the owner reassigning (`bk = I2`) already leaves `q` pointing at
+			// the old instance (the deferred-free semantics), so the divergence
+			// is established in the other direction too. `q = I3` therefore
+			// writes only q's slot — the previously-aliased instance stays owned
+			// by its owner (nothing displaced, nothing to route across frames),
+			// and the fresh RHS is anchored into q's slot as an OWNING value
+			// freed at scope exit. Clear the alias link and re-pointability:
+			// after adoption q is an ordinary var slot (subsequent `q.v = …`
+			// mutates its own instance — no var-source requirement — and a
+			// second re-point is a plain var assignment). Falls through to the
+			// ordinary assignment path, which enforces the class-copy gates
+			// (a bare variable RHS is still "use 'ref' to share, 'mv' to
+			// transfer, or '.copy()'") and does the anchoring.
+			stack_value_pool.edit(left_value).class_alias_of = 0
+			stack_value_pool.edit(left_value).ref_source = 0
+			stack_value_pool.edit(left_value).is_ref_binding = false
+			stack_value_pool.edit(left_value).declaration = N_var as int32
+		}
+		case (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access && stack_value_pool.at(left_value).is_ref_binding && !stack_value_pool.at(left_value).read_only_borrow {
+			if has_name(stack_value_pool.at(left_value).ref_source) {
+				// R3: mutating through an alias whose SOURCE is frozen (borrowed
+				// by a spawned task until the `async` block exits) writes the
+				// task's shared instance — block it at the alias too.
+				// (`for ref x of xs` writes the slot it visits, which the loop's
+				// freeze on `xs` allows.)
+				const unused6 = enforce_root_not_frozen(
+					strs.text(stack_value_pool.at(left_value).ref_source).copy(),
+					status,
+					node_pool.at(node_pool.at(assign_).left_value).start,
+					0,
+					!(!stack_value_pool.at(left_value).is_writable_loop_borrow),
+				)
+				// The write lands in the SOURCE binding's instance, so the
+				// source must stay `var` — record it for the warning pass, which
+				// would otherwise recommend `const` for a binding this write
+				// (and every later one through the alias) mutates.
+				if status_pool.at(status).mutated_local_names != 0 {
+					const unused7 = dicts.add_id(
+						status_pool.at(status).mutated_local_names,
+						stack_value_pool.at(left_value).ref_source,
+					)
+				}
+			}
+			if !(has_name(stack_value_pool.at(left_value).ref_source) && is_var_binding(
+				stack_value_pool.at(left_value).ref_source,
+				status,
+			)) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_mutate_through",
+					"cannot mutate through '\{left_value_name}' — source '\{(if stack_value_pool.at(left_value).ref_source != 0 -> strs.text(stack_value_pool.at(left_value).ref_source).copy() else -> "?")}' is not var",
+					node_pool.at(node_pool.at(assign_).left_value).start,
+				)
+				return false
+			}
+		}
+		case enforce_root_not_frozen(
+			left_value_name,
+			status,
+			node_pool.at(node_pool.at(assign_).left_value).start,
+			root_path_advice_rec_pool.at(root_and_path_of(node_pool.at(assign_).left_value)).path,
+		) {
+			return false
+		}
+		case (stack_value_pool.at(left_value).declaration as int) != N_var && !type_pool.at(stack_value_pool.at(left_value).type_).is_ref && left_value_name == "self" {
+			// A bare `self` (not `var self` / `ref self`) is an immutable borrow;
+			// mutating one of its fields must be rejected. Methods that need to
+			// write must declare `var self` (owned) or `ref self` (mutable borrow).
+			// But `var self` is pretty pointless, so let's just advise `ref self`
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_mutate_self",
+				"Cannot mutate 'self' — it is immutable; declare as 'ref self' to allow mutation",
+				node_pool.at(node_pool.at(assign_).left_value).start,
+			)
+		}
+		case (stack_value_pool.at(left_value).declaration as int) != N_var && !type_pool.at(stack_value_pool.at(left_value).type_).is_ref && left_value_name != "self" {
+			if (stack_value_pool.at(left_value).is_set as int) == TRI_TRUE {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"assign_to_const",
+					"Assignment to const: \{left_value_name}",
+					node_pool.at(node_pool.at(assign_).left_value).start,
+				)
+				return false
+			} else {
+				stack_value_pool.edit(left_value).is_set = TRI_TRUE as int32
+			}
+		}
+		case ((node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access || has_name(stack_value_pool.at(left_value).case_binding_of)) && type_pool.at(stack_value_pool.at(left_value).type_).is_const_ref {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_mutate_field",
+				"Cannot mutate field of const reference: \{left_value_name}",
+				node_pool.at(node_pool.at(assign_).left_value).start,
+			)
+			return false
+		}
+		case (stack_value_pool.at(left_value).declaration as int) == N_var {
+			// STRUCT_PLAN_3 B4 — a trait-typed local holds a boxed handle. The
+			// former shape-lock rules collapse into ownership rules:
+			//   - a fresh temporary (constructor / call) boxes freely;
+			//   - a bare value-struct local BOXES it — an implicit mv (the
+			//     donor is invalidated here);
+			//   - another trait local assigns the handle (alias semantics —
+			//     the build's reassignment reclaim guards cover sharing);
+			//   - a computed/field value of concrete type cannot box (the box
+			//     would share its owned state with the owner that stays behind);
+			//   - borrows and views cannot be boxed (T2).
+			if !is_compound && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && is_trait_type(
+				type_pool.at((stack_value_pool.at(left_value).type_ as int)).name,
+				status,
+			) && type_is_array(stack_value_pool.at(left_value).type_) != TRI_TRUE && !type_pool.at(stack_value_pool.at(left_value).type_).is_ref {
+				const trait_name = strs.text(type_pool.at((stack_value_pool.at(left_value).type_ as int)).name).copy()
+				switch {
+					case (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value {
+						const src_name = value_from_value_node(node_pool.at(assign_).right_value)
+						const src_sv2 = (if regexes.test(
+							regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+							(if src_name != NO_STR -> src_name.copy() else -> ""),
+						) -> check_assignment_node__find_last_5(status_pool.at(status).values, strs.find_place(src_name)) else -> 0)
+						if src_sv2 != 0 && (type_pool.at(stack_value_pool.at(src_sv2).type_).is_ref || type_is_view(stack_value_pool.at(src_sv2).type_) == TRI_TRUE) {
+							add_error(
+								mixed.object(status, REC_STATUS),
+								"boxing_owns_instance",
+								boxing_owns_error(),
+								node_pool.at(node_pool.at(assign_).right_value).start,
+							)
+							return false
+						}
+						if src_sv2 != 0 && is_value_struct_conformer(
+							strs.text(type_pool.at((stack_value_pool.at(src_sv2).type_ as int)).name),
+							trait_name,
+							status,
+						) {
+							// Boxing a borrowed mv-struct parameter is an implicit mv of a
+							// value with no owner to give (B3).
+							const boxing_param_error = borrowed_param_transfer_error(
+								enclosing_function_param(status, strs.find_place(src_name)),
+								status,
+							)
+							if has_text(boxing_param_error) {
+								add_error(
+									mixed.object(status, REC_STATUS),
+									"borrowed_parameter_transfer",
+									boxing_param_error,
+									node_pool.at(node_pool.at(assign_).right_value).start,
+								)
+							} else {
+								// Boxing a bare value-struct local is an implicit mv.
+								if !node_shared_pool.at(node_pool.at(assign_).right_value).is_moved {
+									node_shared_pool.edit(node_pool.at(assign_).right_value).is_moved = true
+								}
+								move_variable(src_name, status)
+							}
+						}
+					}
+					case (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) != N_func_call {
+						// A branching RHS whose arms are uniformly fresh temporaries
+						// of one conformer (or of the trait itself) joins into a temp
+						// and boxes the winner — the same free contract a direct
+						// func_call RHS takes.
+						const init_type = type_from_value_node(
+							node_pool.at(assign_).right_value,
+							status,
+						)
+						if is_value_struct_conformer(
+							strs.text(type_pool.at(init_type).name),
+							trait_name,
+							status,
+						) && !has_text(boxable_branch_trait_name(node_pool.at(assign_).right_value, trait_name, status)) {
+							add_error(
+								mixed.object(status, REC_STATUS),
+								"boxing_owns_instance",
+								boxing_owns_error(),
+								node_pool.at(node_pool.at(assign_).right_value).start,
+							)
+							return false
+						}
+					}
+				}
+			}
+		}
+	}
+	check_assigned_constraints(assign_, status)
+	if is_writable_binding(left_value) {
+		if (stack_value_pool.at(left_value).is_set as int) != TRI_TRUE {
+			check_unset_field_write(
+				node_pool.at(assign_).left_value,
+				strs.text(stack_value_pool.at(left_value).name).copy(),
+				stack_value_pool.at(left_value).type_,
+				status,
+			)
+		}
+		stack_value_pool.edit(left_value).is_set = TRI_TRUE as int32
+		// For `i = i + 6` and the equivalent compound form `i += 6`, snapshot
+		// the LHS's current bounds BEFORE clearing so track_assignment_bounds
+		// can propagate them (e.g. `i >= 0` ⇒ `i >= 6`). Compound `+=`/`-=`
+		// behave like `i = i ± N` for bounds purposes.
+		const compound_op = (if is_compound && has_name(assignment_node_pool.at(assign_).operator) -> regexes.replace(
+			regex(139, "=$", ""),
+			strs.text(assignment_node_pool.at(assign_).operator),
+			"",
+		) else -> NO_STR.copy())
+		const is_trackable_compound = is_compound && (compound_op == "+" || compound_op == "-")
+		const self_snapshot = (if left_value_name == strs.text(stack_value_pool.at(left_value).name) && ((!is_compound && is_self_shifted(
+			node_pool.at(assign_).right_value,
+			stack_value_pool.at(left_value).name,
+		)) || is_trackable_compound) -> snapshot_bounds(stack_value_pool.at(left_value).name, status) else -> 0)
+		// Clear range bounds: assignment invalidates for-loop range knowledge
+		stack_value_pool.edit(left_value).range_lower = NO_INT
+		stack_value_pool.edit(left_value).range_upper = NO_INT
+		stack_value_pool.edit(left_value).is_counter = false
+		// Offset-token invalidation: any stored fact on OTHER variables
+		// referencing this name as an offset operand (`j < n - d`) is stale
+		// once `d` is reassigned — sweep it before re-tracking.
+		forget_written_place(node_pool.at(assign_).left_value, left_value, status)
+		// The name was reassigned: place stamps naming it (`items[i]` — the
+		// stamped index no longer describes the slot the borrow points into)
+		// and `!=` disjointness facts on it die.
+		downgrade_place_stamps(strs.text(stack_value_pool.at(left_value).name).copy(), status)
+		// Clear flow-sensitive bounds: assignment invalidates bounds from if/while
+		stack_value_pool.edit(left_value).upper_bound_expr = 0
+		stack_value_pool.edit(left_value).lower_bound_expr = 0
+		stack_value_pool.edit(left_value).upper_bound_exprs = 0
+		stack_value_pool.edit(left_value).lower_bound_exprs = 0
+		stack_value_pool.edit(left_value).upper_bound_inclusive_exprs = 0
+		stack_value_pool.edit(left_value).lower_bound_inclusive_exprs = 0
+		stack_value_pool.edit(left_value).nonzero_exprs = 0
+		stack_value_pool.edit(left_value).path_bounds = sibling_field_facts(
+			node_pool.at(assign_).left_value,
+			left_value,
+			status,
+		) as int32
+		stack_value_pool.edit(left_value).alias_of = 0
+		if (stack_value_pool.at(left_value).declaration as int) == N_var {
+			stack_value_pool.edit(left_value).class_alias_of = 0
+		}
+		// Clear compile-time string/array length: reassignment may change it.
+		// Only a WHOLE-variable reassignment can: a write through an element
+		// or field (`ns.at(0).v = 5`) leaves a fixed array's length intact,
+		// and clearing it would fail every later `ns.at(k)` bounds proof.
+		if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+			// A string's goes on a type of its own: branch statuses share the
+			// variable's, and this holds only on this path. A `ref` parameter's
+			// type is its function's.
+			const int type_ = stack_value_pool.at(left_value).type_
+			if ((type_pool.at(type_).name as int) == N_string && type_is_array(type_) != TRI_TRUE) || (type_pool.at(type_).is_ref && type_pool.at(type_).length != 0) {
+				stack_value_pool.edit(left_value).type_ = clone_type__clone_node(stack_value_pool.at(left_value).type_) as int32
+			}
+			type_pool.edit((stack_value_pool.at(left_value).type_ as int)).length = 0
+		}
+		// Reassigning a bare variable reclaims its old value. For a `view`
+		// borrow rooted here (a string/array slice into the old buffer), that
+		// backing storage is freed at the reassignment, so the view dangles —
+		// invalidate view borrows so a later read is rejected. Class
+		// child-group borrows are intentionally left valid: deferred
+		// reclamation keeps the old instance (and thus the borrow) alive until
+		// scope exit, after the borrow's own scope ends. Object-level aliases
+		// (class_alias_of) are likewise unaffected.
+		if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+			invalidate_view_borrows_of(
+				status,
+				strs.text(stack_value_pool.at(left_value).name).copy(),
+			)
+			// An ELEMENT borrow (`ref r = xs.at(0)` — the slot pointer, or a
+			// pure element-borrow read) points INTO the displaced value's
+			// storage: the displaced mv container is destroyed EAGERLY at the
+			// reassignment (the old slab is freed), so the borrow dangles
+			// immediately. Unlike class child-group borrows — which deferred
+			// reclamation (`has_live_borrow`) keeps valid until scope exit —
+			// element borrows are poisoned here. Hoisted alias temps revert
+			// to their owning copy (the elision must stay invisible).
+			revert_hoisted_element_borrows(status, stack_value_pool.at(left_value).name)
+			invalidate_element_borrows_of(
+				status,
+				strs.text(stack_value_pool.at(left_value).name).copy(),
+			)
+		}
+		// Re-track bounds if the RHS establishes new ones (e.g. cap = buf.get_cap()).
+		// Skip for compound assignments (+=, -=, etc.) since the RHS is a delta,
+		// not the new value — except `+=`/`-=` with a literal RHS, which we
+		// rewrite as `i + N` / `i - N` so the shifted bound propagates (mirroring
+		// `i = i + N`).
+		var synthetic_rhs = 0
+		if is_trackable_compound {
+			synthetic_rhs = new_operation_node(
+				node_pool.at(node_pool.at(assign_).right_value).start,
+				strs.place(compound_op),
+				node_pool.at(assign_).left_value,
+				node_pool.at(assign_).right_value,
+				stack_value_pool.at(left_value).type_,
+			)
+		}
+		if (!is_compound || synthetic_rhs != 0) && left_value_name == strs.text(stack_value_pool.at(left_value).name) {
+			track_assignment_bounds(
+				stack_value_pool.at(left_value).name,
+				(if synthetic_rhs != 0 -> synthetic_rhs else -> (node_pool.at(assign_).right_value as int)),
+				status,
+				self_snapshot,
+			)
+			// A call RHS carries its return-contract bounds on the call node
+			// (check_function_call); transfer them onto the variable so a
+			// later `.at(m)` verifies — mirroring the declaration path and
+			// the nested-call form.
+			if !is_compound {
+				apply_return_bounds_to_var(
+					stack_value_pool.at(left_value).name,
+					call_return_bounds(node_pool.at(assign_).right_value),
+					status,
+				)
+				// A fresh no-argument List constructor re-seeds the exact
+				// length at 0 (mirroring the declaration path).
+				record_fresh_list_length(
+					strs.text(stack_value_pool.at(left_value).name).copy(),
+					node_pool.at(assign_).right_value,
+					status,
+				)
+				if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && self_snapshot == 0 {
+					record_loop_store(left_value, status)
+				}
+			}
+		}
+		// `p.a = n`: what is known of the number holds for the field.
+		if !is_compound && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access {
+			record_field_facts(
+				node_pool.at(assign_).left_value,
+				node_pool.at(assign_).right_value,
+				status,
+			)
+		}
+		if !is_compound {
+			record_constructed_facts(
+				node_pool.at(assign_).left_value,
+				node_pool.at(assign_).right_value,
+				status,
+			)
+		}
+		// If the RHS is a string literal, record its length on the type so
+		// subsequent constraint checks (e.g. slice bounds) can verify it.
+		if !is_compound && (type_pool.at((stack_value_pool.at(left_value).type_ as int)).name as int) == N_string && (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value && strs.text(mixed.text_place(any_value(mixed.node(node_pool.at(assign_).right_value)))).starts_with("\"") && strs.text(mixed.text_place(any_value(mixed.node(node_pool.at(assign_).right_value)))).ends_with("\"") {
+			const lit = any_value(mixed.node(node_pool.at(assign_).right_value))
+			const len = string_literal_length(strs.text(mixed.text_place(lit)))
+			type_pool.edit((stack_value_pool.at(left_value).type_ as int)).length = new_value_node(
+				node_pool.at(node_pool.at(assign_).right_value).start,
+				"\{len}",
+				new_type(N_int),
+			) as int32
+		}
+	}
+	// An `AsyncScoped` value (a started `Task`) belongs to the `async` block
+	// it was made in: that block joins or cancels it, so it can't be kept in
+	// a variable that outlives the block.
+	const scope_depth = ints.last_number(status_pool.at(status).nursery_scope_depths)
+	const right_holds_task = holds_async_scoped(node_pool.at(assign_).right_value, status)
+	if scope_depth != NO_INT && (if stack_value_pool.at(left_value).decl_depth != NO_INT -> stack_value_pool.at(left_value).decl_depth else -> 0) < scope_depth && right_holds_task {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"outlives_async_block",
+			"'\{strs.text(stack_value_pool.at(left_value).name)}' outlives the 'async' block this task belongs to — the block waits for its tasks; read the result inside it, or 'let' it from an async value",
+			node_pool.at(node_pool.at(assign_).right_value).start,
+		)
+	}
+	// A closure capturing a task, re-bound: the new binding carries it on.
+	if right_holds_task && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+		mark_holds_async_scoped(
+			stack_value_pool.at(left_value).name,
+			node_pool.at(assign_).right_value,
+			status,
+		)
+	}
+	// Update is_null based on the RHS value (a field's is tracked by path, below)
+	if is_writable_binding(left_value) && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+		const rhs_is_null2 = value_may_be_null(node_pool.at(assign_).right_value, status)
+		stack_value_pool.edit(left_value).is_null = rhs_is_null2 || false
+	}
+	// The same for a field path, now that the right side's type is known.
+	if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access && value_may_be_null(
+		node_pool.at(assign_).right_value,
+		status,
+	) {
+		const path = expr_to_string(node_pool.at(assign_).left_value)
+		if has_text(path) {
+			status_pool.edit(status).null_paths = dicts.add_id(
+				dicts.duplicate(status_pool.at(status).null_paths),
+				strs.place(path),
+			) as int32
+		}
+	}
+	// Make sure that the types match
+	// * If this is a variable, it's the variable itself e.g. for `x = 5` we would
+	//   check that the types of `x` and `5` match
+	// * If this is an access, it's the field target e.g. for `person.address.zip
+	//   = 1234` we would check that the types of `zip` and `1234` match
+	//if (left_value)
+	// Function-typed reassignment (`f = gt10`, or a lambda `r.f = (x) => …`):
+	// the LHS is a func value whose declared signature lives on the StackValue
+	// (func_params) or on the struct field; the RHS is either a bare function
+	// name whose type_from_value is the opaque `func` marker, or a lambda
+	// whose signature was merged in above. Skip the plain name equality check
+	// (the signature compatibility is validated here) and only verify the
+	// function shape.
+	const lhs_func_params = (if stack_value_pool.at(lhs_value).func_params != 0 -> (stack_value_pool.at(lhs_value).func_params as int) else -> (params_return_type_rec_pool.at(lambda_signature).params as int))
+	const rhs_is_func_marker = (type_pool.at(type_from_value_node(
+		node_pool.at(assign_).right_value,
+		status,
+	)).name as int) == N_func
+	const rhs_is_lambda = (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_func
+	const rhs_value_name = (if (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(assign_).right_value as int)).value_text).copy() else -> NO_STR.copy())
+	const rhs_is_func_binding = !(!has_text(rhs_value_name)) && stack_value_pool.at(check_assignment_node__find_last_6(
+		status_pool.at(status).values,
+		strs.find_place(rhs_value_name),
+	)).func_params != 0
+	if lhs_func_params != 0 && (rhs_is_func_marker || rhs_is_lambda || rhs_is_func_binding) {
+		if !rhs_is_lambda && !rhs_is_func_binding {
+			const rhs_is_call = (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_func_call || ((node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(assign_).right_value as int)).access as int)).node_type as int) == N_access_func)
+			switch {
+				case rhs_is_call {
+				}
+				case (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) != N_value {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"expected_function_name",
+						"Expected a function name",
+						node_pool.at(node_pool.at(assign_).right_value).start,
+					)
+				}
+				case _ {
+					// Stamp the resolution: the build materializes the closure
+					// descriptor at this value site (CLOSURE.md).
+					// (A local or parameter of the same name holds its own.)
+					const int rhs_name = node_pool.at((node_pool.at(assign_).right_value as int)).value_text
+					const rhs_fn = check_assignment_node__find_last_7(
+						status_pool.at(status).functions,
+						rhs_name,
+					)
+					if rhs_fn != 0 && !check_assignment_node__some(
+						status_pool.at(status).values,
+						rhs_name,
+					) {
+						set_resolved_function(node_pool.at(assign_).right_value, rhs_fn)
+					}
+				}
+			}
+		}
+		// Arity + parameter types + result must match the declared signature
+		// (lambda params were merged from it above, so inferred parts compare
+		// equal).
+		check_func_argument_signature(
+			mixed.object(
+				make_func_params_func_return_type_rec_func_params_func_return_type(
+					func_params = lhs_func_params,
+					func_return_type = (if stack_value_pool.at(lhs_value).func_return_type != 0 -> (stack_value_pool.at(lhs_value).func_return_type as int) else -> (params_return_type_rec_pool.at(lambda_signature).return_type as int)),
+				),
+				REC_FUNC_PARAMS_FUNC_RETURN_TYPE_REC,
+			),
+			node_pool.at(assign_).right_value,
+			status,
+			node_pool.at(node_pool.at(assign_).right_value).start,
+		)
+	} else {
+		// BASE↔CASE enum conversion (PERF_PLAN item 13(3)): stamp the
+		// direction and skip the plain type check — the backends emit the
+		// conversion (a temp + prefix copy + move-zero of the source;
+		// `base_to_case` adds the runtime tag check and panics on variant
+		// mismatch).
+		const assign_lhs_type_ = type_from_value_node(node_pool.at(assign_).left_value, status)
+		lift_literal_arms(node_pool.at(assign_).right_value, assign_lhs_type_)
+		const assign_rhs_type_ = type_from_value_node(node_pool.at(assign_).right_value, status)
+		const conversion_direction = case_base_conversion_direction(
+			strs.text(type_pool.at(assign_lhs_type_).name),
+			strs.text(type_pool.at(assign_rhs_type_).name),
+			status,
+		)
+		if conversion_direction == "case_to_base" {
+			put_node_enum_case_conversion(
+				assign_,
+				make_direction_rec_direction(direction = strs.place(conversion_direction)),
+			)
+		} else {
+			check_type_and_value_match(
+				type_from_value_node(node_pool.at(assign_).left_value, status),
+				type_from_value_node(node_pool.at(assign_).right_value, status),
+				coercion_value(
+					node_pool.at(assign_).right_value,
+					status,
+					type_from_value_node(node_pool.at(assign_).left_value, status),
+				),
+				status,
+				node_pool.at(node_pool.at(assign_).right_value).start,
+				"assignment",
+			)
+		}
+	}
+	// A view-typed field store (`line.text = doc.slice(0, 5)`): the instance
+	// now carries a non-mv borrow rooted at the RHS's owner. Record it on
+	// the ROOT variable of the access chain so escape checks (return /
+	// outer-scope assignment) and source-mutation invalidation see the whole
+	// instance's dependencies. Also rejects reading a view field whose source
+	// was mutated — a fresh store here re-points (and un-stales) the field.
+	if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(assign_).left_value as int)).access as int)).node_type as int) == N_access_field {
+		const int lhs_access = node_pool.at(assign_).left_value
+		const int lhs_field = node_pool.at(lhs_access).access
+		switch {
+			case type_is_view(node_pool.at(lhs_field).type_) == TRI_TRUE {
+				const located = root_and_path_of(lhs_access)
+				const root = (if root_path_advice_rec_pool.at(located).root != 0 -> strs.text(root_path_advice_rec_pool.at(located).root).copy() else -> root_var_of(node_pool.at(lhs_access).target))
+				const field2 = (if keep_some(
+					ref kept,
+					(if root_path_advice_rec_pool.at(located).path != 0 -> strs.join(
+						root_path_advice_rec_pool.at(located).path,
+						".",
+					) else -> NO_STR),
+				) -> kept.copy() else -> strs.text(node_pool.at(lhs_field).name).copy())
+				const infos = view_source_borrows(node_pool.at(assign_).right_value, status)
+				const lent_infos = LentDict(id = infos)
+				const holder_ = current_ref_param__find_last(
+					status_pool.at(status).values,
+					strs.find_place(root),
+				)
+				if holder_ != 0 {
+					note_retaken(holder_, status, strs.place(field2))
+				}
+				if holder_ != 0 {
+					check_views_outlive(holder_, infos, assign_, status)
+				}
+				if dicts.size(infos) != 0 {
+					merge_view_borrows_into_var(
+						strs.find_place(root),
+						infos,
+						status,
+						make_field_sources_unattributed_rec_field(field = strs.place(field2)),
+					)
+				} else {
+					// Re-pointing from an unconditional source (a literal / const)
+					// re-points exactly this field — sibling staleness survives.
+					refresh_view_field(strs.find_place(root), strs.find_place(field2), status)
+				}
+			}
+			case has_name(type_pool.at((node_pool.at(lhs_field).type_ as int)).name) && struct_has_view_fields(
+				type_pool.at((node_pool.at(lhs_field).type_ as int)).name,
+				status,
+			) {
+				// An EMBEDDED view-carrying struct store (`o.inner = inner`, where
+				// Inner declares `view` fields): the outer instance now carries
+				// the value's borrows transitively. Merge the stored value's
+				// recorded owners into the root so escape checks and
+				// source-mutation invalidation cover the whole instance.
+				const located2 = root_and_path_of(lhs_access)
+				const held = held_views(node_pool.at(assign_).right_value, status)
+				const holder_2 = field_sources__find_last(status_pool.at(status).values, located2)
+				if holder_2 != 0 {
+					check_views_outlive(holder_2, held_views_pool.at(held).owners, assign_, status)
+				}
+				store_held_views(
+					root_path_advice_rec_pool.at(located2).root,
+					(if root_path_advice_rec_pool.at(located2).path != 0 -> strs.join(
+						root_path_advice_rec_pool.at(located2).path,
+						".",
+					) else -> NO_STR),
+					held,
+					status,
+				)
+			}
+		}
+		if type_is_view(node_pool.at(lhs_field).type_) != TRI_TRUE && field_can_displace(
+			node_pool.at(lhs_field).type_,
+			status,
+		) {
+			invalidate_borrows_of_store(status, lhs_access)
+		}
+	}
+	// Reject reading a view field whose source was mutated is handled in
+	// check_access_node; the LHS read above is exempt as an assignment target.
+	// Reject byte-copying a struct that transitively owns heap resources from
+	// another variable — both variables would free the same backing data
+	// (double-free). Use `mv` (`b = mv a`) to transfer ownership or `.copy()`
+	// for a deep copy. A `swap` assignment transfers ownership (the source is
+	// replaced), so it is allowed; fresh allocations (constructors / function
+	// returns) arrive as non-value nodes and are moves, not copies. This mirrors
+	// the declaration-side check so the two copy sites are consistent.
+	// EXCEPTION: a store into an OWNING-TYPED field (`self.art = owned`) is a
+	// TRANSFER — ownership follows the field's type (B5) — so the copy rule
+	// does not apply; the borrow rejection below governs instead.
+	// A null chain ending in an owning field (`r = h?.q`) copies it out.
+	if !is_compound && node_extra_pool.at(assign_).swap_ == 0 {
+		const chain_message = null_chain_field_copy_error(node_pool.at(assign_).right_value, status)
+		if has_text(chain_message) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"null_chain_copies_owning_field",
+				chain_message,
+				node_pool.at(node_pool.at(assign_).right_value).start,
+			)
+		}
+	}
+	const lhs_is_owning_field_store = (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(assign_).left_value as int)).access as int)).node_type as int) == N_access_field && lhs_field_access_owning(
+		node_pool.at(assign_).left_value,
+		status,
+	)
+	// A raw pointer store (`p[i] = v`, unsafe code only) writes the value's
+	// bytes: who owns them afterwards is the unsafe code's own bookkeeping.
+	const lhs_is_raw_store = (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_index && !(!status_pool.at(status).in_unsafe)
+	if !is_compound && node_extra_pool.at(assign_).swap_ == 0 && !lhs_is_owning_field_store && !lhs_is_raw_store && (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value && !node_shared_pool.at(node_pool.at(assign_).right_value).is_moved {
+		// A `ref` source is copied all the same (deref_value_struct).
+		const rhs_type = deref_value_struct(
+			type_from_value_node(node_pool.at(assign_).right_value, status),
+			status,
+		)
+		// D3: a string LITERAL (or null) RHS is a fresh value, not a copy of
+		// an existing binding — the mv-type copy rule must not fire on it.
+		const int raw_place = node_pool.at((node_pool.at(assign_).right_value as int)).value_text
+		const raw = strs.text(raw_place).copy()
+		const fresh_value = raw_place != 0 && ((raw.starts_with("\"") && raw.ends_with("\"")) || raw_place == N_null)
+		if !fresh_value && has_name(type_pool.at(rhs_type).name) && is_owning_struct_type(
+			rhs_type,
+			status,
+		) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_copy_string",
+				(if (type_pool.at(rhs_type).name as int) == N_string -> "cannot copy a string by value — it owns its bytes; use 'mv' to transfer it, or .copy() for a deep copy" else -> "cannot copy '\{strs.text(type_pool.at(rhs_type).name)}' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy"),
+				node_pool.at(node_pool.at(assign_).right_value).start,
+			)
+		}
+	}
+	// `b = mv a` (no swap) transfers ownership: the source `a` is moved and may
+	// not be used again until it is reassigned. (A swap revalidates the source,
+	// so it is not marked; func-call `mv` params are marked in check_function_call.)
+	if (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value && node_shared_pool.at(node_pool.at(assign_).right_value).is_moved {
+		// B3: a bare (non-`mv`) parameter of an owning mv struct type is a
+		// borrow — no ownership transfer out of it is sound, swap or not
+		// (the swap revalidates the callee's copy, not the caller's original).
+		const transfer_error = borrowed_param_transfer_error(
+			enclosing_function_param(
+				status,
+				node_pool.at((node_pool.at(assign_).right_value as int)).value_text,
+			),
+			status,
+		)
+		switch {
+			case has_text(transfer_error) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"borrowed_parameter_transfer",
+					transfer_error,
+					node_pool.at(node_pool.at(assign_).right_value).start,
+				)
+			}
+			case node_extra_pool.at(assign_).swap_ == 0 {
+				// A `ref` alias is not the owner (STRUCT_PLAN_3 §A3.3): `mv` cannot
+				// transfer through it — mv the owner instead.
+				const moved_src = check_assignment_node__find_last_3(
+					status_pool.at(status).values,
+					assign_,
+				)
+				if stack_value_pool.at(moved_src).is_ref_binding {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"mv_of_ref",
+						"'\{strs.text(node_pool.at((node_pool.at(assign_).right_value as int)).value_text)}' is a ref — mv the owner instead",
+						node_pool.at(node_pool.at(assign_).right_value).start,
+					)
+				} else {
+					// R3: a frozen root (borrowed by a spawned task until the `async`
+					// block exits) cannot be moved out — the task's alias would dangle.
+					const unused8 = enforce_root_not_frozen(
+						strs.text(node_pool.at((node_pool.at(assign_).right_value as int)).value_text).copy(),
+						status,
+						node_pool.at(node_pool.at(assign_).right_value).start,
+					)
+					move_variable(
+						strs.text(node_pool.at((node_pool.at(assign_).right_value as int)).value_text).copy(),
+						status,
+					)
+				}
+			}
+		}
+	}
+	// A func local keeps its ownership stamps current across assignments:
+	// the backends free a displaced closure only for a local that owns what
+	// it holds and never borrows (DeclarationNode.closure_owner).
+	if stack_value_pool.at(lhs_value).closure_decl != 0 && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && !has_name(assignment_node_pool.at(assign_).operator) {
+		const int rhs2 = node_pool.at(assign_).right_value
+		const rhs_owned = (node_pool.at(rhs2).node_type as int) == N_func_call || (node_pool.at(rhs2).node_type as int) == N_access || value_owns_closure(
+			rhs2,
+			status,
+		)
+		assignment_node_pool.edit(assign_).closure_decl = ((stack_value_pool.at(lhs_value).closure_decl as int)) as int32
+		assignment_node_pool.edit(assign_).closure_rhs_owned = rhs_owned
+		// What the local holds from here on: a borrowed value isn't its to
+		// move on (`var k = g` copies it, and neither frees it).
+		stack_value_pool.edit(lhs_value).owns_closure = rhs_owned
+		if rhs_owned {
+			declaration_node_pool.edit(stack_value_pool.at(lhs_value).closure_decl).closure_owner = true
+			// Given a new closure after a move out: track ownership at run
+			// time (DeclarationNode.closure_reinit).
+			if reinit_after_move {
+				declaration_node_pool.edit(stack_value_pool.at(lhs_value).closure_decl).closure_reinit = true
+			}
+		}
+		if borrows_closure(rhs2, status) {
+			declaration_node_pool.edit(stack_value_pool.at(lhs_value).closure_decl).closure_borrower = true
+		}
+	}
+	// A capturing closure is MOVE-ONLY (CLOSURE.md Phase 2c): assigning it
+	// (to a local or a func-typed field) transfers the heap descriptor, so the
+	// source local is invalidated. Mark the RHS as moved so the backends don't
+	// also free the donor.
+	if (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value {
+		const rhs_sv = check_assignment_node__find_last_3(status_pool.at(status).values, assign_)
+		if stack_value_pool.at(rhs_sv).owns_closure {
+			node_shared_pool.edit(node_pool.at(assign_).right_value).is_moved = true
+			move_variable(
+				strs.text(node_pool.at((node_pool.at(assign_).right_value as int)).value_text).copy(),
+				status,
+			)
+		}
+	}
+	// Check field constraints on assignment (e.g. foo.x = value where x has a constraint)
+	if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access {
+		const int access = node_pool.at(assign_).left_value
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+			const int field_access_ = node_pool.at(access).access
+			const target_type2 = type_from_value_node(node_pool.at(access).target, status)
+			const struct_2 = list_last(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at(target_type2).name,
+			))
+			const field3 = readonly_field_on_path__find(
+				node_extra_pool.at(struct_2).fields,
+				field_access_,
+			)
+			// Write access for `const` / `readonly` fields:
+			//  - `const`: immutable to Nomen code (a raw `#arch` body may still
+			//    initialize one, as Array.length does), so every AST assignment
+			//    is an error. A `view` field is normalized to `declaration:
+			//    "const"` but stays re-pointable, so it is exempt.
+			//  - `readonly`: assignable only from within the declaring
+			//    struct/class's own methods — its body, `extend`s, and
+			//    monomorphized clones (`func.scope` names the owner).
+			const is_const_field = (node_pool.at(field3).declaration as int) == N_const && !declaration_node_pool.at(field3).is_view_keyword
+			if field3 != 0 && (is_const_field || declaration_node_pool.at(field3).is_readonly) {
+				if is_const_field {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_assign_const",
+						"Cannot assign to const field: \{strs.text(node_pool.at(field_access_).name)}",
+						node_pool.at(field_access_).start,
+					)
+					return false
+				}
+				if !inside_declaring_type(struct_2, status) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_assign_readonly",
+						"Cannot assign to readonly field '\{strs.text(node_pool.at(field_access_).name)}' from outside \{(if node_pool.at(struct_2).name != 0 -> strs.text(node_pool.at(struct_2).name).copy() else -> "its declaring type")}",
+						node_pool.at(field_access_).start,
+					)
+					return false
+				}
+			}
+			// Assigning a field nested inside a readonly one (`obj.ro.inner = 1`)
+			// writes the readonly field's storage too.
+			const readonly_segment = readonly_field_on_path(node_pool.at(access).target, status)
+			if readonly_segment != 0 {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_assign_readonly",
+					"Cannot assign to readonly field '\{strs.text(readonly_segment_pool.at(readonly_segment).field)}' from outside \{strs.text(readonly_segment_pool.at(readonly_segment).struct_name)}",
+					readonly_segment_pool.at(readonly_segment).start,
+				)
+				return false
+			}
+			// Owning fields take ownership of their instance — a CLASS field
+			// (`mv T f`) or an OWNING-STRUCT-typed field (`var T f`, B5:
+			// ownership follows the field's type). Storing a BORROWED
+			// reference (a non-`mv` parameter, a field / container borrow,
+			// or an object alias) would let the field's destroy free an
+			// instance its real owner frees too — double free on both
+			// backends. Owner-carrying values stay legal and are the
+			// established idiom: a fresh constructor/call (non-value RHS), an
+			// explicit `mv`, a `mv` parameter, or an owned local
+			// (`var TreeNode l = create_tree(...); node.left = l` — the
+			// backends implicitly mv the local into the field).
+			const field_is_owning_class = field3 != 0 && ((node_pool.at(field3).declaration as int) == N_mv || is_owning_struct_type(
+				node_pool.at(field3).type_,
+				status,
+			)) && !(!has_name(type_pool.at((node_pool.at(field3).type_ as int)).name)) && type_is_array(node_pool.at(field3).type_) != TRI_TRUE && (is_class_type(type_pool.at((node_pool.at(field3).type_ as int)).name, status) || is_owning_struct_type(node_pool.at(field3).type_, status))
+			if field_is_owning_class && (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value && !node_shared_pool.at(node_pool.at(assign_).right_value).is_moved && node_extra_pool.at(assign_).swap_ == 0 {
+				const int src_name2_place = node_pool.at((node_pool.at(assign_).right_value as int)).value_text
+				const src_name2 = strs.text(src_name2_place).copy()
+				const src_sv3 = (if regexes.test(
+					regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+					src_name2,
+				) -> check_assignment_node__find_last_5(status_pool.at(status).values, src_name2_place) else -> 0)
+				if src_sv3 != 0 {
+					// A parameter is a borrow unless declared `mv`; resolve it
+					// off the enclosing FunctionNode (a `mv T p` parses with
+					// declaration "var" + ParameterNode.is_moved). Locals carry
+					// their borrow/alias status on the scope value.
+					const enclosing_func = enclosing_function_param__find_last(status_pool.at(status).stack)
+					const src_param = check_assignment_node__find(
+						node_shared_pool.at(enclosing_func).params,
+						src_name2_place,
+					)
+					const src_is_borrow = (src_param != 0 && !node_shared_pool.at(src_param).is_moved) || !(!has_name(stack_value_pool.at(src_sv3).borrowed_from)) || !(!has_name(stack_value_pool.at(src_sv3).class_alias_of))
+					if src_is_borrow {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"cannot_store_mv",
+							"cannot store '\{src_name2}' into mv field '\{strs.text(node_pool.at(field_access_).name)}' — the field takes ownership of a borrowed value; take a fresh instance, declare the parameter 'mv', or pass it with 'mv'",
+							node_pool.at(node_pool.at(assign_).right_value).start,
+						)
+					} else {
+						// The ownership-spelling rule, store side: an owned local
+						// transferred into the field is a MOVE (the backends
+						// suppress the local's cleanup, so later reads are
+						// use-after-mv) — the transfer must be spelled, matching
+						// the call-site rule a `mv` parameter demands. The bare
+						// store used to move the donor silently; it is now the
+						// error, and `field = mv local` is the spelling. (A swap
+						// store exchanges — the donor is revalidated, not moved —
+						// and a fresh call/literal RHS owns nothing to surrender,
+						// so neither takes the marker.) Quick fix: insert `mv `
+						// before the donor identifier.
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"owning_field_store_needs_mv",
+							"storing '\{src_name2}' into owning field '\{strs.text(node_pool.at(field_access_).name)}' moves it — write '\{strs.text(node_pool.at(field_access_).name)} = mv \{src_name2}' to spell the transfer",
+							node_pool.at(node_pool.at(assign_).right_value).start,
+							make_quick_fix_7(
+								title = strs.place("Insert 'mv' — write '\{strs.text(node_pool.at(field_access_).name)} = mv \{src_name2}'"),
+								param_start = node_pool.at(node_pool.at(assign_).right_value).start,
+								insert_offset = node_pool.at(node_pool.at(assign_).right_value).start,
+								insert_text = N_3013,
+							),
+						)
+					}
+				}
+			}
+			if (type_pool.at((node_pool.at(field3).type_ as int)).name as int) == N_func {
+				const target_struct_node = list_last(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at(target_type2).name,
+				))
+				// An OWNING struct is move-only — the descriptor moves with the
+				// struct and is never shared — so a capturing closure in its
+				// func field is sound. Only a COPYABLE value struct shares.
+				if target_struct_node != 0 && !node_extra_pool.at(target_struct_node).is_class && !node_extra_pool.at(target_struct_node).is_owning && value_owns_closure(
+					node_pool.at(assign_).right_value,
+					status,
+				) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"capturing_closure_in_value_struct",
+						"cannot store a capturing closure in func field '\{strs.text(node_pool.at(field_access_).name)}' of value struct '\{strs.text(type_pool.at(target_type2).name)}' — value structs are copyable and would share the descriptor; declare the struct `mv` instead",
+						node_pool.at(node_pool.at(assign_).right_value).start,
+					)
+					return false
+				}
+			}
+		}
+	}
+	const rhs_type2 = type_from_value_node(node_pool.at(assign_).right_value, status)
+	// STRUCT_PLAN_3 B2/T2: `Box<T>` is mv — a bare binding copy shares
+	// the pointee across two owners (double-free). Require `mv`.
+	if (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_value && !node_shared_pool.at(node_pool.at(assign_).right_value).is_moved && node_extra_pool.at(assign_).swap_ == 0 && !lhs_is_raw_store && is_box_type(
+		type_pool.at(rhs_type2).name,
+		status_pool.at(status).structs,
+	) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_copy_box",
+			"cannot copy '\{strs.text(type_pool.at(rhs_type2).name)}' by value — a Box owns its pointee; use mv",
+			node_pool.at(node_pool.at(assign_).right_value).start,
+		)
+		status_pool.edit(status).is_assignment_target = false
+		return false
+	}
+	const rhs_is_field_access = (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(assign_).right_value as int)).access as int)).node_type as int) == N_access_field
+	if rhs_is_field_access && has_name(type_pool.at(rhs_type2).name) {
+		switch {
+			case is_class_type(type_pool.at(rhs_type2).name, status) {
+				// An instance-typed field (the class-tier naming persists for the
+				// heap-instance tier — Box pointees) is a borrowed reference owned
+				// by its parent; extracting it requires mv+swap so the parent's
+				// slot is revalidated.
+				if node_extra_pool.at(assign_).swap_ == 0 {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_assign_mv",
+						"cannot assign mv field '\{strs.text(type_pool.at(rhs_type2).name)}' from another owner, use mv with swap",
+						node_pool.at(node_pool.at(assign_).right_value).start,
+					)
+				}
+			}
+			case !assignment_node_pool.at(assign_).synthesized_copy_store && !access_field_node_pool.at(node_pool.at((node_pool.at(assign_).right_value as int)).access).generic_unwrap && is_owning_struct_type_requiring_move(
+				rhs_type2,
+				status,
+			) {
+				// A mv struct field cannot be byte-copied out (double-free); mv
+				// it out with a swap that revalidates the field. A string-only mv
+				// struct (e.g. a tuple with a string field) is a sound borrow instead.
+				// The swap form (`f1.f = f2.f swap <replacement>`) revalidates the
+				// SOURCE field — the read is the transfer's half, not a copy.
+				switch {
+					case !node_shared_pool.at(node_pool.at(assign_).right_value).is_moved && node_extra_pool.at(assign_).swap_ == 0 {
+						const field_name = strs.text(node_pool.at((node_pool.at((node_pool.at(assign_).right_value as int)).access as int)).name).copy()
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"cannot_copy_owning_field",
+							"cannot copy '\{strs.text(type_pool.at(rhs_type2).name)}' out of field '\{field_name}' by value — it owns heap resources; use 'mv ... swap <replacement>'\{(if (type_pool.at(rhs_type2).name as int) == N_string -> ", or .copy() for a deep copy" else -> "")}",
+							node_pool.at(node_pool.at(assign_).right_value).start,
+						)
+					}
+					case node_extra_pool.at(assign_).swap_ == 0 {
+						const partial = check_partial_move(
+							node_pool.at(assign_).right_value,
+							status,
+						)
+						switch {
+							case error_rec_pool.at(partial).error_ != 0 {
+								const int parts_ = error_rec_pool.at(partial).error_
+								const code_ = code_message_rec_pool.at(parts_).code.copy()
+								const message2 = code_message_rec_pool.at(parts_).message.copy()
+								add_error(
+									mixed.object(status, REC_STATUS),
+									code_,
+									message2,
+									node_pool.at(node_pool.at(assign_).right_value).start,
+								)
+							}
+							case partial == 0 {
+								add_error(
+									mixed.object(status, REC_STATUS),
+									"mv_field_needs_swap",
+									"mv out of a field requires a swap to revalidate it",
+									node_pool.at(node_pool.at(assign_).right_value).start,
+								)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	// A string variable that holds a borrow, re-pointed from an inner scope at
+	// a `ref out` result that may lend a temporary argument (`at_or`'s
+	// fallback): the temporary dies with the inner scope, the variable
+	// doesn't. (An owning variable takes a copy instead, so it is fine.)
+	if node_extra_pool.at(assign_).swap_ == 0 && !has_name(assignment_node_pool.at(assign_).operator) && stack_value_pool.at(left_value).borrowed_from != 0 && (type_pool.at((stack_value_pool.at(left_value).type_ as int)).name as int) == N_string && type_is_array(stack_value_pool.at(left_value).type_) != TRI_TRUE && stack_value_pool.at(left_value).decl_depth != NO_INT && stack_value_pool.at(left_value).decl_depth < status_pool.at(status).scope_depth && lends_temporary(node_pool.at(assign_).right_value) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"borrow_temporary_freed",
+			"'\{strs.text(stack_value_pool.at(left_value).name)}' would borrow a temporary that is freed at the end of this block --> '.copy()' the value",
+			node_pool.at(node_pool.at(assign_).right_value).start,
+		)
+	}
+	// Borrow-lifetime check: a borrowed class reference (a variable that holds
+	// a borrow) may not be assigned to a variable declared in an outer scope —
+	// that would let the borrow outlive the instance it points into. To mv
+	// ownership out, use `mv` (with swap). Within the same/inner scope the
+	// target simply becomes a borrow too.
+	if node_extra_pool.at(assign_).swap_ == 0 && (stack_value_pool.at(left_value).declaration as int) == N_var {
+		const is_whole = (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value
+		const is_view = type_is_view(type_from_value_node(
+			node_pool.at(assign_).left_value,
+			status,
+		)) == TRI_TRUE
+		const holds_views = is_whole && !is_view && type_can_carry_view_borrow(
+			stack_value_pool.at(left_value).type_,
+			status,
+		)
+		const held2 = held_views(
+			(if holds_views -> (node_pool.at(assign_).right_value as int) else -> 0),
+			status,
+		)
+		var brief1 = LentInts(id = 0)
+		var brief2 = LentInts(id = 0)
+		var brief3 = LentInts(id = 0)
+		const rhs_borrow_depth = deepest(brief3.hold(ints.extend(
+			ints.with(
+				ints.new(),
+				value_borrow_depth(node_pool.at(assign_).right_value, status, is_view),
+			),
+			brief2.hold(ints.from_list(check_assignment_node__map(
+				ints.to_list(brief1.hold(dict_values(held_views_pool.at(held2).owners))),
+				status,
+			))),
+		)))
+		const escapes = rhs_borrow_depth != NO_INT && stack_value_pool.at(left_value).decl_depth != NO_INT && stack_value_pool.at(left_value).decl_depth < rhs_borrow_depth
+		// (A string variable declared as a borrow stays one; others copy.)
+		const keeps_borrow = is_view || stack_value_pool.at(left_value).borrowed_from != 0
+		switch {
+			case escapes && (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_func_call && dicts.size(held_views_pool.at(held2).owners) != 0 {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"borrow_escapes_scope_constructed",
+					"borrow escapes its scope — the constructed value would outlive its 'view' source",
+					node_pool.at(node_pool.at(assign_).right_value).start,
+				)
+			}
+			case escapes {
+				const int parts_2 = node_pool.at(assign_).right_value
+				const start = node_pool.at(parts_2).start
+				const code_2 = "borrow_escapes_scope_use"
+				// (check_views_outlive may have said so.)
+				const is_reported = check_assignment_node__some_2(
+					status_pool.at(status).errors,
+					code_2,
+					start,
+				)
+				if !is_reported {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						code_2,
+						"borrow escapes its scope — use 'mv' (with swap) to transfer ownership",
+						node_pool.at(node_pool.at(assign_).right_value).start,
+					)
+				}
+			}
+			case is_whole {
+				var brief4 = LentInts(id = 0)
+				const edges = (if rhs_borrow_depth != NO_INT || (keeps_borrow && lends_result(
+					node_pool.at(assign_).right_value,
+					status,
+				)) -> borrowed_edges(node_pool.at(assign_).right_value, status, is_view) else -> brief4.hold(ints.new()))
+				// The new value is a fresh borrow of its own owners, or none.
+				stack_value_pool.edit(left_value).borrow_depth = rhs_borrow_depth
+				var brief5 = LentInts(id = 0)
+				set_edges(left_value, brief5.hold(check_assignment_node__filter(edges, left_value)))
+				stack_value_pool.edit(left_value).borrow_invalidated = false
+				stack_value_pool.edit(left_value).invalidated_by = 0
+			}
+			case rhs_borrow_depth != NO_INT {
+				// (A store through a borrow, `e.fuel = 3`, leaves it one.)
+				var brief6 = LentInts(id = 0)
+				stack_value_pool.edit(left_value).borrow_depth = deepest(brief6.hold(ints.list(
+					stack_value_pool.at(left_value).borrow_depth,
+					rhs_borrow_depth,
+				)))
+			}
+		}
+		if holds_views {
+			if !escapes {
+				check_views_outlive(left_value, held_views_pool.at(held2).owners, assign_, status)
+			}
+			// Every `view` field was given a new value.
+			const unused9 = dicts.delete_id(
+				held_views_pool.at(held2).owners,
+				stack_value_pool.at(left_value).name,
+			)
+			const from = held_view_fields(held2)
+			const unused10 = with_stack_value_3(
+				left_value,
+				has_view_borrows_view_field_owners_view_field_source_of_rec_pool.at(from).has_view_borrows,
+				has_view_borrows_view_field_owners_view_field_source_of_rec_pool.at(from).view_field_owners,
+				has_view_borrows_view_field_owners_view_field_source_of_rec_pool.at(from).view_field_source_of,
+				has_view_borrows_view_field_owners_view_field_source_of_rec_pool.at(from).view_field_unattributed_owners,
+				has_view_borrows_view_field_owners_view_field_source_of_rec_pool.at(from).view_field_paths,
+			)
+			set_stale_views(stack_value_pool.at(left_value).name, held2, status)
+		}
+	}
+	if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value {
+		note_retaken(left_value, status)
+	}
+	// Record whether a live field/method borrow OR object-level alias of the lhs
+	// exists, so the build can decide between eager reclamation (no reference →
+	// safe to free the old instance immediately, which is what makes loop
+	// reassignment sound) and deferred reclamation (reference present → keep the
+	// old instance alive until that reference's scope ends).
+	if node_extra_pool.at(assign_).swap_ == 0 {
+		assignment_node_pool.edit(assign_).has_live_borrow = check_assignment_node__some_3(
+			status_pool.at(status).values,
+			strs.find_place(left_value_name),
+		)
+	}
+	if node_extra_pool.at(assign_).swap_ != 0 {
+		if (node_pool.at((node_pool.at(assign_).right_value as int)).node_type as int) == N_access {
+			const unused11 = reject_read_only_change(
+				node_pool.at(assign_).right_value,
+				status,
+				node_pool.at(node_pool.at(assign_).right_value).start,
+			)
+			reject_swapped_field(
+				node_pool.at(assign_).right_value,
+				status,
+				node_pool.at(node_pool.at(assign_).right_value).start,
+			)
+		}
+		const unused12 = check_node(node_extra_pool.at(assign_).swap_, status)
+		const left_type = type_from_value_node(node_pool.at(assign_).left_value, status)
+		const swap_type = type_from_value_node(node_extra_pool.at(assign_).swap_, status)
+		check_type_and_value_match(
+			left_type,
+			swap_type,
+			NO_STR,
+			status,
+			node_pool.at(node_extra_pool.at(assign_).swap_).start,
+			"swap",
+		)
+		check_swapped_in(
+			node_pool.at(assign_).right_value,
+			node_extra_pool.at(assign_).swap_,
+			status,
+			node_pool.at(assign_).left_value,
+			(if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value -> (node_pool.at((node_pool.at(assign_).left_value as int)).value_text as int) else -> 0),
+		)
+	}
+	return true
+}
+
+pub func check_assignment_node__find_last = (int list, int assign_, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at((node_pool.at(assign_).left_value as int)).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_assignment_node__find_last_2 = (int list, int lhs_value_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if lhs_value_name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_assignment_node__path_text = (int n, out string) {
+	return (if (node_pool.at(n).node_type as int) == N_access && (node_pool.at((node_pool.at(n).access as int)).node_type as int) == N_access_field -> "\{check_assignment_node__path_text(node_pool.at(n).target)}.\{strs.text(node_pool.at((node_pool.at(n).access as int)).name)}" else -> value_from_value_node(n))
+}
+
+pub func check_assignment_node__find_last_3 = (int list, int assign_, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at((node_pool.at(assign_).right_value as int)).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_assignment_node__find_last_4 = (int list, int left_value_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if left_value_name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_assignment_node__find_last_5 = (int list, int src_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if src_name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_assignment_node__find_last_6 = (int list, int rhs_value_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if rhs_value_name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_assignment_node__find_last_7 = (int list, int rhs_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const f2 = ints.at(list, i)
+		if rhs_name == (node_pool.at(f2).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_assignment_node__some = (int list, int rhs_name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if rhs_name == (stack_value_pool.at(v).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_assignment_node__find = (int list, int src_name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if src_name == (node_pool.at(p).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_assignment_node__map = (List<int> list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const info = list.at_or(i, 0)
+		made.push((if borrow_info_pool.at(info).depth != NO_INT -> borrow_info_pool.at(info).depth else -> status_pool.at(status).scope_depth))
+	}
+	return mv made
+}
+
+pub func check_assignment_node__some_2 = (int list, string code_, int start2, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if compile_error_pool.at(e).code == code_ && compile_error_pool.at(e).start == start2 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_assignment_node__filter = (int list, int left_value, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (borrow_edge_pool.at(e).owner as int) != (stack_value_pool.at(left_value).name as int) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func check_assignment_node__some_4 = (int list, int left_value_name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if left_value_name == (borrow_edge_pool.at(e).owner as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_assignment_node__some_3 = (int list, int left_value_name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		if check_assignment_node__some_4(
+			brief1.hold(edges_of(v)),
+			left_value_name,
+		) || left_value_name == (stack_value_pool.at(v).class_alias_of as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// Returns true iff `value` is a shifted bound `name + N`, `N + name`,
+// `name - N`, or `N - name` for some integer N — i.e. an expression whose
+// flow-sensitive bounds can be derived by shifting `name`'s existing bounds.
+// Used to decide whether to snapshot the LHS's bounds before clearing them.
+// Is this `a.b = ...` assignment's target an OWNING-typed field (a class
+//  field or a mv-struct-typed field, B5)? Such stores TRANSFER — the
+//  copy rule does not apply; the borrow rejection governs instead.
+// The part of `value` an array local can't own, or undefined when it
+//  can own all of it: `null`, an `mv` transfer, a fresh array, or a branch
+//  whose every arm is one of those.
+pub func unownable_array_part = (int value, out int) {
+	const v = ungroup(value)
+	if (node_pool.at(v).node_type as int) == N_value {
+		const ok = (node_pool.at(v).value_text as int) == N_null || !(!node_shared_pool.at(v).is_moved)
+		return (if ok -> 0 else -> v)
+	}
+	if is_branch_expression(v) {
+		const list = collect_expression_branch_values(mixed.node(v))
+		var i = 0
+		while i < list.length; i += 1 {
+			const arm = list.at_or(i, 0)
+			const part = unownable_array_part(mixed.as_node(arm))
+			if part != 0 {
+				return part
+			}
+		}
+		return 0
+	}
+	return (if is_owned_array_call(v) -> 0 else -> v)
+}
+
+// A store into a heap `Array<T>` slot. An array literal becomes a heap temp
+// moved into the slot (`x = mv _param_N`). For an owned LOCAL the store is
+// stamped so the backends free the displaced buffer; its RHS must be a
+// buffer the local can own — a fresh array, an `mv` transfer or `null` —
+// since a plain read would share another owner's buffer (double free).
+pub func check_heap_array_store = (int assign_, int status) {
+	var kept = ""
+	if has_name(assignment_node_pool.at(assign_).operator) || node_extra_pool.at(assign_).swap_ != 0 {
+		return
+	}
+	const slot_type = type_from_value_node(node_pool.at(assign_).left_value, status)
+	if (type_pool.at(slot_type).storage_kind as int) != N_heap_array || type_pool.at(slot_type).is_ref {
+		return
+	}
+	const int rhs = node_pool.at(assign_).right_value
+	// An owned array-valued chain temp (`y = xs?.copy()`) hands its buffer
+	// over: `y = mv _param_N`.
+	if (node_pool.at(rhs).node_type as int) == N_value && value_node_pool.at(rhs).is_owned_chain_temp {
+		put_node_is_moved(rhs, true)
+	}
+	if (node_pool.at(rhs).node_type as int) == N_array {
+		const value_type = type_from_value_node(rhs, status)
+		node_pool.edit(assign_).right_value = hoist_heap_array_literal(
+			rhs,
+			value_type,
+			slot_type,
+			status,
+		) as int32
+	}
+	if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) != N_value {
+		return
+	}
+	const int name_place = node_pool.at((node_pool.at(assign_).left_value as int)).value_text
+	const name = strs.text(name_place).copy()
+	const sv = ultimate_owner__find_last(status_pool.at(status).values, name_place)
+	if sv == 0 || stack_value_pool.at(sv).is_param || type_pool.at(stack_value_pool.at(sv).type_).is_ref {
+		return
+	}
+	const int value = node_pool.at(assign_).right_value
+	const is_null_ = (node_pool.at(value).node_type as int) == N_value && (node_pool.at(value).value_text as int) == N_null
+	// A non-array RHS is the type check's to reject.
+	if type_is_array(type_from_value_node(value, status)) != TRI_TRUE && !is_null_ {
+		return
+	}
+	const part = unownable_array_part(value)
+	if part != 0 {
+		const src = (if keep_text(
+			ref kept,
+			value_from_value_node(part),
+		) -> kept.copy() else -> "the value")
+		const fix_ = (if (node_pool.at(part).node_type as int) == N_value -> "transfer it with `mv \{src}`, or store a copy (`\{src}.copy()`)" else -> "store a copy (`.copy()`)")
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"array_store_shares_buffer",
+			"Storing '\{src}' in the Array<T> variable '\{name}' would share its buffer --> \{fix_}",
+			node_pool.at(part).start,
+		)
+		return
+	}
+	assignment_node_pool.edit(assign_).heap_array_local_store = true
+}
+
+pub func lhs_field_access_owning = (int access, int status, out bool) {
+	const int af = node_pool.at(access).access
+	const target_type = type_from_value_node(node_pool.at(access).target, status)
+	if !has_name(type_pool.at(target_type).name) {
+		return false
+	}
+	const struct_ = lhs_field_access_owning__find_last(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono_type_name(mixed.object(target_type, REC_TYPE))),
+	))
+	const field = lhs_field_access_owning__find(node_extra_pool.at(struct_).fields, af)
+	if field == 0 || !has_name(type_pool.at((node_pool.at(field).type_ as int)).name) || type_is_array(node_pool.at(field).type_) == TRI_TRUE || type_is_view(node_pool.at(field).type_) == TRI_TRUE {
+		return false
+	}
+	return is_class_type(
+		type_pool.at((node_pool.at(field).type_ as int)).name,
+		status,
+	) || is_owning_struct_type(node_pool.at(field).type_, status)
+}
+
+pub func lhs_field_access_owning__find_last = (List<int> list, out int) {
+	var i = list.length - 1
+	while i >= 0; i -= 1 {
+		const s = list.at_or(i, 0)
+		if !node_extra_pool.at(s).is_generic {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func lhs_field_access_owning__find = (int list, int af, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(af).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func is_self_shifted = (int value, int name, out bool) {
+	if (node_pool.at(value).node_type as int) != N_op {
+		return false
+	}
+	const op = value
+	// `a = (a + 1) % n` asks what `a` was, for the sign of the remainder.
+	if (operation_node_pool.at(op).op as int) == N_993 {
+		return true
+	}
+	if (operation_node_pool.at(op).op as int) != N_840 && (operation_node_pool.at(op).op as int) != N_841 {
+		return false
+	}
+	return (is_self_shifted__is_int_literal(node_pool.at(op).left_value) && is_self_shifted__is_name(
+		name,
+		node_pool.at(op).right_value,
+	)) || (is_self_shifted__is_name(name, node_pool.at(op).left_value) && is_self_shifted__is_int_literal(node_pool.at(op).right_value))
+}
+
+pub func is_self_shifted__is_int_literal = (int n, out bool) {
+	return (node_pool.at(n).node_type as int) == N_value && regexes.test(
+		regex(66, "^[+-]?\\d+$", ""),
+		strs.text(node_pool.at(n).value_text),
+	)
+}
+
+pub func is_self_shifted__is_name = (int name, int n, out bool) {
+	return (node_pool.at(n).node_type as int) == N_value && name == (node_pool.at(n).value_text as int)
+}
+
+// Whether the binding named `name` is a `var` (mutable) local or field. Used to
+// enforce STRUCT_PLAN_3 §A3.1: mutation through a `ref` alias requires the
+// aliased source to be `var`. Unknown names are treated as non-var.
+pub func is_var_binding = (int name, int status, out bool) {
+	const sv = ultimate_owner__find_last(status_pool.at(status).values, name)
+	return (stack_value_pool.at(sv).declaration as int) == N_var
+}
+
+// Reject a view stored where it could outlive what it points into.
+pub func check_views_outlive = (int holder_, int infos, int assign_, int status) {
+	if !views_outlived_by(holder_, infos, status) {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"borrow_escapes_scope_use",
+		"borrow escapes its scope — '\{strs.text(stack_value_pool.at(holder_).name)}' may outlive what this view points into; set the field where the source is in scope",
+		node_pool.at(node_pool.at(assign_).right_value).start,
+	)
+}

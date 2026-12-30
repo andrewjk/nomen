@@ -1,0 +1,144 @@
+import System
+import nodes
+import runtime
+
+pub var TEST_NAME = 0
+
+pub func init_check_test_functions = () {
+	TEST_NAME = regex(155, "^(test|bench)_", "")
+}
+
+// Report functions in the entry `*.test.nm` file that look like tests but
+// that `nomen test` can't run (cli/src/discover_tests.ts), so a test with the
+// wrong signature isn't silently skipped. `entry_end` is where the entry
+// file's text stops when what follows it carries no file marker (the editor's
+// joined source).
+pub func check_test_functions = (int root, int status, int entry_end = NO_INT) {
+	const entry_path_place = strs.place_at(root_node_pool.at(root).file_paths, 0)
+	const entry_path = strs.text(entry_path_place).copy()
+	if !(entry_path_place != 0 && entry_path.ends_with(".test.nm")) {
+		return
+	}
+	// Joined source opens the entry with a marker of its own. Take the first:
+	// `nomen test` opens another for the harness it generates.
+	const marked = strs.index_of_place(root_node_pool.at(root).file_paths, entry_path_place, 1)
+	const entry_id = (if marked < 0 -> 0 else -> marked)
+	const int list = node_shared_pool.at(root).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		switch {
+			case (node_pool.at(node).node_type as int) == N_func {
+				const func_ = node
+				if check_test_functions__in_entry(entry_id, entry_end, func_) {
+					check_test_function(func_, status)
+				}
+			}
+			case (node_pool.at(node).node_type as int) == N_struct {
+				const struct_ = node
+				const int list2 = node_extra_pool.at(struct_).functions
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const method = ints.at(list2, i2)
+					if check_test_functions__in_entry(entry_id, entry_end, method) {
+						check_test_method(struct_, method, status)
+					}
+				}
+			}
+		}
+	}
+}
+
+pub func check_test_functions__in_entry = (int entry_id, int entry_end, int func_, out bool) {
+	return node_shared_pool.at(func_).file_id == entry_id && !function_node_pool.at(func_).is_specialization && (entry_end == NO_INT || node_pool.at(func_).start < entry_end)
+}
+
+pub func check_test_function = (int func_, int status) {
+	const named_ = regexes.test(TEST_NAME, strs.text(node_pool.at(func_).name))
+	const is_pub = (node_shared_pool.at(func_).visibility as int) == N_pub
+	const only_tester = ints.length(node_shared_pool.at(func_).params) == 1 && takes_tester(func_)
+	if !named_ && !(is_pub && only_tester) {
+		return
+	}
+	const problem = signature_problem(func_)
+	// Without `pub`, only a function that is otherwise a test counts: anything
+	// else is a helper.
+	if (if is_pub -> !has_text(problem) else -> has_text(problem)) {
+		return
+	}
+	const fix_ = (if is_pub -> "if it's a helper, remove 'pub'" else -> "if it's a helper, rename it")
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"test_function_signature",
+		"'\{strs.text(node_pool.at(func_).name)}' won't run as a test because \{(if problem != NO_STR -> problem.copy() else -> "it isn't 'pub'")} --> a test is 'pub func \{strs.text(node_pool.at(func_).name)} = (ref Tester t)'; \{fix_}",
+		node_pool.at(func_).start,
+	)
+}
+
+pub func check_test_method = (int struct_, int func_, int status) {
+	if (node_shared_pool.at(func_).visibility as int) != N_pub || !regexes.test(
+		TEST_NAME,
+		strs.text(node_pool.at(func_).name),
+	) || !takes_tester(func_) {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"test_function_signature",
+		"'\{strs.text(node_pool.at(struct_).name)}.\{strs.text(node_pool.at(func_).name)}' won't run as a test because it's a method --> declare it at file scope; if it's a helper, rename it",
+		node_pool.at(func_).start,
+	)
+}
+
+pub func takes_tester = (int func_, out bool) {
+	return takes_tester__some(node_shared_pool.at(func_).params)
+}
+
+pub func takes_tester__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_Tester {
+			return true
+		}
+	}
+	return false
+}
+
+// Why the test runner can't call `func`, or undefined when it can.
+pub func signature_problem = (int func_, out string) {
+	const tester = signature_problem__find(node_shared_pool.at(func_).params)
+	if tester == 0 {
+		return "it doesn't take a Tester"
+	}
+	if ints.length(node_shared_pool.at(func_).params) > 1 {
+		return "it takes other parameters"
+	}
+	if !type_pool.at(node_pool.at(tester).type_).is_ref {
+		return "its Tester isn't a 'ref'"
+	}
+	if type_pool.at(node_pool.at(tester).type_).is_nullable || type_is_array(node_pool.at(tester).type_) == TRI_TRUE || node_shared_pool.at(tester).constraint != 0 {
+		return "its parameter isn't a plain 'ref Tester'"
+	}
+	if strs.length(node_shared_pool.at(func_).type_params) != 0 {
+		return "it's generic"
+	}
+	if function_node_pool.at(func_).return_type_start != NO_INT {
+		return "it returns a value"
+	}
+	if node_extra_pool.at(func_).spawn_of != NO_INT {
+		return "a '#for' generates it, which the test runner can't see"
+	}
+	return NO_STR.copy()
+}
+
+pub func signature_problem__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_Tester {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

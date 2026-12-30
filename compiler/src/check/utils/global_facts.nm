@@ -1,0 +1,888 @@
+import System
+import nodes
+import runtime
+
+pub var SCALARS__global_facts = 0
+
+pub func init_global_facts = () {
+	SCALARS__global_facts = regex(
+		70,
+		"^(?:bool|char|byte|u?int(?:8|16|32|64)?|float(?:32|64)?)$",
+		"",
+	)
+}
+
+// A global can change behind a function's back: any call may reach a function
+// that writes it. What is known of a global (bounds, null checks, divisors,
+// borrows into it) is dropped at each call that may write it, and a function
+// starts out knowing nothing of a global that something else writes. A call
+// that waits lets other tasks run, so it may change what any of them writes.
+pub func applies = (int status, out bool) {
+	return (node_shared_pool.at((status_pool.at(status).current_function as int)).is_library as int) != TRI_TRUE && has_mutable_globals(status)
+}
+
+// Those of the program's mutable globals called one of `names` that nothing here shadows.
+pub func mutable_globals = (Dict names_, int status, mv out Dict) {
+	var found_ = Dict()
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if names_.has_id(stack_value_pool.at(v).name) {
+			found_.set_id(stack_value_pool.at(v).name, v)
+		}
+	}
+	const list2 = found_.value_list()
+	var i2 = 0
+	while i2 < list2.length; i2 += 1 {
+		const v2 = list2.at_or(i2, 0)
+		if !is_mutable_global(v2, status) {
+			const unused2 = found_.delete_id(stack_value_pool.at(v2).name)
+		}
+	}
+	return mv found_
+}
+
+// Every name that something known of a value mentions, or that one borrows from.
+pub func names_known = (int status, mv out Dict) {
+	var names_ = Dict()
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if stack_value_pool.at(v).upper_bound_exprs != 0 {
+			names_known__read(
+				ref names_,
+				mixed.strs(stack_value_pool.at(v).upper_bound_exprs, KIND_TEXT),
+			)
+		}
+		if stack_value_pool.at(v).lower_bound_exprs != 0 {
+			names_known__read(
+				ref names_,
+				mixed.strs(stack_value_pool.at(v).lower_bound_exprs, KIND_TEXT),
+			)
+		}
+		if stack_value_pool.at(v).upper_bound_inclusive_exprs != 0 {
+			names_known__read(
+				ref names_,
+				mixed.strs(stack_value_pool.at(v).upper_bound_inclusive_exprs, KIND_TEXT),
+			)
+		}
+		if stack_value_pool.at(v).lower_bound_inclusive_exprs != 0 {
+			names_known__read(
+				ref names_,
+				mixed.strs(stack_value_pool.at(v).lower_bound_inclusive_exprs, KIND_TEXT),
+			)
+		}
+		if has_name(stack_value_pool.at(v).upper_bound_expr) {
+			names_known__read(ref names_, mixed.text_at(stack_value_pool.at(v).upper_bound_expr))
+		}
+		if has_name(stack_value_pool.at(v).lower_bound_expr) {
+			names_known__read(ref names_, mixed.text_at(stack_value_pool.at(v).lower_bound_expr))
+		}
+		if has_name(stack_value_pool.at(v).alias_of) {
+			names_known__read(ref names_, mixed.text_at(stack_value_pool.at(v).alias_of))
+		}
+		if has_name(stack_value_pool.at(v).defined_as) {
+			names_known__read(ref names_, mixed.text_at(stack_value_pool.at(v).defined_as))
+		}
+		if stack_value_pool.at(v).path_bounds != 0 {
+			const int list2 = stack_value_pool.at(v).path_bounds
+			var entry = dicts.next(list2, -1)
+			while entry >= 0; entry = dicts.next(list2, entry) {
+				const path = dicts.key_id(list2, entry)
+				const bounds = dicts.value(list2, entry)
+				names_known__read(ref names_, mixed.text_at(path))
+				names_known__read(
+					ref names_,
+					mixed.strs(path_bounds_pool.at(bounds).upper, KIND_TEXT),
+				)
+				names_known__read(
+					ref names_,
+					mixed.strs(path_bounds_pool.at(bounds).lower, KIND_TEXT),
+				)
+				names_known__read(
+					ref names_,
+					mixed.strs(path_bounds_pool.at(bounds).upper_inclusive, KIND_TEXT),
+				)
+				names_known__read(
+					ref names_,
+					mixed.strs(path_bounds_pool.at(bounds).lower_inclusive, KIND_TEXT),
+				)
+			}
+		}
+		if stack_value_pool.at(v).disjoint_with != 0 {
+			const int list3 = stack_value_pool.at(v).disjoint_with
+			var entry2 = dicts.next(list3, -1)
+			while entry2 >= 0; entry2 = dicts.next(list3, entry2) {
+				const name = dicts.key_id(list3, entry2)
+				names_.add_id(name)
+			}
+		}
+		if has_name(stack_value_pool.at(v).borrowed_from) {
+			const list4 = edges_of(v)
+			const lent_list4 = LentInts(id = list4)
+			var i2 = 0
+			while i2 < ints.length(list4); i2 += 1 {
+				const edge = ints.at(list4, i2)
+				names_.add_id(borrow_edge_pool.at(edge).owner)
+			}
+		}
+		if stack_value_pool.at(v).view_field_owners != 0 {
+			const int list5 = stack_value_pool.at(v).view_field_owners
+			var entry3 = dicts.next(list5, -1)
+			while entry3 >= 0; entry3 = dicts.next(list5, entry3) {
+				const name2 = dicts.key_id(list5, entry3)
+				names_.add_id(name2)
+			}
+		}
+	}
+	return mv names_
+}
+
+pub func names_known__read = (ref Dict names_, int facts = 0) {
+	if !mixed.truthy(facts) {
+		return
+	}
+	var brief1 = LentStrs(id = 0)
+	const list = (if mixed.kind_at(facts) == N_string -> brief1.hold(strs.with_place(
+		strs.new(),
+		mixed.text_place(facts),
+	)) else -> mixed.strings(facts))
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const fact = strs.at(list, i).copy()
+		const list2 = regexes.match(regex(120, "\\w+", "g"), fact)
+		const lent_list2 = LentStrs(id = list2)
+		var i2 = 0
+		while i2 < strs.length(list2); i2 += 1 {
+			const word = strs.place_at(list2, i2)
+			names_.add_id(word)
+		}
+	}
+}
+
+// Whether anything is known of `v` itself that a write would end.
+pub func has_facts = (int v, out bool) {
+	return !(!(stack_value_pool.at(v).upper_bound_exprs != 0 || stack_value_pool.at(v).lower_bound_exprs != 0 || stack_value_pool.at(v).upper_bound_inclusive_exprs != 0 || stack_value_pool.at(v).lower_bound_inclusive_exprs != 0 || has_name(stack_value_pool.at(v).upper_bound_expr) || has_name(stack_value_pool.at(v).lower_bound_expr) || stack_value_pool.at(v).path_bounds != 0 || stack_value_pool.at(v).disjoint_with != 0 || has_name(stack_value_pool.at(v).alias_of) || has_name(stack_value_pool.at(v).defined_as) || stack_value_pool.at(v).is_counter || stack_value_pool.at(v).const_value != 0 || stack_value_pool.at(v).range_lower != NO_INT || stack_value_pool.at(v).range_upper != NO_INT || known_type_length(v) != NO_INT))
+}
+
+// Drop what is known of the globals `writes` may change.
+pub func forget_written = (int writes_, int status, int only = 0) {
+	var kept = 0
+	if ints.length(writes_) == 0 {
+		return
+	}
+	var names_ = Dict()
+	var i = 0
+	while i < ints.length(writes_); i += 1 {
+		const list = ints.at(writes_, i)
+		var entry = dicts.next(list, -1)
+		while entry >= 0; entry = dicts.next(list, entry) {
+			const name = dicts.key_id(list, entry)
+			if only == 0 || dicts.has_id(only, name) {
+				names_.add_id(name)
+			}
+		}
+	}
+	if names_.size() == 0 {
+		return
+	}
+	const written = mutable_globals(names_, status)
+	if written.size() == 0 {
+		return
+	}
+	const known_ = names_known(status)
+	var entry2 = written.next(-1)
+	while entry2 >= 0; entry2 = written.next(entry2) {
+		const name2_place = written.key_id(entry2)
+		const name2 = strs.text(name2_place).copy()
+		const decl = written.value(entry2)
+		var i2 = 0
+		while i2 < ints.length(writes_); i2 += 1 {
+			const list2 = ints.at(writes_, i2)
+			var brief1 = LentInts(id = 0)
+			forget_writes(
+				name2,
+				decl,
+				(if keep(
+					ref kept,
+					dicts.get_id(list2, name2_place),
+				) != 0 -> kept else -> brief1.hold(ints.new())),
+				known_,
+				status,
+			)
+		}
+	}
+}
+
+pub func forget_writes = (string name, int decl, int writes_, Dict known_, int status) {
+	var i = 0
+	while i < ints.length(writes_); i += 1 {
+		const parts_ = ints.at(writes_, i)
+		const int path_place = global_write_pool.at(parts_).path
+		const path = strs.text(path_place).copy()
+		const int fields = global_write_pool.at(parts_).fields
+		const may_null = global_write_pool.at(parts_).may_null
+		const int grows = global_write_pool.at(parts_).grows
+		// Usually nothing here has anything to do with this global.
+		const own_facts = has_facts(decl)
+		const is_whole = grows == 0 && strs.length(fields) == 0
+		if !known_.has_id(strs.find_place(name)) && regexes.test(
+			regex(110, "^\\w+$", ""),
+			name,
+		) && (!own_facts || is_whole) {
+			note_owner_changed(
+				status,
+				name,
+				(if strs.length(fields) != 0 -> strs.with(
+					strs.new(),
+					strs.join(fields, "."),
+				) else -> 0),
+			)
+			revert_hoisted_element_borrows(status, strs.find_place(name))
+			if grows != 0 {
+				continue
+			}
+			if own_facts {
+				forget_scalar_facts(strs.find_place(name), status)
+				clear_bounds(strs.find_place(name), status)
+				stack_value_pool.edit(decl).range_lower = NO_INT
+				stack_value_pool.edit(decl).range_upper = NO_INT
+			}
+			stack_value_pool.edit(decl).nonzero_exprs = 0
+			if !may_null {
+				continue
+			}
+			switch {
+				case strs.length(fields) != 0 {
+					add_null_path(path_place, status)
+				}
+				case type_pool.at(stack_value_pool.at(decl).type_).is_nullable || type_pool.at(stack_value_pool.at(decl).type_).is_nullable_array {
+					stack_value_pool.edit(decl).is_null = true
+				}
+			}
+			continue
+		}
+		invalidate_borrows_of(
+			status,
+			name,
+			(if strs.length(fields) != 0 -> strs.with(
+				strs.new(),
+				strs.join(fields, "."),
+			) else -> 0),
+		)
+		revert_hoisted_element_borrows(status, strs.find_place(name))
+		if grows != 0 {
+			const paths_ = forget_writes__map(grows, path)
+			forget_paths_under(path, status, true, paths_)
+			var i2 = 0
+			while i2 < strs.length(paths_); i2 += 1 {
+				const field = strs.at(paths_, i2).copy()
+				grow_field(field, status)
+			}
+			continue
+		}
+		forget_paths_under(path, status)
+		stack_value_pool.edit(decl).nonzero_exprs = 0
+		if strs.length(fields) != 0 {
+			if may_null {
+				add_null_path(path_place, status)
+			}
+			continue
+		}
+		forget_scalar_facts(strs.find_place(name), status)
+		clear_bounds(strs.find_place(name), status)
+		stack_value_pool.edit(decl).range_lower = NO_INT
+		stack_value_pool.edit(decl).range_upper = NO_INT
+		invalidate_token_facts(name, status)
+		const int list = status_pool.at(status).values
+		var i3 = 0
+		while i3 < ints.length(list); i3 += 1 {
+			const v = ints.at(list, i3)
+			if !dicts.has_id(stack_value_pool.at(v).disjoint_with, strs.find_place(name)) {
+				continue
+			}
+			var brief1 = LentStrs(id = 0)
+			var brief2 = LentStrs(id = 0)
+			stack_value_pool.edit(v).disjoint_with = add_strs(
+				dicts.new(),
+				brief2.hold(strs.from_places(forget_writes__filter(
+					strs.places(brief1.hold(dict_keys(stack_value_pool.at(v).disjoint_with))),
+					name,
+				))),
+			) as int32
+		}
+		if may_null && (type_pool.at(stack_value_pool.at(decl).type_).is_nullable || type_pool.at(stack_value_pool.at(decl).type_).is_nullable_array) {
+			stack_value_pool.edit(decl).is_null = true
+		}
+	}
+}
+
+pub func forget_writes__map = (int list, string path, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const field = strs.at(list, i).copy()
+		strs.push(made, "\{path}.\{field}")
+	}
+	return made
+}
+
+pub func forget_writes__filter = (List<int> list, string name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const other = strs.text(list.at_or(i, 0)).copy()
+		if other != name {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func add_null_path = (int path, int status) {
+	if !dicts.has_id(status_pool.at(status).null_paths, path) {
+		status_pool.edit(status).null_paths = dicts.add_id(
+			dicts.duplicate(status_pool.at(status).null_paths),
+			path,
+		) as int32
+	}
+}
+
+// The writes other tasks may make during a wait, but not to what guards itself.
+pub func unguarded = (int writes_, int status, out int) {
+	const kept = ints.new()
+	var i = 0
+	while i < ints.length(writes_); i += 1 {
+		const by_name = ints.at(writes_, i)
+		const left = dicts.new()
+		var entry = dicts.next(by_name, -1)
+		while entry >= 0; entry = dicts.next(by_name, entry) {
+			const name = dicts.key_id(by_name, entry)
+			const list = dicts.value(by_name, entry)
+			const int type_ = stack_value_pool.at(mutable_global(name, status)).type_
+			if type_ == 0 {
+				continue
+			}
+			const open = unguarded__filter(list, type_, status)
+			if ints.length(open) != 0 {
+				const unused = dicts.set_id(left, name, open)
+			}
+		}
+		if dicts.size(left) != 0 {
+			ints.push(kept, left)
+		}
+	}
+	return kept
+}
+
+pub func unguarded__filter = (int list, int type_, int status, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const w = ints.at(list, i)
+		if !lend_place__some(types_on_path(type_, global_write_pool.at(w).fields, status), status) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+// The same for writes made during a wait, which a borrow's error then says.
+pub func forget_meanwhile = (int writes_, int status) {
+	const changed = unguarded(writes_, status)
+	const lent_changed = LentInts(id = changed)
+	if ints.length(changed) == 0 {
+		return
+	}
+	const before = dict_plus_all(Dict(), forget_meanwhile__filter(status_pool.at(status).values))
+	forget_written(changed, status)
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if stack_value_pool.at(v).borrow_invalidated && !before.has_id(v) {
+			stack_value_pool.edit(v).invalidated_in_wait = true
+		}
+	}
+}
+
+pub func forget_meanwhile__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if stack_value_pool.at(v).borrow_invalidated {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// The end of an `async` block: it has waited for its tasks.
+pub func forget_globals_after_wait = (int status) {
+	if applies(status) {
+		forget_meanwhile(writes_meanwhile(status), status)
+	}
+}
+
+// The start of a function's body: other functions may have run since.
+pub func forget_globals_at_entry = (int func_, int status) {
+	if (node_shared_pool.at(func_).is_library as int) == TRI_TRUE || !has_mutable_globals(status) {
+		return
+	}
+	// `main` runs once, right after the program's own statements.
+	const is_main = (if (node_pool.at(func_).name as int) == N_main || function_node_pool.at(func_).is_main_body -> tri(!function_node_pool.at(func_).is_closure) else -> TRI_FALSE)
+	var brief1 = LentInts(id = 0)
+	forget_written(
+		(if is_main == TRI_TRUE -> brief1.hold(writes_at_top(
+			status,
+			node_pool.at(func_).start,
+		)) else -> writes_anywhere(status)),
+		status,
+	)
+}
+
+pub func all_writes = (int writes_, mv out List<int>) {
+	return all_writes__flat_map(writes_)
+}
+
+pub func all_writes__flat_map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const by_name = ints.at(list, i)
+		list_extend(ref made, tuple_sh_entries(by_name))
+	}
+	return mv made
+}
+
+// The end of a call: the callee, or a function it was given, has run.
+pub func forget_globals_after_call = (
+	int func_,
+	int args,
+	int receiver,
+	int status,
+	int start,
+	bool starts_task_ = false
+) {
+	if !applies(status) {
+		return
+	}
+	const parts_ = call_writes(func_, args, receiver, status)
+	const int writes_ = call_writes_pool.at(parts_).writes
+	const int meanwhile = call_writes_pool.at(parts_).meanwhile
+	const is_iterating = !(!has_number(ints.length_or_none(status_pool.at(status).iterated_containers)))
+	const list = if is_iterating -> all_writes(writes_) else -> List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_2 = list.at_or(i, 0)
+		const int name = tuple_sh_pool.at(parts_2).f0
+		const int found_ = tuple_sh_pool.at(parts_2).f1
+		if mutable_global(name, status) == 0 {
+			continue
+		}
+		var i2 = 0
+		while i2 < ints.length(found_); i2 += 1 {
+			const parts_3 = ints.at(found_, i2)
+			const int fields = global_write_pool.at(parts_3).fields
+			const unused = enforce_not_iterated(name, status, start, fields)
+		}
+	}
+	if !starts_task_ {
+		var brief1 = LentInts(id = 0)
+		const list2 = all_writes(brief1.hold(unguarded(meanwhile, status)))
+		var i3 = 0
+		while i3 < list2.length; i3 += 1 {
+			const parts_4 = list2.at_or(i3, 0)
+			const int name2 = tuple_sh_pool.at(parts_4).f0
+			const int found_2 = tuple_sh_pool.at(parts_4).f1
+			var i4 = 0
+			while i4 < ints.length(found_2); i4 += 1 {
+				const parts_5 = ints.at(found_2, i4)
+				const int fields2 = global_write_pool.at(parts_5).fields
+				// (The error covers the loop's own item too.)
+				if enforce_not_iterated(name2, status, start, fields2, true) {
+					return
+				}
+			}
+		}
+		forget_meanwhile(meanwhile, status)
+	}
+	var brief2 = LentInts(id = 0)
+	forget_written(
+		brief2.hold(ints.extend(ints.duplicate(writes_), destructor_writes(status))),
+		status,
+	)
+}
+
+// A block's end, or an assignment: a destructor may have run.
+pub func forget_globals_after_destroy = (int status) {
+	if applies(status) {
+		forget_written(destructor_writes(status), status)
+	}
+}
+
+// Before a loop's body and after the loop: the calls in it may have run.
+pub func forget_globals_in_loop = (int loop_, int status) {
+	if !applies(status) {
+		return
+	}
+	const parts_ = writes_of_calls_in(loop_, status)
+	const int writes_ = call_writes_pool.at(parts_).writes
+	const int meanwhile = call_writes_pool.at(parts_).meanwhile
+	var brief1 = LentInts(id = 0)
+	forget_written(
+		brief1.hold(ints.extend(ints.duplicate(writes_), destructor_writes(status))),
+		status,
+	)
+	forget_meanwhile(meanwhile, status)
+}
+
+// `n < xs.length && bump() > 0`: `bump` runs after the first comparison, so
+// what that proved of `n` no longer holds. With `mentioned`, only the globals
+// that expression reads.
+pub func forget_globals_in_condition = (int condition, int status, int mentioned = 0) {
+	if !applies(status) || !has_call(condition) {
+		return
+	}
+	const calls_ = writes_of_calls_in(condition, status)
+	var names_ = 0
+	if mentioned != 0 {
+		names_ = dicts.renew(names_, dicts.new())
+		collect_names(mentioned, names_)
+	}
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	forget_written(
+		brief2.hold(ints.extend(
+			ints.duplicate(call_writes_pool.at(calls_).writes),
+			brief1.hold(unguarded(call_writes_pool.at(calls_).meanwhile, status)),
+		)),
+		status,
+		names_,
+	)
+}
+
+pub func has_call = (int node, out bool) {
+	var brief1 = LentInts(id = 0)
+	return (node_pool.at(node).node_type as int) == N_func_call || (node_pool.at(node).node_type as int) == N_access_func || has_call__some(brief1.hold(child_nodes(node)))
+}
+
+pub func has_call__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if has_call(ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func collect_names = (int node, int names_) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const unused = dicts.add_id(names_, node_pool.at(node).value_text)
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		collect_names(child, names_)
+	}
+}
+
+// A parameter may really be a global (`show(names)`): inside the callee the
+// two names are one value, so a write to the global frees or changes what the
+// parameter reads. Reject the call that makes them one.
+pub func check_global_arguments = (
+	int node,
+	int func_,
+	int places,
+	int written,
+	int receiver,
+	int receiver_type,
+	int status
+) {
+	if (status_pool.at(status).spawned_call as int) == node || !applies(status) {
+		return
+	}
+	var brief1 = LentInts(id = 0)
+	const calls_ = call_writes(func_, brief1.hold(ints.new()), receiver_type, status, true)
+	const meanwhile = unguarded(call_writes_pool.at(calls_).meanwhile, status)
+	const lent_meanwhile = LentInts(id = meanwhile)
+	if ints.length(call_writes_pool.at(calls_).writes) == 0 && ints.length(meanwhile) == 0 {
+		return
+	}
+	const offset = (if parameter_node_pool.at(ints.at(
+		node_shared_pool.at(func_).params,
+		0,
+	)).is_self_param -> 1 else -> 0)
+	var i = -1
+	const int list = node_shared_pool.at(func_).params
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		i += 1
+		const param = ints.at(list, i2)
+		if node_shared_pool.at(param).is_moved || parameter_node_pool.at(param).is_variadic {
+			continue
+		}
+		const is_ref_ = !(!(parameter_node_pool.at(param).is_ref || type_pool.at(node_pool.at(param).type_).is_ref))
+		const type_ = (if parameter_node_pool.at(param).is_self_param -> receiver_type else -> (node_pool.at(param).type_ as int))
+		const is_plain_value_ = type_is_view(type_) != TRI_TRUE && type_is_array(type_) != TRI_TRUE && type_ != 0 && regexes.test(
+			SCALARS__global_facts,
+			(if type_pool.at(type_).name != 0 -> strs.text(type_pool.at(type_).name).copy() else -> ""),
+		)
+		if is_plain_value_ && !is_ref_ {
+			continue
+		}
+		const arg = (if i < offset -> receiver else -> ints.at(written, i - offset))
+		const reached = global_places(
+			arg,
+			(if i < offset -> 0 else -> ints.at(places, i - offset)),
+			status,
+		)
+		var place_ = 0
+		var write_ = 0
+		var is_meanwhile = false
+		var i3 = 0
+		while i3 < reached.length; i3 += 1 {
+			const p = reached.at_or(i3, 0)
+			place_ = p
+			write_ = write_over(call_writes_pool.at(calls_).writes, p)
+			if write_ != 0 {
+				break
+			}
+			write_ = write_over(meanwhile, p)
+			is_meanwhile = write_ != 0
+			if write_ != 0 {
+				break
+			}
+		}
+		if place_ == 0 || write_ == 0 {
+			continue
+		}
+		if is_meanwhile {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"global_argument_changed",
+				"'\{strs.join(place_, ".")}' is passed as '\{strs.text(node_pool.at(param).name)}', but '\{strs.text(node_pool.at(func_).name)}' may wait, and another task can change the global '\{strs.text(global_write_pool.at(write_).path)}' meanwhile --> pass a copy",
+				(if i < offset -> node_pool.at(node).start else -> (if node_pool.at(arg).start != NO_INT -> node_pool.at(arg).start else -> node_pool.at(node).start)),
+			)
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"global_argument_changed",
+			"'\{strs.join(place_, ".")}' is passed as '\{strs.text(node_pool.at(param).name)}', but '\{strs.text(node_pool.at(func_).name)}' also changes the global '\{strs.text(global_write_pool.at(write_).path)}' --> pass a copy, or have '\{strs.text(node_pool.at(func_).name)}' use only one of them",
+			(if i < offset -> node_pool.at(node).start else -> (if node_pool.at(arg).start != NO_INT -> node_pool.at(arg).start else -> node_pool.at(node).start)),
+		)
+	}
+}
+
+// The first write that changes `place`, or something in it.
+pub func write_over = (int writes_, int place_, out int) {
+	const name = strs.place_at(place_, 0)
+	const fields = strs.slice_places(place_, 1)
+	return write_over__find(write_over__flat_map(writes_, name), fields)
+}
+
+pub func write_over__flat_map = (int list, int name, mv out List<int>) {
+	var kept = 0
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const w = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		list_extend(
+			ref made,
+			ints.to_list((if keep(
+				ref kept,
+				dicts.get_id(w, name),
+			) != 0 -> kept else -> brief1.hold(ints.new()))),
+		)
+	}
+	return mv made
+}
+
+pub func write_over__find = (List<int> list, List<int> fields, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const w = list.at_or(i, 0)
+		if overlap__global_facts(global_write_pool.at(w).fields, fields) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func overlap__global_facts = (int a, List<int> b, out bool) {
+	const shared = number_min(strs.length(a), b.length)
+	{
+		var i = 0
+		while i < shared; i += 1 {
+			if strs.place_at(a, i) != b.at_or(i, 0) {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+// The places in globals that an argument is, or points into.
+pub func global_places = (int arg, int place_, int status, mv out List<int>) {
+	const named_ = (if place_ != 0 -> place_ else -> place_of(arg))
+	const places = if named_ != 0 -> list_of(named_) else -> if arg != 0 -> lent_places(
+		arg,
+		status,
+	) else -> List<int>()
+	return global_places__flat_map(places, status)
+}
+
+pub func global_places__find_last = (int list, int at_, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == strs.place_at(at_, 0) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func global_places__filter = (List<int> list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const owner = list.at_or(i, 0)
+		if mutable_global(owner, status) != 0 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func global_places__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const owner = list.at_or(i, 0)
+		made.push(strs.with_place(strs.new(), owner))
+	}
+	return mv made
+}
+
+pub func global_places__flat_map_each = (int status, int at_, mv out List<int>) {
+	if mutable_global(strs.place_at(at_, 0), status) != 0 {
+		return list_of(at_)
+	}
+	var brief1 = LentInts(id = 0)
+	const owners = lent_roots__map(brief1.hold(edges_of(global_places__find_last(
+		status_pool.at(status).values,
+		at_,
+	))))
+	return global_places__map(global_places__filter(owners, status))
+}
+
+pub func global_places__flat_map = (List<int> list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		list_extend(ref made, global_places__flat_map_each(status, list.at_or(i, 0)))
+	}
+	return mv made
+}
+
+// A call inside `with(jobs)` to a function that locks `jobs` itself waits
+// for a lock its own caller holds, forever. So does waiting for a task that
+// takes it: one the function starts in an `async` block, or one started in an
+// `async` block inside the `with`.
+pub func check_relock = (int node, int func_, int places, int receiver, int status) {
+	// A task's own `with`s don't matter to it: only those held until the `async`
+	// block it starts in has waited for it.
+	const in_task = (status_pool.at(status).spawned_call as int) == node
+	const is_awaited = in_task && runs_in_started_task(node, status)
+	if in_task && !is_awaited {
+		return
+	}
+	const held = (if in_task -> (status_pool.at(status).locks_held_by_async as int) else -> (status_pool.at(status).with_targets as int))
+	if !has_number(strs.length_or_none(held)) || (node_shared_pool.at(func_).is_library as int) == TRI_TRUE {
+		return
+	}
+	var brief1 = LentInts(id = 0)
+	const args = (if parameter_node_pool.at(ints.at(
+		node_shared_pool.at(func_).params,
+		0,
+	)).is_self_param -> brief1.hold(ints.extend(ints.with(ints.new(), place_of(receiver)), places)) else -> places)
+	const list = touches_of(func_, N_locks, status)
+	var i = 0
+	while i < list.length; i += 1 {
+		const lock = list.at_or(i, 0)
+		var brief2 = LentStrs(id = 0)
+		const base = (if place_pool.at(lock).global != 0 -> brief2.hold(strs.with_place(
+			strs.new(),
+			place_pool.at(lock).global,
+		)) else -> ints.at(args, place_pool.at(lock).param))
+		if base == 0 {
+			continue
+		}
+		const target = strs.join_places(
+			list_joined(strs.places(base), strs.places(place_pool.at(lock).path)),
+			".",
+		)
+		if !strs.includes_place(held, strs.find_place(target)) {
+			continue
+		}
+		if in_task {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"lock_already_held",
+				"This task locks '\{target}', which the 'with' around the 'async' block holds until the task ends, so both would wait forever --> start the task after the 'with' block",
+				node_pool.at(node).start,
+			)
+			return
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"lock_already_held",
+			"'\{strs.text(node_pool.at(func_).name)}' locks '\{target}', which this 'with' already holds, so it would wait forever --> call it after the 'with' block, or pass it the locked value",
+			node_pool.at(node).start,
+		)
+		return
+	}
+}
+
+// Whether `node` is what the `Thread(…)` now being started runs: a call or a lambda.
+pub func runs_in_started_task = (int node, int status, out bool) {
+	const int task = status_pool.at(status).started_task
+	return (node_pool.at(task).node_type as int) == N_func_call && ints.at(
+		node_shared_pool.at(task).params,
+		0,
+	) == node
+}
+
+// Locals are destroyed in the order they were declared, so what a `view`
+// field points into may be gone when its struct's `#destroy` runs.
+pub func check_destroy_views = (int func_, int status) {
+	if (node_pool.at(func_).name as int) != N_967 {
+		return
+	}
+	const list = touches_of(func_, N_view_reads, status)
+	var i = 0
+	while i < list.length; i += 1 {
+		const read = list.at_or(i, 0)
+		if place_pool.at(read).param != 0 {
+			continue
+		}
+		const field = strs.join(place_pool.at(read).path, ".")
+		const reader = (if has_name(place_pool.at(read).via) -> "'#destroy' calls '\{strs.text(place_pool.at(read).via)}', which reads" else -> "'#destroy' reads")
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"view_field_in_destroy",
+			"\{reader} the view field '\{field}', but what it points into may already be freed --> keep an owned copy of what '#destroy' needs",
+			place_pool.at(read).start,
+		)
+	}
+}

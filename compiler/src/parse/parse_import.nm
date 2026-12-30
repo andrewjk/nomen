@@ -1,0 +1,181 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+pub func parse_import = (int status) {
+	const start = get_index(status)
+	const unused = accept("import", status)
+	// Handle `import System::Controls` (tokens: System, ::, Controls)
+	const parts_ = parse_qualified_name(status, strs.place(consume(status)), start, false)
+	const int segments = qualified_name_pool.at(parts_).segments
+	if consume_hyphenated_name(status, segments, start) {
+		return
+	}
+	const imp = new_import_node(start, strs.place(strs.join(segments, "::")))
+	if parse_status_pool.at(status).library != 0 {
+		validate_import_path(status, segments, start)
+	}
+	// TODO: Move this into add_to_parent somehow
+	const parent = ints.last(parse_status_pool.at(status).stack)
+	match (node_pool.at(parent).node_type as int) {
+		case N_root {
+			{
+				ints.push(root_node_pool.at(parent).imports, imp)
+			}
+		}
+		case _ {
+			{
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"import_cannot_appear",
+					"Import cannot appear here",
+					node_pool.at(imp).start,
+				)
+			}
+		}
+	}
+}
+
+// `import render-console`: a namespace is a folder whose name must be an
+// identifier, so a hyphenated folder can't be imported (the `-` would
+// otherwise parse as a stray operator: "Unknown value: -"). Consumes the
+// rest of the hyphenated name on the import's line and reports the rename
+// to make; returns whether it did.
+pub func consume_hyphenated_name = (int status, int segments, int start, out bool) {
+	const int tokens = parse_status_pool.at(status).tokens
+	if token_pool.at(ints.at(
+		tokens,
+		parse_status_pool.at(status).i,
+	)).value != "-" || !consume_hyphenated_name__is_adjacent(tokens, parse_status_pool.at(status).i) {
+		return false
+	}
+	var name = strs.join(segments, "::")
+	while token_pool.at(ints.at(
+		tokens,
+		parse_status_pool.at(status).i,
+	)).value == "-" && consume_hyphenated_name__is_adjacent(tokens, parse_status_pool.at(status).i) && consume_hyphenated_name__is_adjacent(tokens, parse_status_pool.at(status).i + 1) && regexes.test(regex(110, "^\\w+$", ""), token_pool.at(ints.at(tokens, parse_status_pool.at(status).i + 1)).value) {
+		const text_43 = "-\{token_pool.at(ints.at(tokens, parse_status_pool.at(status).i + 1)).value}"
+		name += text_43
+		parse_status_pool.edit(status).i += 2
+	}
+	var brief1 = LentStrs(id = 0)
+	const folder = strs.last(brief1.hold(text_split(name, "::"))).copy()
+	const renamed = regexes.replace(regex(111, "-", "g"), folder, "_")
+	add_error(
+		mixed.object(status, REC_PARSE_STATUS),
+		"namespace_folder_not_identifier",
+		"Can't import '\{name}': namespace folder names must be identifiers --> rename the folder '\{folder}' to '\{renamed}' and use 'import \{regexes.replace(regex(111, "-", "g"), name, "_")}'",
+		start,
+	)
+	return true
+}
+
+pub func consume_hyphenated_name__is_adjacent = (int tokens, int k, out bool) {
+	return k < ints.length(tokens) && token_pool.at(ints.at(
+		tokens,
+		k,
+	)).i == (token_pool.at(ints.at(tokens, k - 1)).i + token_pool.at(ints.at(tokens, k - 1)).value.length)
+}
+
+// A `System`-rooted import path must mirror the library's file layout — a
+// namespace directory (`System::Controls`), a module file
+// (`System::Controls::Geometry`), or the root itself. Anything else
+// (`import System::Contrls`) is a typo that would otherwise silently import
+// nothing, so it is a compile error. Non-`System` imports name project files
+// (`import combined`, `import types::CharChange`) resolved by the module
+// joiner, not the library index, so they are left alone.
+pub func validate_import_path = (int status, int segments, int start) {
+	if validate_import_path__some(segments) {
+		return
+	}
+	if strs.place_at(segments, 0) != N_System {
+		return
+	}
+	if strs.length(segments) == 1 {
+		return
+	}
+	// Imports name NAMESPACE directories — module files are invisible to
+	// imports (`import System::Controls`, never
+	// `import System::Controls::Geometry`) — docs/SCOPING.md.
+	if library_dir_prefixes(parse_status_pool.at(status).library).has_id(strs.find_place(strs.join_places(
+		strs.slice_places(segments, 1),
+		"/",
+	))) {
+		return
+	}
+	if report_moved_namespace(status, strs.join(segments, "::"), start) {
+		return
+	}
+	const ns = module_file_namespace(parse_status_pool.at(status).library, segments)
+	if ns != NO_STR {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"import_not_namespace",
+			"Can't import \{strs.join(segments, "::")}: imports name namespaces (folders), not module files or types --> use 'import \{ns}'",
+			start,
+		)
+		return
+	}
+	add_error(
+		mixed.object(status, REC_PARSE_STATUS),
+		"unknown_import_path",
+		"Unknown import path: \{strs.join(segments, "::")}",
+		start,
+	)
+}
+
+pub func validate_import_path__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const s = strs.place_at(list, i)
+		if !has_name(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// The namespace that holds the module file (`System::Text::Regex` ->
+// `System/Text/Regex.nm`) or library type (`System::Controls::Size`, declared
+// in `System/Controls/Geometry.nm`) an import path names, spelled as the
+// import to write instead (`System::Text`); undefined when it names neither.
+pub func module_file_namespace = (int library, int segments, out string) {
+	var brief1 = LentStrs(id = 0)
+	const system_root = path_resolve(brief1.hold(strs.of_places(
+		library_pool.at(library).dir,
+		N_System,
+	)))
+	const rel = strs.join_places(strs.slice_places(segments, 1), "/")
+	const parent = strs.join_places(strs.slice_places(segments, 1, -1), "/")
+	const last = strs.last(segments).copy()
+	var brief2 = LentInts(id = 0)
+	var brief3 = LentInts(id = 0)
+	const list = list_joined(
+		ints.to_list(brief2.hold(dict_values(library_pool.at(library).types))),
+		ints.to_list(brief3.hold(dict_values(library_pool.at(library).functions))),
+	)
+	var i = 0
+	while i < list.length; i += 1 {
+		const entry = list.at_or(i, 0)
+		var brief4 = LentStrs(id = 0)
+		const file = strs.join(
+			brief4.hold(text_split(
+				path_relative(strs.place(system_root), library_type_pool.at(entry).path),
+				"/",
+			)),
+			"/",
+		)
+		if file.starts_with("..") {
+			continue
+		}
+		const dir = path_dirname(file)
+		const names_file = regexes.replace(regex(112, "\\.nm$", ""), file, "") == rel
+		const names_type = last == strs.text(library_type_pool.at(entry).name) && (if dir == "." -> "" else -> dir.copy()) == parent
+		if names_file || names_type {
+			var brief5 = LentStrs(id = 0)
+			return (if dir == "." -> "System" else -> "System::\{strs.join(brief5.hold(text_split(dir, "/")), "::")}")
+		}
+	}
+	return NO_STR.copy()
+}

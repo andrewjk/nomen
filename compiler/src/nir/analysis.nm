@@ -1,0 +1,548 @@
+import System
+import build_aarch64
+import check::utils
+import runtime
+
+// Dataflow analyses over the NIR CFG (see cfg.ts): classic may-liveness,
+// iterative dominator sets + immediate dominators + dominance frontiers,
+// and natural-loop discovery from back edges. These are the passes the
+// NEON vectorizer and a future IR-based register allocator stand on
+// (ASM_PLAN phase 4) — all name-keyed, all conservative at barriers.
+//
+// Unreachable blocks (dead code after `return`, join blocks both branches
+// exited early) are excluded from every fixpoint and from the dominator
+// tree; `reachable_blocks` exposes them for consumers that care.
+pub func reachable_blocks = (int cfg, out int) {
+	var brief1 = LentInts(id = 0)
+	const seen = eliminate_dead_cycle_moves_lines__map(brief1.hold(ints.of_length(
+		ints.length(function_cfg_pool.at(cfg).blocks),
+		0,
+	)))
+	var stack = list_of(function_cfg_pool.at(cfg).entry)
+	ints.set(seen, function_cfg_pool.at(cfg).entry, (if true -> 1 else -> 0))
+	while stack.length != 0 {
+		const b = list_pop_number(ref stack)
+		const int list = cfg_block_pool.at(ints.at(function_cfg_pool.at(cfg).blocks, b)).succs
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const s = ints.number_at(list, i)
+			if (ints.at(seen, s) != 1) {
+				ints.set(seen, s, (if true -> 1 else -> 0))
+				stack.push(s)
+			}
+		}
+	}
+	return seen
+}
+
+// Reverse postorder over reachable blocks — entry first, ideal for forward
+//  dataflow (backward passes iterate it in reverse).
+pub func reverse_postorder = (int cfg, out int) {
+	var brief1 = LentInts(id = 0)
+	const visited = eliminate_dead_cycle_moves_lines__map(brief1.hold(ints.of_length(
+		ints.length(function_cfg_pool.at(cfg).blocks),
+		0,
+	)))
+	const lent_visited = LentInts(id = visited)
+	const post = ints.brief(ints.new())
+	var stack = list_of(make_id_succ_rec_id_succ(id = function_cfg_pool.at(cfg).entry, succ = 0))
+	ints.set(visited, function_cfg_pool.at(cfg).entry, (if true -> 1 else -> 0))
+	while stack.length != 0 {
+		const top = stack.at_or(stack.length - 1, 0)
+		const int succs = cfg_block_pool.at(ints.at(
+			function_cfg_pool.at(cfg).blocks,
+			id_succ_rec_pool.at(top).id,
+		)).succs
+		if id_succ_rec_pool.at(top).succ < ints.length(succs) {
+			const s = ints.number_at(succs, bump(ref id_succ_rec_pool.edit(top).succ, 1))
+			if (ints.at(visited, s) != 1) {
+				ints.set(visited, s, (if true -> 1 else -> 0))
+				stack.push(make_id_succ_rec_id_succ(id = s, succ = 0))
+			}
+		} else {
+			ints.push(post, id_succ_rec_pool.at(top).id)
+			const unused = list_pop(ref stack)
+		}
+	}
+	return ints.reverse(post)
+}
+
+pub func block_uses_defs = (int b, Dict universe, out int) {
+	const use = dicts.new()
+	const def = dicts.new()
+	// Forward: a read is upward-exposed (belongs in `use`) exactly when no
+	// earlier statement in the block defined it. The terminator's condition
+	// reads come after every statement.
+	const int list = cfg_block_pool.at(b).stmts
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		block_uses_defs__consider(
+			universe,
+			def,
+			use,
+			flat_stmt_base_pool.at(s).reads,
+			flat_stmt_base_pool.at(s).barrier,
+		)
+		const int list2 = flat_stmt_base_pool.at(s).defs
+		var i2 = 0
+		while i2 < strs.length(list2); i2 += 1 {
+			const d = strs.place_at(list2, i2)
+			const unused = dicts.add_id(def, d)
+		}
+	}
+	match (t_target_cond_rec_pool.at((cfg_block_pool.at(b).term as int)).t as int) {
+		case N_branch {
+			block_uses_defs__consider(
+				universe,
+				def,
+				use,
+				t_target_cond_rec_pool.at((cfg_block_pool.at(b).term as int)).reads,
+				t_target_cond_rec_pool.at(cfg_block_pool.at(b).term).barrier,
+			)
+		}
+		case N_return {
+			block_uses_defs__consider(
+				universe,
+				def,
+				use,
+				t_target_cond_rec_pool.at((cfg_block_pool.at(b).term as int)).reads,
+				t_target_cond_rec_pool.at(cfg_block_pool.at(b).term).barrier,
+			)
+		}
+		case _ {
+		}
+	}
+	return make_use_def_rec_use_def(use = use, def = def)
+}
+
+pub func block_uses_defs__consider = (Dict universe, int def, int use, int reads_, bool barrier) {
+	if barrier {
+		var entry = universe.next(-1)
+		while entry >= 0; entry = universe.next(entry) {
+			const v = universe.key_id(entry)
+			if !dicts.has_id(def, v) {
+				const unused = dicts.add_id(use, v)
+			}
+		}
+		return
+	}
+	var i = 0
+	while i < strs.length(reads_); i += 1 {
+		const r = strs.place_at(reads_, i)
+		if !dicts.has_id(def, r) {
+			const unused2 = dicts.add_id(use, r)
+		}
+	}
+}
+
+// Classic backward may-liveness. Ref args, swap swapees, method receivers
+//  and path-assignment roots are may-defs (the callee/write may change the
+//  value), so liveness breaks exactly where values can change.
+pub func analyze_liveness = (int cfg, out int) {
+	const universe = dict_plus_all(Dict(), strs.places(function_cfg_pool.at(cfg).names))
+	const n = ints.length(function_cfg_pool.at(cfg).blocks)
+	const live_in = analyze_liveness__map(ints.take_list(ints.of_length(n, 0)))
+	const live_out_ = analyze_liveness__map(ints.take_list(ints.of_length(n, 0)))
+	const uses = analyze_liveness__map(ints.take_list(ints.of_length(n, 0)))
+	const lent_uses = LentInts(id = uses)
+	const defs_ = analyze_liveness__map(ints.take_list(ints.of_length(n, 0)))
+	const lent_defs_ = LentInts(id = defs_)
+	const int list = function_cfg_pool.at(cfg).blocks
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		const parts_ = block_uses_defs(b, universe)
+		const int use = use_def_rec_pool.at(parts_).use
+		const int def = use_def_rec_pool.at(parts_).def
+		ints.set(uses, cfg_block_pool.at(b).id, use)
+		ints.set(defs_, cfg_block_pool.at(b).id, def)
+	}
+	// Sets only grow, so size compares detect the fixpoint.
+	const order_ = ints.reverse(reverse_postorder(cfg))
+	var changed = true
+	while changed {
+		changed = false
+		var i2 = 0
+		while i2 < ints.length(order_); i2 += 1 {
+			const id = ints.number_at(order_, i2)
+			const out_ = ints.at(live_out_, id)
+			const out_before = dicts.size(out_)
+			const int list2 = cfg_block_pool.at(ints.at(function_cfg_pool.at(cfg).blocks, id)).succs
+			var i3 = 0
+			while i3 < ints.length(list2); i3 += 1 {
+				const s = ints.number_at(list2, i3)
+				const list3 = ints.at(live_in, s)
+				var entry = dicts.next(list3, -1)
+				while entry >= 0; entry = dicts.next(list3, entry) {
+					const v = dicts.key_id(list3, entry)
+					const unused = dicts.add_id(out_, v)
+				}
+			}
+			const in_set = ints.at(live_in, id)
+			const in_before = dicts.size(in_set)
+			const list4 = ints.at(uses, id)
+			var entry2 = dicts.next(list4, -1)
+			while entry2 >= 0; entry2 = dicts.next(list4, entry2) {
+				const u = dicts.key_id(list4, entry2)
+				const unused2 = dicts.add_id(in_set, u)
+			}
+			var entry3 = dicts.next(out_, -1)
+			while entry3 >= 0; entry3 = dicts.next(out_, entry3) {
+				const v2 = dicts.key_id(out_, entry3)
+				if !dicts.has_id(ints.at(defs_, id), v2) {
+					const unused3 = dicts.add_id(in_set, v2)
+				}
+			}
+			if dicts.size(out_) != out_before || dicts.size(in_set) != in_before {
+				changed = true
+			}
+		}
+	}
+	return make_liveness_result_live_in_live_out(live_in = live_in, live_out = live_out_)
+}
+
+pub func analyze_liveness__map = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(made, dicts.new())
+	}
+	return made
+}
+
+pub func analyze_dominance = (int cfg, out int) {
+	var kept = NO_INT
+	const reachable_ = reachable_blocks(cfg)
+	const rpo = reverse_postorder(cfg)
+	const n = ints.length(function_cfg_pool.at(cfg).blocks)
+	const dom = analyze_liveness__map(ints.take_list(ints.of_length(n, 0)))
+	{
+		var i = 0
+		while i < n; i += 1 {
+			if (ints.at(reachable_, i) != 1) {
+				continue
+			}
+			{
+				var j = 0
+				while j < n; j += 1 {
+					if (ints.at(reachable_, j) == 1) {
+						const unused = dicts.add_id(ints.at(dom, i), j)
+					}
+
+				}
+			}
+
+		}
+	}
+	ints.set(
+		dom,
+		function_cfg_pool.at(cfg).entry,
+		dicts.add_id(dicts.new(), function_cfg_pool.at(cfg).entry),
+	)
+	// Sets only shrink from the full initialization, so size compares
+	// detect the fixpoint.
+	var changed = true
+	while changed {
+		changed = false
+		var i2 = 0
+		while i2 < ints.length(rpo); i2 += 1 {
+			const b = ints.number_at(rpo, i2)
+			if b == function_cfg_pool.at(cfg).entry {
+				continue
+			}
+			var inter = 0
+			const int list = cfg_block_pool.at(ints.at(function_cfg_pool.at(cfg).blocks, b)).preds
+			var i3 = 0
+			while i3 < ints.length(list); i3 += 1 {
+				const p = ints.number_at(list, i3)
+				if (ints.at(reachable_, p) != 1) {
+					continue
+				}
+				if inter == 0 {
+					inter = dicts.duplicate(ints.at(dom, p))
+					continue
+				}
+				var drop = List<int>()
+				var entry = dicts.next(inter, -1)
+				while entry >= 0; entry = dicts.next(inter, entry) {
+					const v = dicts.key_id(inter, entry)
+					if !dicts.has_id(ints.at(dom, p), v) {
+						drop.push(v)
+					}
+				}
+				var i4 = 0
+				while i4 < drop.length; i4 += 1 {
+					const v2 = drop.at_or(i4, NO_INT)
+					const unused2 = dicts.delete_id(inter, v2)
+				}
+			}
+			const fresh_ = (if inter != 0 -> inter else -> dicts.new())
+			const unused3 = dicts.add_id(fresh_, b)
+			if dicts.size(fresh_) != dicts.size(ints.at(dom, b)) {
+				ints.set(dom, b, fresh_)
+				changed = true
+			}
+		}
+	}
+	const idom = analyze__map_2(ints.take_list(ints.of_length(n, 0)))
+	var brief1 = LentInts(id = 0)
+	const children = check_function_balance__map(brief1.hold(ints.of_length(n, 0)))
+	var i5 = 0
+	while i5 < ints.length(rpo); i5 += 1 {
+		const b2 = ints.number_at(rpo, i5)
+		if b2 == function_cfg_pool.at(cfg).entry {
+			continue
+		}
+		var brief2 = LentInts(id = 0)
+		const cands = ints.duplicate(brief2.hold(dict_ids(ints.at(dom, b2))))
+		const lent_cands = LentInts(id = cands)
+		ints.remove(cands, ints.index_of(cands, b2), 1)
+		// The unique candidate whose dominator set is exactly the candidate
+		// set — the closest strict dominator.
+		const id = (if keep(
+			ref kept,
+			analyze_dominance__find(cands, dom, cands),
+		) != NO_INT -> kept else -> -1)
+		ints.set(idom, b2, id)
+		if id != (-1) {
+			ints.push(ints.at(children, id), b2)
+		}
+	}
+	var brief3 = LentInts(id = 0)
+	const frontier = check_function_balance__map(brief3.hold(ints.of_length(n, 0)))
+	{
+		var b3 = 0
+		while b3 < n; b3 += 1 {
+			if (ints.at(reachable_, b3) != 1) {
+				continue
+			}
+			const preds = analyze_dominance__filter(
+				cfg_block_pool.at(ints.at(function_cfg_pool.at(cfg).blocks, b3)).preds,
+				reachable_,
+			)
+			if preds.length < 2 {
+				continue
+			}
+			var i6 = 0
+			while i6 < preds.length; i6 += 1 {
+				const p2 = preds.at_or(i6, NO_INT)
+				var runner = p2
+				var guard = n + 1
+				while runner != ints.number_at(
+					idom,
+					b3,
+				) && runner != (-1) && bump(ref guard, -1) > 0 {
+					if !ints.includes(ints.at(frontier, runner), b3) {
+						ints.push(ints.at(frontier, runner), b3)
+					}
+					runner = ints.number_at(idom, runner)
+				}
+			}
+
+		}
+	}
+	return make_dominance_result(
+		reachable = reachable_,
+		rpo = rpo,
+		dom = dom,
+		idom = idom,
+		children = children,
+		frontier = frontier,
+	)
+}
+
+pub func analyze_dominance__find = (int list, int dom, int cands, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.number_at(list, i)
+		if dicts.size(ints.at(dom, c)) == ints.length(cands) {
+			return ints.number_at(list, i)
+		}
+	}
+	return NO_INT
+}
+
+pub func analyze_dominance__filter = (int list, int reachable_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.number_at(list, i)
+		if (ints.at(reachable_, p) == 1) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Natural loops from back edges (t → h where h dominates t). Loops sharing
+//  a header merge; nesting depth comes from body containment.
+pub func analyze_loops = (int cfg, int dom, out int) {
+	var kept = 0
+	var latches_by_header = Dict()
+	const int list = function_cfg_pool.at(cfg).blocks
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if (ints.at(dominance_result_pool.at(dom).reachable, cfg_block_pool.at(b).id) != 1) {
+			continue
+		}
+		const int list2 = cfg_block_pool.at(b).succs
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const s = ints.number_at(list2, i2)
+			if dicts.has_id(
+				ints.at(dominance_result_pool.at(dom).dom, cfg_block_pool.at(b).id),
+				s,
+			) {
+				const list3 = (if keep(
+					ref kept,
+					latches_by_header.get_id(s),
+				) != 0 -> kept else -> ints.new())
+				ints.push(list3, cfg_block_pool.at(b).id)
+				latches_by_header.set_id(s, list3)
+			}
+		}
+	}
+	const loops = ints.brief(ints.new())
+	var entry = latches_by_header.next(-1)
+	while entry >= 0; entry = latches_by_header.next(entry) {
+		const header = latches_by_header.key_id(entry)
+		const latches = latches_by_header.value(entry)
+		var body = dict_plus(Dict(), header)
+		var stack = List<int>()
+		var i3 = 0
+		while i3 < ints.length(latches); i3 += 1 {
+			const l = ints.number_at(latches, i3)
+			body.add_id(l)
+			if l != header {
+				stack.push(l)
+			}
+		}
+		while stack.length != 0 {
+			const b2 = list_pop_number(ref stack)
+			const int list4 = cfg_block_pool.at(ints.at(function_cfg_pool.at(cfg).blocks, b2)).preds
+			var i4 = 0
+			while i4 < ints.length(list4); i4 += 1 {
+				const p = ints.number_at(list4, i4)
+				if (ints.at(dominance_result_pool.at(dom).reachable, p) == 1) && !body.has_id(p) {
+					body.add_id(p)
+					stack.push(p)
+				}
+			}
+		}
+		const blocks = read_body__sort(ints.from_list(body.key_list()))
+		var exits = Dict()
+		var i5 = 0
+		while i5 < ints.length(blocks); i5 += 1 {
+			const b3 = ints.number_at(blocks, i5)
+			const int list5 = cfg_block_pool.at(ints.at(function_cfg_pool.at(cfg).blocks, b3)).succs
+			var i6 = 0
+			while i6 < ints.length(list5); i6 += 1 {
+				const s2 = ints.number_at(list5, i6)
+				if !body.has_id(s2) {
+					exits.add_id(s2)
+				}
+			}
+		}
+		ints.push(
+			loops,
+			make_natural_loop(
+				header = header,
+				latches = latches,
+				blocks = blocks,
+				exits = read_body__sort(ints.from_list(exits.key_list())),
+				depth = 0,
+			),
+		)
+	}
+	const unused5 = analyze_loops__sort(loops)
+	{
+		var i7 = 0
+		while i7 < ints.length(loops); i7 += 1 {
+			var depth = 1
+			{
+				var j = 0
+				while j < ints.length(loops); j += 1 {
+					if j == i7 || ints.length(natural_loop_pool.at(ints.at(
+						loops,
+						j,
+					)).blocks) <= ints.length(natural_loop_pool.at(ints.at(loops, i7)).blocks) {
+						continue
+					}
+					if analyze_loops__every(
+						natural_loop_pool.at(ints.at(loops, i7)).blocks,
+						loops,
+						j,
+					) {
+						depth += 1
+					}
+
+				}
+			}
+			natural_loop_pool.edit(ints.at(loops, i7)).depth = depth
+
+		}
+	}
+	var brief1 = LentInts(id = 0)
+	const block_depth = live_after_lines__map(brief1.hold(ints.of_length(
+		ints.length(function_cfg_pool.at(cfg).blocks),
+		0,
+	)))
+	var i8 = 0
+	while i8 < ints.length(loops); i8 += 1 {
+		const l2 = ints.at(loops, i8)
+		const int list6 = natural_loop_pool.at(l2).blocks
+		var i9 = 0
+		while i9 < ints.length(list6); i9 += 1 {
+			const b4 = ints.number_at(list6, i9)
+			ints.set(
+				block_depth,
+				b4,
+				number_max(ints.number_at(block_depth, b4), natural_loop_pool.at(l2).depth),
+			)
+		}
+	}
+	return make_loop_analysis_loops_block_depth(loops = loops, block_depth = block_depth)
+}
+
+pub func analyze_loops__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (ints.length(natural_loop_pool.at(a).blocks) - ints.length(natural_loop_pool.at(b).blocks)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func analyze_loops__every = (int list, int loops, int j, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.number_at(list, i)
+		if !(ints.includes(natural_loop_pool.at(ints.at(loops, j)).blocks, b)) {
+			return false
+		}
+	}
+	return true
+}
+
+// One-call convenience for future consumers: CFG + all analyses.
+pub func analyze_cfg__nir_analysis = (int fn, out int) {
+	const dominance = analyze_dominance(fn)
+	return make_liveness_dominance_loops_rec(
+		liveness = analyze_liveness(fn),
+		dominance = dominance,
+		loops = analyze_loops(fn, dominance),
+	)
+}

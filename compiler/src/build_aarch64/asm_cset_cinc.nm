@@ -1,0 +1,203 @@
+import System
+import build_common
+import runtime
+
+pub var cinc_on = false
+pub var CSET_RE__build_aarch64_asm_cset_cinc = 0
+pub var ADD_RE = 0
+
+pub func init_build_aarch64_asm_cset_cinc = () {
+	cinc_on = true
+	CSET_RE__build_aarch64_asm_cset_cinc = regex(
+		395,
+		"^(\\s*)cset\\s+(x\\d+),\\s*([a-z]{2})\\s*$",
+		"",
+	)
+	ADD_RE = regex(396, "^(\\s*)add\\s+(x\\d+),\\s*(x\\d+),\\s*(x\\d+)\\s*$", "")
+}
+
+pub func cset_cinc_enabled = (out bool) {
+	return cinc_on
+}
+
+pub func set_cset_cinc_enabled = (bool enabled_) {
+	cinc_on = enabled_
+}
+
+pub func is_control_transfer__build_aarch64_asm_cset_cinc = (string op, out bool) {
+	return op == "b" || op.starts_with("b.") || op == "bl" || op == "blr" || op == "br" || op == "ret" || op == "svc" || op == "cbz" || op == "cbnz" || op == "tbz" || op == "tbnz"
+}
+
+pub func w_of = (string x, out string) {
+	return "w\{text_slice(x, 1)}"
+}
+
+// Every foldable (cset, add) pair, scanning forward from each cset.
+pub func find_cinc_candidates = (int lines, mv out List<int>) {
+	var out_ = List<int>()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const m = regexes.exec(CSET_RE__build_aarch64_asm_cset_cinc, strs.at(lines, i).copy())
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				continue
+			}
+			const xT_place = strs.place_at(m, 2)
+			const xT = strs.text(xT_place).copy()
+			const cc = strs.at(m, 3).copy()
+			const wT = w_of(xT)
+			var read_between = false
+			{
+				var k = i + 1
+				while k < strs.length(lines); k += 1 {
+					const t = text_trim(strs.at(lines, k))
+					if t == "" || t.starts_with("//") {
+						continue
+					}
+					if t.ends_with(":") || t.starts_with(".") || is_alias_line(t) {
+						break
+					}
+					const instr = parse_asm_instruction_shared(strs.at(lines, k).copy(), k + 1)
+					if instr == 0 {
+						break
+					}
+					if is_control_transfer__build_aarch64_asm_cset_cinc(strs.text(asm_label_pool.at(instr).op)) {
+						break
+					}
+					const a = regexes.exec(ADD_RE, strs.at(lines, k).copy())
+					const lent_a = LentStrs(id = a)
+					if a != 0 {
+						const indent_ = strs.at(a, 1).copy()
+						const xD = strs.at(a, 2).copy()
+						const x1 = strs.at(a, 3).copy()
+						const x2 = strs.at(a, 4).copy()
+						var xA = NO_STR.copy()
+						if x2 == xT && x1 != xT {
+							xA = x1.copy()
+						}
+						if x1 == xT && x2 != xT {
+							xA = x2.copy()
+						}
+						if xA != NO_STR {
+							out_.push(make_cinc_candidate(
+								cset_idx = i,
+								add_idx = k,
+								cinc = strs.place("\{indent_}cinc \{xD}, \{xA}, \{cc}"),
+								read_between = read_between,
+								add_redefines = xD == xT,
+								xT = xT_place,
+							))
+							break
+						}
+					}
+					if asm_label_pool.at(instr).setsFlags {
+						break
+					}
+					const regs = instr_regs(instr)
+					if regs.contains(xT_place) || regs.contains(strs.find_place(wT)) {
+						// A def ends the region (the add would see another xT); a
+						// read keeps the cset.
+						const defs_ = exact_defs(instr)
+						const lent_defs_ = LentStrs(id = defs_)
+						if strs.includes_place(
+							defs_,
+							xT_place,
+						) || strs.includes_place(defs_, strs.find_place(wT)) {
+							break
+						}
+						read_between = true
+					}
+
+				}
+			}
+
+		}
+	}
+	return mv out_
+}
+
+// Phase entry — fold every provable cset+add carry pair.
+pub func fold_cset_cinc = (string code_, out string) {
+	return join_lines(fold_cset_cinc_lines(split_lines(code_)))
+}
+
+// fold_cset_cinc over lines: returns `input` itself when nothing changed.
+pub func fold_cset_cinc_lines = (int input, out int) {
+	var kept = ""
+	if !cinc_on {
+		return input
+	}
+	if !lines_include(input, "cset") {
+		return input
+	}
+	const lines = strs.duplicate(input)
+	const lent_lines = LentStrs(id = lines)
+	const cands = find_cinc_candidates(lines)
+	if cands.length == 0 {
+		return input
+	}
+	var drop = Dict()
+	var replace = Dict()
+	var chunk_memo_ = Dict()
+	var i = 0
+	while i < cands.length; i += 1 {
+		const c = cands.at_or(i, 0)
+		// Each cset scans to its first matching add, and a cset in between
+		// redefines xT and ends an earlier scan: adds are claimed once.
+		if replace.has_id(cinc_candidate_pool.at(c).add_idx) {
+			continue
+		}
+		replace.set_id(cinc_candidate_pool.at(c).add_idx, cinc_candidate_pool.at(c).cinc)
+		if cinc_candidate_pool.at(c).read_between {
+			continue
+		}
+		if cinc_candidate_pool.at(c).add_redefines {
+			drop.add_id(cinc_candidate_pool.at(c).cset_idx)
+			continue
+		}
+		const chunk = function_chunk_start(lines, cinc_candidate_pool.at(c).add_idx)
+		var entry = chunk_memo_.get_id(chunk)
+		if entry == 0 {
+			entry = analyze_function_at_lines(input, cinc_candidate_pool.at(c).add_idx)
+			chunk_memo_.set_id(chunk, entry)
+		}
+		if entry == 0 {
+			continue
+		}
+		const f = cinc_candidate_pool.at(c).add_idx - a_offset_rec_pool.at(entry).offset
+		if ints.number_at(
+			analysis_pool.at((a_offset_rec_pool.at(entry).a as int)).line_block,
+			f,
+		) < 0 {
+			continue
+		}
+		const live = live_before(
+			a_offset_rec_pool.at(entry).a,
+			analysis_pool.at((a_offset_rec_pool.at(entry).a as int)).live_in,
+			f,
+		)
+		const lent_live = LentInts(id = live)
+		if !xw_live(live, strs.text(cinc_candidate_pool.at(c).xT)) {
+			drop.add_id(cinc_candidate_pool.at(c).cset_idx)
+		}
+	}
+	const out_ = strs.brief(strs.new())
+	{
+		var i2 = 0
+		while i2 < strs.length(lines); i2 += 1 {
+			if drop.has_id(i2) {
+				continue
+			}
+			strs.push(
+				out_,
+				(if keep_some(
+					ref kept,
+					strs.text(replace.get_id(i2)),
+				) -> kept.copy() else -> strs.at(lines, i2).copy()),
+			)
+
+		}
+	}
+	return out_
+}

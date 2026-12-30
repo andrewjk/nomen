@@ -1,0 +1,142 @@
+import System
+import runtime
+
+// Whole-program line splitting shared across the asm passes.
+//
+// Each pass takes the program as text and returns text, and nearly every
+// one starts with `code.split("\n")` and ends with `lines.join("\n")`: on a
+// 30k-line program those round trips were ~10% of the build. This keeps the
+// last whole-program text next to its lines, so the next pass's split is a
+// copy of the cached lines, and a pass that changed nothing hands back the
+// cached text without joining.
+//
+// Both helpers return exactly what `split("\n")` / `join("\n")` would: the
+// cache only ever holds a text with its own split, and a fresh array is
+// handed out each time (passes mutate their lines). Lines holding a newline
+// (a pass that splices several lines into one entry) are never cached,
+// since their join would split differently.
+// Below this many lines a split is cheap and not worth evicting the
+//  whole-program entry for.
+pub const MIN_CACHED_LINES = 1000
+pub var cached_code = NO_STR.copy()
+pub var cached_lines = 0
+
+// `lines.join("\n").split("\n")`: a pass may splice several lines into one
+//  entry, which the next pass's split used to break apart. Returns `lines`
+//  itself when no entry holds a newline (the usual case).
+pub func flat_lines = (int lines, out int) {
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			if !strs.at(lines, i).contains("\n") {
+				continue
+			}
+			const out_ = strs.slice(lines, 0, i)
+			{
+				var k = i
+				while k < strs.length(lines); k += 1 {
+					const line_place = strs.place_at(lines, k)
+					const line = strs.text(line_place).copy()
+					if line.contains("\n") {
+						var brief1 = LentStrs(id = 0)
+						const unused = strs.extend(out_, brief1.hold(text_split(line, "\n")))
+					} else {
+						strs.push_place(out_, line_place)
+					}
+
+				}
+			}
+			return out_
+
+		}
+	}
+	return lines
+}
+
+// Element-wise equality — for flat arrays (no entry holding a newline),
+//  the same answer as comparing their joined texts.
+pub func same_lines = (int a, int b, out bool) {
+	if a == b {
+		return true
+	}
+	if strs.length(a) != strs.length(b) {
+		return false
+	}
+	{
+		var i = 0
+		while i < strs.length(a); i += 1 {
+			if strs.place_at(a, i) != strs.place_at(b, i) {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+// `lines.join("\n").includes(needle)` for a needle without a newline,
+//  without joining (the passes' cheap "anything to do?" prefilters).
+pub func lines_include = (int lines, string needle, out bool) {
+	var i = 0
+	while i < strs.length(lines); i += 1 {
+		const line = strs.at(lines, i).copy()
+		if line.contains(needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// `code.split("\n")`, from the cache when `code` is the cached text.
+pub func split_lines = (string code_, out int) {
+	if cached_lines != 0 && code_ == cached_code {
+		return strs.duplicate(cached_lines)
+	}
+	const lines = text_split(code_, "\n")
+	if strs.length(lines) >= MIN_CACHED_LINES {
+		cached_code = code_.copy()
+		cached_lines = strs.duplicate(lines)
+	}
+	return lines
+}
+
+// `lines.join("\n")`, without joining when `lines` is the cached text's
+//  split unchanged.
+pub func join_lines = (int lines, out string) {
+	if strs.length(lines) < MIN_CACHED_LINES {
+		return strs.join(lines, "\n")
+	}
+	if cached_lines != 0 && strs.length(lines) == strs.length(cached_lines) {
+		var same_ = true
+		{
+			var i = 0
+			while i < strs.length(lines); i += 1 {
+				if strs.place_at(lines, i) != strs.place_at(cached_lines, i) {
+					same_ = false
+					break
+				}
+
+			}
+		}
+		if same_ {
+			return cached_code.copy()
+		}
+	}
+	const code_ = strs.join(lines, "\n")
+	var i2 = 0
+	while i2 < strs.length(lines); i2 += 1 {
+		const line = strs.at(lines, i2).copy()
+		if line.contains("\n") {
+			return code_.copy()
+		}
+	}
+	cached_code = code_.copy()
+	cached_lines = strs.duplicate(lines)
+	return code_.copy()
+}
+
+/** Drop the lines kept from the last text split. **/
+pub func forget_lines = () {
+	cached_code = NO_STR.copy()
+	cached_lines = 0
+}

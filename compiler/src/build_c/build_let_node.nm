@@ -1,0 +1,150 @@
+import System
+import build_c::utils
+import build_common
+import nodes
+import runtime
+
+pub func build_let_node = (int node, int status) {
+	// Parentheses around a branching expression (`a && (b || f(x[i]))`, where
+	// the checker lowers both operators to `if` expressions) don't make it a C
+	// expression: build the inner node so it joins through its own branches.
+	var int inner = node_pool.at(node).value
+	while (node_pool.at(inner).node_type as int) == N_grouped {
+		inner = (node_pool.at(inner).value as int)
+	}
+	if inner != (node_pool.at(node).value as int) && list_of(
+		N_if,
+		N_match,
+		N_switch,
+	).contains(node_pool.at(inner).node_type) {
+		build_let_node(
+			new_let_node(node_pool.at(node).start, inner, node_pool.at(node).type_),
+			status,
+		)
+		return
+	}
+	// A branch value that is itself a branching expression (a nested
+	// `if cond -> a else -> b` inside a match or if arm) assigns the join
+	// target through its OWN branch lets — emitting the `target = ` prefix
+	// here would wrap a statement in an expression (`w = if (…) {…}` is
+	// invalid C). Push the join target down instead; the nested if/match/
+	// switch builds see the same return_assign.
+	drop_taken_temp(node_pool.at(node).value, status)
+	const joins_through_branches = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_if || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_match || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_switch
+	// Per-arm nullable-flag join (a nullable-typed arm set on a nullable
+	// slot): each arm writes the value into return_assign AND its own
+	// null-ness into the slot's `_has` flag. A `null` arm writes the flag
+	// only — the slot's value bytes stay stale (every read is flag-guarded,
+	// the same contract a plain `p = null` store keeps). A nested branching
+	// arm joins through its own lets, which see the same flag target.
+	const flag_target = (if joins_through_branches -> NO_STR.copy() else -> strs.text(status_pool.at(status).return_assign_flag).copy())
+	if has_text(flag_target) {
+		const int value = node_pool.at(node).value
+		if (node_pool.at(value).node_type as int) == N_value && (node_pool.at(value).value_text as int) == N_null {
+			status_pool.edit(status).code += "\{flag_target} = 0"
+			return
+		}
+		const flag_expr = nullable_value_flag_expr(value, status)
+		if has_text(flag_expr) {
+			const text_37 = "\{strs.text(status_pool.at(status).return_assign)} = "
+			status_pool.edit(status).code += text_37
+			build_node(value, status)
+			status_pool.edit(status).code += ";\n\{flag_target} = \{flag_expr}"
+			return
+		}
+		// A nullable-returning CALL arm forwards its own `_ret_has` through
+		// the hidden out-parameter protocol — aim it at the slot's flag;
+		// anything else (a fresh non-nullable value) lands non-null.
+		const ret = call_result_type(value)
+		// (A `p?.x` arm writes it the same way, from its own null tests.)
+		const call_is_nullable = (ret != 0 && (is_nullable_struct_type(
+			ret,
+			status,
+		) || is_nullable_scalar_type(ret, status))) || has_null_chain(value)
+		const int old_flag = status_pool.at(status).current_nullable_call_flag
+		if call_is_nullable {
+			status_pool.edit(status).current_nullable_call_flag = strs.place(flag_target) as int32
+		}
+		const text_52 = "\{strs.text(status_pool.at(status).return_assign)} = "
+		status_pool.edit(status).code += text_52
+		build_node(value, status)
+		status_pool.edit(status).current_nullable_call_flag = old_flag as int32
+		if !call_is_nullable {
+			status_pool.edit(status).code += ";\n\{flag_target} = 1"
+		}
+		return
+	}
+	// An arm joining into a tuple that owns every string field: copy what
+	// this value doesn't hand over (decided before the build, which moves).
+	const int tuple_join = status_pool.at(status).tuple_join_owned
+	if has_name(status_pool.at(status).return_assign) && !joins_through_branches && (target_fields_struct_rec_pool.at(tuple_join).target as int) == (status_pool.at(status).return_assign as int) {
+		const target = strs.text(status_pool.at(status).return_assign).copy()
+		const copies = tuple_store_copies(
+			node_pool.at(node).value,
+			target_fields_struct_rec_pool.at(tuple_join).fields,
+			status_pool.at(status).heap_strings,
+			brief_held(hold(2, ints.with(ints.new(), status), 0)),
+			true,
+		)
+		const lent_copies = LentStrs(id = copies)
+		status_pool.edit(status).code += "\{target} = "
+		build_node(node_pool.at(node).value, status)
+		var i = 0
+		while i < strs.length(copies); i += 1 {
+			const f = strs.at(copies, i).copy()
+			status_pool.edit(status).code += ";\n\{target}.\{f} = nomen_str_dup(\{target}.\{f})"
+		}
+		release_tuple_donor(node_pool.at(node).value, status)
+		return
+	}
+	if has_name(status_pool.at(status).return_assign) && !joins_through_branches {
+		const text_77 = "\{strs.text(status_pool.at(status).return_assign)} = "
+		status_pool.edit(status).code += text_77
+		// `view v = if c -> doc.head() else -> "none"`: a `string` arm is borrowed.
+		const target2 = dicts.get_id(
+			status_pool.at(status).variable_types,
+			status_pool.at(status).return_assign,
+		)
+		if type_is_view(target2) == TRI_TRUE && (type_pool.at(target2).name as int) == N_string && type_is_array(target2) != TRI_TRUE {
+			c_view_string_arg(node_pool.at(node).value, status)
+			return
+		}
+		// Mixed string-join normalization: when the enclosing match/switch/if
+		// expression has both owned (interpolation/concat/call) and non-owned
+		// branches, strdup the non-owned values so the join variable owns its
+		// result uniformly (freed once at scope exit; a literal would crash on
+		// free, a borrow would free someone else's storage).
+		// (A `null` arm of a `string?` join owns nothing: `{0}`.)
+		const is_null_ = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_null
+		if status_pool.at(status).join_needs_owned_string && is_null_ {
+			status_pool.edit(status).code += "(nomen_string){0}"
+			return
+		}
+		if status_pool.at(status).join_needs_owned_string && !is_owned_string_branch_value(
+			mixed.node(node_pool.at(node).value),
+			status,
+		) {
+			status_pool.edit(status).code += "nomen_str_dup("
+			build_node(node_pool.at(node).value, status)
+			status_pool.edit(status).code += ")"
+			return
+		}
+	}
+	build_node(node_pool.at(node).value, status)
+	// An `mv xs` arm moves only on its own path: clear the donor so its
+	// (null-guarded) scope exit frees nothing.
+	const int v = node_pool.at(node).value
+	if has_name(status_pool.at(status).return_assign) && (node_pool.at(v).node_type as int) == N_value && node_shared_pool.at(v).is_moved && dicts.has_id(
+		status_pool.at(status).heap_array_vars,
+		node_pool.at(v).value_text,
+	) && (type_pool.at(type_from_value_node__build_c_type_from_value_node(v)).storage_kind as int) == N_heap_array {
+		const cleared = release_moved_heap_array(v, status)
+		if has_text(cleared) {
+			status_pool.edit(status).code += ";\n\{cleared} = NULL"
+		}
+	}
+}
+
+pub func build_let_node__each = (int status, string name, mv out Dict) {
+	return recorded_tuple_fields(status, name)
+}

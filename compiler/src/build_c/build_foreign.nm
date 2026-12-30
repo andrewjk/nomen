@@ -1,0 +1,148 @@
+import System
+import build_c::utils
+import build_common
+import check::utils
+import runtime
+
+// Emit an `foreign func`: a marshalling adapter under the function's normal
+// emission label that forwards to the C symbol (named by the declared Nomen
+// name). Call sites need no special handling — they emit a normal call to
+// the label.
+//
+// Free externs keep the parse-assigned `foreign_<name>` label; method
+// externs take the normal `Struct_method` label (passed via `struct_node`),
+// so the adapter — not the C symbol — owns the collision-prone bare name
+// (e.g. an adapter literally named `sqrt` would interpose libc and recurse
+// into itself).
+//
+// Marshalling rules (first cut, see CORE_RAW.md):
+// - string params stay FAT at the adapter boundary (call sites pass
+//   nomen_string by value); the symbol call marshals to the thin `char*`
+//   (`.ptr`). The buffer is NUL-terminated at ptr[len], so libc consumers
+//   work unchanged.
+// - a string RETURN wraps the symbol's char* result into a fat
+//   nomen_string with `strlen` for the len half — the caller receives an
+//   owned, correctly-sized string: `mv out string` takes the symbol's heap
+//   string over, plain `out string` copies it (NULL reads as "").
+// - scalars pass through 1:1 (float widens to double via c_type).
+//
+// The C symbol needs a prototype. A libc function gets the real one, from its
+// header: it converts a C `int` result declared `out int`, and passes variadic
+// arguments (`open`, `ioctl`) the way the platform wants. For any other symbol
+// the Nomen declaration is all there is to go by, so it is turned into one,
+// under another name (an asm label names the symbol): a header that also
+// declares the function can't conflict with it. The System library includes the
+// headers its own foreign funcs need.
+pub func build_foreign = (int node, int status, int struct_node = 0) {
+	var kept = ""
+	const method_label_ = (if struct_node != 0 -> (if is_overloaded(
+		struct_node,
+		node_pool.at(node).name,
+	) -> mangled_label(node, strs.text(node_pool.at(struct_node).name)) else -> "\{strs.text(node_pool.at(struct_node).name)}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(node).name), "")}") else -> NO_STR.copy())
+	const label = c_function_name((if method_label_ != NO_STR -> method_label_.copy() else -> emission_label(node)))
+	const c_name = regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(node).name), "")
+	const header = libc_header(strs.find_place(c_name))
+	const is_library_ = !(!((node_shared_pool.at((if struct_node != 0 -> struct_node else -> node)).is_library as int) == TRI_TRUE))
+	const needs_prototype = !is_library_ && !has_text(header)
+	const symbol = (if needs_prototype -> "__nomen_symbol_\{label}" else -> c_name.copy())
+	var param_texts = List<int>()
+	var arg_texts = List<int>()
+	var symbol_params = List<int>()
+	const int list = node_shared_pool.at(node).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		const pname = c_function_name(strs.text(node_pool.at(param).name))
+		if (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_string {
+			param_texts.push(strs.place("nomen_string \{pname}"))
+			arg_texts.push(strs.place("\{pname}.ptr"))
+			symbol_params.push(N_1432)
+		} else {
+			param_texts.push(strs.place("\{c_type(strs.text(type_pool.at((node_pool.at(param).type_ as int)).name))} \{pname}"))
+			arg_texts.push(strs.place(pname))
+			symbol_params.push(strs.place(c_type(strs.text(type_pool.at((node_pool.at(param).type_ as int)).name))))
+		}
+	}
+	const returns_string = (type_pool.at((node_shared_pool.at(node).return_type as int)).name as int) == N_string
+	const returns_address = (type_pool.at((node_shared_pool.at(node).return_type as int)).name as int) == N_uint64
+	var ret_text = NO_STR.copy()
+	switch {
+		case !has_name(type_pool.at((node_shared_pool.at(node).return_type as int)).name) {
+			ret_text = "void"
+		}
+		case returns_string {
+			ret_text = "nomen_string"
+		}
+		case _ {
+			ret_text = c_type(strs.text(type_pool.at((node_shared_pool.at(node).return_type as int)).name))
+		}
+	}
+	const signature = "\{ret_text} \{label}(\{strs.join_places(param_texts, ", ")})"
+	const text_73 = "// Extern \{strs.text(node_pool.at(node).name)} -> \{c_name}\n\{signature};\n"
+	status_pool.edit(status).headers += text_73
+	switch {
+		case needs_prototype {
+			// Apple's C symbols start with an underscore.
+			const prefix = (if (status_pool.at(status).platform as int) == N_macos || (status_pool.at(status).platform as int) == N_ios -> "_" else -> "")
+			const symbol_type = (if returns_string -> "char*" else -> ret_text.copy())
+			const text_79 = "extern \{symbol_type} \{symbol}(\{(if keep_text(ref kept, strs.join_places(symbol_params, ", ")) -> kept.copy() else -> "void")}) __asm__(\"\{prefix}\{c_name}\");\n"
+			status_pool.edit(status).code += text_79
+		}
+		case has_text(header) && !is_library_ {
+			status_pool.edit(status).code += "#include <\{header}>\n"
+		}
+	}
+	// A `uint64` foreign param is a raw address or a plain number (`size_t`):
+	// only the symbol's prototype says which. It is passed as the integer it
+	// is, and C converts it to a pointer where the symbol takes one.
+	const passes_addresses = build_foreign__some(node_shared_pool.at(node).params)
+	if passes_addresses {
+		status_pool.edit(status).code += "#pragma GCC diagnostic push\n"
+		status_pool.edit(status).code += "#pragma GCC diagnostic ignored \"-Wint-conversion\"\n"
+	}
+	status_pool.edit(status).code += "\{signature} {\n"
+	const call_args = strs.join_places(arg_texts, ", ")
+	switch {
+		case returns_string {
+			// The caller owns (and frees) a string result. `mv out string` hands
+			// over a heap string the symbol allocated; a plain `out string` is
+			// the symbol's own memory (getenv), so copy it. NULL reads as ""
+			// (copied, so it is owned too).
+			status_pool.edit(status).code += "char* _r = \{symbol}(\{call_args});\n"
+			if !function_node_pool.at(node).foreign_copies_return {
+				status_pool.edit(status).code += "if (!_r) return nomen_str_dup((nomen_string){ \"\", 0 });\n"
+				status_pool.edit(status).code += "return (nomen_string){ _r, (long long)strlen(_r) };\n"
+			} else {
+				status_pool.edit(status).code += "if (!_r) _r = \"\";\n"
+				status_pool.edit(status).code += "return nomen_str_dup((nomen_string){ _r, (long long)strlen(_r) });\n"
+			}
+		}
+		case returns_address {
+			// A `uint64` foreign return is a raw address (malloc/calloc/realloc):
+			// re-interpret the symbol's pointer result as an integer.
+			status_pool.edit(status).code += "return (unsigned long long)(size_t)\{symbol}(\{call_args});\n"
+		}
+		case has_name(type_pool.at((node_shared_pool.at(node).return_type as int)).name) {
+			status_pool.edit(status).code += "return \{symbol}(\{call_args});\n"
+		}
+		case _ {
+			status_pool.edit(status).code += "\{symbol}(\{call_args});\n"
+		}
+	}
+	status_pool.edit(status).code += "}\n"
+	if passes_addresses {
+		status_pool.edit(status).code += "#pragma GCC diagnostic pop\n"
+	}
+	status_pool.edit(status).code += "\n"
+}
+
+pub func build_foreign__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_uint64 {
+			return true
+		}
+	}
+	return false
+}

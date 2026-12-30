@@ -1,0 +1,390 @@
+import System
+import build_common
+import runtime
+
+// Panics move out of the way of the code they guard.
+//
+// A checked read jumps over its panic every time it succeeds:
+//
+//     cmp x1, #257                    cmp x1, #257
+//     b.lo Lok                        b.hs Lok_panic
+//     mov x0, #2                      ldr x0, [x9, x1, lsl #3]
+//     …                          →    …
+//     svc #0x80                       ret
+//   Lok:                            Lok_panic:
+//     ldr x0, [x9, x1, lsl #3]        mov x0, #2
+//                                     …
+//                                     svc #0x80
+//
+// A taken branch ends the group of instructions the core fetches in one
+// cycle, and the panic's ten instructions push the rest of a loop apart.
+//
+// A check with two sides (`if i < 0 || i >= n { panic(…) }`) also jumps to the
+// panic from its first side, so the panic has a label. That jump goes to the
+// stub instead. These move later (`park_labelled`): an inlined body's checks sit
+// between a push and its pop, and the passes that remove such pairs need to see
+// every way out of them. A function with no pair left moves its panics after the
+// first of those passes, any other after the last (`park_rest`).
+//
+// A panic (build_panic_node: a write, then an exit) never returns, so it
+// needs no jump back and can sit anywhere in its function that nothing falls
+// into: at the function's end.
+//
+// Kill-switch: `set_cold_panics_enabled(false)`.
+pub var cold_panics_on = false
+pub var INVERSE__build_aarch64_asm_cold_panics = 0
+pub const PANIC_MAX = 12
+// A conditional branch and its target.
+pub var BRANCH_RE__build_aarch64_asm_cold_panics = 0
+// Any branch to a label.
+pub var JUMP_RE__build_aarch64_asm_cold_panics = 0
+pub var LABEL_RE__build_aarch64_asm_cold_panics = 0
+
+pub func init_build_aarch64_asm_cold_panics = () {
+	cold_panics_on = true
+	INVERSE__build_aarch64_asm_cold_panics = dicts.of_pairs(
+		N_eq,
+		N_ne,
+		N_ne,
+		N_eq,
+		N_lt,
+		N_ge,
+		N_ge,
+		N_lt,
+		N_gt,
+		N_le,
+		N_le,
+		N_gt,
+		N_lo,
+		N_hs,
+		N_hs,
+		N_lo,
+		N_hi,
+		N_ls,
+		N_ls,
+		N_hi,
+	)
+	BRANCH_RE__build_aarch64_asm_cold_panics = regex(
+		371,
+		"^(?:b\\.\\w+|[ct]bn?z .+,) ([\\w.$]+)$",
+		"",
+	)
+	JUMP_RE__build_aarch64_asm_cold_panics = regex(
+		372,
+		"^(?:b|b\\.\\w+|[ct]bn?z .+,) ([\\w.$]+)$",
+		"",
+	)
+	LABEL_RE__build_aarch64_asm_cold_panics = regex(373, "^[A-Za-z_.$][\\w.$]*:$", "")
+}
+
+pub func set_cold_panics_enabled = (bool enabled_) {
+	cold_panics_on = enabled_
+}
+
+// The line after the panic starting at `i`, or -1 when none does.
+pub func panic_end = (int t, int i, out int) {
+	if strs.place_at(t, i) != N_1550 {
+		return -1
+	}
+	var calls_ = 0
+	var exits = false
+	{
+		var k = i
+		var seen = 0
+		while k < strs.length(t) && seen < PANIC_MAX; k += 1 {
+			if strs.place_at(t, k) == 1 {
+				continue
+			}
+			seen += 1
+			if strs.place_at(t, k) == N_1551 {
+				exits = true
+			}
+			switch {
+				case strs.place_at(t, k) == N_1552 {
+					calls_ += 1
+					if calls_ == 2 {
+						return (if exits -> k + 1 else -> -1)
+					}
+				}
+				case !regexes.test(
+					regex(374, "^(?:mov x(?:0|2|16), #\\d+|adrp? x1, .+|add x1, x1, .+)$", ""),
+					strs.at(t, k),
+				) {
+					return -1
+				}
+			}
+
+		}
+	}
+	return -1
+}
+
+// The same branch taken on the opposite outcome, to `to`; undefined for a
+//  line that isn't a conditional branch to `from`.
+pub func inverted = (string line, int from, string to, out string) {
+	const b = regexes.exec(regex(369, "^b\\.(\\w+) ([\\w.$]+)$", ""), line)
+	const lent_b = LentStrs(id = b)
+	if b != 0 {
+		return (if from == strs.place_at(
+			b,
+			2,
+		) && has_name(dicts.get_id(INVERSE__build_aarch64_asm_cold_panics, strs.place_at(b, 1))) -> "b.\{strs.text(dicts.get_id(INVERSE__build_aarch64_asm_cold_panics, strs.place_at(b, 1)))} \{to}" else -> NO_STR.copy())
+	}
+	const z = regexes.exec(regex(375, "^([ct]b)(n?)z (.+), ([\\w.$]+)$", ""), line)
+	const lent_z = LentStrs(id = z)
+	return (if z != 0 && from == strs.place_at(
+		z,
+		4,
+	) -> "\{strs.at(z, 1)}\{(if has_name(strs.place_at(z, 2)) -> "" else -> "n")}z \{strs.at(z, 3)}, \{to}" else -> NO_STR.copy())
+}
+
+// Takes the panics out before the other passes run, so they see code that
+//  only branches away: each becomes a branch to a stub at the function's end,
+//  one stub for each message. `restore` puts the panics back in the stubs.
+pub func new_cold_panics = (out int) {
+	const built = cold_panics_pool.add(ColdPanics())
+	cold_panics_pool.edit(built).parked = dicts.brief(dicts.new()) as int32
+	return built
+}
+
+pub func cold_panics_park = (int this, int input, out int) {
+	return (if cold_panics_on -> park_panics(
+		input,
+		cold_panics_pool.at(this).parked,
+		(int a0, out bool) => cold_panics_park__each(this),
+	) else -> input)
+}
+
+pub func cold_panics_park__each = (int this, out bool) {
+	return false
+}
+
+pub func cold_panics_park_labelled = (int this, int input, out int) {
+	return (if cold_panics_on -> park_panics(
+		input,
+		cold_panics_pool.at(this).parked,
+		(int a0, out bool) => cold_panics_park_labelled__each(this, a0),
+	) else -> input)
+}
+
+pub func cold_panics_park_labelled__each = (int this, int t, out bool) {
+	return !pushes(t)
+}
+
+pub func cold_panics_park_rest = (int this, int input, out int) {
+	return (if cold_panics_on -> park_panics(
+		input,
+		cold_panics_pool.at(this).parked,
+		(int a0, out bool) => cold_panics_park_rest__each(this),
+	) else -> input)
+}
+
+pub func cold_panics_park_rest__each = (int this, out bool) {
+	return true
+}
+
+pub func cold_panics_restore = (int this, int input, out int) {
+	if dicts.size(cold_panics_pool.at(this).parked) == 0 {
+		return input
+	}
+	return cold_panics_restore__flat_map(input, this)
+}
+
+pub func cold_panics_restore__flat_map_each = (int this, string l, out int) {
+	var kept = 0
+	const b = regexes.exec(regex(376, "^b ([\\w.$]+)$", ""), code(l))
+	const lent_b = LentStrs(id = b)
+	return (if keep(
+		ref kept,
+		(if b != 0 -> dicts.get_id(
+			cold_panics_pool.at(this).parked,
+			strs.place_at(b, 1),
+		) else -> 0),
+	) != 0 -> kept else -> strs.with_place(strs.brief(strs.new()), strs.place(l)))
+}
+
+pub func cold_panics_restore__flat_map = (int list, int this, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const more = strs.extend(
+			made,
+			cold_panics_restore__flat_map_each(this, strs.at(list, i).copy()),
+		)
+	}
+	return made
+}
+
+// Whether a function's body (after its frame is set up) pushes a register.
+pub func pushes = (int t, out bool) {
+	return pushes__some(strs.slice_places(t, strs.index_of_place(t, N_1534) + 1))
+}
+
+pub func pushes__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		if regexes.test(regex(377, "^st[rp] .*\\[sp, #-\\d+\\]!$", ""), l) {
+			return true
+		}
+	}
+	return false
+}
+
+// `labelled`: whether a function's labelled panics move too.
+pub func park_panics = (int input, int parked, func(int, out bool) labelled, out int) {
+	var kept = ""
+	const out_ = strs.new()
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		var brief1 = LentStrs(id = 0)
+		const t = cold_blocks_lines__map(brief1.hold(strs.slice(input, start, end)))
+		// Where nothing falls through: after the chunk's last such line.
+		var last = strs.length(t) - 1
+		while last >= 0 && !regexes.test(
+			regex(368, "^(?:ret|b [\\w.$]+|br x\\d+)$", ""),
+			strs.at(t, last),
+		) {
+			last -= 1
+		}
+		var stubs = Dict()
+		const with_labels = labelled(t)
+		// Labels the panics had, and the stubs that took their place.
+		var moved = Dict()
+		const first_line = strs.length(out_)
+		{
+			var i2 = 0
+			while i2 < strs.length(t); i2 += 1 {
+				strs.push_place(out_, strs.place_at(input, start + i2))
+				var brief2 = LentStrs(id = 0)
+				const target = (if i2 < last -> strs.at(
+					brief2.hold(regexes.exec(
+						BRANCH_RE__build_aarch64_asm_cold_panics,
+						strs.at(t, i2).copy(),
+					)),
+					1,
+				).copy() else -> NO_STR.copy())
+				if has_text(target) {
+					// `b.lo Lok; <panic>; Lok:`, the panic perhaps labelled.
+					var labels = List<int>()
+					var at_ = park_panics__next(t, i2 + 1)
+					while regexes.test(
+						LABEL_RE__build_aarch64_asm_cold_panics,
+						(if keep_some(ref kept, strs.at(t, at_)) -> kept.copy() else -> ""),
+					); at_ = park_panics__next(t, at_ + 1) {
+						labels.push(strs.place(text_slice(strs.at(t, at_), 0, -1)))
+
+					}
+					const after_ = panic_end(t, at_)
+					if after_ > 0 && after_ <= last && (labels.length == 0 || with_labels) && strs.at(
+						t,
+						park_panics__next(t, after_),
+					) == "\{target}:" {
+						const to = park_panics__stub(input, start, ref stubs, parked, at_, after_)
+						const branch = inverted(strs.at(t, i2).copy(), strs.find_place(target), to)
+						if has_text(branch) {
+							strs.set_place(out_, strs.length(out_) - 1, strs.place(branch))
+							var i3 = 0
+							while i3 < labels.length; i3 += 1 {
+								const l = labels.at_or(i3, 0)
+								moved.set_id(l, strs.place(to))
+							}
+							i2 = after_ - 1
+						}
+					}
+				}
+				if i2 == last {
+					var entry = stubs.next(-1)
+					while entry >= 0; entry = stubs.next(entry) {
+						const label = strs.text(stubs.value(entry)).copy()
+						var brief3 = LentStrs(id = 0)
+						const unused2 = strs.extend(
+							out_,
+							brief3.hold(strs.list("\{label}:", "b \{label}")),
+						)
+					}
+				}
+
+			}
+		}
+		if moved.size() == 0 {
+			continue
+		}
+		{
+			var k = first_line
+			while k < strs.length(out_); k += 1 {
+				var brief4 = LentStrs(id = 0)
+				const target2_place = strs.place_at(
+					brief4.hold(regexes.exec(
+						JUMP_RE__build_aarch64_asm_cold_panics,
+						code(strs.at(out_, k)),
+					)),
+					1,
+				)
+				const target2 = strs.text(target2_place).copy()
+				const to2 = (if has_name(target2_place) -> strs.text(moved.get_id(target2_place)).copy() else -> NO_STR.copy())
+				if has_text(to2) {
+					strs.set(
+						out_,
+						k,
+						"\{text_slice(code(strs.at(out_, k)), 0, (0 - target2.length))}\{to2}",
+					)
+				}
+
+			}
+		}
+	}
+	return (if dicts.size(parked) != 0 -> out_ else -> input)
+}
+
+pub func park_panics__next = (int t, int i, out int) {
+	var i2 = i
+	while i2 < strs.length(t) && strs.place_at(t, i2) == 1 {
+		i2 += 1
+	}
+	return i2
+}
+
+pub func park_panics__filter = (List<int> list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		if code(l) != "" {
+			strs.push_place(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+pub func park_panics__stub = (
+	int input,
+	int start,
+	ref Dict stubs,
+	int parked,
+	int from,
+	int to,
+	out string
+) {
+	const body = park_panics__filter(strs.slice_places(input, start + from, start + to))
+	const lent_body = LentStrs(id = body)
+	var brief1 = LentStrs(id = 0)
+	const key = strs.join(brief1.hold(cold_blocks_lines__map(body)), "\n")
+	var label = strs.text(stubs.get_id(strs.find_place(key))).copy()
+	if !has_text(label) {
+		label = ".Lpanic_\{dicts.size(parked)}"
+		stubs.set_id(strs.place(key), strs.place(label))
+		// expand_far_adr_addresses won't see it.
+		const unused2 = dicts.set_id(
+			parked,
+			strs.place(label),
+			flat_lines(expand_far_adr_addresses_lines(body)),
+		)
+	}
+	return label.copy()
+}

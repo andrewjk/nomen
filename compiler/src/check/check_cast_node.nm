@@ -1,0 +1,279 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub func can_implicit_cast = (string from, string to, out bool) {
+	const from_idx = strs.index_of_place(ALL_INT_TYPES, strs.find_place(from))
+	const to_idx = strs.index_of_place(ALL_INT_TYPES, strs.find_place(to))
+	if from_idx != (-1) && to_idx != (-1) {
+		if from == to {
+			return true
+		}
+		const from_bits = type_bits(strs.find_place(from))
+		const to_bits = type_bits(strs.find_place(to))
+		if to_bits > from_bits {
+			return true
+		}
+		const from_is_uint = strs.includes_place(UINT_TYPES, strs.find_place(from))
+		const to_is_uint = strs.includes_place(UINT_TYPES, strs.find_place(to))
+		if from_is_uint && to_is_uint && to_bits == from_bits {
+			return true
+		}
+		return false
+	}
+	if from_idx != (-1) && strs.includes_place(SIGNED_FLOAT_TYPES, strs.find_place(to)) {
+		return true
+	}
+	if strs.includes_place(
+		UINT_TYPES,
+		strs.find_place(from),
+	) && strs.includes_place(SIGNED_FLOAT_TYPES, strs.find_place(to)) {
+		return true
+	}
+	return false
+}
+
+// Whether two types of one name are one type: `List<int>` isn't a `List<uint8>`.
+pub func has_same_layout = (int from, int to, out bool) {
+	if (type_is_array(from) == TRI_TRUE) != (type_is_array(to) == TRI_TRUE) || has_same_layout__element(from) != has_same_layout__element(to) {
+		return false
+	}
+	if !has_number(ints.length_or_none(type_pool.at(from).type_args)) || !has_number(ints.length_or_none(type_pool.at(to).type_args)) {
+		return true
+	}
+	return mono_type_name(mixed.object(
+		from,
+		REC_TYPE,
+	)) == mono_type_name(mixed.object(to, REC_TYPE))
+}
+
+pub func has_same_layout__element = (int type_, out string) {
+	return (if type_pool.at(type_).elem != 0 -> type_name(type_) else -> "")
+}
+
+pub func check_cast_node = (int node, int status) {
+	const unused = check_node(node_pool.at(node).value, status)
+	const unused2 = check_type_exists(
+		cast_node_pool.at(node).target_type,
+		status,
+		node_pool.at(node).start,
+	)
+	const value_type = type_from_value_node(node_pool.at(node).value, status)
+	const int from_place = type_pool.at(value_type).name
+	const from = strs.text(from_place).copy()
+	const int to_place = type_pool.at((cast_node_pool.at(node).target_type as int)).name
+	const to = strs.text(to_place).copy()
+	if !has_name(from_place) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_cast_unknown",
+			"Cannot cast unknown type",
+			node_pool.at(node).start,
+		)
+		return
+	}
+	if !has_name(to_place) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_cast_unknown",
+			"Cannot cast to unknown type",
+			node_pool.at(node).start,
+		)
+		return
+	}
+	// `as` is a closed numeric/bool/char allowlist — it is a value conversion,
+	// never a way to fabricate a reference. Reject any `ref`/`view` target
+	// outright so an integer value cannot be (mis)typed as a pointer (cve-rs
+	// probe: `int as ref int`). Without this the checker compares only `.name`
+	// ("int"), letting the cast slip through as an int→int conversion.
+	if type_pool.at(cast_node_pool.at(node).target_type).is_ref || type_is_view(cast_node_pool.at(node).target_type) == TRI_TRUE {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cast_cannot_produce_reference",
+			"Cannot cast to \{type_name(cast_node_pool.at(node).target_type)}: 'as' cannot produce a reference",
+			node_pool.at(node).start,
+		)
+		return
+	}
+	if from == to && has_same_layout(value_type, cast_node_pool.at(node).target_type) {
+		return
+	}
+	// `unsafe` pointer casts: integer ↔ `ptr T`, and `string` → `ptr char`
+	// (the fat string's data pointer). These fabricate/discard references,
+	// so they are illegal outside an unsafe context.
+	if type_pool.at(cast_node_pool.at(node).target_type).is_pointer || type_pool.at(value_type).is_pointer {
+		if !status_pool.at(status).in_unsafe {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"pointer_cast_needs_unsafe",
+				"Pointer casts require an unsafe context — wrap it in an 'unsafe' block or an 'unsafe func'",
+				node_pool.at(node).start,
+			)
+			return
+		}
+		if type_pool.at(cast_node_pool.at(node).target_type).is_pointer && type_pool.at(value_type).is_pointer {
+			return
+		}
+		if type_pool.at(value_type).is_pointer && to_place == N_uint64 {
+			return
+		}
+		if type_pool.at(value_type).is_pointer && to_place == N_int {
+			return
+		}
+		if type_pool.at(value_type).is_pointer && to_place == N_uint {
+			return
+		}
+		if !type_pool.at(value_type).is_pointer && type_pool.at(cast_node_pool.at(node).target_type).is_pointer {
+			const from_is_int = strs.includes_place(ALL_INT_TYPES, from_place)
+			if from_is_int {
+				return
+			}
+			// `string as ptr char` — the fat value's backing bytes.
+			if from_place == N_string && to_place == N_char {
+				return
+			}
+		}
+		// A struct/class pointer reinterpreted as an integer (e.g.
+		// `self as uint64` to reach a header word / inline storage).
+		const from_struct = structs_named(status_pool.at(status).structs, from_place).at_or(0, 0)
+		if !type_pool.at(value_type).is_pointer && from_struct != 0 && to_place == N_uint64 {
+			return
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_cast_unsafe",
+			"Cannot cast from \{type_name(value_type)} to \{type_name(cast_node_pool.at(node).target_type)} in unsafe code (integer ↔ ptr only, or string → ptr char)",
+			node_pool.at(node).start,
+		)
+		return
+	}
+	// BASE↔CASE enum cast (PERF_PLAN item 13(3), the checked case cast): the
+	// widening direction (`case_val as Res`) is a sound prefix copy; the
+	// narrowing direction (`r as Res.ok`) carries a RUNTIME tag check and
+	// panics on variant mismatch — explicit and call-site visible, the
+	// `_or_panic` philosophy (an implicit assignment conversion would be the
+	// language's only implicit runtime panic). Both directions COPY: the
+	// result is an independent value, the source keeps ownership — no moved
+	// stamping. An enum whose payloads have no deep-copy story (a Box
+	// payload) cannot ride the copy — use match. A case↔case pair between
+	// different cases/enums never gets here (the direction detector returns
+	// undefined and the generic error below reports).
+	const enum_case_direction = case_base_conversion_direction(to, from, status)
+	if has_text(enum_case_direction) {
+		const mono_name = (if enum_case_direction == "base_to_case" -> to.copy() else -> from.copy())
+		const mono = case_mono_for_construction__find(
+			status_pool.at(status).enums,
+			strs.find_place(mono_name),
+		)
+		const int parent_place = enum_node_pool.at(mono).parent_enum
+		const parent = strs.text(parent_place).copy()
+		const parent_enum = (if has_name(parent_place) -> check_cast_node__find(
+			status_pool.at(status).enums,
+			parent_place,
+		) else -> 0)
+		if parent_enum != 0 && !enum_copy_is_deep(parent_enum, status) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_cast_payload_enum",
+				"Cannot cast \{parent} values: a case payload without a deep-copy story cannot ride the checked case cast — use match",
+				node_pool.at(node).start,
+			)
+			return
+		}
+		put_node_enum_case_conversion(
+			node,
+			make_direction_rec_direction(direction = strs.place(enum_case_direction)),
+		)
+		// The result type is the target annotation itself (the case mono for
+		// narrowing, the parent for widening): type_from_value_node answers
+		// `target_type` for casts, so the surrounding expression check sees
+		// it with no further stamping.
+		return
+	}
+	const from_idx = strs.index_of_place(ALL_INT_TYPES, from_place)
+	const to_idx = strs.index_of_place(ALL_INT_TYPES, to_place)
+	const from_is_float = strs.includes_place(ALL_FLOAT_TYPES, from_place)
+	const to_is_float = strs.includes_place(ALL_FLOAT_TYPES, to_place)
+	const from_is_bool = from_place == N_bool
+	const to_is_bool = to_place == N_bool
+	if from_idx != (-1) && to_idx != (-1) {
+		return
+	}
+	if from_idx != (-1) && to_is_float {
+		return
+	}
+	if from_is_float && to_idx != (-1) {
+		return
+	}
+	if from_is_float && to_is_float {
+		return
+	}
+	if from_is_bool && to_idx != (-1) {
+		return
+	}
+	if from_idx != (-1) && to_is_bool {
+		return
+	}
+	if from_place == N_char && to_idx != (-1) {
+		return
+	}
+	if from_idx != (-1) && to_place == N_char {
+		return
+	}
+	const source_struct = branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		from_place,
+	))
+	if source_struct != 0 {
+		const as_func = check_cast_node__find_2(node_extra_pool.at(source_struct).functions)
+		if as_func != 0 {
+			const return_type = strs.text(type_pool.at((node_shared_pool.at(as_func).return_type as int)).name).copy()
+			if return_type != to {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_cast_operator",
+					"Cannot cast from \{from} to \{to}: as operator returns \{return_type}",
+					node_pool.at(node).start,
+				)
+			}
+			put_node_operator_func(
+				node,
+				make_struct_name_func_name_mangled_name_rec_struct_name_func_name(
+					struct_name = from_place,
+					func_name = N_as,
+				),
+			)
+			return
+		}
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"cannot_cast",
+		"Cannot cast from \{type_name(value_type)} to \{type_name(cast_node_pool.at(node).target_type)}",
+		node_pool.at(node).start,
+	)
+}
+
+pub func check_cast_node__find = (int list, int parent, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if parent == (node_pool.at(e).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_cast_node__find_2 = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_as {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

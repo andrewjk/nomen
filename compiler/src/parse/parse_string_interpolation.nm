@@ -1,0 +1,385 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+// TODO: This should actually be calling a standard String.interpolate method with a params array
+// A format spec token emitted by the tokenizer: the `:` plus the raw spec
+//  text (`:.2`, `:>8`, `:08x` — or invalid text, which the strict grammar
+//  below reports). The tokenizer splits on ANY top-level `:` (none can occur
+//  in an ordinary expression; `::` namespace separators are excluded), so
+//  this accepts any colon-leading token, including a bare `:`.
+pub var FORMAT_SPEC_TOKEN = 0
+
+pub func init_parse_string_interpolation = () {
+	FORMAT_SPEC_TOKEN = regex(117, "^:", "")
+}
+
+// Strict grammar walk over the raw spec text (without the `:`). A spec
+//  containing `#` or `,` tries the simple grammar first, then the custom
+//  pattern grammar; everything else reports the simple-grammar failure.
+pub func parse_format_spec = (string text, int start, int status, out int) {
+	const simple = parse_simple_spec(text, start)
+	if spec_error_structural_rec_pool.at(simple).spec != 0 {
+		return spec_error_structural_rec_pool.at(simple).spec
+	}
+	// A COMBINATION failure (`:08n`, `:.2x`) is authoritative — the text IS
+	// simple-shaped and simply rejected. A STRUCTURAL failure may still be
+	// a valid custom pattern (`:00`, `:0.00`, `:#,##0`, …); when one exists
+	// it wins, otherwise the error from whichever grammar the text belongs
+	// to is reported.
+	if !spec_error_structural_rec_pool.at(simple).structural {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"invalid_format_spec",
+			(if spec_error_structural_rec_pool.at(simple).error_ != 0 -> strs.text(spec_error_structural_rec_pool.at(simple).error_).copy() else -> "empty format spec"),
+			start,
+		)
+		return 0
+	}
+	const pattern = parse_pattern_spec(text, start)
+	if spec_error_rec_pool.at(pattern).spec != 0 {
+		return spec_error_rec_pool.at(pattern).spec
+	}
+	if regexes.test(regex(118, "[#,;%'\"]", ""), text) || text.contains("E") {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"invalid_format_spec",
+			(if spec_error_rec_pool.at(pattern).error_ != 0 -> strs.text(spec_error_rec_pool.at(pattern).error_).copy() else -> "empty format spec"),
+			start,
+		)
+	} else {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"invalid_format_spec",
+			(if spec_error_structural_rec_pool.at(simple).error_ != 0 -> strs.text(spec_error_structural_rec_pool.at(simple).error_).copy() else -> "empty format spec"),
+			start,
+		)
+	}
+	return 0
+}
+
+// The simple spec grammar: `[fill][width][.precision][mode]`. Returns the
+//  spec, or an error plus whether the failure was STRUCTURAL (the text
+//  isn't simple-shaped at all — a custom pattern may still apply) versus a
+//  combination rule the simple grammar rejects outright.
+pub func parse_simple_spec = (string text, int start, out int) {
+	const spec = make_format_spec_text_start(text = text, start = start)
+	var i = 0
+	var filled = false
+	switch {
+		case code_at(text, i) == 60 || code_at(text, i) == 62 {
+			format_spec_pool.edit(spec).align = ((if code_at(
+				text,
+				i,
+			) == 60 -> N_left else -> N_right)) as int32
+			i += 1
+			filled = true
+			const width = parse_simple_spec__read_digits(ref i, text)
+			if width == NO_INT {
+				return make_spec_error_structural_rec_error_(error_ = strs.place("invalid format spec ':\{text}': expected width digits after '\{(if (format_spec_pool.at(spec).align as int) == N_left -> "<" else -> ">")}'"))
+			}
+			format_spec_pool.edit(spec).width = width
+		}
+		case code_at(text, i) == 48 {
+			format_spec_pool.edit(spec).zero = true
+			i += 1
+			filled = true
+			const width2 = parse_simple_spec__read_digits(ref i, text)
+			if width2 == NO_INT {
+				return make_spec_error_structural_rec_error__structural(
+					error_ = strs.place("invalid format spec ':\{text}': expected width digits after '0'"),
+					structural = true,
+				)
+			}
+			format_spec_pool.edit(spec).width = width2
+		}
+	}
+	if format_spec_pool.at(spec).width == NO_INT {
+		const width3 = parse_simple_spec__read_digits(ref i, text)
+		if width3 != NO_INT {
+			format_spec_pool.edit(spec).width = width3
+			filled = true
+		}
+	}
+	if code_at(text, i) == 46 {
+		i += 1
+		const precision = parse_simple_spec__read_digits(ref i, text)
+		if precision == NO_INT {
+			return make_spec_error_structural_rec_error__structural(
+				error_ = strs.place("invalid format spec ':\{text}': expected digits after '.'"),
+				structural = true,
+			)
+		}
+		format_spec_pool.edit(spec).precision = precision
+		filled = true
+	}
+	const BASE_LETTERS = "xXbo"
+	const MODE_LETTERS = "xXbonNeE"
+	if i < text.length && MODE_LETTERS.contains(text_at(text, i)) && (text.length - i) == 1 {
+		// A integer-base letter never takes a precision; grouping and
+		// exponential do (`:.2n`, `:.3e`).
+		format_spec_pool.edit(spec).base = strs.place(text_at(text, i)) as int32
+		i += 1
+		filled = true
+	}
+	if i < text.length {
+		return make_spec_error_structural_rec_error__structural(
+			error_ = strs.place("invalid format spec ':\{text}': unexpected character '\{text_at(text, i)}'"),
+			structural = true,
+		)
+	}
+	if !filled {
+		return make_spec_error_structural_rec_error__structural(error_ = N_3006, structural = true)
+	}
+	if format_spec_pool.at(spec).precision != NO_INT && has_name(format_spec_pool.at(spec).base) && BASE_LETTERS.contains(strs.text(format_spec_pool.at(spec).base)) {
+		return make_spec_error_structural_rec_error_(error_ = strs.place("invalid format spec ':\{text}': precision and base cannot combine"))
+	}
+	if format_spec_pool.at(spec).zero && has_name(format_spec_pool.at(spec).base) && ((format_spec_pool.at(spec).base as int) == N_n || (format_spec_pool.at(spec).base as int) == N_N) {
+		return make_spec_error_structural_rec_error_(error_ = strs.place("invalid format spec ':\{text}': zero-padding cannot combine with grouping"))
+	}
+	if format_spec_pool.at(spec).width == 0 {
+		return make_spec_error_structural_rec_error_(error_ = strs.place("invalid format spec ':\{text}': width must be at least 1"))
+	}
+	return make_spec_error_structural_rec_spec(spec = spec)
+}
+
+pub func parse_simple_spec__read_digits = (ref int i, string text, out int) {
+	const begin = i
+	while i < text.length && text_at(text, i) >= "0" && text_at(text, i) <= "9" {
+		i += 1
+	}
+	if i == begin {
+		return NO_INT
+	}
+	return digits_value(text_substring(text, begin, i), 10)
+}
+
+// The custom-pattern grammar (C#-style subset — see FormatSpec). An
+//  optional `<N`/`>N` alignment prefix composes; the rest is the pattern,
+//  validated section by section. Returns the spec or the error message.
+pub func parse_pattern_spec = (string text, int start, out int) {
+	const spec = make_format_spec_text_start(text = text, start = start)
+	var i = 0
+	if code_at(text, i) == 60 || code_at(text, i) == 62 {
+		format_spec_pool.edit(spec).align = ((if code_at(
+			text,
+			i,
+		) == 60 -> N_left else -> N_right)) as int32
+		i += 1
+		const begin = i
+		while i < text.length && text_at(text, i) >= "0" && text_at(text, i) <= "9" {
+			i += 1
+		}
+		if i == begin {
+			return make_spec_error_rec_error_(error_ = strs.place("invalid format spec ':\{text}': expected width digits after '\{(if (format_spec_pool.at(spec).align as int) == N_left -> "<" else -> ">")}'"))
+		}
+		format_spec_pool.edit(spec).width = digits_value(text_substring(text, begin, i), 10)
+		if format_spec_pool.at(spec).width == 0 {
+			return make_spec_error_rec_error_(error_ = strs.place("invalid format spec ':\{text}': width must be at least 1"))
+		}
+	}
+	const pattern = text_substring(text, i)
+	if pattern.length == 0 {
+		return make_spec_error_rec_error_(error_ = N_3006)
+	}
+	// Validate the pattern: quote balance, at most two sections, and per
+	// section at least one digit slot, at most one '.', commas only between
+	// digit slots, and no exponential notation (use the `:e` spec).
+	var quoted = false
+	var sections = 1
+	var section_has_slot = false
+	var section_dot = false
+	var slots_since_comma = -1
+	var i2 = 0
+	while i2 < pattern.length; i2 += 1 {
+		const c = text_at(pattern, i2)
+		if quoted {
+			if c == "'" {
+				quoted = false
+			}
+			continue
+		}
+		if c == "'" {
+			quoted = true
+			continue
+		}
+		if c == ";" {
+			if !section_has_slot {
+				return parse_pattern_spec__failf(
+					text,
+					"each section needs at least one digit placeholder ('0' or '#')",
+				)
+			}
+			if slots_since_comma == 0 {
+				return parse_pattern_spec__failf(
+					text,
+					"group commas must sit between digit placeholders",
+				)
+			}
+			sections += 1
+			if sections > 2 {
+				return parse_pattern_spec__failf(text, "at most two ';'-separated sections")
+			}
+			section_has_slot = false
+			section_dot = false
+			slots_since_comma = -1
+			continue
+		}
+		if c == "E" || c == "e" {
+			return parse_pattern_spec__failf(
+				text,
+				"exponential patterns are not supported — use the ':e' spec",
+			)
+		}
+		if c == "." {
+			if section_dot {
+				return parse_pattern_spec__failf(text, "at most one '.' per section")
+			}
+			section_dot = true
+			slots_since_comma = -1
+			continue
+		}
+		if c == "0" || c == "#" {
+			section_has_slot = true
+			if slots_since_comma >= 0 {
+				slots_since_comma += 1
+			}
+			continue
+		}
+		if c == "," {
+			if !section_has_slot || section_dot || slots_since_comma == 0 {
+				return parse_pattern_spec__failf(
+					text,
+					"group commas must sit between digit placeholders",
+				)
+			}
+			slots_since_comma = 0
+			continue
+		}
+	}
+	if quoted {
+		return parse_pattern_spec__failf(text, "unbalanced pattern quotes")
+	}
+	if !section_has_slot {
+		return parse_pattern_spec__failf(
+			text,
+			"each section needs at least one digit placeholder ('0' or '#')",
+		)
+	}
+	if slots_since_comma == 0 {
+		return parse_pattern_spec__failf(text, "group commas must sit between digit placeholders")
+	}
+	format_spec_pool.edit(spec).pattern = strs.place(pattern) as int32
+	return make_spec_error_rec_spec(spec = spec)
+}
+
+pub func parse_pattern_spec__failf = (string text, string message, out int) {
+	return make_spec_error_rec_error_(error_ = strs.place("invalid format spec ':\{text}': \{message}"))
+}
+
+pub func parse_string_interpolation = (int status, out int) {
+	const start = get_index(status)
+	var pattern = consume(status)
+	var values = List<int>()
+	const specs = ints.new()
+	var has_spec = false
+	while true {
+		// Out of tokens (an unterminated string): consume has reported it.
+		if parse_status_pool.at(status).i >= ints.length(parse_status_pool.at(status).tokens) {
+			break
+		}
+		const value = consume(status)
+		switch {
+			case value == "\\{" {
+				pattern += "\\{}"
+				// A spec token straight after `\{` means `\{:8}` — no expression.
+				const peeked = ints.at(
+					parse_status_pool.at(status).tokens,
+					parse_status_pool.at(status).i,
+				)
+				if peeked != 0 && regexes.test(FORMAT_SPEC_TOKEN, token_pool.at(peeked).value) {
+					add_error(
+						mixed.object(status, REC_PARSE_STATUS),
+						"format_spec_requires",
+						"format spec '\{token_pool.at(peeked).value}' requires an expression before ':'",
+						token_pool.at(peeked).i,
+					)
+					while parse_status_pool.at(status).i < ints.length(parse_status_pool.at(status).tokens) && token_pool.at(ints.at(
+						parse_status_pool.at(status).tokens,
+						parse_status_pool.at(status).i,
+					)).value != "}" {
+						parse_status_pool.edit(status).i += 1
+					}
+					const unused = accept("}", status)
+					values.push(new_value_node(start, "\"\"", new_type(N_string, true)))
+					ints.push(specs, 0)
+					continue
+				}
+				var param = parse_expression(status)
+				// A format spec rides between the expression and the closing
+				// brace: `\{expr:spec}`. Parse and VALIDATE the grammar now so
+				// syntax errors surface even when the type checks never run.
+				var spec = 0
+				const spec_token = ints.at(
+					parse_status_pool.at(status).tokens,
+					parse_status_pool.at(status).i,
+				)
+				if spec_token != 0 && regexes.test(
+					FORMAT_SPEC_TOKEN,
+					token_pool.at(spec_token).value,
+				) {
+					parse_status_pool.edit(status).i += 1
+					const parsed = parse_format_spec(
+						text_substring(token_pool.at(spec_token).value, 1),
+						token_pool.at(spec_token).i,
+						status,
+					)
+					if parsed != 0 {
+						spec = parsed
+						has_spec = true
+					}
+				}
+				// Skip the wrap when the expression is ALREADY a `*.to_string()`
+				// call: double-wrapping used to be harmless while the outer call
+				// lowered to the `string_to_string` identity, but with the
+				// signature flipped to `mv out string` (a real strdup) the inner
+				// conversion's copy would leak between the two conversions.
+				const already_to_string = (node_pool.at(param).node_type as int) == N_access && (node_pool.at((node_pool.at(param).access as int)).node_type as int) == N_access_func && (node_pool.at((node_pool.at(param).access as int)).name as int) == N_to_string
+				if !already_to_string {
+					param = new_access_node(
+						start,
+						param,
+						new_access_function_call_node(start, N_to_string),
+					)
+				}
+				values.push(param)
+				ints.push(specs, spec)
+				const unused2 = accept("}", status)
+			}
+			case closes_string(value) {
+				pattern += value
+				break
+			}
+			case _ {
+				pattern += value
+			}
+		}
+	}
+	// HACK: This should be done in build
+	pattern = text_replace_all(pattern, "\\{}", "%s")
+	var brief1 = LentInts(id = 0)
+	const call = new_function_call_node(
+		start,
+		strs.place("_string_interpolate_\{values.length}"),
+		new_type(N_string),
+		ints.extend(
+			ints.with(ints.new(), new_value_node(0, pattern, new_type(N_string, true))),
+			brief1.hold(ints.from_list(values)),
+		),
+	)
+	if has_spec {
+		function_call_node_pool.edit(call).format_specs = specs as int32
+	}
+	return call
+}

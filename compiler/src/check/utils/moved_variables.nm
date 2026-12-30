@@ -1,0 +1,320 @@
+import System
+import runtime
+
+// Links out of the tree (or back up it) that the walk must not follow.
+pub var SKIPPED_KEYS__moved_variables = 0
+
+pub func init_moved_variables = () {
+	SKIPPED_KEYS__moved_variables = dicts.of_keys(
+		N_scope,
+		N_type,
+		N_resolved_function,
+		N_parent,
+		N_unwrap_source,
+	)
+}
+
+// `moved_variables` holds a key for each moved variable or field: its name and
+// which of `values` it is, so that a variable declared later with the same name
+// has nothing to do with it. A partial move is of `root.field`
+// (utils/partial_moves.ts).
+pub func move_key = (string name, int status, out string) {
+	const dot = name.index_of(".")
+	const root = (if dot < 0 -> name.copy() else -> text_slice(name, 0, dot))
+	return "\{note_view_field_read__find_last_index(status_pool.at(status).values, strs.find_place(root))}:\{name}"
+}
+
+// The name in a key, and the place in `values` of the variable it's about.
+pub func moved_from_key = (string key, out int) {
+	const colon = key.index_of(":")
+	return make_name_index_rec_name_index(
+		name = strs.place(text_slice(key, colon + 1)),
+		index = text_to_number(text_slice(key, 0, colon)),
+	)
+}
+
+// Whether `name`, a variable or `root.field`, has been moved.
+pub func is_moved = (string name, int status, out bool) {
+	return !(!has_number(dicts.size_or_none(status_pool.at(status).moved_variables))) && dicts.has_id(
+		status_pool.at(status).moved_variables,
+		strs.find_place(move_key(name, status)),
+	)
+}
+
+pub func record_move = (string name, int status) {
+	const unused = dicts.add_id(
+		(if status_pool.at(status).moved_variables != 0 -> (status_pool.at(status).moved_variables as int) else -> keep_id(
+			ref status_pool.edit(status).moved_variables,
+			dicts.new(),
+		)),
+		strs.place(move_key(name, status)),
+	)
+}
+
+// `name` has a new value.
+pub func forget_move = (string name, int status) {
+	if status_pool.at(status).moved_variables != 0 {
+		const unused = dicts.delete_id(
+			status_pool.at(status).moved_variables,
+			strs.find_place(move_key(name, status)),
+		)
+	}
+}
+
+// The variables declared from `base` on are out of scope.
+pub func forget_moves_from = (int base, int status) {
+	const int list = status_pool.at(status).moved_variables
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const key_place = dicts.key_id(list, entry)
+		const key = strs.text(key_place).copy()
+		if name_index_rec_pool.at(moved_from_key(key)).index >= base {
+			const unused = dicts.delete_id(status_pool.at(status).moved_variables, key_place)
+		}
+	}
+}
+
+// The moves in `scoped` of variables declared before `scope_base` (the enclosing
+// scope's `values` length when the clone was taken), so visible outside it.
+pub func outer_scope_moved = (int scoped, int scope_base, out int) {
+	var brief1 = LentStrs(id = 0)
+	const outer = outer_scope_moved__filter(
+		strs.places(brief1.hold(dict_keys(status_pool.at(scoped).moved_variables))),
+		scope_base,
+	)
+	const lent_outer = LentStrs(id = outer)
+	return (if strs.length(outer) != 0 -> add_strs(dicts.new(), outer) else -> 0)
+}
+
+pub func outer_scope_moved__filter_each = (int scope_base, string key, out bool) {
+	const parts_ = moved_from_key(key)
+	const index = name_index_rec_pool.at(parts_).index
+	return index >= 0 && index < scope_base
+}
+
+pub func outer_scope_moved__filter = (List<int> list, int scope_base, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		if outer_scope_moved__filter_each(scope_base, strs.text(list.at_or(i, 0)).copy()) {
+			strs.push_place(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+// Branch-local move reconciliation: the arm clones start from the parent's
+// moved set, so at merge a name stays moved only when EVERY contributing
+// (fall-through) arm ends with it moved — both-moved ⇒ moved. A move on one
+// path only stays branch-local (the conservative posture: single-path facts
+// never reject), and a re-initialization on every path un-moves in the
+// parent (the assignment deleted the name from each arm's set). An
+// `undefined` set is the lazily-empty set; an empty intersection collapses
+// back to `undefined`.
+pub func intersect_moved_variables = (int sets, out int) {
+	var merged = 0
+	var i = 0
+	while i < ints.length(sets); i += 1 {
+		const set_ = ints.at(sets, i)
+		if merged == 0 {
+			merged = (if set_ != 0 -> dicts.brief(dicts.duplicate(set_)) else -> dicts.brief(dicts.new()))
+			continue
+		}
+		if set_ == 0 {
+			return 0
+		}
+		var entry = dicts.next(merged, -1)
+		while entry >= 0; entry = dicts.next(merged, entry) {
+			const name = dicts.key_id(merged, entry)
+			if !dicts.has_id(set_, name) {
+				const unused = dicts.delete_id(merged, name)
+			}
+		}
+	}
+	return (if merged != 0 && dicts.size(merged) > 0 -> merged else -> 0)
+}
+
+// Loop-body move reconciliation: the body may run before the post-loop
+// code, so any name still moved at the body's end joins the enclosing
+// scope's moved set — a use after the loop is rejected unless the body
+// re-initializes the name on the iterations that run. A body-local
+// re-initialization cannot un-move a name the parent had moved (zero
+// iterations leave it moved), so this is a one-way union, never a copy-back.
+// `mv name`: it can't be used again, and neither can a view of it. Its memory
+// is the new owner's now, which can free it without `name` being mentioned.
+pub func move_variable = (string name, int status) {
+	record_move(name, status)
+	invalidate_view_borrows_of(status, name)
+	invalidate_string_borrows_of(status, name)
+}
+
+pub func persist_moved_variables = (int status, int moved) {
+	if !has_number(dicts.size_or_none(moved)) {
+		return
+	}
+	if status_pool.at(status).moved_variables == 0 {
+		status_pool.edit(status).moved_variables = dicts.new() as int32
+	}
+	var entry = dicts.next(moved, -1)
+	while entry >= 0; entry = dicts.next(moved, entry) {
+		const name = dicts.key_id(moved, entry)
+		const unused = dicts.add_id(status_pool.at(status).moved_variables, name)
+	}
+}
+
+// Branch merge: a name is moved after the branches when ANY path that
+// reaches the code after them moved it — a later use can't be proven to see
+// a live value, so it is rejected. (Scope exit is separate: a runtime owns
+// flag keeps the destroy of a conditionally moved value honest.) A name every
+// path re-initializes is in no set, so it is live again.
+pub func union_moved_variables = (List<int> sets, out int) {
+	const merged = dicts.new()
+	var i = 0
+	while i < sets.length; i += 1 {
+		const set_ = sets.at_or(i, 0)
+		var entry = dicts.next(set_, -1)
+		while entry >= 0; entry = dicts.next(set_, entry) {
+			const name = dicts.key_id(set_, entry)
+			const unused = dicts.add_id(merged, name)
+		}
+	}
+	return (if dicts.size(merged) > 0 -> merged else -> 0)
+}
+
+// How a block that always exits leaves: its first top-level exit statement.
+pub func exit_kind = (int block_, out string) {
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if list_of(
+			N_return,
+			N_break,
+			N_continue,
+			N_panic,
+			N_todo,
+		).contains(node_pool.at(s).node_type) {
+			return strs.text(node_pool.at(s).node_type).copy()
+		}
+		if (node_pool.at(s).node_type as int) == N_block {
+			const inner = exit_kind(s)
+			if has_text(inner) {
+				return inner.copy()
+			}
+		}
+	}
+	return NO_STR.copy()
+}
+
+// A branch arm that always exits contributes nothing to the merge after the
+// branches — but one that leaves by `break` or `continue` carries its moves
+// to the enclosing loop.
+pub func record_loop_exit_moves = (int arm_status, int block_) {
+	const int loop_ = status_pool.at(arm_status).loop_exit_moves
+	if loop_ == 0 || block_ == 0 {
+		return
+	}
+	const kind = exit_kind(block_)
+	if kind != "break" && kind != "continue" {
+		return
+	}
+	const target = (if kind == "break" -> (loop_exit_moves_pool.at(loop_).broke as int) else -> (loop_exit_moves_pool.at(loop_).continued as int))
+	const list = outer_scope_moved(arm_status, loop_exit_moves_pool.at(loop_).base)
+	const lent_list = LentDict(id = list)
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = dicts.key_id(list, entry)
+		const unused = dicts.add_id(target, name)
+	}
+}
+
+// Where `name` is moved in `body` (else where it is first named).
+pub func move_site = (int body, int name, out int) {
+	var first = NO_INT
+	var moved = NO_INT
+	var seen = Dict()
+	move_site__walk(ref moved, ref seen, name, ref first, body)
+	return (if moved != NO_INT -> moved else -> first)
+}
+
+pub func move_site__walk = (ref int moved, ref Dict seen, int name, ref int first, int value) {
+	if moved != NO_INT || !mixed.truthy(value) || mixed.kind_at(value) != N_object || seen.has_id(value) {
+		return
+	}
+	seen.add_id(value)
+	if mixed.is_array(value) {
+		const list = mixed.items(value)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const item = ints.at(list, i)
+			move_site__walk(ref moved, ref seen, name, ref first, item)
+		}
+		return
+	}
+	const node = mixed.as_node(value)
+	if (node_pool.at(node).node_type as int) == N_value && mixed.says_at(
+		any_value(mixed.node(node)),
+		name,
+	) {
+		if first == NO_INT {
+			first = node_pool.at(node).start
+		}
+		if node_shared_pool.at(node).is_moved {
+			moved = node_pool.at(node).start
+		}
+	}
+	const list2 = object_keys(value)
+	const lent_list2 = LentStrs(id = list2)
+	var i2 = 0
+	while i2 < strs.length(list2); i2 += 1 {
+		const key = strs.place_at(list2, i2)
+		if !dicts.has_id(SKIPPED_KEYS__moved_variables, key) {
+			move_site__walk(ref moved, ref seen, name, ref first, object_get(value, key))
+		}
+	}
+}
+
+// Loop reconciliation. A name the body moves and leaves moved would be
+// moved (or used) again on the next iteration, which the single pass over
+// the body can't see: reject it at the move, unless the body always leaves
+// the loop. Every move the body makes on any path out of it (its end, a
+// `break`, a `continue`) then joins the enclosing scope's moved set.
+pub func reconcile_loop_moves = (int status, int body_status, int body, int body_base) {
+	var kept = NO_INT
+	const int exits = status_pool.at(body_status).loop_exit_moves
+	const at_end = outer_scope_moved(body_status, body_base)
+	const lent_at_end = LentDict(id = at_end)
+	const body_kind = exit_kind(body)
+	var repeats_ = dicts.to_dict(loop_exit_moves_pool.at(exits).continued)
+	if body_kind == NO_STR || body_kind == "continue" {
+		var entry = dicts.next(at_end, -1)
+		while entry >= 0; entry = dicts.next(at_end, entry) {
+			const name = dicts.key_id(at_end, entry)
+			repeats_.add_id(name)
+		}
+	}
+	var entry2 = repeats_.next(-1)
+	while entry2 >= 0; entry2 = repeats_.next(entry2) {
+		const key_place = repeats_.key_id(entry2)
+		const key = strs.text(key_place).copy()
+		if dicts.has_id(status_pool.at(status).moved_variables, key_place) {
+			continue
+		}
+		const parts_ = moved_from_key(key)
+		const int name2_place = name_index_rec_pool.at(parts_).name
+		const name2 = strs.text(name2_place).copy()
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"moved_inside_loop",
+			"Variable '\{name2}' is moved inside a loop — the next iteration would use it after mv",
+			(if keep(
+				ref kept,
+				move_site(mixed.node(body), name2_place),
+			) != NO_INT -> kept else -> 0),
+		)
+	}
+	persist_moved_variables(status, at_end)
+	persist_moved_variables(status, loop_exit_moves_pool.at(exits).broke)
+	persist_moved_variables(status, loop_exit_moves_pool.at(exits).continued)
+}

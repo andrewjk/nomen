@@ -1,0 +1,293 @@
+import System
+import runtime
+
+// Loop rotation for top-tested loops.
+//
+// Structured lowering puts a loop's test at the top:
+//
+//   L.while_7:
+//     cmp x23, x28            // header H
+//     b.ge L.end_while_7      // exit test
+//     …body…
+//     b L.while_7             // back-edge
+//   L.end_while_7:
+//
+// so every iteration runs the test plus an unconditional `b`. Rotation
+// copies the header to the bottom and turns the back-edge into the
+// inverted test:
+//
+//     cmp x23, x28            // entry copy (falls in from above)
+//     b.ge L.end_while_7
+//   L.while_7_rot:
+//     …body…
+//   L.while_7:                // the label moves to the bottom copy
+//     cmp x23, x28
+//     b.lt L.while_7_rot
+//   L.end_while_7:
+//
+// Soundness:
+// - The header H is a short straight-line run (no labels, branches, calls
+//   or raw/directive lines) ending in a `b.cond` / `cbz` / `cbnz` to an
+//   exit label that appears in the label run right after the back-edge —
+//   so the bottom copy's fall-through IS the exit.
+// - Every path that reached the old `Lh:` — the fall-in from above, the
+//   back-edge, a `continue` or any other jump to Lh — runs one copy of H
+//   followed by the same test with the same outcome: the entry copy for
+//   the fall-in, the bottom copy (which now owns the label) for every jump.
+//   H itself is unchanged text, so it reads and writes exactly what it did.
+// - The body may hold anything (labels, calls, nested loops); nothing in it
+//   can jump to the new `<Lh>_rot` label, which is fresh.
+// - Range: the inverted branch targets the loop top, so the body must sit
+//   within MAX_BODY_LINES (`b.cond`/`cb*` reach ±1 MiB). `tbz`/`tbnz`
+//   (±32 KiB) never rotate.
+//
+// Kill switch: `set_loop_rotate_enabled(false)` returns the text unchanged.
+pub var loop_rotate_on = false
+pub const MAX_HEADER = 6
+pub const MAX_BODY_LINES = 20000
+pub var INVERSE__build_aarch64_asm_loop_rotate = 0
+pub var LABEL_RE__build_aarch64_asm_loop_rotate = 0
+pub var B_RE__build_aarch64_asm_loop_rotate = 0
+pub var COND_B_RE__build_aarch64_asm_loop_rotate = 0
+pub var CB_RE__build_aarch64_asm_loop_rotate = 0
+// Header lines must be plain instructions: no control flow, calls, labels
+//  or directives.
+pub var HEADER_BAD_RE = 0
+
+pub func init_build_aarch64_asm_loop_rotate = () {
+	loop_rotate_on = true
+	INVERSE__build_aarch64_asm_loop_rotate = dicts.of_pairs(
+		N_eq,
+		N_ne,
+		N_ne,
+		N_eq,
+		N_lt,
+		N_ge,
+		N_ge,
+		N_lt,
+		N_gt,
+		N_le,
+		N_le,
+		N_gt,
+		N_hi,
+		N_ls,
+		N_ls,
+		N_hi,
+		N_hs,
+		N_lo,
+		N_lo,
+		N_hs,
+		N_cs,
+		N_cc,
+		N_cc,
+		N_cs,
+		N_mi,
+		N_pl,
+		N_pl,
+		N_mi,
+		N_vs,
+		N_vc,
+		N_vc,
+		N_vs,
+	)
+	LABEL_RE__build_aarch64_asm_loop_rotate = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	B_RE__build_aarch64_asm_loop_rotate = regex(277, "^b ([A-Za-z_.$][\\w.$]*)$", "")
+	COND_B_RE__build_aarch64_asm_loop_rotate = regex(292, "^b\\.(\\w+) (\\S+)$", "")
+	CB_RE__build_aarch64_asm_loop_rotate = regex(293, "^(cbz|cbnz) ([wx]\\d+), (\\S+)$", "")
+	HEADER_BAD_RE = regex(674, "^\\.|:$|^#|^//", "")
+}
+
+pub func loop_rotate_enabled = (out bool) {
+	return loop_rotate_on
+}
+
+pub func set_loop_rotate_enabled = (bool enabled_) {
+	loop_rotate_on = enabled_
+}
+
+pub func skip__build_aarch64_asm_loop_rotate = (string t, out bool) {
+	return t == "" || t.starts_with("//")
+}
+
+pub func rotate_loops_lines = (int input, out int) {
+	if !loop_rotate_on {
+		return input
+	}
+	var label_line = Dict()
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const m = regexes.exec(
+				LABEL_RE__build_aarch64_asm_loop_rotate,
+				text_trim(strs.at(input, i)),
+			)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				label_line.set_id(strs.place_at(m, 1), i)
+			}
+
+		}
+	}
+	var out_ = 0
+	{
+		var j = 0
+		while j < strs.length(input); j += 1 {
+			const bm = regexes.exec(
+				B_RE__build_aarch64_asm_loop_rotate,
+				text_trim(strs.at(input, j)),
+			)
+			const lent_bm = LentStrs(id = bm)
+			if bm == 0 {
+				continue
+			}
+			const lh_place = strs.place_at(bm, 1)
+			const lh = strs.text(lh_place).copy()
+			const h = label_line.number_id(lh_place)
+			if h == NO_INT || h >= j || (j - h) > MAX_BODY_LINES {
+				continue
+			}
+			// A header label already moved by an earlier rotation is no longer
+			// at the top.
+			if out_ != 0 && strs.place_at(out_, h) != strs.place_at(input, h) {
+				continue
+			}
+			// Header: up to MAX_HEADER plain lines, then the exit test.
+			var header = List<int>()
+			var k = h + 1
+			var test = -1
+			while k < j; k += 1 {
+				const t = text_trim(strs.at(input, k))
+				if skip__build_aarch64_asm_loop_rotate(t) {
+					continue
+				}
+				if regexes.test(
+					COND_B_RE__build_aarch64_asm_loop_rotate,
+					t,
+				) || regexes.test(CB_RE__build_aarch64_asm_loop_rotate, t) {
+					test = k
+					break
+				}
+				if regexes.test(HEADER_BAD_RE, t) || header.length >= MAX_HEADER {
+					break
+				}
+				// A conditional branch out of the header (`cmp x24, #0` / `beq
+				// .end_while_N` ahead of the bound test) copies soundly: the copy
+				// jumps to the same label. Any other transfer of control, or a
+				// branch back to the head itself, ends the header.
+				if line_ends_straight_line(t) {
+					const op = line_op(t)
+					if !is_conditional_branch(op) || t.ends_with(" \{lh}") {
+						break
+					}
+				}
+				header.push(strs.place(t))
+
+			}
+			if test < 0 {
+				continue
+			}
+			const tt = text_trim(strs.at(input, test))
+			var exit = NO_STR.copy()
+			var inverted_ = 0
+			const cm = regexes.exec(COND_B_RE__build_aarch64_asm_loop_rotate, tt)
+			const lent_cm = LentStrs(id = cm)
+			if cm != 0 {
+				const inv = dicts.get_id(
+					INVERSE__build_aarch64_asm_loop_rotate,
+					strs.place_at(cm, 1),
+				)
+				if !has_name(inv) {
+					continue
+				}
+				exit = strs.at(cm, 2).copy()
+				inverted_ = brief_held(hold(6, 0, strs.with_place(strs.new(), inv)))
+			} else {
+				const cb = regexes.exec(CB_RE__build_aarch64_asm_loop_rotate, tt)
+				exit = strs.at(cb, 3).copy()
+				const op2 = (if strs.place_at(cb, 1) == N_cbz -> "cbnz" else -> "cbz")
+				inverted_ = brief_held(hold(
+					7,
+					ints.with(ints.new(), cb),
+					strs.with_place(strs.new(), strs.place(op2)),
+				))
+			}
+			if exit == lh {
+				continue
+			}
+			// The exit label must be in the label run right after the back-edge.
+			var found_ = false
+			{
+				var q = j + 1
+				while q < strs.length(input); q += 1 {
+					const u = text_trim(strs.at(input, q))
+					if skip__build_aarch64_asm_loop_rotate(u) {
+						continue
+					}
+					const lm = regexes.exec(LABEL_RE__build_aarch64_asm_loop_rotate, u)
+					const lent_lm = LentStrs(id = lm)
+					if lm == 0 {
+						break
+					}
+					if exit == strs.text(strs.place_at(lm, 1)) {
+						found_ = true
+						break
+					}
+
+				}
+			}
+			if !found_ {
+				continue
+			}
+			// The lines between the label and the test must be untouched (a
+			// nested rotation never edits a header it does not own, but be safe).
+			if out_ != 0 {
+				var touched_ = false
+				{
+					var q2 = h
+					while q2 <= test; q2 += 1 {
+						if strs.place_at(out_, q2) != strs.place_at(input, q2) {
+							touched_ = true
+						}
+
+					}
+				}
+				if strs.place_at(out_, j) != strs.place_at(input, j) {
+					touched_ = true
+				}
+				if touched_ {
+					continue
+				}
+			}
+			if out_ == 0 {
+				out_ = strs.brief(strs.duplicate(input))
+			}
+			const rot = "\{lh}_rot"
+			if label_line.has_id(strs.find_place(rot)) {
+				continue
+			}
+			strs.set_place(out_, h, 1)
+			strs.set(out_, test, "\{tt}\n\{rot}:")
+			strs.set(
+				out_,
+				j,
+				strs.join_places(
+					list_with(
+						list_joined(list_of(strs.place("\{lh}:")), header),
+						strs.place(call_held_s_s(inverted_, rot)),
+					),
+					"\n",
+				),
+			)
+
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func rotate_loops_lines__each = (string inv, string target, out string) {
+	return "b.\{inv} \{target}"
+}
+
+pub func rotate_loops_lines__each_ = (string op, int cb, string target, out string) {
+	return "\{op} \{strs.at(cb, 2)}, \{target}"
+}

@@ -129,6 +129,10 @@ Memory:
 - **A number kept as an `int` loses its fraction without a word.** The port read `0.5` and `1.0` as "not a number", so
   `share > 0.5 = 1.0` was rejected and `>= 0.9 = 0.75` could have been accepted. No sample had a decimal limit. Where
   the original says `number`, look for what can be a fraction before choosing `int`.
+- **Splitting one folder into several changes what each file can see.** A folder is a namespace: names need `pub` and
+  an import to be used in another, and a function of your own with the name of one in `System` becomes ambiguous.
+- **Files are joined in the order they are imported**, not by name, so a program that passes by luck of the order in one
+  folder can fail in several. That turned up three compiler bugs, all fixed.
 - **`undefined` in a sum is `NaN`, and `NaN` is never less than anything.** A large negative stand-in for "no number" is
   less than everything, so an unproved constraint came out as broken. Stand-ins need their own functions for `<`, `+`
   and the rest.

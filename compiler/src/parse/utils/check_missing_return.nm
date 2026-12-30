@@ -1,0 +1,69 @@
+import System
+import runtime
+
+// A block body with a declared return type must contain at least one
+// `return` (a body consisting only of `#raw` blocks is exempt —
+// it returns through the backend, not Nomen `return`; a body consisting
+// only of `#if`-wrapped raw blocks is the same shape — stage 5 wraps each
+// fence in a pragma arm, and arms may nest: `#if META.arch` around
+// `#if META.platform`). Shared by named functions and block-bodied
+// anonymous functions; call it right after the closing brace is consumed.
+// `#init`/`#destroy` are exempt only because the named-function call site
+// gates them, not here.
+pub func check_missing_return = (int func_, int status) {
+	if !has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) || node_shared_pool.at(func_).has_return {
+		return
+	}
+	// ERRORS_PLAN: a unit-result function (`out ! E`) falls through as
+	// SUCCESS — no explicit return is required.
+	if function_node_pool.at(func_).unit_result {
+		return
+	}
+	const int statements = node_shared_pool.at(func_).statements
+	const is_raw_only_ = ints.length(statements) > 0 && check_missing_return__every(statements)
+	if is_raw_only_ {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_PARSE_STATUS),
+		"missing_return",
+		"Missing return",
+		token_pool.at(ints.at(
+			parse_status_pool.at(status).tokens,
+			parse_status_pool.at(status).i - 2,
+		)).i,
+	)
+}
+
+pub func check_missing_return__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(is_raw_only_statement(ints.at(list, i))) {
+			return false
+		}
+	}
+	return true
+}
+
+// A raw block, or an `#if` whose every arm holds only raw-only statements.
+pub func is_raw_only_statement = (int s, out bool) {
+	if (node_pool.at(s).node_type as int) == N_raw {
+		return true
+	}
+	if (node_pool.at(s).node_type as int) != N_pragma_if {
+		return false
+	}
+	return is_raw_only_statement__every(pragma_if_node_pool.at(s).branches)
+}
+
+pub func is_raw_only_statement__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		if !(check_missing_return__every((if node_shared_pool.at((pragma_branch_pool.at(b).block as int)).statements != 0 -> (node_shared_pool.at((pragma_branch_pool.at(b).block as int)).statements as int) else -> brief1.hold(ints.new())))) {
+			return false
+		}
+	}
+	return true
+}

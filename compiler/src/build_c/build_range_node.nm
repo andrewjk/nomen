@@ -1,0 +1,70 @@
+import System
+import runtime
+
+pub func build_range_node = (int node, int status) {
+	const start = evaluate_constant(mixed.node(node_pool.at(node).left_value))
+	const end = evaluate_constant(mixed.node(node_pool.at(node).right_value))
+	if start != NO_INT && end != NO_INT {
+		// Static bounds - generate array literal
+		const actual_end = end
+		var brief1 = LentInts(id = 0)
+		var brief2 = LentInts(id = 0)
+		const text_8 = "{\{list_join(build_range_node__map(ints.to_list(brief2.hold(index_range(ints.length(brief1.hold(ints.of_length(actual_end - start, 0)))))), start), ", ")}}"
+		status_pool.edit(status).code += text_8
+	} else {
+		// Dynamic bounds - generate a compound literal with the range expressions
+		// This is a fallback that may not work in all contexts, but prevents crashes
+		status_pool.edit(status).code += "{"
+		build_node(node_pool.at(node).left_value, status)
+		status_pool.edit(status).code += ".."
+		build_node(node_pool.at(node).right_value, status)
+		status_pool.edit(status).code += "}"
+	}
+}
+
+pub func build_range_node__map = (List<int> list, int start2, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const value = list.at_or(i, NO_INT)
+		made.push(start2 + value)
+	}
+	return mv made
+}
+
+pub func evaluate_constant = (int node, out int) {
+	if has_node_type(node, N_value) {
+		const n = digits_value(strs.text(node_pool.at(mixed.as_node(node)).value_text), 0)
+		if n != NOT_A_NUMBER {
+			return n
+		}
+	}
+	if has_node_type(node, N_grouped) {
+		return evaluate_constant(mixed.node(node_pool.at(mixed.as_node(node)).value))
+	}
+	if has_node_type(node, N_op) {
+		const op = mixed.as_node(node)
+		const left = evaluate_constant(mixed.node(node_pool.at(op).left_value))
+		const right = evaluate_constant(mixed.node(node_pool.at(op).right_value))
+		if left != NO_INT && right != NO_INT {
+			match (operation_node_pool.at(op).op as int) {
+				case N_840 {
+					return left + right
+				}
+				case N_841 {
+					return left - right
+				}
+				case N_981 {
+					return left * right
+				}
+				case N_992 {
+					// Integer division truncates toward zero, like C (-7 / 2 is -3).
+					return (if right == 0 -> NO_INT else -> trunc_div(left, right))
+				}
+				case _ {
+				}
+			}
+		}
+	}
+	return NO_INT
+}

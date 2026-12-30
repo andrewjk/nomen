@@ -1,0 +1,1626 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub const MAX_NAMES = 24
+// How many names a stored value is compared with.
+pub const MAX_COMPARED = 8
+pub const MAX_FACTS = 400
+pub const MAX_DEPTH__linear_proof = 3
+// How many values a search for a counterexample tries.
+pub const MAX_TRIED = 20000
+// Larger numbers aren't exact enough to add up as doubles.
+pub var EXACT__linear_proof = NO_INT
+pub var COMPARISONS = 0
+pub var ARITHMETIC = 0
+
+pub func init_linear_proof = () {
+	EXACT__linear_proof = bit_power(2, 52)
+	COMPARISONS = dicts.of_keys(N_986, N_987, N_988, N_989, N_990)
+	ARITHMETIC = dicts.of_keys(N_840, N_841, N_981, N_992, N_993)
+}
+
+// Proves a comparison by linear arithmetic, from the facts recorded on the
+// variables and paths it names, those named by these facts, and so on. The rules
+// in evaluate_const_condition match one fact against one goal; this answers what
+// needs several at once, such as `mid < xs.length` from `mid <= hi - 1` and
+// `hi <= xs.length`. It is asked last, when they can't decide.
+//
+// The goal is negated and added to the facts, and variables are eliminated
+// (Fourier-Motzkin) until either a contradiction like `1 <= 0` is left, which
+// proves the goal, or nothing is.
+//
+// Integers wrap, and this arithmetic doesn't, so a `+`, `-` or `*` is only read
+// as one where its result is known to fit its type.
+pub func proves_linearly = (int goal, int status, out bool) {
+	return prover_proves(new_prover(status, 0), goal)
+}
+
+// How `value`, about to be stored in `target`, compares with zero, with the names
+// it is made of and with the nearest ones that bound those.
+pub func proved_bounds = (int value, string target, int status, out int) {
+	return prover_bounds_of(new_prover(status, 0), value, target)
+}
+
+// Small values for the names in `goal` that break it and fit every fact. "none" if
+// there are none, and undefined for a goal that isn't about sums of integers.
+pub func find_counterexample = (int goal, int status, out int) {
+	return prover_counterexample(new_prover(status, 0), goal)
+}
+
+pub func new_prover = (int status, int depth, out int) {
+	const built = prover_pool.add(Prover())
+	prover_pool.edit(built).facts = ints.brief(ints.new()) as int32
+	prover_pool.edit(built).seen = dicts.brief(dicts.new()) as int32
+	prover_pool.edit(built).products = ints.brief(ints.new()) as int32
+	prover_pool.edit(built).pending = strs.brief(strs.new()) as int32
+	prover_pool.edit(built).tied = dicts.brief(dicts.new()) as int32
+	prover_pool.edit(built).related = 0
+	prover_pool.edit(built).status = status as int32
+	prover_pool.edit(built).depth = depth
+	return built
+}
+
+pub func prover_proves = (int this, int goal, out bool) {
+	var goal2 = goal
+	goal2 = ungroup__linear_proof(goal2)
+	if (node_pool.at(goal2).node_type as int) != N_op {
+		return false
+	}
+	const int op = operation_node_pool.at(goal2).op
+	const int left_value = node_pool.at(goal2).left_value
+	const int right_value = node_pool.at(goal2).right_value
+	if op == N_985 {
+		return prover_proves(this, left_value) && prover_proves(this, right_value)
+	}
+	if !dicts.has_id(COMPARISONS, op) || left_value == 0 || right_value == 0 {
+		return false
+	}
+	const left = prover_linear(this, left_value)
+	const right = (if left != 0 -> prover_linear(this, right_value) else -> 0)
+	return right != 0 && prover_compares(this, left, op, right)
+}
+
+pub func prover_bounds_of = (int this, int value, string target, out int) {
+	const found_ = make_return_bounds(
+		upper = strs.new(),
+		lower = strs.new(),
+		upper_inclusive = strs.new(),
+		lower_inclusive = strs.new(),
+	)
+	const sum = prover_linear(this, value)
+	if sum == 0 {
+		return found_
+	}
+	prover_gather(this)
+	var brief1 = LentStrs(id = 0)
+	const names_ = prover_bounds_of__filter(
+		strs.places(brief1.hold(dict_keys(prover_pool.at(this).seen))),
+		this,
+		target,
+	)
+	// `const size = w * h` is that product, for a guard that names `size`.
+	var brief2 = LentStrs(id = 0)
+	const products = prover_bounds_of__filter_2(
+		strs.places(brief2.hold(dict_keys(linear_pool.at(sum).terms))),
+		this,
+	)
+	var i = 0
+	while i < products.length; i += 1 {
+		const name = products.at_or(i, 0)
+		const other = make_linear_terms_constant(
+			terms = dicts.set_id(dicts.brief(dicts.new()), name, 1),
+			constant = 0,
+		)
+		if prover_compares(this, sum, N_987, other) {
+			strs.push_place(return_bounds_pool.at(found_).upper_inclusive, name)
+		}
+		if prover_compares(this, sum, N_989, other) {
+			strs.push_place(return_bounds_pool.at(found_).lower_inclusive, name)
+		}
+	}
+	const list = list_joined(list_of(N_0), list_slice(names_, 0, MAX_COMPARED))
+	var i2 = 0
+	while i2 < list.length; i2 += 1 {
+		const name2 = list.at_or(i2, 0)
+		const other2 = (if name2 == N_0 -> constant(0) else -> prover_named(this, name2))
+		if prover_compares(this, sum, N_987, other2) {
+			strs.push_place(return_bounds_pool.at(found_).upper_inclusive, name2)
+			if prover_compares(this, sum, N_986, other2) {
+				strs.push_place(return_bounds_pool.at(found_).upper, name2)
+			}
+		}
+		if prover_compares(this, sum, N_989, other2) {
+			strs.push_place(return_bounds_pool.at(found_).lower_inclusive, name2)
+			if prover_compares(this, sum, N_988, other2) {
+				strs.push_place(return_bounds_pool.at(found_).lower, name2)
+			}
+		}
+	}
+	return found_
+}
+
+pub func prover_bounds_of__filter = (List<int> list, int this, string target, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = strs.text(list.at_or(i, 0)).copy()
+		if regexes.test(regex(99, "^[A-Za-z_][\\w.]*$", ""), n) && n != target {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func prover_bounds_of__filter_2 = (List<int> list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = strs.text(list.at_or(i, 0)).copy()
+		if n.contains(" * ") {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func prover_counterexample = (int this, int goal, out int) {
+	var goal2 = goal
+	goal2 = ungroup__linear_proof(goal2)
+	if (node_pool.at(goal2).node_type as int) != N_op {
+		return 0
+	}
+	const int op = operation_node_pool.at(goal2).op
+	const int left_value = node_pool.at(goal2).left_value
+	const int right_value = node_pool.at(goal2).right_value
+	const left = (if left_value != 0 -> prover_linear(this, left_value) else -> 0)
+	const right = (if left != 0 && right_value != 0 -> prover_linear(this, right_value) else -> 0)
+	if right == 0 {
+		return 0
+	}
+	const less = add(left, right, -1)
+	const more = scale(less, -1)
+	// Each is a way to break the goal: sums that are all at most zero.
+	const breaks = dict_with(
+		dict_with(
+			dict_with(
+				dict_with(
+					dict_with(
+						dict_with(
+							Dict(),
+							N_986,
+							ints.with(ints.new(), ints.with(ints.new(), more)),
+						),
+						N_987,
+						ints.with(
+							ints.new(),
+							ints.with(ints.new(), prover_counterexample__strictly(this, more)),
+						),
+					),
+					N_988,
+					ints.with(ints.new(), ints.with(ints.new(), less)),
+				),
+				N_989,
+				ints.with(
+					ints.new(),
+					ints.with(ints.new(), prover_counterexample__strictly(this, less)),
+				),
+			),
+			N_990,
+			ints.list(
+				ints.with(ints.new(), prover_counterexample__strictly(this, less)),
+				ints.with(ints.new(), prover_counterexample__strictly(this, more)),
+			),
+		),
+		N_991,
+		ints.with(ints.new(), ints.list(less, more)),
+	).get_id(op)
+	if breaks == 0 {
+		return 0
+	}
+	prover_gather(this)
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	var brief3 = LentStrs(id = 0)
+	const own = dict_plus_all(
+		Dict(),
+		strs.places(brief3.hold(strs.extend(
+			strs.duplicate(brief1.hold(dict_keys(linear_pool.at(left).terms))),
+			brief2.hold(dict_keys(linear_pool.at(right).terms)),
+		))),
+	)
+	var i = 0
+	while i < ints.length(breaks); i += 1 {
+		const broken = ints.at(breaks, i)
+		const found_ = prover_solve(
+			this,
+			list_joined(ints.to_list(broken), ints.to_list(prover_pool.at(this).facts)),
+			own,
+		)
+		if found_ == 0 {
+			return 0
+		}
+		if !mixed.truthy(found_) {
+			continue
+		}
+		const values = mixed.as_ref(found_)
+		return mixed.ints(
+			ints.brief(ints.from_list(prover_counterexample__map(own.key_list(), this, values))),
+			KIND_OBJECT + REC_EXAMPLE_VALUE,
+		)
+	}
+	return mixed.text_at(N_none)
+}
+
+pub func prover_counterexample__strictly = (int this, int sum, out int) {
+	return add(sum, constant(1), 1)
+}
+
+pub func prover_counterexample__map_each = (int this, int values, string name, out int) {
+	const value = dicts.number_id(values, strs.find_place(name))
+	const is_known = prover_compares(
+		this,
+		prover_named(this, strs.place(name)),
+		N_990,
+		constant(value),
+	)
+	return make_example_value(name = strs.place(name), value = value, is_known = is_known)
+}
+
+pub func prover_counterexample__map = (List<int> list, int this, int values, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(prover_counterexample__map_each(this, values, strs.text(list.at_or(i, 0)).copy()))
+	}
+	return mv made
+}
+
+// Small integers that make every row at most zero, or false if there are none.
+//  Undefined if a row has a product or a remainder, which aren't free to choose.
+pub func prover_solve = (int this, List<int> rows, Dict own, out int) {
+	// Only the names joined to the goal's by some fact matter.
+	const names_ = strs.from_places(own.key_list())
+	const lent_names_ = LentStrs(id = names_)
+	{
+		var i = 0
+		while i < strs.length(names_); i += 1 {
+			var i2 = 0
+			while i2 < rows.length; i2 += 1 {
+				const parts_ = rows.at_or(i2, 0)
+				const int terms = linear_pool.at(parts_).terms
+				if !dicts.has_id(terms, strs.place_at(names_, i)) {
+					continue
+				}
+				var entry = dicts.next(terms, -1)
+				while entry >= 0; entry = dicts.next(terms, entry) {
+					const name = dicts.key_id(terms, entry)
+					if !strs.includes_place(names_, name) {
+						strs.push_place(names_, name)
+					}
+				}
+			}
+
+		}
+	}
+	if prover_solve__some(names_, this) {
+		return 0
+	}
+	const near_ = prover_solve__flat_map(rows, this)
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	const candidates = ints.extend(
+		ints.extend(ints.list(0, 1, -1, 2, 3, 4, 5), brief1.hold(ints.from_list(near_))),
+		brief2.hold(ints.from_list(prover_solve__map(near_, this))),
+	)
+	const lent_candidates = LentInts(id = candidates)
+	const values = prover_solve__filter(
+		dict_plus_all(Dict(), ints.to_list(candidates)).key_list(),
+		this,
+	)
+	const lent_values = LentInts(id = values)
+	const unused = prover_solve__sort(values, this)
+	const nonzero = prover_solve__map_2(names_, this)
+	// Each row can be judged once its last name has a value.
+	const due = prover_solve__map_3(names_, this, rows, names_)
+	const chosen = dicts.brief(dicts.new())
+	var tried = 0
+	return (if prover_solve__choose(
+		this,
+		names_,
+		values,
+		ref tried,
+		nonzero,
+		chosen,
+		due,
+		0,
+	) -> mixed.map(chosen, KIND_NUMBER) else -> mixed.flag(false))
+}
+
+pub func prover_solve__some = (int list, int this, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const name = strs.at(list, i).copy()
+		if !regexes.test(regex(100, "^[\\w.]+$", ""), name) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func prover_solve__flat_map = (List<int> list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		list_extend(
+			ref made,
+			list_of(
+				linear_pool.at(r).constant - 1,
+				linear_pool.at(r).constant,
+				linear_pool.at(r).constant + 1,
+			),
+		)
+	}
+	return mv made
+}
+
+pub func prover_solve__map = (List<int> list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, NO_INT)
+		made.push((0 - n))
+	}
+	return mv made
+}
+
+pub func prover_solve__filter = (List<int> list, int this, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, NO_INT)
+		if number_abs(n) < EXACT__linear_proof {
+			ints.push(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+pub func prover_solve__sort = (int list, int this, out int) {
+	var kept = NO_INT
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.number_at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.number_at(made, j)
+			const b = value
+			if (if keep(ref kept, number_abs(a) - number_abs(b)) != 0 -> kept else -> b - a) <= 0 {
+				break
+			}
+			const moved = ints.number_at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func prover_solve__some_2 = (int list, int this, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if strs.includes_place(stack_value_pool.at(v).nonzero_exprs, name) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func prover_solve__map_2 = (int list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const name = strs.place_at(list, i)
+		made.push((if prover_solve__some_2(
+			status_pool.at((prover_pool.at(this).status as int)).values,
+			this,
+			name,
+		) -> 1 else -> 0))
+	}
+	return mv made
+}
+
+pub func prover_solve__map_4 = (List<int> list, int this, int names_, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const name = list.at_or(i, 0)
+		ints.push(made, strs.index_of_place(names_, name))
+	}
+	return made
+}
+
+pub func prover_solve__filter_each = (int this, int names_, int i, int r, out bool) {
+	var brief1 = LentStrs(id = 0)
+	const at_ = prover_solve__map_4(
+		strs.places(brief1.hold(dict_keys(linear_pool.at(r).terms))),
+		this,
+		names_,
+	)
+	const lent_at_ = LentInts(id = at_)
+	return ints.length(at_) > 0 && ints_max(at_) == i && !ints.includes(at_, -1)
+}
+
+pub func prover_solve__filter_2 = (List<int> list, int this, int names_, int i2, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		if prover_solve__filter_each(this, names_, i2, list.at_or(i, 0)) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func prover_solve__map_3 = (int list, int this, List<int> rows, int names_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const _ = strs.at(list, i).copy()
+		const i2 = i
+		made.push(ints.from_list(prover_solve__filter_2(rows, this, names_, i2)))
+	}
+	return mv made
+}
+
+pub func prover_solve__every_each = (int this, int chosen, int r, out bool) {
+	var sum = linear_pool.at(r).constant
+	const int list = linear_pool.at(r).terms
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = dicts.key_id(list, entry)
+		const n = dicts.number(list, entry)
+		sum += n * dicts.number_id(chosen, name)
+	}
+	return sum <= 0
+}
+
+pub func prover_solve__every = (int list, int this, int chosen, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(prover_solve__every_each(this, chosen, ints.at(list, i))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func prover_solve__choose = (
+	int this,
+	int names_,
+	int values,
+	ref int tried,
+	List<int> nonzero,
+	int chosen,
+	List<int> due,
+	int i,
+	out bool
+) {
+	if i == strs.length(names_) {
+		return true
+	}
+	var i2 = 0
+	while i2 < ints.length(values); i2 += 1 {
+		const value = ints.number_at(values, i2)
+		if (bump(ref tried, 1) + 1) > MAX_TRIED {
+			return false
+		}
+		if value == 0 && (nonzero.at_or(i, 0) == 1) {
+			continue
+		}
+		const unused = dicts.set_id(chosen, strs.place_at(names_, i), value)
+		const fits_ = prover_solve__every(due.at_or(i, 0), this, chosen)
+		if fits_ && prover_solve__choose(
+			this,
+			names_,
+			values,
+			ref tried,
+			nonzero,
+			chosen,
+			due,
+			i + 1,
+		) {
+			return true
+		}
+	}
+	const unused2 = dicts.delete_id(chosen, strs.place_at(names_, i))
+	return false
+}
+
+// Whether `left op right` follows from the facts.
+pub func prover_compares = (int this, int left, int op, int right, out bool) {
+	if op == N_990 {
+		return prover_compares(
+			this,
+			left,
+			N_987,
+			right,
+		) && prover_compares(this, left, N_989, right)
+	}
+	if op == N_988 || op == N_989 {
+		return prover_compares(this, right, (if op == N_988 -> N_986 else -> N_987), left)
+	}
+	// Not `left < right` is `right - left <= 0`; not `left <= right` is one more.
+	const negated = add(right, left, -1)
+	if op == N_987 {
+		linear_pool.edit(negated).constant += 1
+	}
+	prover_gather(this)
+	return contradicts(list_with(ints.to_list(prover_pool.at(this).facts), negated))
+}
+
+// `node` as a sum, or undefined if it isn't one or may wrap.
+pub func prover_linear = (int this, int node, out int) {
+	var node2 = node
+	node2 = ungroup__linear_proof(node2)
+	if (node_pool.at(node2).node_type as int) == N_op {
+		return prover_operation(this, node2)
+	}
+	if (node_pool.at(node2).node_type as int) != N_value && (node_pool.at(node2).node_type as int) != N_access {
+		return 0
+	}
+	const text = (if (node_pool.at(node2).node_type as int) == N_value -> strs.text(node_pool.at(node2).value_text).copy() else -> expr_to_string(
+		node2,
+		prover_pool.at(this).status,
+	))
+	if !has_text(text) {
+		return 0
+	}
+	if regexes.test(regex(66, "^[+-]?\\d+$", ""), text) {
+		return constant(text_to_number(text))
+	}
+	if !regexes.test(
+		regex(101, "^[A-Za-z_]\\w*(\\.\\w+)*$", ""),
+		text,
+	) || !prover_is_integer(this, text) {
+		return 0
+	}
+	return prover_named(this, strs.place(text))
+}
+
+pub func prover_operation = (int this, int node, out int) {
+	const int op = operation_node_pool.at(node).op
+	const int left_value = node_pool.at(node).left_value
+	const int right_value = node_pool.at(node).right_value
+	if !dicts.has_id(ARITHMETIC, op) || left_value == 0 || right_value == 0 {
+		return 0
+	}
+	const left = prover_linear(this, left_value)
+	const right = (if left != 0 -> prover_linear(this, right_value) else -> 0)
+	if right == 0 {
+		return 0
+	}
+	if op == N_840 || op == N_841 {
+		const result = add(left, right, (if op == N_840 -> 1 else -> -1))
+		const fits_ = offset_stays_in_range(
+			node,
+			prover_pool.at(this).status,
+		) || prover_stays_between(this, node, result)
+		return (if fits_ -> result else -> 0)
+	}
+	if op == N_981 {
+		return prover_product(this, node, left, right)
+	}
+	const divisor = literal__linear_proof(right)
+	if divisor == NO_INT || divisor < 1 {
+		return 0
+	}
+	return (if op == N_992 -> prover_quotient(
+		this,
+		left,
+		divisor,
+	) else -> prover_remainder(this, left, divisor))
+}
+
+// Whether a sum lies between two numbers its own type holds, so it can't have wrapped.
+pub func prover_stays_between = (int this, int node, int sum, out bool) {
+	if prover_pool.at(this).depth >= MAX_DEPTH__linear_proof {
+		return false
+	}
+	// (Two different types don't add up, so the operation's is any name's.)
+	const leaves = leaf_names(node, prover_pool.at(this).status)
+	if strs.length(leaves) == 0 || !prover_stays_between__every(leaves, this) {
+		return false
+	}
+	const names_ = leaves
+	const ends = list_joined(list_of(constant(0)), prover_stays_between__map(names_, this))
+	const inner = prover_deeper(this)
+	return prover_stays_between__some(
+		ends,
+		this,
+		inner,
+		sum,
+	) && prover_stays_between__some_2(ends, this, inner, sum)
+}
+
+pub func prover_stays_between__every = (int list, int this, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const n = strs.at(list, i).copy()
+		if !(is_word(n, prover_pool.at(this).status)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func prover_stays_between__map = (int list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const n = strs.place_at(list, i)
+		made.push(prover_named(this, n))
+	}
+	return mv made
+}
+
+pub func prover_stays_between__some = (List<int> list, int this, int inner, int sum, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const e = list.at_or(i, 0)
+		if e != 0 && prover_compares(inner, e, N_987, sum) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func prover_stays_between__some_2 = (List<int> list, int this, int inner, int sum, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const e = list.at_or(i, 0)
+		if e != 0 && prover_compares(inner, sum, N_987, e) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func prover_product = (int this, int node, int left, int right, out int) {
+	var kept = NO_INT
+	// (Undefined unless both ends fit.)
+	if highest(node, prover_pool.at(this).status) == NO_INT {
+		return 0
+	}
+	const by = (if keep(
+		ref kept,
+		literal__linear_proof(right),
+	) != NO_INT -> kept else -> literal__linear_proof(left))
+	if by != NO_INT {
+		return scale((if literal__linear_proof(right) != NO_INT -> left else -> right), by)
+	}
+	const parts_ = strs.made_sort_places(list_of(
+		strs.place(single(left)),
+		strs.place(single(right)),
+	))
+	const a_place = parts_.at_or(0, 0)
+	const a = strs.text(a_place).copy()
+	const b_place = parts_.at_or(1, 0)
+	const b = strs.text(b_place).copy()
+	if !has_name(a_place) || !has_name(b_place) {
+		return 0
+	}
+	const name = "\{a} * \{b}"
+	if !prover_product__some(prover_pool.at(this).products, this, strs.find_place(name)) {
+		ints.push(
+			prover_pool.at(this).products,
+			make_name_ab_rec(name = strs.place(name), a = a_place, b = b_place),
+		)
+	}
+	return make_linear_terms_constant(
+		terms = dicts.set_id(dicts.brief(dicts.new()), strs.place(name), 1),
+		constant = 0,
+	)
+}
+
+pub func prover_product__some = (int list, int this, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if name == (name_ab_rec_pool.at(p).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// `left / by`, as a name of its own: `by` times it is `left`, give or take a remainder.
+pub func prover_quotient = (int this, int left, int by, out int) {
+	const name = "(\{show(left)}) / \{by}"
+	const result = make_linear_terms_constant(
+		terms = dicts.set_id(dicts.brief(dicts.new()), strs.place(name), 1),
+		constant = 0,
+	)
+	if dicts.has_id(prover_pool.at(this).seen, strs.find_place(name)) {
+		return result
+	}
+	const unused = dicts.add_id(prover_pool.at(this).seen, strs.place(name))
+	const whole = scale(result, by)
+	// It rounds towards zero.
+	const over = (if prover_is_nonnegative(this, left) -> 0 else -> by - 1)
+	ints.push(prover_pool.at(this).facts, add(whole, add(left, constant(over), 1), -1))
+	ints.push(prover_pool.at(this).facts, add(add(left, constant(by - 1), -1), whole, -1))
+	if over == 0 {
+		ints.push(prover_pool.at(this).facts, scale(result, -1))
+	}
+	return result
+}
+
+pub func prover_remainder = (int this, int left, int by, out int) {
+	const name = "(\{show(left)}) % \{by}"
+	const result = make_linear_terms_constant(
+		terms = dicts.set_id(dicts.brief(dicts.new()), strs.place(name), 1),
+		constant = 0,
+	)
+	if dicts.has_id(prover_pool.at(this).seen, strs.find_place(name)) {
+		return result
+	}
+	const unused = dicts.add_id(prover_pool.at(this).seen, strs.place(name))
+	const is_nonnegative = prover_is_nonnegative(this, left)
+	ints.push(prover_pool.at(this).facts, add(result, constant(by - 1), -1))
+	ints.push(
+		prover_pool.at(this).facts,
+		add(constant((if is_nonnegative -> 0 else -> 1 - by)), result, -1),
+	)
+	if is_nonnegative {
+		ints.push(prover_pool.at(this).facts, add(result, left, -1))
+	}
+	return result
+}
+
+pub func prover_is_nonnegative = (int this, int sum, out bool) {
+	return prover_pool.at(this).depth < MAX_DEPTH__linear_proof && prover_compares(
+		prover_deeper(this),
+		constant(0),
+		N_987,
+		sum,
+	)
+}
+
+// Another prover, for a question that comes up while gathering this one's facts.
+pub func prover_deeper = (int this, out int) {
+	const inner = new_prover(prover_pool.at(this).status, prover_pool.at(this).depth + 1)
+	prover_pool.edit(inner).products = ints.brief(ints.duplicate(prover_pool.at(this).products)) as int32
+	prover_pool.edit(inner).facts = ints.brief(ints.duplicate(prover_pool.at(this).facts)) as int32
+	var brief1 = LentStrs(id = 0)
+	prover_pool.edit(inner).pending = strs.brief(strs.from_places(prover_deeper__filter(
+		list_joined(
+			strs.places(brief1.hold(dict_keys(prover_pool.at(this).seen))),
+			strs.places(prover_pool.at(this).pending),
+		),
+		this,
+	))) as int32
+	return inner
+}
+
+pub func prover_deeper__filter = (List<int> list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = strs.text(list.at_or(i, 0)).copy()
+		if regexes.test(regex(100, "^[\\w.]+$", ""), n) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func prover_named = (int this, int name, out int) {
+	if !dicts.has_id(
+		prover_pool.at(this).seen,
+		name,
+	) && !strs.includes_place(prover_pool.at(this).pending, name) {
+		if (dicts.size(prover_pool.at(this).seen) + strs.length(prover_pool.at(this).pending)) >= MAX_NAMES {
+			return 0
+		}
+		strs.push_place(prover_pool.at(this).pending, name)
+	}
+	return make_linear_terms_constant(
+		terms = dicts.set_id(dicts.brief(dicts.new()), name, 1),
+		constant = 0,
+	)
+}
+
+pub func prover_is_integer = (int this, string name, out bool) {
+	if !name.contains(".") {
+		const int type_ = stack_value_pool.at(asker_facts_of__find_last(
+			status_pool.at((prover_pool.at(this).status as int)).values,
+			this,
+			strs.find_place(name),
+		)).type_
+		return !(!has_name(type_pool.at(type_).name)) && type_is_array(type_) != TRI_TRUE && !type_pool.at(type_).is_nullable && is_int_type(type_pool.at(type_).name)
+	}
+	const field = field_at_path(name, prover_pool.at(this).status)
+	// (A string's length isn't a declared field.)
+	if field == 0 {
+		return is_never_negative(name, prover_pool.at(this).status)
+	}
+	// (An inferred field, `var length = 0`, may not have been given its type yet.)
+	const int type_2 = node_pool.at(field).type_
+	if !has_name(type_pool.at(type_2).name) {
+		return is_never_negative(name, prover_pool.at(this).status)
+	}
+	return type_is_array(type_2) != TRI_TRUE && !type_pool.at(type_2).is_nullable && is_int_type(type_pool.at(type_2).name)
+}
+
+// Everything recorded about the names so far, and about those it brings in.
+pub func prover_gather = (int this) {
+	if ints.length(prover_pool.at(this).products) != 0 {
+		prover_name_products(this)
+	}
+	{
+		var next = strs.shift(prover_pool.at(this).pending)
+		while next != NO_STR; next = strs.shift(prover_pool.at(this).pending) {
+			if dicts.has_id(prover_pool.at(this).seen, strs.find_place(next)) {
+				continue
+			}
+			const unused = dicts.add_id(prover_pool.at(this).seen, strs.place(next))
+			prover_facts_about(this, next)
+
+		}
+	}
+	prover_relate_products(this)
+}
+
+// `const size = w * h`: what is known of `size` is of that product too.
+pub func prover_name_products = (int this) {
+	const int list = status_pool.at((prover_pool.at(this).status as int)).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if !prover_name_products__some(stack_value_pool.at(v).upper_bound_inclusive_exprs, this) {
+			continue
+		}
+		if prover_is_integer(this, strs.text(stack_value_pool.at(v).name).copy()) {
+			const unused = prover_named(this, stack_value_pool.at(v).name)
+		}
+	}
+}
+
+pub func prover_name_products__some = (int list, int this, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.at(list, i).copy()
+		if e.contains(" * ") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func prover_facts_about = (int this, string name) {
+	const node = string_to_node(name)
+	const self_ = make_linear_terms_constant(
+		terms = dicts.set_id(dicts.brief(dicts.new()), strs.place(name), 1),
+		constant = 0,
+	)
+	prover_facts_about__at_most(this, self_, highest(node, prover_pool.at(this).status))
+	prover_facts_about__at_least(this, self_, lowest(node, prover_pool.at(this).status))
+	const interval = numeric_interval(node, prover_pool.at(this).status)
+	prover_facts_about__at_most(
+		this,
+		self_,
+		(if interval != 0 -> lower_upper_rec3_pool.at(interval).upper - 1 else -> NO_INT),
+	)
+	prover_facts_about__at_least(this, self_, lower_upper_rec3_pool.at(interval).lower)
+	const root = prover_facts_about__find_last(
+		status_pool.at((prover_pool.at(this).status as int)).values,
+		this,
+		name,
+	)
+	if root == 0 {
+		return
+	}
+	const is_path = name.contains(".")
+	// (The lists on a struct's own entry don't say which field they are about.)
+	const path = (if is_path -> dicts.get_id(
+		stack_value_pool.at(root).path_bounds,
+		strs.find_place(name),
+	) else -> 0)
+	const lists = if is_path -> list_of(
+		path_bounds_pool.at(path).upper,
+		path_bounds_pool.at(path).upper_inclusive,
+		path_bounds_pool.at(path).lower,
+		path_bounds_pool.at(path).lower_inclusive,
+	) else -> list_of(stack_value_pool.at(root).upper_bound_exprs, stack_value_pool.at(root).upper_bound_inclusive_exprs, stack_value_pool.at(root).lower_bound_exprs, stack_value_pool.at(root).lower_bound_inclusive_exprs)
+	var i = 0
+	while i < lists.length; i += 1 {
+		const i2 = i
+		const list = lists.at_or(i, 0)
+		var i3 = 0
+		while i3 < strs.length(list); i3 += 1 {
+			const expr_ = strs.at(list, i3).copy()
+			const bound = prover_bound(this, expr_)
+			if bound == 0 {
+				continue
+			}
+			const fact = (if i2 < 2 -> add(self_, bound, -1) else -> add(bound, self_, -1))
+			if i2 == 0 || i2 == 2 {
+				linear_pool.edit(fact).constant += 1
+			}
+			ints.push(prover_pool.at(this).facts, fact)
+		}
+	}
+	if is_path {
+		const list2 = tied_to(name, prover_pool.at(this).status)
+		var i4 = 0
+		while i4 < list2.length; i4 += 1 {
+			const term = list2.at_or(i4, 0)
+			const text = expression_to_source(term)
+			if dicts.has_id(prover_pool.at(this).tied, strs.find_place(text)) {
+				continue
+			}
+			const unused = dicts.add_id(prover_pool.at(this).tied, strs.place(text))
+			const int op_place = operation_node_pool.at(term).op
+			const op = strs.text(op_place).copy()
+			const int left_value = node_pool.at(term).left_value
+			const int right_value = node_pool.at(term).right_value
+			const left = prover_linear(this, left_value)
+			const right = (if left != 0 -> prover_linear(this, right_value) else -> 0)
+			if right == 0 {
+				continue
+			}
+			const strict = constant((if op_place == N_986 || op_place == N_988 -> 1 else -> 0))
+			if code_at(op, 0) != 62 {
+				ints.push(prover_pool.at(this).facts, add(add(left, right, -1), strict, 1))
+			}
+			if code_at(op, 0) != 60 {
+				ints.push(prover_pool.at(this).facts, add(add(right, left, -1), strict, 1))
+			}
+		}
+		return
+	}
+	const list3 = equal_to(root)
+	var i5 = 0
+	while i5 < list3.length; i5 += 1 {
+		const same_ = strs.text(list3.at_or(i5, 0)).copy()
+		const bound2 = prover_bound(this, same_)
+		if bound2 != 0 {
+			var brief1 = LentInts(id = 0)
+			const unused2 = ints.extend(
+				prover_pool.at(this).facts,
+				brief1.hold(ints.list(add(self_, bound2, -1), add(bound2, self_, -1))),
+			)
+		}
+	}
+}
+
+pub func prover_facts_about__at_most = (int this, int self_, int n) {
+	if n != NO_INT && number_abs(n) < EXACT__linear_proof {
+		ints.push(prover_pool.at(this).facts, add(self_, constant(n), -1))
+	}
+}
+
+pub func prover_facts_about__at_least = (int this, int self_, int n) {
+	if n != NO_INT && number_abs(n) < EXACT__linear_proof {
+		ints.push(prover_pool.at(this).facts, add(constant(n), self_, -1))
+	}
+}
+
+pub func prover_facts_about__find_last = (int list, int this, string name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		if (stack_value_pool.at(v).name as int) == strs.place_at(
+			brief1.hold(text_split(name, ".")),
+			0,
+		) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func prover_bound = (int this, string expr_, out int) {
+	const node = parse_bound(expr_)
+	return (if node != 0 -> prover_linear(this, node) else -> 0)
+}
+
+// What two products with a factor in common say of each other: with `y < h` and
+// `w >= 0`, `y * w <= h * w - w`. And one of two numbers from zero up is too.
+pub func prover_relate_products = (int this) {
+	const int products = prover_pool.at(this).products
+	if ints.length(products) == prover_pool.at(this).related || prover_pool.at(this).depth >= MAX_DEPTH__linear_proof {
+		return
+	}
+	prover_pool.edit(this).related = ints.length(products)
+	const inner = new_prover(prover_pool.at(this).status, MAX_DEPTH__linear_proof)
+	prover_pool.edit(inner).facts = ints.brief(ints.duplicate(prover_pool.at(this).facts)) as int32
+	var found_ = List<int>()
+	var i = 0
+	while i < ints.length(products); i += 1 {
+		const p = ints.at(products, i)
+		const signs = prover_relate_products__map(
+			list_of(name_ab_rec_pool.at(p).a, name_ab_rec_pool.at(p).b),
+			this,
+			inner,
+		)
+		if (signs.at_or(0, 0) == 1) && (signs.at_or(1, 0) == 1) {
+			found_.push(scale(prover_relate_products__of(this, name_ab_rec_pool.at(p).name), -1))
+		}
+		var i2 = 0
+		while i2 < ints.length(products); i2 += 1 {
+			const q = ints.at(products, i2)
+			if p == q {
+				continue
+			}
+			const list = list_of(name_ab_rec_pool.at(p).a, name_ab_rec_pool.at(p).b)
+			var i3 = 0
+			while i3 < list.length; i3 += 1 {
+				const i4 = i3
+				const shared = list.at_or(i3, 0)
+				if (signs.at_or(
+					i4,
+					0,
+				) != 1) || (shared != (name_ab_rec_pool.at(q).a as int) && shared != (name_ab_rec_pool.at(q).b as int)) {
+					continue
+				}
+				const parts_ = new_tuple_ss(
+					(if i4 == 0 -> (name_ab_rec_pool.at(p).b as int) else -> (name_ab_rec_pool.at(p).a as int)),
+					(if shared == (name_ab_rec_pool.at(q).a as int) -> (name_ab_rec_pool.at(q).b as int) else -> (name_ab_rec_pool.at(q).a as int)),
+				)
+				const int x = tuple_ss_pool.at(parts_).f0
+				const int y = tuple_ss_pool.at(parts_).f1
+				const less = add(
+					prover_relate_products__of(this, name_ab_rec_pool.at(p).name),
+					prover_relate_products__of(this, name_ab_rec_pool.at(q).name),
+					-1,
+				)
+				switch {
+					case prover_compares(
+						inner,
+						prover_relate_products__of(this, x),
+						N_986,
+						prover_relate_products__of(this, y),
+					) {
+						found_.push(add(less, prover_relate_products__of(this, shared), 1))
+					}
+					case prover_compares(
+						inner,
+						prover_relate_products__of(this, x),
+						N_987,
+						prover_relate_products__of(this, y),
+					) {
+						found_.push(less)
+					}
+				}
+			}
+		}
+	}
+	var brief1 = LentInts(id = 0)
+	const unused = ints.extend(prover_pool.at(this).facts, brief1.hold(ints.from_list(found_)))
+}
+
+pub func prover_relate_products__of = (int this, int name, out int) {
+	return make_linear_terms_constant(
+		terms = dicts.set_id(dicts.brief(dicts.new()), name, 1),
+		constant = 0,
+	)
+}
+
+pub func prover_relate_products__map = (List<int> list, int this, int inner, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		made.push((if prover_compares(
+			inner,
+			constant(0),
+			N_987,
+			prover_relate_products__of(this, n),
+		) -> 1 else -> 0))
+	}
+	return mv made
+}
+
+// What the structs that the field at `path` is part of say of it and their other
+// fields: `r.hi >= r.lo` for `r.hi`, with `hi: hi >= lo`. Every write keeps these, so
+// they hold wherever the fields are read, but for two places: `#init`, which may
+// not have set both yet, and the proof that a call kept them.
+pub func tied_to = (string path, int status, mv out List<int>) {
+	var kept = 0
+	var terms = List<int>()
+	const parts_ = strs.take_places(text_split(path, "."))
+	const root_place = parts_.at_or(0, 0)
+	const root = strs.text(root_place).copy()
+	const names_ = list_slice(parts_, 1)
+	const int func_ = status_pool.at(status).current_function
+	if status_pool.at(status).owner_constraints_in_doubt || (root_place == N_self && (node_pool.at(func_).name as int) == N_983) {
+		return List<int>()
+	}
+	var int type_ = stack_value_pool.at(current_ref_param__find_last(
+		status_pool.at(status).values,
+		root_place,
+	)).type_
+	var owner = new_value_node(0, root)
+	var i = 0
+	while i < names_.length; i += 1 {
+		const name_place = names_.at_or(i, 0)
+		const name = strs.text(name_place).copy()
+		if !has_name(type_pool.at(type_).name) || type_pool.at(type_).is_nullable || type_is_array(type_) == TRI_TRUE {
+			break
+		}
+		var brief1 = LentInts(id = 0)
+		const fields = (if keep(
+			ref kept,
+			node_extra_pool.at(find_struct(type_, status)).fields,
+		) != 0 -> kept else -> brief1.hold(ints.new()))
+		const field = current_function_returns_borrow__find(fields, name_place)
+		if field == 0 {
+			break
+		}
+		const written = constraint_on_write(name, fields)
+		const list = (if written != 0 -> terms_of(written) else -> ints.new())
+		const lent_list = LentInts(id = list)
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const term = ints.at(list, i2)
+			const int op = operation_node_pool.at(term).op
+			const int left_value = node_pool.at(term).left_value
+			const int right_value = node_pool.at(term).right_value
+			if (node_pool.at(term).node_type as int) != N_op || !dicts.has_id(
+				COMPARISONS,
+				op,
+			) || left_value == 0 || right_value == 0 {
+				continue
+			}
+			const used = names_in(term)
+			// (`hi >= 0` is known already, and a name that isn't a field may be hidden here.)
+			var brief2 = LentStrs(id = 0)
+			if dicts.size(used) < 2 || !tied_to__every(
+				strs.places(brief2.hold(dict_keys(used))),
+				fields,
+			) {
+				continue
+			}
+			const places = dicts.new()
+			const lent_places = LentDict(id = places)
+			var entry = dicts.next(used, -1)
+			while entry >= 0; entry = dicts.next(used, entry) {
+				const n = dicts.key_id(used, entry)
+				const unused = dicts.set_id(
+					places,
+					n,
+					new_access_node(0, owner, new_access_field_node(0, n)),
+				)
+			}
+			terms.push(substitute_constraint(term, "out", places))
+		}
+		owner = new_access_node(0, owner, new_access_field_node(0, name_place))
+		type_ = (node_pool.at(field).type_ as int)
+	}
+	return mv terms
+}
+
+pub func tied_to__some = (int list, int n, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if n == (node_pool.at(f2).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func tied_to__every = (List<int> list, int fields, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if !(tied_to__some(fields, n)) {
+			return false
+		}
+	}
+	return true
+}
+
+// The variables or fields that `node` starts from: `xs` for `xs.length`.
+pub func names_in = (int node, int found_ = 0, out int) {
+	const found_2 = if found_ == 0 -> dicts.brief(dicts.new()) else -> found_
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int value_place = node_pool.at(node).value_text
+		const value = strs.text(value_place).copy()
+		if regexes.test(regex(61, "^[A-Za-z_]", ""), value) {
+			const unused = dicts.add_id(found_2, value_place)
+		}
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		const unused2 = names_in(child, found_2)
+	}
+	return found_2
+}
+
+// What a variable was set to and still equals.
+pub func equal_to = (int value, mv out List<int>) {
+	return equal_to__filter(
+		list_of(stack_value_pool.at(value).alias_of, stack_value_pool.at(value).defined_as),
+		value,
+	)
+}
+
+pub func equal_to__filter = (List<int> list, int value, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const e = list.at_or(i, 0)
+		if !(!has_name(e)) && e != (stack_value_pool.at(value).name as int) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// Whether a name is a 64-bit signed integer, as a length is.
+pub func is_word = (string name, int status, out bool) {
+	const type_ = (if name.contains(".") -> (node_pool.at(field_at_path(
+		name,
+		status,
+	)).type_ as int) else -> (stack_value_pool.at(ultimate_owner__find_last(status_pool.at(status).values, strs.find_place(name))).type_ as int))
+	const info = get_built_in_type((if has_name(type_pool.at(type_).name) -> (type_pool.at(type_).name as int) else -> N_int))
+	return built_in_type_info_pool.at(info).bits == 64 && (built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE
+}
+
+pub func constant = (int n, out int) {
+	return make_linear_terms_constant(terms = dicts.brief(dicts.new()), constant = n)
+}
+
+pub func literal__linear_proof = (int sum, out int) {
+	return (if dicts.size(linear_pool.at(sum).terms) == 0 -> linear_pool.at(sum).constant else -> NO_INT)
+}
+
+// The one name `sum` is, if it is one.
+pub func single = (int sum, out string) {
+	if dicts.size(linear_pool.at(sum).terms) != 1 || linear_pool.at(sum).constant != 0 {
+		return NO_STR.copy()
+	}
+	const int list = linear_pool.at(sum).terms
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = strs.text(dicts.key_id(list, entry)).copy()
+		const n = dicts.number(list, entry)
+		if n == 1 {
+			return name.copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func add = (int a, int b, int times, out int) {
+	var kept = NO_INT
+	const terms = dicts.brief(dicts.duplicate(linear_pool.at(a).terms))
+	const int list = linear_pool.at(b).terms
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = dicts.key_id(list, entry)
+		const n = dicts.number(list, entry)
+		const total = (if keep(
+			ref kept,
+			dicts.number_id(terms, name),
+		) != NO_INT -> kept else -> 0) + (n * times)
+		if total == 0 {
+			const unused = dicts.delete_id(terms, name)
+		} else {
+			const unused2 = dicts.set_id(terms, name, total)
+		}
+	}
+	return make_linear_terms_constant(
+		terms = terms,
+		constant = linear_pool.at(a).constant + (linear_pool.at(b).constant * times),
+	)
+}
+
+pub func scale = (int a, int by, out int) {
+	return add(constant(0), a, by)
+}
+
+pub func show = (int sum, out string) {
+	const terms = show__sort(ints.from_list(tuple_sn_entries(linear_pool.at(sum).terms)))
+	const lent_terms = LentInts(id = terms)
+	return mixed_join(
+		ints.with(
+			ints.duplicate(mixed.items_of(mixed.strs(
+				strs.from_places(show__map(terms)),
+				KIND_TEXT,
+			))),
+			mixed.number(linear_pool.at(sum).constant),
+		),
+		" + ",
+	)
+}
+
+pub func show__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const parts_ = ints.at(made, j)
+			const a = strs.text(tuple_sn_pool.at(parts_).f0).copy()
+			const b = strs.text(tuple_sn_pool.at(value).f0).copy()
+			if (if a < b -> -1 else -> 1) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func show__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const name = strs.text(tuple_sn_pool.at(parts_).f0).copy()
+		const n = tuple_sn_pool.at(parts_).f1
+		made.push(strs.place("\{n} \{name}"))
+	}
+	return mv made
+}
+
+// Whether no integers make every one of `facts` at most zero.
+pub func contradicts = (List<int> facts, out bool) {
+	var kept = 0
+	var rows = tidy(facts)
+	while rows != 0 {
+		if contradicts__some(rows) {
+			return true
+		}
+		const counts = dicts.new()
+		const lent_counts = LentDict(id = counts)
+		var i = 0
+		while i < ints.length(rows); i += 1 {
+			const row = ints.at(rows, i)
+			const int list = linear_pool.at(row).terms
+			var entry = dicts.next(list, -1)
+			while entry >= 0; entry = dicts.next(list, entry) {
+				const name = dicts.key_id(list, entry)
+				const n = dicts.number(list, entry)
+				const count_ = (if keep(
+					ref kept,
+					dicts.get_id(counts, name),
+				) != 0 -> kept else -> make_up_down_rec_up_down(up = 0, down = 0))
+				if n > 0 {
+					up_down_rec_pool.edit(count_).up += 1
+				} else {
+					up_down_rec_pool.edit(count_).down += 1
+				}
+				const unused = dicts.set_id(counts, name, count_)
+			}
+		}
+		// The name whose removal adds the fewest rows.
+		const parts_ = contradicts__sort(ints.from_list(tuple_sh_entries(counts)))
+		const lent_parts_ = LentInts(id = parts_)
+		const next = ints.at(parts_, 0)
+		if next == 0 {
+			return false
+		}
+		const int name2 = tuple_sh_pool.at(next).f0
+		var kept2 = contradicts__filter(rows, name2)
+		const ups = contradicts__filter_2(rows, name2)
+		const downs = contradicts__filter_3(rows, name2)
+		if (kept2.length + (ups.length * downs.length)) > MAX_FACTS {
+			return false
+		}
+		var i2 = 0
+		while i2 < ups.length; i2 += 1 {
+			const u = ups.at_or(i2, 0)
+			var i3 = 0
+			while i3 < downs.length; i3 += 1 {
+				const d = downs.at_or(i3, 0)
+				kept2.push(add(
+					scale(u, (0 - dicts.number_id(linear_pool.at(d).terms, name2))),
+					d,
+					dicts.number_id(linear_pool.at(u).terms, name2),
+				))
+			}
+		}
+		rows = ints.renew(rows, tidy(kept2))
+	}
+	return false
+}
+
+pub func contradicts__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		if dicts.size(linear_pool.at(r).terms) == 0 && linear_pool.at(r).constant > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func contradicts__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const parts_ = ints.at(made, j)
+			const int a = tuple_sh_pool.at(parts_).f1
+			const int b = tuple_sh_pool.at(value).f1
+			if ((up_down_rec_pool.at(a).up * up_down_rec_pool.at(a).down) - (up_down_rec_pool.at(b).up * up_down_rec_pool.at(b).down)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func contradicts__filter = (int list, int name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		if !dicts.has_id(linear_pool.at(r).terms, name) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func contradicts__filter_2 = (int list, int name, mv out List<int>) {
+	var kept = NO_INT
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		if (if keep(
+			ref kept,
+			dicts.number_id(linear_pool.at(r).terms, name),
+		) != NO_INT -> kept else -> 0) > 0 {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func contradicts__filter_3 = (int list, int name, mv out List<int>) {
+	var kept = NO_INT
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		if (if keep(
+			ref kept,
+			dicts.number_id(linear_pool.at(r).terms, name),
+		) != NO_INT -> kept else -> 0) < 0 {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Each row divided by what its terms share, rounding the constant up (they are
+// integers), and only the strongest of those with the same terms. Undefined once
+// the numbers are too big to be exact.
+pub func tidy = (List<int> rows, out int) {
+	var kept = NO_INT
+	var strongest = Dict()
+	var i = 0
+	while i < rows.length; i += 1 {
+		const row = rows.at_or(i, 0)
+		var brief1 = LentInts(id = 0)
+		const sizes = tidy__map(ints.to_list(brief1.hold(dict_values(linear_pool.at(row).terms))))
+		if tidy__some(list_with(sizes.copy(), number_abs(linear_pool.at(row).constant))) {
+			return 0
+		}
+		const shared = (if keep(ref kept, tidy__reduce(sizes, 0)) != 0 -> kept else -> 1)
+		const terms = tuple_sn_dict(tidy__map_2(
+			tuple_sn_entries(linear_pool.at(row).terms),
+			shared,
+		))
+		const out_ = make_linear_terms_constant(
+			terms = terms,
+			constant = ceil_div(linear_pool.at(row).constant, shared),
+		)
+		const key = show(make_linear_terms_constant(terms = terms, constant = 0))
+		const other = strongest.get_id(strs.find_place(key))
+		if other == 0 || linear_pool.at(other).constant < linear_pool.at(out_).constant {
+			strongest.set_id(strs.place(key), out_)
+		}
+	}
+	return ints.from_list(strongest.value_list())
+}
+
+pub func tidy__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, NO_INT)
+		made.push(number_abs(n))
+	}
+	return mv made
+}
+
+pub func tidy__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, NO_INT)
+		if !(n < EXACT__linear_proof) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func tidy__reduce = (List<int> list, int start, out int) {
+	var so_far = start
+	var i = 0
+	while i < list.length; i += 1 {
+		so_far = gcd(so_far, list.at_or(i, NO_INT))
+	}
+	return so_far
+}
+
+pub func tidy__map_2 = (List<int> list, int shared, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int name = tuple_sn_pool.at(parts_).f0
+		const n = tuple_sn_pool.at(parts_).f1
+		made.push(new_tuple_sn(name, exact_div(n, shared)))
+	}
+	return mv made
+}
+
+pub func gcd = (int a, int b, out int) {
+	return (if b == 0 -> a else -> gcd(b, modulo(a, b)))
+}
+
+pub func ungroup__linear_proof = (int node, out int) {
+	var node2 = node
+	while (node_pool.at(node2).node_type as int) == N_grouped {
+		node2 = (node_pool.at(node2).value as int)
+	}
+	return node2
+}
+
+// The variables and paths an arithmetic expression reads.
+pub func leaf_names = (int node, int status, out int) {
+	var node2 = node
+	node2 = ungroup__linear_proof(node2)
+	if (node_pool.at(node2).node_type as int) == N_op {
+		const int left_value = node_pool.at(node2).left_value
+		const int right_value = node_pool.at(node2).right_value
+		var brief1 = LentStrs(id = 0)
+		var brief2 = LentStrs(id = 0)
+		return strs.extend(
+			strs.duplicate(brief1.hold(leaf_names(left_value, status))),
+			brief2.hold(leaf_names(right_value, status)),
+		)
+	}
+	const name = expr_to_string(node2, status)
+	return (if has_text(name) && regexes.test(
+		regex(61, "^[A-Za-z_]", ""),
+		name,
+	) -> strs.with_place(strs.new(), strs.place(name)) else -> strs.new())
+}

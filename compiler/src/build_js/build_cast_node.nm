@@ -1,0 +1,146 @@
+import System
+import build_common
+import runtime
+
+// Emit a JS expression for an `as` cast between the numeric/bool/char
+//  families. Sized int targets wrap with BigInt.asIntN/asUintN, matching the
+//  C backend's truncation.
+pub func build_cast_node__build_js_build_cast_node = (int node, int status, out string) {
+	var kept = NO_INT
+	const value = expr(node_pool.at(node).value, status)
+	// Parentheses carry no stamped type: read the kind of the expression
+	// they wrap, so `(48 + n) as char` converts like `code as char`.
+	var int inner = node_pool.at(node).value
+	while (node_pool.at(inner).node_type as int) == N_grouped {
+		inner = (node_pool.at(inner).value as int)
+	}
+	const from = kind_of(inner)
+	const to = kind_of(node)
+	const int target = cast_node_pool.at(node).target_type
+	// A struct's custom cast (`func #op_as`) — the checker resolved the target
+	// method; call it.
+	const cast_struct = (if node_extra_pool.at(node).operator_func != 0 -> structs_named(
+		status_pool.at(status).structs,
+		struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at(node).operator_func as int)).struct_name,
+	).at_or(0, 0) else -> 0)
+	if node_extra_pool.at(node).operator_func != 0 && cast_struct != 0 {
+		const int parts_ = node_extra_pool.at(node).operator_func
+		const struct_name = strs.text(struct_name_func_name_mangled_name_rec_pool.at(parts_).struct_name).copy()
+		const func_name = strs.text(struct_name_func_name_mangled_name_rec_pool.at(parts_).func_name).copy()
+		const mangled_name = strs.text(struct_name_func_name_mangled_name_rec_pool.at(parts_).mangled_name).copy()
+		return "\{user_call_label(cast_struct, struct_name, func_name, mangled_name)}(\{value})"
+	}
+	// Enum base ↔ case conversions share the object representation; the
+	// narrowing direction checks the tag at runtime.
+	if node_extra_pool.at(node).enum_case_conversion != 0 {
+		if (direction_rec_pool.at((node_extra_pool.at(node).enum_case_conversion as int)).direction as int) == N_case_to_base {
+			return value.copy()
+		}
+		const mono = build_cast_node__build_js_build_cast_node__find(
+			status_pool.at(status).enums,
+			node,
+		)
+		const enum_node = build_cast_node__build_js_build_cast_node__find_2(
+			status_pool.at(status).enums,
+			mono,
+		)
+		const case_index = (if keep(
+			ref kept,
+			build_cast_node__build_js_build_cast_node__find_index(
+				node_extra_pool.at(enum_node).cases_list,
+				mono,
+			),
+		) != NO_INT -> kept else -> -1)
+		if enum_node != 0 && case_index != (-1) {
+			return "__enum_to_case(\{value}, \{case_index}\{place_argument(node_pool.at(node).start, status)})"
+		}
+		return value.copy()
+	}
+	// Int to int wraps at the target's width and signedness (`300 as uint8` is
+	// 44, `-1 as uint` is 2^64 - 1) — before the same-kind shortcut below.
+	if to == "int" && from == "int" {
+		const info = get_built_in_type(type_pool.at(target).name)
+		// The storage width (`bits` is the literal range: 32 for `int`).
+		const bits = (if built_in_type_info_pool.at(info).bytes != NO_INT -> built_in_type_info_pool.at(info).bytes else -> 8) * 8
+		return (if (built_in_type_info_pool.at(info).signed_ as int) == TRI_FALSE -> "BigInt.asUintN(\{bits}, \{value})" else -> "BigInt.asIntN(\{bits}, \{value})")
+	}
+	if from == to {
+		return value.copy()
+	}
+	if to == "float" {
+		return "Number(\{value})"
+	}
+	if to == "int" && from == "float" {
+		// Truncate and saturate at the target's range (NaN is 0) — the
+		// native backends' conversion.
+		const info2 = get_built_in_type(type_pool.at(target).name)
+		const bits2 = big_of((if built_in_type_info_pool.at(info2).bits != NO_INT -> built_in_type_info_pool.at(info2).bits else -> 64))
+		const signed_ = (built_in_type_info_pool.at(info2).signed_ as int) != TRI_FALSE
+		const max = (if signed_ -> big_sub(
+			big_shl(big("1"), big_sub(bits2, big("1"))),
+			big("1"),
+		) else -> big_sub(big_shl(big("1"), bits2), big("1")))
+		const min = (if signed_ -> big_negate(big_shl(
+			big("1"),
+			big_sub(bits2, big("1")),
+		)) else -> big("0"))
+		return "__float_to_int(\{value}, \{big_text(min)}n, \{big_text(max)}n)"
+	}
+	if to == "int" && from == "char" {
+		return "BigInt(\{value}.charCodeAt(0))"
+	}
+	if to == "int" && from == "bool" {
+		return "(\{value} ? 1n : 0n)"
+	}
+	if to == "bool" && from == "int" {
+		return "(\{value} !== 0n)"
+	}
+	if to == "char" && from == "int" {
+		return "String.fromCharCode(Number(\{value}))"
+	}
+	if to == "char" && from == "bool" {
+		return "(\{value} ? \"\\x01\" : \"\\x00\")"
+	}
+	if to == "string" && from != "string" {
+		return "__to_string(\{value})"
+	}
+	// Same-family no-ops (e.g. int32 → int, float32 → float) already returned
+	// above; anything else is outside the JS subset.
+	return value.copy()
+}
+
+pub func build_cast_node__build_js_build_cast_node__find = (int list, int node, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (if (node_pool.at(e).name as int) == (type_pool.at((cast_node_pool.at(node).target_type as int)).name as int) -> tri(enum_node_pool.at(e).is_case_mono) else -> TRI_FALSE) == TRI_TRUE {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_cast_node__build_js_build_cast_node__find_2 = (int list, int mono, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (enum_node_pool.at(mono).parent_enum as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_cast_node__build_js_build_cast_node__find_index = (int list, int mono, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if (node_pool.at(c).name as int) == (node_pool.at(ints.at(
+			node_extra_pool.at(mono).cases_list,
+			0,
+		)).name as int) {
+			return i
+		}
+	}
+	return -1
+}

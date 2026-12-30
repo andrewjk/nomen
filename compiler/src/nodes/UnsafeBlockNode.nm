@@ -1,0 +1,21 @@
+import System
+import runtime
+
+// An `unsafe { ... }` block: a scoped group of statements in which the
+// pointer operations (`ptr T` values, `p[i]` indexing, integer↔pointer
+// casts) become legal. Library-only: the parser rejects `unsafe` outside
+// the System library source, and the checker independently rejects pointer
+// operations that are not lexically inside an unsafe block or an
+// unsafe-declared function.
+pub func new_unsafe_block_node = (int start, int statements, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "unsafe"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	node_pool.edit(built).node_type = N_unsafe as int32
+	put_node_statements(built, statements)
+	return built
+}

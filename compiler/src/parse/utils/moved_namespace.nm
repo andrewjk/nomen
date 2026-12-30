@@ -1,0 +1,38 @@
+import System
+import runtime
+
+// Library namespaces that were split up, with what to import instead.
+pub var MOVED_NAMESPACES = 0
+
+pub func init_moved_namespace = () {
+	MOVED_NAMESPACES = dicts.set_id(
+		dicts.new(),
+		N_1106,
+		make_now_hint_rec_now_hint(now = strs.of_places(N_1104, N_1105), hint = N_3004),
+	)
+}
+
+// Report `name` if it is a namespace that no longer exists; returns whether it was.
+pub func report_moved_namespace = (int status, string name, int start, out bool) {
+	const moved = dicts.get_id(MOVED_NAMESPACES, strs.find_place(name))
+	if moved == 0 {
+		return false
+	}
+	add_error(
+		mixed.object(status, REC_PARSE_STATUS),
+		"namespace_moved",
+		"\{name} was split into \{strs.join(now_hint_rec_pool.at(moved).now, " and ")} --> \{strs.text(now_hint_rec_pool.at(moved).hint)}",
+		start,
+	)
+	return true
+}
+
+// The namespaces an import of a moved one grants, so that the import is the
+// only error in a program that still uses the old name.
+pub func moved_namespace_grants = (int name, out int) {
+	var kept = 0
+	return (if keep(
+		ref kept,
+		now_hint_rec_pool.at(dicts.get_id(MOVED_NAMESPACES, name)).now,
+	) != 0 -> kept else -> strs.brief(strs.new()))
+}

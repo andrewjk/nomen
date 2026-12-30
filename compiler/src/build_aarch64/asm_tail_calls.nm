@@ -1,0 +1,311 @@
+import System
+import runtime
+
+// Tail calls.
+//
+// A call whose result (or nothing) is all that remains to return —
+//
+//     bl Map_int_int_add_insert
+//   L.return_Map_int_int_add:
+//     add sp, sp, #64
+//     ldr x19, [sp], #16
+//     ldp x29, x30, [sp], #16
+//     ret
+//
+// — becomes the epilogue followed by a jump, `… ldp x29, x30, [sp], #16;
+// b Map_int_int_add_insert`: the callee returns straight to our caller.
+// The function is then call-free, so the leaf passes (asm_leaf_param_regs.ts
+// and its neighbours) may keep its parameters in caller-saved registers
+// instead of frame slots, and the hit path of a function whose only call is
+// its slow path (Map.add) runs without reloads.
+//
+// Soundness:
+// - only the epilogue (the local-area pop, callee-saved restores, the
+//   frame-record pop) runs between the call and `ret`, possibly through unconditional
+//   jumps to the function's own labels — x0/x1/d0 pass through unchanged;
+// - the callee is defined in the module text, so it is ordinary Nomen code;
+// - nothing the callee receives can point into our frame: the function never
+//   copies x29 or sp into a register (`add xN, x29, #k`, `mov xN, sp`) and
+//   passes nothing on the stack (no store to `[sp, #k]` other than a
+//   pre-indexed push) — the frame is gone by the time the callee runs.
+//
+// The jump targets are registered (asm_liveness.ts `tail_targets`) so the
+// CFG analysis treats `b F` as an exit and liveness as reading F's
+// arguments, as a `bl` does.
+// Epilogue lines: the local-area pop and restores of callee-saved registers
+// (x19–x28, d8–d15) or the frame record. A pop into any other register is
+// the body's own (a value parked across the call), not the epilogue.
+pub const CS__build_aarch64_asm_tail_calls = "(?:x19|x2[0-8]|d(?:[89]|1[0-5]))"
+pub var EPILOGUE_RE__build_aarch64_asm_tail_calls = 0
+pub var LOCAL_B_RE = 0
+pub var LABEL_RE__build_aarch64_asm_tail_calls = 0
+pub var FREE_RE__build_aarch64_asm_tail_calls = 0
+
+pub func init_build_aarch64_asm_tail_calls = () {
+	EPILOGUE_RE__build_aarch64_asm_tail_calls = regexes.compile(
+		"^(add sp, sp, #\\d+|ldr \{CS__build_aarch64_asm_tail_calls}, \\[sp\\], #\\d+|ldp \{CS__build_aarch64_asm_tail_calls}, \{CS__build_aarch64_asm_tail_calls}, \\[sp\\], #\\d+|ldp x29, x30, \\[sp\\], #16)$",
+		"",
+	)
+	LOCAL_B_RE = regex(376, "^b ([\\w.$]+)$", "")
+	LABEL_RE__build_aarch64_asm_tail_calls = regex(216, "^([\\w.$]+):$", "")
+	FREE_RE__build_aarch64_asm_tail_calls = regex(
+		829,
+		"^\\s*bl (_free|_nomen_free|_nomen_free_wrap)\\b",
+		"",
+	)
+}
+
+pub func code__build_aarch64_asm_tail_calls = (string line, out string) {
+	const t = text_trim(line)
+	const c = t.index_of("//")
+	return (if c < 0 -> t.copy() else -> text_trim(text_slice(t, 0, c)))
+}
+
+pub func tail_calls_lines = (int input, out int) {
+	// Functions: a `name:` label whose previous non-blank line is `.p2align`
+	// or a `.globl`/alias header, up to the function's end.
+	var defined = Dict()
+	var i = 0
+	while i < strs.length(input); i += 1 {
+		const l = strs.at(input, i).copy()
+		const m = regexes.exec(regex(824, "^\\s*\\.globl\\s+(\\S+)", ""), l)
+		const lent_m = LentStrs(id = m)
+		if m != 0 {
+			defined.add_id(strs.place_at(m, 1))
+		}
+	}
+	{
+		var i2 = 0
+		while i2 < strs.length(input); i2 += 1 {
+			const m2 = regexes.exec(
+				LABEL_RE__build_aarch64_asm_tail_calls,
+				code__build_aarch64_asm_tail_calls(strs.at(input, i2)),
+			)
+			const lent_m2 = LentStrs(id = m2)
+			if m2 == 0 {
+				continue
+			}
+			var q = i2 - 1
+			while q >= 0 && code__build_aarch64_asm_tail_calls(strs.at(input, q)) == "" {
+				q -= 1
+			}
+			if q >= 0 && code__build_aarch64_asm_tail_calls(strs.at(
+				input,
+				q,
+			)).starts_with(".p2align") {
+				defined.add_id(strs.place_at(m2, 1))
+			}
+
+		}
+	}
+	var out_ = 0
+	var start = 0
+	const names_ = function_names(input)
+	const lent_names_ = LentDict(id = names_)
+	while start < strs.length(input) {
+		// The function runs past a mid-body `.p2align` (asm_function_extent.ts):
+		// a frame escape or stack argument there must block the rewrite too.
+		const end = function_end(input, start, names_)
+		const res = rewrite_function__build_aarch64_asm_tail_calls(input, start, end, defined)
+		if res != 0 {
+			if out_ == 0 {
+				out_ = strs.brief(strs.duplicate(input))
+			}
+			var entry = dicts.next(res, -1)
+			while entry >= 0; entry = dicts.next(res, entry) {
+				const k = dicts.key_id(res, entry)
+				const text = dicts.value(res, entry)
+				strs.set_place(out_, k, text)
+			}
+		}
+		start = end
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func rewrite_function__build_aarch64_asm_tail_calls = (
+	int lines,
+	int start,
+	int end,
+	Dict defined,
+	out int
+) {
+	var labels = Dict()
+	var calls_ = List<int>()
+	var framed = false
+	{
+		var i = start
+		while i < end; i += 1 {
+			const t = code__build_aarch64_asm_tail_calls(strs.at(lines, i))
+			if !has_text(t) {
+				continue
+			}
+			const lm = regexes.exec(LABEL_RE__build_aarch64_asm_tail_calls, t)
+			const lent_lm = LentStrs(id = lm)
+			if lm != 0 {
+				labels.set_id(strs.place_at(lm, 1), i)
+				continue
+			}
+			if t == "stp x29, x30, [sp, #-16]!" {
+				framed = true
+			}
+			if t == "mov x29, sp" {
+				continue
+			}
+			// The frame must not escape into a register or onto the stack.
+			if regexes.test(
+				regex(825, "^(add|sub|mov|adds|subs)\\s+[xw]\\d+, (x29|sp|fp)\\b", ""),
+				t,
+			) {
+				return 0
+			}
+			if regexes.test(regex(826, "^st\\w*\\s.*\\[sp(, #-?\\d+)?\\]$", ""), t) {
+				return 0
+			}
+			if regexes.test(
+				regex(827, "^st\\w*\\s.*\\[sp, #-?\\d+\\]!$", ""),
+				t,
+			) && !regexes.test(regex(543, "\\[sp, #-\\d+\\]!$", ""), t) {
+				return 0
+			}
+			if regexes.test(regex(828, "^(blr|br|svc)\\b", ""), t) {
+				return 0
+			}
+			const bm = regexes.exec(regex(595, "^bl ([\\w.$]+)$", ""), t)
+			const lent_bm = LentStrs(id = bm)
+			if bm != 0 && defined.has_id(strs.place_at(bm, 1)) {
+				calls_.push(i)
+			}
+
+		}
+	}
+	if !framed || calls_.length == 0 {
+		return 0
+	}
+	const edits = dicts.brief(dicts.new())
+	var i2 = 0
+	while i2 < calls_.length; i2 += 1 {
+		const c = calls_.at_or(i2, NO_INT)
+		var brief1 = LentStrs(id = 0)
+		const target_place = strs.place_at(
+			brief1.hold(regexes.exec(
+				regex(595, "^bl ([\\w.$]+)$", ""),
+				code__build_aarch64_asm_tail_calls(strs.at(lines, c)),
+			)),
+			1,
+		)
+		const target = strs.text(target_place).copy()
+		const epi = epilogue_after(lines, c + 1, end, labels)
+		if epi == 0 {
+			continue
+		}
+		const unused2 = dicts.set_id(
+			edits,
+			c,
+			strs.place(strs.join_places(
+				list_with(strs.places(epi), strs.place("b \{target}")),
+				"\n",
+			)),
+		)
+		const unused3 = dicts.add_id(tail_targets(), target_place)
+		bump_liveness_epoch()
+	}
+	return (if dicts.size(edits) > 0 -> edits else -> 0)
+}
+
+// The epilogue lines from line `i` to the function's `ret`, when they are all
+//  that runs on the way there (labels and jumps to local ones aside).
+pub func epilogue_after = (int lines, int i, int end, Dict labels, out int) {
+	var i2 = i
+	const epi = strs.brief(strs.new())
+	{
+		var steps = 0
+		while steps < 64 && i2 < end; steps += 1 {
+			const t = code__build_aarch64_asm_tail_calls(strs.at(lines, i2))
+			if !has_text(t) || regexes.test(LABEL_RE__build_aarch64_asm_tail_calls, t) {
+				i2 += 1
+				continue
+			}
+			if t == "ret" {
+				return (if strs.includes_place(epi, N_1579) -> epi else -> 0)
+			}
+			if regexes.test(EPILOGUE_RE__build_aarch64_asm_tail_calls, t) {
+				strs.push_place(epi, strs.place(t))
+				i2 += 1
+				continue
+			}
+			const b = regexes.exec(LOCAL_B_RE, t)
+			const lent_b = LentStrs(id = b)
+			if b == 0 || !labels.has_id(strs.place_at(b, 1)) {
+				return 0
+			}
+			i2 = labels.number_id(strs.place_at(b, 1))
+			i2 += 1
+		}
+	}
+	return 0
+}
+
+// A `free` that ends a function is a jump, by the same rewrite. Every
+// destructor of a struct whose last field owns heap memory ends with one: a
+// tree's saves a return per node (about 1% of binarytrees and merkletrees).
+//
+// None of the frame checks above apply: the argument is a heap pointer, and
+// nothing goes on the stack. Runs after the audit rewrite has settled which
+// `free` each call names, so no pass has to know `b _free` ends a function.
+pub func tail_frees_lines = (int input, out int) {
+	var out_ = 0
+	var names_ = 0
+	var end = 0
+	var labels = Dict()
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const m = regexes.exec(FREE_RE__build_aarch64_asm_tail_calls, strs.at(input, i).copy())
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				continue
+			}
+			if i >= end {
+				if names_ == 0 {
+					names_ = dicts.renew(names_, function_names(input))
+				}
+				var start = end
+				while keep(ref end, function_end(input, start, names_)) <= i {
+					start = end
+				}
+				labels = Dict()
+				{
+					var k = start
+					while k < end; k += 1 {
+						const l = regexes.exec(
+							LABEL_RE__build_aarch64_asm_tail_calls,
+							code__build_aarch64_asm_tail_calls(strs.at(input, k)),
+						)
+						const lent_l = LentStrs(id = l)
+						if l != 0 {
+							labels.set_id(strs.place_at(l, 1), k)
+						}
+
+					}
+				}
+			}
+			const epi = epilogue_after(input, i + 1, end, labels)
+			if epi != 0 {
+				strs.set(
+					(if out_ != 0 -> out_ else -> keep(
+						ref out_,
+						strs.brief(strs.duplicate(input)),
+					)),
+					i,
+					strs.join_places(
+						list_with(strs.places(epi), strs.place("b \{strs.at(m, 1)}")),
+						"\n",
+					),
+				)
+			}
+
+		}
+	}
+	return (if out_ != 0 -> describe__build_aarch64_asm_call_clobbers__flat_map(out_) else -> input)
+}

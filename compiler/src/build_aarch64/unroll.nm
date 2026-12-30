@@ -1,0 +1,551 @@
+import System
+import nodes
+import runtime
+
+// Full unrolling of fixed-trip loops (ASM_PLAN_2 tranche A, with tranche E's
+// index-constant reads and the outer-first composition addendum). When a
+// `while` has the canonical count-up shape with an INTEGER-LITERAL `<` bound
+// and a compile-time-constant induction init, the loop is exactly
+// `bound - init` iterations of the body — so the loop machinery (counter,
+// compare, branch) can be deleted and the body emitted once per trip.
+//
+// Soundness:
+// - `scan_init` requires the induction's nearest pre-loop def to establish
+//   a compile-time constant (literal, or — under composition — an
+//   expression over the enclosing copy's constants), and the update to be
+//   the sanctioned `+1` — the trip count is then exactly `bound - init`
+//   (not `ceil` of anything), so straight copies replace the loop with
+//   zero guards.
+// - The induction must not be ASSIGNED anywhere in the body (its per-copy
+//   value is the compile-time constant). READS are allowed and become
+//   immediate constants per copy (tranche E).
+// - No `break`/`continue` at THIS loop level (they target the deleted
+//   loop). `break`/`continue` inside NESTED loops target the nested loop
+//   and stay legal — and a nested loop that unrolls itself is gate-checked
+//   for exactly that. `return`/`exit`, `raw` (duplicate labels),
+//   `nested_func` (duplicate function labels), `anon_struct`, `opaque`,
+//   `async_block` reject. Non-scalar declarations reject: each copy
+//   re-declares into the same scope, which is only kept sound for scalars
+//   (fresh slot per copy, no destroy/cleanup interactions).
+// - Code size: composed emission ≤ 500 statements, trip count ≤ 8.
+//
+// Every rejected shape returns null and the loop emits exactly as before.
+// Default ON. Unrolling alone was neutral on serial FP chains (mandelbrot);
+// with SLP pairs planned inside the copies and the memory forwarding in
+// asm_fp_dce.ts it cuts nbody's instructions by a quarter. A vector plan
+// still wins over unrolling (emit_nir.ts).
+pub var loop_unrolling_on = false
+// Measured over bench/ and demos/: every loop that got faster unrolled
+// runs at most 5 times (nbody's pair loops, -17%). Loops of 9 to 64 trips
+// (spectral-norm's main, edigits, fannkuch-redux's chunk) only grew the
+// code, with no measurable speed-up. The C backend's unroll hint uses the
+// same limit (build_c/build_while_loop_node.ts).
+pub const MAX_TRIP = 8
+pub const MAX_STMTS = 500
+
+pub func init_build_aarch64_unroll = () {
+	loop_unrolling_on = true
+}
+
+pub func loop_unrolling_enabled = (out bool) {
+	return loop_unrolling_on
+}
+
+pub func set_loop_unrolling_enabled = (bool enabled_) {
+	loop_unrolling_on = enabled_
+}
+
+// Compile-time integer resolution over the init AST: integer literals, or an
+// expression over names the ambient unroll already holds constant (`+`/`-`
+// only). `var int j = i + 1` under an unrolled outer copy holding `i → k`
+// resolves to k+1 — the outer-first composition seam (ASM_PLAN_2 tranche E
+// addendum).
+pub func resolve_const_int = (int node, int env, out int) {
+	if node == 0 {
+		return NO_INT
+	}
+	const n = mixed.node(node)
+	if has_node_type(n, N_grouped) {
+		return resolve_const_int(mixed.as_node(any_value(n)), env)
+	}
+	if has_node_type(n, N_value) {
+		const v_place = mixed.text_place(any_value(n))
+		const v = strs.text(v_place).copy()
+		if is_int_literal(v) {
+			return parse_int_literal(v)
+		}
+		const found_ = dicts.number_id(env, v_place)
+		return (if found_ == NO_INT -> NO_INT else -> found_)
+	}
+	if has_node_type(n, N_op) {
+		const op = mixed.text_place(any_op(n))
+		if op != N_840 && op != N_841 {
+			return NO_INT
+		}
+		const left = resolve_const_int(mixed.as_node(any_left_value(n)), env)
+		if left == NO_INT {
+			return NO_INT
+		}
+		const right = resolve_const_int(mixed.as_node(any_right_value(n)), env)
+		if right == NO_INT {
+			return NO_INT
+		}
+		return (if op == N_840 -> left + right else -> left - right)
+	}
+	return NO_INT
+}
+
+// Does any AST statement in the subtree ASSIGN `name` (assignment target)?
+pub func body_assigns_induction = (int s, int induction, out bool) {
+	const int node = nir_stmt_base_pool.at(s).node
+	if node == 0 {
+		return false
+	}
+	var stack = list_of(node)
+	var seen = Dict()
+	while stack.length != 0 {
+		const cur = list_pop(ref stack)
+		if cur == 0 || cur == 0 || seen.has_id(mixed.node(cur)) {
+			continue
+		}
+		seen.add_id(mixed.node(cur))
+		const n = mixed.node(cur)
+		if has_node_type(n, N_assign) || has_node_type(n, N_assign_decl) {
+			const left = mixed.as_node(any_left_value(n))
+			if left != 0 && (node_pool.at(left).node_type as int) == N_value && mixed.says_at(
+				any_value(mixed.node(left)),
+				induction,
+			) {
+				return true
+			}
+		}
+		const list = object_links(n)
+		var i = 0
+		while i < list.length; i += 1 {
+			const v = list.at_or(i, 0)
+			switch {
+				case mixed.is_array(v) {
+					const list2 = mixed.items(v)
+					const lent_list2 = LentInts(id = list2)
+					var i2 = 0
+					while i2 < ints.length(list2); i2 += 1 {
+						const item = ints.at(list2, i2)
+						if mixed.truthy(item) && mixed.kind_at(item) == N_object {
+							stack.push(mixed.as_node(item))
+						}
+					}
+				}
+				case mixed.truthy(v) && mixed.kind_at(v) == N_object {
+					stack.push(mixed.as_node(v))
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Collect the nested `while`s of a candidate body (through if/switch arms),
+//  each with its containing list and index. Returns "for" when a nested
+//  range/enumerable `for` is present — the planner is while-specific, so
+//  those still reject the parent's unroll.
+pub func collect_nested_whiles = (int stmts, ref List<int> out_, out string) {
+	{
+		var i = 0
+		while i < ints.length(stmts); i += 1 {
+			const s = ints.at(stmts, i)
+			switch {
+				case (nir_stmt_base_pool.at(s).kind as int) == N_while {
+					out_.push(make_nested_while(nstmt = s, index = i, list = stmts))
+				}
+				case (nir_stmt_base_pool.at(s).kind as int) == N_for {
+					return "for"
+				}
+				case (nir_stmt_base_pool.at(s).kind as int) == N_if {
+					if collect_nested_whiles(
+						nir_stmt_base_pool.at(s).then_branch,
+						ref out_,
+					) == "for" {
+						return "for"
+					}
+					if collect_nested_whiles(
+						nir_stmt_base_pool.at(s).else_branch,
+						ref out_,
+					) == "for" {
+						return "for"
+					}
+				}
+				case (nir_stmt_base_pool.at(s).kind as int) == N_switch_match {
+					const int list = nir_stmt_base_pool.at(s).arms
+					var i2 = 0
+					while i2 < ints.length(list); i2 += 1 {
+						const arm = ints.at(list, i2)
+						if collect_nested_whiles(nir_arm_pool.at(arm).branch, ref out_) == "for" {
+							return "for"
+						}
+					}
+					if nir_stmt_base_pool.at(s).otherwise != 0 && collect_nested_whiles(
+						nir_stmt_base_pool.at(s).otherwise,
+						ref out_,
+					) == "for" {
+						return "for"
+					}
+				}
+			}
+
+		}
+	}
+	return "ok"
+}
+
+// Whether an AST subtree holds a lambda (a `func` node). Walks enumerable
+// child nodes only: resolved callees are non-enumerable, so a call to a
+// named function doesn't count.
+pub func contains_lambda = (int node, int seen = 0, out bool) {
+	const seen2 = if seen == 0 -> dicts.brief(dicts.new()) else -> seen
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object || dicts.has_id(seen2, node) {
+		return false
+	}
+	const unused = dicts.add_id(seen2, node)
+	if mixed.is_array(node) {
+		var brief1 = LentInts(id = 0)
+		return contains_lambda__some(brief1.hold(mixed.items(node)), seen2)
+	}
+	if (node_pool.at(mixed.as_node(node)).node_type as int) == N_func {
+		return true
+	}
+	const list = object_values(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const value = ints.at(list, i)
+		if mixed.is_array(value) || (mixed.truthy(value) && mixed.kind_at(value) == N_object && object_has(
+			value,
+			N_node_type,
+		)) {
+			if contains_lambda(value, seen2) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+pub func contains_lambda__some = (int list, int seen, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if contains_lambda(x, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// Statements that make a body un-unrollable when they appear at THIS
+//  loop's level; nested-loop bodies get their own context.
+pub func stmt_unrollable = (int s, bool nested, out bool) {
+	var kept = ""
+	match (nir_stmt_base_pool.at(s).kind as int) {
+		case N_declare {
+			{
+				if nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_ != 0 {
+					return false
+				}
+				const int mods = nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).modifiers
+				if type_is_array(mods) == TRI_TRUE || type_is_view(mods) == TRI_TRUE || type_pool.at(mods).is_ref || type_pool.at(mods).is_nullable {
+					return false
+				}
+				// Scalars only: per-copy re-declaration must not interact with
+				// destroy/cleanup machinery.
+				const name = (if keep_some(
+					ref kept,
+					strs.text(type_pool.at((nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).type_ as int)).name),
+				) -> kept.copy() else -> "")
+				if contains_lambda(mixed.node(nir_stmt_base_pool.at(s).node)) {
+					return false
+				}
+				return name == "float" || name == "int" || name == "bool" || name == "char" || name == "int64" || name == "uint64" || name == "uint32" || name == "int32" || name == "uint"
+			}
+		}
+		case N_assign, N_eval, N_spawn {
+			// A lambda in an expression (`pick(() => i * 2)`) is emitted as a
+			// function per copy, all under one label.
+			return !contains_lambda(mixed.node(nir_stmt_base_pool.at(s).node))
+		}
+		case N_if {
+			return stmt_unrollable__every(
+				nir_stmt_base_pool.at(s).then_branch,
+				nested,
+			) && stmt_unrollable__every(nir_stmt_base_pool.at(s).else_branch, nested)
+		}
+		case N_while {
+			// The nested loop consumes break/continue — recurse in nested
+			// context; its update runs at our level.
+			return stmt_unrollable__every_2(nir_stmt_base_pool.at(s).body) && (nir_stmt_base_pool.at(s).update == 0 || stmt_unrollable(
+				nir_stmt_base_pool.at(s).update,
+				nested,
+			))
+		}
+		case N_for {
+			return stmt_unrollable__every_2(nir_stmt_base_pool.at(s).body) && (nir_stmt_base_pool.at(s).update == 0 || stmt_unrollable(
+				nir_stmt_base_pool.at(s).update,
+				nested,
+			))
+		}
+		case N_switch_match {
+			return stmt_unrollable__every_3(
+				nir_stmt_base_pool.at(s).arms,
+				nested,
+			) && (nir_stmt_base_pool.at(s).otherwise == 0 || stmt_unrollable__every(nir_stmt_base_pool.at(s).otherwise, nested))
+		}
+		case N_break, N_continue {
+			return nested
+		}
+		case N_return, N_exit {
+			// A copy that returns is exactly an iteration that returns —
+			// later copies are just unreachable bytes.
+			return true
+		}
+		case N_raw, N_nested_func, N_anon_struct, N_opaque, N_async_block {
+			return false
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func stmt_unrollable__every = (int list, bool nested, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if !(stmt_unrollable(x, nested)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func stmt_unrollable__every_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if !(stmt_unrollable(x, true)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func stmt_unrollable__every_3 = (int list, bool nested, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arm = ints.at(list, i)
+		if !(stmt_unrollable__every(nir_arm_pool.at(arm).branch, nested)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Return the unroll plan when `nstmt` fully unrolls, else null. Requires the
+// NIR stmt (and its context list for the init scan) — NIR-cursor-gated like
+// the vectorizer, so the AST/byte-identity path never sees it.
+//
+// `const_env` is the AMBIENT induction-constant map (the enclosing unrolled
+// copy's map, when composition is in progress): names in it resolve to
+// compile-time integers, which is how a nested loop's `j = i + 1` init
+// becomes constant per outer copy. The top-level call passes undefined —
+// only literals resolve there (a literal non-zero init like `var i = 2`
+// unrolls too: the trip count is still exact).
+//
+// Outer-first composition (tranche E addendum): a body that nests `while`
+// loops no longer rejects outright. Each nested loop must itself plan under
+// EVERY copy's hypothetical env (`induction → init + k`); when it does, the
+// outer unroll seeds `induction_const` per copy and the nested loop unrolls
+// inside each copy with its own constant init (nbody's `j = i + 1` shape).
+// When any nested loop fails to plan for any copy, the parent rejects and
+// both stay loops (the pre-composition behavior).
+pub func plan_full_unroll = (int nstmt, int index, int list, int const_env = 0, out int) {
+	if !loop_unrolling_enabled() {
+		return 0
+	}
+	const cond = mixed.as_object(any_cond(nstmt), REC_KIND_NODE_NAME_REC)
+	if (kind_node_name_rec_pool.at(cond).kind as int) != N_binary {
+		return 0
+	}
+	// The trip-count arithmetic below is `bound - init` — `<` only. (The op
+	// lives on the AST OperationNode; NIR binary exprs carry no op.)
+	if (operation_node_pool.at((kind_node_name_rec_pool.at(cond).node as int)).op as int) != N_986 {
+		return 0
+	}
+	if (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(cond).left as int)).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(cond).left as int)).name) {
+		return 0
+	}
+	const int induction = kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(cond).left as int)).name
+	const int bound = kind_node_name_rec_pool.at(cond).right
+	if (kind_node_name_rec_pool.at(bound).kind as int) != N_leaf || kind_node_name_rec_pool.at(bound).name != 0 {
+		return 0
+	}
+	const bound_text = (if kind_node_name_rec_pool.at(bound).node != 0 && mixed.kind_at(any_value(mixed.node(kind_node_name_rec_pool.at(bound).node))) == N_string -> strs.text(mixed.text_place(any_value(mixed.node(kind_node_name_rec_pool.at(bound).node)))).copy() else -> NO_STR.copy())
+	if bound_text == NO_STR || !regexes.test(regex(25, "^\\d+$", ""), bound_text) {
+		return 0
+	}
+	const bound_val = text_to_number(bound_text)
+	// The increment: update slot, or last body statement.
+	var body = mixed.as_array(any_body(nstmt), KIND_OBJECT + REC_NIR_STMT_BASE)
+	if mixed.as_object(any_update(nstmt), REC_NIR_STMT_BASE) != 0 {
+		if !is_increment(mixed.as_object(any_update(nstmt), REC_NIR_STMT_BASE), induction) {
+			return 0
+		}
+	} else {
+		if ints.length(body) == 0 {
+			return 0
+		}
+		if !is_increment(ints.at(body, ints.length(body) - 1), induction) {
+			return 0
+		}
+		body = ints.brief(ints.slice(body, 0, -1))
+	}
+	if ints.length(body) == 0 {
+		return 0
+	}
+	// Init: the induction's nearest pre-loop def must establish a
+	// compile-time constant — a literal, or an expression over the ambient
+	// constants (the enclosing copy's induction). The trip count is then
+	// exactly `bound - init` (0 allowed: the loop never runs, and a
+	// composed inner's last outer copy needs exactly that).
+	const init_scan = scan_init(list, index, induction)
+	if !init_scan_pool.at(init_scan).ok || init_scan_pool.at(init_scan).init_node == 0 {
+		return 0
+	}
+	var brief1 = LentDict(id = 0)
+	const init = resolve_const_int(
+		init_scan_pool.at(init_scan).init_node,
+		(if const_env != 0 -> const_env else -> brief1.hold(dicts.new())),
+	)
+	if init == NO_INT || init < 0 || !is_safe_number(init) {
+		return 0
+	}
+	const trip = bound_val - init
+	if trip < 0 || trip > MAX_TRIP {
+		return 0
+	}
+	// The body must not ASSIGN the induction (its per-copy value is the
+	// compile-time constant; an assignment would break the substitution).
+	// READS of the induction are allowed and become immediate constants per
+	// copy. The read check is AST-side (see ast_references) — NIR facts are
+	// blind to interpolation.
+	var brief2 = LentInts(id = 0)
+	const all_stmts = (if mixed.as_object(
+		any_update(nstmt),
+		REC_NIR_STMT_BASE,
+	) != 0 -> body else -> brief2.hold(ints.with(ints.duplicate(body), mixed.as_object(any_update(nstmt), REC_NIR_STMT_BASE))))
+	const full_stmts = plan_full_unroll__filter(all_stmts)
+	var i = 0
+	while i < ints.length(full_stmts); i += 1 {
+		const s = ints.at(full_stmts, i)
+		if body_assigns_induction(s, induction) {
+			return 0
+		}
+	}
+	if !plan_full_unroll__every(body) {
+		return 0
+	}
+	// Nested loops: compose (see doc comment) or reject. Every nested while
+	// must plan under every copy's hypothetical env. The size cap counts the
+	// COMPOSED emission — the nested unrolls' volume is exactly what the
+	// parent unroll multiplies.
+	var nested = List<int>()
+	if collect_nested_whiles(full_stmts, ref nested) == "for" {
+		return 0
+	}
+	var emitted = NO_INT
+	if nested.length == 0 {
+		emitted = (count_stmts(body) * trip) + 1
+	} else {
+		var nested_emitted = 0
+		var i2 = 0
+		while i2 < nested.length; i2 += 1 {
+			const nw = nested.at_or(i2, 0)
+			{
+				var k = 0
+				while k < trip; k += 1 {
+					const hyp = dicts.brief(dicts.duplicate(const_env))
+					const unused = dicts.set_id(hyp, induction, init + k)
+					const sub = plan_full_unroll(
+						mixed.object(nested_while_pool.at(nw).nstmt, REC_NIR_STMT_BASE),
+						nested_while_pool.at(nw).index,
+						nested_while_pool.at(nw).list,
+						hyp,
+					)
+					if sub == 0 {
+						return 0
+					}
+					nested_emitted += unroll_plan_pool.at(sub).emitted
+
+				}
+			}
+		}
+		emitted = (((count_stmts(body) - nested.length) * trip) + nested_emitted) + 1
+	}
+	if emitted > MAX_STMTS {
+		return 0
+	}
+	return make_unroll_plan(init = init, trip = trip, emitted = emitted)
+}
+
+pub func plan_full_unroll__filter = (int list, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if ints.at(list, i) != 0 {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func plan_full_unroll__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if !(stmt_unrollable(s, false)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Total NIR statements a straight-line emission of `stmts` produces
+//  (if/switch arms expanded; nested loops counted as their single kept
+//  statement — the composed case adds their volume separately).
+pub func count_stmts = (int stmts, out int) {
+	var n = 0
+	var i = 0
+	while i < ints.length(stmts); i += 1 {
+		const s = ints.at(stmts, i)
+		n += 1
+		switch {
+			case (nir_stmt_base_pool.at(s).kind as int) == N_if {
+				n += count_stmts(nir_stmt_base_pool.at(s).then_branch) + count_stmts(nir_stmt_base_pool.at(s).else_branch)
+			}
+			case (nir_stmt_base_pool.at(s).kind as int) == N_while || (nir_stmt_base_pool.at(s).kind as int) == N_for {
+				n += count_stmts(nir_stmt_base_pool.at(s).body)
+			}
+			case (nir_stmt_base_pool.at(s).kind as int) == N_switch_match {
+				const int list = nir_stmt_base_pool.at(s).arms
+				var i2 = 0
+				while i2 < ints.length(list); i2 += 1 {
+					const arm = ints.at(list, i2)
+					n += count_stmts(nir_arm_pool.at(arm).branch)
+				}
+				if nir_stmt_base_pool.at(s).otherwise != 0 {
+					n += count_stmts(nir_stmt_base_pool.at(s).otherwise)
+				}
+			}
+		}
+	}
+	return n
+}

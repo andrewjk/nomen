@@ -1,0 +1,892 @@
+import System
+import build_common
+import runtime
+
+pub var elide_on = false
+pub var FORBIDDEN_REGS__build_aarch64_asm_staging_elide = 0
+pub const MAX_MIDDLE = 16
+pub var LABEL_LINE_RE__build_aarch64_asm_staging_elide = 0
+// The region form of a staging candidate: the push and pop bracket a
+//  whole spliced body (labels, branches, nested push/pop pairs, calls)
+//  rather than a straight-line run. The pair still deletes and the
+//  consumer still reads xV, but the staging mov STAYS (the body may read
+//  xS before writing it; a dead mov goes to the later dead-move passes).
+//  Exact when:
+//
+// - every sp mention inside is a `[sp, #-16]!` push or `[sp], #16` pop
+//   (offsets into the stack would shift once this pair goes), balanced so
+//   the depth-0 pop is `ldr xS, [sp], #16`;
+// - the region is single-entry/single-exit: no branch from outside to a
+//   label inside, every branch inside lands on a label inside, no
+//   `ret`/`br`;
+// - nothing inside defines xV (either view), and if anything inside calls,
+//   xV is callee-saved (x19–x28), so the call preserves it.
+pub const MAX_REGION__build_aarch64_asm_staging_elide = 600
+
+pub func init_build_aarch64_asm_staging_elide = () {
+	elide_on = true
+	var brief1 = LentStrs(id = 0)
+	FORBIDDEN_REGS__build_aarch64_asm_staging_elide = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(N_sp, N_xzr, N_x29, N_x30, N_fp, N_lr, N_wzr)),
+	)
+	LABEL_LINE_RE__build_aarch64_asm_staging_elide = regex(804, "^([A-Za-z_.$][\\w.$]*):\\s*$", "")
+}
+
+pub func staging_elide_enabled = (out bool) {
+	return elide_on
+}
+
+pub func set_staging_elide_enabled = (bool enabled_) {
+	elide_on = enabled_
+}
+
+pub func is_x_reg__build_aarch64_asm_staging_elide = (string name, out bool) {
+	return regexes.test(
+		regex(215, "^x\\d+$", ""),
+		name,
+	) && !dicts.has_id(FORBIDDEN_REGS__build_aarch64_asm_staging_elide, strs.find_place(name))
+}
+
+pub func is_control_transfer__build_aarch64_asm_staging_elide = (string op, out bool) {
+	return op == "b" || op.starts_with("b.") || op == "bl" || op == "blr" || op == "br" || op == "ret" || op == "cbz" || op == "cbnz" || op == "tbz" || op == "tbnz" || op == "svc"
+}
+
+// The push: `str xS, [sp, #-16]!`. `xS` "*" accepts any x-register.
+pub func is_push = (int instr, int xS, out bool) {
+	if (asm_label_pool.at(instr).op as int) != N_str || ints.length(asm_label_pool.at(instr).operands) != 2 {
+		return false
+	}
+	const int parts_ = asm_label_pool.at(instr).operands
+	const dst = ints.at(parts_, 0)
+	const mem = ints.at(parts_, 1)
+	if (parsed_mem_pool.at(dst).kind as int) != N_reg || (xS != N_981 && xS != (parsed_mem_pool.at(dst).name as int)) {
+		return false
+	}
+	if !is_x_reg__build_aarch64_asm_staging_elide(strs.text(parsed_mem_pool.at(dst).name)) {
+		return false
+	}
+	if (parsed_mem_pool.at(mem).kind as int) != N_mem || (parsed_mem_pool.at(mem).base as int) != N_sp || (parsed_mem_pool.at(mem).writeback as int) != N_pre {
+		return false
+	}
+	return (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) == N_imm && mixed.same(
+		parsed_mem_pool.at(parsed_mem_pool.at(mem).offset).value,
+		mixed.big(big_negate(big("16"))),
+	) && !has_number(parsed_mem_pool.at(mem).scale) && parsed_mem_pool.at(mem).postOffset == 0
+}
+
+// The pop: `ldr xS, [sp], #16`.
+pub func is_pop = (int instr, int xS, out bool) {
+	if (asm_label_pool.at(instr).op as int) != N_ldr || ints.length(asm_label_pool.at(instr).operands) != 2 {
+		return false
+	}
+	const int parts_ = asm_label_pool.at(instr).operands
+	const dst = ints.at(parts_, 0)
+	const mem = ints.at(parts_, 1)
+	if (parsed_mem_pool.at(dst).kind as int) != N_reg || xS != (parsed_mem_pool.at(dst).name as int) {
+		return false
+	}
+	if (parsed_mem_pool.at(mem).kind as int) != N_mem || (parsed_mem_pool.at(mem).base as int) != N_sp || (parsed_mem_pool.at(mem).writeback as int) != N_post {
+		return false
+	}
+	return big_compare(
+		parsed_mem_pool.at(mem).postOffset,
+		big("16"),
+	) == 0 && parsed_mem_pool.at(mem).offset == 0 && !has_number(parsed_mem_pool.at(mem).scale)
+}
+
+// The w/x sibling shares the physical register: a w write rewrites the
+//  x view's low half (the if-conversion pass's discipline).
+pub func sibling_reg__build_aarch64_asm_staging_elide = (string name, out string) {
+	return (if regexes.test(
+		regex(215, "^x\\d+$", ""),
+		name,
+	) -> "w\{text_slice(name, 1)}" else -> "x\{text_slice(name, 1)}")
+}
+
+// The linear middle scan between a push and its pop. Blank/comment/
+//  directive lines ride along. Returns the stop index with `clean` set
+//  when the scan stopped ON the expected pop without touching xS (either
+//  register view), hitting a boundary, or a control transfer —
+//  `clean: false` rejects.
+pub func scan_middle = (int lines, int parsed, int from, string xS, out int) {
+	const xS_w = sibling_reg__build_aarch64_asm_staging_elide(xS)
+	var k = from
+	var middle = 0
+	while k < ints.length(parsed) && middle < MAX_MIDDLE {
+		const t = text_trim(strs.at(lines, k))
+		const mid = ints.at(parsed, k)
+		if mid == 0 {
+			if !has_text(t) || t.starts_with("//") || is_directive(t) || is_alias_line(t) {
+				k += 1
+				continue
+			}
+			return make_stop_clean_rec_stop_clean(stop = k, clean = false)
+		}
+		if (asm_label_pool.at(mid).op as int) == N_ldr && is_pop(mid, strs.find_place(xS)) {
+			return make_stop_clean_rec_stop_clean(stop = k, clean = true)
+		}
+		if is_control_transfer__build_aarch64_asm_staging_elide(strs.text(asm_label_pool.at(mid).op)) {
+			return make_stop_clean_rec_stop_clean(stop = k, clean = false)
+		}
+		const regs = instr_regs(mid)
+		if regs.contains(N_sp) || regs.contains(strs.find_place(xS)) || regs.contains(strs.find_place(xS_w)) {
+			return make_stop_clean_rec_stop_clean(stop = k, clean = false)
+		}
+		middle += 1
+		k += 1
+	}
+	return make_stop_clean_rec_stop_clean(stop = k, clean = false)
+}
+
+// Form-B pairs: `str xS, [sp,#-16]!` … clean middle … `ldr xS, [sp],#16`.
+//  The pop restores exactly the pushed value (the middle cannot touch it),
+//  so deleting BOTH lines is a semantic identity — no verdict needed.
+pub func find_pairs = (int lines, mv out List<int>) {
+	const parsed = find_pair_candidates__map(lines)
+	const lent_parsed = LentInts(id = parsed)
+	var out_ = List<int>()
+	{
+		var i = 0
+		while i < (ints.length(parsed) - 2); i += 1 {
+			const push_ = ints.at(parsed, i)
+			if push_ == 0 || !is_push(push_, N_981) {
+				continue
+			}
+			const int xS_place = parsed_mem_pool.at(ints.at(
+				asm_label_pool.at(push_).operands,
+				0,
+			)).name
+			const xS = strs.text(xS_place).copy()
+			const parts_ = scan_middle(lines, parsed, i + 1, xS)
+			const stop = stop_clean_rec_pool.at(parts_).stop
+			const clean = stop_clean_rec_pool.at(parts_).clean
+			if !clean {
+				continue
+			}
+			out_.push(make_pair_candidate2(push_idx = i, pop_idx = stop, xS = xS_place))
+
+		}
+	}
+	return mv out_
+}
+
+// Form-C pairs: `add xS, xB, #K` (or `mov xS, xB`) + `str xS, [sp,
+//  #-16]!` … `ldr xS, [sp], #16`, where the middle may reuse xS but never touches sp or
+//  redefines xB, and is straight-line (no control transfer; a label is
+//  allowed only when nothing in `lines` references it, so the push is the
+//  only way in). The pop then equals a fresh `add xS, xB, #K`: the push is
+//  deleted and the pop recomputes the address. That takes the stack round
+//  trip off the address path of whatever store follows (the Map `add`
+//  receipt: `values[i] += n` re-loaded its receiver from the stack, so the
+//  store's address resolved late and the next call's load of the same slot
+//  ran ahead of it — a memory-order replay per call).
+pub func find_recompute_pairs = (int lines, mv out List<int>) {
+	const parsed = find_pair_candidates__map(lines)
+	const lent_parsed = LentInts(id = parsed)
+	var referenced = 0
+	var out_ = List<int>()
+	{
+		var i = 1
+		while i < (ints.length(parsed) - 1); i += 1 {
+			const push_ = ints.at(parsed, i)
+			if push_ == 0 || !is_push(push_, N_981) {
+				continue
+			}
+			const int xS_place = parsed_mem_pool.at(ints.at(
+				asm_label_pool.at(push_).operands,
+				0,
+			)).name
+			const xS = strs.text(xS_place).copy()
+			var a = i - 1
+			while a >= 0 && ints.at(
+				parsed,
+				a,
+			) == 0 && (!has_text(text_trim(strs.at(lines, a))) || text_trim(strs.at(lines, a)).starts_with("//")) {
+				a -= 1
+			}
+			const add_ = (if a >= 0 -> ints.at(parsed, a) else -> 0)
+			// `mov xS, xB` is the K = 0 address (a headerless Box wrapper's
+			// `__value`): it recomputes as itself.
+			const is_copy = add_ != 0 && (asm_label_pool.at(add_).op as int) == N_mov && ints.length(asm_label_pool.at(add_).operands) == 2
+			if add_ == 0 || (!is_copy && ((asm_label_pool.at(add_).op as int) != N_add || ints.length(asm_label_pool.at(add_).operands) != 3)) {
+				continue
+			}
+			const int parts_ = asm_label_pool.at(add_).operands
+			const d = ints.at(parts_, 0)
+			const b = ints.at(parts_, 1)
+			const k = ints.at(parts_, 2)
+			if (parsed_mem_pool.at(d).kind as int) != N_reg || xS_place != (parsed_mem_pool.at(d).name as int) || (parsed_mem_pool.at(b).kind as int) != N_reg {
+				continue
+			}
+			var k_text = ""
+			if !is_copy {
+				if (parsed_mem_pool.at(k).kind as int) != N_imm {
+					continue
+				}
+				k_text = strs.text(parsed_mem_pool.at(k).raw).copy()
+			}
+			const int xB_place = parsed_mem_pool.at(b).name
+			const xB = strs.text(xB_place).copy()
+			if xB == xS || !regexes.test(
+				regex(805, "^x(\\d+)$", ""),
+				xB,
+			) || text_to_number(text_slice(xB, 1)) > 29 {
+				continue
+			}
+			const xB_w = sibling_reg__build_aarch64_asm_staging_elide(xB)
+			var stop = -1
+			{
+				var m = i + 1
+				var middle = 0
+				while m < ints.length(parsed) && middle < (MAX_MIDDLE * 2); m += 1 {
+					const t = text_trim(strs.at(lines, m))
+					const mid = ints.at(parsed, m)
+					if mid == 0 {
+						if !has_text(t) || t.starts_with("//") || is_alias_line(t) {
+							continue
+						}
+						const lm = regexes.exec(LABEL_LINE_RE__build_aarch64_asm_staging_elide, t)
+						const lent_lm = LentStrs(id = lm)
+						if lm != 0 && !find_recompute_pairs__is_referenced(
+							ref referenced,
+							parsed,
+							lines,
+							strs.place_at(lm, 1),
+						) {
+							continue
+						}
+						if lm == 0 && t.starts_with(".") {
+							continue
+						}
+						break
+					}
+					if is_pop(mid, xS_place) {
+						stop = m
+						break
+					}
+					if is_control_transfer__build_aarch64_asm_staging_elide(strs.text(asm_label_pool.at(mid).op)) {
+						break
+					}
+					if instr_regs(mid).contains(N_sp) {
+						break
+					}
+					const defs_ = exact_defs(mid)
+					const lent_defs_ = LentStrs(id = defs_)
+					if strs.includes_place(
+						defs_,
+						xB_place,
+					) || strs.includes_place(defs_, strs.find_place(xB_w)) {
+						break
+					}
+					middle += 1
+
+				}
+			}
+			if stop < 0 {
+				continue
+			}
+			out_.push(make_recompute_candidate(
+				push_idx = i,
+				pop_idx = stop,
+				add_text = (if is_copy -> strs.place("mov \{xS}, \{xB}") else -> strs.place("add \{xS}, \{xB}, \{k_text}")),
+			))
+
+		}
+	}
+	return mv out_
+}
+
+pub func find_recompute_pairs__is_referenced = (
+	ref int referenced,
+	int parsed,
+	int lines,
+	int name,
+	out bool
+) {
+	if referenced == 0 {
+		referenced = dicts.brief(dicts.new())
+		var i = 0
+		while i < ints.length(parsed); i += 1 {
+			const instr = ints.at(parsed, i)
+			if instr == 0 {
+				continue
+			}
+			const int list = asm_label_pool.at(instr).operands
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const o = ints.at(list, i2)
+				if (parsed_mem_pool.at(o).kind as int) == N_label {
+					const unused = dicts.add_id(referenced, parsed_mem_pool.at(o).name)
+				}
+			}
+		}
+		var i3 = 0
+		while i3 < strs.length(lines); i3 += 1 {
+			const l = strs.at(lines, i3).copy()
+			const list2 = regexes.match_all(
+				regex(
+					806,
+					"(?:=|adrp?\\s+x\\d+,\\s*|\\.(?:quad|word|xword)\\s+)([A-Za-z_.$][\\w.$]*)",
+					"g",
+				),
+				l,
+			)
+			const lent_list2 = LentInts(id = list2)
+			var i4 = 0
+			while i4 < ints.length(list2); i4 += 1 {
+				const m = ints.at(list2, i4)
+				const unused2 = dicts.add_id(referenced, strs.place_at(m, 1))
+			}
+		}
+	}
+	return dicts.has_id(referenced, name)
+}
+
+pub func find_region_pop = (
+	int lines,
+	int parsed,
+	int from,
+	int xS,
+	string xV,
+	func(out int) jumps_to,
+	out int
+) {
+	const xV_w = sibling_reg__build_aarch64_asm_staging_elide(xV)
+	const callee_saved = regexes.test(regex(545, "^x(19|2[0-8])$", ""), xV)
+	var inside_ = Dict()
+	var targets = List<int>()
+	var depth = 0
+	var stop = -1
+	{
+		var k = from
+		while k < ints.length(parsed) && k < (from + MAX_REGION__build_aarch64_asm_staging_elide); k += 1 {
+			const t = text_trim(strs.at(lines, k))
+			const mid = ints.at(parsed, k)
+			if mid == 0 {
+				const lm = regexes.exec(LABEL_LINE_RE__build_aarch64_asm_staging_elide, t)
+				const lent_lm = LentStrs(id = lm)
+				if lm != 0 {
+					inside_.add_id(strs.place_at(lm, 1))
+				}
+				continue
+			}
+			if is_push(mid, N_981) {
+				depth += 1
+				continue
+			}
+			if (asm_label_pool.at(mid).op as int) == N_ldr && ints.length(asm_label_pool.at(mid).operands) == 2 {
+				const mem = ints.at(asm_label_pool.at(mid).operands, 1)
+				if (parsed_mem_pool.at(mem).kind as int) == N_mem && (parsed_mem_pool.at(mem).base as int) == N_sp && (parsed_mem_pool.at(mem).writeback as int) == N_post {
+					if depth == 0 {
+						if is_pop(mid, xS) {
+							stop = k
+						}
+						break
+					}
+					const dst = ints.at(asm_label_pool.at(mid).operands, 0)
+					if (parsed_mem_pool.at(dst).kind as int) == N_reg && (xV == strs.text(parsed_mem_pool.at(dst).name) || xV_w == strs.text(parsed_mem_pool.at(dst).name)) {
+						return -1
+					}
+					if big_compare(
+						parsed_mem_pool.at(mem).postOffset,
+						big("16"),
+					) != 0 || parsed_mem_pool.at(mem).offset != 0 || has_number(parsed_mem_pool.at(mem).scale) {
+						return -1
+					}
+					depth -= 1
+					continue
+				}
+			}
+			if (asm_label_pool.at(mid).op as int) == N_ret || (asm_label_pool.at(mid).op as int) == N_br || (asm_label_pool.at(mid).op as int) == N_svc {
+				return -1
+			}
+			if ((asm_label_pool.at(mid).op as int) == N_bl || (asm_label_pool.at(mid).op as int) == N_blr) && !callee_saved {
+				return -1
+			}
+			if instr_regs(mid).contains(N_sp) {
+				return -1
+			}
+			const defs_ = exact_defs(mid)
+			const lent_defs_ = LentStrs(id = defs_)
+			if strs.includes_place(
+				defs_,
+				strs.find_place(xV),
+			) || strs.includes_place(defs_, strs.find_place(xV_w)) {
+				return -1
+			}
+			if is_control_transfer__build_aarch64_asm_staging_elide(strs.text(asm_label_pool.at(mid).op)) && (asm_label_pool.at(mid).op as int) != N_bl && (asm_label_pool.at(mid).op as int) != N_blr {
+				const int list = asm_label_pool.at(mid).operands
+				var i = 0
+				while i < ints.length(list); i += 1 {
+					const o = ints.at(list, i)
+					if (parsed_mem_pool.at(o).kind as int) == N_label {
+						targets.push(parsed_mem_pool.at(o).name)
+					}
+				}
+			}
+
+		}
+	}
+	if stop < 0 {
+		return -1
+	}
+	var i2 = 0
+	while i2 < targets.length; i2 += 1 {
+		const t2 = targets.at_or(i2, 0)
+		if !inside_.has_id(t2) {
+			return -1
+		}
+	}
+	const jt = jumps_to()
+	var entry = inside_.next(-1)
+	while entry >= 0; entry = inside_.next(entry) {
+		const l = inside_.key_id(entry)
+		const list2 = dicts.get_id(jt, l)
+		var i3 = 0
+		while i3 < ints.length(list2); i3 += 1 {
+			const f = ints.number_at(list2, i3)
+			if f < from || f > stop {
+				return -1
+			}
+		}
+	}
+	return stop
+}
+
+// Every line that names each label (branch, adr, data word): a label
+//  inside a region with a reference from outside is a second entry.
+pub func label_refs = (int lines, int parsed, mv out Dict) {
+	var out_ = Dict()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const instr = ints.at(parsed, i)
+			if instr != 0 {
+				const int list = asm_label_pool.at(instr).operands
+				var i2 = 0
+				while i2 < ints.length(list); i2 += 1 {
+					const o = ints.at(list, i2)
+					if (parsed_mem_pool.at(o).kind as int) == N_label {
+						label_refs__add(ref out_, parsed_mem_pool.at(o).name, i)
+					}
+				}
+				continue
+			}
+			const list2 = regexes.match_all(
+				regex(807, "(?:=|\\.(?:quad|word|xword)\\s+)([A-Za-z_.$][\\w.$]*)", "g"),
+				strs.at(lines, i).copy(),
+			)
+			const lent_list2 = LentInts(id = list2)
+			var i3 = 0
+			while i3 < ints.length(list2); i3 += 1 {
+				const m = ints.at(list2, i3)
+				label_refs__add(ref out_, strs.place_at(m, 1), -1)
+			}
+
+		}
+	}
+	return mv out_
+}
+
+pub func label_refs__add = (ref Dict out_, int name, int i) {
+	const l = out_.get_id(name)
+	if l != 0 {
+		ints.push(l, i)
+	} else {
+		out_.set_id(name, ints.with(ints.new(), i))
+	}
+}
+
+pub func find_candidates = (int lines, mv out List<int>) {
+	const parsed = find_pair_candidates__map(lines)
+	const lent_parsed = LentInts(id = parsed)
+	var out_ = List<int>()
+	const refs = ints.with(ints.new(), 0)
+	const lent_refs = LentInts(id = refs)
+	{
+		var i = 0
+		while i < (ints.length(parsed) - 4); i += 1 {
+			const mov = ints.at(parsed, i)
+			if mov == 0 || (asm_label_pool.at(mov).op as int) != N_mov || ints.length(asm_label_pool.at(mov).operands) != 2 {
+				continue
+			}
+			const int parts_ = asm_label_pool.at(mov).operands
+			const dst = ints.at(parts_, 0)
+			const src = ints.at(parts_, 1)
+			if (parsed_mem_pool.at(dst).kind as int) != N_reg || (parsed_mem_pool.at(src).kind as int) != N_reg {
+				continue
+			}
+			if !is_x_reg__build_aarch64_asm_staging_elide(strs.text(parsed_mem_pool.at(dst).name)) || !is_x_reg__build_aarch64_asm_staging_elide(strs.text(parsed_mem_pool.at(src).name)) || (parsed_mem_pool.at(dst).name as int) == (parsed_mem_pool.at(src).name as int) {
+				continue
+			}
+			const int xS_place = parsed_mem_pool.at(dst).name
+			const xS = strs.text(xS_place).copy()
+			const int xV_place = parsed_mem_pool.at(src).name
+			const xV = strs.text(xV_place).copy()
+			if ints.at(parsed, i + 1) == 0 || !is_push(ints.at(parsed, i + 1), xS_place) {
+				continue
+			}
+			// Middle: clean linear region between the push and the pop, and no
+			// xV definition inside it (w-siblings share the register).
+			const parts_2 = scan_middle(lines, parsed, i + 2, xS)
+			var stop = stop_clean_rec_pool.at(parts_2).stop
+			const clean = stop_clean_rec_pool.at(parts_2).clean
+			var keep_mov = false
+			if !clean || stop <= (i + 2) {
+				stop = find_region_pop(
+					lines,
+					parsed,
+					i + 2,
+					xS_place,
+					xV,
+					(out int) => find_candidates__each(refs, lines, parsed),
+				)
+				if stop < 0 {
+					continue
+				}
+				keep_mov = true
+			}
+			const xV_w = sibling_reg__build_aarch64_asm_staging_elide(xV)
+			var defines_xv = false
+			{
+				var m = i + 2
+				while m < stop && !defines_xv; m += 1 {
+					const mid = ints.at(parsed, m)
+					if mid == 0 {
+						continue
+					}
+					const defs_ = exact_defs(mid)
+					const lent_defs_ = LentStrs(id = defs_)
+					if strs.includes_place(
+						defs_,
+						xV_place,
+					) || strs.includes_place(defs_, strs.find_place(xV_w)) {
+						defines_xv = true
+					}
+
+				}
+			}
+			if defines_xv {
+				continue
+			}
+			const pop = ints.at(parsed, stop)
+			if pop == 0 || !is_pop(pop, xS_place) {
+				continue
+			}
+			const use = ints.at(parsed, stop + 1)
+			if use == 0 || is_control_transfer__build_aarch64_asm_staging_elide(strs.text(asm_label_pool.at(use).op)) {
+				continue
+			}
+			// The consumer must READ xS (the staged value) — def positions stay.
+			var brief1 = LentStrs(id = 0)
+			const defs_2 = dict_plus_all(Dict(), strs.places(brief1.hold(exact_defs(use))))
+			var reads_xs = false
+			{
+				var p = 0
+				while p < ints.length(asm_label_pool.at(use).operands); p += 1 {
+					const o = ints.at(asm_label_pool.at(use).operands, p)
+					if (parsed_mem_pool.at(o).kind as int) == N_reg && xS_place == (parsed_mem_pool.at(o).name as int) && (p > 0 || !defs_2.has_id(xS_place)) {
+						reads_xs = true
+					}
+
+				}
+			}
+			if !reads_xs {
+				continue
+			}
+			// xV must survive to the consumer: nothing between the mov and the
+			// use may define it (the middle was checked above; the pop defines
+			// only xS; reading the old xV in the consumer is fine since xV was
+			// never redefined — but redefining it there would strand the read).
+			const use_defs = exact_defs(use)
+			const lent_use_defs = LentStrs(id = use_defs)
+			if strs.includes_place(
+				use_defs,
+				xV_place,
+			) || strs.includes_place(use_defs, strs.find_place(xV_w)) {
+				continue
+			}
+			out_.push(make_elide_candidate(
+				mov_idx = i,
+				push_idx = i + 1,
+				pop_idx = stop,
+				use_idx = stop + 1,
+				xS = xS_place,
+				xV = xV_place,
+				keep_mov = keep_mov,
+			))
+
+		}
+	}
+	return mv out_
+}
+
+pub func find_candidates__each = (int refs, int lines, int parsed, out int) {
+	if ints.at(refs, 0) == 0 {
+		ints.set(refs, 0, dicts.from_dict(label_refs(lines, parsed)))
+	}
+	return ints.at(refs, 0)
+}
+
+// Exact liveness (backward fixpoint, call-arg slots for the tracked
+//  register excluded) — is `reg` dead after instruction index `f`?
+pub func reg_dead_after = (int a, int f, string reg, out bool) {
+	const blk = ints.number_at(analysis_pool.at(a).line_block, f)
+	if blk < 0 {
+		return false
+	}
+	// The exclusion rides BOTH refinement slots: the staging register is
+	// invisible to the call model's arg adds AND to the ret/svc reads —
+	// the return pair x0/x1/d0/d1 is read only when the function actually
+	// returns in it, and an unwritten half (exactly what the staged slot
+	// was) is garbage the caller cannot observe.
+	var brief1 = LentStrs(id = 0)
+	const exclude = mask_from_names(brief1.hold(strs.with_place(strs.new(), strs.place(reg))))
+	const lent_exclude = LentInts(id = exclude)
+	const live_in = compute_live_in(a, exclude, exclude)
+	const lent_live_in = LentInts(id = live_in)
+	const live = live_before(a, live_in, f, exclude, exclude)
+	const lent_live = LentInts(id = live)
+	return !xw_live(live, reg)
+}
+
+// Rebuild `lines` with the winners elided in ONE pass (the indexes are
+//  original-text line numbers). Winners whose consumer line another
+//  winner deletes are skipped by the caller's one-per-xS + disjointness
+//  filter.
+pub func apply_winners = (int lines, int parsed, List<int> winners, out int) {
+	var drop = Dict()
+	var rename_at = Dict()
+	var i = 0
+	while i < winners.length; i += 1 {
+		const c = winners.at_or(i, 0)
+		if !elide_candidate_pool.at(c).keep_mov {
+			drop.add_id(elide_candidate_pool.at(c).mov_idx)
+		}
+		drop.add_id(elide_candidate_pool.at(c).push_idx)
+		drop.add_id(elide_candidate_pool.at(c).pop_idx)
+		rename_at.set_id(
+			elide_candidate_pool.at(c).use_idx,
+			make_instr_xsxv_rec(
+				instr = ints.at(parsed, elide_candidate_pool.at(c).use_idx),
+				xS = (elide_candidate_pool.at(c).xS as int),
+				xV = (elide_candidate_pool.at(c).xV as int),
+			),
+		)
+	}
+	const out_ = strs.new()
+	{
+		var i2 = 0
+		while i2 < strs.length(lines); i2 += 1 {
+			if drop.has_id(i2) {
+				continue
+			}
+			const r = rename_at.get_id(i2)
+			strs.push(
+				out_,
+				(if r != 0 -> rename_reads(
+					strs.at(lines, i2).copy(),
+					instr_xsxv_rec_pool.at(r).instr,
+					strs.text(instr_xsxv_rec_pool.at(r).xS).copy(),
+					strs.text(instr_xsxv_rec_pool.at(r).xV).copy(),
+				) else -> strs.at(lines, i2).copy()),
+			)
+
+		}
+	}
+	return out_
+}
+
+// Phase entry — elide every provable staging round-trip. Form A (with the
+// staging mov: triple delete + consumer rename) is verdict-gated; form B
+// (bare pair around a clean middle) is a semantic identity and deletes
+// unconditionally. One settle-round per staging register.
+pub func elide_stack_staging = (string code_, out string) {
+	return join_lines(elide_stack_staging_lines(split_lines(code_)))
+}
+
+// elide_stack_staging over lines: returns `input` itself when nothing changed.
+pub func elide_stack_staging_lines = (int input, out int) {
+	var kept = ""
+	if !elide_on {
+		return input
+	}
+	var current = input
+	// Form A: mov + pair + consumer, verdict-gated.
+	{
+		var round = 0
+		while round < 16; round += 1 {
+			const lines = strs.duplicate(current)
+			const lent_lines = LentStrs(id = lines)
+			// Shared parse: this array is only read (rename_reads consults the
+			// parsed consumer's operand positions; the rewrite edits line text).
+			const parsed = find_pair_candidates__map(lines)
+			const lent_parsed = LentInts(id = parsed)
+			const cands = find_candidates(lines)
+			if cands.length == 0 {
+				break
+			}
+			// Select the round's set first: one candidate per staging register,
+			// disjoint spans. Spans are inherently disjoint (a nested pair
+			// breaks the enclosing middle scan at its push); two candidates on
+			// one xS never share a round — their verdicts would otherwise see
+			// each other's transforms (a same-register pop def / consumer read
+			// vanishing only in the trial).
+			// The one-per-register rule is per FUNCTION: verdicts analyze only
+			// their own chunk, so candidates in different functions cannot see
+			// each other's transforms and share a round (one round instead of
+			// one per same-register candidate program-wide).
+			var selected = List<int>()
+			var seen_xs = Dict()
+			var i = 0
+			while i < cands.length; i += 1 {
+				const c = cands.at_or(i, 0)
+				const key = "\{function_chunk_start(lines, elide_candidate_pool.at(c).mov_idx)}:\{strs.text(elide_candidate_pool.at(c).xS)}"
+				if seen_xs.has_id(strs.find_place(key)) {
+					continue
+				}
+				// A region candidate spans whole bodies: never share a round
+				// with a candidate inside (or around) it — the verdicts would
+				// each miss the other's deletions.
+				if elide_stack_staging_lines__some(selected, c) {
+					continue
+				}
+				selected.push(c)
+				seen_xs.add_id(strs.place(key))
+			}
+			// ONE combined trial; each verdict analyzes ONLY its own function
+			// chunk (control flow cannot cross a ret, so the per-function
+			// result is exact). A sibling candidate's rename can only ADD reads
+			// of this one's xV — a conservative direction (refused here,
+			// retried next round after the sibling lands).
+			const combined = apply_winners(lines, parsed, selected)
+			const lent_combined = LentStrs(id = combined)
+			var chunk_memo_ = Dict()
+			var winners = List<int>()
+			var i2 = 0
+			while i2 < selected.length; i2 += 1 {
+				const c2 = selected.at_or(i2, 0)
+				// The trial deleted this candidate's own mov/push/pop (all above
+				// its consumer) plus every other selected candidate's lines
+				// below it.
+				var f = elide_candidate_pool.at(c2).use_idx - (if elide_candidate_pool.at(c2).keep_mov -> 2 else -> 3)
+				var i3 = 0
+				while i3 < selected.length; i3 += 1 {
+					const d = selected.at_or(i3, 0)
+					if d == c2 {
+						continue
+					}
+					if !elide_candidate_pool.at(d).keep_mov && elide_candidate_pool.at(d).mov_idx < elide_candidate_pool.at(c2).use_idx {
+						f -= 1
+					}
+					if elide_candidate_pool.at(d).push_idx < elide_candidate_pool.at(c2).use_idx {
+						f -= 1
+					}
+					if elide_candidate_pool.at(d).pop_idx < elide_candidate_pool.at(c2).use_idx {
+						f -= 1
+					}
+				}
+				const chunk = function_chunk_start(combined, f)
+				var entry = chunk_memo_.get_id(chunk)
+				if entry == 0 {
+					entry = analyze_function_at_lines(combined, f)
+					chunk_memo_.set_id(chunk, entry)
+				}
+				if entry == 0 {
+					continue
+				}
+				if reg_dead_after(
+					a_offset_rec_pool.at(entry).a,
+					f - a_offset_rec_pool.at(entry).offset,
+					strs.text(elide_candidate_pool.at(c2).xS).copy(),
+				) {
+					winners.push(c2)
+				}
+			}
+			if winners.length == 0 {
+				break
+			}
+			current = flat_lines(apply_winners(lines, parsed, winners))
+
+		}
+	}
+	// Form B: bare pairs — a pure identity, delete to fixpoint.
+	{
+		var round2 = 0
+		while round2 < 16; round2 += 1 {
+			const lines2 = strs.duplicate(current)
+			const lent_lines2 = LentStrs(id = lines2)
+			const pairs = find_pairs(lines2)
+			if pairs.length == 0 {
+				break
+			}
+			var drop = Dict()
+			var i4 = 0
+			while i4 < pairs.length; i4 += 1 {
+				const p = pairs.at_or(i4, 0)
+				drop.add_id(pair_candidate2_pool.at(p).push_idx)
+				drop.add_id(pair_candidate2_pool.at(p).pop_idx)
+			}
+			current = flat_lines(call_frame_lines__filter(lines2, drop))
+
+		}
+	}
+	// Form C: an address push recomputed at the pop — exact, no verdict.
+	{
+		var round3 = 0
+		while round3 < 16; round3 += 1 {
+			const lines3 = strs.duplicate(current)
+			const lent_lines3 = LentStrs(id = lines3)
+			const pairs2 = find_recompute_pairs(lines3)
+			if pairs2.length == 0 {
+				break
+			}
+			var drop2 = Dict()
+			var replace = Dict()
+			var i5 = 0
+			while i5 < pairs2.length; i5 += 1 {
+				const p2 = pairs2.at_or(i5, 0)
+				if drop2.has_id(recompute_candidate_pool.at(p2).push_idx) || replace.has_id(recompute_candidate_pool.at(p2).push_idx) {
+					continue
+				}
+				drop2.add_id(recompute_candidate_pool.at(p2).push_idx)
+				replace.set_id(
+					recompute_candidate_pool.at(p2).pop_idx,
+					recompute_candidate_pool.at(p2).add_text,
+				)
+			}
+			const out_ = strs.new()
+			{
+				var i6 = 0
+				while i6 < strs.length(lines3); i6 += 1 {
+					if drop2.has_id(i6) {
+						continue
+					}
+					strs.push(
+						out_,
+						(if keep_some(
+							ref kept,
+							strs.text(replace.get_id(i6)),
+						) -> kept.copy() else -> strs.at(lines3, i6).copy()),
+					)
+
+				}
+			}
+			current = flat_lines(out_)
+
+		}
+	}
+	return current
+}
+
+pub func elide_stack_staging_lines__some = (List<int> list, int c, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const d = list.at_or(i, 0)
+		if elide_candidate_pool.at(d).mov_idx <= elide_candidate_pool.at(c).use_idx && elide_candidate_pool.at(c).mov_idx <= elide_candidate_pool.at(d).use_idx {
+			return true
+		}
+	}
+	return false
+}

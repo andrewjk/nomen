@@ -1,0 +1,97 @@
+import System
+import runtime
+
+// The direct AST children of `node`: node-valued fields and arrays of nodes.
+//
+// Case lists (`SwitchNode.cases`, `MatchNode.cases`) hold plain
+// `{ condition, branch }` wrapper objects rather than BaseNodes, so their
+// node-valued fields are unwrapped here too — a generic walk must never lose
+// the subtree under a switch/match case (a condition or body living there is
+// invisible to any walker that only descends into node-shaped values).
+//
+// `skip` names fields to omit; it defaults to the `parent`/`scope` back-refs.
+pub var DEFAULT_SKIP = 0
+
+pub func init_child_nodes = () {
+	DEFAULT_SKIP = dicts.of_keys(N_parent, N_scope)
+}
+
+// Whether `value` is an AST node (carries a string `node_type`).
+pub func is_ast_node = (int value, out bool) {
+	return !(!mixed.truthy(value)) && mixed.kind_at(value) == N_object && object_has(
+		value,
+		N_node_type,
+	) && node_pool.at(mixed.as_node(value)).node_type != 0
+}
+
+pub func child_nodes = (int node, int skip = 0, out int) {
+	const out_ = ints.new()
+	node_children(node, skip, out_)
+	return out_
+}
+
+pub func add_child = (int node, int out_) {
+	if node_pool.at(node).node_type == 0 {
+		unwrap_wrapper(mixed.node(node), out_)
+	} else {
+		ints.push(out_, node)
+	}
+}
+
+pub func add_children = (int list, int out_) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const item = ints.at(list, i)
+		if item != 0 {
+			add_child(item, out_)
+		}
+	}
+}
+
+pub func add_children_of = (int value, int out_) {
+	switch {
+		case mixed.is_array(value) {
+			const list = mixed.items(value)
+			const lent_list = LentInts(id = list)
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const item = ints.at(list, i)
+				if is_ast_node(item) {
+					ints.push(out_, mixed.as_node(item))
+				} else {
+					unwrap_wrapper(item, out_)
+				}
+			}
+		}
+		case is_ast_node(value) {
+			ints.push(out_, mixed.as_node(value))
+		}
+		case _ {
+			unwrap_wrapper(value, out_)
+		}
+	}
+}
+
+pub func unwrap_wrapper = (int value, int out_) {
+	if !mixed.truthy(value) || mixed.kind_at(value) != N_object || mixed.is_array(value) {
+		return
+	}
+	// A type's only node is a fixed array's length.
+	if mixed.is_object(value, REC_TYPE) {
+		const int length = type_pool.at(mixed.as_object(value, REC_TYPE)).length
+		if length != 0 {
+			ints.push(out_, length)
+		}
+		return
+	}
+	const list = object_keys(value)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const key = strs.place_at(list, i)
+		const inner = object_get(value, key)
+		if is_ast_node(inner) {
+			ints.push(out_, mixed.as_node(inner))
+		}
+	}
+}

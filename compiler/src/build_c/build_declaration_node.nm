@@ -1,0 +1,2932 @@
+import System
+import build
+import build_c::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// The scope-exit registration of each func local, by declaration: a local
+// whose closure was moved out is re-registered when it is given a new one
+// (build_assignment_node).
+pub var closure_registrations = 0
+
+pub func init_build_c_build_declaration_node = () {
+	closure_registrations = dicts.new()
+}
+
+// Emit a declaration INITIALIZER expression. Under NIR-driven emission the
+// lowered `NirExpr` rides in and descends through `emit_expr_from_nir` (the
+// expression seam); without one — or if the lowered expr doesn't carry this
+// exact AST node (from_ast is 1:1, so that can't happen) — it is exactly the
+// historical `build_node(value)`. Every semantic decision (type routing,
+// ownership marks, strdup rules, view materialization) stays on the AST node
+// in the builder.
+pub func emit_init_value = (int value, int nir, int status) {
+	if nir != 0 && (kind_node_name_rec_pool.at(nir).node as int) == value {
+		emit_expr_from_nir(nir, status)
+		return
+	}
+	build_node(value, status)
+}
+
+// The declaration SWAP replacement (`var X b = mv obj.field swap <rep>`) —
+// the expression-seam version of the historical `build_node(swap)`. Both
+// backends build it in VALUE position; the surrounding statement tail is
+// handled by the caller, so no newline normalization happens here.
+pub func emit_swap_value__build_c_build_declaration_node = (int swap_, int nir, int status) {
+	if nir != 0 && (kind_node_name_rec_pool.at(nir).node as int) == swap_ {
+		emit_expr_from_nir(nir, status)
+		return
+	}
+	build_node(swap_, status)
+}
+
+// The statements that detach a borrowed owning-struct binding's string fields
+// (`<name>.<path> = nomen_str_dup(...)`), so the binding owns copies its
+// scope-exit destroy frees: direct plain strings plus, recursively, nested
+// owning struct fields (a nested nullable field is flag-guarded).
+pub func borrow_string_dup_lines = (
+	int s,
+	string prefix,
+	string safe_name,
+	int status,
+	string guard = NO_STR,
+	out int
+) {
+	const lines = strs.brief(strs.new())
+	const int list = node_extra_pool.at(s).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if type_pool.at(node_pool.at(field).type_).is_ref || type_is_view(node_pool.at(field).type_) == TRI_TRUE || type_is_array(node_pool.at(field).type_) == TRI_TRUE {
+			continue
+		}
+		const path = (if has_text(prefix) -> "\{prefix}.\{strs.text(node_pool.at(field).name)}" else -> strs.text(node_pool.at(field).name).copy())
+		const lhs = "\{safe_name}.\{path}"
+		if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string {
+			strs.push(
+				lines,
+				(if type_pool.at(node_pool.at(field).type_).is_nullable -> "\{lhs} = \{lhs}.ptr ? nomen_str_dup(\{lhs}) : \{lhs};\n" else -> "\{lhs} = nomen_str_dup(\{lhs});\n"),
+			)
+			continue
+		}
+		const field_struct = resolve_struct_type(node_pool.at(field).type_, status)
+		if field_struct == 0 || node_extra_pool.at(field_struct).is_class {
+			continue
+		}
+		// The mv load_T deep-copy (field_load_deep_copy) already
+		// replaced this field with an independent
+		// `<Inner>_copy` — its strings are heap bytes the
+		// binding owns outright; strdup'ing again would
+		// orphan the first copy (a per-binding leak). The load skips a
+		// nullable field, so that one still detaches here.
+		if !type_pool.at(node_pool.at(field).type_).is_nullable && field_load_deep_copy(
+			field_struct,
+			status,
+		) {
+			continue
+		}
+		if !owns_strings_uniformly(field_struct) {
+			continue
+		}
+		const nested_guard = (if is_nullable_struct_type(
+			node_pool.at(field).type_,
+			status,
+		) -> "\{lhs}_has" else -> NO_STR.copy())
+		const unused = strs.extend(
+			lines,
+			borrow_string_dup_lines(field_struct, path, safe_name, status, nested_guard),
+		)
+	}
+	if strs.length(lines) == 0 {
+		return strs.brief(strs.new())
+	}
+	return (if has_text(guard) -> strs.with_place(
+		strs.extend(strs.with(strs.brief(strs.new()), "if (\{guard}) {\n"), lines),
+		N_1435,
+	) else -> lines)
+}
+
+pub func build_declaration_node = (int node, int status, int nir_init = 0, int nir_swap = 0) {
+	// A root `var string` global: its storage is declared at file scope;
+	// main's prologue stores the initial value (string_global.ts).
+	if declaration_node_pool.at(node).is_module_init && node_pool.at(node).value != 0 && dicts.has_id(
+		status_pool.at(status).string_globals,
+		node_pool.at(node).name,
+	) {
+		emit_string_global_store(
+			strs.text(node_pool.at(node).name).copy(),
+			node_pool.at(node).value,
+			status,
+		)
+		return
+	}
+	if node_pool.at(node).value != 0 {
+		drop_taken_temp(node_pool.at(node).value, status)
+	}
+	// The ref sets are per function and keyed by name: a `ref def` bound in
+	// a loop body stayed in them, so a later plain `const def` was emitted as
+	// a pointer (`def->tag` on a struct value in C, a garbage deref on
+	// aarch64). A non-ref declaration takes the name back; a ref one re-adds
+	// it while it's built.
+	if !declaration_node_pool.at(node).is_ref_binding && !type_pool.at(node_pool.at(node).type_).is_ref {
+		const list = list_of(
+			node_pool.at(node).name,
+			strs.place(c_function_name(strs.text(node_pool.at(node).name))),
+		)
+		var i = 0
+		while i < list.length; i += 1 {
+			const name = list.at_or(i, 0)
+			if status_pool.at(status).function_ref_params != 0 {
+				const unused = dicts.delete_id(status_pool.at(status).function_ref_params, name)
+			}
+			if status_pool.at(status).ref_local_vars != 0 {
+				const unused2 = dicts.delete_id(status_pool.at(status).ref_local_vars, name)
+			}
+		}
+	}
+	// So do the array and instance sets, for a local that shadows another type.
+	if status_pool.at(status).class_vars != 0 {
+		const unused3 = dicts.delete_id(status_pool.at(status).class_vars, node_pool.at(node).name)
+	}
+	if status_pool.at(status).heap_array_vars != 0 {
+		const unused4 = dicts.delete_id(
+			status_pool.at(status).heap_array_vars,
+			node_pool.at(node).name,
+		)
+	}
+	if status_pool.at(status).stack_array_vars != 0 {
+		const unused5 = dicts.delete_id(
+			status_pool.at(status).stack_array_vars,
+			node_pool.at(node).name,
+		)
+	}
+	if status_pool.at(status).stack_array_lengths != 0 {
+		const unused6 = dicts.delete_id(
+			status_pool.at(status).stack_array_lengths,
+			node_pool.at(node).name,
+		)
+	}
+	const join_ = (if node_extra_pool.at(node).swap_ != 0 -> 0 else -> nullable_branch_join(
+		node_pool.at(node).type_,
+		node_pool.at(node).value,
+		status,
+	))
+	if join_ != 0 {
+		const parts_ = split_nullable_join(node, join_)
+		const int declaration = tuple_hh_pool.at(parts_).f0
+		const int store = tuple_hh_pool.at(parts_).f1
+		build_declaration(declaration, status)
+		status_pool.edit(status).code += ";\n"
+		build_node(store, status)
+		status_pool.edit(status).code += ";\n"
+		return
+	}
+	build_declaration(node, status, nir_init, nir_swap)
+	const swap_store = moved_enum_swap(node, status)
+	if swap_store != 0 {
+		status_pool.edit(status).code += ";\n"
+		build_node(swap_store, status)
+	}
+	// An owning binding of an element read (`const s = a.at(0)` over `mv`
+	// structs, checker-stamped): the initializer left a bitwise image of the
+	// slot, which the binding must not own — replace it with a deep copy.
+	if declaration_node_pool.at(node).copy_on_bind && !declaration_node_pool.at(node).is_ref_binding {
+		const struct_name = mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))
+		const safe_name = c_function_name(strs.text(node_pool.at(node).name))
+		// The caller terminates the declaration: close it first.
+		status_pool.edit(status).code += ";\n\{safe_name} = \{struct_name}_copy(&\{safe_name})"
+	}
+}
+
+pub func build_declaration = (int node, int status, int nir_init = 0, int nir_swap = 0) {
+	var kept = 0
+	var kept2 = ""
+	var kept3 = ""
+	var kept4 = 0
+	var kept5 = ""
+	var kept6 = 0
+	// A `var _ = <expr>` discard of a VOID expression (a value-less result
+	// propagation such as `close()!`) has nothing to bind — emit the
+	// expression as a statement.
+	if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_void && node_pool.at(node).value != 0 {
+		build_node(node_pool.at(node).value, status)
+		status_pool.edit(status).code += "\n"
+		return
+	}
+	// In-place push, donor form: the checker stamped this binding because the
+	// immediately following statement is `items.push(mv <name>)` and the
+	// binding has no other use — construct the initializer's result directly
+	// into the container's fresh slot and materialize nothing for the
+	// binding: no C declaration, no scope-frame registration, no auto-free
+	// record, no binding-site string-field records (the slot owns the
+	// bytes; the push supplies the length bump). Falls through when the
+	// shape changed under us.
+	if declaration_node_pool.at(node).in_place_push_slot != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call {
+		const recv_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)
+		const int stamp = declaration_node_pool.at(node).in_place_push_slot
+		// A field-path receiver spells through the stamp's root plus hops —
+		// the same resolution the push-side bump performs, so an
+		// unresolvable path falls back to the ordinary declaration (and the
+		// ordinary push) on both sides together.
+		var recv_c = c_function_name(strs.text(receiver_container_receiver_field_path_rec_pool.at(stamp).receiver))
+		if has_number(strs.length_or_none(receiver_container_receiver_field_path_rec_pool.at(stamp).receiver_field_path)) {
+			recv_c = NO_STR.copy()
+			const root_struct = in_place_field_path_root_struct_name(
+				status,
+				receiver_container_receiver_field_path_rec_pool.at(stamp).receiver,
+			)
+			const walk_ = (if has_text(root_struct) -> in_place_field_path_owners(
+				root_struct,
+				receiver_container_receiver_field_path_rec_pool.at(stamp).receiver_field_path,
+				status_pool.at(status).structs,
+			) else -> 0)
+			if walk_ != 0 {
+				recv_c = c_field_path_spelling(
+					c_function_name(strs.text(receiver_container_receiver_field_path_rec_pool.at(stamp).receiver)),
+					receiver_container_receiver_field_path_rec_pool.at(stamp).receiver_field_path,
+					in_place_field_path_walk_pool.at(walk_).class_hops,
+					dicts.has_id(
+						status_pool.at(status).function_ref_params,
+						receiver_container_receiver_field_path_rec_pool.at(stamp).receiver,
+					),
+				)
+			}
+		}
+		if has_name(type_pool.at(recv_type).name) && has_text(recv_c) {
+			const list_mono = "\{strs.text(receiver_container_receiver_field_path_rec_pool.at(stamp).container)}_\{strs.text(type_pool.at(recv_type).name)}"
+			const elem_c = (if (type_pool.at(recv_type).name as int) == N_string -> "nomen_string" else -> "struct \{strs.text(type_pool.at(recv_type).name)}")
+			const more = "\{c_function_name("\{list_mono}_reserve")}(&\{recv_c}, 1L);\n"
+			status_pool.edit(status).code += more
+			// The container's raw append-slot primitive is the LHS — the same
+			// contract for every container.
+			const more2 = "*( \{elem_c}*)(unsigned long long)\{c_function_name("\{list_mono}_append_slot_ptr")}(&\{recv_c}) = "
+			status_pool.edit(status).code += more2
+			build_node(node_pool.at(node).value, status)
+			status_pool.edit(status).code += ";\n"
+			return
+		}
+	}
+	// BASE↔CASE enum conversion (PERF_PLAN item 13(3)) — the declaration
+	// mirror of the assignment conversion: declare the base/case slot, build
+	// the value into a temp of its own type, copy the CASE-SIZE prefix (the
+	// case mono's layout — tag + its payload — is a byte-prefix of the
+	// parent's), and move-zero the temp so exactly one owner remains. A
+	// `base_to_case` copy is gated on the runtime tag check (the value may
+	// carry another variant — panic like at_or_panic on mismatch). The slot
+	// registers normally below-scope (the enum auto-free walk is tag-guarded
+	// and keys on the declared type), so payload teardown is unchanged.
+	// Function scope only: the temp + block shape needs a frame.
+	if node_extra_pool.at(node).enum_case_conversion != 0 && node_pool.at(node).value != 0 && status_pool.at(status).current_function != 0 && type_is_array(node_pool.at(node).type_) != TRI_TRUE && !type_pool.at(node_pool.at(node).type_).is_nullable {
+		const src_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)
+		const src_c = (if has_name(type_pool.at(src_type).name) -> c_type(strs.text(type_pool.at(src_type).name)) else -> NO_STR.copy())
+		const dst_c = c_type(strs.text(type_pool.at((node_pool.at(node).type_ as int)).name))
+		if has_text(src_c) {
+			const id = keep(
+				ref status_pool.edit(status).label_counter,
+				(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+			)
+			const temp = "_cconv_\{id}"
+			const safe_name = c_function_name(strs.text(node_pool.at(node).name))
+			status_pool.edit(status).code += "\{dst_c} \{safe_name};\n{\n\{src_c} \{temp} = "
+			emit_init_value(node_pool.at(node).value, nir_init, status)
+			status_pool.edit(status).code += ";\n"
+			status_pool.edit(status).code += "memcpy(&\{safe_name}, &\{temp}, sizeof(\{src_c}));\n"
+			status_pool.edit(status).code += "memset(&\{temp}, 0, sizeof(\{src_c}));\n}\n"
+			ints.push(status_pool.at(status).scoped_declarations, node)
+			if !has_number(status_pool.at(status).c_field_override_depth) {
+				status_pool.edit(status).c_stmt_ends_block = true
+			}
+			return
+		}
+	}
+	// Return-side NRVO: the checker stamped this binding as the
+	// sole escape of a value-struct-returning function — construct the
+	// initializer directly into the function's `_return_val` slot (the
+	// return emits `return _return_val;` alone) and materialize nothing for
+	// the binding. Falls through when the shape changed under us.
+	if declaration_node_pool.at(node).nrvo_sret && node_pool.at(node).value != 0 {
+		const recv_type2 = mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))
+		status_pool.edit(status).code += "struct \{recv_type2} _return_val = "
+		build_node(node_pool.at(node).value, status)
+		status_pool.edit(status).code += ";\n"
+		return
+	}
+	// Evaluate override values into temporaries before the base lands in the
+	// destination (see hoist_field_overrides).
+	hoist_field_overrides(node_pool.at(node).value, func(int a0, int a1) {
+			build_node(a0, mixed.as_object(a1, REC_STATUS))
+		}, status, ";\n", strs.text(node_pool.at(node).name).copy())
+	// Substitute a top-level non-primitive `const` reference (e.g.
+	// `var LayoutParams p = DEFAULT_PARAMS`) with the const's initializer —
+	// the same substitution the aarch64 declaration path performs. Without
+	// it, named-field overrides on the const's literal (`[ grow = 0,
+	// shrink = 1, … ]`) never reach `emit_field_overrides` below, because
+	// `has_field_overrides` sees a bare value node. (Historically masked:
+	// an aarch64 build of the same AST mutated `node.value` first, and the
+	// C build reused the mutated tree. Per-target checks give each backend
+	// a fresh AST, so the C path needs its own substitution.)
+	if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
+		const inlined = dicts.get_id(
+			status_pool.at(status).top_level_consts,
+			node_pool.at((node_pool.at(node).value as int)).value_text,
+		)
+		if node_pool.at(inlined).value != 0 {
+			node_pool.edit(node).value = ((if keep(
+				ref kept,
+				fold_string_const(inlined, status_pool.at(status).top_level_consts),
+			) != 0 -> kept else -> (node_pool.at(inlined).value as int))) as int32
+		}
+	}
+	// TODO: malloc() if it's on the heap
+	// Function type declaration (explicit `var func (...) f = ...` or inferred
+	// `var f = Console.write` where the checker resolved the type to "func"
+	// with func_params/func_return_type on node.type).
+	if node_extra_pool.at(node).func_params != 0 || (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_func {
+		build_function_type_declaration(node, status)
+		return
+	}
+	// HACK: Move the array part of a declaration after the variable name if applicable
+	// If it's an array of traits, make it contain pointers
+	if type_is_array(node_pool.at(node).type_) == TRI_TRUE && build_declaration__find(
+		status_pool.at(status).traits,
+		node,
+	) != 0 && node_pool.at(node).value != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_array {
+		const int array_values = node_pool.at(node).value
+		// Support GCC by defining vars first
+		var variables = List<int>()
+		var i = 1
+		const nir_elems = nir_array_elements(nir_init, array_values)
+		const int list = array_values_node_pool.at(array_values).values
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const value = ints.at(list, i2)
+			const var_type = type_from_value_node__build_c_type_from_value_node(value)
+			const var_name = "_\{strs.text(node_pool.at(node).name)}_\{i}"
+			// STRUCT_PLAN_3 B4: a value-struct conformer element BOXES — the
+			// element temps become trait-typed declarations, so the B4
+			// declaration path emits the heap handle (vtable at offset 0)
+			// and registers it for `<Trait>_destroy` + free at scope exit.
+			const elem_struct = (if has_name(type_pool.at(var_type).name) -> borrowed_param_transfer_error__find(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at(var_type).name,
+			)) else -> 0)
+			if elem_struct != 0 && build_declaration__find(
+				status_pool.at(status).traits,
+				node,
+			) != 0 {
+				const trait_type = new_type(type_pool.at((node_pool.at(node).type_ as int)).name)
+				build_declaration_node(
+					new_declaration_node(
+						node_pool.at(node).start,
+						node_shared_pool.at(node).visibility,
+						node_pool.at(node).declaration,
+						strs.place(var_name),
+						trait_type,
+						value,
+					),
+					status,
+					ints.at(nir_elems, i - 1),
+				)
+				// The box IS the pointer: it enters the array without `&`.
+				// Its teardown reads the slot, which `.set` may repoint.
+				const box_decl = build_declaration__find_2(
+					status_pool.at(status).scoped_declarations,
+					strs.find_place(var_name),
+				)
+				if has_name(declaration_node_pool.at(box_decl).trait_class_trait) {
+					declaration_node_pool.edit(box_decl).trait_slot_lvalue = strs.place("\{strs.text(node_pool.at(node).name)}[\{i - 1}]") as int32
+				}
+				variables.push(strs.place(var_name))
+				i += 1
+				continue
+			}
+			ints.push(
+				status_pool.at(status).scoped_declarations,
+				new_declaration_node(
+					node_pool.at(node).start,
+					node_shared_pool.at(node).visibility,
+					node_pool.at(node).declaration,
+					strs.place(var_name),
+					var_type,
+				),
+			)
+			// HACK:
+			const more3 = "\{c_type(strs.text(type_pool.at(var_type).name))} \{var_name} = "
+			status_pool.edit(status).code += more3
+			emit_init_value(value, ints.at(nir_elems, i - 1), status)
+			status_pool.edit(status).code += ";\n"
+			i += 1
+			variables.push(strs.place("&\{var_name}"))
+		}
+		// Then build the array
+		const more4 = "void *\{c_function_name(strs.text(node_pool.at(node).name))}["
+		status_pool.edit(status).code += more4
+		if type_pool.at((node_pool.at(node).type_ as int)).length != 0 {
+			build_node(type_pool.at((node_pool.at(node).type_ as int)).length, status)
+		}
+		const text_321 = "] = {\{strs.join_places(variables, ", ")}}"
+		status_pool.edit(status).code += text_321
+	} else {
+		const safe_name2 = c_function_name(strs.text(node_pool.at(node).name))
+		// A TUPLE variable (`var pair = make()` / `var pair = [mv s, 42]`)
+		// owns the heap string fields of the returned/built tuple: record
+		// them so scope-exit auto_free frees each `pair._N.ptr`. The
+		// destructuring temp (`_tuple_dst_N`) is excluded — its bindings take
+		// the fields over (and free them) instead. A tuple-returning CALL is
+		// normalized at its return (every string field heap-owned); a tuple
+		// LITERAL records only the fields whose elements already own heap
+		// (a transferred heap local, a fresh non-borrow expression) — the
+		// rest alias rodata/borrows and must not be freed.
+		// A `!!` join is owned field by field (build_operation_node.ts).
+		const init_is_join = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_op && (operation_node_pool.at((node_pool.at(node).value as int)).op as int) == N_982
+		// A tuple local that owns every string field (one assigned later, or
+		// a branch's join target): copy what the initializer doesn't hand
+		// over once it's stored (a branch's arms copy for themselves).
+		const owned_fields = tuple_local_owned_fields(node, status)
+		switch {
+			case owned_fields != 0 {
+				const copies = tuple_store_copies(
+					node_pool.at(node).value,
+					owned_fields,
+					status_pool.at(status).heap_strings,
+					brief_held(hold(0, ints.with(ints.new(), status), 0)),
+					true,
+				)
+				const lent_copies = LentStrs(id = copies)
+				if strs.length(copies) != 0 {
+					if status_pool.at(status).pending_mv_owns_sets == 0 {
+						status_pool.edit(status).pending_mv_owns_sets = strs.new() as int32
+					}
+					var i3 = 0
+					while i3 < strs.length(copies); i3 += 1 {
+						const f = strs.at(copies, i3).copy()
+						strs.push(
+							status_pool.at(status).pending_mv_owns_sets,
+							"\{safe_name2}.\{f} = nomen_str_dup(\{safe_name2}.\{f});",
+						)
+					}
+				}
+				release_tuple_donor(node_pool.at(node).value, status)
+				if status_pool.at(status).heap_string_fields == 0 {
+					status_pool.edit(status).heap_string_fields = dicts.new() as int32
+				}
+				var i4 = 0
+				while i4 < strs.length(owned_fields); i4 += 1 {
+					const f2 = strs.at(owned_fields, i4).copy()
+					const unused = dicts.add_id(
+						status_pool.at(status).heap_string_fields,
+						strs.place("\{strs.text(node_pool.at(node).name)}.\{f2}"),
+					)
+				}
+			}
+			case (type_pool.at((node_pool.at(node).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).starts_with("_Tuple_")) && !strs.text(node_pool.at(node).name).starts_with("_tuple_dst_") && init_is_join {
+				const list2 = tuple_string_paths(
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+					status,
+				)
+				const lent_list2 = LentStrs(id = list2)
+				var i5 = 0
+				while i5 < strs.length(list2); i5 += 1 {
+					const path = strs.at(list2, i5).copy()
+					if status_pool.at(status).heap_string_fields == 0 {
+						status_pool.edit(status).heap_string_fields = dicts.new() as int32
+					}
+					const unused2 = dicts.add_id(
+						status_pool.at(status).heap_string_fields,
+						strs.place("\{strs.text(node_pool.at(node).name)}.\{path}"),
+					)
+				}
+			}
+			case (type_pool.at((node_pool.at(node).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).starts_with("_Tuple_")) && !strs.text(node_pool.at(node).name).starts_with("_tuple_dst_") && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && is_producer_call(mixed.node(node_pool.at(node).value)))) {
+				const int tuple_call = node_pool.at(node).value
+				const tuple_struct = build_declaration__find_3(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+				))
+				// A method's tuple result is owned like a free call's (a hoisted
+				// `_param_N = t.take()` included).
+				const init_is_tuple_call = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access || (!(if node_pool.at(tuple_call).name != 0 -> strs.text(node_pool.at(tuple_call).name).copy() else -> "").starts_with("_Tuple_") && !(!(type_pool.at((node_pool.at(tuple_call).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at(tuple_call).type_ as int)).name).starts_with("_Tuple_"))))
+				const init_is_tuple_literal = (if node_pool.at(tuple_call).name != 0 -> strs.text(node_pool.at(tuple_call).name).copy() else -> "").starts_with("_Tuple_")
+				// Nested tuples own their strings path by path (`pair._0._1`).
+				const paths_ = (if tuple_struct != 0 -> tuple_string_paths(
+					node_pool.at(tuple_struct).name,
+					status,
+				) else -> strs.new())
+				const lent_paths_ = LentStrs(id = paths_)
+				var brief1 = LentStrs(id = 0)
+				var brief2 = LentStrs(id = 0)
+				const owned = (if init_is_tuple_call -> paths_ else -> (if init_is_tuple_literal -> brief1.hold(tuple_owned_paths(
+					tuple_call,
+					paths_,
+					mixed.map(status_pool.at(status).heap_strings, KIND_TEXT),
+				)) else -> brief2.hold(strs.new())))
+				var i6 = 0
+				while i6 < strs.length(owned); i6 += 1 {
+					const path2 = strs.at(owned, i6).copy()
+					if status_pool.at(status).heap_string_fields == 0 {
+						status_pool.edit(status).heap_string_fields = dicts.new() as int32
+					}
+					const unused3 = dicts.add_id(
+						status_pool.at(status).heap_string_fields,
+						strs.place("\{strs.text(node_pool.at(node).name)}.\{path2}"),
+					)
+				}
+			}
+		}
+		// A destructured STRING binding off a tuple temp whose element was
+		// moved into it (explicitly, or inferred at last use) OWNS the
+		// transferred buffer: register it as an owned heap string so scope
+		// exit frees it, and mark the access moved so auto_free's
+		// destructured-view skip does not strand the buffer. The temp never
+		// frees its string fields — the transfer handed ownership here.
+		if (node_pool.at(node).declaration as int) == N_var && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(node).type_) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_field && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).target as int)).node_type as int) == N_value && (if keep_some(
+			ref kept2,
+			strs.text(node_pool.at((node_pool.at((node_pool.at(node).value as int)).target as int)).value_text),
+		) -> kept2.copy() else -> "").starts_with("_tuple_dst_") {
+			const int tuple_binding_value = node_pool.at(node).value
+			const int temp_name = node_pool.at((node_pool.at(tuple_binding_value).target as int)).value_text
+			const temp_decl = build_declaration__find_last(
+				status_pool.at(status).scoped_declarations,
+				temp_name,
+			)
+			const int temp_init = node_pool.at(temp_decl).value
+			const m = regexes.exec(
+				regex(194, "^_(\\d+)$", ""),
+				(if node_pool.at((node_pool.at(tuple_binding_value).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(tuple_binding_value).access as int)).name).copy() else -> ""),
+			)
+			const lent_m = LentStrs(id = m)
+			// A tuple-returning CALL (`var [a, n] = make()`): the callee's
+			// return-boundary normalization makes every string field
+			// heap-owned, so this binding takes ownership uniformly (raw pair,
+			// freed at scope exit) — no per-element information needed across
+			// the call. The literal-shaped temp (`[mv s, 42]`, init named
+			// `_Tuple_..._init`) keeps the per-element rule below.
+			const temp_is_tuple_call = (node_pool.at(temp_init).node_type as int) == N_func_call && !(if node_pool.at(temp_init).name != 0 -> strs.text(node_pool.at(temp_init).name).copy() else -> "").starts_with("_Tuple_") && !(!(type_pool.at((node_pool.at(temp_init).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at(temp_init).type_ as int)).name).starts_with("_Tuple_")))
+			switch {
+				case temp_is_tuple_call {
+					if status_pool.at(status).heap_strings == 0 {
+						status_pool.edit(status).heap_strings = dicts.new() as int32
+					}
+					const unused4 = dicts.add_id(
+						status_pool.at(status).heap_strings,
+						node_pool.at(node).name,
+					)
+					put_node_is_moved(tuple_binding_value, true)
+				}
+				case (type_pool.at((node_pool.at(temp_init).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at(temp_init).type_ as int)).name).starts_with("_Tuple_")) && m != 0 {
+					const param = ints.at(
+						node_shared_pool.at(temp_init).params,
+						digits_value(strs.at(m, 1), 10),
+					)
+					switch {
+						case (node_pool.at(param).node_type as int) == N_value && node_shared_pool.at(param).is_moved {
+							if status_pool.at(status).heap_strings == 0 {
+								status_pool.edit(status).heap_strings = dicts.new() as int32
+							}
+							const unused5 = dicts.add_id(
+								status_pool.at(status).heap_strings,
+								node_pool.at(node).name,
+							)
+							put_node_is_moved(tuple_binding_value, true)
+						}
+						case param != 0 && !tuple_return_owned_element(
+							param,
+							mixed.map(status_pool.at(status).heap_strings, KIND_TEXT),
+							true,
+						) {
+							declaration_node_pool.edit(node).c_string_view_binding = true
+						}
+					}
+				}
+			}
+		}
+		// A destructured TUPLE binding (`const [p, w] = f()`, `p` a nested
+		// tuple) owns the strings its element hands over: every path off a
+		// call's or a `!!` join's result (both own all of theirs), and off a
+		// literal what its element owned. The temp never frees its fields.
+		if ((node_pool.at(node).declaration as int) == N_var || (node_pool.at(node).declaration as int) == N_const) && (type_pool.at((node_pool.at(node).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).starts_with("_Tuple_")) && type_is_array(node_pool.at(node).type_) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_field && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).target as int)).node_type as int) == N_value && (if keep_some(
+			ref kept3,
+			strs.text(node_pool.at((node_pool.at((node_pool.at(node).value as int)).target as int)).value_text),
+		) -> kept3.copy() else -> "").starts_with("_tuple_dst_") {
+			const int access = node_pool.at(node).value
+			const int temp_name2 = node_pool.at((node_pool.at(access).target as int)).value_text
+			const int temp_init2 = node_pool.at(build_declaration__find_last(
+				status_pool.at(status).scoped_declarations,
+				temp_name2,
+			)).value
+			const m2 = regexes.exec(
+				regex(194, "^_(\\d+)$", ""),
+				(if node_pool.at((node_pool.at(access).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(access).access as int)).name).copy() else -> ""),
+			)
+			const lent_m2 = LentStrs(id = m2)
+			const paths_2 = tuple_string_paths(
+				type_pool.at((node_pool.at(node).type_ as int)).name,
+				status,
+			)
+			var owned2 = strs.brief(strs.new())
+			switch {
+				case (node_pool.at(temp_init2).node_type as int) == N_op && (operation_node_pool.at(temp_init2).op as int) == N_982 {
+					owned2 = paths_2
+				}
+				case (node_pool.at(temp_init2).node_type as int) == N_access && is_producer_call(mixed.node(temp_init2)) {
+					// A method's result is owned like a free call's (`ps.at(0)` is a borrow).
+					owned2 = paths_2
+				}
+				case (node_pool.at(temp_init2).node_type as int) == N_func_call && m2 != 0 {
+					const call = temp_init2
+					if !(if node_pool.at(call).name != 0 -> strs.text(node_pool.at(call).name).copy() else -> "").starts_with("_Tuple_") {
+						owned2 = (if (type_pool.at((node_pool.at(call).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at(call).type_ as int)).name).starts_with("_Tuple_")) -> paths_2 else -> strs.brief(strs.new()))
+					} else {
+						const element = ints.at(
+							node_shared_pool.at(call).params,
+							digits_value(strs.at(m2, 1), 10),
+						)
+						owned2 = (if element != 0 -> tuple_owned_paths(
+							element,
+							paths_2,
+							mixed.map(status_pool.at(status).heap_strings, KIND_TEXT),
+						) else -> strs.brief(strs.new()))
+					}
+				}
+			}
+			var i7 = 0
+			while i7 < strs.length(owned2); i7 += 1 {
+				const path3 = strs.at(owned2, i7).copy()
+				if status_pool.at(status).heap_string_fields == 0 {
+					status_pool.edit(status).heap_string_fields = dicts.new() as int32
+				}
+				const unused6 = dicts.add_id(
+					status_pool.at(status).heap_string_fields,
+					strs.place("\{strs.text(node_pool.at(node).name)}.\{path3}"),
+				)
+			}
+		}
+		const mono_name = mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))
+		// A `view T` local is a (ptr, len) slice, never a `T` value.
+		const mono_struct = (if type_is_view(node_pool.at(node).type_) == TRI_TRUE -> 0 else -> has_string_fields__find(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(mono_name),
+		)))
+		// (A heap `Array<Box<T>>` is named by its element: it is not a class.
+		// A fixed-length stack array of class handles keeps the class path.)
+		const is_class_type_ = !(!node_extra_pool.at(mono_struct).is_class) && !(type_is_array(node_pool.at(node).type_) == TRI_TRUE && ((type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_heap_array || type_pool.at((node_pool.at(node).type_ as int)).length == 0))
+		// A trait-typed local holds a concrete struct value (the initializer's
+		// actual type). Declare it with the concrete struct's C type so the
+		// by-value storage has the correct layout for vtable dispatch and the
+		// generated field accessors (`get_<Concrete>_<field>` expect a
+		// `struct Concrete *`). The Nomen type remains the trait (stored in
+		// variable_types) so accesses are recognized as trait dispatch.
+		var concrete_struct_name = ""
+		const storage_is_trait_concrete = mono_struct == 0 && build_declaration__find(
+			status_pool.at(status).traits,
+			node,
+		) != 0 && node_pool.at(node).value != 0
+		if storage_is_trait_concrete && node_pool.at(node).value != 0 {
+			const val_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)
+			// A generic conformer (`Thread<int>`) is its specialized struct.
+			const val_name = (if has_name(type_pool.at(val_type).name) -> mono_type_name(mixed.object(
+				val_type,
+				REC_TYPE,
+			)) else -> NO_STR.copy())
+			const val_struct = has_string_fields__find(structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(val_name),
+			))
+			switch {
+				case val_struct != 0 {
+					concrete_struct_name = strs.text(node_pool.at(val_struct).name).copy()
+				}
+				case (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
+					// `var Rule r2 = r` — a copy of another trait slot: the source's
+					// declaration carries its concrete backing (value-struct inline
+					// storage). The class-backed source case is handled by its own
+					// branch below (the copy becomes a pointer alias).
+					const src_hit = find_decl_in_c_scopes(
+						status,
+						node_pool.at((node_pool.at(node).value as int)).value_text,
+					)
+					const src_concrete = (if src_hit != 0 -> strs.text(declaration_node_pool.at(ints.at(
+						frame_index_rec_pool.at(src_hit).frame,
+						frame_index_rec_pool.at(src_hit).index,
+					)).trait_concrete_struct).copy() else -> NO_STR.copy())
+					if has_text(src_concrete) {
+						concrete_struct_name = src_concrete.copy()
+					}
+				}
+			}
+		}
+		// A trait-typed local whose concrete storage is a `class` holds a
+		// pointer to the heap-allocated instance (not the inline struct).
+		// Declare it as `void *` so it can be reassigned to any other class
+		// conforming to the same trait. The vtable dispatch and field access
+		// read through the stored pointer (the local is tracked in
+		// class_vars so build_vtable_target passes it by value, not &name).
+		// Scope-exit and reassignment reclaim via the trait's
+		// `<Trait>_destroy` shim + free (the concrete type at runtime may
+		// differ from the initializer's after reassignment, so destroy must
+		// dispatch through the vtable rather than call a fixed concrete fn).
+		if storage_is_trait_concrete && has_text(concrete_struct_name) && node_extra_pool.at(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(concrete_struct_name),
+		).at_or(0, 0)).is_class {
+			if status_pool.at(status).class_vars == 0 {
+				status_pool.edit(status).class_vars = dicts.new() as int32
+			}
+			const unused7 = dicts.add_id(status_pool.at(status).class_vars, node_pool.at(node).name)
+			// Record the trait on the declaration itself (not a name-keyed map):
+			// auto_free reclaims THIS declaration through the trait's destroy
+			// shim, so a same-named variable in another scope can never inherit
+			// the binding (see DeclarationNode.trait_class_trait).
+			declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
+			if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
+				if status_pool.at(status).variable_types == 0 {
+					status_pool.edit(status).variable_types = dicts.new() as int32
+				}
+				const unused8 = dicts.set_id(
+					status_pool.at(status).variable_types,
+					node_pool.at(node).name,
+					node_pool.at(node).type_,
+				)
+			}
+			// A BORROW initializer (a non-`owned_return` accessor: `.at(i)` /
+			// `.first()`) yields a concrete-class element the CONTAINER owns —
+			// the local is a non-mv alias, so it must not be reclaimed at
+			// scope exit or reassignment (doing so frees the container's
+			// element). A `mv out T` accessor (`.pop()`) or a fresh
+			// constructor transfers ownership. Mirrors the unknown-concrete
+			// method-return branch below and the aarch64 declaration path.
+			const borrow_initializer = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_func && !access_function_call_node_pool.at(node_pool.at((node_pool.at(node).value as int)).access).owned_return
+			if borrow_initializer {
+				if status_pool.at(status).class_alias_vars == 0 {
+					status_pool.edit(status).class_alias_vars = dicts.new() as int32
+				}
+				const unused9 = dicts.add_id(
+					status_pool.at(status).class_alias_vars,
+					node_pool.at(node).name,
+				)
+				// Runtime owns-flag (mirrors the plain-class alias machinery):
+				// a borrowed slot only owns its value AFTER a reassignment to a
+				// fresh instance, and a conditional store means that decision
+				// must be made at runtime. The scope-exit reclaim (auto_free's
+				// trait branch) and the reassignment reclaim both gate on it.
+				if status_pool.at(status).c_alias_owns_flags == 0 {
+					status_pool.edit(status).c_alias_owns_flags = dicts.new() as int32
+				}
+				if !dicts.has_id(
+					status_pool.at(status).c_alias_owns_flags,
+					node_pool.at(node).name,
+				) {
+					const flag = "_alias_owns_\{safe_name2}"
+					const unused10 = dicts.set_id(
+						status_pool.at(status).c_alias_owns_flags,
+						node_pool.at(node).name,
+						strs.place(flag),
+					)
+					status_pool.edit(status).code += "int \{flag} = 0;\n"
+				}
+				if status_pool.at(status).alias_decl_frames == 0 {
+					status_pool.edit(status).alias_decl_frames = dicts.new() as int32
+				}
+				const unused11 = dicts.set_id(
+					status_pool.at(status).alias_decl_frames,
+					node_pool.at(node).name,
+					status_pool.at(status).scoped_declarations,
+				)
+			} else {
+				ints.push(status_pool.at(status).scoped_declarations, node)
+			}
+			status_pool.edit(status).code += (if declaration_node_pool.at(node).is_module_init -> safe_name2.copy() else -> "void *\{safe_name2}")
+			if node_pool.at(node).value != 0 {
+				status_pool.edit(status).code += " = (void *)"
+				emit_init_value(node_pool.at(node).value, nir_init, status)
+			}
+			status_pool.edit(status).code += ";\n"
+			return
+		}
+		// STRUCT_PLAN_3 B4 — trait handles are boxed, mv values. A trait
+		// handle MOVED from another trait local transfers the pointer: the
+		// donor's anchor slot is spliced (it loses its scope-exit destroy)
+		// and this binding becomes the instance's single owner.
+		if storage_is_trait_concrete && node_pool.at(node).value != 0 && !has_text(concrete_struct_name) && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && build_declaration__find_4(
+			status_pool.at(status).traits,
+			node,
+		) != 0 {
+			if status_pool.at(status).class_vars == 0 {
+				status_pool.edit(status).class_vars = dicts.new() as int32
+			}
+			const unused12 = dicts.add_id(
+				status_pool.at(status).class_vars,
+				node_pool.at(node).name,
+			)
+			declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
+			if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
+				if status_pool.at(status).variable_types == 0 {
+					status_pool.edit(status).variable_types = dicts.new() as int32
+				}
+				const unused13 = dicts.set_id(
+					status_pool.at(status).variable_types,
+					node_pool.at(node).name,
+					node_pool.at(node).type_,
+				)
+			}
+			const int donor = node_pool.at((node_pool.at(node).value as int)).value_text
+			const unused14 = splice_decl_from_c_scopes(status, donor)
+			if status_pool.at(status).moved == 0 {
+				status_pool.edit(status).moved = dicts.new() as int32
+			}
+			const unused15 = dicts.add_id(status_pool.at(status).moved, donor)
+			ints.push(status_pool.at(status).scoped_declarations, node)
+			status_pool.edit(status).code += (if declaration_node_pool.at(node).is_module_init -> "\{safe_name2} = (void *)" else -> "void *\{safe_name2} = (void *)")
+			emit_init_value(node_pool.at(node).value, nir_init, status)
+			status_pool.edit(status).code += ";\n"
+			return
+		}
+		// STRUCT_PLAN_3 B4 — a trait-typed local initialized from a
+		// branching expression (`var Speaker s = match … { case .a ->
+		// Dog() }`): the arms are uniformly fresh temporaries of ONE
+		// concrete conformer (the checker's gate), so join them into a
+		// concrete-struct temp (a C `switch` statement cannot ride as an
+		// initializer) and box the winner at the join point — the same
+		// malloc + strdup contract as the direct initializer below.
+		// Uniformly trait-typed arms join the handle word instead.
+		if storage_is_trait_concrete && node_pool.at(node).value != 0 && is_branch_expression(node_pool.at(node).value) {
+			const uniform = uniform_branch_conformer(
+				node_pool.at(node).value,
+				strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).copy(),
+				status,
+				hold(1, 0, 0),
+			)
+			const int uniform_struct = uniform_branch_conformer_pool.at(uniform).struct_
+			if uniform_struct != 0 || uniform_branch_conformer_pool.at(uniform).is_trait_handle {
+				if status_pool.at(status).class_vars == 0 {
+					status_pool.edit(status).class_vars = dicts.new() as int32
+				}
+				const unused16 = dicts.add_id(
+					status_pool.at(status).class_vars,
+					node_pool.at(node).name,
+				)
+				declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
+				if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
+					if status_pool.at(status).variable_types == 0 {
+						status_pool.edit(status).variable_types = dicts.new() as int32
+					}
+					const unused17 = dicts.set_id(
+						status_pool.at(status).variable_types,
+						node_pool.at(node).name,
+						node_pool.at(node).type_,
+					)
+				}
+				ints.push(status_pool.at(status).scoped_declarations, node)
+				if uniform_branch_conformer_pool.at(uniform).is_trait_handle {
+					status_pool.edit(status).code += "void *\{safe_name2};\n"
+					const int old_return_assign = status_pool.at(status).return_assign
+					status_pool.edit(status).return_assign = strs.place(safe_name2) as int32
+					build_node(node_pool.at(node).value, status)
+					status_pool.edit(status).return_assign = old_return_assign as int32
+					return
+				}
+				const strdup_string_fields = !owns_strings_uniformly(uniform_struct) && !struct_needs_destroy__some(node_extra_pool.at(uniform_struct).functions) && struct_needs_auto_destroy(
+					uniform_struct,
+					status,
+				)
+				const string_fields = (if strdup_string_fields -> direct_string_fields(uniform_struct) else -> ints.new())
+				const lent_string_fields = LentInts(id = string_fields)
+				const temp2 = "_box_\{safe_name2}"
+				const text_641 = "struct \{strs.text(node_pool.at(uniform_struct).name)} \{temp2};\n"
+				status_pool.edit(status).code += text_641
+				const int old_return_assign2 = status_pool.at(status).return_assign
+				status_pool.edit(status).return_assign = strs.place(temp2) as int32
+				build_node(node_pool.at(node).value, status)
+				status_pool.edit(status).return_assign = old_return_assign2 as int32
+				var i8 = 0
+				while i8 < ints.length(string_fields); i8 += 1 {
+					const f3 = ints.at(string_fields, i8)
+					const text_649 = "\{temp2}.\{strs.text(node_pool.at(f3).name)} = nomen_str_dup(\{temp2}.\{strs.text(node_pool.at(f3).name)});\n"
+					status_pool.edit(status).code += text_649
+				}
+				status_pool.edit(status).code += (if declaration_node_pool.at(node).is_module_init -> "\{safe_name2} = (void *)malloc(sizeof(struct \{strs.text(node_pool.at(uniform_struct).name)}));\n" else -> "void *\{safe_name2} = (void *)malloc(sizeof(struct \{strs.text(node_pool.at(uniform_struct).name)}));\n")
+				const text_652 = "*(struct \{strs.text(node_pool.at(uniform_struct).name)} *)\{safe_name2} = \{temp2};\n"
+				status_pool.edit(status).code += text_652
+				return
+			}
+		}
+		// STRUCT_PLAN_3 B4 — a trait-typed local whose concrete storage is a
+		// VALUE struct boxes it (T1/T4: the annotation is the marker; the
+		// inline tier-1 representation is retired). The handle is a heap
+		// instance whose first word is the conformer's vtable — exactly the
+		// representation a class-backed slot holds — so vtable dispatch,
+		// trait-field accessors, and `<Trait>_destroy` teardown work
+		// verbatim, and the slot can be reassigned across conformers.
+		// Boxing takes ownership (T2):
+		//   - a fresh temporary (constructor / struct-returning call) is
+		//     built into a stack temp, its direct string fields are strdup'd
+		//     (the box's destroy frees every string field it holds), and the
+		//     bytes mv into the malloc'd box;
+		//   - a bare value-struct local is MOVED into the box: unrecorded
+		//     (rodata/borrow) string fields are strdup'd IN PLACE first, the
+		//     bytes are copied, and the donor loses its teardown and records
+		//     (the box owns the transferred state now).
+		if storage_is_trait_concrete && node_pool.at(node).value != 0 && has_text(concrete_struct_name) {
+			const concrete_struct = structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(concrete_struct_name),
+			).at_or(0, 0)
+			if concrete_struct != 0 && !node_extra_pool.at(concrete_struct).is_class {
+				if status_pool.at(status).class_vars == 0 {
+					status_pool.edit(status).class_vars = dicts.new() as int32
+				}
+				const unused18 = dicts.add_id(
+					status_pool.at(status).class_vars,
+					node_pool.at(node).name,
+				)
+				declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
+				if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
+					if status_pool.at(status).variable_types == 0 {
+						status_pool.edit(status).variable_types = dicts.new() as int32
+					}
+					const unused19 = dicts.set_id(
+						status_pool.at(status).variable_types,
+						node_pool.at(node).name,
+						node_pool.at(node).type_,
+					)
+				}
+				// The box's destroy dispatches through the vtable's destroy
+				// slot — populated when the struct has a user `#destroy` or
+				// owns fields the auto destroy reclaims. Only then does
+				// strdup'ing the fields pay off; otherwise the box keeps the
+				// raw (rodata/borrow) bytes and a strdup would leak (the
+				// shim's NULL destroy slot frees nothing).
+				const strdup_string_fields2 = !struct_needs_destroy__some(node_extra_pool.at(concrete_struct).functions) && struct_needs_auto_destroy(
+					concrete_struct,
+					status,
+				)
+				// B1 cutover: an OWNING struct's string fields are uniformly
+				// heap at the temp (the ctor strdup'd, stores strdup) — the
+				// bytes transfer to the box as-is and its destroy frees them;
+				// a strdup here would orphan the temp's copy.
+				const string_fields2 = (if strdup_string_fields2 && !owns_strings_uniformly(concrete_struct) -> direct_string_fields(concrete_struct) else -> ints.new())
+				const lent_string_fields2 = LentInts(id = string_fields2)
+				const donor_name = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).copy() else -> NO_STR.copy())
+				if donor_name != NO_STR && regexes.test(
+					regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+					donor_name,
+				) {
+					// Boxing mv from a bare local: strdup the UNRECORDED
+					// (rodata/borrow) string fields in place — the box's
+					// destroy frees every string field — then transfer the
+					// recorded ones silently (the box owns them now).
+					var recorded = Dict()
+					const int list3 = status_pool.at(status).heap_string_fields
+					var entry = dicts.next(list3, -1)
+					while entry >= 0; entry = dicts.next(list3, entry) {
+						const key = strs.text(dicts.key_id(list3, entry)).copy()
+						if key.starts_with("\{donor_name}.") {
+							recorded.add_id(strs.place(text_slice(key, donor_name.length + 1)))
+						}
+					}
+					const unrecorded = if owns_strings_uniformly(concrete_struct) -> List<int>() else -> emit_boxed_value_struct_c__filter(
+						string_fields2,
+						recorded,
+					)
+					if unrecorded.length > 0 {
+						const text_715 = "{ struct \{strs.text(node_pool.at(concrete_struct).name)} *_src = (struct \{strs.text(node_pool.at(concrete_struct).name)} *)&"
+						status_pool.edit(status).code += text_715
+						status_pool.edit(status).suppress_dereference = true
+						build_node(node_pool.at(node).value, status)
+						status_pool.edit(status).suppress_dereference = false
+						status_pool.edit(status).code += "; "
+						var i9 = 0
+						while i9 < unrecorded.length; i9 += 1 {
+							const f4 = unrecorded.at_or(i9, 0)
+							const text_723 = "_src->\{strs.text(node_pool.at(f4).name)} = nomen_str_dup(_src->\{strs.text(node_pool.at(f4).name)}); "
+							status_pool.edit(status).code += text_723
+						}
+						status_pool.edit(status).code += "};\n"
+					}
+					const list4 = strs.take_places(dict_keys(status_pool.at(status).heap_string_fields))
+					var i10 = 0
+					while i10 < list4.length; i10 += 1 {
+						const key2_place = list4.at_or(i10, 0)
+						const key2 = strs.text(key2_place).copy()
+						if key2.starts_with("\{donor_name}.") {
+							const unused21 = dicts.delete_id(
+								status_pool.at(status).heap_string_fields,
+								key2_place,
+							)
+						}
+					}
+					// The donor's bytes were moved into the box: no teardown.
+					const unused22 = splice_decl_from_c_scopes(status, strs.find_place(donor_name))
+					if status_pool.at(status).moved == 0 {
+						status_pool.edit(status).moved = dicts.new() as int32
+					}
+					const unused23 = dicts.add_id(
+						status_pool.at(status).moved,
+						strs.place(donor_name),
+					)
+					status_pool.edit(status).code += (if declaration_node_pool.at(node).is_module_init -> "\{safe_name2} = (void *)malloc(sizeof(struct \{strs.text(node_pool.at(concrete_struct).name)}));\n" else -> "void *\{safe_name2} = (void *)malloc(sizeof(struct \{strs.text(node_pool.at(concrete_struct).name)}));\n")
+					const text_742 = "*(struct \{strs.text(node_pool.at(concrete_struct).name)} *)\{safe_name2} = "
+					status_pool.edit(status).code += text_742
+					status_pool.edit(status).suppress_dereference = true
+					build_node(node_pool.at(node).value, status)
+					status_pool.edit(status).suppress_dereference = false
+					status_pool.edit(status).code += ";\n"
+				} else {
+					// Fresh temporary (constructor / struct-returning call):
+					// construct into a stack temp, strdup its string fields,
+					// mv the bytes into the box.
+					const temp3 = "_box_\{safe_name2}"
+					const text_752 = "struct \{strs.text(node_pool.at(concrete_struct).name)} \{temp3} = "
+					status_pool.edit(status).code += text_752
+					emit_init_value(node_pool.at(node).value, nir_init, status)
+					status_pool.edit(status).code += ";\n"
+					var i11 = 0
+					while i11 < ints.length(string_fields2); i11 += 1 {
+						const f5 = ints.at(string_fields2, i11)
+						const text_758 = "\{temp3}.\{strs.text(node_pool.at(f5).name)} = nomen_str_dup(\{temp3}.\{strs.text(node_pool.at(f5).name)});\n"
+						status_pool.edit(status).code += text_758
+					}
+					status_pool.edit(status).code += (if declaration_node_pool.at(node).is_module_init -> "\{safe_name2} = (void *)malloc(sizeof(struct \{strs.text(node_pool.at(concrete_struct).name)}));\n" else -> "void *\{safe_name2} = (void *)malloc(sizeof(struct \{strs.text(node_pool.at(concrete_struct).name)}));\n")
+					const text_761 = "*(struct \{strs.text(node_pool.at(concrete_struct).name)} *)\{safe_name2} = \{temp3};\n"
+					status_pool.edit(status).code += text_761
+				}
+				ints.push(status_pool.at(status).scoped_declarations, node)
+				return
+			}
+		}
+		// A trait-typed local initialized from a method-call return (e.g.
+		// `var Speaker p = pets.at(i)` or `var Speaker p = pets.pop()`)
+		// holds a vtable-bearing class pointer the callee already
+		// allocated — the concrete struct isn't statically known (the
+		// method's declared return type is the trait), so storage must be
+		// a pointer (`void *`) dispatched through the trait vtable. The
+		// HandleBuffer<Trait> slot already stores a correct vtable-bearing
+		// class pointer, so dispatch works once the local is tracked in
+		// class_vars (build_vtable_target passes it by value, not &name)
+		// and variable_types (so accesses are recognized as trait
+		// dispatch). Ownership follows the callee's return convention: a
+		// `mv out T` method (`owned_return`, e.g. `list.pop()`) transfers
+		// ownership (destroy + free at scope exit via the declaration's
+		// trait record); a plain borrow (e.g. `.at(i)`) does not (the container still
+		// owns the element), so the local is recorded as an alias and
+		// never freed.
+		const val_is_trait_method_return = storage_is_trait_concrete && !has_text(concrete_struct_name) && (((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_func) || (node_pool.at(node).value != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call && build_declaration__find_4(
+			status_pool.at(status).traits,
+			node,
+		) != 0) || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_field && build_declaration__find_4(status_pool.at(status).traits, node) != 0))
+		if val_is_trait_method_return && node_pool.at(node).value != 0 {
+			const inner = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access -> (node_pool.at((node_pool.at(node).value as int)).access as int) else -> 0)
+			if status_pool.at(status).class_vars == 0 {
+				status_pool.edit(status).class_vars = dicts.new() as int32
+			}
+			const unused24 = dicts.add_id(
+				status_pool.at(status).class_vars,
+				node_pool.at(node).name,
+			)
+			// Same declaration-carried trait record as above: ownership (destroy
+			// + free at scope exit) rides on this node, not a body-global map.
+			declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
+			if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
+				if status_pool.at(status).variable_types == 0 {
+					status_pool.edit(status).variable_types = dicts.new() as int32
+				}
+				const unused25 = dicts.set_id(
+					status_pool.at(status).variable_types,
+					node_pool.at(node).name,
+					node_pool.at(node).type_,
+				)
+			}
+			// `var Speaker old = mv h.pet swap Cat(4)` (B5): the binding takes
+			// the field's handle (owned), and the replacement — boxed when it
+			// is a value conformer — is stored back into the field.
+			const swap_field = (if node_extra_pool.at(node).swap_ != 0 && (node_pool.at(inner).node_type as int) == N_access_field -> (node_extra_pool.at(node).swap_ as int) else -> 0)
+			const owned3 = swap_field != 0 || (if inner != 0 || (node_pool.at((node_pool.at(node).value as int)).node_type as int) != N_func_call -> !(!access_function_call_node_pool.at(inner).owned_return) else -> !call_returns_borrow(mixed.node(node_pool.at(node).value)))
+			if owned3 {
+				ints.push(status_pool.at(status).scoped_declarations, node)
+			} else {
+				if status_pool.at(status).class_alias_vars == 0 {
+					status_pool.edit(status).class_alias_vars = dicts.new() as int32
+				}
+				const unused26 = dicts.add_id(
+					status_pool.at(status).class_alias_vars,
+					node_pool.at(node).name,
+				)
+			}
+			status_pool.edit(status).code += (if declaration_node_pool.at(node).is_module_init -> safe_name2.copy() else -> "void *\{safe_name2}")
+			if node_pool.at(node).value != 0 {
+				status_pool.edit(status).code += " = (void *)"
+				emit_init_value(node_pool.at(node).value, nir_init, status)
+			}
+			status_pool.edit(status).code += ";\n"
+			if swap_field != 0 {
+				const saved = begin_code_scratch(status)
+				status_pool.edit(status).suppress_dereference = true
+				build_node(node_pool.at(node).value, status)
+				status_pool.edit(status).suppress_dereference = false
+				const field_access_ = end_code_scratch(status, mv saved)
+				status_pool.edit(status).code += "\{field_access_} = "
+				if !try_emit_boxed_trait_arg_c(
+					status,
+					swap_field,
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+				) {
+					status_pool.edit(status).code += "(void *)"
+					emit_swap_value__build_c_build_declaration_node(swap_field, nir_swap, status)
+					if (node_pool.at(swap_field).node_type as int) == N_value {
+						const unused27 = splice_decl_from_c_scopes(
+							status,
+							node_pool.at(swap_field).value_text,
+						)
+					}
+				}
+				status_pool.edit(status).code += ";\n"
+			}
+			return
+		}
+		if type_pool.at(node_pool.at(node).type_).is_pointer {
+			// A `ptr T` local is a bare machine word (an address). It is
+			// never auto-freed — unsafe code owns the pointee explicitly.
+			const more5 = "\{pointer_element_c_type(node_pool.at(node).type_, status)} *\{safe_name2}"
+			status_pool.edit(status).code += more5
+			if node_pool.at(node).value != 0 {
+				status_pool.edit(status).code += " = "
+				emit_init_value(node_pool.at(node).value, nir_init, status)
+			}
+			status_pool.edit(status).code += ";\n"
+			return
+		}
+		// `var ref T x = y` declares x as a pointer to y (mutable alias).
+		// Emit `T *x = &y` and track x in function_ref_params so accesses
+		// use `->` and value-uses dereference. Ref locals don't own data,
+		// so they are NOT added to scoped_declarations.
+		// The VALUE-STRUCT alias (`ref Row row = list.at(i)` — the element
+		// borrow, docs/HANDLERS.md Stage 4) rides `is_ref_binding` (the
+		// checker normalizes the declaration keyword): its initializer is the
+		// stamped `slot_ptr`/`get_ptr` call, which RETURNS the slot pointer —
+		// emit it bare (no `&`, no struct copy). Scalars take the same path
+		// (`ref int v = map.get_or_panic(k)`): the slot pointer needs a
+		// pointer local, not the bare word a plain scalar declaration makes.
+		const init_is_slot_load = declaration_node_pool.at(node).is_ref_binding && node_pool.at(node).value != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && access_function_call_node_pool.at(node_pool.at((node_pool.at(node).value as int)).access).is_element_slot_load
+		const value_struct_ref_alias = declaration_node_pool.at(node).is_ref_binding && !type_pool.at(node_pool.at(node).type_).is_ref && (init_is_slot_load || !(!(element_copy_struct__find(structs_named(
+			status_pool.at(status).structs,
+			(if mono_name != NO_STR -> strs.find_place(mono_name) else -> (type_pool.at((node_pool.at(node).type_ as int)).name as int)),
+		)) != 0)))
+		if (type_pool.at(node_pool.at(node).type_).is_ref || value_struct_ref_alias) && type_is_array(node_pool.at(node).type_) != TRI_TRUE {
+			// A slot-load initializer's call may carry hoisted argument temps
+			// (a computed key: `m.get_or_panic(k % n).field` — the checker
+			// parks them on the initializer access). They must surface as
+			// statements BEFORE the declaration line — building them through
+			// the initializer would land them mid-expression (invalid C:
+			// `T *x = long t = ...;`).
+			if init_is_slot_load && node_pool.at(node).value != 0 {
+				emit_allocations(node_pool.at(node).value, status)
+			}
+			if mono_struct != 0 {
+				status_pool.edit(status).code += "struct \{mono_name} *\{safe_name2}"
+			} else {
+				const more6 = "\{c_type(strs.text(type_pool.at((node_pool.at(node).type_ as int)).name))} *\{safe_name2}"
+				status_pool.edit(status).code += more6
+			}
+			if node_pool.at(node).value != 0 {
+				if !init_is_slot_load {
+					status_pool.edit(status).code += " = &"
+				} else {
+					status_pool.edit(status).code += " = "
+				}
+				build_node(node_pool.at(node).value, status)
+			}
+			status_pool.edit(status).code += ";\n"
+			if status_pool.at(status).function_ref_params == 0 {
+				status_pool.edit(status).function_ref_params = dicts.new() as int32
+			}
+			const unused28 = dicts.add_id(
+				status_pool.at(status).function_ref_params,
+				node_pool.at(node).name,
+			)
+			if status_pool.at(status).ref_local_vars == 0 {
+				status_pool.edit(status).ref_local_vars = dicts.new() as int32
+			}
+			const unused29 = dicts.add_id(
+				status_pool.at(status).ref_local_vars,
+				node_pool.at(node).name,
+			)
+			if init_is_slot_load {
+				if status_pool.at(status).ref_slot_vars == 0 {
+					status_pool.edit(status).ref_slot_vars = dicts.new() as int32
+				}
+				const unused30 = dicts.add_id(
+					status_pool.at(status).ref_slot_vars,
+					node_pool.at(node).name,
+				)
+			}
+			if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
+				if status_pool.at(status).variable_types == 0 {
+					status_pool.edit(status).variable_types = dicts.new() as int32
+				}
+				const unused31 = dicts.set_id(
+					status_pool.at(status).variable_types,
+					node_pool.at(node).name,
+					node_pool.at(node).type_,
+				)
+			}
+			return
+		}
+		// `var q = p` where p is a class variable creates an ALIAS (pointer
+		// copy), not a fresh owner. Aliases must not be freed at scope exit —
+		// the original declaration owns the instance. Likewise, `var Elephant
+		// cur = list.at(i)` initializes from a method call (access node) that
+		// returns a BORROW — the instance is owned by the container, not by
+		// this variable. Such borrows must not be freed either. (Constructor
+		// calls and factory functions are `func_call` nodes, which transfer
+		// ownership — EXCEPT scan-detected borrow-returning functions like
+		// `box_at`, whose class return is a container reference the callee's
+		// owner frees.)
+		// An `access` that is an ownership-transferring method (`mv out T`,
+		// e.g. `list.pop()`) returns a fresh owned instance — it is NOT a borrow,
+		// so the variable genuinely owns it and must be freed at scope exit.
+		// Only treat a non-`owned_return` access as an alias/borrow.
+		const val_is_owned_return = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_func && !(!access_function_call_node_pool.at(node_pool.at((node_pool.at(node).value as int)).access).owned_return)
+		const val_is_borrowing_call = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call && !(!call_returns_borrow(mixed.node(node_pool.at(node).value)))
+		const val_is_class_alias = is_class_type_ && (((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && !(!dicts.has_id(
+			status_pool.at(status).class_vars,
+			node_pool.at((node_pool.at(node).value as int)).value_text,
+		))) || val_is_borrowing_call || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && !val_is_owned_return))
+		// A `var string x = "literal"` where x is later reassigned ONLY to
+		// borrowed values (e.g. `filename = init.args.at(1)`) must not strdup
+		// the literal: x never owns a heap value, so a pre-emptive copy would
+		// leak when the borrow branch isn't taken (auto_free can't tell at
+		// scope exit whether the borrow happened). Treat the initial literal
+		// like a borrow from the start — don't track it for free.
+		// A `const string x = "literal"` is likewise never reassigned, so its
+		// bare literal is never owned and must not be freed (freeing a string
+		// literal is an invalid free / crash). Treat const literals as
+		// borrow-only unconditionally.
+		const val_is_string_literal = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).length >= 2 && strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).starts_with("\"") && strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).ends_with("\"")
+		// A `var string t = obj.field` local reads a BORROW of the struct's
+		// storage — it must not be freed at scope exit, and a `return t` must
+		// strdup it (the caller frees every string return). Mark it borrow-only
+		// (mirrors the aarch64 backend, where a non-heap source is a borrow).
+		// Exception: a TUPLE-DESTRUCTURE binding (`var [a, n] = f()` lowers to
+		// `a = _tuple_dst._0`) TRANSFERS the tuple temp's normalized (heap)
+		// field — that binding owns its copy.
+		const field_access_target_name = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).target as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at((node_pool.at(node).value as int)).target as int)).value_text).copy() else -> "")
+		const val_is_field_access = !val_is_string_literal && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_field && !field_access_target_name.starts_with("_tuple")
+		const is_borrow_only_string = (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && val_is_string_literal && ((node_pool.at(node).declaration as int) == N_const || ((node_pool.at(node).declaration as int) == N_var && !(!dicts.has_id(
+			status_pool.at(status).c_borrow_only_strings,
+			node_pool.at(node).name,
+		))))
+		// A `mv`-out field read with a swap (`var s = mv p.name swap ""`)
+		// TRANSFERS a `mv` struct's uniformly-heap field to the binding —
+		// the binding owns it and the swap revalidates the field. Only a plain
+		// (non-mv) field read is a borrow, and a tuple/anon temp's field
+		// stays record/binding-based (the dedicated paths own it).
+		const move_swap_owner_type = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access -> type_from_value_node__build_c_type_from_value_node(node_pool.at((node_pool.at(node).value as int)).target) else -> 0)
+		const move_swap_owner_struct = (if has_name(type_pool.at(move_swap_owner_type).name) -> branching_join__find_2(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(move_swap_owner_type).name,
+		)) else -> 0)
+		const is_move_swap_field_string = (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(node).type_) != TRI_TRUE && node_extra_pool.at(node).swap_ != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && !(!node_shared_pool.at(node_pool.at(node).value).is_moved) && move_swap_owner_struct != 0 && owns_strings_uniformly(move_swap_owner_struct)
+		const is_borrow_field_string = !(!declaration_node_pool.at(node).is_lent_string) || ((type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && (node_pool.at(node).declaration as int) == N_var && val_is_field_access && !is_move_swap_field_string)
+		if is_borrow_only_string || is_borrow_field_string {
+			if status_pool.at(status).string_borrow_vars == 0 {
+				status_pool.edit(status).string_borrow_vars = dicts.new() as int32
+			}
+			const unused32 = dicts.add_id(
+				status_pool.at(status).string_borrow_vars,
+				node_pool.at(node).name,
+			)
+		}
+		if !val_is_class_alias && !is_borrow_only_string && !is_borrow_field_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE {
+			ints.push(status_pool.at(status).scoped_declarations, node)
+			// Track owned string vars in a set that persists across scope
+			// resets (unlike scoped_declarations). A reassignment inside a
+			// loop body (`s = s + "x"`) needs to know the outer `s` is an
+			// owned string so it can free the old value each iteration.
+			if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(node).type_) != TRI_TRUE {
+				if status_pool.at(status).owned_string_vars == 0 {
+					status_pool.edit(status).owned_string_vars = dicts.new() as int32
+				}
+				const unused33 = dicts.add_id(
+					status_pool.at(status).owned_string_vars,
+					node_pool.at(node).name,
+				)
+				// An owned string local carries a runtime "moved" flag (0 =
+				// owns, 1 = moved out) — the same conditional-move contract
+				// as the mv-struct flag below. A `return <local>` inside a
+				// branch transfers ownership ONLY on that path: the flag lets
+				// every other exit (sibling returns, break/continue, the
+				// fall-through tail) still reclaim the heap copy instead of
+				// the build-time frame splice dropping the free there (a
+				// local owning string conditionally returned leaked its
+				// allocation on the not-moved paths). Globals (module init)
+				// have no return path.
+				if !declaration_node_pool.at(node).is_module_init {
+					const flag2 = "_mv_owns_\{safe_name2}"
+					const more7 = mv_owns_flag_decl(flag2)
+					status_pool.edit(status).code += more7
+					if status_pool.at(status).c_mv_owns_flags == 0 {
+						status_pool.edit(status).c_mv_owns_flags = dicts.new() as int32
+					}
+					const unused34 = dicts.set_id(
+						status_pool.at(status).c_mv_owns_flags,
+						node_pool.at(node).name,
+						strs.place(flag2),
+					)
+				}
+			}
+			// An owning `mv` value-struct local carries a runtime "moved" flag
+			// (0 = owns, 1 = moved out). A CONDITIONAL move (inside a
+			// branch/loop) leaves the local owning its value on the not-taken
+			// path, so the scope-exit / return destroy is guarded on this flag
+			// (see c_mv_owns_flags) — otherwise that path leaked the struct's
+			// string fields (the `#init`-strdup'd default). Mirrors the
+			// aarch64 backend's mv_owns_flag.
+			// A global's is at file scope (utils/struct_global.ts).
+			if has_moved_flag(node, status) {
+				const global = (if declaration_node_pool.at(node).is_module_init -> dicts.get_id(
+					status_pool.at(status).struct_globals,
+					node_pool.at(node).name,
+				) else -> 0)
+				const flag3 = (if struct_global_pool.at(global).flag != 0 -> strs.text(struct_global_pool.at(global).flag).copy() else -> "_mv_owns_\{safe_name2}")
+				if global == 0 {
+					const more8 = mv_owns_flag_decl(flag3)
+					status_pool.edit(status).code += more8
+				}
+				if status_pool.at(status).c_mv_owns_flags == 0 {
+					status_pool.edit(status).c_mv_owns_flags = dicts.new() as int32
+				}
+				const unused35 = dicts.set_id(
+					status_pool.at(status).c_mv_owns_flags,
+					node_pool.at(node).name,
+					strs.place(flag3),
+				)
+			}
+		} else {
+			// Record this as an object-level alias (`var R q = p`): it does
+			// not own its current value until reassigned, so a later
+			// reassignment must NOT destroy the shared old instance (unlike a
+			// genuine owner, even one declared in an outer scope). This set
+			// persists across scope resets, so it survives loop bodies.
+			if status_pool.at(status).class_alias_vars == 0 {
+				status_pool.edit(status).class_alias_vars = dicts.new() as int32
+			}
+			const unused36 = dicts.add_id(
+				status_pool.at(status).class_alias_vars,
+				node_pool.at(node).name,
+			)
+			// A class alias gets a runtime ownership flag (mirrors aarch64's
+			// alias_owns_flag stack slot): an alias only owns its value after
+			// its first reassignment to a fresh instance, and inside a loop
+			// that decision is per-iteration, so it must be made at runtime.
+			// Also record the declaration frame so a reassignment registers
+			// the alias's scope-exit destroy in the scope that declared it
+			// (not a loop body it happens to be reassigned in).
+			if is_class_type_ {
+				if status_pool.at(status).c_alias_owns_flags == 0 {
+					status_pool.edit(status).c_alias_owns_flags = dicts.new() as int32
+				}
+				if !dicts.has_id(
+					status_pool.at(status).c_alias_owns_flags,
+					node_pool.at(node).name,
+				) {
+					const flag4 = "_alias_owns_\{safe_name2}"
+					const unused37 = dicts.set_id(
+						status_pool.at(status).c_alias_owns_flags,
+						node_pool.at(node).name,
+						strs.place(flag4),
+					)
+					status_pool.edit(status).code += "int \{flag4} = 0;\n"
+				}
+				if status_pool.at(status).alias_decl_frames == 0 {
+					status_pool.edit(status).alias_decl_frames = dicts.new() as int32
+				}
+				const unused38 = dicts.set_id(
+					status_pool.at(status).alias_decl_frames,
+					node_pool.at(node).name,
+					status_pool.at(status).scoped_declarations,
+				)
+			}
+			// Track the source variable as aliased so that a later
+			// reassignment of the source (`a = Box(99)`) does NOT eagerly
+			// free the old instance — the alias (`b`) still references it.
+			if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
+				const int src_name = node_pool.at((node_pool.at(node).value as int)).value_text
+				if dicts.has_id(status_pool.at(status).class_vars, src_name) {
+					if status_pool.at(status).aliased_class_sources == 0 {
+						status_pool.edit(status).aliased_class_sources = dicts.new() as int32
+					}
+					const unused39 = dicts.add_id(
+						status_pool.at(status).aliased_class_sources,
+						src_name,
+					)
+					// Record which alias declaration(s) point at this source, so
+					// a later reassignment of the source can transfer ownership
+					// of the old instance to the alias (freed once at scope exit).
+					if status_pool.at(status).class_alias_source_map == 0 {
+						status_pool.edit(status).class_alias_source_map = dicts.new() as int32
+					}
+					const list5 = (if keep(
+						ref kept4,
+						dicts.get_id(status_pool.at(status).class_alias_source_map, src_name),
+					) != 0 -> kept4 else -> ints.new())
+					ints.push(list5, node)
+					const unused40 = dicts.set_id(
+						status_pool.at(status).class_alias_source_map,
+						src_name,
+						list5,
+					)
+				}
+			}
+		}
+		// `var List b = mv a` (struct mv): ownership transfers from a to b.
+		// Remove the source `a` from whichever scope frame holds it (it may be
+		// declared in an OUTER scope when the declaration sits inside an
+		// if/loop branch) so it won't be destroyed at scope exit (b owns the
+		// data now). A base-bearing anon literal with a `mv` base (`var x =
+		// [ .. mv y, f = v ]`) transfers the same way — the base's bytes
+		// landed in the destination, so the donor must not be destroyed.
+		// A swap revalidates the source (`var string b = mv a swap ""`): the
+		// source stays registered (it now holds the replacement) instead of
+		// being spliced as a moved-out donor. Its auto-free is suppressed via
+		// `moved_string_vars` in the string branch below.
+		const move_swap_string_value = node_extra_pool.at(node).swap_ != 0 && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(node).type_) != TRI_TRUE
+		// A STRING donor (`var string? b = mv a`) defers the splice to the
+		// string branch below: it decides transfer-vs-dup from the donor's
+		// actual ownership. Splicing here assumed the pair transfers, but the
+		// dup path (a donor whose heap ownership the transfer predicate can't
+		// see — e.g. a concat-initialized local) then strdups from a donor
+		// whose scope-exit free was just suppressed — leaking the donor's
+		// bytes.
+		const moved_string_donor = (node_pool.at(node).declaration as int) == N_var && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && !(!node_shared_pool.at(node_pool.at(node).value).is_moved)
+		switch {
+			case (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && node_shared_pool.at(node_pool.at(node).value).is_moved && !is_class_type_ && !move_swap_string_value && !moved_string_donor {
+				// A donor that keeps a run-time "moved out" state stays declared,
+				// so a later reassignment (`prev = mv curr` after `const t = mv
+				// prev`) displaces nothing it no longer owns and its scope-exit
+				// free covers the new value: a heap array is cleared, a string
+				// pair's buffer is dropped (the new binding holds the copied
+				// pair), and a flagged mv struct sets its flag. Splicing instead
+				// made the reassignment free the buffer the new binding owns.
+				// So does a move on one path only: the other paths still own it.
+				const keeps = node_extra_pool.at(node_pool.at(node).value).donor_reinit || !(!owning_flagged_donor(
+					node_pool.at(node).value,
+					status,
+				))
+				if !keeps || !release_moved_donor(node, status) {
+					const unused41 = splice_decl_from_c_scopes(
+						status,
+						node_pool.at((node_pool.at(node).value as int)).value_text,
+					)
+				}
+				// A moved fixed array (`const m = mv a`, a pointer alias in C)
+				// takes over the element cleanup its source was registered for.
+				const int moved_source = node_pool.at((node_pool.at(node).value as int)).value_text
+				if type_is_array(node_pool.at(node).type_) == TRI_TRUE && dicts.has_id(
+					status_pool.at(status).stack_array_vars,
+					moved_source,
+				) {
+					const unused42 = dicts.add_id(
+						status_pool.at(status).stack_array_vars,
+						node_pool.at(node).name,
+					)
+					if status_pool.at(status).stack_array_lengths != 0 {
+						const unused43 = dicts.set_id(
+							status_pool.at(status).stack_array_lengths,
+							node_pool.at(node).name,
+							(if keep_some(
+								ref kept5,
+								strs.text(dicts.get_id(
+									status_pool.at(status).stack_array_lengths,
+									moved_source,
+								)),
+							) -> strs.place(kept5) else -> N_0),
+						)
+					}
+				}
+				// An `mv u = t` string declaration owns the transferred pair
+				// exclusively: record it so later `s = mv u` sites see the
+				// ownership the splice-based transfer carries (the bare-value
+				// initializer shape is invisible to the heap_strings-less
+				// predicate, which would then dup instead of transfer). A `const s =
+				// mv c` binding owns it the same way (without the record its
+				// scope-exit free was skipped — a leak).
+				if ((node_pool.at(node).declaration as int) == N_mv || (node_pool.at(node).declaration as int) == N_const) && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE {
+					if status_pool.at(status).heap_strings == 0 {
+						status_pool.edit(status).heap_strings = dicts.new() as int32
+					}
+					const unused44 = dicts.add_id(
+						status_pool.at(status).heap_strings,
+						node_pool.at(node).name,
+					)
+				}
+			}
+			case (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_anon_struct {
+				const int lit_base = anon_struct_node_pool.at((node_pool.at(node).value as int)).base
+				if (node_pool.at(lit_base).node_type as int) == N_value && node_shared_pool.at(lit_base).is_moved && !is_class_type_ {
+					const unused45 = splice_decl_from_c_scopes(
+						status,
+						node_pool.at(lit_base).value_text,
+					)
+				}
+			}
+		}
+		if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
+			if status_pool.at(status).variable_types == 0 {
+				status_pool.edit(status).variable_types = dicts.new() as int32
+			}
+			const unused46 = dicts.set_id(
+				status_pool.at(status).variable_types,
+				node_pool.at(node).name,
+				node_pool.at(node).type_,
+			)
+		}
+		if is_class_type_ {
+			// Track class-typed vars so build_access_node uses `->` and
+			// build_value_node does NOT emit `*` (the pointer IS the value).
+			if status_pool.at(status).class_vars == 0 {
+				status_pool.edit(status).class_vars = dicts.new() as int32
+			}
+			const unused47 = dicts.add_id(
+				status_pool.at(status).class_vars,
+				node_pool.at(node).name,
+			)
+			// When a class var captures the result of a call that also
+			// received a same-type class temporary as a non-mv arg (the
+			// hoisted `_param_N` for e.g. `Box(5)`), the callee may return
+			// that very instance (e.g. `return x ?? fallback`). Both the
+			// result var and the temporary would then point at one
+			// allocation and auto_free would double-free. The result var
+			// supersedes the temporary, so drop the temporary from
+			// scoped_declarations (shared decision with the aarch64 backend).
+			if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call {
+				consolidate_temp_anchors__build_c_build_declaration_node(
+					status,
+					node_pool.at(node).value,
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+				)
+			}
+		}
+		// An `int[]`/`int[N]`/literal-backed declaration is a fixed-size stack C
+		// array (e.g. `long nums[3] = {1, 2, 3}`). A heap `Array<T>` declaration
+		// (`is_array_heap`, e.g. `var Array<int> x = [2,4,6]`) is NOT a stack
+		// array — it materialises as a heap `struct Array_<T>*` buffer (handled
+		// by the literal/range heap path below). Any other initializer
+		// (e.g. Array.with(...) which returns a heap pointer) or no initializer
+		// at all is emitted as a pointer to the element type.
+		// A fixed-size local with no initializer (`var int[3] a`) is a
+		// zeroed stack array too (it used to be an uninitialized pointer).
+		const is_zeroed_stack_array = node_pool.at(node).value == 0 && (type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_stack_array && type_pool.at((node_pool.at(node).type_ as int)).elem == 0 && type_is_view(node_pool.at(node).type_) != TRI_TRUE && !type_pool.at(node_pool.at(node).type_).is_ref && !type_pool.at(node_pool.at(node).type_).is_nullable_array && (node_pool.at((type_pool.at((node_pool.at(node).type_ as int)).length as int)).node_type as int) == N_value && regexes.test(
+			regex(25, "^\\d+$", ""),
+			strs.text(node_pool.at((type_pool.at((node_pool.at(node).type_ as int)).length as int)).value_text),
+		)
+		const is_stack_array = (type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_stack_array && !declaration_node_pool.at(node).is_heap_array_literal && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_array || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_range || is_zeroed_stack_array)
+		// Array from a function call (e.g. `var Box[] r = make_arr()`) is a
+		// heap-allocated Array_<T> buffer pointer — not a stack C array. Only
+		// apply this for function-call initializers; declarations with no value
+		// or other initializer types fall through to the generic pointer path.
+		// Note: a stack array is identified by `is_stack_array` (initializer is
+		// an `array`/`range` literal) — not by the presence of a `length`, since
+		// `Array.with(v, LITERAL_N)` also carries a compile-time length but is
+		// still heap-allocated.
+		const is_heap_array_from_call = type_is_array(node_pool.at(node).type_) == TRI_TRUE && !is_stack_array && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_func) || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_op && !(!(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at((node_pool.at(node).value as int)).operator_func as int)).struct_name != 0 && strs.text(struct_name_func_name_mangled_name_rec_pool.at((node_extra_pool.at((node_pool.at(node).value as int)).operator_func as int)).struct_name).starts_with("Array")))) || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && !(!node_shared_pool.at(node_pool.at(node).value).is_moved) && (type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_heap_array))
+		const is_null_init = node_pool.at(node).value == 0 || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_null)
+		switch {
+			case ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_op && operation_node_pool.at(node_pool.at(node).value).null_array_coalesce) || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_null_access && type_pool.at(node_pool.at(node).type_).is_nullable_array) {
+				// A borrowed `xs ?? fallback` temp (never freed: transferred), or
+				// an array-valued chain (`xs?.copy()` owned and freed null-guarded;
+				// `p?.xs` borrowed and transferred).
+				const more9 = "struct Array_\{mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))}* \{safe_name2}"
+				status_pool.edit(status).code += more9
+				if status_pool.at(status).heap_array_vars == 0 {
+					status_pool.edit(status).heap_array_vars = dicts.new() as int32
+				}
+				const unused48 = dicts.add_id(
+					status_pool.at(status).heap_array_vars,
+					node_pool.at(node).name,
+				)
+			}
+			case type_pool.at(node_pool.at(node).type_).is_nullable_array && is_null_init {
+				// `var Array<int>? x = null`: an owned heap-array slot that starts
+				// as the null pointer (stores free the displaced buffer; the
+				// scope-exit free is null-guarded).
+				const more10 = "struct Array_\{mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))}* \{safe_name2} = 0"
+				status_pool.edit(status).code += more10
+				if status_pool.at(status).heap_array_vars == 0 {
+					status_pool.edit(status).heap_array_vars = dicts.new() as int32
+				}
+				const unused49 = dicts.add_id(
+					status_pool.at(status).heap_array_vars,
+					node_pool.at(node).name,
+				)
+				return
+			}
+			case is_heap_array_from_call || ((type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_heap_array && type_pool.at((node_pool.at(node).type_ as int)).elem == 0 && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_match || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_switch || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_if)) {
+				const more11 = "struct Array_\{mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))}* \{safe_name2}"
+				status_pool.edit(status).code += more11
+				// A `ref out` call lends the owner's buffer: the binding borrows
+				// it, so scope exit frees nothing (the owner frees it).
+				if !call_returns_borrow(mixed.node(node_pool.at(node).value)) {
+					if status_pool.at(status).heap_array_vars == 0 {
+						status_pool.edit(status).heap_array_vars = dicts.new() as int32
+					}
+					const unused50 = dicts.add_id(
+						status_pool.at(status).heap_array_vars,
+						node_pool.at(node).name,
+					)
+				}
+			}
+			case declaration_node_pool.at(node).is_heap_array_literal || declaration_node_pool.at(node).is_heap_array_copy || ((type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_heap_array && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_array || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_range)) {
+				// A hoisted array-literal/range/stack-var copy temp bound to a heap
+				// `Array<T>` param (see check_function_call): the temp must be a heap
+				// `struct Array_<T>*` buffer so the promoted param's
+				// `.length`/`.at`/`.set`/iteration dispatch through the Array_<T>
+				// methods. Register it in `heap_array_vars` so auto_free frees the
+				// buffer (and its mv elements) at scope exit. The malloc +
+				// header + element copies are emitted with the initializer below.
+				// (A static literal is read the same way; auto_free skips it.)
+				const more12 = "struct Array_\{mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))}* \{safe_name2}"
+				status_pool.edit(status).code += more12
+				if status_pool.at(status).heap_array_vars == 0 {
+					status_pool.edit(status).heap_array_vars = dicts.new() as int32
+				}
+				const unused51 = dicts.add_id(
+					status_pool.at(status).heap_array_vars,
+					node_pool.at(node).name,
+				)
+			}
+			case type_is_array(node_pool.at(node).type_) == TRI_TRUE && type_pool.at((node_pool.at(node).type_ as int)).elem != 0 {
+				// A NESTED array declared from a non-literal, non-call initializer
+				// (`var g2 = mv g`, a row transferred out of an outer array): the
+				// value is the heap outer-buffer POINTER (`struct Array_<T>*` — its
+				// slots are row pointers), so the declaration is a plain pointer.
+				// Ownership follows the initializer (an `mv` transfer re-registers
+				// the donor's cleanup as skipped), so no unconditional
+				// `heap_array_vars` registration here — the moved-stamp gates the
+				// heap walk below.
+				const more13 = "struct Array_\{mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))}* \{safe_name2}"
+				status_pool.edit(status).code += more13
+			}
+			case (type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_heap_array && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_field {
+				// A borrowed `Array<T>` field read (`const a = w.value`, a
+				// generic's unwrapped `T` of an array type argument): the field
+				// holds the heap `struct Array_<T>*` buffer, and the binding
+				// borrows it (the owner frees it) — no `heap_array_vars` entry.
+				// (Ahead of the struct arms: the array is named by its element.)
+				const more14 = "struct Array_\{mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))}* \{safe_name2}"
+				status_pool.edit(status).code += more14
+			}
+			case is_class_type_ {
+				if declaration_node_pool.at(node).is_module_init {
+					// A root-scope class global: the DEFINITION lives at file scope
+					// (build_block_node's root scan put it in the header preamble),
+					// so other functions' reads resolve. The spliced prologue
+					// emission is the initializer ASSIGNMENT — a main-local
+					// `struct X *g = ...` copy would shadow the global and leave
+					// every other function's read undeclared (BUGS.md #5). A
+					// no-initializer global is explicitly nulled (the reassign
+					// paths free the displaced pointer, which must see NULL).
+					status_pool.edit(status).code += (if node_pool.at(node).value != 0 -> "\{safe_name2}" else -> "\{safe_name2} = (void *)0")
+				} else {
+					status_pool.edit(status).code += "struct \{mono_name} *\{safe_name2}"
+				}
+			}
+			case has_text(concrete_struct_name) {
+				// Carry the concrete backing on the declaration so COPIES of this
+				// slot (`var Rule r3 = r2`) resolve the same struct.
+				declaration_node_pool.edit(node).trait_concrete_struct = strs.place(concrete_struct_name) as int32
+				status_pool.edit(status).code += "struct \{concrete_struct_name} \{safe_name2}"
+			}
+			case mono_struct != 0 {
+				// STRUCT_PLAN_3 Phase R tranche 3: a mv-struct GLOBAL's
+				// definition lives at file scope (build_block_node's root scan put
+				// the inline value in the header preamble), so other functions'
+				// reads resolve — the same BUGS.md #5 shape as the class arm, with
+				// the value-struct storage. The spliced prologue emission is the
+				// initializer ASSIGNMENT (the constructor runs through `&name`).
+				if declaration_node_pool.at(node).is_module_init {
+					status_pool.edit(status).code += "\{safe_name2}"
+				} else {
+					status_pool.edit(status).code += "struct \{mono_name} \{safe_name2}"
+				}
+			}
+			case type_is_view(node_pool.at(node).type_) == TRI_TRUE {
+				// A `view T` local is a non-mv (ptr, len) slice on the stack.
+				// It borrows from its source and is never auto-freed.
+				status_pool.edit(status).code += "nomen_view \{safe_name2}"
+			}
+			case type_is_array(node_pool.at(node).type_) == TRI_TRUE && !is_stack_array {
+				const more15 = "\{array_elem_c_type(node_pool.at(node).type_)} *\{safe_name2}"
+				status_pool.edit(status).code += more15
+				// A heap array emitted as a plain `T*` pointer (e.g. from
+				// `Array.with(v, n)`, whose inferred type carries a runtime length
+				// so it doesn't take the struct-header path above) is still
+				// malloc'd and must be freed at scope exit. Register it for a plain
+				// `free()`. Only do this when the initializer is a call (owned heap
+				// result), not a borrow/reference.
+				const is_call_init = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_func)
+				if is_call_init {
+					if status_pool.at(status).heap_array_vars == 0 {
+						status_pool.edit(status).heap_array_vars = dicts.new() as int32
+					}
+					const unused52 = dicts.add_id(
+						status_pool.at(status).heap_array_vars,
+						node_pool.at(node).name,
+					)
+				}
+			}
+			case _ {
+				const more16 = "\{(if is_stack_array -> array_elem_c_type(node_pool.at(node).type_) else -> c_type(strs.text(type_pool.at((node_pool.at(node).type_ as int)).name)))} \{safe_name2}"
+				status_pool.edit(status).code += more16
+				// A no-initializer string local zero-initializes its pair: the
+				// reassign paths free the displaced `.ptr` eagerly, which must see
+				// NULL (a valid no-op free), never stack garbage.
+				if node_pool.at(node).value == 0 && !is_stack_array && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE {
+					status_pool.edit(status).code += " = {0, 0}"
+				}
+			}
+		}
+		if is_stack_array {
+			status_pool.edit(status).code += "["
+			if type_pool.at((node_pool.at(node).type_ as int)).length != 0 {
+				build_node(type_pool.at((node_pool.at(node).type_ as int)).length, status)
+			} else {
+				// Empty typed array with no initializer — emit a placeholder
+				// size so the C declaration is valid (the variable is unused).
+				status_pool.edit(status).code += "1"
+			}
+			status_pool.edit(status).code += "]"
+			if is_zeroed_stack_array {
+				status_pool.edit(status).code += " = {0}"
+			}
+		}
+		// Register stack (fixed-size) C arrays whose elements own heap data
+		// (string / class / struct needing destroy) so build_auto_free frees
+		// each element at scope exit. The backing array itself is not malloc'd,
+		// but each element was. The declaration above already emitted the
+		// correct C form (`char*`, `struct Box*`, or a primitive `long`).
+		if is_stack_array {
+			const int elem_name = type_pool.at((node_pool.at(node).type_ as int)).name
+			const elem_struct2 = structs_named(
+				status_pool.at(status).structs,
+				elem_name,
+			).at_or(0, 0)
+			const elem_is_class = !(!node_extra_pool.at(elem_struct2).is_class)
+			const elem_is_string = elem_name == N_string
+			const elem_struct_needs_destroy = !elem_is_class && !elem_is_string && has_string_fields__find(structs_named(
+				status_pool.at(status).structs,
+				elem_name,
+			)) != 0 && struct_needs_destroy_by_name(elem_name, status)
+			if elem_is_string || elem_is_class || elem_struct_needs_destroy {
+				if status_pool.at(status).stack_array_vars == 0 {
+					status_pool.edit(status).stack_array_vars = dicts.new() as int32
+				}
+				const unused53 = dicts.add_id(
+					status_pool.at(status).stack_array_vars,
+					node_pool.at(node).name,
+				)
+				if status_pool.at(status).stack_array_lengths == 0 {
+					status_pool.edit(status).stack_array_lengths = dicts.new() as int32
+				}
+				// Capture the element-count expression text. `node.type.length`
+				// is set for array-literal-backed stack arrays (e.g. the `3` in
+				// `char* parts[3L]`); if absent, fall back to the value count.
+				var len_text = "0"
+				switch {
+					case type_pool.at((node_pool.at(node).type_ as int)).length != 0 {
+						const saved2 = begin_code_scratch(status)
+						build_node(type_pool.at((node_pool.at(node).type_ as int)).length, status)
+						len_text = end_code_scratch(status, mv saved2)
+					}
+					case (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_array {
+						len_text = "\{ints.length(array_values_node_pool.at((node_pool.at(node).value as int)).values)}"
+					}
+				}
+				const unused54 = dicts.set_id(
+					status_pool.at(status).stack_array_lengths,
+					node_pool.at(node).name,
+					strs.place(len_text),
+				)
+			}
+		}
+		// Nullable struct value-type / nullable scalar local: the value is
+		// stored normally (above), and a companion `<name>_has` flag tracks
+		// nullness. Handle initialization here and skip the generic
+		// `= value` path below.
+		if is_nullable_struct_type(
+			node_pool.at(node).type_,
+			status,
+		) || is_nullable_scalar_type(node_pool.at(node).type_, status) {
+			const flag5 = has_flag_name(safe_name2)
+			const is_null_ = node_pool.at(node).value == 0 || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_null)
+			// FILE SCOPE: statics are zero-initialized, so `= 0` / no
+			// initializer is already null. A non-null literal initializer
+			// (the root pre-pass keeps only literal-initialized declarations
+			// at file scope) lands on the VALUE slot declaration above — the
+			// generic `= value` path would otherwise append onto the flag
+			// declaration — and the flag is statically 1.
+			if status_pool.at(status).current_function == 0 && is_nullable_scalar_type(
+				node_pool.at(node).type_,
+				status,
+			) {
+				if is_null_ {
+					status_pool.edit(status).code += ";\nunsigned char \{flag5} = 0"
+					return
+				}
+				status_pool.edit(status).code += " = "
+				emit_init_value(node_pool.at(node).value, nir_init, status)
+				status_pool.edit(status).code += ";\nunsigned char \{flag5} = 1"
+				return
+			}
+			// IN FUNCTION: the flag starts 0 and the value (when present) is
+			// written with its companion flag below.
+			// (A file-scope one is defined there already.)
+			const text_1391 = ";\n\{(if declaration_node_pool.at(node).is_module_init -> "" else -> "unsigned char ")}\{flag5} = 0"
+			status_pool.edit(status).code += text_1391
+			if node_pool.at(node).value != 0 && !is_null_ {
+				// A nullable function-call initializer
+				// (`var T? x = f(...)`, T a struct or scalar) writes both
+				// the value AND the null/non-null flag through the hidden
+				// `_ret_has` out-param — set
+				// status.current_nullable_call_flag so
+				// build_function_call_node forwards `&<flag>` and the
+				// callee writes the real null/non-null bit into it. Skip
+				// the unconditional `<flag> = 1` otherwise. A nullable
+				// CHAIN initializer (`var s = p?.score`) uses the same
+				// protocol: the chain's statement-expression writes the
+				// flag from its own hop tests.
+				const call_ret = call_result_type(node_pool.at(node).value)
+				const value_is_nullable_call = (call_ret != 0 && (is_nullable_struct_type(
+					call_ret,
+					status,
+				) || is_nullable_scalar_type(call_ret, status))) || has_null_chain(node_pool.at(node).value)
+				status_pool.edit(status).code += ";\n\{safe_name2} = "
+				if value_is_nullable_call {
+					const int old = status_pool.at(status).current_nullable_call_flag
+					status_pool.edit(status).current_nullable_call_flag = strs.place(flag5) as int32
+					emit_init_value(node_pool.at(node).value, nir_init, status)
+					status_pool.edit(status).current_nullable_call_flag = old as int32
+					// The callee's return-boundary normalization made the
+					// returned struct's string fields uniformly heap-owned —
+					// record them so scope exit frees them (flag-guarded in
+					// auto_free: the null path leaves the value bytes
+					// uninitialized). Mirrors the aarch64 sret branch.
+					// A container borrow (`list.at_or_null(i)` over owning
+					// elements) returns the slot's bytes, strings included:
+					// detach them (flag-guarded) so the binding's scope-exit
+					// destroy frees its own copies, as a non-nullable `at`
+					// binding does.
+					const borrow_init = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access -> (node_pool.at((node_pool.at(node).value as int)).access as int) else -> 0)
+					const borrowed_struct = (if (node_pool.at(borrow_init).node_type as int) == N_access_func && call_returns_borrow(mixed.node(node_pool.at(node).value)) -> resolve_struct_type(
+						node_pool.at(node).type_,
+						status,
+					) else -> 0)
+					switch {
+						case borrowed_struct != 0 && !node_extra_pool.at(borrowed_struct).is_class && owns_strings_uniformly(borrowed_struct) && !is_pure_borrow_element_load(
+							node,
+							status,
+						) {
+							status_pool.edit(status).code += ";\n"
+							const list6 = borrow_string_dup_lines(
+								borrowed_struct,
+								"",
+								safe_name2,
+								status,
+								flag5,
+							)
+							var i12 = 0
+							while i12 < strs.length(list6); i12 += 1 {
+								const line = strs.at(list6, i12).copy()
+								status_pool.edit(status).code += line
+							}
+						}
+						case borrowed_struct == 0 || !is_pure_borrow_element_load(node, status) {
+							record_call_init_string_fields(node, status)
+						}
+					}
+				} else {
+					const rhs_flag = nullable_value_flag_expr(node_pool.at(node).value, status)
+					emit_init_value(node_pool.at(node).value, nir_init, status)
+					const text_1441 = ";\n\{flag5} = \{(if rhs_flag != NO_STR -> rhs_flag.copy() else -> "1")}"
+					status_pool.edit(status).code += text_1441
+				}
+			}
+			return
+		}
+		if node_pool.at(node).value != 0 {
+			// A hoisted array-literal/range temp bound to a heap `Array<T>`
+			// param, or a heap `Array<T>` declared directly with a literal/range
+			// initializer (`var Array<int> x = [2,4,6]`): materialise a heap
+			// `struct Array_<T>*` buffer (header + inline data) and copy the
+			// literal's/range's elements in. `build_array_values_node`
+			// strdup's string-literal elements, so each slot owns a heap copy
+			// that auto_free reclaims at scope exit — matching how
+			// `Array<T>.with`/`set` and stack string arrays are handled.
+			const is_heap_literal_init = declaration_node_pool.at(node).is_heap_array_literal || ((type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_heap_array && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_array || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_range))
+			if is_heap_literal_init && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_array {
+				const int arr = node_pool.at(node).value
+				const elem_name2 = strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).copy()
+				// A NESTED array's slots are row POINTERS (`struct Array_<T>*`)
+				// — the same 8-byte stride as scalars on every supported
+				// target, so the buffer shape matches `struct Array_<T>` and
+				// the brace list memcpy's the hoisted row temps' pointer values.
+				const elem_c2 = (if type_pool.at((node_pool.at(node).type_ as int)).elem != 0 -> array_elem_c_type(node_pool.at(node).type_) else -> heap_elem_c_type(
+					elem_name2,
+					status,
+				))
+				const count_ = ints.length(array_values_node_pool.at(arr).values)
+				if declaration_node_pool.at(node).is_static_array_literal {
+					// Static data in the heap-array layout (the header, then
+					// the elements), laid out once and never freed.
+					status_pool.edit(status).code += " = ({ static const struct { struct Array_\{elem_name2} _h; \{elem_c2} _d[\{count_}L]; } _static_\{safe_name2} = { { ._vt = 0, .length = \{count_}L }, "
+					build_array_values_node(arr, status, nir_array_elements(nir_init, arr))
+					status_pool.edit(status).code += " }; (struct Array_\{elem_name2}*)&_static_\{safe_name2}; });\n"
+					return
+				}
+				status_pool.edit(status).code += ";\n"
+				const more17 = array_buffer_c(node, safe_name2, elem_name2, "\{count_}L", elem_c2)
+				status_pool.edit(status).code += more17
+				status_pool.edit(status).code += "\{safe_name2}->_vt = 0;\n"
+				status_pool.edit(status).code += "\{safe_name2}->length = \{count_}L;\n"
+				status_pool.edit(status).code += "memcpy((char *)\{safe_name2} + sizeof(struct Array_\{elem_name2}), (\{elem_c2}[])"
+				build_array_values_node(arr, status, nir_array_elements(nir_init, arr))
+				status_pool.edit(status).code += ", \{count_}L * sizeof(\{elem_c2}));\n"
+				return
+			}
+			if is_heap_literal_init && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_range {
+				const int range = node_pool.at(node).value
+				const elem_name3 = strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).copy()
+				const elem_c3 = heap_elem_c_type(elem_name3, status)
+				const count_2 = range_count_c(range)
+				status_pool.edit(status).code += ";\n"
+				const more18 = array_buffer_c(node, safe_name2, elem_name3, "\{count_2}L", elem_c3)
+				status_pool.edit(status).code += more18
+				status_pool.edit(status).code += "\{safe_name2}->_vt = 0;\n"
+				status_pool.edit(status).code += "\{safe_name2}->length = \{count_2}L;\n"
+				status_pool.edit(status).code += "memcpy((char *)\{safe_name2} + sizeof(struct Array_\{elem_name3}), (\{elem_c3}[])"
+				build_range_node(range, status)
+				status_pool.edit(status).code += ", \{count_2}L * sizeof(\{elem_c3}));\n"
+				return
+			}
+			// A hoisted COPY temp for a stack-array variable arg bound to a
+			// heap `Array<T>` param: materialise a heap buffer and copy the
+			// source stack array's inline elements in. String elements are
+			// strdup'd so the copy owns its own heap copies (the source's
+			// stack-array cleanup frees its own) — no double-free. Class
+			// elements are never copied (see is_heap_array_var_copy).
+			if declaration_node_pool.at(node).is_heap_array_copy && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
+				const int src = node_pool.at(node).value
+				const src_name2 = strs.text(node_pool.at(src).value_text).copy()
+				const src_type2 = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)
+				const int elem_name4_place = type_pool.at((node_pool.at(node).type_ as int)).name
+				const elem_name4 = strs.text(elem_name4_place).copy()
+				const elem_c4 = heap_elem_c_type(elem_name4, status)
+				const count_3 = (if type_pool.at(src_type2).length != 0 -> digits_value(
+					(if has_name(node_pool.at((type_pool.at(src_type2).length as int)).value_text) -> strs.text(node_pool.at((type_pool.at(src_type2).length as int)).value_text).copy() else -> "0"),
+					0,
+				) else -> 0)
+				status_pool.edit(status).code += ";\n"
+				const more19 = array_buffer_c(node, safe_name2, elem_name4, "\{count_3}L", elem_c4)
+				status_pool.edit(status).code += more19
+				status_pool.edit(status).code += "\{safe_name2}->_vt = 0;\n"
+				status_pool.edit(status).code += "\{safe_name2}->length = \{count_3}L;\n"
+				switch {
+					case type_pool.at((node_pool.at(node).type_ as int)).elem != 0 {
+						// A NESTED source is a heap outer-buffer POINTER: its
+						// row-pointer slots sit past the length header. The copy is
+						// the raw-array borrow convention — the outer slots are
+						// copied, rows are shared (`.set` through a plain nested
+						// param writes the caller's rows, exactly like a raw `T[]`
+						// param's inline stores).
+						status_pool.edit(status).code += "memcpy((char *)\{safe_name2} + sizeof(struct Array_\{elem_name4}), (struct Array_\{elem_name4} **)((char *)\{src_name2} + sizeof(struct Array_\{elem_name4})), \{count_3}L * sizeof(struct Array_\{elem_name4} *));\n"
+					}
+					case elem_name4_place == N_string {
+						status_pool.edit(status).code += "{ nomen_string* _dst = (nomen_string*)((char *)\{safe_name2} + sizeof(struct Array_string)); nomen_string* _src = \{src_name2}; for (long long _i = 0; _i < \{count_3}L; _i++) { _dst[_i] = nomen_str_dup(_src[_i]); } }\n"
+					}
+					case _ {
+						status_pool.edit(status).code += "memcpy((char *)\{safe_name2} + sizeof(struct Array_\{elem_name4}), \{src_name2}, \{count_3}L * sizeof(\{elem_c4}));\n"
+					}
+				}
+				return
+			}
+			// TODO: This should be in more places?? Or apply to more nodes?? Probably
+			// in build_node -- if it's a returning node??
+			switch {
+				case (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_if || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_match || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_switch {
+					// Zero-initialized: a `return` inside a branch exits before the
+					// join is stored, and its cleanup frees this variable.
+					status_pool.edit(status).code += " = {0};\n"
+					const int old_return_assign3 = status_pool.at(status).return_assign
+					status_pool.edit(status).return_assign = strs.place(safe_name2) as int32
+					// Mixed string-join ownership normalization: when the join's
+					// branches mix owned heap producers (interpolation/concat/
+					// string-returning call) with non-owned values (literals,
+					// variables, borrows), the inferred type may claim `static`
+					// (the literal branch wins the is_static merge), so auto_free
+					// would skip the variable and the owned branch's heap result
+					// leaks. Flag the branch builds so every non-owned branch value
+					// is strdup'd into an owned copy (build_let_node), and record
+					// the variable as an owned string so auto_free frees it once at
+					// scope exit. All-literal and all-owned joins are unchanged.
+					const join_is_string = (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE
+					const any_branch_owned = join_is_string && (build_function_return__some(
+						collect_expression_branch_values(mixed.node(node_pool.at(node).value)),
+						status,
+					) || match_arms_alias_payload_yields(mixed.node(node_pool.at(node).value)))
+					const old_join_owned = tri(status_pool.at(status).join_needs_owned_string)
+					switch {
+						case any_branch_owned {
+							status_pool.edit(status).join_needs_owned_string = true
+							if status_pool.at(status).string_join_owned_vars == 0 {
+								status_pool.edit(status).string_join_owned_vars = dicts.new() as int32
+							}
+							const unused55 = dicts.add_id(
+								status_pool.at(status).string_join_owned_vars,
+								node_pool.at(node).name,
+							)
+						}
+						case join_is_string && !type_pool.at(node_pool.at(node).type_).is_static {
+							// Every branch lends a string something else owns.
+							const unused56 = dicts.add_id(
+								(if status_pool.at(status).string_borrow_vars != 0 -> (status_pool.at(status).string_borrow_vars as int) else -> keep_id(
+									ref status_pool.edit(status).string_borrow_vars,
+									dicts.new(),
+								)),
+								node_pool.at(node).name,
+							)
+						}
+					}
+					const int old_tuple_join = status_pool.at(status).tuple_join_owned
+					const tuple_fields = tuple_local_owned_fields(node, status)
+					if tuple_fields != 0 {
+						status_pool.edit(status).tuple_join_owned = make_target_fields_struct_rec_target_fields(
+							target = strs.place(safe_name2),
+							fields = tuple_fields,
+						) as int32
+					}
+					build_node(node_pool.at(node).value, status)
+					status_pool.edit(status).tuple_join_owned = old_tuple_join as int32
+					status_pool.edit(status).join_needs_owned_string = old_join_owned == TRI_TRUE
+					status_pool.edit(status).return_assign = old_return_assign3 as int32
+				}
+				case (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_null && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE {
+					// A `null` initializer for a string local zero-initializes the
+					// pair — the same treatment as a no-initializer string (the
+					// checker only accepts `null` for a nullable type, so `.ptr`
+					// is NULL and every free stays a valid no-op). A bare `0`
+					// would be a C type error: nomen_string is a struct.
+					status_pool.edit(status).code += " = {0, 0}"
+				}
+				case _ {
+					status_pool.edit(status).code += " = "
+					// A FILE-SCOPE fixed-size `string[]` literal must initialize
+					// STATICALLY: `nomen_str_dup` calls are rejected in a static
+					// initializer. Flag the array-values emission so string
+					// literals lower to constant `{ ptr, len }` pairs (globals
+					// own nothing and have no scope exit to free them).
+					const static_string_array = is_stack_array && status_pool.at(status).current_function == 0 && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string
+					status_pool.edit(status).static_string_array_inits = static_string_array
+					// A `var string` declared with a string literal must own a
+					// heap-allocated copy: auto_free will free it at scope exit, and
+					// freeing a string literal crashes. Emit strdup() (and bump the
+					// audit counter) so the literal becomes heap-owned.
+					// Likewise, `var string t = s` where `s` is another owned
+					// (heap) string in this scope must strdup — otherwise `t` and
+					// `s` would alias the same heap block and auto_free would
+					// double-free it. Each owned string var must have its own copy.
+					// Matches the aarch64 backend's `is_heap_alias` strdup.
+					const int val_node = node_pool.at(node).value
+					const val_is_string_literal2 = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && strs.text(node_pool.at(val_node).value_text).length >= 2 && strs.text(node_pool.at(val_node).value_text).starts_with("\"") && strs.text(node_pool.at(val_node).value_text).ends_with("\"")
+					const val_is_heap_string_var = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && !val_is_string_literal2 && (build_declaration__find_5(
+						status_pool.at(status).scoped_declarations,
+						val_node,
+					) != 0 || find_decl_in_c_scopes(status, node_pool.at(val_node).value_text) == 0)
+					// A `string` declaration initialized from a VIEW value
+					// (`const string s = v`, incl. a hoisted interpolation
+					// `_param_N = v`) materializes an OWNED heap copy bounded by
+					// the view's len — never an alias of the source buffer and
+					// never a strlen-past-the-end copy. The malloc'd result is
+					// reclaimed at scope exit (auto_free treats view-initialized
+					// string decls as heap-owned).
+					switch {
+						case type_is_view(node_pool.at(node).type_) == TRI_TRUE && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && !is_view_value(
+							node_pool.at(node).value,
+							status,
+						) {
+							// `view string name = "text"`: a borrow of the literal's bytes.
+							c_view_string_arg(node_pool.at(node).value, status)
+						}
+						case (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && is_view_value(
+							node_pool.at(node).value,
+							status,
+						) {
+							c_materialize_view_string(node_pool.at(node).value, status)
+						}
+						case (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE && (is_string_borrow__build_common_string_return_analysis(node_pool.at(node).value) || declaration_node_pool.at(node).force_owned_string) && !(!dicts.has_id(
+							status_pool.at(status).force_heap_strings,
+							node_pool.at(node).name,
+						)) {
+							// Borrow-INITIALIZED assignee that the force-heap scan proved
+							// will later receive a heap value (`b = <borrow>` now, `b = t`
+							// somewhere later): the reassign free and the scope-exit free
+							// are emitted unconditionally, so `b` must own heap on EVERY
+							// path — strdup the borrow into an owned copy at birth. Record
+							// the decl so auto_free's borrow test (`is_string_borrow(init)`)
+							// doesn't skip the now-owned copy.
+							status_pool.edit(status).code += "nomen_str_dup("
+							emit_init_value(node_pool.at(node).value, nir_init, status)
+							status_pool.edit(status).code += ")"
+							if status_pool.at(status).c_owned_borrow_inits == 0 {
+								status_pool.edit(status).c_owned_borrow_inits = dicts.new() as int32
+							}
+							const unused57 = dicts.add_id(
+								status_pool.at(status).c_owned_borrow_inits,
+								node,
+							)
+							if status_pool.at(status).heap_strings == 0 {
+								status_pool.edit(status).heap_strings = dicts.new() as int32
+							}
+							const unused58 = dicts.add_id(
+								status_pool.at(status).heap_strings,
+								node_pool.at(node).name,
+							)
+						}
+						case (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_op && (operation_node_pool.at((node_pool.at(node).value as int)).op as int) == N_982 {
+							// `var s = r !! "fb"` (ERRORS_PLAN): the coalesce is an
+							// OWNED fresh string by construction — the alias arms
+							// strdup, the producer arms transfer — so emit it as-is
+							// and record the binding as heap-owned (the scope-exit
+							// free fires). No extra strdup: the opaque statement
+							// expression already yields exactly one owner, and the
+							// generic string shapes above cannot classify it.
+							emit_init_value(node_pool.at(node).value, nir_init, status)
+							if status_pool.at(status).heap_strings == 0 {
+								status_pool.edit(status).heap_strings = dicts.new() as int32
+							}
+							const unused59 = dicts.add_id(
+								status_pool.at(status).heap_strings,
+								node_pool.at(node).name,
+							)
+						}
+						case (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE && has_null_chain(node_pool.at(node).value) {
+							// `var s = p?.nickname` (nullable chaining): the chain is
+							// an OWNED-or-NULL string by construction — the guarded
+							// value arm strdup's (a producer transfers), the null arm
+							// is the fat zero pair (a valid free no-op). Emit as-is
+							// and record the binding as heap-owned, mirroring the
+							// `!!` shape: the opaque statement expression already
+							// yields exactly one owner, and the generic string shapes
+							// above cannot classify it.
+							emit_init_value(node_pool.at(node).value, nir_init, status)
+							if status_pool.at(status).heap_strings == 0 {
+								status_pool.edit(status).heap_strings = dicts.new() as int32
+							}
+							const unused60 = dicts.add_id(
+								status_pool.at(status).heap_strings,
+								node_pool.at(node).name,
+							)
+						}
+						case (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_op && (operation_node_pool.at((node_pool.at(node).value as int)).op as int) == N_1057 {
+							// `var s = p ?? "fb"` (nullable coalesce, no chain): the
+							// coalesce is an OWNED string by construction — a
+							// producer arm (a call) transfers its fresh buffer, an
+							// alias arm (a variable read, a literal) is dup'd into an
+							// independently owned copy, on both arms. Emit as-is and
+							// record the binding as heap-owned, mirroring the `!!`
+							// shape above: the opaque statement expression already
+							// yields exactly one owner, and dup'ing it here would
+							// leak the producer arm's transferred buffer.
+							emit_init_value(node_pool.at(node).value, nir_init, status)
+							if status_pool.at(status).heap_strings == 0 {
+								status_pool.edit(status).heap_strings = dicts.new() as int32
+							}
+							const unused61 = dicts.add_id(
+								status_pool.at(status).heap_strings,
+								node_pool.at(node).name,
+							)
+						}
+						case (node_pool.at(node).declaration as int) == N_var && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE && (val_is_string_literal2 || val_is_heap_string_var) && !is_borrow_only_string {
+							// Move-on-last-use (STRING_PLAN tranche 4): when the pass
+							// proved the heap-string source is never read or written
+							// again, transfer the pair instead of strdup'ing — the
+							// source's auto-free is suppressed via moved_string_vars so
+							// exactly one owner frees the bytes. The source must be an
+							// OWNED string: a borrow-initialized source (`arr.at(i)`)
+							// owns nothing, and freeing the transferred alias would
+							// release container memory.
+							const source_dec = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value -> build_declaration__find_6(
+								status_pool.at(status).scoped_declarations,
+								node,
+							) else -> 0)
+							const source_is_owned = source_dec != 0 && !is_string_borrow__build_common_string_return_analysis(node_pool.at(source_dec).value) && !dicts.has_id(
+								status_pool.at(status).string_borrow_vars,
+								node_pool.at(source_dec).name,
+							)
+							// An EXPLICIT `var string b = mv a swap <repl>` is a
+							// transfer with revalidation: the pair moves to `b` (no
+							// strdup) and `a` is revalidated with the replacement (the
+							// generic swap write-back below). Suppress `a`'s auto-free
+							// via moved_string_vars — it no longer owns the moved pair.
+							const explicit_move_swap = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && !(!node_shared_pool.at(node_pool.at(node).value).is_moved) && node_extra_pool.at(node).swap_ != 0
+							// An EXPLICIT `var string? b = mv a` (no swap) transfers the
+							// pair too when the donor actually OWNS heap — the generic
+							// moved-donor splice above deliberately deferred to this
+							// branch. The ownership verdict must run on the UNSPLICED
+							// scopes (the predicate classifies through the donor's decl;
+							// a concat-initialized local like `own = "h" + "!"` owns
+							// fresh heap that neither heap_strings nor the call-only
+							// initializer shapes see). A donor that does NOT own
+							// (a param/global borrow, rodata, an already-moved var)
+							// takes the dup path below and keeps its own free.
+							const explicit_move_donor_owns = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && !(!node_shared_pool.at(node_pool.at(node).value).is_moved) && string_var_owns_heap(
+								status,
+								node_pool.at((node_pool.at(node).value as int)).value_text,
+							)
+							// A donor assigned again later stays declared: its new value is
+							// its own (release_moved_donor).
+							const donor_stays = explicit_move_donor_owns && !(!node_extra_pool.at(node_pool.at(node).value).donor_reinit) && release_moved_donor(
+								node,
+								status,
+							)
+							if explicit_move_donor_owns && !donor_stays {
+								// The transfer fires: NOW splice the donor (its free is
+								// suppressed — the pair moved).
+								const unused62 = splice_decl_from_c_scopes(
+									status,
+									node_pool.at((node_pool.at(node).value as int)).value_text,
+								)
+							}
+							if ((node_extra_pool.at(node).last_use_move && move_on_last_use_enabled()) || explicit_move_swap || explicit_move_donor_owns) && val_is_heap_string_var && (source_is_owned || explicit_move_donor_owns) {
+								if !donor_stays {
+									if status_pool.at(status).moved_string_vars == 0 {
+										status_pool.edit(status).moved_string_vars = dicts.new() as int32
+									}
+									const unused63 = dicts.add_id(
+										status_pool.at(status).moved_string_vars,
+										node_pool.at((node_pool.at(node).value as int)).value_text,
+									)
+								}
+								emit_init_value(node_pool.at(node).value, nir_init, status)
+							} else {
+								status_pool.edit(status).code += "nomen_str_dup("
+								emit_init_value(node_pool.at(node).value, nir_init, status)
+								status_pool.edit(status).code += ")"
+							}
+							// The variable owns heap from birth (strdup'd or transferred
+							// pair). Record it so a later `s = <this var>` can transfer on
+							// last use (string_var_owns_heap) and auto_free's positive
+							// term keeps the free even when the initializer shape is no
+							// longer classifyable (e.g. the source's decl was spliced
+							// between here and scope exit).
+							if status_pool.at(status).heap_strings == 0 {
+								status_pool.edit(status).heap_strings = dicts.new() as int32
+							}
+							const unused64 = dicts.add_id(
+								status_pool.at(status).heap_strings,
+								node_pool.at(node).name,
+							)
+						}
+						case _ {
+							// Type erasure: when a class pointer is assigned to a
+							// simple-typed variable (e.g. `var int v = value` in
+							// List.set where value is T=Animal), cast the class
+							// pointer to (long) to satisfy C's type system.
+							const val_type2 = type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)
+							const val_value = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value -> strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).copy() else -> "")
+							const val_is_class = is_class_type__find(structs_named(
+								status_pool.at(status).structs,
+								type_pool.at(val_type2).name,
+							)) != 0 || !(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(val_value)))
+							const decl_is_simple = branching_join__find_2(structs_named(
+								status_pool.at(status).structs,
+								type_pool.at((node_pool.at(node).type_ as int)).name,
+							)) == 0
+							if val_is_class && decl_is_simple {
+								if dicts.has_id(
+									status_pool.at(status).class_vars,
+									strs.find_place(val_value),
+								) {
+									status_pool.edit(status).suppress_dereference = true
+								}
+								status_pool.edit(status).code += "(long long)"
+								emit_init_value(node_pool.at(node).value, nir_init, status)
+								status_pool.edit(status).suppress_dereference = false
+							} else {
+								emit_init_value(node_pool.at(node).value, nir_init, status)
+							}
+							status_pool.edit(status).static_string_array_inits = false
+						}
+					}
+				}
+			}
+			// `var X b = mv obj.field swap <rep>`: the field's bytes were
+			// copied into `b` above (transferring ownership). Now write the
+			// replacement value back into the moved-out field so the field is
+			// revalidated — otherwise the field still aliases `b`'s data and
+			// the owner would double-free / corrupt it. Mirrors the aarch64
+			// backend's decl-swap handling.
+			if node_extra_pool.at(node).swap_ != 0 && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string)) {
+				status_pool.edit(status).code += ";\n"
+				// Re-emit the source expression (e.g. `self->slots`, or the
+				// variable name) by building the node into a scratch buffer.
+				const saved3 = begin_code_scratch(status)
+				build_node(node_pool.at(node).value, status)
+				const field_access_2 = end_code_scratch(status, mv saved3)
+				status_pool.edit(status).code += "\{field_access_2} = "
+				// A string moved out of a mv struct's FIELD: the field is
+				// uniformly heap (its destroy frees it unconditionally), so a
+				// non-owned replacement (`""`) must be strdup'd into an owned
+				// copy — storing the raw rodata pair leaves the owner's destroy
+				// freeing a foreign pointer (the D3 stale-free) while the moved
+				// pair leaks. An already-owned replacement is stored directly.
+				var field_owns_string = false
+				if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(node).type_) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access {
+					const int acc = node_pool.at(node).value
+					// (The owner may be any expression: `pool.edit(id).text` too.)
+					if (node_pool.at((node_pool.at(acc).access as int)).node_type as int) == N_access_field {
+						const int field_name_place = node_pool.at((node_pool.at(acc).access as int)).name
+						const field_name = strs.text(field_name_place).copy()
+						// Only a `mv` struct's string fields are uniformly
+						// heap and freed by its destroy. A tuple/anon temp's
+						// fields stay record/binding-based (the dedicated paths
+						// own them), so the swap handling must not fire for them.
+						const owner_type = type_from_value_node__build_c_type_from_value_node(node_pool.at(acc).target)
+						const owner_struct = (if has_name(type_pool.at(owner_type).name) -> branching_join__find_2(structs_named(
+							status_pool.at(status).structs,
+							type_pool.at(owner_type).name,
+						)) else -> 0)
+						if owner_struct != 0 && owns_strings_uniformly(owner_struct) {
+							const field_type = (if keep(
+								ref kept6,
+								node_pool.at(swapped_field__find(
+									node_extra_pool.at(owner_struct).fields,
+									field_name_place,
+								)).type_,
+							) != 0 -> kept6 else -> type_from_value_node__build_c_type_from_value_node(node_pool.at(acc).access))
+							field_owns_string = (type_pool.at(field_type).name as int) == N_string && type_is_array(field_type) != TRI_TRUE && type_is_view(field_type) != TRI_TRUE
+							if (node_pool.at((node_pool.at(acc).target as int)).node_type as int) == N_value {
+								const field_owner = strs.text(node_pool.at((node_pool.at(acc).target as int)).value_text).copy()
+								if status_pool.at(status).heap_string_fields != 0 {
+									const unused65 = dicts.delete_id(
+										status_pool.at(status).heap_string_fields,
+										strs.find_place("\{field_owner}.\{field_name}"),
+									)
+								}
+							}
+							if status_pool.at(status).heap_strings == 0 {
+								status_pool.edit(status).heap_strings = dicts.new() as int32
+							}
+							const unused66 = dicts.add_id(
+								status_pool.at(status).heap_strings,
+								node_pool.at(node).name,
+							)
+						}
+					}
+				}
+				if field_owns_string && !is_owned_heap_temp(
+					node_extra_pool.at(node).swap_,
+					status,
+				) {
+					status_pool.edit(status).code += "nomen_str_dup("
+					emit_swap_value__build_c_build_declaration_node(
+						node_extra_pool.at(node).swap_,
+						nir_swap,
+						status,
+					)
+					status_pool.edit(status).code += ")"
+				} else {
+					emit_swap_value__build_c_build_declaration_node(
+						node_extra_pool.at(node).swap_,
+						nir_swap,
+						status,
+					)
+				}
+			}
+			// A value struct with string fields, initialized from a CALL: the
+			// callee's return-boundary normalization made the struct
+			// UNIFORMLY heap-owned, so record every string field — scope-exit
+			// auto_free frees them, and a later `b.field = …` write sees
+			// old_was_heap and reclaims the displaced buffer. (Constructor
+			// and mv inits are NOT recorded: construction leaves rodata
+			// borrows in the fields, and a mv transfers the source's
+			// records.) Recording MUST precede the field overrides below: an
+			// override replaces a normalized (heap) field value, and its
+			// assignment path frees the displaced buffer only when the record
+			// already exists — recording after would leak it.
+			record_call_init_string_fields(node, status)
+			{
+				// A row binding (`const row = g.at_or_panic(i)`) is an array of
+				// structs, not a struct value.
+				const binding_struct = (if type_is_array(node_pool.at(node).type_) == TRI_TRUE || type_is_view(node_pool.at(node).type_) == TRI_TRUE -> 0 else -> in_place_arg_tree_ok__find(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+				)))
+				const init_access = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access -> (node_pool.at((node_pool.at(node).value as int)).access as int) else -> 0)
+				const is_borrow_accessor_init = (node_pool.at(init_access).node_type as int) == N_access_func && call_returns_borrow(mixed.node(node_pool.at(node).value))
+				if binding_struct != 0 && owns_strings_uniformly(binding_struct) && is_borrow_accessor_init && !is_borrow_accessor_carrier(node) && !is_pure_borrow_element_load(
+					node,
+					status,
+				) {
+					// The declaration statement is still open (its terminator
+					// normally rides the override emitters, which cannot fire for
+					// an access init) — close it so the strdups land as
+					// statements.
+					if !status_pool.at(status).code.ends_with(";\n") {
+						status_pool.edit(status).code += ";\n"
+					}
+					// Mirror emit_struct_destroys' free set: direct plain strings,
+					// plus — recursively — the strings of nested OWNING struct
+					// fields (their destroy walk frees them; a non-mv nested
+					// struct's destroy frees nothing here). A nested nullable
+					// mv field is flag-guarded like its destroy — the guard
+					// WRAPS the nested strings (it is not a dup target itself).
+					const list7 = borrow_string_dup_lines(binding_struct, "", safe_name2, status)
+					var i13 = 0
+					while i13 < strs.length(list7); i13 += 1 {
+						const line2 = strs.at(list7, i13).copy()
+						status_pool.edit(status).code += line2
+					}
+				}
+				// A func-typed field of a BORROW-accessor binding shares the
+				// descriptor with the stored original (only the string fields
+				// detach above) — mark the local so its scope-exit func-field
+				// dispose is skipped (the free would dangle the container's
+				// binding; mirrors the aarch64 declaration path).
+				if binding_struct != 0 && is_borrow_accessor_init && !is_borrow_accessor_carrier(node) {
+					if status_pool.at(status).func_field_borrow_decls == 0 {
+						status_pool.edit(status).func_field_borrow_decls = dicts.new() as int32
+					}
+					const unused67 = dicts.add_id(
+						status_pool.at(status).func_field_borrow_decls,
+						node_pool.at(node).name,
+					)
+				}
+			}
+			// An OVERRIDE-CONSTRUCTOR base (`[ .. R(x), f = v ]` — the checker
+			// rewrote the literal onto the ctor call) seeded each overridden
+			// field with the field's DEFAULT expression: a non-literal default
+			// was evaluated fresh at construction and is owned by the struct
+			// alone (unrecorded — ctor inits never record), so the override
+			// store's displaced-free (keyed on the record) cannot see it.
+			// Reclaim it before the raw store. A FORWARDED normalizing base is
+			// excluded: its fields were recorded above and the assignment
+			// path's old_was_heap free already reclaims the displaced copy.
+			const override_ctor_call = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call && has_number(ints.length_or_none(function_call_node_pool.at((node_pool.at(node).value as int)).field_overrides)) && has_name(type_pool.at((node_pool.at(node).type_ as int)).name) && (node_pool.at((node_pool.at(node).value as int)).name as int) == (type_pool.at((node_pool.at(node).type_ as int)).name as int) -> (node_pool.at(node).value as int) else -> 0)
+			if override_ctor_call != 0 {
+				const override_struct = in_place_arg_tree_ok__find(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+				))
+				if override_struct != 0 {
+					// The ctor-init declaration is still unclosed (the override
+					// emitter's terminator closes it) — close it here so the
+					// frees land as statements, and skip the duplicate
+					// terminator below.
+					status_pool.edit(status).code += ";\n"
+					// B1 cutover: an OWNING struct's override store takes the
+					// ownership-normalized lowering (strdup + unconditional
+					// displaced free), so the explicit seed reclaim here would
+					// double-free — only non-mv structs (raw-ish stores
+					// keyed on records) need it.
+					if !owns_strings_uniformly(override_struct) {
+						const list8 = override_displaced_string_fields(
+							override_struct,
+							function_call_node_pool.at(override_ctor_call).field_overrides,
+							brief_held(hold(24, ints.with(ints.new(), status), 0)),
+						)
+						const lent_list8 = LentStrs(id = list8)
+						var i14 = 0
+						while i14 < strs.length(list8); i14 += 1 {
+							const name = strs.at(list8, i14).copy()
+							status_pool.edit(status).code += "free(\{safe_name2}.\{name}.ptr);\n"
+						}
+					}
+				}
+			}
+			// A plain CONSTRUCTOR init (`var Pair p = Pair("x")`): record the
+			// string fields whose DEFAULT the constructor evaluated fresh as a
+			// heap-mv expression — the struct alone owns the buffer, so
+			// scope-exit auto_free reclaims it and a displaced store sees
+			// old_was_heap. OVERRIDDEN fields are skipped: the explicit
+			// displaced free above reclaims their seed (recording them would
+			// double-free it at the override store), and the override store
+			// re-records them itself.
+			if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call && (node_pool.at((node_pool.at(node).value as int)).name as int) == (type_pool.at((node_pool.at(node).type_ as int)).name as int) && !is_normalized_struct_call(
+				node_pool.at(node).value,
+				status,
+			) {
+				const ctor_struct = in_place_arg_tree_ok__find(structs_named(
+					status_pool.at(status).structs,
+					type_pool.at((node_pool.at(node).type_ as int)).name,
+				))
+				if ctor_struct != 0 {
+					var brief3 = LentStrs(id = 0)
+					const overridden = add_strs(
+						dicts.new(),
+						brief3.hold((if function_call_node_pool.at((node_pool.at(node).value as int)).field_overrides != 0 -> strs.from_places(build_declaration__map(function_call_node_pool.at((node_pool.at(node).value as int)).field_overrides)) else -> 0)),
+					)
+					const lent_overridden = LentDict(id = overridden)
+					record_ctor_heap_default_fields(
+						safe_name2,
+						ctor_struct,
+						status,
+						brief_held(hold(25, ints.with(ints.new(), status), 0)),
+						overridden,
+					)
+				}
+			}
+			// Named-field struct literal overrides (e.g. `[ grow = 2 ]` on a
+			// struct whose `grow` field has a declared default) are applied as
+			// post-construction field assignments after the constructor call
+			// returned. Routing through build_assignment_node means value
+			// structs, classes, struct-typed fields, and strings all reuse
+			// the existing assignment path.
+			if has_field_overrides(node_pool.at(node).value) {
+				emit_field_overrides(safe_name2, node_pool.at(node).value, func(int a0, int a1) {
+						build_node(a0, mixed.as_object(a1, REC_STATUS))
+					}, status, (if override_ctor_call != 0 -> "" else -> ";\n"), ";\n")
+			}
+		}
+	}
+}
+
+pub func build_declaration__find = (int list, int node, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at((node_pool.at(node).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_declaration__find_2 = (int list, int var_name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if var_name == (node_pool.at(d).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_declaration__each = (int status, string name, mv out Dict) {
+	return recorded_tuple_fields(status, name)
+}
+
+pub func build_declaration__find_3 = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const st = list.at_or(i, 0)
+		if !struct_node_pool.at(st).is_simple_type {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func build_declaration__find_last = (int list, int temp_name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const d = ints.at(list, i)
+		if temp_name == (node_pool.at(d).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_declaration__find_4 = (int list, int node, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at(type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_declaration__find_5 = (int list, int val_node, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if (node_pool.at(d).name as int) == (node_pool.at(val_node).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_declaration__find_6 = (int list, int node, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if (node_pool.at(d).name as int) == (node_pool.at((node_pool.at(node).value as int)).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_declaration__each_ = (int status, int expr_, out bool) {
+	return is_owned_heap_temp(expr_, status)
+}
+
+pub func build_declaration__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		made.push(node_pool.at(o).name)
+	}
+	return mv made
+}
+
+pub func build_declaration__each__ = (int status, int seed, out bool) {
+	return is_owned_heap_temp(seed, status)
+}
+
+// When a class-typed variable captures the result of a call that also
+// received a same-type class temporary as a non-mv arg (the hoisted
+// `_param_N` for e.g. `Box(5)`), the callee may return that very instance
+// (e.g. `return x ?? fallback`). The result variable supersedes the
+// temporary, so drop it from scoped_declarations to consolidate to a single
+// owner. WHICH temporaries are superseded is the shared decision in
+// `build_common/temp_anchor_consolidation.ts`; this side's action is
+// removing them from C scope bookkeeping.
+pub func consolidate_temp_anchors__build_c_build_declaration_node = (
+	int status,
+	int call_node,
+	int result_type_name
+) {
+	const list = superseded_param_temp_names(status, call_node, result_type_name)
+	var i = 0
+	while i < list.length; i += 1 {
+		const pname = list.at_or(i, 0)
+		const di = consolidate_temp_anchors__build_c_build_declaration_node__find_index(
+			status_pool.at(status).scoped_declarations,
+			pname,
+		)
+		if di == (-1) {
+			continue
+		}
+		ints.remove(status_pool.at(status).scoped_declarations, di, 1)
+	}
+}
+
+pub func consolidate_temp_anchors__build_c_build_declaration_node__find_index = (
+	int list,
+	int pname,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if pname == (node_pool.at(d).name as int) {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func build_function_type_declaration = (int node, int status) {
+	// The owns flag goes ahead of the local's own declaration, which may
+	// still be open (its initializer is emitted after this).
+	var owned_flag = NO_STR.copy()
+	if closure_needs_flag(node) && status_pool.at(status).current_function != 0 {
+		owned_flag = "_closure_owned_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+		const text_2080 = "unsigned char \{owned_flag} = \{(if declaration_node_pool.at(node).closure_init_owned -> 1 else -> 0)};\n"
+		status_pool.edit(status).code += text_2080
+	}
+	// If the value is a FunctionNode (a lambda), build it as a regular
+	// function definition at file scope (hoisted out of the expression —
+	// see build_lambda_value). The "declaration" is the definition itself:
+	// no local is emitted, and uses of the name resolve to the function.
+	if node_pool.at(node).value != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func {
+		const int lambda = node_pool.at(node).value
+		if has_number(ints.length_or_none(function_node_pool.at(lambda).captures)) || declaration_node_pool.at(node).lambda_is_value {
+			// A capturing (or reassigned) declaration-lambda: the variable holds a heap
+			// descriptor, because a direct call cannot pass the env (the
+			// checker re-routes calls to it through the value path). Rename
+			// the lambda's emission so it cannot collide with the slot's C
+			// name, then declare the slot and register it for scope-exit
+			// free-if-owned.
+			// The base is the checker's scoped label (`<parent>_<name>`) when
+			// the lambda is local to a function; kept on the node so a second
+			// build of the same tree does not append the suffix twice.
+			const holder_ = lambda
+			if node_extra_pool.at(holder_).closure_base_label == 0 {
+				put_node_closure_base_label(
+					holder_,
+					(if function_node_pool.at(lambda).label_name != 0 -> (function_node_pool.at(lambda).label_name as int) else -> (node_pool.at(lambda).name as int)),
+				)
+			}
+			function_node_pool.edit(lambda).label_name = strs.place("\{strs.text(node_extra_pool.at(holder_).closure_base_label)}_closure") as int32
+			ensure_closure_runtime(status)
+			const more = "struct nomen_closure *\{c_function_name(strs.text(node_pool.at(node).name))} = "
+			status_pool.edit(status).code += more
+			build_lambda_value(lambda, status, true)
+			status_pool.edit(status).code += ";\n"
+			register_closure_local(node, status, strs.place(owned_flag))
+			return
+		}
+		build_lambda_value(lambda, status, false)
+		return
+	}
+	// Otherwise, generate a closure-descriptor declaration
+	// (CLOSURE.md): `struct nomen_closure *f = <descriptor>;` —
+	// the value is a static (thunk-backed) descriptor for a named function,
+	// or a lambda descriptor via build_node's func case.
+	ensure_closure_runtime(status)
+	const more2 = "struct nomen_closure *\{c_function_name(strs.text(node_pool.at(node).name))}"
+	status_pool.edit(status).code += more2
+	if node_pool.at(node).value != 0 {
+		status_pool.edit(status).code += " = "
+		const int resolved = node_pool.at((node_pool.at(node).value as int)).resolved_function
+		if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && resolved != 0 {
+			const more3 = materialize_func_value(resolved, status)
+			status_pool.edit(status).code += more3
+		} else {
+			build_node(node_pool.at(node).value, status)
+		}
+	}
+	// A func local initialized from a capturing lambda, from another mv
+	// closure, or from a CALL/access expression (`var func (out int) f =
+	// make()` — a closure factory, direct or method/trait-dispatched) holds a
+	// heap descriptor it must free at scope exit (CLOSURE.md Phase 2c). The
+	// source of a mv-transfer is spliced so the backends don't also free
+	// it. An expression result is conservatively owned: the free-if-owned
+	// arm passes static descriptors through untouched.
+	const value_is_capturing_lambda = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func && !(!has_number(ints.length_or_none(function_node_pool.at((node_pool.at(node).value as int)).captures)))
+	const value_is_moved_closure = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && !(!node_shared_pool.at(node_pool.at(node).value).is_moved)
+	const value_is_owned_expr = node_pool.at(node).value != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) != N_value
+	// A local that starts on a static descriptor and is later given a closure
+	// it owns (`g = make_adder(2)`) frees that one at scope exit too.
+	if value_is_moved_closure {
+		const unused = splice_decl_from_c_scopes(
+			status,
+			node_pool.at((node_pool.at(node).value as int)).value_text,
+		)
+	}
+	if value_is_capturing_lambda || value_is_moved_closure || value_is_owned_expr || owns_its_closures(node) || closure_needs_flag(node) {
+		register_closure_local(node, status, strs.place(owned_flag))
+	}
+}
+
+// Register a func local for its scope-exit free. One that holds owned and
+// borrowed closures at different points also gets a flag saying which it
+// holds now, and the free is guarded on it.
+pub func register_closure_local = (int node, int status, int owned_flag) {
+	const decl = new_declaration_node(
+		node_pool.at(node).start,
+		node_shared_pool.at(node).visibility,
+		node_pool.at(node).declaration,
+		node_pool.at(node).name,
+		new_type(N_func),
+	)
+	declaration_node_pool.edit(decl).closure_owned_flag = owned_flag as int32
+	ints.push(status_pool.at(status).scoped_declarations, decl)
+	const unused = dicts.set_id(
+		closure_registrations,
+		node,
+		make_frame_decl_rec_frame_decl(
+			frame = (status_pool.at(status).scoped_declarations as int),
+			decl = decl,
+		),
+	)
+}
+
+// The C element type for a heap `Array_<T>` buffer's inline data region
+// (`T`, `struct T` for a value struct, or `struct T*` for a class element).
+pub func heap_elem_c_type = (string elem_name, int status, out string) {
+	const elem_struct = structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(elem_name),
+	).at_or(0, 0)
+	if node_extra_pool.at(elem_struct).is_class {
+		return "struct \{elem_name}*"
+	}
+	if elem_struct != 0 && !struct_node_pool.at(elem_struct).is_simple_type {
+		return "struct \{elem_name}"
+	}
+	return c_type(elem_name)
+}
+
+// The element count of a static range (`1..4` → 3). Dynamic-bound ranges
+// return 0 — they are not heap-wrapped (see the range-literal heap path).
+pub func range_count_c = (int range, out int) {
+	const start = evaluate_constant(mixed.node(node_pool.at(range).left_value))
+	const end = evaluate_constant(mixed.node(node_pool.at(range).right_value))
+	if start != NO_INT && end != NO_INT {
+		return end - start
+	}
+	return 0
+}
+
+// Point `name` at a new `Array_<T>` buffer for `count` elements: a `malloc`,
+// or, for a borrowed call-argument temp (`stack_buffer`), a block in this
+// frame, which auto-free leaves alone.
+pub func array_buffer_c = (
+	int node,
+	string name,
+	string elem_name,
+	string count_,
+	string elem_c,
+	out string
+) {
+	const bytes = "sizeof(struct Array_\{elem_name}) + \{count_} * sizeof(\{elem_c})"
+	if declaration_node_pool.at(node).stack_buffer {
+		return "_Alignas(16) unsigned char \{name}_buf[\{bytes}];\n" + "\{name} = (struct Array_\{elem_name}*)\{name}_buf;\n"
+	}
+	return "\{name} = malloc(\{bytes});\n"
+}
+
+// Whether a moved donor has to record the move at run time: an enum (its tag
+// does), or a `mv` struct or string declared outside the block that moves it,
+// which the paths around that block still own.
+pub func owning_flagged_donor = (int value, int status, out bool) {
+	var kept = 0
+	if moved_enum(value, status) != 0 {
+		return true
+	}
+	const type_ = type_from_value_node__build_c_type_from_value_node(value)
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	const name = mono_type_name(mixed.object(type_, REC_TYPE))
+	if name.starts_with("_Tuple_") || name.starts_with("_Anon_") {
+		return false
+	}
+	const hit = find_decl_in_c_scopes(status, node_pool.at(value).value_text)
+	const innermost = (if keep(
+		ref kept,
+		ints.last(status_pool.at(status).c_scope_stack),
+	) != 0 -> kept else -> (status_pool.at(status).scoped_declarations as int))
+	if (frame_index_rec_pool.at(hit).frame as int) == innermost {
+		return false
+	}
+	return owning_flagged_donor__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(name),
+	)) != 0
+}
+
+pub func owning_flagged_donor__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if (if node_extra_pool.at(s).is_owning -> !node_extra_pool.at(s).is_class else -> false) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// Invalidate the donor of `const t = mv x` in place instead of dropping it
+// from scope tracking. Returns false when the donor has no run-time moved
+// state (the caller splices it).
+pub func release_moved_donor = (int node, int status, out bool) {
+	const int donor_place = node_pool.at((node_pool.at(node).value as int)).value_text
+	const donor = strs.text(donor_place).copy()
+	const hit = find_decl_in_c_scopes(status, donor_place)
+	const decl = ints.at(frame_index_rec_pool.at(hit).frame, frame_index_rec_pool.at(hit).index)
+	if decl == 0 || type_pool.at(node_pool.at(decl).type_).is_ref || type_is_view(node_pool.at(decl).type_) == TRI_TRUE {
+		return false
+	}
+	if (type_pool.at((node_pool.at(decl).type_ as int)).storage_kind as int) == N_heap_array {
+		const cleared = release_moved_heap_array(node_pool.at(node).value, status)
+		if has_text(cleared) {
+			if status_pool.at(status).pending_mv_owns_sets == 0 {
+				status_pool.edit(status).pending_mv_owns_sets = strs.new() as int32
+			}
+			strs.push(status_pool.at(status).pending_mv_owns_sets, "\{cleared} = NULL;")
+			return true
+		}
+		// release_moved_heap_array spliced it already.
+		return true
+	}
+	if moved_enum(node_pool.at(node).value, status) != 0 {
+		return true
+	}
+	const flag_place = dicts.get_id(status_pool.at(status).c_mv_owns_flags, donor_place)
+	const flag = strs.text(flag_place).copy()
+	if !has_name(flag_place) {
+		return false
+	}
+	if status_pool.at(status).pending_mv_owns_sets == 0 {
+		status_pool.edit(status).pending_mv_owns_sets = strs.new() as int32
+	}
+	if (type_pool.at((node_pool.at(decl).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(decl).type_) != TRI_TRUE {
+		strs.push(
+			status_pool.at(status).pending_mv_owns_sets,
+			"\{c_function_name(donor)}.ptr = NULL;",
+		)
+	} else {
+		strs.push(status_pool.at(status).pending_mv_owns_sets, "\{flag} = 1;")
+	}
+	return true
+}

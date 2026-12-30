@@ -1,0 +1,147 @@
+import System
+import runtime
+
+pub var CACHE = 0
+// Links out of the tree (or back up it) that the walk must not follow.
+pub var SKIPPED_KEYS = 0
+
+pub func init_reassigned_array = () {
+	CACHE = dicts.new()
+	SKIPPED_KEYS = dicts.of_keys(N_scope, N_type, N_resolved_function, N_parent, N_unwrap_source)
+}
+
+// The values a function body assigns to each name as a whole (`b = ...`,
+// not `b.x = ...` or `b.set(...)`), as written. Names only: a shadowing
+// binding of the same name is included.
+pub func whole_assignments = (int func_, out int) {
+	const cached = dicts.get_id(CACHE, func_)
+	if cached != 0 {
+		return cached
+	}
+	const assigned = dicts.new()
+	var seen = Dict()
+	whole_assignments__walk(
+		ref seen,
+		assigned,
+		mixed.ints(node_shared_pool.at(func_).statements, KIND_NODE),
+	)
+	const unused = dicts.set_id(CACHE, func_, assigned)
+	return assigned
+}
+
+pub func whole_assignments__walk = (ref Dict seen, int assigned, int value) {
+	if !mixed.truthy(value) || mixed.kind_at(value) != N_object || seen.has_id(value) {
+		return
+	}
+	seen.add_id(value)
+	if mixed.is_array(value) {
+		const list = mixed.items(value)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const item = ints.at(list, i)
+			whole_assignments__walk(ref seen, assigned, item)
+		}
+		return
+	}
+	const node = mixed.as_node(value)
+	if (node_pool.at(node).node_type as int) == N_assign {
+		const assign_ = node
+		if (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_value && node_pool.at(assign_).right_value != 0 {
+			const int name = node_pool.at((node_pool.at(assign_).left_value as int)).value_text
+			const unused2 = dicts.set_id(
+				assigned,
+				name,
+				ints.with(
+					ints.duplicate(dicts.get_id(assigned, name)),
+					node_pool.at(assign_).right_value,
+				),
+			)
+		}
+	}
+	const list2 = object_keys(value)
+	const lent_list2 = LentStrs(id = list2)
+	var i2 = 0
+	while i2 < strs.length(list2); i2 += 1 {
+		const key = strs.place_at(list2, i2)
+		if !dicts.has_id(SKIPPED_KEYS, key) {
+			whole_assignments__walk(ref seen, assigned, object_get(value, key))
+		}
+	}
+}
+
+// Whether `func` assigns the name as a whole anywhere (`s = ...`).
+pub func is_whole_assigned = (int func_, int name, out bool) {
+	return !(!has_number(ints.length_or_none(dicts.get_id(whole_assignments(func_), name))))
+}
+
+// Whether `func` later assigns the array local `decl` a value whose length
+// can differ from its initializer's: a call result (`b = grow(n)`), a
+// concatenation or repeat (`b = b + [1]`), or (for a binding declared `T[]`)
+// a literal with another element count. Such a local can't live in fixed storage sized by its first value.
+// A same-length literal, a copy or a move of another array keeps the fixed
+// form (and its compile-time length).
+pub func reassigned_with_other_length = (int func_, int decl, bool declared_unsized, out bool) {
+	var kept = 0
+	const initial = (if (node_pool.at((node_pool.at(decl).value as int)).node_type as int) == N_array -> ints.length(array_values_node_pool.at((node_pool.at(decl).value as int)).values) else -> NO_INT)
+	var brief1 = LentInts(id = 0)
+	return reassigned_with_other_length__some(
+		(if keep(
+			ref kept,
+			dicts.get_id(whole_assignments(func_), node_pool.at(decl).name),
+		) != 0 -> kept else -> brief1.hold(ints.new())),
+		declared_unsized,
+		initial,
+	)
+}
+
+pub func reassigned_with_other_length__some_each = (
+	bool declared_unsized,
+	int initial,
+	int written,
+	out bool
+) {
+	var value = written
+	while (node_pool.at(value).node_type as int) == N_grouped {
+		value = (node_pool.at(value).value as int)
+	}
+	match (node_pool.at(value).node_type as int) {
+		case N_func_call, N_op {
+			return true
+		}
+		case N_if, N_match, N_switch {
+			return declared_unsized || initial == NO_INT
+		}
+		case N_array {
+			// Only for a binding declared `T[]`: an inferred one takes
+			// its literal's length as its type, and a literal of another
+			// length is the "lengths must match" error.
+			return declared_unsized && ints.length(array_values_node_pool.at(value).values) != initial
+		}
+		case N_access {
+			{
+				const int access = node_pool.at(value).access
+				return (node_pool.at(access).node_type as int) == N_access_func && (node_pool.at(access).name as int) != N_copy
+			}
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func reassigned_with_other_length__some = (
+	int list,
+	bool declared_unsized,
+	int initial,
+	out bool
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if reassigned_with_other_length__some_each(declared_unsized, initial, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,387 @@
+import System
+import build_common
+import runtime
+
+// Float values staged through general registers and the stack.
+//
+// 1. Direct loads. A container element read yields its bits in x0, so a
+//    float one crosses register files on every read:
+//
+//        ldr x0, [x0, x23, lsl #3]      →      ldr d0, [x0, x23, lsl #3]
+//        fmov d0, x0
+//
+//    The same 8 bytes land in dN either way; sound when x0 is dead after
+//    the `fmov` (the load may still read it as its base).
+//
+// 2. Push/pop forwarding. A float operation with two compound operands
+//    parks the left one on the stack while the right one is built:
+//
+//        str d0, [sp, #-16]!            →      fmov d2, d0
+//        ... (redefines d0)                    ...
+//        ldr d0, [sp], #16              →      fmov d0, d2
+//
+//    The parking register is a caller-saved one the function never named,
+//    so nothing on the line can clobber it: sound when nothing between the
+//    two names sp and control stays on the straight line (no label, branch,
+//    call or directive), as in asm_push_pop.ts. The staging folds of
+//    asm_fp_dce.ts then merge the moves into their neighbours.
+//
+// Kill-switch: `set_float_staging_enabled(false)`.
+pub var float_staging_on = false
+pub var LOAD_RE = 0
+pub var BITS_RE = 0
+pub var PUSH_RE__build_aarch64_asm_float_staging = 0
+pub var POP_RE__build_aarch64_asm_float_staging = 0
+pub var LABEL_RE__build_aarch64_asm_float_staging = 0
+pub var SP_RE = 0
+pub var FP_UNIT_RE = 0
+// Lines scanned past a push before giving up.
+pub const WINDOW = 40
+// Caller-saved FP registers, the ones emission names least first.
+pub var PARKING = 0
+pub var memo = 0
+
+pub func init_build_aarch64_asm_float_staging = () {
+	float_staging_on = true
+	LOAD_RE = regex(474, "^ldr (x\\d+), (\\[[^\\]]*\\])$", "")
+	BITS_RE = regex(475, "^fmov (d\\d+), (x\\d+)$", "")
+	PUSH_RE__build_aarch64_asm_float_staging = regex(476, "^str (d\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_float_staging = regex(477, "^ldr (d\\d+), \\[sp\\], #16$", "")
+	LABEL_RE__build_aarch64_asm_float_staging = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
+	SP_RE = regex(335, "\\bw?sp\\b", "")
+	FP_UNIT_RE = regex(478, "\\b[vqdshb](\\d+)\\b", "g")
+	PARKING = ints.list(
+		31,
+		30,
+		29,
+		28,
+		27,
+		26,
+		25,
+		24,
+		23,
+		22,
+		21,
+		20,
+		19,
+		18,
+		17,
+		16,
+		7,
+		6,
+		5,
+		4,
+		3,
+		2,
+	)
+	memo = new_chunk_memo()
+}
+
+pub func set_float_staging_enabled = (bool enabled_) {
+	float_staging_on = enabled_
+}
+
+pub func code__build_aarch64_asm_float_staging = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+pub func indent_of = (string line, out string) {
+	var kept = ""
+	var brief1 = LentStrs(id = 0)
+	return (if keep_some(
+		ref kept,
+		strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), line)), 0),
+	) -> kept.copy() else -> "")
+}
+
+// float_staging over lines: returns `input` itself when nothing changed.
+pub func float_staging_lines = (int input, out int) {
+	if !float_staging_on {
+		return input
+	}
+	const cache_ = chunk_memo(memo)
+	const out_ = strs.brief(strs.new())
+	var changed = false
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		const lines = strs.brief(strs.slice(input, start, end))
+		if !float_staging_lines__some(lines) {
+			var i2 = 0
+			while i2 < strs.length(lines); i2 += 1 {
+				const l = strs.place_at(lines, i2)
+				strs.push_place(out_, l)
+			}
+			continue
+		}
+		const key = join_lines(lines)
+		var text = strs.text(dicts.get_id(cache_, strs.find_place(key))).copy()
+		if text == NO_STR {
+			const next = direct_loads(forward_pushes(lines))
+			text = (if next == lines -> NO_STR.copy() else -> join_lines(next))
+			const unused = dicts.set_id(cache_, strs.place(key), strs.place(text))
+		}
+		if text != NO_STR {
+			changed = true
+		}
+		var brief1 = LentStrs(id = 0)
+		const list2 = (if text == NO_STR -> lines else -> brief1.hold(split_lines(text)))
+		var i3 = 0
+		while i3 < strs.length(list2); i3 += 1 {
+			const l2 = strs.place_at(list2, i3)
+			strs.push_place(out_, l2)
+		}
+	}
+	return (if changed -> out_ else -> input)
+}
+
+pub func float_staging_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if l.contains("fmov d") || l.contains("str d") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func direct_loads = (int lines, out int) {
+	var pairs = List<int>()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const load = regexes.exec(
+				LOAD_RE,
+				code__build_aarch64_asm_float_staging(strs.at(lines, i)),
+			)
+			const lent_load = LentStrs(id = load)
+			if load == 0 {
+				continue
+			}
+			var j = i + 1
+			while j < strs.length(lines) && code__build_aarch64_asm_float_staging(strs.at(
+				lines,
+				j,
+			)) == "" {
+				j += 1
+			}
+			const move = (if j < strs.length(lines) -> regexes.exec(
+				BITS_RE,
+				code__build_aarch64_asm_float_staging(strs.at(lines, j)),
+			) else -> 0)
+			const lent_move = LentStrs(id = move)
+			if move == 0 || strs.place_at(move, 2) != strs.place_at(load, 1) {
+				continue
+			}
+			pairs.push(make_load_move_x_rec(
+				load = i,
+				move = j,
+				x = strs.place_at(load, 1),
+				d = strs.place_at(move, 1),
+				mem = strs.place_at(load, 2),
+			))
+
+		}
+	}
+	if pairs.length == 0 {
+		return lines
+	}
+	const a = analyze_cfg(join_lines(lines))
+	if a == 0 {
+		return lines
+	}
+	const live_in = compute_live_in(a)
+	const lent_live_in = LentInts(id = live_in)
+	var out_ = 0
+	var i2 = 0
+	while i2 < pairs.length; i2 += 1 {
+		const p = pairs.at_or(i2, 0)
+		if analysis_pool.at(a).line_block == 0 || ints.number_at(
+			analysis_pool.at(a).line_block,
+			load_move_x_rec_pool.at(p).move,
+		) < 0 {
+			continue
+		}
+		// `live_before(f)` is the state after line f.
+		var brief1 = LentInts(id = 0)
+		if xw_live(
+			brief1.hold(live_before(a, live_in, load_move_x_rec_pool.at(p).move)),
+			strs.text(load_move_x_rec_pool.at(p).x),
+		) {
+			continue
+		}
+		if out_ == 0 {
+			out_ = strs.renew(out_, strs.duplicate(lines))
+		}
+		strs.set(
+			out_,
+			load_move_x_rec_pool.at(p).load,
+			"\{indent_of(strs.at(lines, load_move_x_rec_pool.at(p).load).copy())}ldr \{strs.text(load_move_x_rec_pool.at(p).d)}, \{strs.text(load_move_x_rec_pool.at(p).mem)}",
+		)
+		strs.set_place(out_, load_move_x_rec_pool.at(p).move, 1)
+	}
+	return (if out_ != 0 -> direct_loads__filter(out_, lines) else -> lines)
+}
+
+pub func direct_loads__filter = (int list, int lines, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.place_at(list, i)
+		const k = i
+		if l != 1 || strs.place_at(lines, k) == 1 {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+pub func fp_units = (int lines, int from, int to, mv out Dict) {
+	var units = Dict()
+	{
+		var i = from
+		while i < to; i += 1 {
+			const list = regexes.match_all(
+				FP_UNIT_RE,
+				code__build_aarch64_asm_float_staging(strs.at(lines, i)),
+			)
+			const lent_list = LentInts(id = list)
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const m = ints.at(list, i2)
+				units.add_id(text_to_number(strs.at(m, 1)))
+			}
+
+		}
+	}
+	return mv units
+}
+
+pub func forward_pushes = (int input, out int) {
+	if !forward_pushes__some(input) {
+		return input
+	}
+	const named_ = fp_units(input, 0, strs.length(input))
+	const free = forward_pushes__filter(PARKING, named_)
+	const lent_free = LentInts(id = free)
+	var lines = input
+	// Inner pairs go first: an outer push sees the inner pair's sp traffic
+	// and stops, so it is picked up on the next round.
+	{
+		var round = 0
+		while round < 6; round += 1 {
+			const next = forward_round(lines, free)
+			if next == lines {
+				break
+			}
+			lines = next
+
+		}
+	}
+	return lines
+}
+
+pub func forward_pushes__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(
+			PUSH_RE__build_aarch64_asm_float_staging,
+			code__build_aarch64_asm_float_staging(l),
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func forward_pushes__filter = (int list, Dict named_, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.number_at(list, i)
+		if !named_.has_id(r) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func forward_round = (int input, int free, out int) {
+	var out_ = 0
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const push_ = regexes.exec(
+				PUSH_RE__build_aarch64_asm_float_staging,
+				code__build_aarch64_asm_float_staging(strs.at(input, i)),
+			)
+			const lent_push_ = LentStrs(id = push_)
+			if push_ == 0 {
+				continue
+			}
+			var seen = 0
+			{
+				var j = i + 1
+				while j < strs.length(input) && seen < WINDOW; j += 1 {
+					const t = code__build_aarch64_asm_float_staging(strs.at(input, j))
+					if t == "" {
+						continue
+					}
+					seen += 1
+					const pop = regexes.exec(POP_RE__build_aarch64_asm_float_staging, t)
+					const lent_pop = LentStrs(id = pop)
+					if pop != 0 {
+						// A register an inner pair took is busy only on that pair's line.
+						const busy = fp_units(input, i + 1, j)
+						const r = forward_round__find(free, busy)
+						if r == NO_INT {
+							break
+						}
+						if out_ == 0 {
+							out_ = strs.brief(strs.duplicate(input))
+						}
+						strs.set(
+							out_,
+							i,
+							"\{indent_of(strs.at(input, i).copy())}fmov d\{r}, \{strs.at(push_, 1)}",
+						)
+						strs.set(
+							out_,
+							j,
+							"\{indent_of(strs.at(input, j).copy())}fmov \{strs.at(pop, 1)}, d\{r}",
+						)
+						i = j
+						break
+					}
+					if regexes.test(
+						LABEL_RE__build_aarch64_asm_float_staging,
+						t,
+					) || t.starts_with(".") || line_ends_straight_line(t) || regexes.test(SP_RE, t) {
+						break
+					}
+
+				}
+			}
+
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func forward_round__find = (int list, Dict busy, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.number_at(list, i)
+		if !busy.has_id(f2) {
+			return ints.number_at(list, i)
+		}
+	}
+	return NO_INT
+}

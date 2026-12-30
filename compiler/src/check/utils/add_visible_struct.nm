@@ -1,0 +1,12 @@
+import System
+import build_common
+import runtime
+
+// Make a type visible in this scope, but not in the one around it.
+pub func add_visible_struct = (int struct_, int status) {
+	if status_pool.at(status).structs_are_borrowed {
+		status_pool.edit(status).structs = clone_structs(status_pool.at(status).structs) as int32
+		status_pool.edit(status).structs_are_borrowed = false
+	}
+	ints.push(status_pool.at(status).structs, struct_)
+}

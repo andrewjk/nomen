@@ -14,7 +14,7 @@ pub func darwin_version = (out int) {
 	}
 	const rest = text_slice(text, key)
 	const at = rest.index_of("<string>")
-	const major = parse_int(text_slice(rest, at + 8), 10)
+	const major = digits_value(text_slice(rest, at + 8), 10)
 	return if major >= 26 -> major - 1 else -> major + 9
 }
 

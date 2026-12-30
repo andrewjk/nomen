@@ -1,0 +1,385 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub var BLOCKS = 0
+pub var LAZY = 0
+
+pub func init_split_swaps = () {
+	var brief1 = LentStrs(id = 0)
+	BLOCKS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_func,
+			N_if,
+			N_match,
+			N_switch,
+			N_while,
+			N_for,
+			N_block,
+			N_async_block,
+		)),
+	)
+	LAZY = dicts.of_keys(N_985, N_984, N_1057, N_982)
+}
+
+// `mv s swap x` on a whole variable is spelled as the two steps it is, ahead
+// of `statement`:
+//
+//     const _swap_0 = mv s   // a copy, of anything copyable
+//     s = x
+//
+// and `statement` reads `mv _swap_0`. What a `ref` parameter names is the
+// caller's, so a `string` or enum taken out of one is copied too: the caller
+// frees its own. Returns the steps, to be checked first.
+pub func split_swaps = (int statement, int status, mv out List<int>) {
+	var steps = List<int>()
+	switch {
+		case (node_pool.at(statement).node_type as int) == N_declare {
+			const decl = statement
+			const taken = (if node_extra_pool.at(decl).swap_ != 0 -> split_swaps__split(
+				status,
+				ref steps,
+				node_pool.at(decl).value,
+				node_extra_pool.at(decl).swap_,
+			) else -> 0)
+			switch {
+				case taken != 0 {
+					node_pool.edit(decl).value = taken as int32
+					put_node_swap_(decl, 0)
+				}
+				case node_extra_pool.at(decl).swap_ == 0 && !has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) {
+					// `const t = mv s`, `mv t = s`: a copy here too, and so is `var t = s` of a
+					// string (`s` may be given another before `t` is read).
+					const slot = swapped_variable(node_pool.at(decl).value, status)
+					const is_var = (node_pool.at(decl).declaration as int) == N_var && (type_pool.at((type_is_ref_copies_rec_pool.at(slot).type_ as int)).name as int) == N_string
+					if type_is_ref_copies_rec_pool.at(slot).is_ref && type_is_ref_copies_rec_pool.at(slot).copies && (takes_whole(decl) || is_var) {
+						node_pool.edit(decl).type_ = ((type_is_ref_copies_rec_pool.at(slot).type_ as int)) as int32
+						if (type_pool.at((type_is_ref_copies_rec_pool.at(slot).type_ as int)).name as int) == N_string {
+							node_shared_pool.edit(node_pool.at(decl).value).is_moved = false
+						}
+					}
+				}
+			}
+		}
+		case (node_pool.at(statement).node_type as int) == N_assign {
+			const assign_ = statement
+			const taken2 = (if node_extra_pool.at(assign_).swap_ != 0 -> split_swaps__split(
+				status,
+				ref steps,
+				node_pool.at(assign_).right_value,
+				node_extra_pool.at(assign_).swap_,
+			) else -> 0)
+			switch {
+				case taken2 != 0 {
+					node_pool.edit(assign_).right_value = taken2 as int32
+					put_node_swap_(assign_, 0)
+				}
+				case node_extra_pool.at(assign_).swap_ == 0 && node_shared_pool.at(node_pool.at(assign_).right_value).is_moved {
+					const slot2 = swapped_variable(node_pool.at(assign_).right_value, status)
+					if type_is_ref_copies_rec_pool.at(slot2).is_ref && (type_pool.at((type_is_ref_copies_rec_pool.at(slot2).type_ as int)).name as int) == N_string {
+						node_shared_pool.edit(node_pool.at(assign_).right_value).is_moved = false
+					}
+				}
+			}
+		}
+	}
+	split_swaps__visit(statement, status, ref steps, statement, false)
+	return mv steps
+}
+
+pub func split_swaps__place = (int donor, out int) {
+	const copy_ = clone_node(donor)
+	put_node_is_moved(copy_, false)
+	return copy_
+}
+
+pub func split_swaps__take = (
+	int status,
+	ref List<int> steps,
+	int value,
+	int type_,
+	bool is_var = false,
+	out int
+) {
+	const name = "_swap_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+	const step_ = new_declaration_node(
+		node_pool.at(value).start,
+		N_private,
+		(if is_var -> N_var else -> N_const),
+		strs.place(name),
+		type_,
+		value,
+	)
+	steps.push(step_)
+	return step_
+}
+
+pub func split_swaps__read = (int taken, bool moves = true, out int) {
+	const value = new_value_node(
+		node_pool.at(taken).start,
+		strs.text(node_pool.at(taken).name).copy(),
+	)
+	if moves {
+		put_node_is_moved(value, true)
+	}
+	return value
+}
+
+pub func split_swaps__split = (
+	int status,
+	ref List<int> steps,
+	int donor,
+	int replacement,
+	bool is_argument = false,
+	out int
+) {
+	if replaces_ref_array(donor, status) {
+		return 0
+	}
+	const slot = swapped_variable(donor, status)
+	if slot == 0 {
+		return 0
+	}
+	// (A local that owns nothing is swapped in place.)
+	const in_place = !is_argument && !type_is_ref_copies_rec_pool.at(slot).is_ref && !type_pool.at(type_is_ref_copies_rec_pool.at(slot).type_).is_nullable
+	if in_place && is_struct_without_heap(type_is_ref_copies_rec_pool.at(slot).type_, status) {
+		return 0
+	}
+	const start = node_pool.at(donor).start
+	const source = split_swaps__place(donor)
+	const held = clone_type(type_is_ref_copies_rec_pool.at(slot).type_)
+	type_pool.edit(held).is_nullable = false
+	const moves = is_move_only(held, status)
+	if moves || ((type_pool.at((type_is_ref_copies_rec_pool.at(slot).type_ as int)).name as int) == N_string && !type_is_ref_copies_rec_pool.at(slot).is_ref) {
+		put_node_is_moved(source, true)
+	}
+	if moves && (node_pool.at(source).node_type as int) == N_access {
+		access_field_node_pool.edit(node_pool.at(source).access).swap_follows = true
+	}
+	// (A `const` string would borrow the bytes; a `var` copies them.)
+	const taken = split_swaps__take(
+		status,
+		ref steps,
+		source,
+		type_is_ref_copies_rec_pool.at(slot).type_,
+		type_is_ref_copies_rec_pool.at(slot).is_ref && (type_pool.at((type_is_ref_copies_rec_pool.at(slot).type_ as int)).name as int) == N_string,
+	)
+	const name = (if (node_pool.at(replacement).node_type as int) == N_value -> strs.text(node_pool.at(replacement).value_text).copy() else -> "null")
+	if moves && name != "null" {
+		put_node_is_moved(replacement, true)
+	}
+	const store = new_assignment_node(start, split_swaps__place(donor), replacement)
+	// What a `ref`, field or `T?` held is the new binding's now: nothing for the store to free.
+	assignment_node_pool.edit(store).displaced_is_alias = moves && (type_is_ref_copies_rec_pool.at(slot).is_ref || !(!type_pool.at(type_is_ref_copies_rec_pool.at(slot).type_).is_nullable)) && !type_is_ref_copies_rec_pool.at(slot).copies
+	steps.push(store)
+	return split_swaps__read(taken, moves || type_is_ref_copies_rec_pool.at(slot).copies)
+}
+
+pub func split_swaps__filter = (List<int> list, string root, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const name = strs.text(list.at_or(i, 0)).copy()
+		if name == root {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func split_swaps__visit = (
+	int statement,
+	int status,
+	ref List<int> steps,
+	int node,
+	bool is_lazy
+) {
+	const call = node
+	const int list = node_extra_pool.at(call).swap_params
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const index = dicts.key_id(list, entry)
+		const replacement = dicts.value(list, entry)
+		const donor = ints.at(node_shared_pool.at(call).params, index)
+		if !node_shared_pool.at(donor).is_moved && !ints.includes(
+			node_extra_pool.at(call).move_param_indices,
+			index,
+		) {
+			continue
+		}
+		const parts_ = names_in__split_swaps(donor)
+		const root = strs.text(parts_.at_or(0, 0)).copy()
+		const reads_ = split_swaps__filter(names_in__split_swaps(statement), root).length
+		const replaced = split_swaps__filter(names_in__split_swaps(replacement), root).length
+		if is_lazy || reads_ > (1 + replaced) {
+			// Any other swap can be built inside the expression.
+			if !type_is_ref_copies_rec_pool.at(swapped_variable(donor, status)).is_ref {
+				continue
+			}
+			const value = place_name(donor)
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"swap_of_ref_in_expression",
+				"'mv \{value} swap ...' is inside an expression that may not run it, or that reads '\{value}' again --> bind it first: 'const old = mv \{value} swap ...'",
+				node_pool.at(donor).start,
+			)
+			continue
+		}
+		var taken = split_swaps__split(status, ref steps, donor, replacement, true)
+		if taken == 0 {
+			put_node_is_moved(donor, true)
+			const step_ = split_swaps__take(status, ref steps, donor, 0)
+			put_node_swap_(step_, replacement)
+			taken = split_swaps__read(step_)
+		}
+		ints.set(node_shared_pool.at(call).params, index, taken)
+		const unused = dicts.delete_id(node_extra_pool.at(call).swap_params, index)
+	}
+	if dicts.has_id(BLOCKS, node_pool.at(node).node_type) {
+		// The statements inside split their own.
+		if (node_pool.at(node).node_type as int) == N_func {
+			return
+		}
+		const once_ = (node_pool.at(node).node_type as int) == N_if || (node_pool.at(node).node_type as int) == N_match
+		const list2 = child_nodes(node)
+		const lent_list2 = LentInts(id = list2)
+		var i = 0
+		while i < ints.length(list2); i += 1 {
+			const child = ints.at(list2, i)
+			if (node_pool.at(child).node_type as int) != N_branch && (node_pool.at(child).node_type as int) != N_block {
+				split_swaps__visit(statement, status, ref steps, child, is_lazy || !once_)
+			}
+		}
+		return
+	}
+	const right = (if dicts.has_id(
+		LAZY,
+		operation_node_pool.at(node).op,
+	) -> mixed.node(node_pool.at(node).right_value) else -> mixed.flag(false))
+	const list3 = child_nodes(node)
+	const lent_list3 = LentInts(id = list3)
+	var i2 = 0
+	while i2 < ints.length(list3); i2 += 1 {
+		const child2 = ints.at(list3, i2)
+		split_swaps__visit(
+			statement,
+			status,
+			ref steps,
+			child2,
+			is_lazy || mixed.same(mixed.node(child2), right),
+		)
+	}
+}
+
+pub func takes_whole = (int decl, out bool) {
+	return !(!node_shared_pool.at(node_pool.at(decl).value).is_moved) || (node_pool.at(decl).declaration as int) == N_mv
+}
+
+pub func names_in__split_swaps = (int node, mv out List<int>) {
+	const own = if (node_pool.at(node).node_type as int) == N_value -> list_of(node_pool.at(node).value_text) else -> List<int>()
+	var brief1 = LentInts(id = 0)
+	return list_joined(
+		own.copy(),
+		strs.places(flatten_strs(ints.from_list(names_in__split_swaps__map(brief1.hold(child_nodes(node)))))),
+	)
+}
+
+pub func names_in__split_swaps__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(strs.from_places(names_in__split_swaps(ints.at(list, i))))
+	}
+	return mv made
+}
+
+// The variable `node` names, when a swap on it can be split: its type, without the `ref`.
+pub func swapped_variable = (int node, int status, out int) {
+	if (node_pool.at(node).node_type as int) == N_access {
+		return swapped_field(node, status)
+	}
+	if (node_pool.at(node).node_type as int) != N_value {
+		return 0
+	}
+	const binding = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+	if !has_name(type_pool.at((stack_value_pool.at(binding).type_ as int)).name) || stack_value_pool.at(binding).is_ref_binding {
+		return 0
+	}
+	const type_ = clone_type(stack_value_pool.at(binding).type_)
+	const is_ref_ = !(!type_pool.at(type_).is_ref)
+	type_pool.edit(type_).is_ref = false
+	if type_is_array(type_) == TRI_TRUE || type_is_view(type_) == TRI_TRUE || (type_pool.at(type_).name as int) == N_func {
+		return 0
+	}
+	if type_pool.at(type_).is_nullable && !is_nullable_flagged_type(type_, status) {
+		return 0
+	}
+	const is_string_ = (type_pool.at(type_).name as int) == N_string
+	const copies = is_string_ || layout_type_size__some(status_pool.at(status).enums, type_)
+	return make_type_is_ref_copies_rec(
+		type_ = (if is_string_ -> new_type(N_string) else -> type_),
+		is_ref = is_ref_,
+		copies = copies,
+	)
+}
+
+// A `T?` field with a null flag of its own: a swap in place would leave the flag.
+pub func swapped_field = (int access, int status, out int) {
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+		return 0
+	}
+	const int field_name = node_pool.at((node_pool.at(access).access as int)).name
+	const target = clone_node(node_pool.at(access).target)
+	const errors = ints.length(status_pool.at(status).errors)
+	const checked = check_node(target, status)
+	ints.truncate(status_pool.at(status).errors, errors)
+	if !checked {
+		return 0
+	}
+	const owner = mono_type_name(mixed.object(type_from_value_node(target, status), REC_TYPE))
+	const field = swapped_field__find(
+		node_extra_pool.at(list_last(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(owner),
+		))).fields,
+		field_name,
+	)
+	if field == 0 || !is_nullable_flagged_type(node_pool.at(field).type_, status) {
+		return 0
+	}
+	if type_is_array(node_pool.at(field).type_) == TRI_TRUE || type_is_view(node_pool.at(field).type_) == TRI_TRUE {
+		return 0
+	}
+	return make_type_is_ref_copies_rec(
+		type_ = clone_type(node_pool.at(field).type_),
+		is_ref = true,
+		copies = false,
+	)
+}
+
+pub func swapped_field__find = (int list, int field_name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if field_name == (node_pool.at(f2).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// `h.a.b`, for a message.
+pub func place_name = (int node, out string) {
+	var kept = ""
+	if (node_pool.at(node).node_type as int) != N_access {
+		return (if keep_some(
+			ref kept,
+			strs.text(names_in__split_swaps(node).at_or(0, 0)),
+		) -> kept.copy() else -> "...")
+	}
+	const int target = node_pool.at(node).target
+	const int access = node_pool.at(node).access
+	return "\{place_name(target)}.\{strs.text(node_pool.at(access).name)}"
+}

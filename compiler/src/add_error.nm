@@ -1,0 +1,17 @@
+import System
+import build_aarch64
+import runtime
+
+pub func add_error = (int status, string code_, string message, int start, int quick_fix = 0) {
+	ints.push(
+		mixed.as_array(any_errors(status), KIND_OBJECT + REC_COMPILE_ERROR),
+		make_compile_error_2(
+			code = code_,
+			message = message,
+			start = start,
+			line = 0,
+			column = 0,
+			quick_fix = (if quick_fix != 0 -> quick_fix else -> 0),
+		),
+	)
+}

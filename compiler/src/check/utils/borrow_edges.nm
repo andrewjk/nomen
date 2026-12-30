@@ -1,0 +1,482 @@
+import System
+import runtime
+
+// Everything `value` may point into. Most borrows have one owner; a call that
+// could return either argument, or a view set differently in two branches, has
+// several, and changing any of them invalidates it.
+pub func edges_of = (int value, out int) {
+	if !has_name(stack_value_pool.at(value).borrowed_from) {
+		return ints.new()
+	}
+	const first = make_borrow_edge(
+		owner = (stack_value_pool.at(value).borrowed_from as int),
+		via = (stack_value_pool.at(value).borrowed_via as int),
+		is_element = stack_value_pool.at(value).is_element_borrow,
+	)
+	return (if stack_value_pool.at(value).more_borrows != 0 -> ints.extend(
+		ints.with(ints.new(), first),
+		stack_value_pool.at(value).more_borrows,
+	) else -> ints.with(ints.new(), first))
+}
+
+// The StackValue fields that record `edges`.
+pub func edge_fields = (int edges, out int) {
+	const parts_ = unique_edges(edges)
+	const lent_parts_ = LentInts(id = parts_)
+	const first = ints.at(parts_, 0)
+	const rest = ints.slice(parts_, 1)
+	return make_stack_value(
+		borrowed_from = (borrow_edge_pool.at(first).owner as int),
+		borrowed_via = (borrow_edge_pool.at(first).via as int),
+		is_element_borrow = borrow_edge_pool.at(first).is_element || false,
+		more_borrows = (if ints.length(rest) != 0 -> rest else -> 0),
+	)
+}
+
+pub func unique_edges = (int edges, out int) {
+	var brief1 = LentDict(id = 0)
+	var brief2 = LentInts(id = 0)
+	return ints.duplicate(brief2.hold(dict_values(brief1.hold(tuple_sh_dict(unique_edges__map(edges))))))
+}
+
+pub func unique_edges__key = (int e, out string) {
+	return "\{strs.text(borrow_edge_pool.at(e).owner)}|\{(if borrow_edge_pool.at(e).via != 0 -> strs.text(borrow_edge_pool.at(e).via).copy() else -> "")}|\{!(!borrow_edge_pool.at(e).is_element)}"
+}
+
+pub func unique_edges__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		made.push(new_tuple_sh(strs.place(unique_edges__key(e)), e))
+	}
+	return mv made
+}
+
+pub func same_edges = (int a, int b, out bool) {
+	return json_text(mixed.ints(
+		edges_of(a),
+		KIND_OBJECT + REC_BORROW_EDGE,
+	)) == json_text(mixed.ints(edges_of(b), KIND_OBJECT + REC_BORROW_EDGE))
+}
+
+// What `status` knows about borrows here, unaffected by what is checked next.
+pub func borrow_state = (int status, out int) {
+	return with_status_values(
+		copy_stale_views(status),
+		borrow_state__map(status_pool.at(status).values),
+	)
+}
+
+pub func borrow_state__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		ints.push(made, copy_stack_value(v))
+	}
+	return made
+}
+
+pub func copy_stale_views = (int status, out int) {
+	const int structs = status_pool.at(status).invalidated_view_structs
+	const int fields = status_pool.at(status).invalidated_view_fields
+	return make_status_invalidated_view_structs_invalidated_view_fields(
+		invalidated_view_structs = (if structs != 0 -> dicts.duplicate(structs) else -> 0),
+		invalidated_view_fields = (if fields != 0 -> tuple_sh_dict(copy_stale_views__map(tuple_sh_entries(fields))) else -> 0),
+	)
+}
+
+pub func copy_stale_views__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int k = tuple_sh_pool.at(parts_).f0
+		const int v = tuple_sh_pool.at(parts_).f1
+		made.push(new_tuple_sh(k, dicts.duplicate(v)))
+	}
+	return mv made
+}
+
+// After a branch or a loop: each value may point wherever any path that gets
+// here left it pointing, and is invalid if it is on any of them. Pass the
+// parent itself for a path that skips every arm. A borrow taken again on
+// every path is valid, whatever it was before.
+pub func merge_borrows = (int status, List<int> paths_) {
+	var kept = NO_INT
+	if paths_.length == 0 {
+		return
+	}
+	const clones_here = Clones(from = clones_made())
+	const states = merge_borrows__map(paths_, status)
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = i
+		const value = ints.at(list, i)
+		const ends = merge_borrows__filter(merge_borrows__map_2(states, i2))
+		if ends.length == 0 {
+			continue
+		}
+		const dead = merge_borrows__find(ends)
+		var brief1 = LentInts(id = 0)
+		set_edges(value, brief1.hold(merge_borrows__flat_map(ends)))
+		stack_value_pool.edit(value).borrow_invalidated = (if dead != 0 -> true else -> stack_value_pool.at(ends.at_or(
+			0,
+			0,
+		)).borrow_invalidated)
+		stack_value_pool.edit(value).invalidated_by = ((stack_value_pool.at(dead).invalidated_by as int)) as int32
+		var brief2 = LentInts(id = 0)
+		stack_value_pool.edit(value).borrow_depth = deepest(brief2.hold(merge_borrows__map_3(ends)))
+		const retaken = merge_borrows__map_4(ends)
+		const lent_retaken = LentInts(id = retaken)
+		stack_value_pool.edit(value).retaken_depth = (if keep(
+			ref kept,
+			ints_min(retaken),
+		) != 0 -> kept else -> NO_INT)
+		merge_view_fields(value, ends)
+	}
+	var brief3 = LentStrs(id = 0)
+	const structs = add_strs(
+		dicts.new(),
+		brief3.hold(strs.from_places(merge_borrows__flat_map_2(states))),
+	)
+	const fields = dicts.new()
+	const list2 = merge_borrows__flat_map_3(states)
+	var i3 = 0
+	while i3 < list2.length; i3 += 1 {
+		const parts_ = list2.at_or(i3, 0)
+		const int root = tuple_sh_pool.at(parts_).f0
+		const int names_ = tuple_sh_pool.at(parts_).f1
+		var brief4 = LentStrs(id = 0)
+		var brief5 = LentStrs(id = 0)
+		var brief6 = LentStrs(id = 0)
+		const unused = dicts.set_id(
+			fields,
+			root,
+			add_strs(
+				dicts.new(),
+				brief6.hold(strs.extend(
+					strs.duplicate(brief4.hold(dict_keys(dicts.get_id(fields, root)))),
+					brief5.hold(dict_keys(names_)),
+				)),
+			),
+		)
+	}
+	status_pool.edit(status).invalidated_view_structs = ((if dicts.size(structs) != 0 -> structs else -> 0)) as int32
+	status_pool.edit(status).invalidated_view_fields = ((if dicts.size(fields) != 0 -> fields else -> 0)) as int32
+}
+
+pub func merge_borrows__map = (List<int> list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const p = list.at_or(i, 0)
+		made.push((if p == status -> own_state(borrow_state(status)) else -> p))
+	}
+	return mv made
+}
+
+pub func merge_borrows__map_2 = (List<int> list, int i2, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		made.push(ints.at(status_pool.at(s).values, i2))
+	}
+	return mv made
+}
+
+pub func merge_borrows__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if v != 0 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func merge_borrows__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if stack_value_pool.at(v).borrow_invalidated {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func merge_borrows__flat_map = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		var brief1 = LentInts(id = 0)
+		const more = ints.extend(made, brief1.hold(edges_of(list.at_or(i, 0))))
+	}
+	return made
+}
+
+pub func merge_borrows__map_3 = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		ints.push(made, stack_value_pool.at(v).borrow_depth)
+	}
+	return made
+}
+
+pub func merge_borrows__map_4 = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		ints.push(
+			made,
+			(if stack_value_pool.at(v).retaken_depth != NO_INT -> stack_value_pool.at(v).retaken_depth else -> 0),
+		)
+	}
+	return made
+}
+
+pub func merge_borrows__flat_map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		var brief1 = LentStrs(id = 0)
+		list_extend(
+			ref made,
+			strs.places(brief1.hold(dict_keys(status_pool.at(s).invalidated_view_structs))),
+		)
+	}
+	return mv made
+}
+
+pub func merge_borrows__flat_map_3 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		list_extend(ref made, tuple_sh_entries(status_pool.at(s).invalidated_view_fields))
+	}
+	return mv made
+}
+
+pub func deepest = (int depths, out int) {
+	const known_ = deepest__filter(depths)
+	const lent_known_ = LentInts(id = known_)
+	return (if ints.length(known_) != 0 -> ints_max(known_) else -> NO_INT)
+}
+
+pub func deepest__filter = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.number_at(list, i)
+		if d != NO_INT {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+// The same for what a struct's `view` fields point into.
+pub func merge_view_fields = (int value, List<int> ends) {
+	if !merge_view_fields__some(ends) {
+		stack_value_pool.edit(value).has_view_borrows = false
+		stack_value_pool.edit(value).view_field_owners = 0
+		stack_value_pool.edit(value).view_field_source_of = 0
+		stack_value_pool.edit(value).view_field_unattributed_owners = 0
+		stack_value_pool.edit(value).view_field_paths = 0
+		return
+	}
+	var brief1 = LentStrs(id = 0)
+	const owners = add_strs(
+		dicts.new(),
+		brief1.hold(strs.from_places(merge_view_fields__flat_map(ends))),
+	)
+	var brief2 = LentStrs(id = 0)
+	const unattributed = add_strs(
+		dicts.new(),
+		brief2.hold(strs.from_places(merge_view_fields__flat_map_2(ends))),
+	)
+	const source_of_ = dicts.new()
+	const list = merge_view_fields__flat_map_3(ends)
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int field = tuple_ss_pool.at(parts_).f0
+		const int owner_place = tuple_ss_pool.at(parts_).f1
+		const owner = strs.text(owner_place).copy()
+		const other_place = dicts.get_id(source_of_, field)
+		const other = strs.text(other_place).copy()
+		// Two arms set one field from different owners: either may be the one.
+		if other_place != 0 && other != owner {
+			const unused = dicts.add_id(dicts.add_id(unattributed, other_place), owner_place)
+		} else {
+			const unused2 = dicts.set_id(source_of_, field, owner_place)
+		}
+	}
+	const paths_ = dicts.new()
+	var entry = dicts.next(owners, -1)
+	while entry >= 0; entry = dicts.next(owners, entry) {
+		const owner2 = dicts.key_id(owners, entry)
+		const holding = merge_view_fields__filter(ends, owner2)
+		const known_ = merge_view_fields__map(holding, owner2)
+		if merge_view_fields__every(known_) {
+			const unused3 = dicts.set_id(
+				paths_,
+				owner2,
+				strs.from_places(dict_plus_all(
+					Dict(),
+					strs.places(flatten_strs(known_)),
+				).key_list()),
+			)
+		}
+	}
+	const retaken = merge_view_fields__map_2(ends)
+	stack_value_pool.edit(value).has_view_borrows = true
+	stack_value_pool.edit(value).view_field_owners = owners as int32
+	stack_value_pool.edit(value).view_field_source_of = source_of_ as int32
+	stack_value_pool.edit(value).view_field_unattributed_owners = ((if dicts.size(unattributed) != 0 -> unattributed else -> 0)) as int32
+	stack_value_pool.edit(value).view_field_paths = paths_ as int32
+	stack_value_pool.edit(value).retaken_fields = tuple_sn_dict(merge_view_fields__map_3(
+		tuple_sn_entries(retaken.at_or(0, 0)),
+		retaken,
+	)) as int32
+}
+
+pub func merge_view_fields__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if stack_value_pool.at(v).has_view_borrows {
+			return true
+		}
+	}
+	return false
+}
+
+pub func merge_view_fields__flat_map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		var brief1 = LentStrs(id = 0)
+		list_extend(
+			ref made,
+			strs.places(brief1.hold(dict_keys(stack_value_pool.at(v).view_field_owners))),
+		)
+	}
+	return mv made
+}
+
+pub func merge_view_fields__flat_map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		var brief1 = LentStrs(id = 0)
+		list_extend(
+			ref made,
+			strs.places(brief1.hold(dict_keys(stack_value_pool.at(v).view_field_unattributed_owners))),
+		)
+	}
+	return mv made
+}
+
+pub func merge_view_fields__flat_map_3 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		list_extend(ref made, tuple_ss_entries(stack_value_pool.at(v).view_field_source_of))
+	}
+	return mv made
+}
+
+pub func merge_view_fields__filter = (List<int> list, int owner, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if dicts.has_id(stack_value_pool.at(v).view_field_owners, owner) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func merge_view_fields__map = (List<int> list, int owner, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		ints.push(made, dicts.get_id(stack_value_pool.at(v).view_field_paths, owner))
+	}
+	return made
+}
+
+pub func merge_view_fields__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !(p != 0) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func merge_view_fields__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		made.push(stack_value_pool.at(v).retaken_fields)
+	}
+	return mv made
+}
+
+pub func merge_view_fields__map_4 = (List<int> list, int field, mv out List<int>) {
+	var kept = NO_INT
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		made.push((if keep(ref kept, dicts.number_id(r, field)) != NO_INT -> kept else -> 0))
+	}
+	return mv made
+}
+
+pub func merge_view_fields__map_3 = (List<int> list, List<int> retaken, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int field = tuple_sn_pool.at(parts_).f0
+		var brief1 = LentInts(id = 0)
+		made.push(new_tuple_sn(
+			field,
+			ints_min(brief1.hold(ints.from_list(merge_view_fields__map_4(retaken, field)))),
+		))
+	}
+	return mv made
+}
+
+pub func set_edges = (int value, int edges) {
+	const all = unique_edges(edges)
+	const lent_all = LentInts(id = all)
+	const first = ints.at(all, 0)
+	const rest = if ints.length(all) > 1 -> ints.slice(all, 1) else -> 0
+	stack_value_pool.edit(value).borrowed_from = ((borrow_edge_pool.at(first).owner as int)) as int32
+	stack_value_pool.edit(value).borrowed_via = ((borrow_edge_pool.at(first).via as int)) as int32
+	stack_value_pool.edit(value).is_element_borrow = borrow_edge_pool.at(first).is_element
+	stack_value_pool.edit(value).more_borrows = (rest as int32) as int32
+}

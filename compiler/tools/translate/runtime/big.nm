@@ -81,7 +81,7 @@ pub func big = (string text, out int) {
 	var made = big_of(0)
 	const by = big_of(base)
 	while i < text.length; i += 1 {
-		made = big_add(big_mul(made, by), big_of(parse_int(text_at(text, i), base)))
+		made = big_add(big_mul(made, by), big_of(digits_value(text_at(text, i), base)))
 	}
 	if negative {
 		made = big_negate(made)

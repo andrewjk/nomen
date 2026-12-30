@@ -1,0 +1,1181 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// Shared per-loop register promotion (ASM_PLAN phase 4).
+//
+// This is the promotion core that used to live duplicated inline in
+// build_while_loop_node and build_for_loop_node (~110 identical lines each):
+// scan the loop's condition/body/update for variable traffic, and reserve
+// callee-saved registers for the hottest scalar locals (reads >= 3, never
+// address-taken, never redeclared in the loop body, not already claimed by
+// the whole-function allocator). Each promotion emits its width-aware
+// `emit_promoted_load` immediately (loop-entry cache fill) and the caller is
+// responsible for the loop-exit `emit_promoted_store` write-backs plus the
+// `register_allocations` snapshot/restore.
+//
+// Register-class bookkeeping is split by pool: a d-register claimed by an
+// enclosing loop's promotion or a Buffer data-pointer cache must block the
+// FLOAT pool, not just the x pool.
+pub var CALLEE_SAVED_REGS = 0
+pub var FLOAT_CALLEE_SAVED = 0
+// Caller-saved extension pool (ASM_PLAN_2 tranche D addendum): for
+// CALL-FREE loop bodies nothing can clobber v24-v31 mid-loop, so hot
+// locals may live there with no prologue saves. Distinct from the tree
+// allocator's d16-d23 temps (no overlap).
+pub var FLOAT_CALLER_SAVED_EXT = 0
+// Int caller-saved extension pool (ASM_PLAN_2 tranche F): same contract
+// as FLOAT_CALLER_SAVED_EXT — call-free loop bodies only, values synced
+// to their home slots by the loop-exit store-backs. x10/x11 stay
+// excluded (write-barrier address math), x12-x15 are additionally
+// clobbered by the NEON vector loop, so the caller gates this pool off
+// when a vector plan rides. x9 is the emitter's address scratch.
+pub var INT_CALLER_SAVED_EXT = 0
+
+pub func init_build_aarch64_loop_promotion = () {
+	CALLEE_SAVED_REGS = strs.of_places(N_x23, N_x24, N_x25, N_x26, N_x27, N_x28)
+	FLOAT_CALLEE_SAVED = strs.of_places(N_d8, N_d9, N_d10, N_d11, N_d12, N_d13, N_d14, N_d15)
+	FLOAT_CALLER_SAVED_EXT = strs.of_places(N_d24, N_d25, N_d26, N_d27, N_d28, N_d29, N_d30, N_d31)
+	INT_CALLER_SAVED_EXT = strs.of_places(N_x12, N_x13, N_x14, N_x15)
+}
+
+// Whether loop candidate `name` may SHARE an already-claimed register
+// (tranche G stage 2): the function-level allocator's interference
+// adjacency must show NO edge between `name` and ANY current occupant of
+// `reg` — their live ranges provably never overlap, so the bracketing
+// entry load / exit store-back cannot observe or clobber an occupant.
+// (An occupant live across the loop always interferes with body defs of
+// `name` and is refused; an occupant live only after the loop interferes
+// at `name`'s defs for the same reason.) Param claims are pinned — their
+// prologue inits are unconditional. A register with NO registered
+// occupant is refused even when "used" (its owner lives outside
+// register_allocations — an enclosing loop's claim, a Buffer cache, a
+// stale inline-expansion leak — and is unknown here): sharing into an
+// unknown owner is what corrupted main's loop induction when mbrot was
+// inline-expanded inside it. Without the facts (inline-expanded bodies,
+// flag off) sharing is refused: avoid-mode.
+//
+// Stage 3: names and adjacency keys no longer coincide — a redeclared
+// name lives in the adjacency under several `name@N` site keys, and its
+// register is bound by SOURCE name in the frame maps. Both sides are
+// therefore expanded through `source_keys` and EVERY candidate-key ×
+// occupant-key pair must be edge-free (the mul_to receipt: a plain-name
+// lookup missed the site-keyed adjacency entirely and shared lo_prod onto
+// the induction i's register).
+pub func can_share_claimed_register = (int status, string name, string reg, out bool) {
+	const int shared = status_pool.at(status).nir_alloc_shared
+	if shared == 0 || status_pool.at(status).register_allocations == 0 {
+		return false
+	}
+	// A candidate the function plan has NO facts about (its name owns no
+	// source key — a body-declared local the plan never tracked, or a
+	// prior loop promotion's bracket binding) must never share: the
+	// adjacency lookup below is then VACUOUS (no keys → no edges → "no
+	// interference"), yet the bracketing entry load / exit store-back mv
+	// a different variable through this register across the whole loop. An
+	// occupant whose only live supply crosses the bracket boundary without
+	// a textual overlap (loop-carried, read once per iteration at the
+	// header: `search` read by `index_of_from("<", search)`) is clobbered
+	// before its first read (the find_raw_text_end receipt: t/matched
+	// shared x24/x25 onto search and the loop ran from a garbage index).
+	if !dicts.has_id(
+		adj_pinned_source_keys_rec_pool.at(shared).source_keys,
+		strs.find_place(name),
+	) {
+		return false
+	}
+	// Active region pins (ASM_PLAN_5) never share: the pin holds a loop's
+	// materialized data pointer for the whole bracket, and the interference
+	// adjacency knows nothing about it — sharing the induction (or any loop
+	// local) onto the pin register destroys one of them (the knucleotide
+	// count_seq receipt: the j-loop shared its induction onto the data pin
+	// x26 and loaded `[x26, x26, lsl #3]`). Fresh claims already avoid pins
+	// through callee_saved_regs_used; this closes the sharing path.
+	if has_number(dicts.number_id(status_pool.at(status).region_pinned, strs.find_place(reg))) {
+		return false
+	}
+	// Loop-carried registers (BuildStatus.nir_loop_carry_regs) never share:
+	// an occupant live into a loop header has its crossing value in this
+	// register, and the bracket's entry load / exit store-back would
+	// replace it with the candidate's (the pairwise adjacency carries no
+	// edge for a header-only read — the vacuous-proof case above).
+	if dicts.has_id(status_pool.at(status).nir_loop_carry_regs, strs.find_place(reg)) {
+		return false
+	}
+	const cand_keys = dicts.get_id(
+		adj_pinned_source_keys_rec_pool.at(shared).source_keys,
+		strs.find_place(name),
+	)
+	var occupants = 0
+	const int list = status_pool.at(status).register_allocations
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const occupant_place = dicts.key_id(list, entry)
+		const occupant = strs.text(occupant_place).copy()
+		const occupant_reg = strs.text(dicts.value(list, entry)).copy()
+		if occupant_reg != reg || occupant == name {
+			continue
+		}
+		occupants += 1
+		if dicts.has_id(adj_pinned_source_keys_rec_pool.at(shared).pinned, occupant_place) {
+			return false
+		}
+		// Same vacuous-lookup rule for the occupant side: an occupant the
+		// plan has no keys for (another loop promotion's binding) carries
+		// no adjacency facts — its register cannot be provably disjoint.
+		const occ_keys = dicts.get_id(
+			adj_pinned_source_keys_rec_pool.at(shared).source_keys,
+			occupant_place,
+		)
+		if occ_keys == 0 {
+			return false
+		}
+		var i = 0
+		while i < strs.length(occ_keys); i += 1 {
+			const occ_key = strs.place_at(occ_keys, i)
+			var i2 = 0
+			while i2 < strs.length(cand_keys); i2 += 1 {
+				const cand_key = strs.place_at(cand_keys, i2)
+				if dicts.has_id(
+					dicts.get_id(adj_pinned_source_keys_rec_pool.at(shared).adj, cand_key),
+					occ_key,
+				) {
+					return false
+				}
+			}
+		}
+	}
+	return occupants > 0
+}
+
+// Value-node names assigned in this statement subtree (`x = …`, `x += …`,
+// `obj.f = …` assigns the object root's field — the ROOT name counts as a
+// write for promotion purposes only when it's a plain value target).
+pub func collect_assign_targets__build_aarch64_loop_promotion = (int node, ref Dict out_) {
+	if node == 0 || node == 0 {
+		return
+	}
+	const n = mixed.node(node)
+	if has_node_type(n, N_assign) || has_node_type(n, N_assign_decl) {
+		const left = mixed.as_node(any_left_value(n))
+		if left != 0 && (node_pool.at(left).node_type as int) == N_value {
+			const int v_place = node_pool.at(left).value_text
+			const v = strs.text(v_place).copy()
+			if has_name(v_place) && v_place != N_null && !v.starts_with("\"") {
+				out_.add_id(v_place)
+			}
+		}
+	}
+	const list = object_links(n)
+	var i = 0
+	while i < list.length; i += 1 {
+		const v2 = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(v2) {
+				const list2 = mixed.items(v2)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+						item,
+						N_node_type,
+					) {
+						collect_assign_targets__build_aarch64_loop_promotion(
+							mixed.as_node(item),
+							ref out_,
+						)
+					}
+				}
+			}
+			case mixed.truthy(v2) && mixed.kind_at(v2) == N_object && object_has(v2, N_node_type) {
+				collect_assign_targets__build_aarch64_loop_promotion(mixed.as_node(v2), ref out_)
+			}
+		}
+	}
+}
+
+// Promote the loop's hottest variables and emit their entry loads. Mutates
+// `status.register_allocations` (creating the map when absent) and seeds
+// `status.callee_saved_regs_used` with every claimed register. Returns the
+// promoted bindings in promotion order — the caller emits the matching
+// store-backs at loop exit.
+pub func promote_loop_locals = (
+	int status,
+	int scoped_declarations,
+	int sources,
+	int options = 0,
+	out int
+) {
+	var kept = ""
+	const promoted = ints.new()
+	var all_refs = Dict()
+	if condition_statements_update_rec_pool.at(sources).condition != 0 {
+		promote_loop_locals__merge_refs(
+			ref all_refs,
+			collect_var_refs(condition_statements_update_rec_pool.at(sources).condition),
+		)
+	}
+	const int list = condition_statements_update_rec_pool.at(sources).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		promote_loop_locals__merge_refs(ref all_refs, collect_var_refs(stmt_))
+	}
+	if condition_statements_update_rec_pool.at(sources).update != 0 {
+		promote_loop_locals__merge_refs(
+			ref all_refs,
+			collect_var_refs(condition_statements_update_rec_pool.at(sources).update),
+		)
+	}
+	const int list2 = call_free_int_ext_exclude_rec_pool.at(options).per_pass
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const n = ints.at(list2, i2)
+		const refs = collect_var_refs(n)
+		var entry = refs.next(-1)
+		while entry >= 0; entry = refs.next(entry) {
+			const info = refs.value(entry)
+			var_ref_info_pool.edit(info).reads = number_max(var_ref_info_pool.at(info).reads, 3)
+		}
+		promote_loop_locals__merge_refs(ref all_refs, refs)
+	}
+	// VN-rewritten positions (ASM_PLAN_5 tranche 6): the raw AST still
+	// shows the unsplit index chains, but the emitter builds the REWRITTEN
+	// trees — use-site splices (direct value positions) and hoisted
+	// `_param` init replacements (the alloc channel). Counting those trees
+	// gives the hoisted `_vn_N` invariant bases their real per-loop reads,
+	// so a base read every iteration can ride this loop's bracket instead
+	// of re-loading its slot (the D4 loops' `ldr x10, [x29, #base]`).
+	var hosts = Dict()
+	const int list3 = condition_statements_update_rec_pool.at(sources).statements
+	var i3 = 0
+	while i3 < ints.length(list3); i3 += 1 {
+		const stmt_2 = ints.at(list3, i3)
+		promote_loop_locals__walk_hosts(ref hosts, stmt_2)
+	}
+	if condition_statements_update_rec_pool.at(sources).condition != 0 {
+		promote_loop_locals__walk_hosts(
+			ref hosts,
+			condition_statements_update_rec_pool.at(sources).condition,
+		)
+	}
+	if condition_statements_update_rec_pool.at(sources).update != 0 {
+		promote_loop_locals__walk_hosts(
+			ref hosts,
+			condition_statements_update_rec_pool.at(sources).update,
+		)
+	}
+	const int vn_ctx = status_pool.at(status).nir_emit_ctx
+	var entry2 = hosts.next(-1)
+	while entry2 >= 0; entry2 = hosts.next(entry2) {
+		const host = hosts.key_id(entry2)
+		const use = dicts.get_id(nir_emit_ctx_pool.at(vn_ctx).use_sites, host)
+		if use != 0 {
+			const int list4 = forward_use_pool.at(use).splices
+			var i4 = 0
+			while i4 < ints.length(list4); i4 += 1 {
+				const sp = ints.at(list4, i4)
+				promote_loop_locals__merge_refs(
+					ref all_refs,
+					collect_var_refs(forward_splice_pool.at(sp).init),
+				)
+			}
+		}
+		const inits = dicts.get_id(status_pool.at(status).vn_param_inits, host)
+		if inits != 0 {
+			var entry3 = dicts.next(inits, -1)
+			while entry3 >= 0; entry3 = dicts.next(inits, entry3) {
+				const tree = dicts.value(inits, entry3)
+				promote_loop_locals__merge_refs(ref all_refs, collect_var_refs(tree))
+			}
+		}
+	}
+	const eligible = ints.new()
+	const lent_eligible = LentInts(id = eligible)
+	// Body-declared names are promotable when declared exactly ONCE (the
+	// accumulator/const-local pattern: `var a = 0.0` / `const float bj_x =
+	// …` — the slot write executes per iteration and reads should come
+	// from the register). Declared twice = redeclared → two slots, one
+	// register: unsound, keep excluded.
+	const body_decl_count = dicts.new()
+	const lent_body_decl_count = LentDict(id = body_decl_count)
+	var body_decl_type = Dict()
+	{
+		const int list5 = condition_statements_update_rec_pool.at(sources).statements
+		var i5 = 0
+		while i5 < ints.length(list5); i5 += 1 {
+			const stmt_3 = ints.at(list5, i5)
+			promote_loop_locals__count_declares(body_decl_count, ref body_decl_type, status, stmt_3)
+		}
+	}
+	const redeclared = dict_plus_all(
+		Dict(),
+		plan_nir_registers__map(plan_nir_registers__filter(tuple_sn_entries(body_decl_count))),
+	)
+	// Accumulator-aware eligibility (ASM_PLAN_2 tranche D): a variable
+	// WRITTEN in the loop body is a loop-carried accumulator/induction —
+	// its slot round-trips execute every iteration even when the TEXT has
+	// a single read (e.g. `var a = 0.0` read once as `a = a + …`). Those
+	// qualify with reads >= 1; everything else keeps the reads >= 3 bar.
+	var body_writes = Dict()
+	const int list6 = condition_statements_update_rec_pool.at(sources).statements
+	var i6 = 0
+	while i6 < ints.length(list6); i6 += 1 {
+		const stmt_4 = ints.at(list6, i6)
+		collect_assign_targets__build_aarch64_loop_promotion(stmt_4, ref body_writes)
+	}
+	var entry4 = all_refs.next(-1)
+	while entry4 >= 0; entry4 = all_refs.next(entry4) {
+		const name_place = all_refs.key_id(entry4)
+		const name = strs.text(name_place).copy()
+		const info2 = all_refs.value(entry4)
+		// Call-free extension mode (ASM_PLAN_2 tranche F): entry loads and
+		// exit store-backs amortize across every iteration, so ANY var read
+		// at least once in the body is a candidate (hottest first, all the
+		// aliasing/redeclare exclusions below still apply). Outside that
+		// mode the classic bars hold: reads >= 3, or the accumulator rule
+		// (written in the body with reads >= 1 — ASM_PLAN_2 tranche D).
+		const ext_mode = call_free_int_ext_exclude_rec_pool.at(options).call_free && call_free_int_ext_exclude_rec_pool.at(options).int_ext
+		const is_accumulator = body_writes.has_id(name_place) && reads_address_taken_rec_pool.at(info2).reads >= 1
+		if reads_address_taken_rec_pool.at(info2).reads < (if ext_mode -> 1 else -> 3) && !is_accumulator {
+			continue
+		}
+		if reads_address_taken_rec_pool.at(info2).address_taken {
+			continue
+		}
+		if redeclared.has_id(name_place) {
+			continue
+		}
+		// Machinery-owned single-use temps (`_param_N` call-arg hoists,
+		// `_vn_N` value-numbering temps) never promote: the forwarding pass
+		// re-emits their initializers at the single use site and elides the
+		// declare, so a promotion entry load reads an uninitialized slot
+		// while the use reads the register — garbage indices into heap
+		// buffers (the pidigits receipt). They qualified only under the
+		// reads>=1 ext bar (single-use by construction).
+		//
+		// Tranche 6 refinement: a `_vn_N` temp whose declare SURVIVED
+		// forwarding (multi-use by construction — the forwarder takes only
+		// single uses) wrote its slot before this loop and nothing writes a
+		// `_vn_` temp inside any loop, so the entry load reads the hoisted
+		// value and the exit store-back rewrites the same value — the base
+		// rides the bracket register-resident (the D4 receipt: the store
+		// index reloaded its hoisted base's slot every iteration).
+		if name.starts_with("_param_") {
+			continue
+		}
+		if name.starts_with("_vn_") {
+			const def = dicts.get_id(
+				nir_emit_ctx_pool.at((status_pool.at(status).nir_emit_ctx as int)).vn_temp_defs,
+				name_place,
+			)
+			if def == 0 || dicts.has_id(
+				nir_emit_ctx_pool.at((status_pool.at(status).nir_emit_ctx as int)).forward_defs,
+				def,
+			) {
+				continue
+			}
+		}
+		// Aliasing-aware exclusions (critical for accumulator eligibility —
+		// a promoted alias/ref breaks write-through semantics):
+		if dicts.has_id(call_free_int_ext_exclude_rec_pool.at(options).exclude, name_place) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).function_ref_params, name_place) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).function_ref_params, strs.find_place("&\{name}")) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).heap_strings, name_place) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).class_alias_vars, name_place) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).ref_class_slots, name_place) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).heap_array_vars, name_place) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).function_struct_param_slots, name_place) {
+			continue
+		}
+		if dicts.has_id(status_pool.at(status).register_allocations, name_place) {
+			continue
+		}
+		// Field-pair SLP (ASM_PLAN_4): a REGISTERED pair member never
+		// promotes as a single — the lane-1 member lives in its partner's
+		// vN.d[1] (slot-synced by the fuses); promoting it here would make
+		// pair_vreg decline at emission and split the pair's atomic .2d
+		// writes (the stale-lane corruption class).
+		if dicts.has_id(status_pool.at(status).slp_pair_hints, name_place) {
+			continue
+		}
+		// Body-declared vars have no scoped declaration yet — their recorded
+		// declare type is authoritative (and required: an unknown type can't
+		// be register-classed).
+		const dtype_place = body_decl_type.get_id(name_place)
+		const dtype = strs.text(dtype_place).copy()
+		if dtype_place != 0 && !strs.includes_place(SCALAR_TYPES, dtype_place) {
+			continue
+		}
+		// Shadow gate: a body-declared name that shadows an OUTER declaration
+		// must not be promoted — the register would diverge from the name-
+		// keyed slot model after the loop (the documented shadowed-local
+		// divergence class).
+		if dtype_place != 0 && promote_loop_locals__some(scoped_declarations, name_place) {
+			continue
+		}
+		const decl = unwrapped_temp__find(scoped_declarations, name_place)
+		var type_name_ = ""
+		switch {
+			case decl != 0 {
+				type_name_ = (if has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) -> strs.text(type_pool.at((node_pool.at(decl).type_ as int)).name).copy() else -> "")
+				if !strs.includes_place(SCALAR_TYPES, strs.find_place(type_name_)) {
+					continue
+				}
+			}
+			case dtype_place == 0 {
+				// No body declare and no scoped declaration: the candidate is a
+				// PARAMETER (or a for-loop item). Resolve params through
+				// `function_param_types` (recorded at prologue time): a known
+				// FLOAT must ride the float pool — the legacy ""→int default
+				// claimed an x-register floats never use, starving both pools
+				// (mandelbrot's mbrot ci/cr) — and only a clean scalar
+				// (non-array/view/ref/nullable) is register-classable.
+				const ptype = dicts.get_id(status_pool.at(status).function_param_types, name_place)
+				if ptype != 0 {
+					if !has_name(type_pool.at(ptype).name) || !strs.includes_place(
+						SCALAR_TYPES,
+						type_pool.at(ptype).name,
+					) || type_is_array(ptype) == TRI_TRUE || type_is_view(ptype) == TRI_TRUE || type_pool.at(ptype).is_ref || type_pool.at(ptype).is_nullable {
+						continue
+					}
+					type_name_ = strs.text(type_pool.at(ptype).name).copy()
+				}
+				// Not a parameter either: consult the declare-type registry before
+				// the int default. An `async { }` block swaps in a FRESH
+				// scoped_declarations list, so an outer local resolves through no
+				// frame here — without the registry its recorded type was lost and
+				// a `string` (16-byte ptr/len pair) promoted as an 8-byte scalar:
+				// only the ptr half round-tripped, the len half read whatever
+				// happened to occupy the partner register, and the post-loop use
+				// saw a wrong or empty string (the async-loop string receipt).
+				// Only `string` is rejected here — the fat pair is the one scalar
+				// the register model can't hold. Other non-scalars keep the legacy
+				// int-default promotion (an 8-byte pointer/first-word cache whose
+				// slot stays authoritative at address-take and call boundaries),
+				// which existing codegen materializes and depends on.
+				const local_type = dicts.get_id(
+					status_pool.at(status).function_local_types,
+					name_place,
+				)
+				if (type_pool.at(local_type).name as int) == N_string {
+					continue
+				}
+				// A scalar keeps its own type: an `int32` local of an outer scope
+				// promoted as an `int` read and wrote 8 bytes of its 4-byte slot,
+				// and the store-back overwrote the local next to it.
+				// (An array or raw pointer is named after its element.)
+				if has_name(type_pool.at(local_type).name) && strs.includes_place(
+					SCALAR_TYPES,
+					type_pool.at(local_type).name,
+				) && type_is_array(local_type) != TRI_TRUE && type_is_view(local_type) != TRI_TRUE && !type_pool.at(local_type).is_ref && !type_pool.at(local_type).is_pointer && !type_pool.at(local_type).is_nullable {
+					type_name_ = strs.text(type_pool.at(local_type).name).copy()
+				}
+			}
+		}
+		// Declare-slot pre-allocation (ASM_PLAN_2 tranche D addendum): a
+		// body-declared local has no slot until its declare builds — which
+		// happens AFTER this pass ran. Allocate the slot NOW (same size and
+		// alignment the declare build uses) and record it in
+		// `preallocated_decl_slots`; the declare build detects the record and
+		// reuses this exact offset, so the entry load below, the exit
+		// store-back, and every slot access share one slot. (The naive
+		// version that pre-allocated without the declare-side reuse let the
+		// entry load read a stale slot the declare never wrote — run-
+		// dependent output from uninitialized memory.) Only names with a
+		// known scalar declare type reach this point, so the size is sound;
+		// outer-scope vars always have their slot already.
+		var offset = dicts.number_id(status_pool.at(status).stack_offsets, name_place)
+		if offset == NO_INT {
+			if dtype_place == 0 || dtype_place == 1 {
+				continue
+			}
+			const size = aarch64_size(dtype_place)
+			if status_pool.at(status).stack_offsets == 0 {
+				status_pool.edit(status).stack_offsets = dicts.new() as int32
+			}
+			offset = allocate_stack_space(status, size, size)
+			const unused = dicts.set_id(status_pool.at(status).stack_offsets, name_place, offset)
+			if status_pool.at(status).preallocated_decl_slots == 0 {
+				status_pool.edit(status).preallocated_decl_slots = dicts.new() as int32
+			}
+			const unused2 = dicts.set_id(
+				status_pool.at(status).preallocated_decl_slots,
+				name_place,
+				size,
+			)
+		}
+		ints.push(
+			eligible,
+			make_name_reads_offset_rec(
+				name = name_place,
+				reads = reads_address_taken_rec_pool.at(info2).reads,
+				offset = offset,
+				type_name = (if keep_text(
+					ref kept,
+					(if has_text(type_name_) -> type_name_.copy() else -> dtype.copy()),
+				) -> strs.place(kept) else -> 1),
+			),
+		)
+	}
+	const unused3 = promote_loop_locals__sort(eligible)
+	// Field-pair SLP hints (ASM_PLAN_4): adjacent float declares whose
+	// initializers lane-match plan as LANE PAIRS — a in dN (lane 0, its
+	// normal promotion) and b in vN.d[1] (b is NOT register-promoted; its
+	// slot stays synced by the emission fuses). dN+1 is blocked for the
+	// pair's lifetime (a scalar write there would zero b's lane). The
+	// scan is register-blind; this scope registers only the pairs whose
+	// BOTH members are among its own eligible names (the rest were
+	// claimed by the function-level allocator or wait for a nested
+	// loop's own promotion). Kill switch off → no hints → allocation
+	// identical to the scalar path.
+	//
+	// Call-free gate (foreign-sqrt nbody receipt): a scalar write to dN
+	// zeroes vN's high lane, so a pair is only sound when every in-loop
+	// write to its members fuses into a lane-preserving .2d op. The
+	// shape-level write gate cannot guarantee emission fusion — a nested
+	// `bl` (non-call-free loop) forces scalar promotion bars and the
+	// emission declines, leaving scalar dN writes that zero the partner
+	// lane mid-flight (outer (vx,vy) in v10 clobbered by inner scalar
+	// `fsub d10`). Only form pairs in call-free loops, where the emission
+	// can actually fuse.
+	const slp_plan = (if slp_pair_enabled() && has_name(status_pool.at(status).function_return_label) && call_free_int_ext_exclude_rec_pool.at(options).call_free -> slp_pair_hints(
+		condition_statements_update_rec_pool.at(sources).statements,
+		status,
+	) else -> 0)
+	const eligible_names = dict_plus_all(Dict(), promote_loop_locals__map(eligible))
+	// Only pairs whose BOTH members are this scope's eligible names can
+	// register here.
+	var loop_hints = Dict()
+	if slp_plan != 0 {
+		const int list7 = hints_pairs_rec_pool.at(slp_plan).pairs
+		var i7 = 0
+		while i7 < ints.length(list7); i7 += 1 {
+			const parts_ = ints.at(list7, i7)
+			const int a = tuple_ss_pool.at(parts_).f0
+			const int b = tuple_ss_pool.at(parts_).f1
+			if eligible_names.has_id(a) && eligible_names.has_id(b) {
+				loop_hints.set_id(a, b)
+				loop_hints.set_id(b, a)
+			}
+		}
+	}
+	const eligible_by_name = tuple_sh_dict(promote_loop_locals__map_2(eligible))
+	const lent_eligible_by_name = LentDict(id = eligible_by_name)
+	var allocated_pairs = Dict()
+	if status_pool.at(status).register_allocations == 0 {
+		status_pool.edit(status).register_allocations = dicts.new() as int32
+	}
+	var brief1 = LentStrs(id = 0)
+	const used_regs = dict_plus_all(
+		Dict(),
+		strs.places(brief1.hold(dict_strs(status_pool.at(status).register_allocations))),
+	)
+	var used_x = Dict()
+	var used_d = Dict()
+	var entry5 = used_regs.next(-1)
+	while entry5 >= 0; entry5 = used_regs.next(entry5) {
+		const r_place = used_regs.key_id(entry5)
+		const r = strs.text(r_place).copy()
+		if r.starts_with("d") {
+			used_d.add_id(r_place)
+		} else {
+			used_x.add_id(r_place)
+		}
+	}
+	// Avoid callee-saved registers already claimed by an enclosing loop's
+	// promoted variables or Buffer data-pointer caches — reusing one would
+	// clobber the outer loop's value across this loop's body. Split by
+	// register class so a claimed d-register actually blocks the float
+	// pool (adding every name to used_x left d8-d15 claims invisible to
+	// the FLOAT_CALLEE_SAVED scan).
+	if status_pool.at(status).callee_saved_regs_used != 0 {
+		const int list8 = status_pool.at(status).callee_saved_regs_used
+		var entry6 = dicts.next(list8, -1)
+		while entry6 >= 0; entry6 = dicts.next(list8, entry6) {
+			const r2_place = dicts.key_id(list8, entry6)
+			const r2 = strs.text(r2_place).copy()
+			if r2.starts_with("d") {
+				used_d.add_id(r2_place)
+			} else {
+				used_x.add_id(r2_place)
+			}
+		}
+	}
+	// NIR-level function allocation (ASM_PLAN_2 tranche G): caller-saved
+	// ext registers held by call-free-contained variable ranges. This set
+	// survives the inline-expansion path's register_allocations clear, so
+	// a loop inside an inline-expanded body cannot reclaim one while the
+	// caller's variable is live across the expansion.
+	if status_pool.at(status).nir_caller_saved_claimed != 0 {
+		const int list9 = status_pool.at(status).nir_caller_saved_claimed
+		var entry7 = dicts.next(list9, -1)
+		while entry7 >= 0; entry7 = dicts.next(list9, entry7) {
+			const r3 = dicts.key_id(list9, entry7)
+			used_x.add_id(r3)
+		}
+	}
+	// Active region pins (ASM_PLAN_5) are invisible to the interference
+	// adjacency, so neither fresh claims (here) nor sharing
+	// (can_share_claimed_register) may touch them.
+	if status_pool.at(status).region_pinned != 0 {
+		const int list10 = status_pool.at(status).region_pinned
+		var entry8 = dicts.next(list10, -1)
+		while entry8 >= 0; entry8 = dicts.next(list10, entry8) {
+			const r4 = dicts.key_id(list10, entry8)
+			used_x.add_id(r4)
+		}
+	}
+	// Loop-carried registers (see BuildStatus.nir_loop_carry_regs): the
+	// bracket's entry load / exit store-back would clobber the occupant's
+	// crossing value. Blocked for fresh claims via the used-sets below, and
+	// for bracket shares inside can_share_claimed_register.
+	const int loop_carry_regs = status_pool.at(status).nir_loop_carry_regs
+	// Decl-site registers (stage 3) are PRIVATE to their declare sites: the
+	// emitter binds them at the declare (when the name has no live
+	// binding), and the function allocator's occupancy check for a shared
+	// site register only saw the SEED's occupants — never this loop's
+	// claims. A loop claim (or share) onto a site register can therefore
+	// collide with the site's own binding: mul_to's D-arm loop shared x15
+	// for lo_prod (legal vs the seeded cur2) while the plan had given site
+	// hi_prod@15 the same x15 — two claims, one register, both live in the
+	// loop body. Loops never claim or share a site register; the site's
+	// availability to its own declare is unaffected.
+	var site_regs = Dict()
+	if status_pool.at(status).nir_site_allocs != 0 {
+		const int list11 = status_pool.at(status).nir_site_allocs
+		var entry9 = dicts.next(list11, -1)
+		while entry9 >= 0; entry9 = dicts.next(list11, entry9) {
+			const s = dicts.value(list11, entry9)
+			site_regs.add_id(name_reg_rec_pool.at(s).reg)
+		}
+	}
+	var brief2 = LentStrs(id = 0)
+	const float_pool = (if call_free_int_ext_exclude_rec_pool.at(options).call_free -> brief2.hold(strs.extend(
+		strs.duplicate(FLOAT_CALLEE_SAVED),
+		FLOAT_CALLER_SAVED_EXT,
+	)) else -> FLOAT_CALLEE_SAVED)
+	// Int pool: callee-saved first, then the call-free caller-saved
+	// extension (gated off when a NEON plan rides — its preheader/lanes
+	// clobber x12-x15).
+	// Inside a free-function splice the extension goes first: a
+	// callee-saved claim there costs the host a prologue save per call.
+	var brief3 = LentStrs(id = 0)
+	var brief4 = LentStrs(id = 0)
+	const x_pool = (if call_free_int_ext_exclude_rec_pool.at(options).call_free && call_free_int_ext_exclude_rec_pool.at(options).int_ext -> (if (if status_pool.at(status).free_splice_depth != NO_INT -> status_pool.at(status).free_splice_depth else -> 0) > 0 -> brief3.hold(strs.extend(
+		strs.duplicate(INT_CALLER_SAVED_EXT),
+		CALLEE_SAVED_REGS,
+	)) else -> brief4.hold(strs.extend(strs.duplicate(CALLEE_SAVED_REGS), INT_CALLER_SAVED_EXT))) else -> CALLEE_SAVED_REGS)
+	var x_idx = 0
+	var d_idx = 0
+	var i8 = 0
+	while i8 < ints.length(eligible); i8 += 1 {
+		const v = ints.at(eligible, i8)
+		if allocated_pairs.has_id(name_reads_offset_rec_pool.at(v).name) {
+			continue
+		}
+		const is_float = strs.includes_place(
+			ALL_FLOAT_TYPES,
+			name_reads_offset_rec_pool.at(v).type_name,
+		)
+		if is_float {
+			// Pair-aware allocation first (field-pair SLP): when this name
+			// and its planned partner are both eligible and unclaimed,
+			// promote v into dN (lane 0) and BLOCK dN+1 (the partner's
+			// high lane — a scalar write there would zero it). The partner
+			// itself is NOT promoted: its value lives in vN.d[1], kept in
+			// sync with its slot by the emission fuses; a live-in partner
+			// (declared outside this loop) gets its slot packed into the
+			// lane at entry. Falls through to the ordinary single scan
+			// when no suitable vN is available.
+			const partner_name = loop_hints.get_id(name_reads_offset_rec_pool.at(v).name)
+			const partner = (if has_name(partner_name) -> dicts.get_id(
+				eligible_by_name,
+				partner_name,
+			) else -> 0)
+			if partner != 0 && !allocated_pairs.has_id(name_reads_offset_rec_pool.at(partner).name) {
+				while (d_idx + 1) < strs.length(float_pool) {
+					const reg0_place = strs.place_at(float_pool, d_idx)
+					const reg0 = strs.text(reg0_place).copy()
+					const reg1 = strs.place_at(float_pool, d_idx + 1)
+					const n0 = digits_value(text_slice(reg0, 1), 10)
+					// v0/v1/v2 are the fuses' scratch — never pair homes
+					// (v8 may host a pair; the loop builder drops a NEON
+					// plan when slp_pair_vregs holds v8). The lane register
+					// must be strictly free (no sharing: the pair's lane
+					// has no bracketing to keep a shared occupant sound).
+					if n0 < 3 {
+						d_idx += 1
+						continue
+					}
+					if site_regs.has_id(reg0_place) || site_regs.has_id(reg1) {
+						d_idx += 1
+						continue
+					}
+					if dicts.has_id(
+						loop_carry_regs,
+						reg0_place,
+					) || dicts.has_id(loop_carry_regs, reg1) {
+						d_idx += 1
+						continue
+					}
+					if used_d.has_id(reg0_place) {
+						if !can_share_claimed_register(
+							status,
+							strs.text(name_reads_offset_rec_pool.at(v).name),
+							reg0,
+						) {
+							d_idx += 1
+							continue
+						}
+					}
+					if used_d.has_id(reg1) {
+						d_idx += 1
+						continue
+					}
+					break
+				}
+				if (d_idx + 1) < strs.length(float_pool) {
+					const reg_place = strs.place_at(float_pool, d_idx)
+					const reg = strs.text(reg_place).copy()
+					const lane1 = strs.place_at(float_pool, d_idx + 1)
+					const unused13 = dicts.set_id(
+						status_pool.at(status).register_allocations,
+						name_reads_offset_rec_pool.at(v).name,
+						reg_place,
+					)
+					used_d.add_id(reg_place)
+					used_d.add_id(lane1)
+					// The lane register is claimed like a promotion: an
+					// inline expansion's own loop promotion (which clears
+					// register_allocations) must not hand it to its local.
+					if status_pool.at(status).callee_saved_regs_used == 0 {
+						status_pool.edit(status).callee_saved_regs_used = dicts.new() as int32
+					}
+					const unused16 = dicts.add_id(
+						status_pool.at(status).callee_saved_regs_used,
+						lane1,
+					)
+					ints.push(
+						promoted,
+						make_promoted_var(
+							name = (name_reads_offset_rec_pool.at(v).name as int),
+							reg = reg_place,
+							offset = name_reads_offset_rec_pool.at(v).offset,
+							type_name = (name_reads_offset_rec_pool.at(v).type_name as int),
+						),
+					)
+					emit_promoted_load(
+						status,
+						reg,
+						name_reads_offset_rec_pool.at(v).offset,
+						name_reads_offset_rec_pool.at(v).type_name,
+					)
+					// Publish the partnership + reserve vN against the
+					// float-tree temp pool (a scalar d16+ write zeroes the
+					// upper half of the v register).
+					const vreg = "v\{digits_value(text_slice(reg, 1), 10)}"
+					if status_pool.at(status).slp_pair_hints == 0 {
+						status_pool.edit(status).slp_pair_hints = dicts.new() as int32
+					}
+					const unused17 = dicts.set_id(
+						status_pool.at(status).slp_pair_hints,
+						name_reads_offset_rec_pool.at(v).name,
+						name_reads_offset_rec_pool.at(partner).name,
+					)
+					const unused18 = dicts.set_id(
+						status_pool.at(status).slp_pair_hints,
+						name_reads_offset_rec_pool.at(partner).name,
+						name_reads_offset_rec_pool.at(v).name,
+					)
+					if digits_value(text_slice(reg, 1), 10) >= 16 {
+						if status_pool.at(status).slp_pair_vregs == 0 {
+							status_pool.edit(status).slp_pair_vregs = dicts.new() as int32
+						}
+						const unused19 = dicts.add_id(
+							status_pool.at(status).slp_pair_vregs,
+							strs.place(vreg),
+						)
+					}
+					// Live-in partner: pack its incoming slot value into
+					// the lane so pair reads inside see the old value.
+					const partner_declared_in_loop = dicts.has_id(
+						body_decl_count,
+						name_reads_offset_rec_pool.at(partner).name,
+					)
+					if !partner_declared_in_loop {
+						slp_pair_entry_pack(
+							vreg,
+							name_reads_offset_rec_pool.at(partner).name,
+							status,
+						)
+					}
+					allocated_pairs.add_id(name_reads_offset_rec_pool.at(v).name)
+					allocated_pairs.add_id(name_reads_offset_rec_pool.at(partner).name)
+					d_idx += 2
+					continue
+				}
+			}
+			// First pool register that is FREE or legally SHAREABLE with a
+			// function-level occupant (tranche G stage 2 — see
+			// can_share_claimed_register; the bracketing entry load and
+			// exit store-back keep the loop's copy coherent). Site
+			// registers are skipped entirely (stage 3, see site_regs).
+			while d_idx < strs.length(float_pool) {
+				if site_regs.has_id(strs.place_at(float_pool, d_idx)) {
+					d_idx += 1
+					continue
+				}
+				if dicts.has_id(loop_carry_regs, strs.place_at(float_pool, d_idx)) {
+					d_idx += 1
+					continue
+				}
+				if !used_d.has_id(strs.place_at(float_pool, d_idx)) {
+					break
+				}
+				if can_share_claimed_register(
+					status,
+					strs.text(name_reads_offset_rec_pool.at(v).name),
+					strs.at(float_pool, d_idx),
+				) {
+					break
+				}
+				d_idx += 1
+			}
+			if d_idx >= strs.length(float_pool) {
+				continue
+			}
+			const reg2_place = strs.place_at(float_pool, d_idx)
+			const reg2 = strs.text(reg2_place).copy()
+			const unused22 = dicts.set_id(
+				status_pool.at(status).register_allocations,
+				name_reads_offset_rec_pool.at(v).name,
+				reg2_place,
+			)
+			used_d.add_id(reg2_place)
+			ints.push(
+				promoted,
+				make_promoted_var(
+					name = (name_reads_offset_rec_pool.at(v).name as int),
+					reg = reg2_place,
+					offset = name_reads_offset_rec_pool.at(v).offset,
+					type_name = (name_reads_offset_rec_pool.at(v).type_name as int),
+				),
+			)
+			// The cached register must be loaded with the slot's width —
+			// bool/char/int8 slots are 1-byte strb stores, so a full-width
+			// `ldr` would pull dirty stack bytes into the cache.
+			emit_promoted_load(
+				status,
+				reg2,
+				name_reads_offset_rec_pool.at(v).offset,
+				name_reads_offset_rec_pool.at(v).type_name,
+			)
+			d_idx += 1
+		} else {
+			// Share-aware scan, same contract as the float branch above.
+			while x_idx < strs.length(x_pool) {
+				if site_regs.has_id(strs.place_at(x_pool, x_idx)) {
+					x_idx += 1
+					continue
+				}
+				if dicts.has_id(loop_carry_regs, strs.place_at(x_pool, x_idx)) {
+					x_idx += 1
+					continue
+				}
+				if !used_x.has_id(strs.place_at(x_pool, x_idx)) {
+					break
+				}
+				if can_share_claimed_register(
+					status,
+					strs.text(name_reads_offset_rec_pool.at(v).name),
+					strs.at(x_pool, x_idx),
+				) {
+					break
+				}
+				x_idx += 1
+			}
+			if x_idx >= strs.length(x_pool) {
+				continue
+			}
+			const reg3_place = strs.place_at(x_pool, x_idx)
+			const reg3 = strs.text(reg3_place).copy()
+			const unused24 = dicts.set_id(
+				status_pool.at(status).register_allocations,
+				name_reads_offset_rec_pool.at(v).name,
+				reg3_place,
+			)
+			used_x.add_id(reg3_place)
+			ints.push(
+				promoted,
+				make_promoted_var(
+					name = (name_reads_offset_rec_pool.at(v).name as int),
+					reg = reg3_place,
+					offset = name_reads_offset_rec_pool.at(v).offset,
+					type_name = (name_reads_offset_rec_pool.at(v).type_name as int),
+				),
+			)
+			emit_promoted_load(
+				status,
+				reg3,
+				name_reads_offset_rec_pool.at(v).offset,
+				name_reads_offset_rec_pool.at(v).type_name,
+			)
+			x_idx += 1
+		}
+	}
+	if ints.length(promoted) > 0 {
+		if status_pool.at(status).callee_saved_regs_used == 0 {
+			status_pool.edit(status).callee_saved_regs_used = dicts.new() as int32
+		}
+		var i9 = 0
+		while i9 < ints.length(promoted); i9 += 1 {
+			const p = ints.at(promoted, i9)
+			// Caller-saved extension regs are NOT callee-saved — the prologue
+			// must not save them (call-free loop, storeback covers the exit).
+			if !strs.text(promoted_var_pool.at(p).reg).starts_with("d2") && !strs.text(promoted_var_pool.at(p).reg).starts_with("d3") && !regexes.test(
+				regex(963, "^x1[0-5]$", ""),
+				strs.text(promoted_var_pool.at(p).reg),
+			) {
+				const unused26 = dicts.add_id(
+					status_pool.at(status).callee_saved_regs_used,
+					promoted_var_pool.at(p).reg,
+				)
+			}
+			// Ext-pool claims (x12-x15 / d24-d31) must still SURVIVE the
+			// inline-expansion path's register_allocations clear: an
+			// expansion's own loop promotion consults
+			// `nir_caller_saved_claimed` (it cannot consult this loop's
+			// bindings — the map was cleared), and without the record it
+			// reclaims the register for its own local while this loop's
+			// bracketed value is live (mandelbrot: byte_val=x13 reclaimed
+			// by the inlined mbrot's `outer`).
+			if strs.text(promoted_var_pool.at(p).reg).starts_with("d2") || strs.text(promoted_var_pool.at(p).reg).starts_with("d3") || regexes.test(
+				regex(963, "^x1[0-5]$", ""),
+				strs.text(promoted_var_pool.at(p).reg),
+			) {
+				if status_pool.at(status).nir_caller_saved_claimed == 0 {
+					status_pool.edit(status).nir_caller_saved_claimed = dicts.new() as int32
+				}
+				const unused27 = dicts.add_id(
+					status_pool.at(status).nir_caller_saved_claimed,
+					promoted_var_pool.at(p).reg,
+				)
+			}
+		}
+	}
+	return promoted
+}
+
+pub func promote_loop_locals__merge_refs = (ref Dict all_refs, Dict refs) {
+	var entry = refs.next(-1)
+	while entry >= 0; entry = refs.next(entry) {
+		const name = refs.key_id(entry)
+		const info = refs.value(entry)
+		const existing = all_refs.get_id(name)
+		if existing != 0 {
+			reads_address_taken_rec_pool.edit(existing).reads += var_ref_info_pool.at(info).reads
+			if var_ref_info_pool.at(info).address_taken {
+				reads_address_taken_rec_pool.edit(existing).address_taken = true
+			}
+		} else {
+			all_refs.set_id(
+				name,
+				make_reads_address_taken_rec_reads_address_taken(
+					reads = var_ref_info_pool.at(info).reads,
+					address_taken = var_ref_info_pool.at(info).address_taken,
+				),
+			)
+		}
+	}
+}
+
+pub func promote_loop_locals__walk_hosts = (ref Dict hosts, int n) {
+	if n == 0 || n == 0 {
+		return
+	}
+	hosts.add_id(n)
+	const any_n = mixed.node(n)
+	const list = object_links(any_n)
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(v) {
+				const list2 = mixed.items(v)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+						item,
+						N_node_type,
+					) {
+						promote_loop_locals__walk_hosts(ref hosts, mixed.as_node(item))
+					}
+				}
+			}
+			case mixed.truthy(v) && mixed.kind_at(v) == N_object && object_has(v, N_node_type) {
+				promote_loop_locals__walk_hosts(ref hosts, mixed.as_node(v))
+			}
+		}
+	}
+}
+
+pub func promote_loop_locals__count_declares = (
+	int body_decl_count,
+	ref Dict body_decl_type,
+	int status,
+	int node
+) {
+	var kept = NO_INT
+	var kept2 = ""
+	if node == 0 || node == 0 {
+		return
+	}
+	const n = mixed.node(node)
+	if has_node_type(n, N_declare) {
+		const dn = n
+		if has_name(mixed.text_place(any_name(dn))) {
+			const unused = dicts.set_id(
+				body_decl_count,
+				mixed.text_place(any_name(dn)),
+				(if keep(
+					ref kept,
+					dicts.number_id(body_decl_count, mixed.text_place(any_name(dn))),
+				) != NO_INT -> kept else -> 0) + 1,
+			)
+			// Only a clean scalar is register-classable: a nullable `int?`
+			// keeps its flag (and a call result's sret value) in the slot
+			// pair, so a register copy of the value half goes stale.
+			const t = any_type(dn)
+			const clean = !(!mixed.truthy(t)) && mixed.as_tri(any_is_nullable(t)) != TRI_TRUE && mixed.as_tri(any_is_array(t)) != TRI_TRUE && mixed.as_tri(any_is_view(t)) != TRI_TRUE && mixed.as_tri(any_is_ref(t)) != TRI_TRUE
+			if !body_decl_type.has_id(mixed.text_place(any_name(dn))) {
+				body_decl_type.set_id(
+					mixed.text_place(any_name(dn)),
+					(if clean -> (if keep_some(
+						ref kept2,
+						strs.text(mixed.text_place(any_name(t))),
+					) -> strs.place(kept2) else -> 1) else -> 1),
+				)
+			}
+			// An ELEMENT/instance BORROW declared inside the loop (`ref
+			// row = rows.at(i)`) registers its alias BEFORE promotion
+			// scans eligibility: the slot holds a pointer to the
+			// aliased slot, not a value, so promoting it (the
+			// float-pool path reads the slot's 8 bytes as the value)
+			// fed every use a stale d-register. function_ref_params is
+			// both the promotion exclusion and the use-side deref
+			// signal; the declare build adds the same name later (a
+			// Set — idempotent).
+			if mixed.as_tri(any_is_ref_binding(dn)) == TRI_TRUE {
+				if status_pool.at(status).function_ref_params == 0 {
+					status_pool.edit(status).function_ref_params = dicts.new() as int32
+				}
+				const unused3 = dicts.add_id(
+					status_pool.at(status).function_ref_params,
+					mixed.text_place(any_name(dn)),
+				)
+			}
+		}
+	}
+	const list = object_links(n)
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(v) {
+				const list2 = mixed.items(v)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if is_child(item) {
+						promote_loop_locals__count_declares(
+							body_decl_count,
+							ref body_decl_type,
+							status,
+							mixed.as_node(item),
+						)
+					}
+				}
+			}
+			case mixed.truthy(v) && mixed.kind_at(v) == N_object && object_has(v, N_node_type) {
+				promote_loop_locals__count_declares(
+					body_decl_count,
+					ref body_decl_type,
+					status,
+					mixed.as_node(v),
+				)
+			}
+		}
+	}
+}
+
+pub func promote_loop_locals__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if name == (node_pool.at(d).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func promote_loop_locals__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (name_reads_offset_rec_pool.at(b).reads - name_reads_offset_rec_pool.at(a).reads) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func promote_loop_locals__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		made.push(name_reads_offset_rec_pool.at(e).name)
+	}
+	return mv made
+}
+
+pub func promote_loop_locals__map_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		made.push(new_tuple_sh(name_reads_offset_rec_pool.at(e).name, e))
+	}
+	return mv made
+}

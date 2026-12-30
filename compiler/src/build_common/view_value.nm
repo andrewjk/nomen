@@ -1,0 +1,98 @@
+import System
+import build_c::utils
+import check
+import check::utils
+import nodes
+import runtime
+
+// Resolve the struct name of an expression's value by walking the access
+// chain through the (monomorphized) struct table — bare names via
+// variable_types / scoped declarations / `self`, field accesses via the
+// base struct's field type, method calls via the method's return type.
+// Fallback for cached node types that lost their modifiers (generic bodies
+// re-checked after monomorphization can carry a stale plain `string`).
+pub func value_struct_name = (int node, int status, out string) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int name = node_pool.at(node).value_text
+		if name == N_self && status_pool.at(status).current_struct != 0 {
+			return strs.text(node_pool.at((status_pool.at(status).current_struct as int)).name).copy()
+		}
+		const vt = dicts.get_id(status_pool.at(status).variable_types, name)
+		if has_name(type_pool.at(vt).name) {
+			return strs.text(type_pool.at(vt).name).copy()
+		}
+		const decl = variable_sources__find_last(status_pool.at(status).scoped_declarations, name)
+		if has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) {
+			return strs.text(type_pool.at((node_pool.at(decl).type_ as int)).name).copy()
+		}
+		return NO_STR.copy()
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const int inner = node_pool.at(node).access
+		const base = value_struct_name(node_pool.at(node).target, status)
+		if !has_text(base) {
+			return NO_STR.copy()
+		}
+		const struct_ = peek_access_type__find(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(base),
+		))
+		if struct_ == 0 {
+			return NO_STR.copy()
+		}
+		if (node_pool.at(inner).node_type as int) == N_access_field {
+			const field = infer_arg_type__find(node_extra_pool.at(struct_).fields, inner)
+			return strs.text(type_pool.at((node_pool.at(field).type_ as int)).name).copy()
+		}
+		if (node_pool.at(inner).node_type as int) == N_access_func {
+			const func_ = infer_arg_type__find(node_extra_pool.at(struct_).functions, inner)
+			return strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Whether an expression is a `view T` VALUE — a non-mv borrow that can
+// pass through a `view T` parameter unchanged. Recovers `is_view` from the
+// cached node type, the declared variable type, the current function's view
+// params, or (for method calls whose cached type lost the modifier) the
+// callee's declared return type. This is THE definition of view-borrowness;
+// both backends previously kept byte-identical copies and drifted.
+pub func is_view_value = (int node, int status, out bool) {
+	if type_is_view(type_from_value_node__build_c_type_from_value_node(node)) == TRI_TRUE {
+		return true
+	}
+	if (node_pool.at(node).node_type as int) == N_value {
+		const int name = node_pool.at(node).value_text
+		if type_is_view(dicts.get_id(status_pool.at(status).variable_types, name)) == TRI_TRUE {
+			return true
+		}
+		if dicts.has_id(status_pool.at(status).function_view_params, name) {
+			return true
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_access && (node_pool.at((node_pool.at(node).access as int)).node_type as int) == N_access_func {
+		const int access = node_pool.at(node).access
+		const recv_struct = value_struct_name(node_pool.at(node).target, status)
+		const struct_ = peek_access_type__find(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(recv_struct),
+		))
+		const func_ = is_view_value__find(node_extra_pool.at(struct_).functions, access)
+		if type_is_view(node_shared_pool.at(func_).return_type) == TRI_TRUE {
+			return true
+		}
+	}
+	return false
+}
+
+pub func is_view_value__find = (int list, int access, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(access).name as int) || strs.text(node_pool.at(f2).name) == "#\{strs.text(node_pool.at(access).name)}" {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

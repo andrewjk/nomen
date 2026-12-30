@@ -1,0 +1,51 @@
+import System
+import runtime
+
+// Emit a lambda (anonymous FunctionNode) in VALUE position. C may not nest a
+// function definition inside an expression, so the definition is built into a
+// buffer that build_root_node flushes at file scope (the headers carry the
+// prototype, so definition order among file-scope functions is irrelevant).
+//
+// The value left in the expression is the lambda's closure DESCRIPTOR (a
+// `struct nomen_closure *` — CLOSURE.md): the lambda's definition
+// carries the hidden env parameter, and every call through a func value
+// passes the env. Capture-free (Phase 1) lambdas get a static descriptor
+// with a NULL env.
+//
+// The lambda is semantically a top-level function: the C scope-frame stack
+// (and its loop/class-var frames) is isolated so the lambda's return-path
+// reclamation only sees the lambda's own declarations — the enclosing
+// function's live `_param_N` temps must not be freed (twice) from inside it.
+//
+// `emit_name` is false for the func-typed declaration path
+// (build_function_type_declaration), whose "declaration" is only the
+// definition itself — no local is emitted, and uses of the name resolve to
+// the function (called directly; no descriptor exists or is needed).
+pub func build_lambda_value = (int node, int status, bool emit_name = true) {
+	const saved_code = mv status_pool.edit(status).code swap ""
+	const saved_headers = mv status_pool.edit(status).headers swap ""
+	const int saved_scope_stack = status_pool.at(status).c_scope_stack
+	const int saved_loop_frames = status_pool.at(status).c_loop_frame_depth
+	const int saved_class_frames = status_pool.at(status).class_vars_frames
+	status_pool.edit(status).code = ""
+	status_pool.edit(status).headers = ""
+	status_pool.edit(status).c_scope_stack = ints.new() as int32
+	status_pool.edit(status).c_loop_frame_depth = 0
+	status_pool.edit(status).class_vars_frames = 0
+	build_function_node(node, status)
+	if status_pool.at(status).lambda_definitions == NO_STR {
+		status_pool.edit(status).lambda_definitions = ""
+	}
+	status_pool.edit(status).lambda_definitions += status_pool.at(status).code
+	status_pool.edit(status).code = mv saved_code
+	const added_36 = mv status_pool.edit(status).headers swap ""
+	status_pool.edit(status).headers = mv saved_headers
+	status_pool.edit(status).headers += added_36
+	status_pool.edit(status).c_scope_stack = saved_scope_stack as int32
+	status_pool.edit(status).c_loop_frame_depth = saved_loop_frames as int32
+	status_pool.edit(status).class_vars_frames = saved_class_frames as int32
+	if emit_name {
+		const more = build_lambda_closure_value(node, status, true)
+		status_pool.edit(status).code += more
+	}
+}

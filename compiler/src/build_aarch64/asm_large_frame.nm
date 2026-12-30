@@ -1,0 +1,439 @@
+import System
+import build_common
+import runtime
+
+// Large-frame access shims — rewrite frame accesses whose immediates exceed
+// the AArch64 encoding limits.
+//
+// The emitters address locals as `[x29, #imm]` and take addresses as
+// `add xN, x29, #imm`, both of which are single instructions whose immediate
+// fields top out at 4095 (`add` imm12; scaled load/store tops out higher but
+// is still finite). A local array of >= ~16 KB pushes every later local past
+// those limits, and the assembler rejects the function outright. The same
+// limit bites the frame itself: `sub/add sp, sp, #imm` is an imm12 too, so a
+// large frame fails before any access to it.
+//
+// This pass runs over the final program text (before the optimization
+// pipeline, so no later pass sees an out-of-range form) and rewrites the
+// out-of-range shapes into immediate-free sequences:
+//
+// - `sub/add sp, sp, #big`  → a chain of in-range imm12 adjustments (keeps
+//   the stack-balance dataflow exact — no register form to poison it).
+// - `add xD, x29, #big`     → `mov xD, #big; add xD, x29, xD` (the
+//   destination register stages its own address).
+// - `ldr xD, [x29, #big]`   → `mov xD, #big; ldr xD, [x29, xD]` (same trick;
+//   the load's destination is free to clobber).
+// - every other load/store (stores, sub-word widths, float/vector registers,
+//   ldp/stp pairs) → the x17 scratch: `mov x17, #big` (+ `add x17, x29, x17`
+//   for the pair forms, which have no register-offset encoding).
+//
+// The same limits bite RECEIVER-relative field accesses: `[xN, #big]` where
+// xN holds a struct pointer (x19 in methods), and `add xD, xN, #big` for the
+// address-of form. A struct past ~4-7 KB of fields crosses the encodings the
+// moment any field sits far enough into the body (scaled x-loads reach 32760,
+// but sub-word scaled forms and `add` top out at 4095, ldur/stur at 255, and
+// ldp/stp at 504). These rewrite exactly like the frame forms, except the
+// base register is a live receiver that must survive:
+//
+// - `add xD, xN, #big` with xD != xN → the destination stages its own
+//   address (`mov xD, #big; add xD, xN, xD`); with xD == xN the offset goes
+//   through x17 (staging into the destination would destroy the base).
+// - loads whose destination is an x-register distinct from the base stage
+//   their own address; everything else goes through x17, including pair
+//   forms (`mov x17, #big; add x17, xN, x17; ldp a, b, [x17]`).
+// - Scaled accesses rewrite only past their TRUE encodable range, so in-range
+//   code (e.g. `str x3, [x19, #4104]`) stays single-instruction.
+//
+// x17 is safe as the universal scratch here because this pass runs BEFORE the
+// optimization pipeline: the passes that claim x16/x17 (loop promotion,
+// select registers, pointer walks) validate their claim against the function
+// text and refuse when x17 already appears — losing an optimization on
+// large-frame functions, which is the correct trade. Raw `#arch: aarch64`
+// bodies in the core library never hold a live value in x17 across an
+// out-of-range access (the corpus has none: such accesses did not assemble
+// before this pass existed). x17 is never live across a `bl` by the backend's
+// own convention, and the shims contain no calls. The receiver register is
+// never x17 (emitters keep receivers in x0–x16/x19–x28), so staging into x17
+// cannot clobber the base; a base-x17 line is left untouched rather than
+// mis-staged.
+// First scratch that no emitter or raw body relies on across statements.
+pub const SCRATCH__build_aarch64_asm_large_frame = "x17"
+// The imm12 ceiling shared by `add imm` and the byte-scaled load/store.
+pub const IMM12_MAX = 4095
+// simm9 ceiling (non-negative side) for the unscaled ldur/stur family.
+pub const SIMM9_MAX = 255
+// `ldr/str` with the optional width suffix; the register token covers x/w/d/s
+// (and xzr). The trailing comment, when present, is preserved on the shim.
+pub var MEM_RE__build_aarch64_asm_large_frame = 0
+pub var PAIR_RE__build_aarch64_asm_large_frame = 0
+pub var ADD_X29_RE = 0
+pub var SP_ADJ_RE = 0
+// True for full 64-bit integer registers usable as their own address scratch
+//  (xzr excluded: `ldr xzr` still performs the load, and xzr can't stage).
+pub var IS_X_REG = 0
+// Receiver-relative field accesses — any x-register base except x29 (the
+// frame branches above claim those first). The full load/store mnemonic
+// family: scaled ldr/str + width suffixes + sign-extending loads, and the
+// unscaled ldur/stur pairs the field-pair emitters fall back to.
+pub const X_BASE = "(x(?:[0-9]|[12][0-9]|3[01]))"
+pub var MEM_RECV_RE = 0
+pub var PAIR_RECV_RE = 0
+pub var ADD_RECV_RE = 0
+// Register-offset spelling of the unscaled ldur/stur family: the unscaled
+//  encodings have no register-offset form, so an out-of-range unscaled access
+//  rewrites to its scaled mnemonic (identical semantics — the immediate is
+//  non-negative, so the missing sign-extension reach is unused).
+pub var SCALED_OF = 0
+
+pub func init_build_aarch64_asm_large_frame = () {
+	MEM_RE__build_aarch64_asm_large_frame = regex(
+		555,
+		"^(ldr|str)([bhw]?) ([a-z][a-z0-9]*), \\[x29, #(\\d+)\\](\\s*//.*)?$",
+		"",
+	)
+	PAIR_RE__build_aarch64_asm_large_frame = regex(
+		556,
+		"^(ldp|stp) ([^,]+), ([^,]+), \\[x29, #(\\d+)\\](\\s*//.*)?$",
+		"",
+	)
+	ADD_X29_RE = regex(557, "^add (x[0-9]+), x29, #(\\d+)(\\s*//.*)?$", "")
+	SP_ADJ_RE = regex(558, "^(sub|add) sp, sp, #(\\d+)$", "")
+	IS_X_REG = regex(559, "^x([0-9]|[12][0-9]|3[01])$", "")
+	MEM_RECV_RE = regexes.compile(
+		"^(ldr|ldrb|ldrh|ldrsb|ldrsh|ldrsw|ldur|ldurb|ldurh|ldursb|ldursh|ldursw|str|strb|strh|stur|sturb|sturh) ([a-z][a-z0-9]*), \\[\{X_BASE}, #(\\d+)\\](\\s*\\/\\/.*)?$",
+		"",
+	)
+	PAIR_RECV_RE = regexes.compile(
+		"^(ldp|stp) ([^,]+), ([^,]+), \\[\{X_BASE}, #(\\d+)\\](\\s*\\/\\/.*)?$",
+		"",
+	)
+	ADD_RECV_RE = regexes.compile("^add \{X_BASE}, \{X_BASE}, #(\\d+)(\\s*\\/\\/.*)?$", "")
+	SCALED_OF = dicts.of_pairs(
+		N_ldur,
+		N_ldr,
+		N_stur,
+		N_str,
+		N_ldurb,
+		N_ldrb,
+		N_sturb,
+		N_strb,
+		N_ldurh,
+		N_ldrh,
+		N_sturh,
+		N_strh,
+		N_ldursb,
+		N_ldrsb,
+		N_ldursh,
+		N_ldrsh,
+		N_ldursw,
+		N_ldrsw,
+	)
+}
+
+// mov (movz/movk expanded) that materializes any non-negative constant.
+pub func emit_mov_imm = (string reg, int imm_, mv out List<int>) {
+	if imm_ <= 65535 {
+		return list_of(strs.place("mov \{reg}, #\{imm_}"))
+	}
+	var chunks = List<int>()
+	var rest = imm_
+	while rest > 0 {
+		chunks.push(modulo(rest, 65536))
+		rest = floor_div(rest, 65536)
+	}
+	var out_ = list_of(strs.place("movz \{reg}, #\{chunks.at_or(0, NO_INT)}"))
+	{
+		var i = 1
+		while i < chunks.length; i += 1 {
+			if chunks.at_or(i, NO_INT) == 0 {
+				continue
+			}
+			out_.push(strs.place("movk \{reg}, #\{chunks.at_or(i, NO_INT)}, lsl #\{i * 16}"))
+
+		}
+	}
+	return mv out_
+}
+
+// `sub/add sp, sp, #imm` with imm > 4095 → a chain of imm12-sized steps.
+pub func rewrite_sp_adjust = (string op, int imm_, mv out List<int>) {
+	var out_ = List<int>()
+	var rest = imm_
+	while rest > IMM12_MAX {
+		out_.push(strs.place("\{op} sp, sp, #\{IMM12_MAX}"))
+		rest -= IMM12_MAX
+	}
+	if rest > 0 {
+		out_.push(strs.place("\{op} sp, sp, #\{rest}"))
+	}
+	return mv out_
+}
+
+// Largest non-negative immediate a SCALED load/store encodes: imm12 scaled
+//  by the access width (byte 4095 … quad 65520). The width comes from the
+//  mnemonic's suffix where present, else the destination register's class.
+pub func scaled_imm_max = (string op, string reg, out int) {
+	if op.ends_with("b") {
+		return IMM12_MAX
+	}
+	if op.ends_with("h") {
+		return IMM12_MAX * 2
+	}
+	if op == "ldrsw" {
+		return IMM12_MAX * 4
+	}
+	if reg.starts_with("q") {
+		return IMM12_MAX * 16
+	}
+	if reg.starts_with("x") || reg.starts_with("d") {
+		return IMM12_MAX * 8
+	}
+	if reg.starts_with("w") || reg.starts_with("s") {
+		return IMM12_MAX * 4
+	}
+	if reg.starts_with("h") {
+		return IMM12_MAX * 2
+	}
+	return IMM12_MAX
+}
+
+// Largest non-negative immediate a pair form encodes: simm7 scaled by the
+//  element size (8-byte pairs 504, 16-byte pairs 1008).
+pub func pair_imm_max = (string reg, out int) {
+	const scale_ = (if reg.starts_with("q") -> 16 else -> (if reg.starts_with("w") || reg.starts_with("s") -> 4 else -> 8))
+	return 63 * scale_
+}
+
+pub func rewrite_large_frame_offsets = (string code_, out string) {
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	return join_lines(brief2.hold(rewrite_large_frame_offsets_lines(brief1.hold(split_lines(code_)))))
+}
+
+// rewrite_large_frame_offsets over lines: returns `input` itself when nothing changed.
+pub func rewrite_large_frame_offsets_lines = (int input, out int) {
+	var kept = ""
+	var kept2 = ""
+	const lines = strs.places(input)
+	const out_ = strs.new()
+	var i = 0
+	while i < lines.length; i += 1 {
+		const line_place = lines.at_or(i, 0)
+		const line = strs.text(line_place).copy()
+		const sp = regexes.exec(SP_ADJ_RE, text_trim(line))
+		const lent_sp = LentStrs(id = sp)
+		if sp != 0 && text_to_number(strs.at(sp, 2)) > IMM12_MAX {
+			var brief1 = LentStrs(id = 0)
+			const unused = strs.extend(
+				out_,
+				brief1.hold(strs.from_places(rewrite_sp_adjust(
+					strs.at(sp, 1).copy(),
+					text_to_number(strs.at(sp, 2)),
+				))),
+			)
+			continue
+		}
+		const add_ = regexes.exec(ADD_X29_RE, text_trim(line))
+		const lent_add_ = LentStrs(id = add_)
+		if add_ != 0 && text_to_number(strs.at(add_, 2)) > IMM12_MAX {
+			const reg = strs.at(add_, 1).copy()
+			const list = emit_mov_imm(reg, text_to_number(strs.at(add_, 2)))
+			var i2 = 0
+			while i2 < list.length; i2 += 1 {
+				const l = list.at_or(i2, 0)
+				strs.push_place(out_, l)
+			}
+			strs.push(
+				out_,
+				"add \{reg}, x29, \{reg}\{(if keep_some(ref kept, strs.at(add_, 3)) -> kept.copy() else -> "")}",
+			)
+			continue
+		}
+		const mem = regexes.exec(MEM_RE__build_aarch64_asm_large_frame, text_trim(line))
+		const lent_mem = LentStrs(id = mem)
+		if mem != 0 && text_to_number(strs.at(mem, 4)) > IMM12_MAX {
+			const op_place = strs.place_at(mem, 1)
+			const op = strs.text(op_place).copy()
+			const width = strs.at(mem, 2).copy()
+			const reg2 = strs.at(mem, 3).copy()
+			const imm_s = strs.place_at(mem, 4)
+			const comment_place = strs.place_at(mem, 5)
+			const comment = strs.text(comment_place).copy()
+			const imm_ = text_to_number(strs.text(imm_s))
+			if op_place == N_ldr && regexes.test(IS_X_REG, reg2) {
+				// The load's destination stages its own address.
+				const list2 = emit_mov_imm(reg2, imm_)
+				var i3 = 0
+				while i3 < list2.length; i3 += 1 {
+					const l2 = list2.at_or(i3, 0)
+					strs.push_place(out_, l2)
+				}
+				strs.push(
+					out_,
+					"ldr \{reg2}, [x29, \{reg2}]\{(if comment_place != 0 -> comment.copy() else -> "")}",
+				)
+			} else {
+				const list3 = emit_mov_imm(SCRATCH__build_aarch64_asm_large_frame, imm_)
+				var i4 = 0
+				while i4 < list3.length; i4 += 1 {
+					const l3 = list3.at_or(i4, 0)
+					strs.push_place(out_, l3)
+				}
+				strs.push(
+					out_,
+					"\{op}\{width} \{reg2}, [x29, \{SCRATCH__build_aarch64_asm_large_frame}]\{(if comment_place != 0 -> comment.copy() else -> "")}",
+				)
+			}
+			continue
+		}
+		const pair = regexes.exec(PAIR_RE__build_aarch64_asm_large_frame, text_trim(line))
+		const lent_pair = LentStrs(id = pair)
+		if pair != 0 && text_to_number(strs.at(pair, 4)) > IMM12_MAX {
+			const op2 = strs.at(pair, 1).copy()
+			const a = strs.at(pair, 2).copy()
+			const b = strs.at(pair, 3).copy()
+			const imm_s2 = strs.place_at(pair, 4)
+			const comment2_place = strs.place_at(pair, 5)
+			const comment2 = strs.text(comment2_place).copy()
+			const list4 = emit_mov_imm(
+				SCRATCH__build_aarch64_asm_large_frame,
+				text_to_number(strs.text(imm_s2)),
+			)
+			var i5 = 0
+			while i5 < list4.length; i5 += 1 {
+				const l4 = list4.at_or(i5, 0)
+				strs.push_place(out_, l4)
+			}
+			strs.push(
+				out_,
+				"add \{SCRATCH__build_aarch64_asm_large_frame}, x29, \{SCRATCH__build_aarch64_asm_large_frame}",
+			)
+			strs.push(
+				out_,
+				"\{op2} \{a}, \{b}, [\{SCRATCH__build_aarch64_asm_large_frame}]\{(if comment2_place != 0 -> comment2.copy() else -> "")}",
+			)
+			continue
+		}
+		// Receiver-relative address-of: `add xD, xN, #big`. The destination
+		// stages its own address when distinct from the base; when the base
+		// IS the destination (access_staging folds `d += leaf` forms), the
+		// offset goes through x17 — staging into the destination would
+		// destroy the base before the add reads it.
+		const add_recv = regexes.exec(ADD_RECV_RE, text_trim(line))
+		const lent_add_recv = LentStrs(id = add_recv)
+		if add_recv != 0 && text_to_number(strs.at(add_recv, 3)) > IMM12_MAX {
+			const dest = strs.at(add_recv, 1).copy()
+			const base = strs.at(add_recv, 2).copy()
+			const imm_s3 = strs.place_at(add_recv, 3)
+			const comment3_place = strs.place_at(add_recv, 4)
+			const comment3 = strs.text(comment3_place).copy()
+			const imm_2 = text_to_number(strs.text(imm_s3))
+			if base != SCRATCH__build_aarch64_asm_large_frame {
+				const stage = (if dest != base -> dest.copy() else -> SCRATCH__build_aarch64_asm_large_frame.copy())
+				const list5 = emit_mov_imm(stage, imm_2)
+				var i6 = 0
+				while i6 < list5.length; i6 += 1 {
+					const l5 = list5.at_or(i6, 0)
+					strs.push_place(out_, l5)
+				}
+				strs.push(
+					out_,
+					"add \{dest}, \{base}, \{stage}\{(if comment3_place != 0 -> comment3.copy() else -> "")}",
+				)
+				continue
+			}
+		}
+		// Receiver-relative load/store: `op reg, [xN, #big]`. Unscaled
+		// ldur/stur forms top out at simm9; scaled forms at their width's
+		// imm12 reach. A load whose x-register destination is distinct from
+		// the base stages its own address (the base survives the clobber);
+		// everything else — stores, sub-word widths, float/vector registers,
+		// destination==base — goes through the x17 scratch. The unscaled
+		// encodings have no register-offset form, so their shims emit the
+		// scaled mnemonic (identical semantics for a non-negative offset).
+		const mem_recv = regexes.exec(MEM_RECV_RE, text_trim(line))
+		const lent_mem_recv = LentStrs(id = mem_recv)
+		if mem_recv != 0 {
+			const op3_place = strs.place_at(mem_recv, 1)
+			const op3 = strs.text(op3_place).copy()
+			const reg3 = strs.at(mem_recv, 2).copy()
+			const base2 = strs.at(mem_recv, 3).copy()
+			const imm_s4 = strs.place_at(mem_recv, 4)
+			const comment4_place = strs.place_at(mem_recv, 5)
+			const comment4 = strs.text(comment4_place).copy()
+			const imm_3 = text_to_number(strs.text(imm_s4))
+			const limit = (if op3.starts_with("ldur") || op3.starts_with("stur") -> SIMM9_MAX else -> scaled_imm_max(
+				op3,
+				reg3,
+			))
+			if imm_3 > limit && base2 != SCRATCH__build_aarch64_asm_large_frame {
+				const is_load = op3.starts_with("ldr")
+				const emit_op = (if keep_some(
+					ref kept2,
+					strs.text(dicts.get_id(SCALED_OF, op3_place)),
+				) -> kept2.copy() else -> op3.copy())
+				if is_load && regexes.test(IS_X_REG, reg3) && reg3 != base2 {
+					const list6 = emit_mov_imm(reg3, imm_3)
+					var i7 = 0
+					while i7 < list6.length; i7 += 1 {
+						const l6 = list6.at_or(i7, 0)
+						strs.push_place(out_, l6)
+					}
+					strs.push(
+						out_,
+						"\{emit_op} \{reg3}, [\{base2}, \{reg3}]\{(if comment4_place != 0 -> comment4.copy() else -> "")}",
+					)
+				} else {
+					const list7 = emit_mov_imm(SCRATCH__build_aarch64_asm_large_frame, imm_3)
+					var i8 = 0
+					while i8 < list7.length; i8 += 1 {
+						const l7 = list7.at_or(i8, 0)
+						strs.push_place(out_, l7)
+					}
+					strs.push(
+						out_,
+						"\{emit_op} \{reg3}, [\{base2}, \{SCRATCH__build_aarch64_asm_large_frame}]\{(if comment4_place != 0 -> comment4.copy() else -> "")}",
+					)
+				}
+				continue
+			}
+		}
+		// Receiver-relative pairs: `ldp/stp a, b, [xN, #big]`. Pairs have no
+		// register-offset encoding, so the staged address materializes into
+		// x17 (`add x17, xN, x17`).
+		const pair_recv = regexes.exec(PAIR_RECV_RE, text_trim(line))
+		const lent_pair_recv = LentStrs(id = pair_recv)
+		if pair_recv != 0 && text_to_number(strs.at(
+			pair_recv,
+			5,
+		)) > pair_imm_max(strs.at(pair_recv, 2)) && SCRATCH__build_aarch64_asm_large_frame != strs.text(strs.place_at(pair_recv, 4)) {
+			const op4 = strs.at(pair_recv, 1).copy()
+			const a2 = strs.at(pair_recv, 2).copy()
+			const b2 = strs.at(pair_recv, 3).copy()
+			const base3 = strs.at(pair_recv, 4).copy()
+			const imm_s5 = strs.place_at(pair_recv, 5)
+			const comment5_place = strs.place_at(pair_recv, 6)
+			const comment5 = strs.text(comment5_place).copy()
+			const list8 = emit_mov_imm(
+				SCRATCH__build_aarch64_asm_large_frame,
+				text_to_number(strs.text(imm_s5)),
+			)
+			var i9 = 0
+			while i9 < list8.length; i9 += 1 {
+				const l8 = list8.at_or(i9, 0)
+				strs.push_place(out_, l8)
+			}
+			strs.push(
+				out_,
+				"add \{SCRATCH__build_aarch64_asm_large_frame}, \{base3}, \{SCRATCH__build_aarch64_asm_large_frame}",
+			)
+			strs.push(
+				out_,
+				"\{op4} \{a2}, \{b2}, [\{SCRATCH__build_aarch64_asm_large_frame}]\{(if comment5_place != 0 -> comment5.copy() else -> "")}",
+			)
+			continue
+		}
+		strs.push_place(out_, line_place)
+	}
+	return out_
+}

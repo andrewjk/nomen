@@ -1,0 +1,521 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+// Callers build facts on an `out` contract (`out int: out < xs.length`), so
+// every `return` has to prove it, as an argument has to prove its parameter's
+// constraint. Runs once the returned value has been checked and lifted.
+pub func check_return_contract = (int ret, int func_, int status) {
+	var kept = ""
+	const int contract = function_node_pool.at(func_).return_constraint
+	// `out == self.count` has its own, stricter check in check_return_node.
+	if contract == 0 || node_pool.at(ret).value == 0 || has_text(declared_returned_field(func_)) {
+		return
+	}
+	const value = returned_value(node_pool.at(ret).value, func_)
+	if value == 0 {
+		return
+	}
+	const type_ = type_from_value_node(value, status)
+	const result = proves_contract(
+		contract,
+		value,
+		type_,
+		status,
+		brief_held(hold(8, ints.with(ints.new(), status), 0)),
+	)
+	if result == TRI_TRUE || (result == 0 && (node_shared_pool.at(func_).is_library as int) == TRI_TRUE) {
+		return
+	}
+	const source = expression_to_source(contract)
+	const about = "out\{(if has_text(source) -> "\n  \{source}" else -> "")}"
+	const note = contract_note(
+		contract,
+		value,
+		type_,
+		status,
+		brief_held(hold(9, ints.with(ints.new(), status), 0)),
+	)
+	if result == TRI_FALSE {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"return_constraint_not_satisfied",
+			"Return constraint not satisfied: \{about}\{note}",
+			node_pool.at(value).start,
+		)
+	} else {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"return_constraint_not_verified",
+			"Return constraint cannot be verified: \{about}\{(if keep_text(ref kept, overflow_note(value, status)) -> kept.copy() else -> note.copy())}",
+			node_pool.at(value).start,
+		)
+	}
+}
+
+pub func check_return_contract__each = (int status, int term, out bool) {
+	return hidden_name(term, status)
+}
+
+pub func check_return_contract__each_ = (int status, int term, out bool) {
+	return hidden_name(term, status)
+}
+
+// What a message about a contract that `value` isn't proved to satisfy adds.
+pub func contract_note = (
+	int contract,
+	int value,
+	int type_,
+	int status,
+	int is_hidden,
+	out string
+) {
+	const names_ = dicts.set_id(dicts.new(), N_out, value)
+	const lent_names_ = LentDict(id = names_)
+	var brief1 = LentInts(id = 0)
+	const unproved = contract_note__map(
+		contract_note__filter(brief1.hold(terms_of(contract)), value, type_, status, is_hidden),
+		is_hidden,
+		names_,
+		status,
+	)
+	return proof_note(unproved, contract, status)
+}
+
+pub func contract_note__filter = (
+	int list,
+	int value,
+	int type_,
+	int status,
+	int is_hidden,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const term = ints.at(list, i)
+		if !(proves_contract(term, value, type_, status, is_hidden) == TRI_TRUE) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func contract_note__map = (
+	List<int> list,
+	int is_hidden,
+	int names_,
+	int status,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const term = list.at_or(i, 0)
+		made.push((if call_held_n_b(
+			is_hidden,
+			term,
+		) -> 0 else -> read_constructed(substitute_constraint(term, "out", names_), status)))
+	}
+	return mv made
+}
+
+// Whether `value` is sure to satisfy `contract`, which calls it `out`:
+// undefined when nothing decides it. `is_hidden` says whether a term names
+// something that a nearer declaration hides here.
+pub func proves_contract = (
+	int contract,
+	int value,
+	int type_,
+	int status,
+	int is_hidden,
+	out int
+) {
+	const out_ = value_facts(value, type_, "out", status)
+	const outer = ints.length(status_pool.at(status).values)
+	return proves_contract__holds(is_hidden, value, status, out_, outer, contract)
+}
+
+pub func proves_contract__holds = (
+	int is_hidden,
+	int value,
+	int status,
+	int out_,
+	int outer,
+	int term,
+	out int
+) {
+	if (node_pool.at(term).node_type as int) == N_op && (operation_node_pool.at(term).op as int) == N_985 {
+		const left = proves_contract__holds(
+			is_hidden,
+			value,
+			status,
+			out_,
+			outer,
+			node_pool.at(term).left_value,
+		)
+		const right = proves_contract__holds(
+			is_hidden,
+			value,
+			status,
+			out_,
+			outer,
+			node_pool.at(term).right_value,
+		)
+		if left == TRI_FALSE || right == TRI_FALSE {
+			return TRI_FALSE
+		}
+		return (if left == TRI_TRUE -> right else -> left)
+	}
+	if call_held_n_b(is_hidden, term) {
+		return 0
+	}
+	if is_same_amount(term, value, status) || is_passed_on(term, value) {
+		return TRI_TRUE
+	}
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	const unused = ints.extend(
+		status_pool.at(status).values,
+		brief2.hold(ints.extend(
+			ints.with(ints.new(), out_),
+			brief1.hold(ints.from_list(field_facts(term, value, out_, status))),
+		)),
+	)
+	const result = evaluate_const_condition(term, status)
+	ints.truncate(status_pool.at(status).values, outer)
+	if result == 0 || mixed.says_at(result, N_unsafe) {
+		var brief3 = LentDict(id = 0)
+		const actual = substitute_constraint(
+			term,
+			"out",
+			brief3.hold(dicts.set_id(dicts.new(), N_out, value)),
+		)
+		const read = read_constructed(actual, status)
+		if proves_linearly(read, status) {
+			return TRI_TRUE
+		}
+		if read != actual {
+			const known_ = evaluate_const_condition(read, status)
+			if known_ != 0 {
+				return tri(mixed.as_flag(known_))
+			}
+		}
+	}
+	return (if mixed.says_at(result, N_unsafe) -> TRI_FALSE else -> mixed.as_tri(result))
+}
+
+// The value a contract is about: the success value of a `T ! E` function, and
+// nothing for an error or a `null`.
+pub func returned_value = (int value, int func_, out int) {
+	if (node_pool.at(value).node_type as int) == N_value && (node_pool.at(value).value_text as int) == N_null {
+		return 0
+	}
+	if !function_node_pool.at(func_).returns_result || (node_pool.at(value).node_type as int) != N_func_call {
+		return value
+	}
+	const call = value
+	if !node_extra_pool.at(call).is_enum_shorthand {
+		return value
+	}
+	return (if strs.text(node_pool.at(call).name).ends_with("_ok") -> ints.at(
+		node_shared_pool.at(call).params,
+		0,
+	) else -> 0)
+}
+
+// Whether the returned call promises `term` itself: `return find(xs)`.
+pub func is_passed_on = (int term, int value, out bool) {
+	const wanted = expression_to_source(term)
+	return is_passed_on__promised(wanted, node_extra_pool.at(returned_call(value)).return_contract)
+}
+
+pub func is_passed_on__promised = (string wanted, int contract, out bool) {
+	if (node_pool.at(contract).node_type as int) != N_op {
+		return false
+	}
+	const int op = operation_node_pool.at(contract).op
+	const int left_value = node_pool.at(contract).left_value
+	const int right_value = node_pool.at(contract).right_value
+	if op == N_985 {
+		return is_passed_on__promised(
+			wanted,
+			left_value,
+		) || is_passed_on__promised(wanted, right_value)
+	}
+	return !(!has_text(wanted)) && regexes.replace(
+		regex(105, "\\b_return\\b", "g"),
+		expression_to_source(contract),
+		"out",
+	) == wanted
+}
+
+pub func returned_call = (int value, out int) {
+	const call = (if (node_pool.at(value).node_type as int) == N_access -> (node_pool.at(value).access as int) else -> value)
+	return call
+}
+
+// The contract means the parameters, not a local that hides one.
+pub func hidden_name = (int term, int status, out bool) {
+	if (node_pool.at(term).node_type as int) == N_value {
+		const int name_place = node_pool.at(term).value_text
+		const name = strs.text(name_place).copy()
+		if name_place == N_out || !regexes.test(regex(98, "^[A-Za-z_]\\w*$", ""), name) {
+			return false
+		}
+		const found_ = ultimate_owner__find_last(status_pool.at(status).values, name_place)
+		return found_ != 0 && !stack_value_pool.at(found_).is_param && hidden_name__some(
+			status_pool.at(status).values,
+			name_place,
+		)
+	}
+	var brief1 = LentInts(id = 0)
+	return hidden_name__some_2(brief1.hold(child_nodes(term)), status)
+}
+
+pub func hidden_name__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if (if name == (stack_value_pool.at(v).name as int) -> tri(stack_value_pool.at(v).is_param) else -> TRI_FALSE) == TRI_TRUE {
+			return true
+		}
+	}
+	return false
+}
+
+pub func hidden_name__some_2 = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if hidden_name(child, status) {
+			return true
+		}
+	}
+	return false
+}
+
+// `out.length == xs.length * 2` for a returned `xs + xs`: both sides add up to
+// the same, which the comparison rules don't look at.
+pub func is_same_amount = (int term, int value, int status, out bool) {
+	const int op = operation_node_pool.at(term).op
+	const int left_value = node_pool.at(term).left_value
+	const int right_value = node_pool.at(term).right_value
+	if (node_pool.at(term).node_type as int) != N_op || !list_of(N_990, N_987, N_989).contains(op) {
+		return false
+	}
+	const rights = sums_of(right_value, value, status)
+	return is_same_amount__some(sums_of(left_value, value, status), rights)
+}
+
+pub func is_same_amount__some_2 = (List<int> list, int l, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		if same_sum(l, r) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func is_same_amount__some = (List<int> list, List<int> rights, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		if is_same_amount__some_2(rights, l) {
+			return true
+		}
+	}
+	return false
+}
+
+// Every way `node` is known to add up, with `out` standing for `value`.
+pub func sums_of = (int node, int value, int status, mv out List<int>) {
+	var node2 = node
+	while (node_pool.at(node2).node_type as int) == N_grouped {
+		node2 = (node_pool.at(node2).value as int)
+	}
+	if (node_pool.at(node2).node_type as int) == N_value {
+		const int text_place = node_pool.at(node2).value_text
+		const text = strs.text(text_place).copy()
+		if text_place == N_out {
+			return if node2 == value -> List<int>() else -> sums_of(value, value, status)
+		}
+		if regexes.test(regex(67, "^-?\\d+$", ""), text) {
+			return list_of(dicts.set_id(dicts.new(), 1, text_to_number(strs.text(text_place))))
+		}
+	}
+	if (node_pool.at(node2).node_type as int) == N_op {
+		const int op = operation_node_pool.at(node2).op
+		const int left_value = node_pool.at(node2).left_value
+		const int right_value = node_pool.at(node2).right_value
+		if op != N_840 && op != N_841 && op != N_981 {
+			return List<int>()
+		}
+		const rights = sums_of(right_value, value, status)
+		var out_ = List<int>()
+		const list = sums_of(left_value, value, status)
+		var i = 0
+		while i < list.length; i += 1 {
+			const l = list.at_or(i, 0)
+			var i2 = 0
+			while i2 < rights.length; i2 += 1 {
+				const r = rights.at_or(i2, 0)
+				const sum = combine(op, l, r)
+				if sum != 0 {
+					out_.push(sum)
+				}
+			}
+		}
+		return mv out_
+	}
+	if (node_pool.at(node2).node_type as int) == N_access {
+		const int target = node_pool.at(node2).target
+		const int access = node_pool.at(node2).access
+		const of_out = (node_pool.at(target).node_type as int) == N_value && (node_pool.at(target).value_text as int) == N_out
+		if of_out && (node_pool.at(access).node_type as int) == N_access_field {
+			return field_sums(strs.text(node_pool.at(access).name).copy(), value, status)
+		}
+	}
+	const path = expr_to_string(node2, status)
+	return if has_text(path) -> list_of(dicts.set_id(
+		dicts.new(),
+		strs.place(path),
+		1,
+	)) else -> List<int>()
+}
+
+// What field `name` of the returned value is known to equal.
+pub func field_sums = (string name, int value, int status, mv out List<int>) {
+	var out_ = List<int>()
+	field_sums__terms(
+		name,
+		ref out_,
+		value,
+		status,
+		node_extra_pool.at(returned_call(value)).return_contract,
+	)
+	const path = expr_to_string(value, status)
+	if !has_text(path) {
+		return mv out_
+	}
+	out_.push(dicts.set_id(dicts.new(), strs.place("\{path}.\{name}"), 1))
+	const decl = compare_float__find_last_2(status_pool.at(status).values, path)
+	const facts = dicts.get_id(
+		stack_value_pool.at(decl).path_bounds,
+		strs.find_place("\{path}.\{name}"),
+	)
+	const int list = path_bounds_pool.at(facts).upper_inclusive
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const equal_place = strs.place_at(list, i)
+		const equal = strs.text(equal_place).copy()
+		const bound = (if strs.includes_place(
+			path_bounds_pool.at(facts).lower_inclusive,
+			equal_place,
+		) -> parse_bound(equal) else -> 0)
+		if bound != 0 {
+			list_extend(ref out_, sums_of(bound, value, status))
+		}
+	}
+	return mv out_
+}
+
+pub func field_sums__terms = (
+	string name,
+	ref List<int> out_,
+	int value,
+	int status,
+	int contract
+) {
+	if (node_pool.at(contract).node_type as int) != N_op {
+		return
+	}
+	const int op = operation_node_pool.at(contract).op
+	const int left_value = node_pool.at(contract).left_value
+	const int right_value = node_pool.at(contract).right_value
+	switch {
+		case op == N_985 {
+			field_sums__terms(name, ref out_, value, status, left_value)
+			field_sums__terms(name, ref out_, value, status, right_value)
+		}
+		case op == N_990 && expr_to_string(left_value) == "_return.\{name}" {
+			list_extend(ref out_, sums_of(right_value, value, status))
+		}
+	}
+}
+
+pub func combine = (int op, int left, int right, out int) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	if op == N_981 {
+		const by = (if keep(
+			ref kept,
+			combine__constant(right),
+		) != NO_INT -> kept else -> combine__constant(left))
+		if by == NO_INT {
+			return 0
+		}
+		const scaled = (if combine__constant(right) != NO_INT -> left else -> right)
+		return tuple_sn_dict(combine__map(tuple_sn_entries(scaled), by))
+	}
+	const out_ = dicts.duplicate(left)
+	var entry = dicts.next(right, -1)
+	while entry >= 0; entry = dicts.next(right, entry) {
+		const path = dicts.key_id(right, entry)
+		const n = dicts.number(right, entry)
+		const unused = dicts.set_id(
+			out_,
+			path,
+			(if keep(
+				ref kept2,
+				dicts.number_id(out_, path),
+			) != NO_INT -> kept2 else -> 0) + (if op == N_840 -> n else -> (0 - n)),
+		)
+	}
+	return out_
+}
+
+pub func combine__constant = (int sum, out int) {
+	return (if dicts.size(sum) == 1 -> dicts.number_id(sum, 1) else -> NO_INT)
+}
+
+pub func combine__map = (List<int> list, int by, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int path = tuple_sn_pool.at(parts_).f0
+		const n = tuple_sn_pool.at(parts_).f1
+		made.push(new_tuple_sn(path, n * by))
+	}
+	return mv made
+}
+
+pub func same_sum = (int a, int b, out bool) {
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	return same_sum__every(
+		list_joined(strs.places(brief1.hold(dict_keys(a))), strs.places(brief2.hold(dict_keys(b)))),
+		a,
+		b,
+	)
+}
+
+pub func same_sum__every = (List<int> list, int a, int b, out bool) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	var i = 0
+	while i < list.length; i += 1 {
+		const path = list.at_or(i, 0)
+		if !((if keep(
+			ref kept,
+			dicts.number_id(a, path),
+		) != NO_INT -> kept else -> 0) == (if keep(ref kept2, dicts.number_id(b, path)) != NO_INT -> kept2 else -> 0)) {
+			return false
+		}
+	}
+	return true
+}
