@@ -158,6 +158,7 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// the shared destructure-temp provenance set.
 		is_mono_body_recheck: status.is_mono_body_recheck,
 		is_library_instance: status.is_library_instance,
+		owner_constraints_in_doubt: status.owner_constraints_in_doubt,
 		// COMPTIME.md stage 4: `type` parameter bindings of the
 		// specialization being re-checked, shared by reference — a call in
 		// any nested block must still forward a bound parameter to another

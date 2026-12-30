@@ -423,6 +423,11 @@ export default interface CheckStatus {
 	 * `T`. The rules apply at the user's calls instead.
 	 */
 	is_library_instance?: boolean;
+	/**
+	 * Set while proving that a call kept the constraints on what it was given:
+	 * what those say of a part of it isn't a fact until then.
+	 */
+	owner_constraints_in_doubt?: boolean;
 
 	/**
 	 * True while checking an argument to a VARIADIC-TUPLE parameter

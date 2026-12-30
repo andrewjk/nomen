@@ -526,6 +526,62 @@ pub func main = () {
 	});
 });
 
+describe("a constraint on part of a field", () => {
+	const part = (body: string) =>
+		errors_of(`
+struct P {
+	var int i
+	func dec = (ref self) { self.i -= 1 }
+}
+struct Q { var P p }
+struct R {
+	var P p: p.i >= 0
+	var Q q: q.p.i > 0
+}
+func need = (int x: x >= 0) { Console.write("\\{x}") }
+func dec = (ref P p) { p.i -= 1 }
+func f = (ref R r) { ${body} }`);
+
+	test("is known where the part is read", () => {
+		expect(part("need(r.p.i)\nneed(r.q.p.i - 1)\n_ = 100 / r.q.p.i")).toEqual([]);
+		expect(part("need(r.p.i - 1)")).toEqual(["Parameter constraint cannot be verified: x"]);
+		expect(part("const n = r.p.i\nneed(n)")).toEqual([]);
+	});
+
+	test("doesn't prove itself after a change", () => {
+		const P_UNPROVEN = "Constraint cannot be verified: p";
+		expect(part("r.p.dec()")).toEqual([P_UNPROVEN]);
+		expect(part("dec(ref r.p)")).toEqual([P_UNPROVEN]);
+		expect(part("r.p.i -= 1")).toEqual([P_UNPROVEN]);
+	});
+
+	test("is known of a list's, array's or string's length", () => {
+		const lengths = (body: string) =>
+			errors_of(`
+mv struct R {
+	mv List<int> xs: xs.length > 0
+	mv int[] ys: ys.length > 2
+	mv string s: s.length > 0
+	func f = (ref self) { ${body} }
+}`);
+		expect(lengths("_ = self.xs.at(0) + self.ys.at(2) + 10 / self.xs.length")).toEqual([]);
+		expect(lengths("_ = self.s.at(0)")).toEqual([]);
+		expect(lengths("_ = self.xs.at(1)")).toEqual(["Parameter constraint cannot be verified: i"]);
+		expect(lengths("_ = self.xs.pop()")).toEqual(["Constraint cannot be verified: xs"]);
+		expect(lengths("self.xs.push(1)")).toEqual([]);
+	});
+
+	test("a float isn't rounded", () => {
+		const source = (need: string) => `
+struct P { var float f }
+struct R { var P p: p.f > 0.5 }
+func need = (float x: x ${need}) { Console.write("\\{x}") }
+func f = (R r) { need(r.p.f) }`;
+		expect(errors_of(source("> 0.5"))).toEqual([]);
+		expect(errors_of(source(">= 1.0"))).toEqual(["Parameter constraint cannot be verified: x"]);
+	});
+});
+
 test("a written #init's parameter isn't taken for the field it's named like", () => {
 	expect(
 		errors_of(`

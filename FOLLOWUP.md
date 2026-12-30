@@ -1126,13 +1126,6 @@ for each set of overrides. File operations would also have to go through a few s
 build could refuse foreign functions outside System and block processes. It is close to
 "Capability limits on dependencies" in [BLOOD.md](./docs/langs/BLOOD.md).
 
-## A constraint on part of a struct field isn't known when the part is read
-
-With `var P p: p.i >= 0`, every write keeps `r.p.i >= 0`, but a read of it doesn't
-use that: passing `r.p.i` where `n >= 0` is needed is rejected, and so is
-`r.xs.at(0)` with `mv List<int> xs: xs.length > 0`. A guard gets round it. Facts
-come from a field's own value only (`record_field_facts`, `value_facts.ts`).
-
 ## An element of a named type is bigger than it needs to be
 
 A `Month` in a `List<Month>` takes 16 bytes, not 1: it is held in a generated struct

@@ -2678,28 +2678,47 @@ export function range_of_field(
 	names: string[],
 	status: CheckStatus,
 ): NumberRange {
+	// What the fields on the way say of it: `xs: xs.length > 0` for `r.xs.length`.
+	const ranges: NumberRange[] = [];
 	for (const [i, name] of names.entries()) {
 		if (!type || type.is_nullable) return {};
-		// (A string's length is built in: it has no declaration to say so.)
-		const is_string = type.name === "string" && !type.is_array;
-		if (is_string) return name === "length" ? { lower: 0 } : {};
+		// (The length of a string or array is built in: it has no declaration to say so.)
+		if (type.is_array || type.name === "string") {
+			if (name !== "length" || i !== names.length - 1) return {};
+			return both_ranges([...ranges, { lower: 0 }]);
+		}
 		const field = find_struct(type, status)?.fields.find((f) => f.name === name);
 		if (!field) return {};
-		if (i === names.length - 1) return constrained_range(field);
+		if (i === names.length - 1) return both_ranges([...ranges, constrained_range(field)]);
+		if (!status.owner_constraints_in_doubt) {
+			ranges.push(range_in_constraint(field.constraint, names.slice(i).join(".")));
+		}
 		type = field.type;
 	}
 	return {};
 }
 
+/** The range of a number that every one of `ranges` is about. */
+function both_ranges(ranges: NumberRange[]): NumberRange {
+	const lower = Math.max(...ranges.map((r) => r.lower ?? -Infinity));
+	const upper = Math.min(...ranges.map((r) => r.upper ?? Infinity));
+	const is_nonzero = lower > 0 || upper < 0 || ranges.some((r) => r.is_nonzero);
+	return { lower: finite(lower), upper: finite(upper), is_nonzero };
+}
+
 /** The parts of a field's constraint that compare it with a number. */
 function constrained_range(field: DeclarationNode): NumberRange {
-	const range = { lower: -Infinity, upper: Infinity };
-	let is_nonzero = false;
 	const { type } = field;
 	// (Of a field that may be null, this is the range of a value that isn't.)
 	if (type?.is_array || (type?.name && !is_int_type(type.name))) return {};
-	const is_field = (node: BaseNode) =>
-		node.node_type === "value" && (node as ValueNode).value === field.name;
+	return range_in_constraint(field.constraint, field.name);
+}
+
+/** The parts of `constraint` that compare the integer at `path` with a number. */
+function range_in_constraint(constraint: BaseNode | undefined, path: string): NumberRange {
+	const range = { lower: -Infinity, upper: Infinity };
+	let is_nonzero = false;
+	const is_field = (node: BaseNode) => expr_to_string(node) === path;
 	const visit = (node: BaseNode | undefined): void => {
 		while (node?.node_type === "grouped") node = (node as unknown as { value: BaseNode }).value;
 		if (node?.node_type !== "op") return;
@@ -2723,7 +2742,7 @@ function constrained_range(field: DeclarationNode): NumberRange {
 			range.upper = Math.min(range.upper, is === "<" ? n - 1 : n);
 		}
 	};
-	visit(field.constraint);
+	visit(constraint);
 	is_nonzero ||= range.lower > 0 || range.upper < 0;
 	return { lower: finite(range.lower), upper: finite(range.upper), is_nonzero };
 }

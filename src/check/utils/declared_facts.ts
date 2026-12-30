@@ -8,7 +8,9 @@ import type OperationNode from "../../nodes/OperationNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
-import { find_struct } from "./flow_bounds.ts";
+import { lasting_constraint } from "./assigned_constraint.ts";
+import { expr_to_string, find_struct } from "./flow_bounds.ts";
+import { ungroup } from "./hoist_array_temp.ts";
 import { type Before, highest, lowest } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
@@ -55,7 +57,7 @@ export function declared_terms(node: BaseNode, status: CheckStatus): DeclaredTer
 			const type = type_from_value_node(target, status);
 			if (!type?.name || type.is_nullable || type.is_array) return [];
 			const field = find_struct(type, status)?.fields.find((f) => f.name === name);
-			return terms_about(field?.constraint, name);
+			return [...terms_about(field?.constraint, name), ...owner_terms(target, name, status)];
 		}
 		case "func_call":
 		case "access_func":
@@ -75,6 +77,36 @@ export function declared_terms(node: BaseNode, status: CheckStatus): DeclaredTer
 		}
 	}
 	return [];
+}
+
+/**
+ * What the declarations that `owner` is part of say of its field `path`: with
+ * `var P p: p.i >= 0`, that holds for `r.p.i`.
+ */
+function owner_terms(owner: BaseNode, path: string, status: CheckStatus): DeclaredTerm[] {
+	const terms: DeclaredTerm[] = [];
+	if (status.owner_constraints_in_doubt) return terms;
+	for (let place = ungroup(owner); ;) {
+		if (place.node_type === "value") {
+			const { value: name } = place as ValueNode;
+			const decl = status.values.findLast((v) => v.name === name);
+			const constraint =
+				decl?.constraint && decl.is_param && status.current_function
+					? lasting_constraint(decl.constraint, status.current_function)
+					: decl?.constraint;
+			return [...terms, ...terms_about(constraint, `${name}.${path}`)];
+		}
+		if (place.node_type !== "access") return terms;
+		const { target, access } = place as AccessNode;
+		if (access.node_type !== "access_field") return terms;
+		const type = type_from_value_node(target, status);
+		if (!type?.name || type.is_nullable || type.is_array) return terms;
+		const { name } = access as AccessFieldNode;
+		const field = find_struct(type, status)?.fields.find((f) => f.name === name);
+		path = `${name}.${path}`;
+		terms.push(...terms_about(field?.constraint, path));
+		place = ungroup(target);
+	}
 }
 
 /** A literal is exactly its value, and a string's length is known. */
@@ -121,7 +153,10 @@ function promised(call: BaseNode): DeclaredTerm[] {
 	return terms_about((call as FunctionCallNode).return_contract, "_return");
 }
 
-/** The parts of `constraint` that compare `name`, or its length, with a number. */
+/**
+ * The parts of `constraint` that compare `name` (which may be a path, `p.i`),
+ * or its length, with a number.
+ */
 export function terms_about(constraint: BaseNode | undefined, name: string): DeclaredTerm[] {
 	while (constraint?.node_type === "grouped") {
 		constraint = (constraint as unknown as { value: BaseNode }).value;
@@ -150,7 +185,7 @@ export function terms_about(constraint: BaseNode | undefined, name: string): Dec
 }
 
 function subject(node: BaseNode, name: string): "value" | "length" | undefined {
-	if (node.node_type === "value") return (node as ValueNode).value === name ? "value" : undefined;
+	if (expr_to_string(node) === name) return "value";
 	if (node.node_type !== "access") return undefined;
 	const { target, access } = node as AccessNode;
 	const is_length =

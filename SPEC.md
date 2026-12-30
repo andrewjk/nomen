@@ -652,8 +652,21 @@ A value that no code set can't have a constrained field either, unless zero sati
 the constraint. So `var Meter[3] ms` needs a value, and `Map.get`, which gives a zeroed
 struct when the key is missing, is an error for such a struct: use `get_or`.
 
-A field that is a struct keeps its constraint too. A method that may change the part it
-names can't be called on the field: call it on a copy, check the copy, and store it back.
+A field that is a struct keeps its constraint too, and what it says of a part is a fact
+where the part is read:
+
+```
+mv struct Playlist {
+    mv List<int> songs: songs.length > 0
+}
+
+func first = (Playlist p, out int) {
+    return p.songs.at(0)       // OK — the constraint says there is one
+}
+```
+
+A method that may change the part it names can't be called on the field: call it on a
+copy, check the copy, and store it back.
 
 A new struct's memory holds whatever was there before. So a custom `#init` has to
 assign every field that has no default, with a constraint or not, on every path and

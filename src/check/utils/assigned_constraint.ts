@@ -108,7 +108,7 @@ function constraints_on(target: BaseNode, status: CheckStatus): Owed[] {
  * A parameter's constraint less what `func` declares it changes: after
  * `out: xs.length -= 1`, `xs.length > 0` was only needed at the start.
  */
-function lasting_constraint(constraint: BaseNode, func: FunctionNode): BaseNode | undefined {
+export function lasting_constraint(constraint: BaseNode, func: FunctionNode): BaseNode | undefined {
 	const changed = (func.length_effects ?? [])
 		.map((effect) => expr_to_string(effect.left_value))
 		.filter((target) => target !== undefined);
@@ -426,8 +426,11 @@ export function check_receiver_constraints(
 			fields.every((name) => own.some((f) => f.name === name) && leaves_field(func, name, status))
 		);
 	};
-	for (const { name, declared, constraint } of owed) {
-		if (terms_of(constraint).every(is_kept)) continue;
+	const doubt = status.owner_constraints_in_doubt;
+	status.owner_constraints_in_doubt = true;
+	const broken = owed.filter(({ constraint }) => !terms_of(constraint).every(is_kept));
+	status.owner_constraints_in_doubt = doubt;
+	for (const { name, declared } of broken) {
 		add_error(
 			status,
 			"constraint_not_verified",
