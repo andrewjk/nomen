@@ -469,3 +469,124 @@ show("{\\"names\\": [\\"a\\", 5, null, \\"b\\"], \\"last\\": 5}")
 		.map((end) => `{"name":"default","size":3,"on":true,"ratio":1.5,"inner":{"n":7},${end}\n`)
 		.join(""),
 );
+
+batch.test(
+	"json serde -- List and Array fields decode, refill and shrink",
+	`
+import System
+import System::Text
+
+mv struct Item {
+	var n = 0
+	mv s = ""
+}
+
+mv struct Email {
+	pub var mv string from
+	pub mv Array<string> to
+	pub mv List<int> ns
+	pub mv items = List<Item>()
+	pub mv names = List<string>()
+	pub mv grid = List<List<float>>()
+	pub mv mixed = List<StableList<bool>>()
+	pub mv other = StableList<List<string>>()
+	pub var Array<int> nums = [1, 2]
+	pub var bool[] flags = [true]
+}
+
+pub func main = () {
+	var ns = List<int>()
+	ns.push(4)
+	var e = Email(from = "a", to = ["x", "y"], ns = mv ns)
+	Console.write_line(json_encode(ref e))
+	json_decode_into("{\\"to\\":[\\"p\\",\\"q\\\\n\\",\\"r\\"],\\"ns\\":[1,2],\\"items\\":[{\\"n\\":1,\\"s\\":\\"a\\"},{\\"n\\":2}],\\"names\\":[\\"u\\"],\\"grid\\":[[1.5],[],[2,3]],\\"mixed\\":[[true],[false,true]],\\"other\\":[[\\"k\\",\\"l\\"]],\\"nums\\":[],\\"flags\\":[false,true]}", ref e)
+	Console.write_line(json_encode(ref e))
+	json_decode_into("{\\"to\\":3,\\"ns\\":[9,8,7],\\"items\\":[{\\"s\\":\\"z\\"}],\\"names\\":[\\"v\\",\\"w\\"],\\"grid\\":[[7]],\\"nums\\":[5]}", ref e)
+	Console.write_line(json_encode(ref e))
+}
+`,
+	"json_serde_lists",
+	[
+		'{"from":"a","to":["x","y"],"ns":[4],"items":[],"names":[],"grid":[],"mixed":[],"other":[],"nums":[1,2],"flags":[true]}',
+		'{"from":"a","to":["p","q\\n","r"],"ns":[1,2],"items":[{"n":1,"s":"a"},{"n":2,"s":""}],"names":["u"],"grid":[[1.5],[],[2.0,3.0]],"mixed":[[true],[false,true]],"other":[["k","l"]],"nums":[],"flags":[false,true]}',
+		'{"from":"a","to":["p","q\\n","r"],"ns":[9,8,7],"items":[{"n":1,"s":"z"}],"names":["v","w"],"grid":[[7.0]],"mixed":[[true],[false,true]],"other":[["k","l"]],"nums":[5],"flags":[false,true]}',
+	].join("\n") + "\n",
+	// A whole program: on JS, a library generic can't build a struct declared in a function.
+	{ js: true, raw: true, alone: true },
+);
+
+batch.test(
+	"json serde -- arrays of structs, lists of lists and named-type elements",
+	`
+import System
+import System::Text
+
+type Month = uint8: self >= 1 && self <= 12
+type Port = int: self > 0
+
+mv struct Item {
+	var n = 0
+	mv s = ""
+	mv List<string> tags = List<string>()
+}
+mv struct D {
+	pub var Array<Item> items = []
+	pub var Array<List<int>> lists = []
+	pub mv ports = List<Port>()
+	pub var Array<string> few: few.length < 3 = []
+	pub var Array<float> fs = [0.5]
+}
+
+pub func main = () {
+	var d = D()
+	Console.write_line(json_encode(ref d))
+	const text = "{\\"items\\":[{\\"n\\":1,\\"s\\":\\"x\\",\\"tags\\":[\\"t\\"]},{\\"n\\":2}],\\"lists\\":[[1],[2,3]],\\"ports\\":[80,-1,443],\\"few\\":[\\"a\\",\\"b\\"],\\"fs\\":[1.5,2]}"
+	json_decode_into(text, ref d)
+	Console.write_line(json_encode(ref d))
+	json_decode_into(text, ref d)
+	Console.write_line(json_encode(ref d))
+	json_decode_into("{\\"few\\":[\\"a\\",\\"b\\",\\"c\\"],\\"fs\\":[1", ref d)
+	Console.write_line(json_encode(ref d))
+}
+`,
+	"json_serde_array_structs",
+	[
+		'{"items":[],"lists":[],"ports":[],"few":[],"fs":[0.5]}',
+		'{"items":[{"n":1,"s":"x","tags":["t"]},{"n":2,"s":"","tags":[]}],"lists":[[1],[2,3]],"ports":[80,443],"few":["a","b"],"fs":[1.5,2.0]}',
+		'{"items":[{"n":1,"s":"x","tags":["t"]},{"n":2,"s":"","tags":[]}],"lists":[[1],[2,3]],"ports":[80,443],"few":["a","b"],"fs":[1.5,2.0]}',
+		'{"items":[{"n":1,"s":"x","tags":["t"]},{"n":2,"s":"","tags":[]}],"lists":[[1],[2,3]],"ports":[80,443],"few":["a","b"],"fs":[1.0]}',
+	].join("\n") + "\n",
+	// Alone: a named type can only be declared at the top level of a file.
+	{ raw: true, alone: true },
+);
+
+batch.test(
+	"json serde -- arrays in a list encode as arrays",
+	`
+mv struct D {
+	pub mv rows = List<Array<int>>()
+	pub mv srows = StableList<Array<string>>()
+}
+var d = D()
+d.rows.push([1, 2])
+d.srows.push(["a"])
+Console.write_line(json_encode(ref d))
+`,
+	"json_serde_arrays_in_lists",
+	['{"rows":[[1,2]],"srows":[["a"]]}'].join("\n") + "\n",
+);
+
+test("json serde -- a fixed-size array field is an error", () => {
+	const parsed = parse_with_imports(`
+import System
+import System::Text
+mv struct D {
+	pub var int[3] xs = [1, 2, 3]
+}
+pub func main = () {
+	var d = D()
+	json_decode_into("{}", ref d)
+}
+`);
+	expect(parsed.errors.length).toBeGreaterThan(0);
+});

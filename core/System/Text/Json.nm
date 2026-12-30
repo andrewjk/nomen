@@ -544,19 +544,19 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 			}
 			if hit && !skip_field {
 				matched = true
-				if field.type.name == "string" {
+				if !field.is_array && field.type.name == "string" {
 					matched = kind == 34
 				}
-				if field.type.name == "int" {
+				if !field.is_array && field.type.name == "int" {
 					matched = json_starts_number(kind)
 				}
-				if field.type.name == "float" {
+				if !field.is_array && field.type.name == "float" {
 					matched = json_starts_number(kind)
 				}
-				if field.type.name == "bool" {
+				if !field.is_array && field.type.name == "bool" {
 					matched = kind == 116 || kind == 102
 				}
-				if field.type.name == "StableList" {
+				if field.is_array || field.type.name == "List" || field.type.name == "StableList" {
 					matched = kind == 91
 				}
 				if field.is_struct {
@@ -564,7 +564,7 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 				}
 			}
 			if hit && !skip_field && matched {
-				if field.type.name == "string" {
+				if !field.is_array && field.type.name == "string" {
 					const value = json_read_string_value(s, ref pos, len)
 					if field.accepts(target, value) {
 						field.set(target, mv value)
@@ -572,7 +572,7 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 						skipped += 1
 					}
 				}
-				if field.type.name == "int" {
+				if !field.is_array && field.type.name == "int" {
 					const value = json_read_int(s, ref pos, len)
 					if field.accepts(target, value) {
 						field.set(target, value)
@@ -580,7 +580,7 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 						skipped += 1
 					}
 				}
-				if field.type.name == "float" {
+				if !field.is_array && field.type.name == "float" {
 					const value = json_read_float(s, ref pos, len)
 					if field.accepts(target, value) {
 						field.set(target, value)
@@ -588,7 +588,7 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 						skipped += 1
 					}
 				}
-				if field.type.name == "bool" {
+				if !field.is_array && field.type.name == "bool" {
 					const value = json_read_bool(s, ref pos, len)
 					if field.accepts(target, value) {
 						field.set(target, value)
@@ -600,6 +600,20 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 					if field.is_constrained {
 						// Decoded apart: only the whole value can be checked.
 						var value = field.copy(target)
+						json_decode_stable_into(s, ref pos, len, ref value, ref skipped)
+						if field.accepts(target, value) {
+							field.set(target, mv value)
+						} else {
+							skipped += 1
+						}
+					} else {
+						json_decode_stable_into(s, ref pos, len, ref field.get(target), ref skipped)
+					}
+				}
+				if field.type.name == "List" {
+					if field.is_constrained {
+						// Decoded apart: only the whole value can be checked.
+						var value = field.copy(target)
 						json_decode_list_into(s, ref pos, len, ref value, ref skipped)
 						if field.accepts(target, value) {
 							field.set(target, mv value)
@@ -608,6 +622,14 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 						}
 					} else {
 						json_decode_list_into(s, ref pos, len, ref field.get(target), ref skipped)
+					}
+				}
+				if field.is_array {
+					const value = json_decode_array(s, ref pos, len, field.get(target), ref skipped)
+					if field.accepts(target, value) {
+						field.set(target, mv value)
+					} else {
+						skipped += 1
 					}
 				}
 				if field.is_struct {
@@ -644,7 +666,9 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 // refills the container storage instead of re-allocating a fresh chunk-0
 // slab per nested array. Assigning an owned value through a `ref`
 // parameter leaks, so fresh elements still decode into a LOCAL.
-func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<E> list, ref int skipped) {
+//
+// `C` is the container (a `List` or a `StableList`) and `E` its element.
+func json_decode_items_into<C> = (string s, ref int pos, int len, ref C list, ref int skipped, type E) {
 	// `p` is the cursor between elements: a local, written back to `pos`
 	// only where a reader takes over and on the way out. Numbers and bools
 	// never leave it — they are scanned and parsed by value.
@@ -769,10 +793,16 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 					list.set(idx, json_bool_at(s, p, len, ref end))
 					p = end
 				}
-				if META.is_container(E) {
+				if META.generic_name(E) == "List" {
 					ref elem = list.at(idx)
 					pos = p
 					json_decode_list_into(s, ref pos, len, ref elem, ref skipped)
+					p = pos
+				}
+				if META.is_container(E) && META.generic_name(E) != "List" {
+					ref elem = list.at(idx)
+					pos = p
+					json_decode_stable_into(s, ref pos, len, ref elem, ref skipped)
 					p = pos
 				}
 				if META.is_struct(E) {
@@ -803,9 +833,14 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 					item = json_bool_at(s, p, len, ref end)
 					p = end
 				}
-				if META.is_container(E) {
+				if META.generic_name(E) == "List" {
 					pos = p
 					json_decode_list_into(s, ref pos, len, ref item, ref skipped)
+					p = pos
+				}
+				if META.is_container(E) && META.generic_name(E) != "List" {
+					pos = p
+					json_decode_stable_into(s, ref pos, len, ref item, ref skipped)
 					p = pos
 				}
 				if META.is_struct(E) {
@@ -843,6 +878,22 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 		}
 		idx += 1
 	}
+}
+
+func json_decode_list_into<E> = (string s, ref int pos, int len, ref List<E> list, ref int skipped) {
+	json_decode_items_into(s, ref pos, len, ref list, ref skipped, E)
+}
+
+func json_decode_stable_into<E> = (string s, ref int pos, int len, ref StableList<E> list, ref int skipped) {
+	json_decode_items_into(s, ref pos, len, ref list, ref skipped, E)
+}
+
+// A JSON array as a new array. An array can't grow, so the elements are read into
+// a list first. `old` is only there to say what `E` is.
+func json_decode_array<E> = (string s, ref int pos, int len, Array<E> old, ref int skipped, out Array<E>) {
+	var items = List<E>()
+	json_decode_list_into(s, ref pos, len, ref items, ref skipped)
+	return items.to_array()
 }
 
 // The byte at `at`, or 0 past the end.
@@ -1225,8 +1276,13 @@ func json_encode_element<T> = (T value, ref StringBuilder sb) {
 		}
 		return
 	}
-	if META.is_container(T) {
+	if META.generic_name(T) == "List" {
 		json_encode_list(value, ref sb)
+		return
+	}
+	// (Any other container is an error here, not a value left out.)
+	if META.is_container(T) && META.generic_name(T) != "List" {
+		json_encode_stable(value, ref sb)
 		return
 	}
 	if META.is_struct(T) {
@@ -1235,6 +1291,12 @@ func json_encode_element<T> = (T value, ref StringBuilder sb) {
 	if META.is_named_type(T) {
 		#for field of META.info(T).fields {
 			json_encode_element(field.get(value), ref sb)
+		}
+	}
+	// (An array in a list is held in a struct's one field.)
+	if META.is_array(T) {
+		#for field of META.info(T).fields {
+			json_encode_array(field.get(value), ref sb)
 		}
 	}
 }
@@ -1255,7 +1317,16 @@ func json_append_float = (ref StringBuilder sb, float v) {
 	sb.append_float(v)
 }
 
-func json_encode_list<E> = (StableList<E> list, ref StringBuilder sb) {
+func json_encode_list<E> = (List<E> list, ref StringBuilder sb) {
+	json_encode_items(list, ref sb, E)
+}
+
+func json_encode_stable<E> = (StableList<E> list, ref StringBuilder sb) {
+	json_encode_items(list, ref sb, E)
+}
+
+// `C` is the container (a `List` or a `StableList`) and `E` its element.
+func json_encode_items<C> = (C list, ref StringBuilder sb, type E) {
 	sb.append_char('[')
 	var int i = 0
 	while i < list.length; i += 1 {
@@ -1274,6 +1345,19 @@ func json_encode_list<E> = (StableList<E> list, ref StringBuilder sb) {
 		// spelled like any other).
 		ref elem = list.at(i)
 		json_encode_element(elem, ref sb)
+	}
+	sb.append_char(']')
+}
+
+func json_encode_array<E> = (Array<E> items, ref StringBuilder sb) {
+	sb.append_char('[')
+	var first = true
+	for item of items {
+		if !first {
+			sb.append_char(',')
+		}
+		first = false
+		json_encode_element(item, ref sb)
 	}
 	sb.append_char(']')
 }
@@ -1304,7 +1388,11 @@ func json_encode_into<T> = (T value, ref StringBuilder sb) {
 			// encoded object.
 			json_append_quoted(ref sb, key)
 			sb.append_char(':')
-			json_encode_element(field.get(value), ref sb)
+			if field.is_array {
+				json_encode_array(field.get(value), ref sb)
+			} else {
+				json_encode_element(field.get(value), ref sb)
+			}
 		}
 	}
 	sb.append_char('}')

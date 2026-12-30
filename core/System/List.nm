@@ -286,6 +286,26 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	}
 
 	/**
+	 * Drop the elements from index `n` on, keeping the storage so that refilling the list
+	 * allocates nothing.
+	 **/
+	pub func truncate = (
+		ref self { items },
+		int n: n >= 0 && n <= self.length,
+		out: self.length = n
+	) {
+		if T_IS_PLAIN {
+			self.items.zero_range(n, self.length)
+		} else {
+			var i = n
+			while i < self.length; i += 1 {
+				self.items.destroy_at(i)
+			}
+		}
+		self.length = n
+	}
+
+	/**
 	 * Reverse the order of the elements, in place.
 	 **/
 	pub func reverse = (ref self { items }, out: self.length += 0) {

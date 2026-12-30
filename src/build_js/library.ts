@@ -138,6 +138,8 @@ export function list_method(name: string, list: string, args: string[]): string 
 			return `${list}.slice()`;
 		case "clear":
 			return `(${list}.length = 0)`;
+		case "truncate":
+			return `(${list}.length = Math.min(${list}.length, Number(${args[0]})))`;
 		case "insert":
 			return `${list}.splice(Number(${args[0]}), 0, ${args[1]})`;
 		case "insert_or_panic":

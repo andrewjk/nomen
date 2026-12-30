@@ -943,7 +943,6 @@ func add = (ref List<Month> months, uint8 k) {
 - What gives a zero for a missing value (`Map.get`, `var Month[3] ms`) is an error,
   unless zero is allowed. Use `get_or`.
 - An element takes 16 bytes, or 24 for a `string`, rather than the base type's size.
-- `json_decode_into` and `json_encode` don't support elements of a named type.
 
 A cast, a function type (`func (Month)`) and a variadic parameter can't use one.
 
@@ -6964,6 +6963,9 @@ func zero_ints = (mv Tagged c, mv out Tagged) {
 - `field.is_struct` is a compile-time bool. It is true when the field is a
   struct that is neither built-in nor a container, which tells you to decode it
   recursively.
+- `field.is_array` is a compile-time bool: whether the field is an `Array<T>` (not a
+  fixed-size `T[N]`). Its `field.type.name` is the element's name, so check this first
+  when you dispatch on names.
 - `field.is_constrained` is a compile-time bool: whether the field has a constraint, or
   another field has one that names it.
 - `field.get(obj)` reads the field, with its concrete type.
@@ -6972,6 +6974,11 @@ func zero_ints = (mv Tagged c, mv out Tagged) {
 - `field.accepts(obj, value)` is what the constraints say about `value`: whether
   setting it would keep the field's own, and those of other fields that name it. Both arguments have to be variables. It is
   `true` for a field without any. `json_decode_into` skips a value that fails it.
+
+`META.generic_name(T)` is the generic type that `T` is an instantiation of: `"List"` for
+`List<int>`, and `""` for a type that isn't generic. `META.is_array(T)` is true when `T`
+is an array element of another list. As with a named type, its one field in
+`META.info(T).fields` is the value.
 
 `META.is_named_type(T)` is true when `T` is an element of a
 [named type](#named-constrained-types). Its one field in `META.info(T).fields` is the
@@ -7767,10 +7774,26 @@ structs**. Compile-time reflection generates the code for each field (see
 "Compile-Time Reflection"), so there is no document tree and no runtime map from
 keys to fields.
 
-Supported fields are strings, ints, floats, bools, nested value structs and
-`StableList<T>` containers. A `StableList` can hold scalars, structs, strings or
-more `StableList`s, all decoded recursively, and encoding writes the matching
-objects and arrays.
+Supported fields are strings, ints, floats, bools, nested value structs, and
+lists: `List<T>`, `StableList<T>` and `Array<T>`. A list can hold scalars, structs,
+strings or more lists, all decoded recursively, and encoding writes the matching
+objects and arrays. Two shapes don't compile: an array inside another list or array
+can't be decoded (use `List<List<T>>`), and a fixed-size `T[N]` field isn't supported.
+
+```
+mv struct Email {
+    pub var mv string subject
+    pub mv Array<string> to
+}
+
+func body = (out string) {
+    var email = Email(subject = "Hello", to = ["a@b.com", "c@d.com"])
+    return json_encode(ref email)    // {"subject":"Hello","to":["a@b.com","c@d.com"]}
+}
+```
+
+Decoding into a list replaces what it held and reuses its storage. An array is
+replaced by a new one.
 
 A field's JSON key is its name. `@rename` uses a different key, and `@skip`
 leaves the field out in both directions. A missing key keeps the field's

@@ -63,3 +63,52 @@ each(b)
 	"infer_array_element",
 	["int 1", "int 1", "string x", "string x"].join("\n") + "\n",
 );
+
+batch.test(
+	"List.truncate drops the end and keeps the rest",
+	`
+var xs = List<string>()
+xs.push("a")
+xs.push("b")
+xs.push("c")
+if xs.length >= 1 {
+	xs.truncate(1)
+}
+Console.write_line("\\{xs.length} \\{xs.at(0)}")
+xs.push("d")
+Console.write_line("\\{xs.length}")
+var ns = List<int>()
+ns.push(1)
+ns.push(2)
+ns.truncate(0)
+Console.write_line("\\{ns.length}")
+`,
+	"list_truncate",
+	["1 a", "2", "0"].join("\n") + "\n",
+	{ js: true },
+);
+
+batch.test(
+	"META.generic_name and field.is_array",
+	`
+func kind<T> = (T x) {
+	Console.write_line("[\\{META.generic_name(T)}]")
+}
+mv struct P {
+	var int n
+	pub var Array<int> xs
+}
+func arrays<T> = (T x) {
+	#for field of META.info(T).fields {
+		if field.is_array {
+			Console.write_line(field.name)
+		}
+	}
+}
+kind(List<int>())
+kind(1)
+arrays(P(1, [2]))
+`,
+	"generic_name",
+	["[List]", "[]", "xs"].join("\n") + "\n",
+);

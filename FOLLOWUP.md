@@ -683,17 +683,26 @@ relates to `Stringable.to_string`); whether it carries a cause chain
 (`source()` in Rust's terms); and whether `HttpError`, `FileError` etc. in
 `core/` should adopt it in the same change.
 
-## JSON lists have to be `StableList`
+## Arrays inside lists can't be decoded from JSON
 
-`json_encode` and `json_decode_into` take only `StableList<T>` for a list, not `List`
-or `Array`. A `["a", "b"]` literal is an `Array<string>`, which a `StableList<string>`
-parameter or field rejects ("Type mismatch in param: Array<string> (expected
-StableList<string>)"), and `StableList` has no constructor that takes an array. So a
-struct sent as JSON (an email's `to` addresses) needs a loop that pushes each item.
+`json_decode_into` rejects a `List<Array<int>>` field with a type mismatch inside
+`Json.nm`: passing it to a `ref List<E>` parameter binds `E` to `int`, dropping the
+array (`unify_type_params` in `check_function_call_node.ts`). `Array<Array<int>>`
+fails the same way for an `Array<E>` parameter, so it can't be encoded either.
+`List<List<int>>` works.
 
-Either let JSON read and write `List` and `Array` too, or let a literal build the
-list its context asks for. The second also helps `List<string>` parameters, which
-reject a literal in the same way.
+## JS: a library generic can't build a struct declared in a function
+
+A function body declares `Item` and decodes JSON into a `StableList<Item>` or
+`List<Item>` field. `json_decode_items_into_…` is emitted at module level and calls
+`Item_init`, which is emitted inside the function: `ReferenceError: Item_init is not
+defined`. A struct declared at file scope works.
+
+## Same-named local structs in two functions can't both be array elements
+
+Two functions each declare `mv struct Item` and use `Array<Item>`: the second fails with
+`Unknown type: Item` and `Unknown type: Array<Item>`, reported in `core/System/Array.nm`.
+`List<Item>` works, and so do two different names.
 
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 

@@ -6,6 +6,7 @@ import {
 	type LayoutTables,
 	type LayoutTarget,
 } from "../../build_common/layout.ts";
+import { is_fixed_array } from "../../build_common/layout.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
 import { get_built_in_type } from "../../built_in_types.ts";
 import { is_int_type } from "../../built_in_types.ts";
@@ -1270,7 +1271,7 @@ function splice_type(
 function classify_type_name(
 	name: string,
 	status: CheckStatus,
-): { is_struct: boolean; is_container: boolean } {
+): { is_struct: boolean; is_container: boolean; generic_name: string } {
 	const declared = resolve_declared_struct(name, status) as StructNode | undefined;
 	const is_builtin = !!get_built_in_type(name);
 	const generic_spelling = !!declared && declared.type_params.length > 0;
@@ -1282,6 +1283,7 @@ function classify_type_name(
 	// into the reflection-driven list encoder instead of the struct walker.
 	const source_type_args = (declared as unknown as { source_type_args?: Type[] }).source_type_args;
 	let mono_container = false;
+	let generic_name = "";
 	if (declared && source_type_args?.length) {
 		const suffix = source_type_args.map((arg) => mono_type_name(arg)).join("_");
 		if (declared.name.endsWith(suffix)) {
@@ -1290,6 +1292,7 @@ function classify_type_name(
 				(s) => s.name === canonical_name && s.type_params.length > 0,
 			);
 			mono_container = !!canonical?.is_library;
+			if (canonical) generic_name = canonical_name;
 		} else {
 			// The name doesn't decompose into `<canonical>_<args>` (not
 			// expected); keep the conservative container reading.
@@ -1297,14 +1300,16 @@ function classify_type_name(
 		}
 	}
 	return {
-		// (Nor is an element of a named type one: its struct is only how it is stored.)
+		// (Nor is an element of a named type one, nor an array: its struct is only how it is stored.)
 		is_struct:
 			!!declared &&
 			!is_builtin &&
 			!generic_spelling &&
 			!mono_container &&
-			!WRAPPED.get(declared.name)?.named_type,
+			!WRAPPED.get(declared.name)?.named_type &&
+			!WRAPPED.get(declared.name)?.is_array,
 		is_container: generic_spelling || mono_container,
+		generic_name,
 	};
 }
 
@@ -1582,7 +1587,9 @@ function rewrite_binding_access(
 		// (string/int/…) and container instantiations (StableList<float>,
 		// StableList_Feature — source_type_args marks the mono) are false,
 		// so scalar and struct branches never double-fire.
-		const is_struct = classify_type_name(field.type_name, status).is_struct;
+		// An array of structs is named by its element, but isn't one.
+		const is_struct =
+			!field.declared_type?.is_array && classify_type_name(field.type_name, status).is_struct;
 		const literal = new ValueNode(node.start, is_struct ? "true" : "false");
 		literal.type = new Type("bool", true);
 		return literal;
@@ -1604,6 +1611,13 @@ function rewrite_binding_access(
 		literal.type = new Type("bool", true);
 		return literal;
 	}
+	// comptime bool: the field is an `Array<T>` (not a fixed `T[N]`). Its
+	// `.type.name` is the element's name, so a dispatch on names has to ask
+	// this first.
+	if (field_name === "is_array") {
+		const type = field.declared_type;
+		return comptime_bool(node.start, !!type?.is_array && !is_fixed_array(type));
+	}
 	// comptime bool: the field has a constraint, so what changes it in place has
 	// to be checked (`field.accepts`) before it is stored.
 	if (field_name === "is_constrained") return comptime_bool(node.start, !!field.constraint);
@@ -1619,7 +1633,7 @@ function rewrite_binding_access(
 	add_error(
 		status,
 		"unknown_for_binding_member",
-		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_nullable, .is_constrained, .get(obj), .copy(obj), .set(obj, value) and .accepts(obj, value) — not '.${field_name}'`,
+		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_array, .is_nullable, .is_constrained, .get(obj), .copy(obj), .set(obj, value) and .accepts(obj, value) — not '.${field_name}'`,
 		access.access.start,
 	);
 	return node;
@@ -2051,6 +2065,8 @@ export function rewrite_meta_name_chains(
 				args.length === 1 &&
 				arg.node_type === "value" &&
 				(predicate.name === "name" ||
+					predicate.name === "generic_name" ||
+					predicate.name === "is_array" ||
 					predicate.name === "is_struct" ||
 					predicate.name === "is_container" ||
 					predicate.name === "is_named_type" ||
@@ -2081,7 +2097,13 @@ export function rewrite_meta_name_chains(
 					if (predicate.name === "is_named_type") {
 						return comptime_bool(n.start, !!WRAPPED.get(type_name)?.named_type);
 					}
+					if (predicate.name === "is_array") {
+						return comptime_bool(n.start, !!WRAPPED.get(type_name)?.is_array);
+					}
 					const kind = classify_type_name(type_name, status);
+					if (predicate.name === "generic_name") {
+						return comptime_string(n.start, kind.generic_name);
+					}
 					const value = predicate.name === "is_struct" ? kind.is_struct : kind.is_container;
 					const literal = new ValueNode(n.start, value ? "true" : "false");
 					literal.type = new Type("bool", true);
