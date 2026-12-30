@@ -321,6 +321,75 @@ pub func main = () {
 	{ raw: true, alone: true },
 );
 
+// The old value was freed before the call that makes the new one read it, or
+// (a struct field) never freed at all.
+batch.test(
+	"a call may read the value its result replaces",
+	`import System
+
+mv struct Holder {
+	pub mv name = "a".copy()
+}
+
+mv struct Thing {
+	pub mv name = "b".copy()
+}
+
+mv struct Outer {
+	pub mv holder = Holder()
+	pub mv thing = Thing()
+	pub mv boxed = Box<Holder>(Holder())
+	pub mv Holder? maybe = null
+	pub mv name = "c".copy()
+}
+
+func remake = (string name, out Holder) {
+	var h = Holder()
+	h.name = name + "?"
+	return h
+}
+
+func thing = (string name, out Thing) {
+	var h = Thing()
+	h.name = name + "?"
+	return h
+}
+
+func text = (string name, out string) => name + "?"
+
+pub func main = () {
+	var h = Holder()
+	h = remake(h.name)
+	h = remake(h.name)
+	Console.write_line("local \\{h.name}")
+	var o = Outer()
+	o.thing = thing(o.thing.name)
+	o.thing = thing(o.thing.name)
+	Console.write_line("class \\{o.thing.name}")
+	o.boxed = Box<Holder>(remake(o.boxed.name))
+	o.boxed = Box<Holder>(remake(o.boxed.name))
+	Console.write_line("box \\{o.boxed.name}")
+	o.maybe = remake("m")
+	o.maybe = remake(if o.maybe != null -> o.maybe.name else -> "none")
+	const m = if o.maybe != null -> o.maybe.name.copy() else -> "none".copy()
+	Console.write_line("maybe \\{m}")
+	o.name = text(o.name)
+	o.name = text(o.name)
+	Console.write_line("string \\{o.name}")
+	var list = List<Holder>()
+	list.push(remake("l"))
+	list.set_or_panic(0, remake(list.at_or_panic(0).name))
+	Console.write_line("list \\{list.at_or_panic(0).name}")
+	var t = thing("t")
+	t = thing(t.name)
+	t = thing(t.name)
+	Console.write_line("local class \\{t.name}")
+}`,
+	"call_reads_replaced_value",
+	"local a??\nclass b??\nbox a??\nmaybe m??\nstring c??\nlist l??\nlocal class t???\n",
+	{ raw: true, alone: true },
+);
+
 // The argument's temporary was freed as if it owned the field's string.
 batch.test(
 	"a string an if lends to a call isn't freed",

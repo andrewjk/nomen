@@ -146,3 +146,30 @@ export function record_call_init_string_fields(
 		status.heap_string_fields.add(`${node.name}.${field.name}`);
 	}
 }
+
+/**
+ * Whether an assignment's new value comes from a call that may read the old
+ * one: a method through its receiver (`h.r = h.r.copy()`), any call through an
+ * argument (`h = f(h.name)`, which may be hoisted into a temporary, or a
+ * borrow in a local). The old value is then destroyed after the call.
+ */
+export function call_may_read_old_value(value: BaseNode): boolean {
+	if (value.node_type === "grouped") {
+		return call_may_read_old_value((value as unknown as { value: BaseNode }).value);
+	}
+	if (value.node_type === "func_call") {
+		return (value as FunctionCallNode).params.some((p) => !is_literal(p));
+	}
+	return (
+		value.node_type === "access" &&
+		(value as AccessNode).access.node_type === "access_func" &&
+		!call_returns_borrow(value)
+	);
+}
+
+function is_literal(node: BaseNode): boolean {
+	return (
+		node.node_type === "value" &&
+		/^(?:["'\d-]|true$|false$|null$)/.test((node as unknown as { value: string }).value)
+	);
+}
