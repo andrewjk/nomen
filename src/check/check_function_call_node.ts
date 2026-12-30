@@ -3990,6 +3990,19 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 				copy.length = undefined;
 				return copy;
 			}
+			// An array's element (`id(xs.at(i))`). An array is named by its element,
+			// so the struct lookup below would find the element's own `at`.
+			if (target_type.is_array && ["at", "first", "at_end"].includes(call.name)) {
+				if (target_type.elem) return target_type.elem;
+				const element = clone_type(target_type);
+				element.is_array = false;
+				element.is_ref = false;
+				element.is_view = false;
+				element.storage_kind = undefined;
+				element.length = undefined;
+				element.is_nullable_array = undefined;
+				return type_contains_unresolved_param(element, status) ? new Type("") : element;
+			}
 			const struct = status.structs.findLast(
 				(s) => s.name === target_type.name || s.source_name === target_type.name,
 			);

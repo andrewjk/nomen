@@ -41,3 +41,25 @@ Console.write_line("\\{n > 0}")
 	"ref_after_type",
 	["true"].join("\n") + "\n",
 );
+
+batch.test(
+	"a generic call takes its type from an array element",
+	`
+func show<T> = (T x) {
+	Console.write_line("\\{META.name(T)} \\{x}")
+}
+func each<E> = (Array<E> xs) {
+	for i of 0..xs.length {
+		show(xs.at(i))
+	}
+}
+const Array<int> a = [1]
+show(a.at(0))
+each(a)
+const Array<string> b = ["x"]
+show(b.at(0))
+each(b)
+`,
+	"infer_array_element",
+	["int 1", "int 1", "string x", "string x"].join("\n") + "\n",
+);
