@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import { is_scalar_type } from "../../built_in_types.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import is_async_scoped_type from "./is_async_scoped_type.ts";
@@ -28,7 +29,7 @@ export default function is_sendable_type(
 	if (is_scalar_type(type_name) || type_name === "string") return true;
 	// Array types are named like "Array_<elem>" or "Array".
 	if (type_name.startsWith("Array_") || type_name === "Array") return true;
-	const struct = status.structs.find((s) => s.name === type_name);
+	const struct = structs_named(status.structs, type_name).at(0);
 	if (!struct) return false;
 	if (is_async_scoped_type(type_name, status)) return false;
 	if (struct.traits.includes("Sendable")) return true;

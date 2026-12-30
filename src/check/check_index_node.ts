@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -72,7 +73,7 @@ export default function check_index_node(node: IndexNode, status: CheckStatus): 
 		// A mono clone's (`Array_int`), checked per instantiation: the
 		// element is the instantiation's type argument.
 		const mono = self_decl?.type.name.startsWith("Array_")
-			? status.structs.findLast((s) => s.name === self_decl.type.name)
+			? structs_named(status.structs, self_decl.type.name).at(-1)
 			: undefined;
 		if (mono?.generic_name === "Array" && mono.source_type_args?.length) {
 			array_elem_name = mono.source_type_args[0].name;

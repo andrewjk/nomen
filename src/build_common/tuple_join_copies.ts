@@ -7,6 +7,7 @@ import type OperationNode from "../nodes/OperationNode.ts";
 import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { is_producer_call, takes_temp } from "./string_return_analysis.ts";
+import { structs_named } from "./structs_named.ts";
 import tuple_return_owned_element from "./tuple_return_owned_element.ts";
 
 /**
@@ -19,7 +20,7 @@ export function tuple_string_paths(
 	struct_name: string,
 	status: Pick<BuildStatus, "structs">,
 ): string[] {
-	const st = status.structs.find((s) => s.name === struct_name && !s.is_simple_type);
+	const st = structs_named(status.structs, struct_name).find((s) => !s.is_simple_type);
 	if (!st) return [];
 	const paths: string[] = [];
 	for (const f of st.fields) {

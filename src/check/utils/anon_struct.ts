@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import ParameterNode from "../../nodes/ParameterNode.ts";
@@ -5,6 +6,7 @@ import RootNode from "../../nodes/RootNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import add_visible_struct from "./add_visible_struct.ts";
 import { declares_mv_shallow, slot_requires_mv } from "./mv_rule.ts";
 import { type_owns_heap } from "./ownership.ts";
 import { clone_type, sanitize_type_name } from "./tuple_struct.ts";
@@ -34,7 +36,7 @@ export function get_or_create_anon_struct(
 	const sorted = [...fields].sort((a, b) => a.name.localeCompare(b.name));
 
 	const name = anon_struct_name(sorted);
-	const existing = status.structs.find((s) => s.name === name);
+	const existing = structs_named(status.structs, name).at(0);
 	if (existing) return existing;
 
 	const struct_fields = sorted.map(
@@ -70,7 +72,7 @@ export function get_or_create_anon_struct(
 	init_func.is_static = false;
 	struct.functions.push(init_func);
 
-	status.structs.push(struct);
+	add_visible_struct(struct, status);
 	status.types.push(name);
 
 	// Register with root so the build phase emits the struct.

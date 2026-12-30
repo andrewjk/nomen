@@ -14,6 +14,7 @@ import {
 } from "../build_common/scan_self_string_writes.ts";
 import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import {
@@ -138,7 +139,7 @@ function is_array_mono_struct(struct_node: StructNode | undefined, status: Build
 		!!struct_node &&
 		!struct_node.is_generic &&
 		struct_node.name.startsWith("Array_") &&
-		!!status.structs.find((s) => s.name === struct_node.name)
+		!!structs_named(status.structs, struct_node.name).at(0)
 	);
 }
 
@@ -381,7 +382,7 @@ function build_view_op(
 			emit_asm(status, `ldr x0, [x0, x1, lsl #3]\n`);
 			return true;
 		}
-		const elem_struct = status.structs.find((s) => s.name === elem_name && !s.is_simple_type);
+		const elem_struct = structs_named(status.structs, elem_name).find((s) => !s.is_simple_type);
 		if (elem_struct) {
 			// Struct element: addr = ptr + index*size; memcpy into a sret temp;
 			// leave x0 = temp address (matches struct-returning method calls).
@@ -557,7 +558,7 @@ function emit_direct_field_chain(
 	if (!base_type?.name) return false;
 	if (base_type.is_array || base_type.is_view || base_type.is_nullable) return false;
 	if (base_type.name === "string" || base_type.name === "func") return false;
-	const base_struct = status.structs.find((s) => s.name === base_type.name && !s.is_generic);
+	const base_struct = structs_named(status.structs, base_type.name).find((s) => !s.is_generic);
 	if (!base_struct || base_struct.is_class || base_struct.is_simple_type) return false;
 	if (!base_struct.fields.find((f) => f.name === hops[0].name)) return false;
 	if (status.bitsets.find((b) => b.name === base_type.name)) return false;
@@ -572,7 +573,7 @@ function emit_direct_field_chain(
 		if (!field_name || field!.is_ref || field!.is_nullable || field!.is_view) return false;
 		// An array is named by its element: the generic path knows its width.
 		if (i === hops.length - 1 && field!.is_array) return false;
-		const field_struct = status.structs.find((s) => s.name === field_name && !s.is_simple_type);
+		const field_struct = structs_named(status.structs, field_name).find((s) => !s.is_simple_type);
 		// The offset hop is looked up in the struct CONTAINING it (hop_type);
 		// only afterwards does hop_type advance to the field's own struct.
 		offset += get_field_offset(hop_type.name, hops[i].name, status);
@@ -634,7 +635,7 @@ export function emit_direct_field_load(
 	// other shape build_access_field handles upstream (bitset cases, enums
 	// and their payloads, static/type members, array length, array-mono
 	// self, trait receivers) must fall back to build_node unchanged.
-	const target_struct = status.structs.find((s) => s.name === target_type.name && !s.is_generic);
+	const target_struct = structs_named(status.structs, target_type.name).find((s) => !s.is_generic);
 	if (!target_struct || target_struct.is_class || target_struct.is_simple_type) return false;
 	if (!target_struct.fields.find((f) => f.name === access_field.name)) return false;
 	if (status.bitsets.find((b) => b.name === target_type.name)) return false;
@@ -676,7 +677,7 @@ export function emit_direct_field_load(
  * its address like any other struct field's.
  */
 function is_nullable_word(type: Type | undefined, name: string, status: BuildStatus): boolean {
-	return !!type?.is_nullable && !!status.structs.find((s) => s.name === name)?.is_class;
+	return !!type?.is_nullable && !!structs_named(status.structs, name).at(0)?.is_class;
 }
 
 export function emit_address_of(node: BaseNode, status: BuildStatus) {
@@ -795,7 +796,7 @@ function is_struct_type(type_name: string, status: BuildStatus): boolean {
 	// A class is a reference type (heap pointer passed by value), not a value
 	// struct passed by address — exclude it so class args/fields take the
 	// scalar pointer path instead of being emitted by address + dereferenced.
-	return !!status.structs.find((s) => s.name === type_name && !s.is_simple_type && !s.is_class);
+	return !!structs_named(status.structs, type_name).find((s) => !s.is_simple_type && !s.is_class);
 }
 
 /**
@@ -881,7 +882,7 @@ export function emit_enum_payload_arg_store(
 		return;
 	}
 	const size = get_type_size(type, status);
-	const is_class = !!status.structs.find((s) => s.name === type_name && s.is_class);
+	const is_class = !!structs_named(status.structs, type_name).find((s) => s.is_class);
 	const is_trait = !!status.traits.find((t) => t.name === type_name);
 	// A value-struct conformer argument to a trait-typed payload is boxed into
 	// an owned heap handle (a trait/class-typed argument is already a handle).
@@ -956,8 +957,8 @@ function resolve_field_type(
 	const cached = access_field.type?.name;
 	if (cached && is_concrete_type_name(cached, status)) return access_field.type;
 	if (!target_type_name) return access_field.type;
-	const target_struct = status.structs.find(
-		(s) => s.name === target_type_name && !s.is_simple_type,
+	const target_struct = structs_named(status.structs, target_type_name).find(
+		(s) => !s.is_simple_type,
 	);
 	const field = target_struct?.fields.find((f) => f.name === access_field.name);
 	return field?.type ?? access_field.type;
@@ -966,7 +967,7 @@ function resolve_field_type(
 function is_concrete_type_name(name: string, status: BuildStatus): boolean {
 	return (
 		is_built_in_type(name) ||
-		!!status.structs.find((s) => s.name === name) ||
+		!!structs_named(status.structs, name).at(0) ||
 		!!status.enums.find((e) => e.name === name) ||
 		!!status.traits.find((t) => t.name === name)
 	);
@@ -992,7 +993,7 @@ function build_func_field_call(
 	status: BuildStatus,
 ): void {
 	const target_type = type_from_value_node(node.target);
-	const struct = status.structs.find((s) => s.name === target_type.name);
+	const struct = structs_named(status.structs, target_type.name).at(0);
 	const field = struct?.fields.find((f) => f.name === access_func.name);
 	if (!field || !field.func_params) {
 		// The checker only marks real func fields; fall back to a plain read.
@@ -1365,7 +1366,7 @@ function chain_base_is_box(node: BaseNode, status: BuildStatus): boolean {
 export function access_chain_crosses_class(node: AccessNode, status: BuildStatus): boolean {
 	const base = get_base_target(node);
 	const base_type = resolve_access_target_type(base, status);
-	if (base_type?.name && status.structs.find((s) => s.name === base_type.name && s.is_class)) {
+	if (base_type?.name && structs_named(status.structs, base_type.name).find((s) => s.is_class)) {
 		return true;
 	}
 	let cursor: BaseNode = node;
@@ -1377,7 +1378,7 @@ export function access_chain_crosses_class(node: AccessNode, status: BuildStatus
 			resolve_access_target_type(acc.target, status)?.name,
 			status,
 		);
-		if (ft?.name && !ft.is_array && status.structs.find((s) => s.name === ft.name && s.is_class))
+		if (ft?.name && !ft.is_array && structs_named(status.structs, ft.name).find((s) => s.is_class))
 			return true;
 		cursor = acc.target;
 	}
@@ -1713,7 +1714,9 @@ export function fixed_array_cache_key(
 	if (!target_type.length || (target_type.length.start ?? -1) < 0) return null;
 	// The element must be a non-class struct — the cached register holds the
 	// element ADDRESS (the .at() contract for struct elements).
-	const elem_struct = status.structs.find((s) => s.name === target_type.name && !s.is_simple_type);
+	const elem_struct = structs_named(status.structs, target_type.name).find(
+		(s) => !s.is_simple_type,
+	);
 	if (!elem_struct || elem_struct.is_class) return null;
 
 	const is_struct_field_target =
@@ -1865,7 +1868,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 	// as a value → the function label) unless the struct actually stores a
 	// func-typed FIELD of that name, in which case it is a stored code
 	// pointer that falls through to the ordinary 8-byte field load below.
-	const func_field_owner = status.structs.find((s) => s.name === target_type?.name);
+	const func_field_owner = structs_named(status.structs, target_type?.name).at(0);
 	const is_stored_func_field = !!func_field_owner?.fields.find(
 		(f) => f.name === access_field.name && f.func_params,
 	);
@@ -1946,7 +1949,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 				// would return a partial value. Consumers struct-copy from it.
 				const is_class_payload =
 					!!param.type.name &&
-					!!status.structs.find((s) => s.name === param.type.name && s.is_class);
+					!!structs_named(status.structs, param.type.name).find((s) => s.is_class);
 				const payload_size = get_type_size(param.type, status);
 				if (
 					payload_size > 8 &&
@@ -2208,7 +2211,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 	const target_is_class_access =
 		!!target_class_field_type?.name &&
 		!target_class_field_type.is_array &&
-		!!status.structs.find((s) => s.name === target_class_field_type.name && s.is_class);
+		!!structs_named(status.structs, target_class_field_type.name).find((s) => s.is_class);
 
 	// When target is a method call (e.g., points.at(0).x), build the method call
 	// which leaves the result in x0, then apply the field offset from x0
@@ -2235,8 +2238,8 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		const method_target_name = target_type?.type_args?.length
 			? mono_type_name(target_type)
 			: target_type?.name || "";
-		const method_field_decl_type = status.structs
-			.find((s) => s.name === method_target_name && !s.is_simple_type)
+		const method_field_decl_type = structs_named(status.structs, method_target_name)
+			.find((s) => !s.is_simple_type)
 			?.fields.find((f) => f.name === access_field.name)?.type;
 		const method_field_type = method_field_decl_type ?? access_field.type;
 		const method_field_name = method_field_type?.type_args?.length
@@ -2329,8 +2332,8 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		// `List_BlockRule`): the cached AccessFieldNode.type can be the bare
 		// generic, and a missed struct check would emit a scalar load that
 		// dereferences the value's `_vt` as a pointer.
-		const containing_struct = status.structs.find(
-			(s) => s.name === resolved_target_name && !s.is_simple_type,
+		const containing_struct = structs_named(status.structs, resolved_target_name).find(
+			(s) => !s.is_simple_type,
 		);
 		const field_decl_type = containing_struct?.fields.find(
 			(f) => f.name === access_field.name,
@@ -2405,7 +2408,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 	const target_is_class_var =
 		node.target.node_type === "value" &&
 		!target_type?.is_array &&
-		!!status.structs.find((s) => s.name === target_type?.name && s.is_class);
+		!!structs_named(status.structs, target_type?.name).find((s) => s.is_class);
 
 	if (target_is_class_var) {
 		const name = (node.target as ValueNode).value;
@@ -2425,8 +2428,8 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		// Prefer the struct's FIELD DECLARATION type: the cached
 		// AccessFieldNode.type can be the bare generic (`List`) without its
 		// type args, which would miss the monomorphized struct.
-		const containing_struct = status.structs.find(
-			(s) => s.name === (target_type?.name || "") && !s.is_simple_type,
+		const containing_struct = structs_named(status.structs, target_type?.name || "").find(
+			(s) => !s.is_simple_type,
 		);
 		const field_decl_type = containing_struct?.fields.find(
 			(f) => f.name === access_field.name,
@@ -2660,7 +2663,7 @@ function build_access_method(
 	if (
 		target_type?.type_args?.length &&
 		node.target.node_type === "access" &&
-		!status.structs.find((s) => s.name === mono_type_name(target_type!) && !s.is_generic)
+		!structs_named(status.structs, mono_type_name(target_type!)).find((s) => !s.is_generic)
 	) {
 		const resolved = resolve_access_type(node.target as AccessNode, status);
 		if (resolved?.name) target_type = resolved;
@@ -2830,7 +2833,7 @@ function build_access_method(
 		// (A nested array is named by its innermost element, but its slots are row pointers.)
 		const elem_struct = target_type?.elem
 			? undefined
-			: status.structs.find((s) => s.name === elem_type_name && !s.is_simple_type);
+			: structs_named(status.structs, elem_type_name).find((s) => !s.is_simple_type);
 		const is_struct_field_target =
 			node.target.node_type === "access" &&
 			(node.target as AccessNode).access.node_type === "access_field";
@@ -3716,7 +3719,7 @@ function build_access_method(
 	if (
 		!access_func.mangled_name &&
 		mono_struct_name &&
-		!status.structs.find((s) => s.name === mono_struct_name && !s.is_generic)
+		!structs_named(status.structs, mono_struct_name).find((s) => !s.is_generic)
 	) {
 		const owner = access_func.resolved_function
 			? status.structs.find(
@@ -3742,16 +3745,16 @@ function build_access_method(
 	// ADDRESS — the same convention the plain-function ref-param path uses —
 	// so the callee can write back through it. Simple-type receivers must
 	// therefore skip the usual "pass the value" load.
-	const method_self_is_ref = !!status.structs
-		.find((s) => s.name === mono_struct_name && !s.is_generic)
+	const method_self_is_ref = !!structs_named(status.structs, mono_struct_name)
+		.find((s) => !s.is_generic)
 		?.functions.find((f) => f.name === access_func.name)
 		?.params?.some((p) => p.is_self_param && (p.is_ref || p.type?.is_ref));
 	// The concrete callee (struct method, else the trait method a trait-typed
 	// receiver would dispatch to) — signature source for the inline-lambda
 	// argument scan below.
 	const access_callee_method =
-		status.structs
-			.find((s) => s.name === mono_struct_name && !s.is_generic)
+		structs_named(status.structs, mono_struct_name)
+			.find((s) => !s.is_generic)
 			?.functions.find((f) => f.name === access_func.name) ??
 		status.traits
 			.find((t) => t.name === target_type.name)
@@ -3797,8 +3800,8 @@ function build_access_method(
 	// inherited trait DEFAULT body (the struct has no own method).
 	const fixed_arg_callee_params =
 		access_callee_params ??
-		status.structs
-			.find((s) => s.name === mono_struct_name && !s.is_generic)
+		structs_named(status.structs, mono_struct_name)
+			.find((s) => !s.is_generic)
 			?.traits.map((t) =>
 				status.traits
 					.find((tr) => tr.name === t)
@@ -3837,7 +3840,7 @@ function build_access_method(
 		// primitive's shape (docs/HANDLERS.md Stage 4) — never an sret struct.
 		!resolved_ret_type.is_pointer &&
 		!access_func.type.is_pointer &&
-		(!!status.structs.find((s) => s.name === ret_type_name && !s.is_simple_type && !s.is_class) ||
+		(!!structs_named(status.structs, ret_type_name).find((s) => !s.is_simple_type && !s.is_class) ||
 			get_enum_sret_size(ret_type_name, status) !== undefined);
 	// A nullable SCALAR method return (`out int?`) also rides the x8 sret
 	// buffer (value + flag word) — a single x0 return cannot carry the flag.
@@ -4015,7 +4018,7 @@ function build_access_method(
 		// already holds the struct pointer — either way x0 ends up pointing at
 		// the struct whose vtable lives at offset 0.
 		const target_is_simple =
-			!status.structs.find((s) => s.name === target_type.name && !s.is_simple_type) &&
+			!structs_named(status.structs, target_type.name).find((s) => !s.is_simple_type) &&
 			!status.traits.find((t) => t.name === target_type.name);
 		if (node.target.node_type === "value") {
 			const name = (node.target as ValueNode).value;
@@ -4254,7 +4257,7 @@ function build_access_method(
 	// write-destination) needs neither the self spill, its restore, nor a
 	// receiver in x0 — the args evaluate freely and the body's result
 	// lands in x0 directly (BigInt mul_wide_hi/get_at/set_at/div128).
-	const inline_struct0 = status.structs.find((s) => s.name === mono_struct_name);
+	const inline_struct0 = structs_named(status.structs, mono_struct_name).at(0);
 	const inline_func0 = inline_struct0?.functions.find(
 		(f) =>
 			f.is_inline &&
@@ -4515,12 +4518,12 @@ function build_access_method(
 			!!access_callee_params?.[i] &&
 			!!access_callee_params[i].is_moved &&
 			!!status.traits.find((t) => t.name === access_callee_params[i].type.name) &&
-			!!status.structs.find(
-				(st) => st.name === param_type && !st.is_simple_type && !st.is_class && !st.is_generic,
+			!!structs_named(status.structs, param_type).find(
+				(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 			);
 		if (box_for_move_trait_param) {
-			const arg_struct = status.structs.find(
-				(st) => st.name === param_type && !st.is_simple_type && !st.is_class && !st.is_generic,
+			const arg_struct = structs_named(status.structs, param_type).find(
+				(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 			)!;
 			emit_box_value_struct_arg(status, param, arg_struct, arg_spill_base + arg_slot[i] * 8);
 			continue;
@@ -4566,7 +4569,7 @@ function build_access_method(
 				let arg_is_class = false;
 				if (arg_name) {
 					const tn = (param as any).type?.name ?? status.variable_types?.get(arg_name)?.name;
-					arg_is_class = !!tn && !!status.structs.find((s) => s.name === tn && s.is_class);
+					arg_is_class = !!tn && !!structs_named(status.structs, tn).find((s) => s.is_class);
 				}
 				if (arg_name !== undefined && is_local_ref_var(arg_name, status) && arg_is_class) {
 					emit_var_address(status, "x0", arg_name);
@@ -4667,7 +4670,7 @@ function build_access_method(
 		}
 	}
 
-	const target_struct = status.structs.find((s) => s.name === mono_struct_name);
+	const target_struct = structs_named(status.structs, mono_struct_name).at(0);
 	const inline_func = target_struct?.functions.find(
 		(f) =>
 			(f.is_inline || is_auto_inline_method(f, inline_splice_depth())) &&
@@ -4703,8 +4706,8 @@ function build_access_method(
 		// can't drift. The receiver setup above is shared: x0 already holds
 		// the instance for instance methods (args in x1..x7 for static ones),
 		// exactly the state the dispatched body expects.
-		const devirt_struct = status.structs.find(
-			(s) => s.name === access_func.devirtualized_class && !s.is_generic,
+		const devirt_struct = structs_named(status.structs, access_func.devirtualized_class).find(
+			(s) => !s.is_generic,
 		);
 		const devirt_defines = !!devirt_struct?.functions.some((f) => f.name === access_func.name);
 		if (node.target.node_type === "value") {
@@ -5397,9 +5400,9 @@ function mono_value_type(
 	status: BuildStatus,
 ): Type | undefined {
 	const is_mono = (t: Type) =>
-		!!status.structs.find((s) => s.name === mono_type_name(t) && !s.is_generic);
+		!!structs_named(status.structs, mono_type_name(t)).find((s) => !s.is_generic);
 	if (!vtype?.name || is_mono(vtype)) return vtype;
-	if (!status.structs.find((s) => s.name === vtype.name && s.is_generic)) return vtype;
+	if (!structs_named(status.structs, vtype.name).find((s) => s.is_generic)) return vtype;
 	const declared = status.function_param_types?.get(name) ?? status.variable_types?.get(name);
 	return declared?.name && is_mono(declared) ? declared : vtype;
 }
@@ -5429,8 +5432,8 @@ function resolve_access_type(node: AccessNode, status: BuildStatus): Type | null
 		if (!base_type?.name) return null;
 		const mono_name = mono_type_name(base_type);
 		const struct =
-			status.structs.find((s) => s.name === mono_name && !s.is_generic) ||
-			status.structs.find((s) => s.name === base_type!.name);
+			structs_named(status.structs, mono_name).find((s) => !s.is_generic) ||
+			structs_named(status.structs, base_type!.name).at(0);
 		if (!struct) return null;
 		const func = struct.functions.find(
 			(f) => f.name === access_func.name || f.name === `#${access_func.name}`,
@@ -5459,8 +5462,8 @@ function resolve_access_type(node: AccessNode, status: BuildStatus): Type | null
 	// (`Map<string, S>`'s `keys` is `Buffer<string>`, not `Buffer<TK>`).
 	const mono_name = mono_type_name(base_type);
 	const struct =
-		status.structs.find((s) => s.name === mono_name && !s.is_generic) ||
-		status.structs.find((s) => s.name === base_type!.name);
+		structs_named(status.structs, mono_name).find((s) => !s.is_generic) ||
+		structs_named(status.structs, base_type!.name).at(0);
 	if (!struct) return null;
 	const field = struct.fields.find((f) => f.name === field_name);
 	return field?.type || null;
@@ -5741,7 +5744,9 @@ function inline_array_field_wrap(
 	if (!len_node || len_node.node_type !== "value" || (len_node.start ?? -1) < 0) return undefined;
 	const length = parseInt((len_node as ValueNode).value, 10);
 	if (!(length > 0)) return undefined;
-	const elem_struct = status.structs.find((s) => s.name === target_type.name && !s.is_simple_type);
+	const elem_struct = structs_named(status.structs, target_type.name).find(
+		(s) => !s.is_simple_type,
+	);
 	const elem_size = elem_struct
 		? elem_struct.is_class
 			? 8

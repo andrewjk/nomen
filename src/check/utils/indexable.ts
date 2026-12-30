@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
@@ -12,7 +13,7 @@ export function conforms_to(
 	status: CheckStatus,
 ): boolean {
 	if (!type_name) return false;
-	const struct = status.structs.find((s) => s.name === type_name);
+	const struct = structs_named(status.structs, type_name).at(0);
 	return !!struct?.traits.includes(trait_name);
 }
 

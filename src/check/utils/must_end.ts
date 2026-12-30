@@ -1,5 +1,6 @@
 import add_error from "../../add_error.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -32,30 +33,22 @@ export function must_end_struct(
 	if (!type?.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) {
 		return undefined;
 	}
-	// Runs for every live binding at every scope exit: look names up in a
-	// per-struct-list index instead of scanning the (large) list each time.
-	const index = must_end_index(status.structs);
-	if (index.size === 0) return undefined;
+	const { structs } = status;
 	const name = type.type_args?.length ? mono_type_name(type) : type.name;
-	return index.get(name) ?? index.get(type.name);
+	return (
+		structs_named(structs, name).find(only_ends_explicitly) ??
+		structs_named(structs, type.name).find(only_ends_explicitly)
+	);
 }
 
-const INDEXES = new WeakMap<StructNode[], { length: number; map: Map<string, StructNode> }>();
-
-/** The structs (by name) that have finishers and no `#destroy`. */
-function must_end_index(structs: StructNode[]): Map<string, StructNode> {
-	const cached = INDEXES.get(structs);
-	if (cached && cached.length === structs.length) return cached.map;
-	const map = cached?.map ?? new Map<string, StructNode>();
-	for (let i = cached?.length ?? 0; i < structs.length; i++) {
-		const s = structs[i];
-		if (s.is_class || s.is_generic) continue;
-		if (!s.functions.some((f) => f.is_final)) continue;
-		if (s.functions.some((f) => f.name === "#destroy")) continue;
-		if (!map.has(s.name)) map.set(s.name, s);
-	}
-	INDEXES.set(structs, { length: structs.length, map });
-	return map;
+/** It has finishers and no `#destroy`. */
+function only_ends_explicitly(struct: StructNode): boolean {
+	return (
+		!struct.is_class &&
+		!struct.is_generic &&
+		struct.functions.some((f) => f.is_final) &&
+		!struct.functions.some((f) => f.name === "#destroy")
+	);
 }
 
 /** The type of the elements that must be finished, when `type` is a `List` of them. */
@@ -66,10 +59,9 @@ export function must_end_element(
 	if (!type?.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) {
 		return undefined;
 	}
-	if (must_end_index(status.structs).size === 0) return undefined;
 	if (type.name === "List") return must_end_struct(type.type_args?.[0], status);
 	if (!type.name.startsWith("List_")) return undefined;
-	const list = status.structs.findLast((s) => s.name === type.name && s.generic_name === "List");
+	const list = structs_named(status.structs, type.name).findLast((s) => s.generic_name === "List");
 	return must_end_struct(list?.source_type_args?.[0], status);
 }
 
@@ -150,7 +142,7 @@ export function report_dropped_temporary(
 	status: CheckStatus,
 	method?: string,
 ): void {
-	if (status.is_library_instance || must_end_index(status.structs).size === 0) return;
+	if (status.is_library_instance) return;
 	value = ungroup(value);
 	const call = is_unwrap(value) ? unwrapped(value) : value;
 	if (!is_call(value) && !is_unwrap(value)) return;
@@ -290,8 +282,8 @@ function report_unended_fields(
 ): void {
 	const name = self.type.type_args?.length ? mono_type_name(self.type) : self.type.name;
 	const owner =
-		status.structs.findLast((s) => s.name === name) ??
-		status.structs.findLast((s) => s.name === self.type.name);
+		structs_named(status.structs, name).at(-1) ??
+		structs_named(status.structs, self.type.name).at(-1);
 	for (const field of owner?.fields ?? []) {
 		if (is_moved(`self.${field.name}`, status)) continue;
 		const inner = must_end_struct(field.type, status);

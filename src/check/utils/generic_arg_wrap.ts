@@ -2,6 +2,7 @@ import { element_copy_struct } from "../../build_common/element_copy.ts";
 import { layout_struct_size } from "../../build_common/layout.ts";
 import { type_arg_needs_wrapper, type_arg_wrapper_name } from "../../build_common/mono_name.ts";
 import { is_nullable_flagged_type } from "../../build_common/nullable_scalar.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -25,6 +26,7 @@ import {
 } from "../check_function_call_node.ts";
 import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import add_visible_struct from "./add_visible_struct.ts";
 import { array_elements_copyable } from "./copy_synthesis.ts";
 import { declares_mv_shallow, slot_requires_mv } from "./mv_rule.ts";
 import { type_owns_heap } from "./ownership.ts";
@@ -113,14 +115,14 @@ export function get_or_create_wrapper_struct(
 	status: CheckStatus,
 	name = type_arg_wrapper_name(inner),
 ): StructNode {
-	const existing = status.structs.find((s) => s.name === name);
+	const existing = structs_named(status.structs, name).at(0);
 	if (existing) return existing;
 	// Each function body checks with its own struct table, so one made for
 	// another body isn't in this one.
 	const root = status.stack[0] as RootNode | undefined;
 	const made = root && CREATED.get(root)?.get(name);
 	if (made) {
-		status.structs.push(made);
+		add_visible_struct(made, status);
 		status.types.push(name);
 		return made;
 	}
@@ -143,7 +145,7 @@ export function get_or_create_wrapper_struct(
 	init.is_synthesized_init = true;
 	init.is_static = true;
 	struct.functions.push(init);
-	status.structs.push(struct);
+	add_visible_struct(struct, status);
 	status.types.push(name);
 	if (root) {
 		if (!CREATED.has(root)) CREATED.set(root, new Map());
@@ -165,7 +167,7 @@ export function get_or_create_wrapper_struct(
 	// inner type does, and the derived bodies (null-aware for a nullable
 	// field) bind now — the wrapper materializes mid-check.
 	const DERIVES = ["Hashable", "Equatable"];
-	const inner_struct = status.structs.find((s) => s.name === inner.name && !s.is_generic);
+	const inner_struct = structs_named(status.structs, inner.name).find((s) => !s.is_generic);
 	if (!inner.is_array && DERIVES.every((t) => inner_struct?.traits.includes(t))) {
 		struct.traits.push(...DERIVES);
 		bind_and_check_trait_defaults(struct, status);
@@ -279,7 +281,7 @@ export function wrap_nullable_array_elements(type: Type, status: CheckStatus): v
 /** The `Array_<wrapper>` mono serves the slot reads (`at`, `for … of`)
  *  whatever the array's storage, so it is materialized with the type. */
 function materialize_slot_array(wrapper: string, status: CheckStatus): void {
-	const array_struct = status.structs.find((s) => s.name === "Array");
+	const array_struct = structs_named(status.structs, "Array").at(0);
 	if (array_struct?.is_generic) monomorphize(array_struct, [new Type(wrapper)], status);
 }
 
@@ -320,7 +322,7 @@ function nullable_element_needs_slot(type: Type, status: CheckStatus): boolean {
 	}
 	if (type.tuple_types?.length || WRAPPED.has(name)) return false;
 	if (status.traits.some((t) => t.name === name)) return false;
-	const struct = status.structs.findLast((s) => s.name === name);
+	const struct = structs_named(status.structs, name).at(-1);
 	if (struct) return !struct.is_class;
 	return true;
 }
@@ -710,7 +712,7 @@ function place_wrapper(
 	// A bitset or enum element is declared the same way: the wrapper's C
 	// typedef must follow the element's.
 	const target: BaseNode | undefined =
-		status.structs.find((s) => s.name === inner.name && !s.is_library) ??
+		structs_named(status.structs, inner.name).find((s) => !s.is_library) ??
 		(status.bitsets.find((b) => b.name === inner.name && !b.is_library) as BaseNode | undefined) ??
 		(status.enums.find((e) => e.name === inner.name && !e.is_library) as BaseNode | undefined);
 	const visit = (list: BaseNode[]): boolean => {

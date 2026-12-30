@@ -1,5 +1,6 @@
 import add_error from "../../add_error.ts";
 import { collect_expression_branch_values } from "../../build_common/string_return_analysis.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
@@ -30,7 +31,7 @@ export function struct_has_view_fields(
 	status: CheckStatus,
 ): boolean {
 	if (!type_name) return false;
-	const struct = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+	const struct = structs_named(status.structs, type_name).find((s) => !s.is_simple_type);
 	return !!struct && has_view_fields(struct, status, new Set());
 }
 
@@ -40,8 +41,8 @@ function has_view_fields(struct: StructNode, status: CheckStatus, visited: Set<s
 	for (const field of struct.fields) {
 		if (field.type.is_view) return true;
 		if (field.type.is_ref || field.type.is_array) continue;
-		const field_struct = status.structs.find(
-			(s) => s.name === field.type.name && !s.is_simple_type && !s.is_class,
+		const field_struct = structs_named(status.structs, field.type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		if (field_struct && has_view_fields(field_struct, status, visited)) return true;
 	}
@@ -58,7 +59,7 @@ export function view_paths_of(value: StackValue, path: string[], status: CheckSt
 
 function view_paths(type_name: string, status: CheckStatus, around: string[]): string[] {
 	if (around.includes(type_name)) return [];
-	const struct = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+	const struct = structs_named(status.structs, type_name).find((s) => !s.is_simple_type);
 	return (struct?.fields ?? []).flatMap((field) => {
 		if (field.type.is_view) return [field.name];
 		if (field.type.is_ref || field.type.is_array || !field.type.name) return [];
@@ -344,7 +345,7 @@ export function view_field_types(
 	around: string[] = [],
 ): Type[] {
 	if (around.includes(type_name)) return [];
-	const struct = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+	const struct = structs_named(status.structs, type_name).find((s) => !s.is_simple_type);
 	return (struct?.fields ?? []).flatMap((field) => {
 		if (field.type.is_view) return [field.type];
 		if (field.type.is_ref || field.type.is_array || !field.type.name) return [];
@@ -462,7 +463,7 @@ export function ctor_call_view_field_sources(
 	call: FunctionCallNode,
 	status: CheckStatus,
 ): Map<string, string> | undefined {
-	const struct = status.structs.find((s) => s.name === call.name && !s.is_simple_type);
+	const struct = structs_named(status.structs, call.name).find((s) => !s.is_simple_type);
 	if (!struct || !call.view_param_indices?.length) return undefined;
 	const out = new Map<string, string>();
 	for (const i of call.view_param_indices) {

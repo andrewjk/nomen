@@ -37,6 +37,7 @@ import {
 	takes_temp,
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import {
 	tuple_local_owned_fields,
 	tuple_store_copies,
@@ -224,7 +225,7 @@ export function emit_struct_address_param(node: BaseNode, status: BuildStatus) {
 /** Whether a node's type is a (non-simple) struct/class value type. */
 function is_struct_type_node(node: BaseNode, status: BuildStatus): boolean {
 	const t = type_from_value_node(node);
-	return !!t?.name && !!status.structs.find((s) => s.name === t.name && !s.is_simple_type);
+	return !!t?.name && !!structs_named(status.structs, t.name).find((s) => !s.is_simple_type);
 }
 
 /** Whether a node's type is a VALUE struct (non-class): arguments of that
@@ -233,7 +234,8 @@ function is_struct_type_node(node: BaseNode, status: BuildStatus): boolean {
 function is_value_struct_type_node(node: BaseNode, status: BuildStatus): boolean {
 	const t = type_from_value_node(node);
 	return (
-		!!t?.name && !!status.structs.find((s) => s.name === t.name && !s.is_simple_type && !s.is_class)
+		!!t?.name &&
+		!!structs_named(status.structs, t.name).find((s) => !s.is_simple_type && !s.is_class)
 	);
 }
 
@@ -486,7 +488,7 @@ function is_struct_constructor(node: BaseNode, status: BuildStatus): boolean {
 	if (node.node_type !== "func_call") return false;
 	if (builds_as_call(node)) return false;
 	const fc = node as FunctionCallNode;
-	return !!status.structs.find((s) => s.name === fc.name && !s.is_simple_type);
+	return !!structs_named(status.structs, fc.name).find((s) => !s.is_simple_type);
 }
 
 /**
@@ -507,7 +509,7 @@ function is_class_constructor(node: BaseNode, status: BuildStatus): boolean {
 	if (node.node_type !== "func_call") return false;
 	if (builds_as_call(node)) return false;
 	const fc = node as FunctionCallNode;
-	const s = status.structs.find((s) => s.name === fc.name && !s.is_simple_type);
+	const s = structs_named(status.structs, fc.name).find((s) => !s.is_simple_type);
 	return !!s && !!s.is_class;
 }
 
@@ -587,7 +589,9 @@ export function build_constructor_params(
 	) {
 		const arr = fc.params[variadic_idx] as ArrayValuesNode;
 		const elem_type_name = arr.type.name || "int";
-		const elem_struct = status.structs.find((s) => s.name === elem_type_name && !s.is_simple_type);
+		const elem_struct = structs_named(status.structs, elem_type_name).find(
+			(s) => !s.is_simple_type,
+		);
 		// A fat `string` element is a 16-byte { ptr, len } slot even though
 		// `string` has no struct node (which would size it at 8).
 		const elem_is_string = elem_type_name === "string";
@@ -712,7 +716,7 @@ export function build_constructor_params(
 			const param = fc.params[i];
 			const param_type = (param as any).type?.name || "";
 			const by_address =
-				!!status.structs.find((s) => s.name === param_type && !s.is_simple_type) ||
+				!!structs_named(status.structs, param_type).find((s) => !s.is_simple_type) ||
 				!!status.enums.find((e) => e.name === param_type && e.has_associated_data);
 			non_variadic.push({ node: param, by_address });
 		}
@@ -813,7 +817,7 @@ export function build_constructor_params(
 			} else if (!cp) {
 				// Auto-ctor: the i-th arg maps to the i-th required (no-default)
 				// field of the constructed struct.
-				const ctor_struct = status.structs.find((s) => s.name === fc.name && !s.is_simple_type);
+				const ctor_struct = structs_named(status.structs, fc.name).find((s) => !s.is_simple_type);
 				const required = ctor_struct?.fields.filter((f) => f.value == null);
 				const field = required?.[i];
 				if (field && is_nullable_scalar_type(field.type, status)) nullable_scalar = true;
@@ -952,7 +956,7 @@ export function build_constructor_params(
 			// A heap `Array<T>` argument is the buffer pointer itself (its
 			// type name keys the ELEMENT struct, not a by-address struct).
 			arg_types[i]?.storage_kind !== "heap_array" &&
-			(!!status.structs.find((s) => s.name === param_type && !s.is_simple_type) ||
+			(!!structs_named(status.structs, param_type).find((s) => !s.is_simple_type) ||
 				!!status.enums.find((e) => e.name === param_type && e.has_associated_data))
 		) {
 			emit_struct_address_param(param, status);
@@ -961,8 +965,8 @@ export function build_constructor_params(
 			// (`Big(Array.with(7, 100))`): pass its elements, past the header.
 			emit_fixed_array_arg(
 				param,
-				status.structs
-					.find((s) => s.name === fc.name && !s.is_simple_type)
+				structs_named(status.structs, fc.name)
+					.find((s) => !s.is_simple_type)
 					?.functions.find((f) => f.name === "#init")
 					?.params?.filter((p) => !p.is_self_param)?.[i]?.type,
 				false,
@@ -1472,8 +1476,8 @@ function build_declaration(
 			(node.value?.node_type === "op" && (node.value as OperationNode).op === "!!"))
 	) {
 		const tuple_call = node.value as FunctionCallNode;
-		const tuple_struct = status.structs.find(
-			(st) => st.name === node.type.name && !st.is_simple_type,
+		const tuple_struct = structs_named(status.structs, node.type.name).find(
+			(st) => !st.is_simple_type,
 		);
 		// A `!!` join (`t.result() !! [0, ""]`) owns its tuple like a call
 		// result: each arm copies the string fields it doesn't hand over
@@ -1698,7 +1702,7 @@ function build_declaration(
 				// arrays never take the class anchor path.
 				const struct_type =
 					!node.type.is_array &&
-					status.structs.find((s) => s.name === node.type.name && s.is_class);
+					structs_named(status.structs, node.type.name).find((s) => s.is_class);
 				if (struct_type) {
 					if (process.env.NOMEN_DEBUG_ANCHOR)
 						console.error(
@@ -1824,8 +1828,8 @@ function build_declaration(
 		node.is_ref_binding === true &&
 		!node.type.is_ref &&
 		(init_is_slot_load ||
-			!!status.structs.find(
-				(s) => s.name === node.type.name && !s.is_class && !s.is_simple_type && !s.is_generic,
+			!!structs_named(status.structs, node.type.name).find(
+				(s) => !s.is_class && !s.is_simple_type && !s.is_generic,
 			));
 	if (node.type.is_ref || value_struct_ref_alias) {
 		const offset = allocate_stack_space(status, 8);
@@ -2001,8 +2005,8 @@ function build_declaration(
 	const resolved_struct_name = mono_type_name(node.type);
 
 	// Check if type is a struct
-	const struct_type = status.structs.find(
-		(s) => s.name === resolved_struct_name && !s.is_simple_type,
+	const struct_type = structs_named(status.structs, resolved_struct_name).find(
+		(s) => !s.is_simple_type,
 	);
 
 	// STRUCT_PLAN_3 B4 — a trait handle MOVED from another trait local
@@ -2114,8 +2118,8 @@ function build_declaration(
 		const val_type = type_from_value_node(node.value);
 		// A generic conformer (`Thread<int>`) is its specialized struct.
 		const val_name = val_type?.name ? mono_type_name(val_type) : undefined;
-		const concrete = status.structs.find(
-			(s) => s.name === val_name && !s.is_simple_type && !s.is_generic,
+		const concrete = structs_named(status.structs, val_name).find(
+			(s) => !s.is_simple_type && !s.is_generic,
 		);
 		if (concrete) {
 			// A trait-typed local whose concrete storage is a `class` holds a
@@ -2736,7 +2740,7 @@ function build_declaration(
 			const nested_slots = !!node.type.elem;
 			const struct_element = nested_slots
 				? undefined
-				: status.structs.find((s) => s.name === node.type.name && !s.is_simple_type);
+				: structs_named(status.structs, node.type.name).find((s) => !s.is_simple_type);
 			// An enum carrying payloads is stored by value, tag then payload
 			// words, like the heap arrays `Array<T>.with` builds.
 			const payload_enum_element =
@@ -2774,7 +2778,7 @@ function build_declaration(
 				if (!status.heap_owned_string_arrays) status.heap_owned_string_arrays = new Set();
 				status.heap_owned_string_arrays.add(node.name);
 			}
-			const class_element = status.structs.find((s) => s.name === node.type.name && s.is_class);
+			const class_element = structs_named(status.structs, node.type.name).find((s) => s.is_class);
 			if (class_element && !nested_slots && !node.transferred_to_outer) {
 				if (!status.heap_class_arrays) status.heap_class_arrays = new Map();
 				status.heap_class_arrays.set(node.name, 0);
@@ -2785,8 +2789,8 @@ function build_declaration(
 			// each element before freeing the buffer.
 			const owned_struct_element = nested_slots
 				? undefined
-				: status.structs.find(
-						(s) => s.name === node.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+				: structs_named(status.structs, node.type.name).find(
+						(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 					);
 			if (
 				owned_struct_element &&
@@ -3003,7 +3007,7 @@ function build_declaration(
 			// A NESTED copy's slots are row pointers — 8-byte stride.
 			const struct_element = node.type.elem
 				? undefined
-				: status.structs.find((s) => s.name === node.type.name && !s.is_simple_type);
+				: structs_named(status.structs, node.type.name).find((s) => !s.is_simple_type);
 			const element_size = struct_element
 				? struct_element.is_class
 					? 8
@@ -3119,8 +3123,8 @@ function build_declaration(
 		if (node.value && node.value.node_type === "array") {
 			const array_values = node.value as ArrayValuesNode;
 			const complex = has_complex_elements(array_values.values, status);
-			const struct_element = status.structs.find(
-				(s) => s.name === node.type.name && !s.is_simple_type,
+			const struct_element = structs_named(status.structs, node.type.name).find(
+				(s) => !s.is_simple_type,
 			);
 			const element_size = struct_element
 				? struct_element.is_class
@@ -3581,7 +3585,7 @@ function build_declaration(
 				if (!status.heap_owned_string_arrays) status.heap_owned_string_arrays = new Set();
 				status.heap_owned_string_arrays.add(node.name);
 			}
-			const class_element = status.structs.find((s) => s.name === node.type.name && s.is_class);
+			const class_element = structs_named(status.structs, node.type.name).find((s) => s.is_class);
 			if (owns && class_element) {
 				if (!status.heap_class_arrays) status.heap_class_arrays = new Map();
 				status.heap_class_arrays.set(node.name, 0);
@@ -3591,8 +3595,8 @@ function build_declaration(
 			// element's own copy, so scope exit destroys every element (like a
 			// literal-built array).
 			if (owns && !node.type.elem && returns_owned_array(node.value)) {
-				const copied_struct = status.structs.find(
-					(s) => s.name === node.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+				const copied_struct = structs_named(status.structs, node.type.name).find(
+					(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 				);
 				if (copied_struct && struct_needs_destroy(copied_struct, status)) {
 					if (!status.heap_struct_arrays) status.heap_struct_arrays = new Map();
@@ -3705,8 +3709,8 @@ function build_declaration(
 			const array_length = node.type.length ? parseInt((node.type.length as ValueNode).value) : 0;
 			// A value-struct element (a nullable-element wrapper slot, say)
 			// is the struct's full width, not one word.
-			const value_struct_elem = status.structs.find(
-				(s) => s.name === node.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+			const value_struct_elem = structs_named(status.structs, node.type.name).find(
+				(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 			);
 			const elem_size = value_struct_elem ? get_struct_size(node.type.name, status) : size;
 			const array_size = elem_size * array_length;
@@ -3822,7 +3826,7 @@ function build_declaration(
 				const func_call = node.value as FunctionCallNode;
 				const is_constructor =
 					!builds_as_call(func_call) &&
-					status.structs.find((s) => s.name === func_call.name && !s.is_simple_type);
+					structs_named(status.structs, func_call.name).find((s) => !s.is_simple_type);
 				if (is_constructor) {
 					// BUGS.md #10: resolve the MONO name (`Box<Node>` →
 					// `Box_Node`) before sizing — the bare generic's layout
@@ -4117,7 +4121,7 @@ function build_declaration(
 				const func_call = node.value as FunctionCallNode;
 				const is_constructor =
 					!builds_as_call(func_call) &&
-					status.structs.find((s) => s.name === func_call.name && !s.is_simple_type);
+					structs_named(status.structs, func_call.name).find((s) => !s.is_simple_type);
 				if (is_constructor) {
 					// Evaluate params into x1-x7 first (before setting x0)
 					const param_regs = ["x1", "x2", "x3", "x4", "x5", "x6", "x7"];
@@ -4151,8 +4155,8 @@ function build_declaration(
 					// reassignment) reclaims it via the record's old_was_heap.
 					// MUST precede the overrides — their displaced-free keys on
 					// the record.
-					const ctor_struct = status.structs.find(
-						(s) => s.name === func_call.name && !s.is_simple_type && !s.is_class,
+					const ctor_struct = structs_named(status.structs, func_call.name).find(
+						(s) => !s.is_simple_type && !s.is_class,
 					);
 					if (ctor_struct) {
 						record_ctor_heap_default_fields(node.name, ctor_struct, status, (seed) =>
@@ -4160,12 +4164,10 @@ function build_declaration(
 						);
 					}
 				} else {
-					const func_return_struct = status.structs.find(
-						(s) =>
-							s.name === (func_call.type?.name ?? func_call.name) &&
-							!s.is_simple_type &&
-							!s.is_class,
-					);
+					const func_return_struct = structs_named(
+						status.structs,
+						func_call.type?.name ?? func_call.name,
+					).find((s) => !s.is_simple_type && !s.is_class);
 					if (func_return_struct && status.function_return_label) {
 						const old_buffer = status.struct_return_buffer;
 						const old_buffer_var = status.struct_return_buffer_var;
@@ -4273,8 +4275,8 @@ function build_declaration(
 				// pre-B1 convention.) Mirrors the C backend's declaration
 				// path.
 				{
-					const binding_struct = status.structs.find(
-						(s) => s.name === resolved_struct_name && !s.is_simple_type && !s.is_class,
+					const binding_struct = structs_named(status.structs, resolved_struct_name).find(
+						(s) => !s.is_simple_type && !s.is_class,
 					);
 					const init_access =
 						node.value?.node_type === "access"
@@ -4371,7 +4373,7 @@ function build_declaration(
 					// lookup is wrong (a 24-byte Buffer copied as one 8-byte
 					// word). The mono struct's fields carry `Buffer_int`.
 					const target_struct = target_type.name
-						? status.structs.find((s) => s.name === target_type.name)
+						? structs_named(status.structs, target_type.name).at(0)
 						: undefined;
 					const field_type =
 						target_struct?.fields.find((f) => f.name === field_name)?.type ??
@@ -4924,8 +4926,8 @@ function build_declaration(
 					? type_from_value_node((node.value as AccessNode).target)
 					: undefined;
 			const decl_string_move_swap_owner_struct = decl_string_move_swap_owner?.name
-				? status.structs.find(
-						(s) => s.name === decl_string_move_swap_owner.name && !s.is_simple_type,
+				? structs_named(status.structs, decl_string_move_swap_owner.name).find(
+						(s) => !s.is_simple_type,
 					)
 				: undefined;
 			const decl_string_move_swap =
@@ -5084,7 +5086,7 @@ function register_owned_array_elements(name: string, type: Type, status: BuildSt
 		status.heap_owned_string_arrays.add(name);
 		return;
 	}
-	const element = status.structs.find((st) => st.name === type.name && !st.is_simple_type);
+	const element = structs_named(status.structs, type.name).find((st) => !st.is_simple_type);
 	if (!element) return;
 	if (element.is_class) {
 		if (!status.heap_class_arrays) status.heap_class_arrays = new Map();

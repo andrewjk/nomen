@@ -4,6 +4,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { functions_named } from "./functions_named.ts";
 import { type_owns_heap } from "./ownership.ts";
 import resolve_declared_type from "./resolve_declared_type.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -102,7 +103,7 @@ export function arg_signature(arg: BaseNode, status: CheckStatus): FuncSignature
 		}
 		// A shadowing non-func local is NOT a function reference.
 		if (sv) return undefined;
-		const fn = status.functions.findLast((f) => f.name === name);
+		const fn = functions_named(status, name).at(-1);
 		if (fn) {
 			return {
 				params: fn.params.filter((p) => !p.is_self_param),

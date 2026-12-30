@@ -7,12 +7,18 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { invalidate_borrows_of, revert_hoisted_element_borrows } from "./borrow.ts";
+import type StackValue from "../StackValue.ts";
+import {
+	invalidate_borrows_of,
+	note_owner_changed,
+	revert_hoisted_element_borrows,
+} from "./borrow.ts";
 import { edges_of } from "./borrow_edges.ts";
 import {
 	call_writes,
 	destructor_writes,
 	has_mutable_globals,
+	is_mutable_global,
 	mutable_global,
 	touches_of,
 	writes_anywhere,
@@ -20,6 +26,7 @@ import {
 	writes_meanwhile,
 	writes_of_calls_in,
 	type GlobalWrite,
+	type GlobalWrites,
 } from "./callee_effects.ts";
 import {
 	clear_bounds,
@@ -27,6 +34,7 @@ import {
 	forget_scalar_facts,
 	grow_field,
 	invalidate_token_facts,
+	known_type_length,
 } from "./flow_bounds.ts";
 import { lent_places, place_of } from "./param_aliasing.ts";
 import { enforce_not_iterated } from "./spawn_region.ts";
@@ -44,12 +52,112 @@ function applies(status: CheckStatus): boolean {
 	return !status.current_function?.is_library && has_mutable_globals(status);
 }
 
+/** Those of the program's mutable globals called one of `names` that nothing here shadows. */
+function mutable_globals(names: Set<string>, status: CheckStatus): Map<string, StackValue> {
+	const found = new Map<string, StackValue>();
+	for (const v of status.values) if (names.has(v.name)) found.set(v.name, v);
+	for (const v of [...found.values()]) if (!is_mutable_global(v, status)) found.delete(v.name);
+	return found;
+}
+
+/** Every name that something known of a value mentions, or that one borrows from. */
+function names_known(status: CheckStatus): Set<string> {
+	const names = new Set<string>();
+	const read = (facts?: string | string[]): void => {
+		if (!facts) return;
+		for (const fact of typeof facts === "string" ? [facts] : facts) {
+			for (const word of fact.match(/\w+/g) ?? []) names.add(word);
+		}
+	};
+	for (const v of status.values) {
+		if (v.upper_bound_exprs) read(v.upper_bound_exprs);
+		if (v.lower_bound_exprs) read(v.lower_bound_exprs);
+		if (v.upper_bound_inclusive_exprs) read(v.upper_bound_inclusive_exprs);
+		if (v.lower_bound_inclusive_exprs) read(v.lower_bound_inclusive_exprs);
+		if (v.upper_bound_expr) read(v.upper_bound_expr);
+		if (v.lower_bound_expr) read(v.lower_bound_expr);
+		if (v.alias_of) read(v.alias_of);
+		if (v.defined_as) read(v.defined_as);
+		if (v.path_bounds) {
+			for (const [path, bounds] of v.path_bounds) {
+				read(path);
+				read(bounds.upper);
+				read(bounds.lower);
+				read(bounds.upper_inclusive);
+				read(bounds.lower_inclusive);
+			}
+		}
+		if (v.disjoint_with) for (const name of v.disjoint_with) names.add(name);
+		if (v.borrowed_from) for (const edge of edges_of(v)) names.add(edge.owner);
+		if (v.view_field_owners) for (const name of v.view_field_owners) names.add(name);
+	}
+	return names;
+}
+
+/** Whether anything is known of `v` itself that a write would end. */
+function has_facts(v: StackValue): boolean {
+	return !!(
+		v.upper_bound_exprs ||
+		v.lower_bound_exprs ||
+		v.upper_bound_inclusive_exprs ||
+		v.lower_bound_inclusive_exprs ||
+		v.upper_bound_expr ||
+		v.lower_bound_expr ||
+		v.path_bounds ||
+		v.disjoint_with ||
+		v.alias_of ||
+		v.defined_as ||
+		v.is_counter ||
+		v.const_value !== undefined ||
+		v.range_lower !== undefined ||
+		v.range_upper !== undefined ||
+		known_type_length(v) !== undefined
+	);
+}
+
 /** Drop what is known of the globals `writes` may change. */
-function forget_written(writes: GlobalWrite[], status: CheckStatus): void {
-	for (const { path, may_null, grows } of writes) {
-		const [name, ...fields] = path.split(".");
-		const decl = mutable_global(name, status);
-		if (!decl) continue;
+function forget_written(writes: GlobalWrites[], status: CheckStatus, only?: Set<string>): void {
+	if (!writes.length) return;
+	const names = new Set<string>();
+	for (const list of writes) {
+		for (const name of list.keys()) if (!only || only.has(name)) names.add(name);
+	}
+	if (!names.size) return;
+	const written = mutable_globals(names, status);
+	if (!written.size) return;
+	const known = names_known(status);
+	for (const [name, decl] of written) {
+		for (const list of writes) forget_writes(name, decl, list.get(name) ?? [], known, status);
+	}
+}
+
+function forget_writes(
+	name: string,
+	decl: StackValue,
+	writes: GlobalWrite[],
+	known: Set<string>,
+	status: CheckStatus,
+): void {
+	for (const { path, fields, may_null, grows } of writes) {
+		// Usually nothing here has anything to do with this global.
+		const own_facts = has_facts(decl);
+		const is_whole = !grows && !fields.length;
+		if (!known.has(name) && /^\w+$/.test(name) && (!own_facts || is_whole)) {
+			note_owner_changed(status, name, fields.length ? [fields.join(".")] : undefined);
+			revert_hoisted_element_borrows(status, name);
+			if (grows) continue;
+			if (own_facts) {
+				forget_scalar_facts(name, status);
+				clear_bounds(name, status);
+				decl.range_lower = undefined;
+				decl.range_upper = undefined;
+			}
+			decl.nonzero_exprs = undefined;
+			if (!may_null) continue;
+			if (fields.length) add_null_path(path, status);
+			else if (decl.type?.is_nullable || decl.type?.is_nullable_array) decl.is_null = true;
+			continue;
+		}
 		invalidate_borrows_of(status, name, fields.length ? [fields.join(".")] : undefined);
 		revert_hoisted_element_borrows(status, name);
 		if (grows) {
@@ -61,7 +169,7 @@ function forget_written(writes: GlobalWrite[], status: CheckStatus): void {
 		forget_paths_under(path, status);
 		decl.nonzero_exprs = undefined;
 		if (fields.length) {
-			if (may_null) status.null_paths = new Set(status.null_paths).add(path);
+			if (may_null) add_null_path(path, status);
 			continue;
 		}
 		forget_scalar_facts(name, status);
@@ -77,19 +185,30 @@ function forget_written(writes: GlobalWrite[], status: CheckStatus): void {
 	}
 }
 
+function add_null_path(path: string, status: CheckStatus): void {
+	if (!status.null_paths?.has(path)) status.null_paths = new Set(status.null_paths).add(path);
+}
+
 /** The writes other tasks may make during a wait, but not to what guards itself. */
-function unguarded(writes: GlobalWrite[], status: CheckStatus): GlobalWrite[] {
-	return writes.filter(({ path }) => {
-		const [name, ...fields] = path.split(".");
-		const type = mutable_global(name, status)?.type;
-		return (
-			!!type && !types_on_path(type, fields, status).some((t) => is_self_synchronised(t, status))
-		);
-	});
+function unguarded(writes: GlobalWrites[], status: CheckStatus): GlobalWrites[] {
+	const kept: GlobalWrites[] = [];
+	for (const by_name of writes) {
+		const left: GlobalWrites = new Map();
+		for (const [name, list] of by_name) {
+			const type = mutable_global(name, status)?.type;
+			if (!type) continue;
+			const open = list.filter(
+				(w) => !types_on_path(type, w.fields, status).some((t) => is_self_synchronised(t, status)),
+			);
+			if (open.length) left.set(name, open);
+		}
+		if (left.size) kept.push(left);
+	}
+	return kept;
 }
 
 /** The same for writes made during a wait, which a borrow's error then says. */
-function forget_meanwhile(writes: GlobalWrite[], status: CheckStatus): void {
+function forget_meanwhile(writes: GlobalWrites[], status: CheckStatus): void {
 	const changed = unguarded(writes, status);
 	if (!changed.length) return;
 	const before = new Set(status.values.filter((v) => v.borrow_invalidated));
@@ -112,6 +231,10 @@ export function forget_globals_at_entry(func: FunctionNode, status: CheckStatus)
 	forget_written(is_main ? writes_at_top(status, func.start) : writes_anywhere(status), status);
 }
 
+function all_writes(writes: GlobalWrites[]): [string, GlobalWrite[]][] {
+	return writes.flatMap((by_name) => [...by_name]);
+}
+
 /** The end of a call: the callee, or a function it was given, has run. */
 export function forget_globals_after_call(
 	func: FunctionNode,
@@ -124,15 +247,17 @@ export function forget_globals_after_call(
 ): void {
 	if (!applies(status)) return;
 	const { writes, meanwhile } = call_writes(func, args, receiver, status);
-	for (const { path } of writes) {
-		const [name, ...fields] = path.split(".");
-		if (mutable_global(name, status)) enforce_not_iterated(name, status, start, fields);
+	const is_iterating = !!status.iterated_containers?.length;
+	for (const [name, found] of is_iterating ? all_writes(writes) : []) {
+		if (!mutable_global(name, status)) continue;
+		for (const { fields } of found) enforce_not_iterated(name, status, start, fields);
 	}
 	if (!starts_task) {
-		for (const { path } of unguarded(meanwhile, status)) {
-			const [name, ...fields] = path.split(".");
-			// (The error covers the loop's own item too.)
-			if (enforce_not_iterated(name, status, start, fields, true)) return;
+		for (const [name, found] of all_writes(unguarded(meanwhile, status))) {
+			for (const { fields } of found) {
+				// (The error covers the loop's own item too.)
+				if (enforce_not_iterated(name, status, start, fields, true)) return;
+			}
 		}
 		forget_meanwhile(meanwhile, status);
 	}
@@ -164,13 +289,12 @@ export function forget_globals_in_condition(
 ): void {
 	if (!applies(status) || !has_call(condition)) return;
 	const calls = writes_of_calls_in(condition, status);
-	let writes = [...calls.writes, ...unguarded(calls.meanwhile, status)];
+	let names: Set<string> | undefined;
 	if (mentioned) {
-		const names = new Set<string>();
+		names = new Set();
 		collect_names(mentioned, names);
-		writes = writes.filter((w) => names.has(w.path.split(".")[0]));
 	}
-	forget_written(writes, status);
+	forget_written([...calls.writes, ...unguarded(calls.meanwhile, status)], status, names);
 }
 
 function has_call(node: BaseNode): boolean {
@@ -203,8 +327,7 @@ export function check_global_arguments(
 	if (status.spawned_call === node || !applies(status)) return;
 	const calls = call_writes(func, [], receiver_type, status, true);
 	const meanwhile = unguarded(calls.meanwhile, status);
-	const writes = [...calls.writes, ...meanwhile];
-	if (!writes.length) return;
+	if (!calls.writes.length && !meanwhile.length) return;
 	const offset = func.params[0]?.is_self_param ? 1 : 0;
 	func.params.forEach((param, i) => {
 		if (param.is_moved || param.is_variadic) return;
@@ -215,10 +338,19 @@ export function check_global_arguments(
 		if (is_plain_value && !is_ref) return;
 		const arg = i < offset ? receiver : written[i - offset];
 		const reached = global_places(arg, i < offset ? undefined : places[i - offset], status);
-		const place = reached.find((p) => writes.some((w) => overlap(w.path.split("."), p)));
-		const write = place && writes.find((w) => overlap(w.path.split("."), place));
-		if (!write) return;
-		if (meanwhile.includes(write)) {
+		let place: string[] | undefined;
+		let write: GlobalWrite | undefined;
+		let is_meanwhile = false;
+		for (const p of reached) {
+			place = p;
+			write = write_over(calls.writes, p);
+			if (write) break;
+			write = write_over(meanwhile, p);
+			is_meanwhile = !!write;
+			if (write) break;
+		}
+		if (!place || !write) return;
+		if (is_meanwhile) {
 			add_error(
 				status,
 				"global_argument_changed",
@@ -237,6 +369,12 @@ export function check_global_arguments(
 }
 
 const SCALARS = /^(?:bool|char|byte|u?int(?:8|16|32|64)?|float(?:32|64)?)$/;
+
+/** The first write that changes `place`, or something in it. */
+function write_over(writes: GlobalWrites[], place: string[]): GlobalWrite | undefined {
+	const [name, ...fields] = place;
+	return writes.flatMap((w) => w.get(name) ?? []).find((w) => overlap(w.fields, fields));
+}
 
 function overlap(a: string[], b: string[]): boolean {
 	const shared = Math.min(a.length, b.length);

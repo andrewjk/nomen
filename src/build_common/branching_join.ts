@@ -1,10 +1,11 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
-import type Type from "../nodes/Type.ts";
+import Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { mono_type_name } from "./mono_name.ts";
 import { collect_expression_branch_values } from "./string_return_analysis.ts";
+import { structs_named } from "./structs_named.ts";
 
 export interface BranchingJoin {
 	/**
@@ -51,7 +52,7 @@ export default function branching_join(
 	if (data_enum) {
 		return { kind: "struct", mono_name: mono, is_enum_data: true };
 	}
-	const struct = status.structs.find((s) => s.name === mono && !s.is_simple_type);
+	const struct = structs_named(status.structs, mono).find((s) => !s.is_simple_type);
 	if (struct) {
 		// Box<T> wrappers are the heap-HANDLE representation (the stamped
 		// `is_class` storage shape): a local holds a pointer, the arms
@@ -128,8 +129,8 @@ export function uniform_branch_conformer(
 	if (!first) return undefined;
 	if (!values.every((v) => type_from_value_node(v)?.name === first)) return undefined;
 	if (first === trait_name) return { is_trait_handle: true };
-	const struct = status.structs.find(
-		(s) => s.name === first && !s.is_simple_type && !s.is_class && !s.is_generic,
+	const struct = structs_named(status.structs, first).find(
+		(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 	);
 	if (!struct) return undefined;
 	return { struct };

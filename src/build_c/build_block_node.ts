@@ -3,6 +3,7 @@ import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { SIMPLE_TYPES } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import BitsetNode from "../nodes/BitsetNode.ts";
@@ -15,8 +16,7 @@ import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import build_bitset_node from "./build_bitset_node.ts";
 import build_function_node from "./build_function_node.ts";
-import build_struct_body from "./build_struct_body.ts";
-import {
+import build_struct_body, {
 	build_struct_body_to_header,
 	emit_by_value_return_type_headers,
 } from "./build_struct_body.ts";
@@ -128,7 +128,7 @@ export default function build_block_node(
 				// rides the value-struct destroy arm (no free).
 				const cls =
 					decl.type?.name && !decl.type.is_array && !decl.type.is_view
-						? status.structs.find((s) => s.name === decl.type.name && s.is_class)
+						? structs_named(status.structs, decl.type.name).find((s) => s.is_class)
 						: undefined;
 				// A generic global (`pub var log = List<string>()`) resolves to
 				// its monomorphized struct (`List_string`) — kept main-local, a
@@ -139,12 +139,8 @@ export default function build_block_node(
 					!decl.type.is_array &&
 					!decl.type.is_view &&
 					!decl.type.is_nullable
-						? status.structs.find(
-								(s) =>
-									s.name === mono_type_name(decl.type) &&
-									!s.is_class &&
-									!s.is_simple_type &&
-									!s.is_generic,
+						? structs_named(status.structs, mono_type_name(decl.type)).find(
+								(s) => !s.is_class && !s.is_simple_type && !s.is_generic,
 							)
 						: undefined;
 				// A trait-typed root global's storage is a `void *` handle to
@@ -555,8 +551,8 @@ function emit_struct_in_order(struct: StructNode, status: BuildStatus, emitted: 
 	// resolve the monomorphized name when looking up the dependency.
 	for (const field of struct.fields) {
 		const mono_name = mono_type_name(field.type);
-		const dep = status.structs.find(
-			(s) => s.name === mono_name && !s.is_simple_type && !s.is_generic,
+		const dep = structs_named(status.structs, mono_name).find(
+			(s) => !s.is_simple_type && !s.is_generic,
 		);
 		if (dep && !emitted.has(dep)) {
 			emit_struct_in_order(dep, status, emitted);

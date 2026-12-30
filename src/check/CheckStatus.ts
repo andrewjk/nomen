@@ -129,6 +129,10 @@ export default interface CheckStatus {
 	 * Functions in scope
 	 */
 	functions: FunctionNode[];
+	/** `functions` is still the enclosing scope's list. */
+	functions_are_borrowed?: boolean;
+	/** Whether `structs` is the enclosing scope's list, not to be added to. */
+	structs_are_borrowed?: boolean;
 	/**
 	 * Declarations that will need to be added before the current node, for
 	 * storing paramater values etc that may need auto-freeing

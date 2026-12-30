@@ -35,5 +35,10 @@ export function set_resolved_function(
  * on demand (FunctionNode.checked_on_demand) now needs its body checked.
  */
 export function demand_body(func: FunctionNode | undefined): void {
-	if (func?.checked_on_demand) func.body_demanded = true;
+	if (!func?.checked_on_demand || func.body_demanded) return;
+	func.body_demanded = true;
+	newly_demanded.push(func);
 }
+
+/** The methods demanded since the queue of generic methods last looked (check.ts). */
+export const newly_demanded: FunctionNode[] = [];

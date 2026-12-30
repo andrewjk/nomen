@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { is_arm_record, value_use_count } from "../build_common/in_place_push.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -13,6 +14,7 @@ import check_function_parameter_node from "./check_function_parameter_node.ts";
 import check_length_effects from "./check_length_effects.ts";
 import check_return_ownership from "./check_return_ownership.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import add_visible_struct from "./utils/add_visible_struct.ts";
 import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
 import { summarize_function } from "./utils/callee_effects.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
@@ -20,6 +22,7 @@ import clone_status from "./utils/clone_status.ts";
 import { collect_rebound_names } from "./utils/devirtualize.ts";
 import { shown_errors } from "./utils/error_member.ts";
 import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field_effects.ts";
+import { add_visible_function } from "./utils/functions_named.ts";
 import { check_destroy_views, forget_globals_at_entry } from "./utils/global_facts.ts";
 import { runs_in_started_task } from "./utils/global_facts.ts";
 import materialize_type from "./utils/materialize_type.ts";
@@ -28,6 +31,7 @@ import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
 import { has_captures, promote_static_array_literals } from "./utils/static_array_literals.ts";
 import { check_returns_on_every_path } from "./utils/unset_values.ts";
 import { can_return_view_struct, struct_has_view_fields } from "./utils/view_fields.ts";
+import visible_globals from "./utils/visible_globals.ts";
 
 /** Param/return types an `foreign func` may marshal in this first cut. */
 function foreign_supported_type(type: Type): boolean {
@@ -61,7 +65,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	if (func.checked) return;
 	func.checked = true;
 
-	status.functions.push(func);
+	add_visible_function(func, status);
 	// Register the emission name so later nested-label uniquification (see
 	// assign_function_label) can't collide with this function. Covers the
 	// flows that never pass a block gather: monomorphized clones registered
@@ -177,7 +181,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// carries the mark too (clone_node).
 	if (func.body_skipped) return;
 
-	let function_status = clone_status(status);
+	let function_status = clone_status({ ...status, values: visible_globals(func, status) });
 	// A nested function (or lambda) begins a fresh statement scope: the
 	// allocations hoisted in the ENCLOSING expression must not be absorbed
 	// into the nested body — nor cleared from the enclosing statement's
@@ -308,7 +312,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 			!func.return_type.elem &&
 			func.return_type.name
 		) {
-			const array_struct = function_status.structs.find((s) => s.name === "Array");
+			const array_struct = structs_named(function_status.structs, "Array").at(0);
 			if (array_struct?.is_generic) {
 				monomorphize(array_struct, [new Type(func.return_type.name)], function_status);
 			}
@@ -408,7 +412,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	for (let i = structs_before; i < function_status.structs.length; i++) {
 		const s = function_status.structs[i];
 		if (!status.structs.includes(s)) {
-			status.structs.push(s);
+			add_visible_struct(s, status);
 		}
 	}
 	for (let i = enums_before; i < function_status.enums.length; i++) {
@@ -440,8 +444,8 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 		!ret_type.is_ref &&
 		!ret_type.is_nullable
 	) {
-		const ret_struct = function_status.structs.find(
-			(s) => s.name === ret_type.name && !s.is_simple_type && !s.is_class,
+		const ret_struct = structs_named(function_status.structs, ret_type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		if (ret_struct) {
 			const returns: ReturnNode[] = [];

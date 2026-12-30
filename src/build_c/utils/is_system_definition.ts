@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import { is_built_in_type } from "../../built_in_types.ts";
 import BaseNode from "../../nodes/BaseNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
@@ -21,7 +22,7 @@ function type_origin_is_system(
 	if (is_built_in_type(name)) {
 		result = true;
 	} else {
-		const s = structs.find((x) => x.name === name);
+		const s = structs_named(structs, name).at(0);
 		if (s && s.is_library) {
 			if (!s.source_type_args || s.source_type_args.length === 0) {
 				result = true;

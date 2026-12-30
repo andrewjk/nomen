@@ -3,10 +3,9 @@ import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
-import {
-	call_returns_borrow,
-	collect_expression_branch_values,
-} from "../build_common/string_return_analysis.ts";
+import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
+import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type, is_int_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -57,6 +56,7 @@ import {
 	record_fresh_list_length,
 } from "./utils/flow_bounds.ts";
 import fold_int_constant, { coercion_value } from "./utils/fold_int_constant.ts";
+import { functions_named } from "./utils/functions_named.ts";
 import { ungroup } from "./utils/hoist_array_temp.ts";
 import in_function from "./utils/in_function.ts";
 import is_place from "./utils/is_place.ts";
@@ -272,7 +272,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		const name = (decl.value as ValueNode).value;
 		const fn = status.values.some((v) => v.name === name)
 			? undefined
-			: status.functions.findLast((f) => f.name === name);
+			: functions_named(status, name).at(-1);
 		if (fn) {
 			const params = fn.params.filter((p) => !p.is_self_param);
 			decl.type = new Type("func");
@@ -310,7 +310,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				source = { func_params: lambda.params, func_return_type: lambda.return_type };
 			}
 		} else if (decl.value.node_type === "func_call") {
-			const fn = status.functions.findLast((f) => f.name === (decl.value as FunctionCallNode).name);
+			const fn = functions_named(status, (decl.value as FunctionCallNode).name).at(-1);
 			const ret = fn?.return_type;
 			if (ret?.name === "func" && ret.func_params && !ret.is_nullable && !fn?.type_params?.length) {
 				source = { func_params: ret.func_params, func_return_type: ret.func_return_type };
@@ -348,7 +348,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		if (decl.value?.node_type === "func") {
 			(decl.value as FunctionNode).address_escaped = true;
 		} else if (decl.value?.node_type === "value") {
-			const fn = status.functions.findLast((f) => f.name === (decl.value as ValueNode).value);
+			const fn = functions_named(status, (decl.value as ValueNode).value).at(-1);
 			if (fn) fn.address_escaped = true;
 		}
 		// A `null` initializer needs a nullable func binding (`func?` / `Func<...>?`).
@@ -448,7 +448,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				// params (minus the `out` return slot, which type_from_value
 				// doesn't count) must match the declared signature in count
 				// and type.
-				const fn = status.functions.findLast((f) => f.name === (decl.value as ValueNode).value);
+				const fn = functions_named(status, (decl.value as ValueNode).value).at(-1);
 				// A func-typed LOCAL (a capturing closure) is not a named
 				// function to materialize: the build must read the local's
 				// descriptor (and mv it), not synthesize a static one.
@@ -1859,8 +1859,8 @@ function synthesized_swap_value(
 	// or variadic).
 	const concrete =
 		field_type.name && !field_type.is_array
-			? status.structs.findLast(
-					(s) => s.name === field_type.name && !s.is_generic && !s.is_class && !s.is_simple_type,
+			? structs_named(status.structs, field_type.name).findLast(
+					(s) => !s.is_generic && !s.is_class && !s.is_simple_type,
 				)
 			: undefined;
 	if (concrete) {
@@ -1886,8 +1886,8 @@ function struct_empty_ctor_args(
 	seen?: Set<string>,
 ): import("../nodes/BaseNode.ts").default[] | undefined {
 	if (!type.name || type.is_array) return undefined;
-	const struct = status.structs.findLast(
-		(s) => s.name === type.name && !s.is_generic && !s.is_class && !s.is_simple_type,
+	const struct = structs_named(status.structs, type.name).findLast(
+		(s) => !s.is_generic && !s.is_class && !s.is_simple_type,
 	);
 	if (!struct) return undefined;
 	const guard = seen ?? new Set<string>();
@@ -1967,7 +1967,7 @@ function zero_value_for_type(
 function is_owning_value_struct(type: Type, status: CheckStatus): boolean {
 	if (type.is_array || type.is_nullable || type.is_ref) return false;
 	const name = type.type_args?.length ? mono_type_name(type) : type.name;
-	const struct = status.structs.findLast((s) => s.name === name);
+	const struct = structs_named(status.structs, name).at(-1);
 	return !!struct?.is_owning && !struct.is_class && !struct.is_simple_type;
 }
 

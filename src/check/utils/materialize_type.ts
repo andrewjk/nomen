@@ -1,4 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import Type from "../../nodes/Type.ts";
 import { instantiate_generic_type } from "../check_function_call_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
@@ -71,7 +72,7 @@ export default function materialize_type(type: Type, status: CheckStatus): Type 
 		// mono (`Array_Box_Cell`, not `Array_Box`).
 		const elem = new Type(type.name);
 		elem.type_args = type.type_args;
-		const generic = status.structs.findLast((s) => s.name === elem.name && s.is_generic);
+		const generic = structs_named(status.structs, elem.name).findLast((s) => s.is_generic);
 		if (generic && generic.type_params.length === elem.type_args.length) {
 			instantiate_generic_type(elem, status);
 			const flat = new Type(mono_type_name(elem), type.is_static, type.is_array, type.length);
@@ -108,7 +109,7 @@ function materialize_generic_arg(t: Type, status: CheckStatus): Type {
 function resolve_tuple_fields(name: string, status: CheckStatus, seen = new Set<string>()): void {
 	if (seen.has(name)) return;
 	seen.add(name);
-	const struct = status.structs.find((s) => s.name === name && !s.is_generic);
+	const struct = structs_named(status.structs, name).find((s) => !s.is_generic);
 	for (const field of struct?.fields ?? []) {
 		if (field.type.name.startsWith("_Tuple_")) {
 			resolve_tuple_fields(field.type.name, status, seen);

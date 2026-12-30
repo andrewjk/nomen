@@ -15,6 +15,7 @@ import {
 	grow_field,
 	struct_at_path,
 } from "./flow_bounds.ts";
+import { functions_named } from "./functions_named.ts";
 import { forget_globals_in_loop } from "./global_facts.ts";
 import { value_may_be_null } from "./may_be_null.ts";
 
@@ -53,7 +54,7 @@ export function widen_loop_entry(loop: BaseNode, status: CheckStatus): void {
 function declares_nothing(node: BaseNode, status: CheckStatus): boolean {
 	if (node.node_type !== "func_call") return false;
 	const { name } = node as FunctionCallNode;
-	const callees = status.functions.filter((f) => f.name === name);
+	const callees = functions_named(status, name);
 	return callees.length > 0 && !callees.some((f) => f.length_effects?.length);
 }
 

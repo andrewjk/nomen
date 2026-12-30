@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import built_in_types from "../../built_in_types.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
@@ -193,7 +194,7 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 			check_type_exists(arg, status, start);
 		}
 	} else {
-		const struct = status.structs.findLast((s) => s.name === type.name);
+		const struct = structs_named(status.structs, type.name).at(-1);
 		if (struct?.is_generic) {
 			const all_registered = struct.type_params.every((tp) => status.type_params.includes(tp));
 			if (!all_registered) {

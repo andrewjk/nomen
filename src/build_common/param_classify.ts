@@ -1,6 +1,7 @@
 import type StructNode from "../nodes/StructNode.ts";
 import type TraitNode from "../nodes/TraitNode.ts";
 import type Type from "../nodes/Type.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The type tables a param classification needs: the (generic +
@@ -74,7 +75,7 @@ export function classify_param(
 	flags: ParamClassifyFlags,
 	table: TypeTable,
 ): ParamClass {
-	const struct = table.structs.find((s) => s.name === type_name);
+	const struct = structs_named(table.structs, type_name).at(0);
 	const trait = table.traits.find((t) => t.name === type_name);
 	// A self param is struct-passed unless the struct is simple; a plain
 	// struct/trait param likewise. (For a simple struct the value is

@@ -17,6 +17,7 @@ import {
 	is_borrow_accessor_carrier,
 	is_string_borrow,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { tuple_join_string_fields } from "../build_common/tuple_join_copies.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -43,7 +44,7 @@ import { is_view_value } from "./utils/view_value.ts";
  */
 function payload_is_reference(type: ParameterNode["type"], status: BuildStatus): boolean {
 	if (!type.name || type.is_array) return false;
-	const struct = status.structs.find((s) => s.name === type.name);
+	const struct = structs_named(status.structs, type.name).at(0);
 	if (struct?.is_class) return true;
 	return !!status.traits.find((t) => t.name === type.name);
 }
@@ -128,14 +129,14 @@ function owning_string_struct_of_decl(
 ): StructNode | undefined {
 	const type_name = mono_type_name(dec.type);
 	let struct =
-		status.structs.find(
-			(s) => s.name === type_name && !s.is_simple_type && !s.is_generic && !s.is_class,
+		structs_named(status.structs, type_name).find(
+			(s) => !s.is_simple_type && !s.is_generic && !s.is_class,
 		) ?? undefined;
 	if (!struct && status.traits.find((t) => t.name === dec.type.name) && dec.value) {
 		const val_type = type_from_value_node(dec.value);
 		if (val_type?.name) {
-			struct = status.structs.find(
-				(s) => s.name === val_type.name && !s.is_simple_type && !s.is_generic && !s.is_class,
+			struct = structs_named(status.structs, val_type.name).find(
+				(s) => !s.is_simple_type && !s.is_generic && !s.is_class,
 			);
 		}
 	}
@@ -218,8 +219,8 @@ export function free_scoped_declarations(
 	if (status.heap_string_fields?.size) {
 		for (const dec of decls) {
 			if (dec.moved_value_struct_param) {
-				const dec_struct = status.structs.find(
-					(s) => s.name === mono_type_name(dec.type) && !s.is_simple_type && !s.is_generic,
+				const dec_struct = structs_named(status.structs, mono_type_name(dec.type)).find(
+					(s) => !s.is_simple_type && !s.is_generic,
 				);
 				if (dec_struct && has_destroy(dec_struct)) continue;
 			}
@@ -329,8 +330,8 @@ export function free_scoped_declarations(
 		if (dec.moved_variadic_param) {
 			const elem = clone_type(dec.type);
 			elem.is_array = false;
-			const elem_struct = status.structs.find(
-				(s) => s.name === mono_type_name(elem) && !s.is_simple_type && !s.is_generic,
+			const elem_struct = structs_named(status.structs, mono_type_name(elem)).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			if (elem_struct) {
 				if (!commented) {
@@ -346,8 +347,8 @@ export function free_scoped_declarations(
 		}
 		if (dec.moved_value_struct_param) {
 			const mono_name = mono_type_name(dec.type);
-			const param_struct = status.structs.find(
-				(s) => s.name === mono_name && !s.is_simple_type && !s.is_generic,
+			const param_struct = structs_named(status.structs, mono_name).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			if (param_struct && struct_needs_destroy(param_struct, status)) {
 				if (!commented) {
@@ -375,8 +376,8 @@ export function free_scoped_declarations(
 		// below stays skipped (is_destructured_field_access).
 		if (is_borrow_accessor_carrier(dec)) {
 			const carrier_mono = mono_type_name(dec.type);
-			const carrier_struct = status.structs.find(
-				(s) => s.name === carrier_mono && !s.is_simple_type && !s.is_generic,
+			const carrier_struct = structs_named(status.structs, carrier_mono).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			if (carrier_struct) {
 				if (!commented) {
@@ -401,7 +402,7 @@ export function free_scoped_declarations(
 			continue;
 		}
 		// Call dispose() if it has the Disposable trait
-		const struct = status.structs.find((s) => s.name === dec.type.name);
+		const struct = structs_named(status.structs, dec.type.name).at(0);
 		if (struct && struct.traits.includes("Disposable")) {
 			const trait = status.traits.find((t) => t.name === "Disposable");
 			const func = trait?.functions.find((f) => f.name == "dispose");
@@ -519,7 +520,7 @@ export function free_scoped_declarations(
 		// what its declaration initializer classified as. Mirrors aarch64's
 		// heap_strings membership.
 		const is_heap_string_assign = !!status.heap_strings?.has(dec.name);
-		const dec_struct = status.structs.find((s) => s.name === dec.type.name);
+		const dec_struct = structs_named(status.structs, dec.type.name).at(0);
 		const is_class_var = !!dec_struct?.is_class;
 		// A runtime "moved" flag for an owning `mv` value-struct local (see
 		// c_mv_owns_flags): a CONDITIONAL transfer move leaves the local owning
@@ -678,8 +679,8 @@ export function free_scoped_declarations(
 			!is_nullable_struct_type(dec.type, status)
 		) {
 			const mono_name = mono_type_name(dec.type);
-			const struct_type = status.structs.find(
-				(s) => s.name === mono_name && !s.is_simple_type && !s.is_generic,
+			const struct_type = structs_named(status.structs, mono_name).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			if (struct_type && struct_needs_destroy(struct_type, status)) {
 				if (!commented) {
@@ -714,7 +715,9 @@ export function free_scoped_declarations(
 		if (is_trait_typed && !is_destructured_field_access && !dec.type.is_array && dec.value) {
 			const val_type = type_from_value_node(dec.value);
 			const concrete = val_type?.name
-				? status.structs.find((s) => s.name === val_type.name && !s.is_simple_type && !s.is_generic)
+				? structs_named(status.structs, val_type.name).find(
+						(s) => !s.is_simple_type && !s.is_generic,
+					)
 				: undefined;
 			if (concrete && struct_needs_destroy(concrete, status)) {
 				if (!commented) {
@@ -732,7 +735,7 @@ export function free_scoped_declarations(
 			!dec.type.is_array &&
 			is_nullable_struct_type(dec.type, status)
 		) {
-			const inner = status.structs.find((s) => s.name === dec.type.name);
+			const inner = structs_named(status.structs, dec.type.name).at(0);
 			if (inner && struct_needs_destroy(inner, status)) {
 				if (!commented) {
 					status.code += "\n// Auto-free\n";
@@ -779,7 +782,7 @@ export function free_scoped_declarations(
 				emit_nested_buffer_free(status, dec.type, cname);
 			} else {
 				const elem_name = dec.type.name;
-				const elem_struct = status.structs.find((s) => s.name === elem_name);
+				const elem_struct = structs_named(status.structs, elem_name).at(0);
 				const elem_is_class = !!elem_struct?.is_class;
 				const elem_is_string = elem_name === "string";
 				const elem_c_type = elem_is_class ? `struct ${elem_name}*` : elem_name;
@@ -796,7 +799,9 @@ export function free_scoped_declarations(
 					(dec.value?.node_type === "array" ||
 						returns_owned_array(dec.value) ||
 						dec.type.is_nullable_array)
-						? status.structs.find((s) => s.name === elem_name && !s.is_simple_type && !s.is_generic)
+						? structs_named(status.structs, elem_name).find(
+								(s) => !s.is_simple_type && !s.is_generic,
+							)
 						: undefined;
 				if (elem_is_class) {
 					status.code += `for (long long _i = 0; _i < ${cname}->length; _i++) {\n`;
@@ -854,11 +859,11 @@ export function free_scoped_declarations(
 				commented = true;
 			}
 			const elem_name = dec.type.name;
-			const elem_struct = status.structs.find((s) => s.name === elem_name);
+			const elem_struct = structs_named(status.structs, elem_name).at(0);
 			const elem_is_class = !!elem_struct?.is_class;
 			const elem_is_string = elem_name === "string";
-			const elem_struct_type = status.structs.find(
-				(s) => s.name === elem_name && !s.is_simple_type && !s.is_generic,
+			const elem_struct_type = structs_named(status.structs, elem_name).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			const arr_len = status.stack_array_lengths?.get(dec.name) ?? "0";
 			if (elem_is_string) {
@@ -880,7 +885,9 @@ export function free_scoped_declarations(
 
 /** Name-based variant of struct_needs_destroy for callers without the StructNode. */
 export function struct_needs_destroy_by_name(name: string, status: BuildStatus): boolean {
-	const struct = status.structs.find((s) => s.name === name && !s.is_simple_type && !s.is_generic);
+	const struct = structs_named(status.structs, name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
+	);
 	if (!struct) return false;
 	return struct_needs_destroy(struct, status);
 }
@@ -937,8 +944,8 @@ function emit_flat_row_contents_free(
 		status.code += `\t}\n`;
 		return;
 	}
-	const elem_struct = status.structs.find(
-		(s) => s.name === elem.name && !s.is_simple_type && !s.is_generic,
+	const elem_struct = structs_named(status.structs, elem.name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
 	);
 	if (elem_struct && struct_needs_destroy(elem_struct, status)) {
 		status.code += `\tfor (long long ${j} = 0; ${j} < ${row}->length; ${j}++) {\n`;
@@ -1276,7 +1283,7 @@ export function emit_heap_array_field_free(
 		return;
 	}
 	const elem_name = type.name;
-	const elem_struct = status.structs.find((s) => s.name === elem_name);
+	const elem_struct = structs_named(status.structs, elem_name).at(0);
 	// A unique index per loop: an element's inlined walk can free ITS
 	// array field inside an enclosing element loop, and a shared `_i` would
 	// make the inner loop's bound read the inner index.

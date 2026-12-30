@@ -1,3 +1,4 @@
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type, is_float_type } from "../built_in_types.ts";
 import { CASE_CAST_PANIC_MESSAGE } from "../check/utils/case_enum.ts";
 import CastNode from "../nodes/CastNode.ts";
@@ -15,7 +16,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		const { struct_name, func_name, mangled_name } = node.operator_func;
 		const call_name = mangled_name || `${struct_name}_${c_function_name(func_name)}`;
 		const source_type = type_from_value_node(node.value).name;
-		const source_struct = status.structs.find((s) => s.name === source_type && !s.is_simple_type);
+		const source_struct = structs_named(status.structs, source_type).find((s) => !s.is_simple_type);
 		status.code += `${call_name}(`;
 		if (source_struct) {
 			status.code += `&`;
@@ -110,8 +111,8 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		return;
 	}
 
-	const is_struct = !!status.structs.find(
-		(s) => s.name === node.target_type.name && !s.is_simple_type,
+	const is_struct = !!structs_named(status.structs, node.target_type.name).find(
+		(s) => !s.is_simple_type,
 	);
 	const prefix = is_struct ? "struct " : "";
 

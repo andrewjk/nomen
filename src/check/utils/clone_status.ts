@@ -1,4 +1,5 @@
 import type CheckStatus from "../CheckStatus.ts";
+import type StackValue from "../StackValue.ts";
 import { copy_stale_views } from "./borrow_edges.ts";
 
 /**
@@ -24,29 +25,7 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// parent and suppresses a later guard). The reconciliation in
 		// check_if_else_node/check_while_loop_node is responsible for propagating
 		// the surviving bounds back to the parent explicitly.
-		values: status.values.map((v) => ({
-			...v,
-			upper_bound_exprs: v.upper_bound_exprs?.slice(),
-			lower_bound_exprs: v.lower_bound_exprs?.slice(),
-			upper_bound_inclusive_exprs: v.upper_bound_inclusive_exprs?.slice(),
-			lower_bound_inclusive_exprs: v.lower_bound_inclusive_exprs?.slice(),
-			nonzero_exprs: v.nonzero_exprs?.slice(),
-			path_bounds: v.path_bounds
-				? new Map(
-						[...v.path_bounds].map(([k, b]) => [
-							k,
-							{
-								upper: b.upper?.slice(),
-								lower: b.lower?.slice(),
-								upper_inclusive: b.upper_inclusive?.slice(),
-								lower_inclusive: b.lower_inclusive?.slice(),
-								range_lower: b.range_lower,
-								range_upper: b.range_upper,
-							},
-						]),
-					)
-				: undefined,
-		})),
+		values: status.values.map(clone_value),
 		// Scoped checker allowances: a region sets these around checking a
 		// subexpression (a null literal allowed by the expected type, an
 		// assignment target exempt from the borrow checks). A cloned region
@@ -78,12 +57,16 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		outer_closures: status.outer_closures,
 		loop_value_base: status.loop_value_base,
 		function_body_depth: status.function_body_depth,
-		// Clone struct, trait and function arrays so that they can be reset when exiting a block
-		structs: status.structs.slice(),
+		// (Copied when this scope makes one: `add_visible_struct`.)
+		structs: status.structs,
+		structs_are_borrowed: true,
+		// Clone the trait array so that it can be reset when exiting a block
 		traits: status.traits.slice(),
 		enums: status.enums.slice(),
 		bitsets: status.bitsets.slice(),
-		functions: status.functions.slice(),
+		// (Copied when this scope declares one: `add_visible_function`.)
+		functions: status.functions,
+		functions_are_borrowed: true,
 		// Unwound declarations get added to until flushed
 		allocations: status.allocations,
 		var_name_counter: status.var_name_counter,
@@ -180,4 +163,35 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		nursery_frozen_roots: status.nursery_frozen_roots?.slice(),
 		iterated_containers: status.iterated_containers?.slice(),
 	};
+}
+
+/** Most values (every global, for a start) have no bounds to copy, and a
+ *  status is cloned for every branch: only look at what is there. */
+function clone_value(v: StackValue): StackValue {
+	const copy = { ...v };
+	if (v.upper_bound_exprs) copy.upper_bound_exprs = v.upper_bound_exprs.slice();
+	if (v.lower_bound_exprs) copy.lower_bound_exprs = v.lower_bound_exprs.slice();
+	if (v.upper_bound_inclusive_exprs) {
+		copy.upper_bound_inclusive_exprs = v.upper_bound_inclusive_exprs.slice();
+	}
+	if (v.lower_bound_inclusive_exprs) {
+		copy.lower_bound_inclusive_exprs = v.lower_bound_inclusive_exprs.slice();
+	}
+	if (v.nonzero_exprs) copy.nonzero_exprs = v.nonzero_exprs.slice();
+	if (v.path_bounds) {
+		copy.path_bounds = new Map(
+			[...v.path_bounds].map(([k, b]) => [
+				k,
+				{
+					upper: b.upper?.slice(),
+					lower: b.lower?.slice(),
+					upper_inclusive: b.upper_inclusive?.slice(),
+					lower_inclusive: b.lower_inclusive?.slice(),
+					range_lower: b.range_lower,
+					range_upper: b.range_upper,
+				},
+			]),
+		);
+	}
+	return copy;
 }

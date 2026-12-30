@@ -1,5 +1,6 @@
 import { has_copy_protocol } from "../../build_common/copy_protocol.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import built_in_types from "../../built_in_types.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
@@ -101,7 +102,7 @@ function owning_mv_struct(type: Type, status: CheckStatus) {
 	if (built_in_types.includes(type.name)) return undefined;
 	if (!is_owning_struct_type_requiring_move(type, status)) return undefined;
 	const struct_name = type.type_args?.length ? mono_type_name(type) : type.name;
-	const struct = status.structs.find((s) => s.name === struct_name);
+	const struct = structs_named(status.structs, struct_name).at(0);
 	if (!struct?.is_owning || struct.is_simple_type || struct.is_class) return undefined;
 	if (!struct_owns_non_string_heap(struct, status, new Set())) return undefined;
 	return struct;
@@ -132,7 +133,7 @@ function owning_element_read_struct(
 		return undefined;
 	if (!is_owning_struct_type_requiring_move(type, status)) return undefined;
 	const struct_name = type.type_args?.length ? mono_type_name(type) : type.name;
-	const struct = status.structs.find((s) => s.name === struct_name);
+	const struct = structs_named(status.structs, struct_name).at(0);
 	// Declared `mv struct`s only: an owning tuple's element read feeds
 	// destructuring temps whose ownership transfers by design.
 	if (!struct?.is_owning || struct.is_simple_type) return undefined;

@@ -1,5 +1,6 @@
 import { direct_string_fields } from "../../build_common/has_string_fields.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import type EnumNode from "../../nodes/EnumNode.ts";
@@ -12,7 +13,7 @@ import { is_box_type } from "./box.ts";
 import { is_owned_heap_array } from "./tuple_struct.ts";
 
 export function is_class_type(type_name: string, status: CheckStatus): boolean {
-	return !!status.structs.find((s) => s.name === type_name && s.is_class);
+	return !!structs_named(status.structs, type_name).find((s) => s.is_class);
 }
 
 /**
@@ -43,11 +44,11 @@ function resolve_struct(type: Type, status: CheckStatus): StructNode | undefined
 	if (!type.name) return undefined;
 	const matches = (s: StructNode): boolean =>
 		s.name === type.name && (!s.is_simple_type || type.name === "string");
-	const direct = status.structs.find(matches);
+	const direct = structs_named(status.structs, type.name).find(matches);
 	if (direct) return direct;
 	if (type.type_args?.length) {
 		const mono = mono_type_name(type);
-		return status.structs.find((s) => s.name === mono && matches(s));
+		return structs_named(status.structs, mono).find((s) => matches(s));
 	}
 	return undefined;
 }
@@ -350,8 +351,8 @@ export function borrowed_param_transfer_error(
 	if (!param || param.is_moved || param.is_self_param) return undefined;
 	if (param.type.is_ref || param.type.is_view) return undefined;
 	if (!param.type.name) return undefined;
-	const s = status.structs.find(
-		(st) => st.name === param.type.name && !st.is_simple_type && !st.is_class,
+	const s = structs_named(status.structs, param.type.name).find(
+		(st) => !st.is_simple_type && !st.is_class,
 	);
 	if (!s) return undefined;
 	// A dynamic `Array<T>` field (a generic's `_Wrap_Arr_int`) aliases the

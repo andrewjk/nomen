@@ -1979,7 +1979,8 @@ function first_skipped_reference(
 	const set = new Set(labels);
 	for (const text of texts) {
 		if (!text) continue;
-		for (const m of text.matchAll(/[A-Za-z_]\w*/g)) {
+		// What a string literal says refers to nothing.
+		for (const m of text.matchAll(/'\\?"'|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|[A-Za-z_]\w*/g)) {
 			const t = m[0];
 			if (set.has(t)) return t;
 			if (t.charCodeAt(0) === 95 && set.has(t.slice(1))) return t.slice(1);
@@ -2073,7 +2074,7 @@ function wrap_c_allocators(code: string): string {
 
 // A C string or character literal, a comment, or an allocator call (the
 // literals and comments match first, so their text is left alone).
-const C_LITERAL_OR_COMMENT = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/`;
+const C_LITERAL_OR_COMMENT = String.raw`"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/`;
 const C_ALLOCATOR_CALL_RE = new RegExp(
 	`${C_LITERAL_OR_COMMENT}|\\b(malloc|nomen_string_malloc|calloc|realloc|free|strdup)\\(`,
 	"g",

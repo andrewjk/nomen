@@ -2,6 +2,7 @@ import emission_label from "../../build_common/emission_label.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import build_function_node from "../build_function_node.ts";
@@ -75,8 +76,8 @@ export function c_return_type(type: Type | undefined, status: BuildStatus): stri
 	if (type?.is_pointer) return `${name}*`;
 	if (type?.is_array) return `struct Array_${name}*`;
 	if (type?.is_view) return "nomen_view";
-	const elem = status.structs.find((s) => s.name === name && !s.is_simple_type);
-	const is_class = !!status.structs.find((s) => s.name === name && s.is_class);
+	const elem = structs_named(status.structs, name).find((s) => !s.is_simple_type);
+	const is_class = !!structs_named(status.structs, name).find((s) => s.is_class);
 	const is_trait = !!status.traits.find((t) => t.name === name);
 	if (is_class || is_trait) return `struct ${name}*`;
 	if (elem) return `struct ${name}`;
@@ -204,8 +205,8 @@ function capturing_closure_value(node: FunctionNode, status: BuildStatus): strin
 		// pair interacted badly with donor reassignment's displaced-free and
 		// with rodata-backed donors; the checker's read-invalidation already
 		// gives the mv its marker semantics.)
-		const elem = status.structs.find(
-			(s) => s.name === cap.type.name && !s.is_simple_type && !s.is_class,
+		const elem = structs_named(status.structs, cap.type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		if (cap.type.name === "string" && !cap.type.is_view && !cap.type.is_array) {
 			out += `nomen_str_dup(${expr})`;

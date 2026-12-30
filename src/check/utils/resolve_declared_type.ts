@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_called } from "../../build_common/structs_named.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
@@ -37,12 +38,36 @@ function resolve_in(
 	qualifier?: string,
 ): DeclaredTypeNode | undefined {
 	if (!arr) return undefined;
+	return pick_named(
+		name,
+		arr.filter((n) => n.name === name || n.source_name === name),
+		status,
+		qualifier,
+	);
+}
+
+function pick_struct(
+	name: string,
+	status: CheckStatus,
+	qualifier?: string,
+): DeclaredTypeNode | undefined {
+	const named = structs_called(status.structs, name) as readonly DeclaredTypeNode[];
+	return pick_named(name, named, status, qualifier);
+}
+
+/** The one of `named`, which all have the name, that a reference means. */
+function pick_named(
+	name: string,
+	named: readonly DeclaredTypeNode[],
+	status: CheckStatus,
+	qualifier?: string,
+): DeclaredTypeNode | undefined {
 	// Source name first (so a scope-labelled nested declaration is preferred
 	// over an unrelated same-named root one), then the emission name.
-	let visible = arr.filter((n) => is_visible(n, status));
+	if (!named.length) return undefined;
+	let visible = named.filter((n) => is_visible(n, status));
 	if (qualifier) {
-		const named = visible.filter((n) => (n.source_name ?? n.name) === name || n.name === name);
-		const qualified = named.filter((n) => matches_qualifier(decl_namespace(n), qualifier));
+		const qualified = visible.filter((n) => matches_qualifier(decl_namespace(n), qualifier));
 		if (qualified.length) visible = qualified;
 	}
 	const by_source = visible.filter((n) => (n.source_name ?? n.name) === name);
@@ -61,7 +86,7 @@ function resolve_in(
 		// (`f_Point`, as a generic specialized over it spells its `T`) is
 		// that declaration wherever the reference is checked: labels are
 		// unique program-wide.
-		arr.findLast((n) => n.emission_scope && n.source_name !== n.name && n.name === name)
+		named.findLast((n) => n.emission_scope && n.source_name !== n.name && n.name === name)
 	);
 }
 
@@ -76,7 +101,10 @@ export function matches_qualifier(decl_ns: string | undefined, qualifier: string
 }
 
 /** The candidate whose namespace is nearest the checker's current scope. */
-export function nearest<T extends object>(candidates: readonly T[], status: CheckStatus): T {
+export function nearest<T extends DeclaredTypeNode>(
+	candidates: readonly T[],
+	status: CheckStatus,
+): T {
 	const ctx = accessor_context(status);
 	let best = candidates[candidates.length - 1];
 	if (!ctx) return best;
@@ -106,7 +134,7 @@ export default function resolve_declared_type(
 	// Inside a generic body its type parameters shadow declared types.
 	if (!qualifier && status.type_params.includes(name)) return undefined;
 	return (
-		resolve_in(name, status.structs as readonly DeclaredTypeNode[], status, qualifier) ??
+		pick_struct(name, status, qualifier) ??
 		resolve_in(name, status.enums as readonly DeclaredTypeNode[], status, qualifier) ??
 		resolve_in(name, status.bitsets as readonly DeclaredTypeNode[], status, qualifier) ??
 		resolve_in(name, status.traits as readonly DeclaredTypeNode[], status, qualifier)
@@ -120,7 +148,7 @@ export function resolve_declared_struct(
 	qualifier?: string,
 ): DeclaredTypeNode | undefined {
 	if (!qualifier && status.type_params.includes(name)) return undefined;
-	return resolve_in(name, status.structs as readonly DeclaredTypeNode[], status, qualifier);
+	return pick_struct(name, status, qualifier);
 }
 
 /** Enum-specific variant of {@link resolve_declared_type} (`META.info(E).cases`). */
@@ -193,7 +221,7 @@ export function report_ambiguous_reference(
 /** The top-level declared types whose source name is `name` (no monos). */
 export function declared_type_candidates(name: string, status: CheckStatus): object[] {
 	const all = [
-		...(status.structs as readonly DeclaredTypeNode[]),
+		...(structs_called(status.structs, name) as readonly DeclaredTypeNode[]),
 		...(status.enums as readonly DeclaredTypeNode[]),
 		...(status.bitsets as readonly DeclaredTypeNode[]),
 		...(status.traits as readonly DeclaredTypeNode[]),

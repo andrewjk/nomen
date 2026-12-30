@@ -5,6 +5,7 @@ import {
 	call_returns_borrow,
 	is_owned_scrutinee,
 } from "../../build_common/string_return_analysis.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -279,7 +280,9 @@ function is_element_load_pure_borrow(access: AccessNode, status: CheckStatus): b
 /** Whether a value of this struct type, read out of its owner, still shares its memory. */
 function loads_alias(t: Type | undefined, status: CheckStatus): boolean {
 	if (!t?.name || t.is_view || t.is_array) return false;
-	const elem = status.structs.find((s) => s.name === t.name && !s.is_simple_type && !s.is_generic);
+	const elem = structs_named(status.structs, t.name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
+	);
 	if (!elem || elem.is_class) return false;
 	return element_load_aliases_destroy_state(elem, status);
 }
@@ -569,6 +572,21 @@ export function invalidate_element_borrows_of(status: CheckStatus, owner: string
 	invalidate(hits, owner, status);
 }
 
+/**
+ * What `invalidate_borrows_of` tells the loops around it, for an owner that
+ * nothing here borrows from: a later pass may have borrowed from it.
+ */
+export function note_owner_changed(status: CheckStatus, owner: string, fields?: string[]) {
+	if (!status.loop_borrows?.length) return;
+	const dies = (e: BorrowEdge) =>
+		e.owner === owner && (fields === undefined || declared_fields_cover_path(fields, e.via));
+	note_invalidation(
+		(v) => (!v.has_view_borrows || !!v.type?.is_view) && edges_of(v).some(dies),
+		status,
+		owner,
+	);
+}
+
 function invalidate(hits: (v: StackValue) => boolean, owner: string, status: CheckStatus) {
 	for (const v of status.values) {
 		if (!hits(v)) continue;
@@ -715,7 +733,7 @@ function field_type_of(
 ): Type | undefined {
 	if (!type?.name || type.is_array) return undefined;
 	const mono = mono_type_name(type);
-	const struct = status.structs.find((s) => s.name === mono);
+	const struct = structs_named(status.structs, mono).at(0);
 	const held = is_box_type(mono, status.structs) ? struct!.fields[0].type : undefined;
 	if (held) return field_type_of(held, name, status);
 	return struct?.fields.find((f) => f.name === name)?.type;

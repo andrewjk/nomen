@@ -1,6 +1,8 @@
 import { get_built_in_type } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The declaration tables a nullable-scalar classification consults for
@@ -103,6 +105,8 @@ export function is_nullable_flagged_type(
 	if (type.name === "func") return false;
 	return (
 		is_nullable_scalar_type(type, status) ||
-		!!status.structs.find((s) => s.name === type.name && !s.is_class && !s.is_simple_type)
+		!!structs_named(status.structs as StructNode[], type.name).find(
+			(s) => !s.is_class && !s.is_simple_type,
+		)
 	);
 }

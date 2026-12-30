@@ -8,6 +8,7 @@ import { is_array_element_read_value } from "./element_copy.ts";
 import type { StructTable } from "./mono_name.ts";
 import { is_load_deep_copy_container, resolve_struct_type } from "./mono_name.ts";
 import { call_returns_borrow } from "./string_return_analysis.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * Optional enums/traits views callers may provide alongside the struct table
@@ -43,7 +44,7 @@ function struct_has_owning_enum_field(struct: StructNode, table: EnumAwareTable)
 			for (const p of c.params) {
 				if (p.type.name === "string" && !p.type.is_array) return true;
 				if (table.traits?.some((t) => t.name === p.type.name)) return true;
-				const ps = table.structs.find((s) => s.name === p.type.name);
+				const ps = structs_named(table.structs, p.type.name).at(0);
 				if (ps?.is_class) return true;
 				// A mv-STRUCT payload owns its heap state (the checker's case
 				// construction takes ownership — enforce_case_payload_ownership
@@ -385,7 +386,7 @@ export function element_load_aliases_destroy_state(
 			for (const c of field_enum.cases) {
 				for (const p of c.params) {
 					if ((table as EnumAwareTable).traits?.some((t) => t.name === p.type.name)) return true;
-					const ps = table.structs.find((s) => s.name === p.type.name);
+					const ps = structs_named(table.structs, p.type.name).at(0);
 					if (ps?.is_class) return true;
 					if (enum_payload_destroy_struct(p, table) && !enum_payload_deep_copy_struct(p, table))
 						return true;

@@ -1,4 +1,5 @@
 import { enum_copy_is_deep } from "../../build_common/box_clone.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { get_built_in_type } from "../../built_in_types.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
@@ -45,8 +46,8 @@ function is_channel_element(element: Type, status: CheckStatus): boolean {
 	const name = element.name ?? "";
 	if (name === "string" || get_built_in_type(name)) return true;
 	if (is_box_type(name, status.structs)) return true;
-	const is_value_struct = status.structs.some(
-		(s) => s.name === name && !s.is_simple_type && !s.is_generic && !s.is_class,
+	const is_value_struct = structs_named(status.structs, name).some(
+		(s) => !s.is_simple_type && !s.is_generic && !s.is_class,
 	);
 	if (is_value_struct) return true;
 	const enum_node = status.enums.find((e) => e.name === name);

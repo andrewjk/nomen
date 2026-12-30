@@ -2,6 +2,7 @@ import type BuildStatus from "../../build_c/BuildStatus.ts";
 import type_from_value_node from "../../build_c/utils/type_from_value_node.ts";
 import { is_nullable_scalar_type } from "../../build_common/nullable_scalar.ts";
 import { has_flag_name } from "../../build_common/nullable_struct.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type { RefNullableArg } from "../../build_common/wrap_ref_nullables.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
@@ -43,7 +44,7 @@ export function with_ref_nullable_args(
 		const size = get_struct_size(wrapper, status);
 		const offset = allocate_stack_space(status, size);
 		const scalar = is_nullable_scalar_type(
-			status.structs.find((s) => s.name === wrapper)?.fields[0].type,
+			structs_named(status.structs, wrapper).at(0)?.fields[0].type,
 			status,
 		);
 		for (let at = 0; at < size; at += 8) emit_asm(status, `str xzr, [x29, #${offset + at}]\n`);

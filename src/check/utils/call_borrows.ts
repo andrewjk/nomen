@@ -3,6 +3,7 @@ import {
 	is_borrow_accessor_carrier,
 	collect_expression_branch_values,
 } from "../../build_common/string_return_analysis.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -210,7 +211,7 @@ function has_storage(type: Type, status: CheckStatus, around: Set<string>): bool
 	const { name } = type;
 	if (type.is_view || (SCALAR.test(name) && !type.is_array)) return false;
 	if (type.is_array || type.is_nullable || around.has(name)) return true;
-	const struct = status.structs.find((s) => s.name === name && !s.is_simple_type);
+	const struct = structs_named(status.structs, name).find((s) => !s.is_simple_type);
 	if (!struct || struct.is_class || struct.is_generic || type_owns_heap(type, status)) return true;
 	around.add(name);
 	return struct.fields.some((field) => has_storage(field.type, status, around));
@@ -315,7 +316,7 @@ export function is_lookup_key(
 	const looks_up = LOOKUPS.has(func.name) || param.name === "key";
 	if (!looks_up || (param.name !== "key" && param.name !== "value")) return false;
 	const owner = func.params[0]?.is_self_param ? func.params[0].type.name : undefined;
-	return !!status.structs.find((s) => s.name === owner)?.generic_name;
+	return !!structs_named(status.structs, owner).at(0)?.generic_name;
 }
 
 const LOOKUPS = new Set(["contains", "has", "index_of", "remove"]);
@@ -329,12 +330,12 @@ function could_hold(type: Type, result: Type, status: CheckStatus): boolean {
 	}
 	if (SCALAR.test(name)) return false;
 	// The library's containers hold their type arguments, and nothing else.
-	const is_library = status.structs.some((s) => s.name === name && s.is_library);
+	const is_library = structs_named(status.structs, name).some((s) => s.is_library);
 	if (is_library && type.type_args?.length) {
 		return type.type_args.some((held) => could_hold(held, result, status));
 	}
 	return (
-		type_owns_heap(type, status) || !status.structs.some((s) => s.name === name && !s.is_generic)
+		type_owns_heap(type, status) || !structs_named(status.structs, name).some((s) => !s.is_generic)
 	);
 }
 

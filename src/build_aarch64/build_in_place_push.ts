@@ -10,6 +10,7 @@ import {
 	type InPlacePushFacts,
 } from "../build_common/in_place_push.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -286,12 +287,12 @@ function fast_slot_layout(
 	if (!fast_reserve_on) return undefined;
 	if (!list_mono.startsWith("List_") && !list_mono.startsWith("StableList_")) return undefined;
 	const structs = status.structs as readonly StructNode[];
-	const list = structs.find((s) => s.name === list_mono);
+	const list = structs_named(structs, list_mono).at(0);
 	const items = list?.fields.find((f) => f.name === "items");
 	if (!list || !list.fields.some((f) => f.name === "length") || !items?.type) return undefined;
 	const buffer_mono = mono_type_name(items.type);
 	if (buffer_mono !== `Buffer_${elem_name}`) return undefined;
-	const buffer = structs.find((s) => s.name === buffer_mono);
+	const buffer = structs_named(structs, buffer_mono).at(0);
 	if (
 		!buffer?.fields.some((f) => f.name === "data") ||
 		!buffer.fields.some((f) => f.name === "cap")
@@ -544,7 +545,7 @@ export function build_in_place_store(
 			? "scalar"
 			: t.name === "string" && !t.is_array
 				? "string"
-				: status.structs.find((s) => s.name === t.name && !s.is_simple_type && !s.is_generic)
+				: structs_named(status.structs, t.name).find((s) => !s.is_simple_type && !s.is_generic)
 					? "struct"
 					: "scalar";
 		const arg_slot = allocate_stack_space(status, kind_of === "string" ? 16 : 8);
@@ -610,7 +611,7 @@ export function build_in_place_store(
 			emit_asm(status, `stp xzr, xzr, [x10]\n`);
 			emit_asm(status, `${skip}:\n`);
 		} else {
-			const elem_struct = status.structs.find((s) => s.name === facts.elem_name);
+			const elem_struct = structs_named(status.structs, facts.elem_name).at(0);
 			if (
 				elem_struct &&
 				(has_string_fields(elem_struct, status) || struct_needs_destroy(elem_struct, status))

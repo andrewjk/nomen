@@ -1,5 +1,6 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
 import string_literal_length from "../../build_common/string_literal_length.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -43,7 +44,7 @@ function struct_made_by(call: FunctionCallNode, status: CheckStatus): StructNode
 	return (
 		status.structs.findLast((s) => s.name === call.name && !s.is_generic) ??
 		(call.type?.type_args?.length
-			? status.structs.findLast((s) => s.name === mono_type_name(call.type))
+			? structs_named(status.structs, mono_type_name(call.type)).at(-1)
 			: undefined)
 	);
 }

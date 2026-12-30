@@ -16,6 +16,7 @@ import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts"
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import scan_reassigned_vars from "../build_common/scan_reassigned_vars.ts";
 import { ref_param_entry_dup_fields } from "../build_common/scan_ref_string_writes.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { trace_function } from "../build_common/trace.ts";
 import { ALL_FLOAT_TYPES } from "../built_in_types.ts";
 import { lower_function } from "../nir/from_ast.ts";
@@ -434,8 +435,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		!node.return_type.is_view &&
 		!node.return_type.is_array &&
 		!node.return_type.is_pointer &&
-		(!!status.structs.find(
-			(s) => s.name === node.return_type.name && !s.is_simple_type && !s.is_class,
+		(!!structs_named(status.structs, node.return_type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		) ||
 			get_enum_sret_size(node.return_type.name, status) !== undefined);
 	// A nullable SCALAR return (`out int?`) also rides the x8 sret buffer:
@@ -655,8 +656,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			// slot that the method-receiver load treats as a by-address struct
 			// (address-of instead of load), corrupting class params. See
 			// trait_dispatch / class-mv / memory-var-class-param tests.
-			const is_struct_type = !!status.structs.find(
-				(s) => s.name === param.type.name && !s.is_simple_type,
+			const is_struct_type = !!structs_named(status.structs, param.type.name).find(
+				(s) => !s.is_simple_type,
 			);
 			// A trait-typed param arrives as a pointer to the concrete struct
 			// (whose vtable lives at offset 0), so save it in a callee-saved
@@ -1113,7 +1114,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// instance, so dereference once — and save &slot separately (in a
 				// dedicated slot) for the reassignment write-back path.
 				if (param.type.is_ref) {
-					const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
+					const is_class = !!structs_named(status.structs, param.type.name).find((s) => s.is_class);
 					// A `ref` trait param is the same shape with a boxed-handle
 					// slot: save &slot for the write-back, then deref the
 					// register to the current handle (the instance pointer every
@@ -1175,7 +1176,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// pointer conventions.
 				if (!is_ref && !param.type.is_array && !param.is_variadic) {
 					const spilled_is_structish =
-						!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
+						!!structs_named(status.structs, param.type.name).find((s) => !s.is_simple_type) ||
 						!!status.traits.find((t) => t.name === param.type.name) ||
 						!!(param.type.is_array
 							? undefined
@@ -1298,8 +1299,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				!param.type.is_view &&
 				!param.type.is_array &&
 				param.type.name
-					? status.structs.find(
-							(st) => st.name === param.type.name && !st.is_simple_type && !st.is_class,
+					? structs_named(status.structs, param.type.name).find(
+							(st) => !st.is_simple_type && !st.is_class,
 						)
 					: undefined;
 			if (
@@ -1446,7 +1447,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			continue;
 		}
 		if (param.is_moved) {
-			const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
+			const is_class = !!structs_named(status.structs, param.type.name).find((s) => s.is_class);
 			// A trait-typed value is a reference to a heap instance (a pointer
 			// with a vtable), so `mv Trait` transfers ownership exactly like
 			// `mv Class`: the callee reclaims it at exit through the trait's
@@ -1623,8 +1624,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			}
 		}
 	}
-	const return_is_class = status.structs.some(
-		(s) => s.name === node.return_type.name && s.is_class,
+	const return_is_class = structs_named(status.structs, node.return_type.name).some(
+		(s) => s.is_class,
 	);
 	if (return_is_class) {
 		if (!status.heap_returning_functions) status.heap_returning_functions = new Set();
@@ -1718,7 +1719,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// strings — they may be rodata literals), then destroy the
 				// mv fields. A user `#destroy` owns the whole sequence —
 				// `<T>_destroy` is the only call (it frees fields+strings).
-				const vstruct = status.structs.find((s) => s.name === info.value_struct_destroy_name);
+				const vstruct = structs_named(status.structs, info.value_struct_destroy_name).at(0);
 				release_heap_string_fields(status, name, info.value_struct_destroy_name);
 				// A partial move (`mv p.field`) took some fields: free the rest.
 				const moved_fields = param_partial_moves(status, name);
@@ -1907,8 +1908,8 @@ function emit_ref_param_entry_dups(node: FunctionNode, status: BuildStatus) {
 		if (!(param.is_ref || param.type.is_ref)) continue;
 		const fields = dups.get(param.name);
 		if (!fields?.size) continue;
-		const struct = status.structs.find(
-			(s) => s.name === param.type.name && !s.is_simple_type && !s.is_class,
+		const struct = structs_named(status.structs, param.type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		for (const field of fields) {
 			const offset = get_field_offset(param.type.name!, field, status);

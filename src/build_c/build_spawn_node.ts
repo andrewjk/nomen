@@ -15,6 +15,7 @@ import {
 	race_runtime_decls,
 } from "../build_common/race_runtime.ts";
 import { SLOT_FREE_FIELD, SLOT_FREE_RELEASE } from "../build_common/result_slot_free.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_built_in_type } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -1783,13 +1784,13 @@ export function spawn_arg_c_types(call: FunctionCallNode, status: BuildStatus): 
 		// handle, not as its element type.
 		if (t.is_array && !t.is_view) return `struct Array_${mono_name} *`;
 		if (t.is_view) return "nomen_view";
-		const is_class = !!status.structs.find((s) => s.name === mono_name && s.is_class);
+		const is_class = !!structs_named(status.structs, mono_name).find((s) => s.is_class);
 		const is_trait = !!status.traits.find((t) => t.name === mono_name);
 		if (is_class || is_trait) return `struct ${mono_name} *`;
 		// A known VALUE struct rides by value and needs the `struct` tag
 		// (c_type's bare name is only valid for builtins).
-		const is_struct = !!status.structs.find(
-			(s) => s.name === mono_name && !s.is_simple_type && !s.is_class,
+		const is_struct = !!structs_named(status.structs, mono_name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		if (is_struct) return `struct ${mono_name}`;
 		return c_type(mono_name);
@@ -1827,7 +1828,7 @@ export function spawn_arg_types(call: FunctionCallNode, status: BuildStatus): Ty
  *  (`T`) fail this check. */
 function is_resolvable_c_type(type: { name: string }, status: BuildStatus): boolean {
 	if (is_built_in_type(type.name) || type.name === "void" || type.name === "null") return true;
-	return !!status.structs.find((s) => s.name === type.name);
+	return !!structs_named(status.structs, type.name).at(0);
 }
 
 /**

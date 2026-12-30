@@ -1,6 +1,7 @@
 import add_error from "../../add_error.ts";
 import { is_branch_expression } from "../../build_common/branching_join.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -93,8 +94,8 @@ function constraints_on(target: BaseNode, status: CheckStatus): Owed[] {
 		if (access.node_type !== "access_field") return owed;
 		const type = type_from_value_node(owner, status);
 		const struct =
-			status.structs.findLast((s) => s.name === type?.name) ??
-			status.structs.findLast((s) => s.name === mono_type_name(type)) ??
+			structs_named(status.structs, type?.name).at(-1) ??
+			structs_named(status.structs, mono_type_name(type)).at(-1) ??
 			status.traits.find((t) => t.name === type?.name);
 		const { name } = access as AccessFieldNode;
 		for (const { name: constrained, constraint } of struct?.fields ?? []) {

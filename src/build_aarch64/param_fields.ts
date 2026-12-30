@@ -2,6 +2,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import { is_fixed_array, layout_align_to, layout_type_alignment } from "../build_common/layout.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
 import type Type from "../nodes/Type.ts";
 import { mask_from_names } from "./asm_liveness.ts";
@@ -128,7 +129,7 @@ function param_field_offsets(type: Type, status: BuildStatus): string[] {
 }
 
 function collect(name: string, base: number, status: BuildStatus, out: string[]): void {
-	const struct = status.structs.find((s) => s.name === name && !s.is_simple_type);
+	const struct = structs_named(status.structs, name).find((s) => !s.is_simple_type);
 	// A struct without its header word can be as small as one field, and then
 	// storing a list element may overwrite the field.
 	if (!struct || struct.is_class || layout_header_size(struct) === 0) return;
@@ -139,7 +140,7 @@ function collect(name: string, base: number, status: BuildStatus, out: string[])
 		const size = get_type_size(type, status);
 		const value_struct =
 			!type.is_array && !type.is_ref && !type.is_view && !type.is_pointer
-				? status.structs.find((s) => s.name === type.name && !s.is_simple_type && !s.is_class)
+				? structs_named(status.structs, type.name).find((s) => !s.is_simple_type && !s.is_class)
 				: undefined;
 		const payload_enum = status.enums.some((e) => e.name === type.name && e.has_associated_data);
 		if (out.length >= MAX_FIELDS) return;

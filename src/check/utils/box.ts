@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type StructNode from "../../nodes/StructNode.ts";
 import type TraitNode from "../../nodes/TraitNode.ts";
 import type Type from "../../nodes/Type.ts";
@@ -18,7 +19,7 @@ export function is_box_referable(
 	structs: readonly StructNode[],
 ): boolean {
 	if (!type_name) return false;
-	return !!structs.find((s) => s.name === type_name)?.is_box_wrapper;
+	return !!structs_named(structs, type_name).at(0)?.is_box_wrapper;
 }
 
 /**
@@ -41,7 +42,7 @@ export function is_box_type(
 	structs: readonly StructNode[],
 ): boolean {
 	if (!type_name) return false;
-	const declared = structs.find((st) => st.name === type_name && st.is_class);
+	const declared = structs_named(structs, type_name).find((st) => st.is_class);
 	if (!declared?.is_box_wrapper) return false;
 	return declared.fields.length === 1 && declared.fields[0].name === "__value";
 }

@@ -1,4 +1,5 @@
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -222,7 +223,7 @@ function build_method_call(
 			const case_index = enum_node.cases.findIndex((c) => c.name === name);
 			if (case_index !== -1) return enum_case_value(enum_node, case_index, args, status);
 		}
-		const struct = status.structs.find((s) => s.name === target_type);
+		const struct = structs_named(status.structs, target_type).at(0);
 		if (struct) {
 			return call_with_refs(
 				status,
@@ -452,7 +453,7 @@ function build_method_call(
 
 	// A user struct method (this also covers a devirtualized trait call: the
 	// concrete method wins over the generic rendering fallback).
-	const struct = status.structs.find((s) => s.name === receiver_class);
+	const struct = structs_named(status.structs, receiver_class).at(0);
 	// Library code sits outside the function a local struct is declared in, so
 	// it reaches the struct's methods through the value.
 	if (struct && status.in_library_code && !is_file_scope(struct, status)) {

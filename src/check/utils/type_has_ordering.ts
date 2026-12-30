@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import { get_built_in_type } from "../../built_in_types.ts";
 import type StructNode from "../../nodes/StructNode.ts";
 
@@ -14,7 +15,7 @@ export default function type_has_ordering(
 ): boolean {
 	if (tables.enums.some((e) => e.name === name)) return false;
 	if (tables.bitsets.some((b) => b.name === name)) return false;
-	const struct = structs.find((s) => s.name === name);
+	const struct = structs_named(structs, name).at(0);
 	if (struct && !struct.is_simple_type) {
 		return !struct.is_class && struct.functions.some((f) => f.name === "cmp");
 	}

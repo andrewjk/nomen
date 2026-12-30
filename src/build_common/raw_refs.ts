@@ -1,5 +1,6 @@
 import type BaseNode from "../nodes/BaseNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The helper symbols a struct's raw bodies reference after substitution,
@@ -40,7 +41,7 @@ export function box_clone_refs(node: StructNode, structs: StructNode[]): StructN
 	const out: StructNode[] = [];
 	for (const sym of collect_raw_refs(node, /\b\w+_box_clone\b/g)) {
 		const name = sym.slice(0, -"_box_clone".length);
-		const mono = structs.find((s) => s.name === name && s.is_class);
+		const mono = structs_named(structs, name).find((s) => s.is_class);
 		if (mono) out.push(mono);
 	}
 	return out;

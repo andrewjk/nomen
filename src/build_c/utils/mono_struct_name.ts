@@ -1,4 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import Type from "../../nodes/Type.ts";
 import type BuildStatus from "../BuildStatus.ts";
 
@@ -17,5 +18,7 @@ import type BuildStatus from "../BuildStatus.ts";
 export default function mono_struct_name(type: Type, status: BuildStatus): string {
 	if (!type.type_args?.length) return type.name;
 	const mono_name = mono_type_name(type);
-	return status.structs.find((s) => s.name === mono_name && !s.is_generic) ? mono_name : type.name;
+	return structs_named(status.structs, mono_name).find((s) => !s.is_generic)
+		? mono_name
+		: type.name;
 }

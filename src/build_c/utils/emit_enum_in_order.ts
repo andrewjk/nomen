@@ -1,4 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import EnumNode from "../../nodes/EnumNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import TraitNode from "../../nodes/TraitNode.ts";
@@ -69,8 +70,8 @@ function emit_by_value_dep(type: Type, status: BuildStatus): void {
 		build_bitset_node(dep_bitset, status);
 		return;
 	}
-	const dep_struct = status.structs.find(
-		(s) => s.name === name && !s.is_generic && !s.is_simple_type && !s.is_class,
+	const dep_struct = structs_named(status.structs, name).find(
+		(s) => !s.is_generic && !s.is_simple_type && !s.is_class,
 	);
 	if (dep_struct) {
 		emit_struct_typedef_to_header(dep_struct, status);
@@ -174,8 +175,8 @@ export function emit_header_enum_deps(
 		const type = field.type;
 		if (type.is_ref || type.is_array || type.is_view || type.is_array_heap) continue;
 		const name = mono_type_name(type);
-		const dep = status.structs.find(
-			(n) => n.name === name && !n.is_simple_type && !n.is_generic && !n.is_class,
+		const dep = structs_named(status.structs, name).find(
+			(n) => !n.is_simple_type && !n.is_generic && !n.is_class,
 		);
 		if (dep) emit_header_enum_deps(dep, status, seen);
 	}

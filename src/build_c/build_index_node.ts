@@ -1,4 +1,5 @@
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import type Type from "../nodes/Type.ts";
 import build_node from "./build_node.ts";
@@ -14,7 +15,7 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
  */
 export function pointer_element_c_type(elem: Type, status: BuildStatus): string {
 	const name = elem.name;
-	const struct = status.structs.find((s) => s.name === name && !s.is_simple_type);
+	const struct = structs_named(status.structs, name).find((s) => !s.is_simple_type);
 	// A nested array's row element: the row's heap buffer pointer.
 	if (elem.is_array_heap) return `struct Array_${name} *`;
 	if (name === "string") return "nomen_string";

@@ -1,5 +1,6 @@
 import add_error from "../../add_error.ts";
 import { resolve_struct_type } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -54,7 +55,7 @@ interface Exit {
 const SYNCHRONISED = new Set(["Atomic", "Locked", "Mutex", "Channel", "Task", "Nursery"]);
 
 function struct_of(type: Type, status: CheckStatus): StructNode | undefined {
-	return resolve_struct_type(type, status) ?? status.structs.find((s) => s.name === type.name);
+	return resolve_struct_type(type, status) ?? structs_named(status.structs, type.name).at(0);
 }
 
 /** A type several tasks may use at once: a library lock, channel or atomic,

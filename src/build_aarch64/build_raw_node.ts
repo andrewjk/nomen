@@ -1,4 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import RawNode from "../nodes/RawNode.ts";
@@ -60,7 +61,7 @@ function get_func_label(
 	status: BuildStatus,
 ): string {
 	if (struct_name) {
-		const struct = status.structs.find((s) => s.name === struct_name);
+		const struct = structs_named(status.structs, struct_name).at(0);
 		if (struct && is_overloaded(struct, func.name)) {
 			return mangled_label(func, struct_name);
 		}
@@ -158,8 +159,8 @@ export function check_c_fallback(
 		// float bits to the d file.
 		const is_ctor = func.name === "#init" && !!struct_name;
 		const return_type = is_ctor ? "" : func.return_type?.name || "";
-		const return_struct = status.structs.find(
-			(s) => s.name === return_type && !s.is_simple_type && !s.is_class,
+		const return_struct = structs_named(status.structs, return_type).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		const enum_sret_size = get_enum_sret_size(return_type, status);
 		let sret_size: number | undefined;

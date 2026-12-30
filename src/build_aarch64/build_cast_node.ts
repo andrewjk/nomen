@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type, is_float_type } from "../built_in_types.ts";
 import { CASE_CAST_PANIC_MESSAGE } from "../check/utils/case_enum.ts";
 import CastNode from "../nodes/CastNode.ts";
@@ -229,8 +230,8 @@ function emit_narrow_to(type: string, status: BuildStatus) {
 }
 
 function build_struct_cast(node: CastNode, status: BuildStatus) {
-	const target_struct = status.structs.find(
-		(s) => s.name === node.target_type.name && !s.is_simple_type,
+	const target_struct = structs_named(status.structs, node.target_type.name).find(
+		(s) => !s.is_simple_type,
 	);
 
 	let temp_label = "";

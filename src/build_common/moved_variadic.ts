@@ -6,6 +6,7 @@ import { struct_needs_destroy } from "./destroy_analysis.ts";
 import { direct_string_fields } from "./has_string_fields.ts";
 import { mono_type_name, type StructTable } from "./mono_name.ts";
 import { moved_param_is_consumed } from "./scan_moved_param_consumed.ts";
+import { structs_named } from "./structs_named.ts";
 
 type VariadicTable = StructTable & { structs: StructNode[]; traits: TraitNode[] };
 
@@ -22,8 +23,8 @@ export function moved_variadic_elem_struct(
 	if (!param.is_variadic || !param.is_moved || param.type.is_nullable) return undefined;
 	const elem = clone_type(param.type);
 	elem.is_array = false;
-	const elem_struct = status.structs.find(
-		(s) => s.name === mono_type_name(elem) && !s.is_simple_type && !s.is_generic,
+	const elem_struct = structs_named(status.structs, mono_type_name(elem)).find(
+		(s) => !s.is_simple_type && !s.is_generic,
 	);
 	if (!elem_struct || elem_struct.is_class) return undefined;
 	if (

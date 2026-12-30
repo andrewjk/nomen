@@ -1,4 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { is_struct_type_param, structs_named } from "../../build_common/structs_named.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import {
@@ -38,7 +39,7 @@ export function mv_type_error(type: Type, status: CheckStatus): string | undefin
 	// monomorphization (when a generic is instantiated with a non-mv type,
 	// mv silently becomes a no-op).
 	if (status.type_params.includes(type.name)) return undefined;
-	if (status.structs.some((s) => s.type_params.includes(type.name))) return undefined;
+	if (is_struct_type_param(status.structs, type.name)) return undefined;
 	return `mv is only allowed for class, trait, mv struct or mv enum types, not '${type.name}'`;
 }
 
@@ -57,16 +58,15 @@ export function slot_requires_mv(type: Type, status: CheckStatus): boolean {
 	if (!type.name || type.name === "func") return false;
 	if (type.is_ref || type.is_view || type.is_array) return false;
 	if (status.type_params.includes(type.name)) return false;
-	if (status.structs.some((s) => s.type_params.includes(type.name))) return false;
+	if (is_struct_type_param(status.structs, type.name)) return false;
 	// A generic instantiation whose ARGUMENTS are still parameters
 	// (`Buffer<T>` inferred inside a generic body) is param-dependent too —
 	// the head type may be a declared-mv struct while the substituted
 	// element decides what the slot actually owns — so it stays implicit
 	// like a bare param.
-	const params = new Set(status.type_params);
-	for (const s of status.structs) for (const p of s.type_params) params.add(p);
 	const has_param = (t: Type): boolean => {
-		if (t.name && params.has(t.name)) return true;
+		if (t.name && status.type_params.includes(t.name)) return true;
+		if (t.name && is_struct_type_param(status.structs, t.name)) return true;
 		return !!t.type_args?.some(has_param);
 	};
 	if (has_param(type)) return false;
@@ -94,7 +94,7 @@ export function declares_mv_shallow(type: Type, status: CheckStatus): boolean {
 	const candidates = [type.name];
 	if (type.type_args?.length) candidates.push(mono_type_name(type));
 	for (const name of candidates) {
-		const s = status.structs.find((x) => x.name === name && !x.is_simple_type);
+		const s = structs_named(status.structs, name).find((x) => !x.is_simple_type);
 		if (s?.is_owning) return true;
 	}
 	// Not registered yet: the library's declared-ownership bit answers for

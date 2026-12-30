@@ -1,4 +1,5 @@
 import { collect_expression_branch_values } from "../../build_common/string_return_analysis.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -28,7 +29,7 @@ export function is_trait_type(name: string | undefined, status: CheckStatus): bo
 /** Whether `name` is a declared VALUE struct (non-class, non-simple). */
 export function is_value_struct(name: string | undefined, status: CheckStatus): boolean {
 	if (!name) return false;
-	const s = status.structs.find((st) => st.name === name);
+	const s = structs_named(status.structs, name).at(0);
 	return !!s && !s.is_class && !s.is_simple_type;
 }
 
@@ -38,7 +39,7 @@ export function conforms_to_trait(
 	trait_name: string,
 	status: CheckStatus,
 ): boolean {
-	const s = status.structs.find((st) => st.name === struct_name);
+	const s = structs_named(status.structs, struct_name).at(0);
 	return !!s && s.traits.includes(trait_name);
 }
 

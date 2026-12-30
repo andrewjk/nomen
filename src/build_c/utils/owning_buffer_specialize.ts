@@ -11,6 +11,7 @@ import {
 } from "../../build_common/destroy_analysis.ts";
 import { has_string_fields, owns_strings_uniformly } from "../../build_common/has_string_fields.ts";
 import { resolve_struct_type } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type EnumNode from "../../nodes/EnumNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
@@ -54,8 +55,8 @@ export function owning_buffer_element(
 ): StructNode | undefined {
 	if (!node.name.startsWith("Buffer_")) return undefined;
 	const elem_name = node.name.substring("Buffer_".length);
-	const elem = status.structs.find(
-		(s) => s.name === elem_name && !s.is_simple_type && !s.is_generic,
+	const elem = structs_named(status.structs, elem_name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
 	);
 	if (!elem || elem.is_class) return undefined;
 	// Only own-string-field value structs need specialization. A struct with
@@ -817,7 +818,7 @@ function emit_displaced_enum_reclaim(
 /** The C-side payload reference check (mirrors the enum reclaim's shape). */
 function payload_is_reference(type: { name: string }, status: BuildStatus): boolean {
 	return (
-		status.structs.some((s) => s.name === type.name && s.is_class) ||
+		structs_named(status.structs, type.name).some((s) => s.is_class) ||
 		status.traits.some((t) => t.name === type.name)
 	);
 }
@@ -961,8 +962,8 @@ function emit_take_over_fields(
 			status.code += `${dst}.${field.name} = ${src_new}.${field.name};\n`;
 			status.code += `}\n`;
 		} else if (field.type.name && !field.type.is_array) {
-			const field_struct = status.structs.find(
-				(s) => s.name === field.type.name && !s.is_simple_type && !s.is_generic,
+			const field_struct = structs_named(status.structs, field.type.name).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			if (field_struct && !field_struct.is_class && struct_needs_destroy(field_struct, status)) {
 				emit_take_over_fields(
@@ -990,8 +991,8 @@ function emit_take_over_fields(
  */
 export function emit_trivial_struct_modify_T(node: StructNode, status: BuildStatus): boolean {
 	const elem_name = node.name.substring("Buffer_".length);
-	const elem = status.structs.find(
-		(s) => s.name === elem_name && !s.is_simple_type && !s.is_generic,
+	const elem = structs_named(status.structs, elem_name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
 	);
 	if (!elem || elem.is_class || elem.is_generic) return false;
 	if (has_owning_fields(elem, status)) return false;

@@ -9,6 +9,7 @@ import {
 	is_owned_string_branch_value,
 	takes_temp,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import LetNode from "../nodes/LetNode.ts";
 import type NullAccessNode from "../nodes/NullAccessNode.ts";
@@ -205,8 +206,8 @@ function is_stored_by_value(type: Type | undefined, status: BuildStatus): boolea
 	if (!type?.name || type.is_array || type.is_view || type.is_pointer) return false;
 	const name = mono_type_name(type);
 	return (
-		status.structs.some(
-			(s) => s.name === name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		structs_named(status.structs, name).some(
+			(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 		) || status.enums.some((e) => e.name === name && !!e.has_associated_data)
 	);
 }

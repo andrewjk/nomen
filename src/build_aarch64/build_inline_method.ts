@@ -1,4 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_float_type } from "../built_in_types.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
@@ -34,7 +35,7 @@ function is_by_value_var_param(param: ParameterNode, status: BuildStatus): boole
 	const t = param.type;
 	if (!t || t.is_ref || t.is_array || t.is_nullable || t.is_view) return false;
 	if (t.name === "string") return false;
-	if (status.structs.find((s) => s.name === t.name && !s.is_simple_type)) return false;
+	if (structs_named(status.structs, t.name).find((s) => !s.is_simple_type)) return false;
 	if (status.traits.find((tr) => tr.name === t.name)) return false;
 	if (status.enums.find((e) => e.name === t.name && e.has_associated_data)) return false;
 	return true;
@@ -466,7 +467,7 @@ export default function build_inline_method(
 		// body reads as a value, so it stays in the callee-saved register path
 		// (don't exclude it — see build_function_node for the full rationale).
 		const is_struct_type =
-			!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
+			!!structs_named(status.structs, param.type.name).find((s) => !s.is_simple_type) ||
 			!!(param.type.is_array
 				? undefined
 				: status.enums.find((e) => e.name === param.type.name && e.has_associated_data));
@@ -525,8 +526,8 @@ export default function build_inline_method(
 	const return_struct =
 		!func.return_type?.is_array &&
 		!func.return_type?.is_pointer &&
-		(!!status.structs.find(
-			(s) => s.name === func.return_type?.name && !s.is_simple_type && !s.is_class,
+		(!!structs_named(status.structs, func.return_type?.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		) ||
 			get_enum_sret_size(func.return_type?.name, status) !== undefined);
 	if (return_struct) {
@@ -824,8 +825,8 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 			homed_slots.push(home_by_value_var_param(param, param_regs[i], status, inline_reloads));
 			continue;
 		}
-		const is_struct_type = !!status.structs.find(
-			(s) => s.name === param.type.name && !s.is_simple_type,
+		const is_struct_type = !!structs_named(status.structs, param.type.name).find(
+			(s) => !s.is_simple_type,
 		);
 		if (is_struct_type && callee_idx < callee_saved.length) {
 			const saved_reg = callee_saved[callee_idx++];
@@ -877,8 +878,8 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	const return_struct =
 		!func.return_type?.is_array &&
 		!func.return_type?.is_pointer &&
-		(!!status.structs.find(
-			(s) => s.name === func.return_type?.name && !s.is_simple_type && !s.is_class,
+		(!!structs_named(status.structs, func.return_type?.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		) ||
 			get_enum_sret_size(func.return_type?.name, status) !== undefined);
 	if (return_struct) {

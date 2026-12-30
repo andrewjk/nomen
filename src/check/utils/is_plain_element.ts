@@ -1,6 +1,7 @@
 import { struct_needs_destroy } from "../../build_common/destroy_analysis.ts";
 import type { StructTable } from "../../build_common/mono_name.ts";
 import type { NullableTypeTables } from "../../build_common/nullable_scalar.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { get_built_in_type } from "../../built_in_types.ts";
 import type StructNode from "../../nodes/StructNode.ts";
 import type Type from "../../nodes/Type.ts";
@@ -39,7 +40,7 @@ export default function is_plain_element(
 ): boolean {
 	const kind = get_built_in_type(type)?.kind;
 	if (kind === "int" || kind === "float" || kind === "bool" || kind === "char") return true;
-	const st = structs.find((s) => s.name === type);
+	const st = structs_named(structs, type).at(0);
 	if (!st || st.is_class || st.is_generic || st.is_simple_type) return false;
 	if (st.fields.length === 0) return false;
 	if (!st.fields.every((f) => f.type && is_plain_scalar(f.type))) return false;

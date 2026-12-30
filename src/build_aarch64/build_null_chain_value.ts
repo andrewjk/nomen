@@ -1,6 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import flatten_null_chain, { chain_value_type } from "../build_common/null_chain.ts";
 import { is_producer_call } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -44,14 +45,14 @@ export function emit_null_chain_value_a64(
 	dest: NullChainDest,
 ): void {
 	const flat = flatten_null_chain(node, (t, f) => {
-		const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+		const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 		return st?.fields.find((fld) => fld.name === f)?.type;
 	});
 	if (!flat) return;
 	const t = chain_value_type(node);
 	const is_str = t?.name === "string" && !t.is_view;
 	const struct_name = t?.name
-		? status.structs.find((st) => st.name === t.name && !st.is_simple_type && !st.is_class)
+		? structs_named(status.structs, t.name).find((st) => !st.is_simple_type && !st.is_class)
 			? t.name
 			: undefined
 		: undefined;

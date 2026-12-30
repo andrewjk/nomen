@@ -3,6 +3,7 @@ import {
 	call_returns_borrow,
 	collect_expression_branch_values,
 } from "../../build_common/string_return_analysis.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -99,7 +100,7 @@ export function check_param_aliasing(
 		// A string array frees an element it replaces, as a struct frees a field.
 		// A string is freed when the callee replaces it.
 		const owns =
-			name === "string" || status.structs.some((s) => s.name === name && !s.is_simple_type);
+			name === "string" || structs_named(status.structs, name).some((s) => !s.is_simple_type);
 		if (owns) passed.push({ param, place, start });
 	};
 	// What a struct's `view` fields point into is lent along with it.

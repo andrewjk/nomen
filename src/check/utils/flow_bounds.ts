@@ -1,4 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { is_float_type, is_int_type, is_scalar_type } from "../../built_in_types.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -2755,13 +2756,11 @@ export function find_struct(
 ): StructLike | undefined {
 	if (!type) return undefined;
 	return (
-		(type.is_array ? status.structs.find((s) => s.name === "Array") : undefined) ??
-		status.structs.find((s) => s.name === type.name) ??
+		(type.is_array ? structs_named(status.structs, "Array").at(0) : undefined) ??
+		structs_named(status.structs, type.name).at(0) ??
 		// (Its fields' constraints hold for every type that conforms.)
 		status.traits.find((t) => t.name === type.name) ??
-		(type.type_args?.length
-			? status.structs.find((s) => s.name === mono_type_name(type))
-			: undefined)
+		(type.type_args?.length ? structs_named(status.structs, mono_type_name(type)).at(0) : undefined)
 	);
 }
 
@@ -2976,7 +2975,7 @@ export function field_at_path(
 		// `Array<T>` is lowered to an array-kind type of T (`int[]`): its
 		// fields are Array's, whatever the element.
 		if (t.is_array) {
-			const array = status.structs.find((s) => s.name === "Array");
+			const array = structs_named(status.structs, "Array").at(0);
 			if (!array || i !== parts.length - 1) return undefined;
 			return array.fields.find((f) => f.name === parts[i]) ?? null;
 		}
@@ -3553,8 +3552,8 @@ export function returned_field_of(access: AccessNode, status: CheckStatus): stri
 	const target_type = type_from_value_node(access.target, status);
 	if (!target_type?.name || target_type.is_array) return undefined;
 	const struct =
-		status.structs.find((s) => s.name === target_type.name) ??
-		status.structs.find((s) => s.name === mono_type_name(target_type));
+		structs_named(status.structs, target_type.name).at(0) ??
+		structs_named(status.structs, mono_type_name(target_type)).at(0);
 	const func = struct?.functions.find(
 		(f) =>
 			f.name === call.name &&

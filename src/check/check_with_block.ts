@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -82,7 +83,7 @@ export default function check_with_block(
 		return;
 	}
 
-	const struct = status.structs.find((s) => s.name === name);
+	const struct = structs_named(status.structs, name).at(0);
 	const element = struct?.source_type_args?.[0] ?? t.type_args?.[0];
 	if (!element?.name) return;
 	const element_name = mono_type_name(element);
@@ -106,8 +107,8 @@ function place_type(node: BaseNode, status: CheckStatus): Type | undefined {
 	if (!owner?.name) return undefined;
 	const owner_name = mono_type_name(owner);
 	const struct =
-		status.structs.find((s) => s.name === owner_name) ??
-		status.structs.find((s) => s.name === owner.name);
+		structs_named(status.structs, owner_name).at(0) ??
+		structs_named(status.structs, owner.name).at(0);
 	const field = struct?.fields.find((f) => f.name === access.access.name);
 	return field?.type;
 }

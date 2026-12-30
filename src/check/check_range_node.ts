@@ -7,6 +7,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
+import { functions_named } from "./utils/functions_named.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 
 export default function check_range_node(range: RangeNode, status: CheckStatus): boolean {
@@ -62,7 +63,7 @@ export default function check_range_node(range: RangeNode, status: CheckStatus):
 			right_type.name === "int" &&
 			status.arch !== "js" &&
 			(range.is_array_value || is_array_value_context(status)) &&
-			status.functions.some((f) => f.name === "range_array")
+			functions_named(status, "range_array").length > 0
 		) {
 			// A runtime-bound range used as an array VALUE (`return lo .. hi`,
 			// `const b = lo .. n`): no backend can lay it out as a literal, so

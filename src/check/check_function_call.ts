@@ -13,6 +13,7 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import built_in_types, { is_int_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -96,6 +97,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
+import { functions_named } from "./utils/functions_named.ts";
 import {
 	stamp_null_wrapper,
 	take_lambda_param_types,
@@ -225,7 +227,9 @@ function struct_has_string_fields(node: StructNode, status: CheckStatus): boolea
 		if (field.type.is_ref) continue;
 		if (field.type.name === "string" && !field.type.is_array) return true;
 		const field_struct = field.type.name
-			? status.structs.find((s) => s.name === field.type.name && !s.is_simple_type && !s.is_generic)
+			? structs_named(status.structs, field.type.name).find(
+					(s) => !s.is_simple_type && !s.is_generic,
+				)
 			: undefined;
 		if (field_struct && !field_struct.is_class && struct_has_string_fields(field_struct, status))
 			return true;
@@ -258,7 +262,7 @@ function is_heap_array_var_copy(
 	// and is forwarded directly — only a raw stack-array var (plain `is_array`
 	// with a compile-time `length`) needs a copy.
 	if (!param_type.is_array || !param_type.length || param_type.is_array_heap) return false;
-	const elem_struct = status.structs.find((s) => s.name === param_type.name);
+	const elem_struct = structs_named(status.structs, param_type.name).at(0);
 	if (elem_struct?.is_class) return false;
 	if (elem_struct && !elem_struct.is_simple_type && struct_has_string_fields(elem_struct, status))
 		return false;
@@ -376,7 +380,7 @@ function in_place_receiver_ok(
 			return false;
 		}
 		const hop_mono = mono_type_name(hop_type);
-		const hop_struct = status.structs.find((s) => s.name === hop_mono);
+		const hop_struct = structs_named(status.structs, hop_mono).at(0);
 		if (!hop_struct || hop_struct.is_simple_type || hop_struct.is_generic) return false;
 		if (hop_type.is_nullable && !hop_struct.is_class) return false;
 	}
@@ -507,7 +511,7 @@ export default function check_function_call(
 				// Constructing a struct checks the STRUCT's visibility: `Foo()`
 				// names the type as much as the constructor.
 				const struct_name = target_type?.name || func.return_type.name;
-				const struct = status.structs.find((s) => s.name === struct_name);
+				const struct = structs_named(status.structs, struct_name).at(0);
 				const struct_ns = struct ? decl_namespace(struct) : undefined;
 				const struct_vis = (struct?.visibility ?? "pub") as "pub" | "private" | "internal";
 				if (
@@ -789,8 +793,8 @@ export default function check_function_call(
 			!func_param.type.is_ref &&
 			!func_param.type.is_array
 		) {
-			const s = status.structs.find(
-				(st) => st.name === func_param.type.name && !st.is_class && !st.is_simple_type,
+			const s = structs_named(status.structs, func_param.type.name).find(
+				(st) => !st.is_class && !st.is_simple_type,
 			);
 			if (s || is_nullable_scalar_type(func_param.type, status)) {
 				if (!node.nullable_param_indices) node.nullable_param_indices = [];
@@ -970,7 +974,7 @@ export default function check_function_call(
 		// constructor (CLOSURE.md Phase 2c). Class func fields own it via
 		// `<Class>_destroy`.
 		if (func_param && func.name === "#init" && value_owns_closure(param, status)) {
-			const ctor_struct = status.structs.find((s) => s.name === node.name);
+			const ctor_struct = structs_named(status.structs, node.name).at(0);
 			// An OWNING struct is move-only — the descriptor moves with the
 			// struct and is never shared — so a capturing closure in its func
 			// field is sound. Only a COPYABLE value struct shares descriptors.
@@ -1006,8 +1010,8 @@ export default function check_function_call(
 			(param as ValueNode).value === "null"
 		) {
 			const s = func_param.type.name
-				? status.structs.find(
-						(st) => st.name === func_param.type.name && !st.is_class && !st.is_simple_type,
+				? structs_named(status.structs, func_param.type.name).find(
+						(st) => !st.is_class && !st.is_simple_type,
 					)
 				: undefined;
 			if (s || func_param.type.name === "string") {
@@ -1133,8 +1137,8 @@ export default function check_function_call(
 			func_param.type.name &&
 			!is_owning_struct_type_requiring_move(func_param.type, status)
 		) {
-			const owned_struct = status.structs.find(
-				(st) => st.name === func_param.type.name && !st.is_simple_type && !st.is_class,
+			const owned_struct = structs_named(status.structs, func_param.type.name).find(
+				(st) => !st.is_simple_type && !st.is_class,
 			);
 			if (
 				owned_struct &&
@@ -1273,7 +1277,7 @@ export default function check_function_call(
 			if (access.access.node_type === "access_field") {
 				const field_access = access.access as AccessFieldNode;
 				const target_type = type_from_value_node(access.target, status);
-				const struct = status.structs.findLast((s) => s.name === target_type.name);
+				const struct = structs_named(status.structs, target_type.name).at(-1);
 				const field = struct?.fields.find((f) => f.name === field_access.name);
 				if (field?.declaration === "const" && !field.is_view_keyword) {
 					add_error(
@@ -1372,7 +1376,7 @@ export default function check_function_call(
 			const arg_is_stack_array_var =
 				param.node_type === "value" && !param_type.is_view && !!param_type.length;
 			const arg_is_literal = param.node_type === "array" || param.node_type === "range";
-			const elem_struct = status.structs.find((s) => s.name === param_type.name);
+			const elem_struct = structs_named(status.structs, param_type.name).at(0);
 			// The element as written (`string?` for a nullable-element slot).
 			const elem_shown = type_name(param_type).replace(/^Array<(.*)>\??$/, "$1");
 			if (func_param.type.is_ref && (arg_is_stack_array_var || arg_is_literal)) {
@@ -1787,8 +1791,8 @@ export default function check_function_call(
 		// replaces the source in scope, so the mv is sound even when the
 		// lvalue reads as a borrow (e.g. `dst.push(mv src.field swap fresh)`).
 		const param_struct = func_param.type.name
-			? status.structs.find(
-					(s) => s.name === func_param.type.name && !s.is_simple_type && !s.is_generic,
+			? structs_named(status.structs, func_param.type.name).find(
+					(s) => !s.is_simple_type && !s.is_generic,
 				)
 			: undefined;
 		const param_takes_ownership =
@@ -1908,7 +1912,7 @@ export default function check_function_call(
 			!arg_is_func_binding &&
 			!(param as unknown as { resolved_function?: unknown }).resolved_function
 		) {
-			const named = status.functions.findLast((f) => f.name === param_value);
+			const named = functions_named(status, param_value).at(-1);
 			if (named) {
 				(param as unknown as { resolved_function?: unknown }).resolved_function = named;
 				demand_body(named);
@@ -2105,8 +2109,8 @@ export default function check_function_call(
 			conforms_to(target_type?.name, "Appendable", status) &&
 			!!push_bump_field &&
 			// The bumped count is one of the container's own fields.
-			!!status.structs
-				.find((s) => s.name === target_type?.name)
+			!!structs_named(status.structs, target_type?.name)
+				.at(0)
 				?.fields.some((f) => f.name === push_bump_field) &&
 			// Statement position: push is void, but the emission is a
 			// multi-statement splice — only a bare statement hosts it.
@@ -2132,7 +2136,7 @@ export default function check_function_call(
 		// the same accepted window the push splice opened for aliased
 		// re-entry through a bare-value argument.
 		const in_place_store_struct = target_type?.name
-			? status.structs.find((s) => s.name === target_type?.name)
+			? structs_named(status.structs, target_type?.name).at(0)
 			: undefined;
 		// An `Array<T>` receiver (`Array.with(...)` results, array literals,
 		// and `T[N]` locals) parses to the ELEMENT type with `is_array` — there
@@ -2161,8 +2165,8 @@ export default function check_function_call(
 		// `set_slot_ptr` borrows the key and copies it in, where `set` takes a
 		// struct key over from its `mv` argument: a struct key goes through `set`.
 		const key_type = func.params[1]?.type.name;
-		const struct_key = status.structs.some(
-			(s) => s.name === key_type && !s.is_simple_type && !s.is_class,
+		const struct_key = structs_named(status.structs, key_type).some(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		const in_place_store_kind: "slot_ptr" | "set_slot_ptr" | undefined =
 			(in_place_store_is_array ? func.name === "set" : true) &&
@@ -2208,8 +2212,8 @@ export default function check_function_call(
 		// excluded: `in_place_element_ok` never admits a generic element, so
 		// a generic-body ctor has no in-place destination to match.
 		const ctor_shape_struct = (call: FunctionCallNode): StructNode | undefined =>
-			status.structs.find(
-				(s) => s.name === call.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+			structs_named(status.structs, call.name).find(
+				(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 			);
 		const in_place_call_ok = (call: FunctionCallNode | undefined): boolean =>
 			!!call &&
@@ -2226,20 +2230,20 @@ export default function check_function_call(
 			// at the move, an in-place construction would store them raw.
 			!(
 				call.name.startsWith("_Tuple_") &&
-				status.structs
-					.find((s) => s.name === call.name)
+				structs_named(status.structs, call.name)
+					.at(0)
 					?.fields.some((f) => f.type.name === "string")
 			) &&
 			// Non-ctor callees keep the struct-name exclusion; a ctor of the
 			// element type is the sanctioned shape (its result type IS the
 			// element type — checker-enforced by the param match above).
-			(!status.structs.find((s) => s.name === call.name) || !!ctor_shape_struct(call)) &&
+			(!structs_named(status.structs, call.name).at(0) || !!ctor_shape_struct(call)) &&
 			call.params.every((a) => in_place_arg_tree_ok(a, status.structs)) &&
 			// String or value-struct elements own heap bytes a temp would have
 			// freed at scope exit — the classes the guarantee is for.
 			(param_type.name === "string" ||
-				!!status.structs.find(
-					(s) => s.name === param_type.name && !s.is_simple_type && !s.is_class,
+				!!structs_named(status.structs, param_type.name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				));
 		const in_place_push =
 			in_place_container &&
@@ -2393,8 +2397,8 @@ export default function check_function_call(
 			param_type.name === func_param.type.name &&
 			!param_type.is_nullable &&
 			!param_type.is_array &&
-			!!status.structs.find(
-				(s) => s.name === func_param.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+			!!structs_named(status.structs, func_param.type.name).find(
+				(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 			) &&
 			in_place_call_ok(param as FunctionCallNode) &&
 			!node.swap_params?.has(i);
@@ -2991,7 +2995,7 @@ function is_library_regex_func(func: FunctionNode, status: CheckStatus): boolean
 	if (scope && scope.node_type === "struct" && scope.is_library && scope.name === "Regex") {
 		return true;
 	}
-	const regex_struct = status.structs.find((s) => s.is_library && s.name === "Regex");
+	const regex_struct = structs_named(status.structs, "Regex").find((s) => s.is_library);
 	return !!regex_struct && regex_struct.functions.includes(func);
 }
 
@@ -3163,8 +3167,8 @@ function place_holds_null(arg: BaseNode, status: CheckStatus): boolean {
 	if (access.access.node_type !== "access_field") return true;
 	const field_name = (access.access as AccessFieldNode).name;
 	const owner = mono_type_name(type_from_value_node(access.target, status));
-	const field = status.structs
-		.findLast((s) => s.name === owner)
+	const field = structs_named(status.structs, owner)
+		.at(-1)
 		?.fields.find((f) => f.name === field_name);
 	return !field || !!field.type.is_nullable;
 }

@@ -34,7 +34,8 @@ export function set_prune_c_functions_enabled(on: boolean): void {
 const NAME_RE = /[A-Za-z_]\w*/g;
 // String and character literals and comments, so their braces and
 // semicolons don't move the depth count.
-const LITERAL_RE = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+const LITERAL_RE =
+	/"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 const HEADER_RE = /^[A-Za-z_][\w \t*]*\(.*\)\s*$/;
 const TABLE_RE = /^void \*(_\w+_(?:traits|funcs))\[\] = \{.*\};$/;
 const PROTOTYPE_RE = /^[A-Za-z_][\w \t*]*\b[A-Za-z_]\w*\s*\(.*\)\s*;$/;

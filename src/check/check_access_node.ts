@@ -3,6 +3,7 @@ import { element_copy_struct } from "../build_common/element_copy.ts";
 import { mono_type_name, type_arg_needs_wrapper } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import built_in_types, { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -65,6 +66,7 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
+import { functions_named } from "./utils/functions_named.ts";
 import {
 	nullable_slot_element,
 	unwrap_generic_access,
@@ -164,7 +166,7 @@ function forward_wrapper_access(node: AccessNode, status: CheckStatus): void {
 	const inner = WRAPPED.get(type.name);
 	if (!inner) return;
 	const name = (node.access as AccessFieldNode | AccessFunctionCallNode).name;
-	const wrapper = status.structs.find((s) => s.name === type.name);
+	const wrapper = structs_named(status.structs, type.name).at(0);
 	if (!wrapper || name === "value") return;
 	if (wrapper.fields.some((f) => f.name === name)) return;
 	if (wrapper.functions.some((f) => f.name === name)) return;
@@ -280,7 +282,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 	) {
 		const call = node.access as AccessFunctionCallNode;
 		const fname = enum_method_name(target_type.name, call.name);
-		if (status.functions.some((f) => f.name === fname)) {
+		if (functions_named(status, fname).length > 0) {
 			const rewritten = new FunctionCallNode(node.start, fname, undefined, [
 				node.target,
 				...call.params,
@@ -453,8 +455,8 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 	// the result's `view` fields point into it.
 	if (makes_string(node.target, target_type) && node.access.node_type === "access_func") {
 		const { name } = node.access as AccessFunctionCallNode;
-		const func = status.structs
-			.find((s) => s.name === "string")
+		const func = structs_named(status.structs, "string")
+			.at(0)
 			?.functions.find((f) => f.name === name);
 		const result = func?.return_type;
 		if (result?.name && !result.is_view && struct_has_view_fields(result.name, status)) {
@@ -602,7 +604,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			// Struct/class or tuple: if the target has a field matching the
 			// binding name, treat it as named field access; otherwise rewrite
 			// to the tuple's positional `._i` field.
-			const struct = status.structs.find((s) => s.name === target_type.name);
+			const struct = structs_named(status.structs, target_type.name).at(0);
 			const has_named_field = !!struct?.fields.find((f) => f.name === af.name);
 			if (has_named_field) {
 				af.is_destructure = undefined;
@@ -672,7 +674,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		target_type.name !== "char"
 	) {
 		const field_name = (node.access as AccessFieldNode).name;
-		const elem_struct = status.structs.findLast((s) => s.name === target_type.name);
+		const elem_struct = structs_named(status.structs, target_type.name).at(-1);
 		if (elem_struct?.fields.some((f) => f.name === field_name)) {
 			const base = expr_to_string(node.target) || "the view";
 			add_error(
@@ -821,7 +823,7 @@ function rewrite_consuming_call(
 	if (consumed_calls.has(call)) return undefined;
 	const struct =
 		(target_type.type_args?.length ? materialize_mono_struct(target_type, status) : undefined) ??
-		status.structs.find((s) => s.name === target_type.name);
+		structs_named(status.structs, target_type.name).at(0);
 	const named = struct?.functions.filter((f) => f.name === call.name) ?? [];
 	if (!named.length || !named.every((f) => f.consumes_self)) return undefined;
 	const target = node.target;
@@ -885,15 +887,15 @@ const consumed_calls = new WeakSet<AccessFunctionCallNode>();
 
 function materialize_mono_struct(type: Type, status: CheckStatus): StructNode | undefined {
 	if (!type.type_args?.length) return undefined;
-	const generic = status.structs.findLast((s) => s.name === type.name);
+	const generic = structs_named(status.structs, type.name).at(-1);
 	if (!generic?.is_generic || generic.type_params.length !== type.type_args.length) {
 		return undefined;
 	}
 	const mono_name = mono_type_name(type);
-	if (!status.structs.find((s) => s.name === mono_name)) {
+	if (!structs_named(status.structs, mono_name).at(0)) {
 		monomorphize(generic, type.type_args, status);
 	}
-	return status.structs.find((s) => s.name === mono_name);
+	return structs_named(status.structs, mono_name).at(0);
 }
 
 /**
@@ -922,7 +924,7 @@ export function begin_static_mono_requests(): () => void {
 }
 
 function ensure_static_mono(name: string, status: CheckStatus): void {
-	const generic = status.structs.findLast((s) => s.name === name);
+	const generic = structs_named(status.structs, name).at(-1);
 	if (!generic?.is_generic) return;
 	static_owner_mono(generic, status);
 }
@@ -957,7 +959,7 @@ function check_access_field_node(
 	node: AccessFieldNode,
 	status: CheckStatus,
 ): boolean {
-	let struct = status.structs.find((s) => s.name === target_type.name);
+	let struct = structs_named(status.structs, target_type.name).at(0);
 	if (struct?.is_generic && target_type.type_args?.length) {
 		struct = materialize_mono_struct(target_type, status) || struct;
 	}
@@ -971,7 +973,7 @@ function check_access_field_node(
 	}
 	if (!field) {
 		// Are we accessing a field in a struct with a trait and a default value?
-		const struct = status.structs.find((s) => s.name === target_type.name);
+		const struct = structs_named(status.structs, target_type.name).at(0);
 		if (struct) {
 			for (let trait_name of struct.traits) {
 				const trait = status.traits.find((s) => s.name === trait_name);
@@ -1081,7 +1083,7 @@ function check_access_field_node(
 		}
 	}
 	if (!field) {
-		const struct = status.structs.find((s) => s.name === target_type.name);
+		const struct = structs_named(status.structs, target_type.name).at(0);
 		const func = struct?.functions.find((f) => f.name === node.name);
 		if (func) {
 			const func_type = new Type("func");
@@ -1123,7 +1125,7 @@ function check_access_field_node(
 		// clone resolves through its mono struct (whose namespace rides the
 		// template's). Trusted (`allow_internal`) builds keep pre-scoping
 		// access.
-		const field_struct = status.structs.findLast((s) => s.name === target_type.name);
+		const field_struct = structs_named(status.structs, target_type.name).at(-1);
 		const field_ns = decl_namespace(field.scope) ?? decl_namespace(field_struct);
 		const field_vis = (field.visibility ?? "pub") as "pub" | "private" | "internal";
 		// Built-in scalar fields are language surface — never gated.
@@ -1303,7 +1305,7 @@ export function check_access_function_node(
 		node.name === "start" &&
 		(status.nursery_depth ?? 0) === 0 &&
 		!status.current_function?.is_library &&
-		status.structs.find((st) => st.name === target_type.name)?.traits.includes("Spawnable")
+		structs_named(status.structs, target_type.name).at(0)?.traits.includes("Spawnable")
 	) {
 		add_error(
 			status,
@@ -1394,7 +1396,7 @@ export function check_access_function_node(
 				return true;
 			}
 		}
-		const array_struct = status.structs.find((s) => s.name === "Array");
+		const array_struct = structs_named(status.structs, "Array").at(0);
 		if (array_struct) {
 			// Monomorphize for the element type if generic. The element keeps
 			// its own type args — `Box<Cell>[]` monomorphizes Array for
@@ -1413,7 +1415,7 @@ export function check_access_function_node(
 		}
 	} else if (target_type.name === "Array" && target.node_type === "value") {
 		// Static method call on Array (e.g. Array<int>.with(0, 3) or Array.with(0, 3))
-		const array_struct = status.structs.find((s) => s.name === "Array");
+		const array_struct = structs_named(status.structs, "Array").at(0);
 		if (array_struct && array_struct.type_params.length > 0) {
 			const type_args = (target as ValueNode).type_args;
 			// `Array<Array<int>>.with(row, n)`: the element is a ROW.
@@ -1527,7 +1529,7 @@ export function check_access_function_node(
 		}
 	}
 
-	const struct = status.structs.find((s) => s.name === effective_type.name);
+	const struct = structs_named(status.structs, effective_type.name).at(0);
 
 	let func: FunctionNode | undefined;
 	if (struct) {
@@ -1603,7 +1605,7 @@ export function check_access_function_node(
 
 	if (!func) {
 		// Are we accessing a func in a struct with a trait and a default value?
-		const struct = status.structs.find((s) => s.name === target_type.name);
+		const struct = structs_named(status.structs, target_type.name).at(0);
 		if (struct) {
 			for (let trait_name of struct.traits) {
 				const trait = status.traits.find((s) => s.name === trait_name);
@@ -1624,7 +1626,7 @@ export function check_access_function_node(
 		// against the concrete type. This gives the generic-body check the
 		// method's signature (return type) for structural type-checking.
 		const receiver_is_unresolved =
-			!status.structs.find((s) => s.name === target_type.name) &&
+			!structs_named(status.structs, target_type.name).at(0) &&
 			!status.traits.find((t) => t.name === target_type.name) &&
 			!status.enums.find((e) => e.name === target_type.name) &&
 			!status.bitsets.find((b) => b.name === target_type.name);
@@ -1721,7 +1723,7 @@ export function check_access_function_node(
 			(status.enums.find((e) => e.name === target_type.name) ||
 				status.bitsets.find((b) => b.name === target_type.name))
 		) {
-			const int_struct = status.structs.find((s) => s.name === "int");
+			const int_struct = structs_named(status.structs, "int").at(0);
 			func = int_struct?.functions.find((f) => f.name === "to_string");
 		}
 	}
@@ -1964,7 +1966,7 @@ export function check_access_function_node(
 	const eq_generic = struct?.is_generic
 		? struct
 		: struct?.generic_name
-			? status.structs.find((s) => s.name === struct.generic_name && s.is_generic)
+			? structs_named(status.structs, struct.generic_name).find((s) => s.is_generic)
 			: undefined;
 	const eq_args = struct?.is_generic ? target_type.type_args : struct?.source_type_args;
 	const eq_func = eq_generic?.functions.find(
@@ -2347,7 +2349,7 @@ export function check_access_function_node(
 				// Only a concrete struct element: a bare receiver's result
 				// (`Array.with`) is still typed on the type parameter here.
 				const name = node.type.name;
-				if (status.structs.some((s) => s.name === name && !s.is_generic)) {
+				if (structs_named(status.structs, name).some((s) => !s.is_generic)) {
 					instantiate_generic_type(heap, status);
 				}
 			}
@@ -2356,7 +2358,7 @@ export function check_access_function_node(
 				node.type = unwrapped_array_type(node.type.name);
 				const leaf_name = node.type.name;
 				for (let level: Type | undefined = node.type; level; level = level.elem) {
-					if (!status.structs.some((s) => s.name === leaf_name && !s.is_generic)) break;
+					if (!structs_named(status.structs, leaf_name).some((s) => !s.is_generic)) break;
 					const leaf = new Type(level.name);
 					leaf.is_array = true;
 					leaf.is_array_heap = true;
@@ -2535,7 +2537,7 @@ function resolve_type_from_expr(
 		if (access.access.node_type === "access_field") {
 			const target_type = resolve_type_from_expr(access.target, func, status, locals);
 			if (target_type?.name) {
-				const struct = status.structs.find((s) => s.name === target_type.name);
+				const struct = structs_named(status.structs, target_type.name).at(0);
 				const field = struct?.fields.find(
 					(f) => f.name === (access.access as AccessFieldNode).name,
 				);
@@ -2652,7 +2654,7 @@ function check_nursery_spawn(node: AccessFunctionCallNode, status: CheckStatus):
 	node.owned_return = true;
 
 	// Trigger monomorphization of Task<T> so the struct body is emitted.
-	const task_struct = status.structs.find((s) => s.name === "Task");
+	const task_struct = structs_named(status.structs, "Task").at(0);
 	if (task_struct && task_struct.type_params.length > 0) {
 		monomorphize(task_struct, [result_type_arg], status);
 	}
@@ -2836,7 +2838,7 @@ function is_integerish_name(name: string): boolean {
  * returning `Array<T>` keep their deep-copy paths.)
  */
 function returns_row_element(name: string, status: CheckStatus): boolean {
-	const array = status.structs.find((s) => s.name === "Array" && s.type_params.length === 1);
+	const array = structs_named(status.structs, "Array").find((s) => s.type_params.length === 1);
 	const elem = array?.type_params[0];
 	const func = array?.functions.find(
 		(f) => f.name === name && f.params.some((p) => p.is_self_param),
@@ -2925,7 +2927,7 @@ function listed_type_param(
 	status: CheckStatus,
 ): number | undefined {
 	const generic = struct.generic_name
-		? status.structs.find((s) => s.name === struct.generic_name && s.is_generic)
+		? structs_named(status.structs, struct.generic_name).find((s) => s.is_generic)
 		: struct;
 	const ret = generic?.functions.find((f) => f.name === name)?.return_type;
 	if (ret?.name !== "List") return undefined;

@@ -7,6 +7,7 @@ import {
 	in_place_field_path_root_struct_name,
 	in_place_receiver_path,
 } from "./in_place_push.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The ownership state of a caller slot about to be passed as a `ref string`
@@ -102,7 +103,7 @@ export function ref_string_slot_plan(
 	const walk = in_place_field_path_owners(root_struct_name, path.fields, status.structs);
 	if (!walk) return undefined;
 	const container_name = walk.owners[walk.owners.length - 1];
-	const container = status.structs.find((s) => s.name === container_name && !s.is_generic);
+	const container = structs_named(status.structs, container_name).find((s) => !s.is_generic);
 	if (!container) return undefined;
 	const access = `${path.root}.${path.fields[0]}`;
 	// A class or owning (mv) struct's string fields are uniformly heap: the

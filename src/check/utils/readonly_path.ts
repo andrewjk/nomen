@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -51,7 +52,7 @@ export function readonly_field_on_path(
 		if (access.access.node_type !== "access_field") return undefined;
 		const field_access = access.access as AccessFieldNode;
 		const target_type = type_from_value_node(access.target, status);
-		const struct = status.structs.findLast((s) => s.name === target_type.name);
+		const struct = structs_named(status.structs, target_type.name).at(-1);
 		const field = struct?.fields.find((f) => f.name === field_access.name);
 		if (field?.is_readonly && !inside_declaring_type(struct, status)) {
 			return { field: field.name, struct_name: struct!.name, start: field_access.start };

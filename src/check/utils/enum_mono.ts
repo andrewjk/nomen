@@ -1,6 +1,7 @@
 import add_error from "../../add_error.ts";
 import { in_place_arg_tree_ok } from "../../build_common/in_place_push.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -232,7 +233,7 @@ export function enforce_case_payload_ownership(
 		// enum-typed, so this is the common shape). A borrowed argument would
 		// leave two owners — a double free — so it is rejected here,
 		// mirroring mv-field stores.
-		const payload_struct = status.structs.find((s) => s.name === case_param.type.name);
+		const payload_struct = structs_named(status.structs, case_param.type.name).at(0);
 		const payload_enum = status.enums.find((e) => e.name === case_param.type.name);
 		const is_ref_payload =
 			!!payload_struct?.is_class ||
@@ -378,16 +379,16 @@ export function stamp_in_place_enum_payloads(
 		!t.is_array &&
 		!t.is_ref &&
 		!t.is_nullable &&
-		!!status.structs.find(
-			(s) => s.name === t.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		!!structs_named(status.structs, t.name).find(
+			(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 		);
 	const in_place_call_ok = (call: FunctionCallNode): boolean => {
 		// The callee's result must BE the payload value: a ctor of a
 		// value-struct payload is the sanctioned shape (its `#init` emits
 		// unconditionally); every other callee must have a body — foreign
 		// callees keep the hoisted path.
-		const payload_ctor = !!status.structs.find(
-			(s) => s.name === call.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		const payload_ctor = !!structs_named(status.structs, call.name).find(
+			(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 		);
 		if (!payload_ctor && !call.resolved_function?.has_body) return false;
 		if (call.ref_param_indices?.length) return false;

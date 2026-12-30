@@ -18,6 +18,7 @@ import { ref_string_slot_plan } from "../build_common/ref_string_slot.ts";
 import { scan_ref_string_param_writes } from "../build_common/scan_ref_string_writes.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { get_built_in_type, is_float_type } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
@@ -83,7 +84,7 @@ export function reset_temp_counter() {
 }
 
 function is_struct_type(type_name: string, status: BuildStatus): boolean {
-	return !!status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+	return !!structs_named(status.structs, type_name).find((s) => !s.is_simple_type);
 }
 
 /** Whether an argument expression's type is a VALUE struct (non-class):
@@ -93,7 +94,8 @@ function is_struct_type(type_name: string, status: BuildStatus): boolean {
 function is_value_struct_arg(node: BaseNode, status: BuildStatus): boolean {
 	const t = type_from_value_node(node);
 	return (
-		!!t?.name && !!status.structs.find((s) => s.name === t.name && !s.is_simple_type && !s.is_class)
+		!!t?.name &&
+		!!structs_named(status.structs, t.name).find((s) => !s.is_simple_type && !s.is_class)
 	);
 }
 
@@ -190,8 +192,8 @@ export function boxable_value_struct_arg(
 	// A generic conformer (`Coroutine<int>`) is its specialized struct.
 	const type_name = type?.name ? mono_type_name(type) : undefined;
 	if (!type_name) return undefined;
-	return status.structs.find(
-		(s) => s.name === type_name && !s.is_simple_type && !s.is_class && !s.is_generic,
+	return structs_named(status.structs, type_name).find(
+		(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 	);
 }
 
@@ -401,7 +403,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 		}
 	}
 
-	const is_struct = status.structs.find((s) => s.name === node.name && !s.is_simple_type);
+	const is_struct = structs_named(status.structs, node.name).find((s) => !s.is_simple_type);
 	mark_tuple_literal_move_owners(node, status, (name) => mark_local_moved_flag(status, name));
 	// A nested-function callee emits under its uniquified label (the checker
 	// stamps resolved_function on every resolved call); struct constructors
@@ -635,7 +637,9 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 				!!param_type && (param_type.is_array || param_type.is_view || param_type.is_pointer);
 			const is_value_struct =
 				!by_value &&
-				status.structs.some((s) => s.name === param_type_name && !s.is_simple_type && !s.is_class);
+				structs_named(status.structs, param_type_name).some(
+					(s) => !s.is_simple_type && !s.is_class,
+				);
 			if (node.ref_param_indices?.includes(i)) {
 				emit_address_of(param, status);
 				ensure_newline(status);
@@ -803,8 +807,8 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 			// Variadic call: pack variadic args into a stack array
 			const arr = node.params[variadic_idx] as ArrayValuesNode;
 			const elem_type_name = arr.type.name || "int";
-			const elem_struct = status.structs.find(
-				(s) => s.name === elem_type_name && !s.is_simple_type,
+			const elem_struct = structs_named(status.structs, elem_type_name).find(
+				(s) => !s.is_simple_type,
 			);
 			// A fat `string` element is a 16-byte { ptr, len } slot even
 			// though `string` has no struct node (which would size it at 8).
@@ -944,7 +948,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 					// semantics — the callee copies what it keeps), so the raw
 					// store stands there.
 					const pack_is_ctor =
-						!!status.structs.find((s) => s.name === node.name && !s.is_simple_type) ||
+						!!structs_named(status.structs, node.name).find((s) => !s.is_simple_type) ||
 						(node.mangled_name ?? node.name).endsWith("_init");
 					build_node(arr.values[j], status);
 					ensure_newline(status);
@@ -1156,8 +1160,8 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 			// implicit field-order init included).
 			const fixed_callees = (
 				node.resolved_function ??
-				status.structs
-					.find((s) => s.name === node.name && !s.is_simple_type)
+				structs_named(status.structs, node.name)
+					.find((s) => !s.is_simple_type)
 					?.functions.find((f) => f.name === "#init")
 			)?.params?.filter((p) => !p.is_self_param);
 			const fixed_callee_param_type = (i: number) => fixed_callees?.[i]?.type;
@@ -1363,7 +1367,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 									? status.variable_types?.get(ref_arg_name)?.name
 									: undefined;
 						const vs = vt_name
-							? status.structs.find((st) => st.name === vt_name && !st.is_class)
+							? structs_named(status.structs, vt_name).find((st) => !st.is_class)
 							: undefined;
 						if (vs) {
 							const cell = allocate_stack_space(status, 8);
@@ -1396,7 +1400,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 						// Trait-typed values are pointers like classes.
 						arg_is_class =
 							!!tn &&
-							(!!status.structs.find((s) => s.name === tn && s.is_class) ||
+							(!!structs_named(status.structs, tn).find((s) => s.is_class) ||
 								!!status.traits.find((t) => t.name === tn));
 					}
 					const ref_param_slot =
@@ -1511,8 +1515,8 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 							.flat()
 							.find((d) => d.name === donor);
 						const tname = decl?.type?.name ? mono_type_name(decl.type) : param_type;
-						return !!status.structs.find(
-							(st) => st.name === tname && !st.is_simple_type && !st.is_class && !st.is_generic,
+						return !!structs_named(status.structs, tname).find(
+							(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 						);
 					})()
 				) {
@@ -1582,7 +1586,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 					// the tuple as it is.
 					const donor_is_tuple_temp =
 						!!transfer_var_name &&
-						!status.structs.some((s) => s.name === node.name) &&
+						!(structs_named(status.structs, node.name).length > 0) &&
 						is_compiler_temp_name(transfer_var_name) &&
 						all_scope_frames(status)
 							.flat()
@@ -1828,7 +1832,9 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 			const word_result = !!(node.type.is_array || node.type.is_view || node.type.is_pointer);
 			const return_struct =
 				!word_result &&
-				status.structs.find((s) => s.name === node.type!.name && !s.is_simple_type && !s.is_class);
+				structs_named(status.structs, node.type!.name).find(
+					(s) => !s.is_simple_type && !s.is_class,
+				);
 			// An enum-with-data return rides the same sret convention (see
 			// build_function_node) — preset x8 with a caller-owned temp so the
 			// result blob lands in THIS frame instead of the callee's dead one.
@@ -2086,8 +2092,8 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 			!node.type.is_view &&
 			!node.type.is_pointer
 		) {
-			const return_struct = status.structs.find(
-				(s) => s.name === node.type!.name && !s.is_simple_type && !s.is_class,
+			const return_struct = structs_named(status.structs, node.type!.name).find(
+				(s) => !s.is_simple_type && !s.is_class,
 			);
 			const return_enum_size = get_enum_sret_size(node.type?.name, status);
 			// A nullable SCALAR return rides the same `_call_ret_` temp; leave
@@ -2150,8 +2156,8 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 				// pre-reclaim just handled), so the bytes that land in the
 				// destination are heap-owned and its destroy never frees a raw
 				// borrow.
-				const ctor_struct = status.structs.find(
-					(s) => s.name === node.name && !s.is_simple_type && !s.is_class,
+				const ctor_struct = structs_named(status.structs, node.name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				);
 				const owning_carrier = !!ctor_struct && owns_strings_uniformly(ctor_struct);
 				if (ctor_struct) {
@@ -2325,8 +2331,8 @@ export function emit_box_call_in_place(
  * Returns whether any did.
  */
 function own_transferred_strings(arg: BaseNode, struct_name: string, status: BuildStatus): boolean {
-	const struct = status.structs.find(
-		(st) => st.name === struct_name && !st.is_simple_type && !st.is_class && !st.is_generic,
+	const struct = structs_named(status.structs, struct_name).find(
+		(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 	);
 	const donor = arg.node_type === "value" ? (arg as ValueNode).value : undefined;
 	// An owning donor's string fields are uniformly heap: they transfer as
@@ -2416,8 +2422,8 @@ function emit_nullable_struct_arg(arg: BaseNode, type_name: string, status: Buil
  */
 function func_param_sret_size(type: Type | undefined, status: BuildStatus): number | undefined {
 	if (!type?.name || type.is_array || type.is_view || type.is_pointer) return undefined;
-	const struct = status.structs.find(
-		(s) => s.name === type.name && !s.is_simple_type && !s.is_class,
+	const struct = structs_named(status.structs, type.name).find(
+		(s) => !s.is_simple_type && !s.is_class,
 	);
 	if (struct) {
 		const size = get_struct_size(type.name, status);

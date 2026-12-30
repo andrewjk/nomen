@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
@@ -142,7 +143,7 @@ export function trait_decl_concrete_struct(
 		const concrete_name = call.type?.name;
 		if (!concrete_name || concrete_name === trait_name) return undefined;
 		if (!conforms_to_trait(concrete_name, trait_name, status)) return undefined;
-		const concrete = status.structs.find((s) => s.name === concrete_name);
+		const concrete = structs_named(status.structs, concrete_name).at(0);
 		if (!concrete || concrete.is_simple_type || concrete.is_generic) return undefined;
 		return concrete_name;
 	}
@@ -160,8 +161,8 @@ export function trait_decl_concrete_struct(
 			src_sv.type.name !== trait_name &&
 			conforms_to_trait(src_sv.type.name, trait_name, status)
 		) {
-			const donor = status.structs.find(
-				(s) => s.name === src_sv.type.name && !s.is_simple_type && !s.is_generic,
+			const donor = structs_named(status.structs, src_sv.type.name).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			if (donor && !donor.is_class) return donor.name;
 		}
@@ -196,8 +197,8 @@ export function stamp_devirtualized_trait_call(
 	const sv = status.values.findLast((v) => v.name === name && !v.is_global);
 	if (!sv?.concrete_struct) return;
 	if (trait.type_params.length > 0) return;
-	const concrete = status.structs.find(
-		(s) => s.name === sv.concrete_struct && !s.is_generic && !s.is_simple_type,
+	const concrete = structs_named(status.structs, sv.concrete_struct).find(
+		(s) => !s.is_generic && !s.is_simple_type,
 	);
 	if (!concrete) return;
 	const overrides = concrete.functions.filter((f) => f.name === node.name);

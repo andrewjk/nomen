@@ -17,6 +17,7 @@ import parse_statement from "./parse/parse_statement.ts";
 import type ParseStatus from "./parse/ParseStatus.ts";
 import lower_early_exits from "./parse/utils/lower_early_exits.ts";
 import { moved_namespace_grants, report_moved_namespace } from "./parse/utils/moved_namespace.ts";
+import { columns_between } from "./source_text.ts";
 import tokenize, { type BlockComment } from "./tokenize.ts";
 import type CompileError from "./types/CompileError.ts";
 import type ParseResult from "./types/ParseResult.ts";
@@ -991,16 +992,18 @@ function format_errors(source: string, errors: CompileError[], root: RootNode) {
 	}
 	spots.sort((a, b) => a.offset - b.offset);
 	let line = 1;
-	let lastLineStart = 0;
-	for (let i = 0, s = 0; i < source.length && s < spots.length; i++) {
-		if (source[i] === "\n") {
+	let line_start = 0;
+	let line_end = source.indexOf("\n");
+	for (const spot of spots) {
+		if (spot.offset >= source.length) break;
+		while (line_end !== -1 && line_end < spot.offset) {
 			line += 1;
-			lastLineStart = i + 1;
+			line_start = line_end + 1;
+			line_end = source.indexOf("\n", line_start);
 		}
-		while (s < spots.length && spots[s].offset === i) {
-			spots[s].set(line, i - lastLineStart + 1);
-			s += 1;
-		}
+		// A spot on the line break itself belongs to the line after it.
+		if (spot.offset === line_end) spot.set(line + 1, 0);
+		else spot.set(line, columns_between(source, line_start, spot.offset) + 1);
 	}
 
 	return errors;

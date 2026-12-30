@@ -1,5 +1,6 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import type_from_value_node from "../../build_c/utils/type_from_value_node.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { ALL_FLOAT_TYPES, SCALAR_TYPES } from "../../built_in_types.ts";
 import { mangled_label } from "../../check/utils/function_overload.ts";
 import {
@@ -810,7 +811,7 @@ function inline_call_scratch_safe(
 		type_name = status.current_struct.name;
 	}
 	if (!type_name) return false;
-	const struct = status.structs.find((s) => s.name === type_name);
+	const struct = structs_named(status.structs, type_name).at(0);
 	if (!struct) return false;
 	if (
 		owning_buffer_element_aarch64(struct, status) ||

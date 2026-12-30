@@ -2,6 +2,7 @@ import type BuildStatus from "../../build_c/BuildStatus.ts";
 import { struct_needs_destroy } from "../../build_common/destroy_analysis.ts";
 import emission_label from "../../build_common/emission_label.ts";
 import { is_nullable_scalar_type } from "../../build_common/nullable_scalar.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import { emit_free } from "./audit.ts";
@@ -41,7 +42,7 @@ export function capture_size_a64(
 	status: BuildStatus,
 ): number {
 	if (cap.type.name === "string" && !cap.type.is_view && !cap.type.is_array) return 16;
-	const elem = status.structs.find((s) => s.name === cap.type.name && !s.is_simple_type);
+	const elem = structs_named(status.structs, cap.type.name).find((s) => !s.is_simple_type);
 	if (elem && !elem.is_class) {
 		return Math.ceil(get_struct_size(cap.type.name, status) / 8) * 8;
 	}
@@ -77,7 +78,7 @@ export function emit_env_free_a64(func: FunctionNode, status: BuildStatus): stri
 		if (c.type.name === "string" && !c.type.is_view && !c.type.is_array) return true;
 		if (c.type.name === "func") return true;
 		if (status.traits.find((t) => t.name === c.type.name)) return true;
-		const elem = status.structs.find((s) => s.name === c.type.name);
+		const elem = structs_named(status.structs, c.type.name).at(0);
 		if (!elem || elem.is_simple_type) return false;
 		if (elem.is_class) return true;
 		return !!c.is_move; // mv value structs are destroyed; copies just free
@@ -97,7 +98,7 @@ export function emit_env_free_a64(func: FunctionNode, status: BuildStatus): stri
 			if (cap.type.name === "string" && !cap.type.is_view && !cap.type.is_array) return "string";
 			if (cap.type.name === "func") return "func";
 			if (status.traits.find((t) => t.name === cap.type.name)) return "trait";
-			const elem = status.structs.find((s) => s.name === cap.type.name);
+			const elem = structs_named(status.structs, cap.type.name).at(0);
 			if (elem?.is_class) return "class";
 			if (elem && !elem.is_simple_type) return "struct";
 			return "scalar";
@@ -149,7 +150,7 @@ export function emit_env_free_a64(func: FunctionNode, status: BuildStatus): stri
 			continue;
 		}
 		if (kind === "struct" && cap.is_move) {
-			const elem = status.structs.find((s) => s.name === cap.type.name && !s.is_simple_type);
+			const elem = structs_named(status.structs, cap.type.name).find((s) => !s.is_simple_type);
 			if (elem && struct_needs_destroy(elem, status)) {
 				body += `add x0, x19, #${off}\n`;
 				body += `bl ${cap.type.name}_destroy\n`;

@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import SpawnNode from "../nodes/SpawnNode.ts";
 import Type from "../nodes/Type.ts";
 import check_function_call_node, { monomorphize } from "./check_function_call_node.ts";
@@ -63,7 +64,7 @@ export default function check_spawn_node(node: SpawnNode, status: CheckStatus): 
 
 	// Trigger monomorphization of Task<T> so the struct body (Task_uint64 etc.)
 	// is added to root.statements and emitted by the build phase.
-	const task_struct = status.structs.find((s) => s.name === "Task");
+	const task_struct = structs_named(status.structs, "Task").at(0);
 	if (task_struct && task_struct.type_params.length > 0) {
 		monomorphize(task_struct, [result_type_arg], status);
 	}

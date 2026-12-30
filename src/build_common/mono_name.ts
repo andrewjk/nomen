@@ -1,6 +1,7 @@
 import { sanitize_type_name } from "../check/utils/tuple_struct.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * Whether a generic type argument is a nullable or an array, which a generic
@@ -51,12 +52,12 @@ export interface StructTable {
  * their own mono `copy` — the deep copy is as deep as the element chain.
  */
 export function is_load_deep_copy_container(name: string, table: StructTable): boolean {
-	const struct = table.structs.find((s) => s.name === name);
+	const struct = structs_named(table.structs, name).at(0);
 	if (!struct) return false;
 	const template = struct.is_generic
 		? struct
 		: struct.generic_name
-			? table.structs.find((s) => s.name === struct.generic_name && s.is_generic)
+			? structs_named(table.structs, struct.generic_name).find((s) => s.is_generic)
 			: undefined;
 	return !!template?.is_library && template.traits.includes("Copyable");
 }
@@ -95,9 +96,8 @@ export function mono_type_name(type_or_name: Type | string, type_args?: Type[]):
  * emit calls to undefined symbols (`struct List` incomplete-type errors).
  */
 export function resolve_struct_type(type: Type, table: StructTable): StructNode | undefined {
-	return table.structs.find(
-		(s) => s.name === mono_type_name(type) && !s.is_simple_type && !s.is_generic,
-	);
+	const named = structs_named(table.structs, mono_type_name(type));
+	return named.find((s) => !s.is_simple_type && !s.is_generic);
 }
 
 /**
@@ -109,7 +109,7 @@ export function resolve_struct_type(type: Type, table: StructTable): StructNode 
 export function mono_struct_name(type: Type, table: StructTable): string {
 	if (!type.type_args?.length) return type.name;
 	const mono_name = mono_type_name(type);
-	return table.structs.find((s) => s.name === mono_name && !s.is_generic) ? mono_name : type.name;
+	return structs_named(table.structs, mono_name).find((s) => !s.is_generic) ? mono_name : type.name;
 }
 
 /**

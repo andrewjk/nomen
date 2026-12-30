@@ -79,7 +79,7 @@ export function attach_doc_comments(root: RootNode, source: string): void {
 		// to an earlier declaration and would falsely leak across the
 		// concatenated library source. (A declaration's `start` can sit past
 		// its modifiers: `pub mv struct List` starts at `struct`.)
-		if (best && is_declaration_prefix(source.substring(best.end, node.start))) {
+		if (best && is_declaration_prefix(source, best.end, node.start)) {
 			node.doc = clean_doc_comment(best.raw);
 		}
 	}
@@ -99,24 +99,43 @@ const DECLARATION_MODIFIERS = new Set([
 	"checked",
 ]);
 
-function is_declaration_prefix(gap: string): boolean {
-	// Without a `//` comment or an `@attribute` nothing is stripped, so the
-	// gap's own words decide — and the first non-modifier settles it (the
-	// gap to a far-off doc comment spans whole declarations).
-	if (!gap.includes("/") && !gap.includes("@")) {
-		const re = /\S+/g;
-		let m: RegExpExecArray | null;
-		while ((m = re.exec(gap)) !== null) {
-			if (!DECLARATION_MODIFIERS.has(m[0])) return false;
+const LONGEST_MODIFIER = 8;
+
+function is_name_code(c: number): boolean {
+	return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
+}
+
+/**
+ * Whether only modifiers, attributes and line comments lie between `from` and
+ * `to`. Stops at the first other word: after the last doc comment of a long
+ * program, `from` stays put while `to` goes on to the end.
+ */
+function is_declaration_prefix(source: string, from: number, to: number): boolean {
+	let word = "";
+	let i = from;
+	while (i < to) {
+		const c = source.charCodeAt(i);
+		const next = source.charCodeAt(i + 1);
+		if (c <= 32) {
+			if (word !== "" && !DECLARATION_MODIFIERS.has(word)) return false;
+			word = "";
+			i += 1;
+		} else if (c === 47 && next === 47) {
+			while (i < to && source.charCodeAt(i) !== 10) i += 1;
+		} else if (c === 64 && is_name_code(next)) {
+			i += 1;
+			while (i < to && is_name_code(source.charCodeAt(i))) i += 1;
+			if (source.charCodeAt(i) === 40) {
+				const close = source.indexOf(")", i);
+				if (close >= 0 && close < to) i = close + 1;
+			}
+		} else {
+			word += source.slice(i, i + 1);
+			i += 1;
+			if (word.length > LONGEST_MODIFIER) return false;
 		}
-		return true;
 	}
-	const words = gap
-		.replace(/\/\/[^\n]*/g, "")
-		.replace(/@[A-Za-z_]\w*(\([^)]*\))?/g, "")
-		.split(/\s+/)
-		.filter((w) => w !== "");
-	return words.every((w) => DECLARATION_MODIFIERS.has(w));
+	return word === "" || DECLARATION_MODIFIERS.has(word);
 }
 
 // Gather every declaration node that can carry a doc comment: top-level

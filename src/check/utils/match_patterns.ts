@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -404,7 +405,7 @@ function compile_enum(rows: Row[], occs: Occ[], col: number, ctx: Ctx): BranchNo
 
 function compile_struct(rows: Row[], occs: Occ[], col: number, ctx: Ctx): BranchNode {
 	const occ = occs[col];
-	const struct = ctx.status.structs.findLast((s) => s.name === occ.type.name);
+	const struct = structs_named(ctx.status.structs, occ.type.name).at(-1);
 	if (!struct) {
 		add_error(
 			ctx.status,

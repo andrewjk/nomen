@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
@@ -33,7 +34,7 @@ export function can_hold_async_scoped(
 	if (is_func_type(type)) return true;
 	if (is_async_scoped_type(type.name, status)) return true;
 	if (type.type_args?.some((t) => can_hold_async_scoped(t, status, visited))) return true;
-	const struct = status.structs.find((s) => s.name === type.name);
+	const struct = structs_named(status.structs, type.name).at(0);
 	if (!struct || visited.has(struct.name)) return false;
 	visited.add(struct.name);
 	if (struct.source_type_args?.some((t) => can_hold_async_scoped(t, status, visited))) {

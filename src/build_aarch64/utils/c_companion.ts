@@ -15,6 +15,7 @@ import { has_flag_name, is_nullable_struct_type } from "../../build_common/nulla
 import { escape_asciz } from "../../build_common/string_escapes.ts";
 import string_literal_length from "../../build_common/string_literal_length.ts";
 import { packed_own_fields, packed_trait_extra_fields } from "../../build_common/struct_packing.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { is_overloaded, mangled_label } from "../../check/utils/function_overload.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import EnumNode from "../../nodes/EnumNode.ts";
@@ -48,7 +49,7 @@ export function companion_function_label(
 	status: BuildStatus,
 ): string {
 	if (struct_name) {
-		const struct = status.structs.find((s) => s.name === struct_name);
+		const struct = structs_named(status.structs, struct_name).at(0);
 		if (struct && is_overloaded(struct, func.name)) {
 			return mangled_label(func, struct_name);
 		}
@@ -210,7 +211,7 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 			// forward-declares it, so no ordering edge (mono-resolving the
 			// generic spelling would otherwise create a pointer-edge cycle:
 			// Node → Box<Node> → Node). Only by-VALUE members order.
-			const field_struct = status.structs.find((s) => s.name === field_type && !s.is_simple_type);
+			const field_struct = structs_named(status.structs, field_type).find((s) => !s.is_simple_type);
 			if (field_struct?.is_class) continue;
 			if (node_kind.has(field_type) && field_type !== st.name) d.add(field_type);
 		}
@@ -313,14 +314,14 @@ function nm(name: string): string {
  * typedef), everything else follows `companion_type`.
  */
 function payload_type(typeName: string, status: BuildStatus): string {
-	const struct = status.structs.find((s) => s.name === typeName);
+	const struct = structs_named(status.structs, typeName).at(0);
 	if (struct?.is_class) return `struct ${typeName} *`;
 	if (status.traits.find((t) => t.name === typeName)) return `struct ${typeName} *`;
 	return companion_type(typeName, status);
 }
 
 function companion_type(typeName: string, status: BuildStatus): string {
-	const struct = status.structs.find((s) => s.name === typeName);
+	const struct = structs_named(status.structs, typeName).at(0);
 	if (struct?.is_generic) return "void *";
 	if (struct && !struct.is_simple_type) return nm(typeName);
 	if (!struct && status.enums.find((e) => e.name === typeName)) return nm(typeName);
@@ -434,13 +435,13 @@ function generate_c_function(
 	// name that the asm `bl` targets, with the C params shifted by the
 	// leading `self` exactly as the asm caller's x0 sret slot shifts them.
 	const is_class_init =
-		func.name === "#init" && !!(struct_name && status.structs.find((s) => s.name === struct_name));
+		func.name === "#init" && !!(struct_name && structs_named(status.structs, struct_name).at(0));
 
 	// --- Build return type prefix ---
 	const return_type = is_class_init ? "void" : func.return_type?.name || "void";
 	const return_struct = is_class_init
 		? undefined
-		: status.structs.find((s) => s.name === return_type && !s.is_simple_type);
+		: structs_named(status.structs, return_type).find((s) => !s.is_simple_type);
 	// Use the mangled typedef (`nm_Foo`) for struct/enum returns; primitives pass
 	// through `companion_type` unchanged. The typedef is always in scope here
 	// (every struct/enum is defined above the function bodies).
@@ -530,7 +531,7 @@ function generate_c_function(
 	// naming the field (arbitrary default expressions would need the whole
 	// asm default-emitter family in C).
 	if (func.name === "#init" && struct_name) {
-		const ctor_struct = status.structs.find((s) => s.name === struct_name);
+		const ctor_struct = structs_named(status.structs, struct_name).at(0);
 		if (ctor_struct && !ctor_struct.is_simple_type) {
 			if (ctor_struct.traits.length > 0) {
 				// The asm symbol is `_<Struct>_traits` (.globl in vtable_data);
@@ -584,7 +585,7 @@ function generate_c_function(
 		func.name !== "#destroy" &&
 		func.name !== "#init"
 	) {
-		const struct = status.structs.find((s) => s.name === struct_name);
+		const struct = structs_named(status.structs, struct_name).at(0);
 		if (struct && !struct.is_simple_type) {
 			out += `${nm(struct_name)} _self = *self;\n`;
 		}
@@ -650,11 +651,11 @@ function emit_zero_ctor_field_default(
 	seen: Set<string>,
 ): string | undefined {
 	const resolved =
-		type_args?.length && status.structs.some((s) => s.name === mono_type_name(type_name, type_args))
+		type_args?.length && structs_named(status.structs, mono_type_name(type_name, type_args)).length
 			? mono_type_name(type_name, type_args)
 			: type_name;
 	if (!is_load_deep_copy_container(resolved, status)) return undefined;
-	const struct = status.structs.find((s) => s.name === resolved);
+	const struct = structs_named(status.structs, resolved).at(0);
 	if (!struct || struct.is_generic || struct.is_simple_type || struct.is_class) return undefined;
 	// A custom zero-arg init can run arbitrary statements — only the
 	// auto-init (all fields defaulted, no body) is provably the zero shape.
@@ -701,7 +702,7 @@ function emit_zero_ctor_field_default(
 }
 
 function generate_c_param(param: ParameterNode, status: BuildStatus): string {
-	const struct_type = status.structs.find((s) => s.name === param.type.name);
+	const struct_type = structs_named(status.structs, param.type.name).at(0);
 	const trait_type = status.traits.find((t) => t.name === param.type.name);
 	const is_struct =
 		(param.is_self_param || struct_type || trait_type) && !struct_type?.is_simple_type;

@@ -33,12 +33,11 @@ import {
 	drop_taken_temp,
 	is_producer_call,
 	is_string_borrow,
-} from "../build_common/string_return_analysis.ts";
-import {
 	collect_expression_branch_values,
 	is_owned_string_branch_value,
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { superseded_param_temp_names } from "../build_common/temp_anchor_consolidation.ts";
 import {
 	tuple_local_owned_fields,
@@ -386,8 +385,8 @@ function build_declaration(
 			// declaration path emits the heap handle (vtable at offset 0)
 			// and registers it for `<Trait>_destroy` + free at scope exit.
 			const elem_struct = var_type?.name
-				? status.structs.find(
-						(st) => st.name === var_type.name && !st.is_simple_type && !st.is_class,
+				? structs_named(status.structs, var_type.name).find(
+						(st) => !st.is_simple_type && !st.is_class,
 					)
 				: undefined;
 			if (elem_struct && status.traits.find((t) => t.name === node.type.name)) {
@@ -480,8 +479,8 @@ function build_declaration(
 				(node.value?.node_type === "access" && is_producer_call(node.value)))
 		) {
 			const tuple_call = node.value as FunctionCallNode;
-			const tuple_struct = status.structs.find(
-				(st) => st.name === node.type.name && !st.is_simple_type,
+			const tuple_struct = structs_named(status.structs, node.type.name).find(
+				(st) => !st.is_simple_type,
 			);
 			// A method's tuple result is owned like a free call's (a hoisted
 			// `_param_N = t.take()` included).
@@ -594,7 +593,7 @@ function build_declaration(
 		// A `view T` local is a (ptr, len) slice, never a `T` value.
 		const mono_struct = node.type.is_view
 			? undefined
-			: status.structs.find((s) => s.name === mono_name && !s.is_simple_type && !s.is_generic);
+			: structs_named(status.structs, mono_name).find((s) => !s.is_simple_type && !s.is_generic);
 		// (A heap `Array<Box<T>>` is named by its element: it is not a class.
 		// A fixed-length stack array of class handles keeps the class path.)
 		const is_class_type =
@@ -613,8 +612,8 @@ function build_declaration(
 			const val_type = type_from_value_node(node.value);
 			// A generic conformer (`Thread<int>`) is its specialized struct.
 			const val_name = val_type?.name ? mono_type_name(val_type) : undefined;
-			const val_struct = status.structs.find(
-				(s) => s.name === val_name && !s.is_simple_type && !s.is_generic,
+			const val_struct = structs_named(status.structs, val_name).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			if (val_struct) {
 				concrete_struct_name = val_struct.name;
@@ -645,7 +644,7 @@ function build_declaration(
 		if (
 			storage_is_trait_concrete &&
 			concrete_struct_name &&
-			status.structs.find((s) => s.name === concrete_struct_name)?.is_class
+			structs_named(status.structs, concrete_struct_name).at(0)?.is_class
 		) {
 			if (!status.class_vars) status.class_vars = new Set();
 			status.class_vars.add(node.name);
@@ -797,7 +796,7 @@ function build_declaration(
 		//     bytes are copied, and the donor loses its teardown and records
 		//     (the box owns the transferred state now).
 		if (storage_is_trait_concrete && node.value && concrete_struct_name) {
-			const concrete_struct = status.structs.find((s) => s.name === concrete_struct_name);
+			const concrete_struct = structs_named(status.structs, concrete_struct_name).at(0);
 			if (concrete_struct && !concrete_struct.is_class) {
 				if (!status.class_vars) status.class_vars = new Set();
 				status.class_vars.add(node.name);
@@ -1003,12 +1002,8 @@ function build_declaration(
 			node.is_ref_binding === true &&
 			!node.type.is_ref &&
 			(init_is_slot_load ||
-				!!status.structs.find(
-					(s) =>
-						s.name === (mono_name ?? node.type.name) &&
-						!s.is_class &&
-						!s.is_simple_type &&
-						!s.is_generic,
+				!!structs_named(status.structs, mono_name ?? node.type.name).find(
+					(s) => !s.is_class && !s.is_simple_type && !s.is_generic,
 				));
 		if ((node.type.is_ref || value_struct_ref_alias) && !node.type.is_array) {
 			// A slot-load initializer's call may carry hoisted argument temps
@@ -1120,7 +1115,7 @@ function build_declaration(
 				? type_from_value_node((node.value as AccessNode).target)
 				: undefined;
 		const move_swap_owner_struct = move_swap_owner_type?.name
-			? status.structs.find((s) => s.name === move_swap_owner_type.name && !s.is_simple_type)
+			? structs_named(status.structs, move_swap_owner_type.name).find((s) => !s.is_simple_type)
 			: undefined;
 		const is_move_swap_field_string =
 			node.type.name === "string" &&
@@ -1547,13 +1542,15 @@ function build_declaration(
 		// correct C form (`char*`, `struct Box*`, or a primitive `long`).
 		if (is_stack_array) {
 			const elem_name = node.type.name;
-			const elem_struct = status.structs.find((s) => s.name === elem_name);
+			const elem_struct = structs_named(status.structs, elem_name).at(0);
 			const elem_is_class = !!elem_struct?.is_class;
 			const elem_is_string = elem_name === "string";
 			const elem_struct_needs_destroy =
 				!elem_is_class &&
 				!elem_is_string &&
-				!!status.structs.find((s) => s.name === elem_name && !s.is_simple_type && !s.is_generic) &&
+				!!structs_named(status.structs, elem_name).find(
+					(s) => !s.is_simple_type && !s.is_generic,
+				) &&
 				struct_needs_destroy_by_name(elem_name, status);
 			if (elem_is_string || elem_is_class || elem_struct_needs_destroy) {
 				if (!status.stack_array_vars) status.stack_array_vars = new Set();
@@ -2037,10 +2034,10 @@ function build_declaration(
 					const val_type = type_from_value_node(node.value);
 					const val_value = node.value.node_type === "value" ? (node.value as ValueNode).value : "";
 					const val_is_class =
-						!!status.structs.find((s) => s.name === val_type?.name && s.is_class) ||
+						!!structs_named(status.structs, val_type?.name).find((s) => s.is_class) ||
 						!!status.class_vars?.has(val_value);
-					const decl_is_simple = !status.structs.find(
-						(s) => s.name === node.type.name && !s.is_simple_type,
+					const decl_is_simple = !structs_named(status.structs, node.type.name).find(
+						(s) => !s.is_simple_type,
 					);
 					if (val_is_class && decl_is_simple) {
 						if (status.class_vars?.has(val_value)) {
@@ -2147,8 +2144,8 @@ function build_declaration(
 				const binding_struct =
 					node.type?.is_array || node.type?.is_view
 						? undefined
-						: status.structs.find(
-								(s) => s.name === node.type?.name && !s.is_simple_type && !s.is_class,
+						: structs_named(status.structs, node.type?.name).find(
+								(s) => !s.is_simple_type && !s.is_class,
 							);
 				const init_access =
 					node.value?.node_type === "access"
@@ -2211,8 +2208,8 @@ function build_declaration(
 					? (node.value as FunctionCallNode)
 					: undefined;
 			if (override_ctor_call) {
-				const override_struct = status.structs.find(
-					(s) => s.name === node.type!.name && !s.is_simple_type && !s.is_class,
+				const override_struct = structs_named(status.structs, node.type!.name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				);
 				if (override_struct) {
 					// The ctor-init declaration is still unclosed (the override
@@ -2249,8 +2246,8 @@ function build_declaration(
 				(node.value as FunctionCallNode).name === node.type?.name &&
 				!is_normalized_struct_call(node.value, status)
 			) {
-				const ctor_struct = status.structs.find(
-					(s) => s.name === node.type!.name && !s.is_simple_type && !s.is_class,
+				const ctor_struct = structs_named(status.structs, node.type!.name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				);
 				if (ctor_struct) {
 					const overridden = new Set(
@@ -2426,7 +2423,7 @@ function register_closure_local(
  * (`T`, `struct T` for a value struct, or `struct T*` for a class element).
  */
 export function heap_elem_c_type(elem_name: string, status: BuildStatus): string {
-	const elem_struct = status.structs.find((s) => s.name === elem_name);
+	const elem_struct = structs_named(status.structs, elem_name).at(0);
 	if (elem_struct?.is_class) return `struct ${elem_name}*`;
 	if (elem_struct && !elem_struct.is_simple_type) return `struct ${elem_name}`;
 	return c_type(elem_name);
@@ -2479,7 +2476,7 @@ function owning_flagged_donor(value: BaseNode, status: BuildStatus): boolean {
 	const hit = find_decl_in_c_scopes(status, (value as ValueNode).value);
 	const innermost = status.c_scope_stack?.at(-1) ?? status.scoped_declarations;
 	if (hit?.frame === innermost) return false;
-	return !!status.structs.find((s) => s.name === name && s.is_owning && !s.is_class);
+	return !!structs_named(status.structs, name).find((s) => s.is_owning && !s.is_class);
 }
 
 /**

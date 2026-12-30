@@ -29,6 +29,7 @@ import { moved_enum, moved_enum_swap } from "../build_common/moved_enum.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { drop_taken_temp, is_string_borrow } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import {
 	tuple_local_owned_fields,
 	tuple_store_copies,
@@ -48,8 +49,8 @@ import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
-import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import { owns_its_closures } from "../nodes/DeclarationNode.ts";
+import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
@@ -66,8 +67,10 @@ import { build_constructor_params, builds_as_call } from "./build_declaration_no
 import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
-import { emit_sized_wrap, is_owned_heap_temp, load_nullable_has } from "./build_operation_node.ts";
 import {
+	emit_sized_wrap,
+	is_owned_heap_temp,
+	load_nullable_has,
 	alloc_float_tree_temp,
 	build_float_tree,
 	build_int_tree,
@@ -80,8 +83,7 @@ import {
 import { emit_typed_store } from "./build_struct_node.ts";
 import { emit_expr_from_nir } from "./emit_nir.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
-import { emit_malloc } from "./utils/audit.ts";
-import { emit_free, emit_strdup } from "./utils/audit.ts";
+import { emit_malloc, emit_free, emit_strdup } from "./utils/audit.ts";
 import {
 	all_scope_frames,
 	anchor_heap_pointer,
@@ -182,7 +184,7 @@ function field_is_struct_string(
 	const target_name = target_type.type_args?.length
 		? mono_type_name(target_type)
 		: target_type.name;
-	const target_struct = status.structs.find((s) => s.name === target_name && !s.is_simple_type);
+	const target_struct = structs_named(status.structs, target_name).find((s) => !s.is_simple_type);
 	if (!target_struct) {
 		// A TRAIT-typed receiver (`t.tag = …`): the field is trait-declared and
 		// its ownership is a per-conformer property. When any conformer is a
@@ -404,7 +406,7 @@ function deferred_field_base_reg(access: AccessNode, status: BuildStatus): strin
 
 function is_struct_type(type: Type | undefined, status: BuildStatus): boolean {
 	if (!type?.name) return false;
-	return !!status.structs.find((s) => s.name === type.name && !s.is_simple_type);
+	return !!structs_named(status.structs, type.name).find((s) => !s.is_simple_type);
 }
 
 function is_enum_with_data_type(type: Type | undefined, status: BuildStatus): boolean {
@@ -422,7 +424,7 @@ function get_self_param(node: BaseNode, status: BuildStatus): BaseNode | null {
 		const is_init = fc.name.includes("_init") || fc.name.includes("_new");
 		// A constructor call (`c = Cmd(args, 7)`) has no receiver: its first
 		// argument is borrowed, not consumed.
-		const is_ctor = status.structs.some((s) => s.name === fc.name);
+		const is_ctor = structs_named(status.structs, fc.name).length > 0;
 		if (fc.params.length > 0 && !is_init && !is_ctor) {
 			return fc.params[0];
 		}
@@ -656,14 +658,14 @@ function build_nullable_struct_assignment(
 			!is_scalar &&
 			!node.displaced_is_alias &&
 			(() => {
-				const st = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+				const st = structs_named(status.structs, type_name).find((s) => !s.is_simple_type);
 				return !!st && struct_needs_destroy(st, status);
 			})();
 		// An OWNING struct's destroy frees its string fields itself, so the
 		// recorded-field reclaim would free them a second time.
 		const destroy_frees_fields =
 			displaced_needs_destroy &&
-			!!status.structs.find((s) => s.name === type_name && !s.is_simple_type)?.is_owning;
+			!!structs_named(status.structs, type_name).find((s) => !s.is_simple_type)?.is_owning;
 		const reclaimable = has_field_records && !destroy_frees_fields;
 		const emit_displaced_destroy = () => {
 			if (!displaced_needs_destroy) return;
@@ -697,8 +699,8 @@ function build_nullable_struct_assignment(
 		const retarget_records = () => {
 			drop_heap_string_field_records(status, name);
 			if (is_normalized_struct_call(node.right_value, status)) {
-				const struct = status.structs.find(
-					(s) => s.name === type_name && !s.is_simple_type && !s.is_class,
+				const struct = structs_named(status.structs, type_name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				);
 				if (struct) {
 					if (!status.heap_string_fields) status.heap_string_fields = new Set();
@@ -946,7 +948,7 @@ function build_nullable_struct_assignment(
 			// (flag-guarded — a null field's bytes are stale) before the flag
 			// drops. The scope-exit destroy only sees the field's FINAL
 			// state, so without this the old value leaks.
-			const fst = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+			const fst = structs_named(status.structs, type_name).find((s) => !s.is_simple_type);
 			if (fst && !node.displaced_is_alias && struct_needs_destroy(fst, status)) {
 				const destroy_name = resolve_struct_name(type_name, field_access.type?.type_args, status);
 				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
@@ -1053,7 +1055,7 @@ function build_nullable_struct_assignment(
 	// instance's strings. Mirrors the C backend's nullable-slot displaced
 	// destroy and the null-RHS arm above.
 	if (!field_is_scalar) {
-		const fst = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+		const fst = structs_named(status.structs, type_name).find((s) => !s.is_simple_type);
 		const first_init_write = is_first_init_field_write(
 			access.target.node_type === "value" ? (access.target as ValueNode).value : "",
 			field_name,
@@ -1243,13 +1245,13 @@ function build_swap(node: AssignmentNode, status: BuildStatus, nir_swap?: NirExp
 		// store instead of a full struct copy (corrupting the receiver). The
 		// mono struct's fields carry the substituted type (`Buffer_int`).
 		const rhs_target_struct = rhs_target_type.name
-			? status.structs.find((s) => s.name === rhs_target_type.name)
+			? structs_named(status.structs, rhs_target_type.name).at(0)
 			: undefined;
 		const field_type =
 			rhs_target_struct?.fields.find((f) => f.name === rhs_field)?.type ??
 			type_from_value_node(rhs_access.access);
 		const field_struct = field_type.name
-			? status.structs.find((s) => s.name === field_type.name && !s.is_simple_type)
+			? structs_named(status.structs, field_type.name).find((s) => !s.is_simple_type)
 			: undefined;
 		const field_is_struct = !!field_struct && !field_struct.is_class;
 
@@ -1284,7 +1286,7 @@ function build_swap(node: AssignmentNode, status: BuildStatus, nir_swap?: NirExp
 		// variable is a single pointer store (plus an anchor-slot update).
 		const rhs_type = type_from_value_node(rhs);
 		const rhs_struct = rhs_type.name
-			? status.structs.find((s) => s.name === rhs_type.name && !s.is_simple_type)
+			? structs_named(status.structs, rhs_type.name).find((s) => !s.is_simple_type)
 			: undefined;
 		if (rhs_struct && !rhs_struct.is_class) {
 			const rhs_size = get_struct_size(rhs_type.name, status);
@@ -1358,7 +1360,7 @@ export function recorded_tuple_fields(status: BuildStatus, name: string): Set<st
 	const offsets = status.heap_string_tuple_fields?.get(name);
 	const type = find_local_decl(status, name)?.type;
 	const st = type?.name
-		? status.structs.find((s) => s.name === type.name && !s.is_simple_type)
+		? structs_named(status.structs, type.name).find((s) => !s.is_simple_type)
 		: undefined;
 	if (!offsets?.length || !st) return owned;
 	for (const path of tuple_string_paths(st.name, status)) {
@@ -1646,7 +1648,7 @@ function build_assignment_inner(
 		// would leak the displaced instance (see the re-run comment below).
 		const word_join_is_class =
 			join?.kind === "word"
-				? !!status.structs.find((s) => s.name === join.mono_name && !s.is_simple_type)?.is_class
+				? !!structs_named(status.structs, join.mono_name).find((s) => !s.is_simple_type)?.is_class
 				: false;
 		if (join_type && join) {
 			const join_size =
@@ -1892,8 +1894,8 @@ function build_assignment_inner(
 			const ref_trait_slot = status.ref_trait_slots?.get(name);
 			const ref_trait_name = status.ref_trait_param_traits?.get(name);
 			if (ref_trait_slot !== undefined && ref_trait_name !== undefined) {
-				const rhs_struct = status.structs.find(
-					(s) => s.name === rhs_type.name && !s.is_simple_type && !s.is_generic && !s.is_class,
+				const rhs_struct = structs_named(status.structs, rhs_type.name).find(
+					(s) => !s.is_simple_type && !s.is_generic && !s.is_class,
 				);
 				const label_id = (status.label_counter = (status.label_counter ?? 0) + 1);
 				const no_free_label = `.Ltrait_ref_no_free_${label_id}`;
@@ -2021,7 +2023,7 @@ function build_assignment_inner(
 				return;
 			}
 			const struct_size = get_struct_size(rhs_type.name, status);
-			const rhs_struct = status.structs.find((s) => s.name === rhs_type.name && s.is_class);
+			const rhs_struct = structs_named(status.structs, rhs_type.name).find((s) => s.is_class);
 			// STRUCT_PLAN_3 B4 — a value-struct conformer RHS boxes into the
 			// trait slot (T1/T2); the box is a heap instance with the
 			// conformer's vtable at offset 0, so the displaced value's
@@ -2030,8 +2032,8 @@ function build_assignment_inner(
 			const rhs_trait_rated = rhs_trait_rated_early;
 			const rhs_value_struct =
 				!rhs_struct && !rhs_trait_rated
-					? status.structs.find(
-							(s) => s.name === rhs_type.name && !s.is_simple_type && !s.is_generic && !s.is_class,
+					? structs_named(status.structs, rhs_type.name).find(
+							(s) => !s.is_simple_type && !s.is_generic && !s.is_class,
 						)
 					: undefined;
 			if (
@@ -2041,8 +2043,8 @@ function build_assignment_inner(
 				is_branch_expression(node.right_value)
 			) {
 				const func_call = node.right_value as import("../nodes/FunctionCallNode.ts").default;
-				const is_constructor = status.structs.find(
-					(s) => s.name === func_call.name && !s.is_simple_type,
+				const is_constructor = structs_named(status.structs, func_call.name).find(
+					(s) => !s.is_simple_type,
 				);
 				// Only enter the pointer-slot machinery when the LHS is a
 				// trait/class SLOT (a binding) or the RHS is a class
@@ -2547,8 +2549,8 @@ function build_assignment_inner(
 					// The ref param's referent type: params are not in
 					// scoped_declarations — read the body's param-type map.
 					const ref_param_type = status.function_param_types?.get(name) ?? new Type(lhs_type_name);
-					const referent_struct = status.structs.find(
-						(s) => s.name === ref_param_type.name && !s.is_simple_type && !s.is_class,
+					const referent_struct = structs_named(status.structs, ref_param_type.name).find(
+						(s) => !s.is_simple_type && !s.is_class,
 					);
 					if (referent_struct) {
 						if (
@@ -2584,7 +2586,7 @@ function build_assignment_inner(
 					lhs_decl_type?.type_args,
 					status,
 				);
-				const slot_struct = status.structs.find((st) => st.name === slot_struct_name);
+				const slot_struct = structs_named(status.structs, slot_struct_name).at(0);
 				if (
 					slot_struct &&
 					(has_destroy(slot_struct) || struct_needs_auto_destroy(slot_struct, status))
@@ -2684,8 +2686,8 @@ function build_assignment_inner(
 				!is_local_ref_var(name, status)
 			) {
 				const rhs_call = node.right_value as FunctionCallNode;
-				const rhs_ctor_struct = status.structs.find(
-					(s) => s.name === rhs_call.name && !s.is_simple_type && !s.is_class,
+				const rhs_ctor_struct = structs_named(status.structs, rhs_call.name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				);
 				if (rhs_ctor_struct) {
 					const overridden = new Set(rhs_call.field_overrides?.map((o) => o.name) ?? []);
@@ -2826,11 +2828,11 @@ function build_assignment_inner(
 				emit_asm(status, `\n// cannot assign to const param\n`);
 			}
 		} else if (status.function_ref_params?.has(name)) {
-			const struct_type = status.structs.find((s) => s.name === lhs_type_name && s.is_class);
+			const struct_type = structs_named(status.structs, lhs_type_name).find((s) => s.is_class);
 			if (struct_type && !node.operator && node.right_value.node_type === "func_call") {
 				const func_call = node.right_value as import("../nodes/FunctionCallNode.ts").default;
-				const is_constructor = status.structs.find(
-					(s) => s.name === func_call.name && !s.is_simple_type,
+				const is_constructor = structs_named(status.structs, func_call.name).find(
+					(s) => !s.is_simple_type,
 				);
 				if (is_constructor) {
 					emit_rhs_value(node.right_value, nir_rhs, status);
@@ -3484,7 +3486,7 @@ function build_assignment_inner(
 			// offset/`get_source_address` paths already use.
 			let field_type = (access.access as AccessFieldNode).type;
 			if (!field_type?.name && target_type?.name) {
-				const tstruct = status.structs.find((s) => s.name === target_type.name);
+				const tstruct = structs_named(status.structs, target_type.name).at(0);
 				const tf = tstruct?.fields.find((f) => f.name === field_name);
 				if (tf) field_type = tf.type;
 			}
@@ -3834,7 +3836,7 @@ function build_assignment_inner(
 					transfer_string_donor(status, rhs_donor_name);
 				}
 			} else if (field_is_struct && !node.operator) {
-				const field_struct = status.structs.find((s) => s.name === field_type!.name);
+				const field_struct = structs_named(status.structs, field_type!.name).at(0);
 				if (field_struct?.is_class) {
 					// STRUCT_PLAN_3 B5: mono-resolve the destroy name (`Box<Node>`
 					// → `Box_Node_destroy`) — the bare generic's `<Box>_destroy`
@@ -4615,7 +4617,7 @@ function emit_ref_fixed_array_store(node: AssignmentNode, status: BuildStatus): 
 		!(length > 0) ||
 		!elem ||
 		elem === "string" ||
-		status.structs.some((s) => s.name === elem && !s.is_simple_type)
+		structs_named(status.structs, elem).some((s) => !s.is_simple_type)
 	) {
 		return false;
 	}

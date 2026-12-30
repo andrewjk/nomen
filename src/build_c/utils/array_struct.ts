@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import type StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import type BuildStatus from "../BuildStatus.ts";
@@ -28,7 +29,7 @@ export default function array_struct_name(
 ): string | undefined {
 	if (!type || type.storage_kind !== "heap_array") return undefined;
 	const mono = `Array_${type.name}`;
-	const struct = status.structs.find((s) => s.name === mono && !s.is_generic) as
+	const struct = structs_named(status.structs, mono).find((s) => !s.is_generic) as
 		| StructNode
 		| undefined;
 	return struct ? mono : undefined;

@@ -116,6 +116,8 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	checked_on_demand?: boolean;
 	/** A call or function value resolved to this `checked_on_demand` method. */
 	body_demanded?: boolean;
+	/** Where a `checked_on_demand` method waits in the queue of generic methods. */
+	queue_place?: number;
 	/**
 	 * COMPTIME.md stage 5: how many raw statements were folded away from
 	 * this function's body because their `#if` arm did not hold for the

@@ -1,6 +1,7 @@
 import collect_allocations from "../build_common/collect_allocations.ts";
 import discarded_owned_result_type from "../build_common/discarded_update_result.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import type AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -150,8 +151,8 @@ export default function build_while_loop_node(
 	const value_struct_of = (decl: DeclarationNode) => {
 		if (!decl.type?.name || decl.type.is_ref || decl.type.is_view || decl.is_ref_binding) return;
 		const name = mono_type_name(decl.type);
-		return status.structs.find(
-			(s) => s.name === name && !s.is_class && !s.is_simple_type && !s.is_generic,
+		return structs_named(status.structs, name).find(
+			(s) => !s.is_class && !s.is_simple_type && !s.is_generic,
 		);
 	};
 	{
@@ -177,7 +178,7 @@ export default function build_while_loop_node(
 				if (decl.type?.name === "string" && !decl.type?.is_view) {
 					status.code += ` = (nomen_string){0, 0}`;
 				} else if (
-					status.structs.find((s) => s.name === decl.type?.name && s.is_class) ||
+					structs_named(status.structs, decl.type?.name).find((s) => s.is_class) ||
 					status.traits.find((t) => t.name === decl.type?.name)
 				) {
 					status.code += ` = 0`;
@@ -209,7 +210,7 @@ export default function build_while_loop_node(
 			if (decl.type?.name === "string" && !decl.type?.is_view) {
 				status.code += `free(${c_function_name(decl.name)}.ptr); `;
 			} else if (
-				status.structs.find((s) => s.name === decl.type?.name && s.is_class) ||
+				structs_named(status.structs, decl.type?.name).find((s) => s.is_class) ||
 				status.traits.find((t) => t.name === decl.type?.name)
 			) {
 				status.code += `if (${decl.name}) { ${mono_type_name(decl.type!)}_destroy(${decl.name}); free(${decl.name}); } `;
@@ -251,7 +252,7 @@ export default function build_while_loop_node(
 			return;
 		}
 		const mono = mono_type_name(owned);
-		const struct = status.structs.find((s) => s.name === mono && !s.is_generic);
+		const struct = structs_named(status.structs, mono).find((s) => !s.is_generic);
 		const free_fn = status.audit ? "nomen_free_wrap" : "free";
 		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 		const tmp = `_upd_${id}`;

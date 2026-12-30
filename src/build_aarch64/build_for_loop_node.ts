@@ -1,6 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_signed_int_type } from "../built_in_types.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -254,7 +255,7 @@ export default function build_for_loop_node(
 	} else {
 		const type = type_from_value_node(node.list);
 		const length = type.length ? (type.length as any).value : "0";
-		const struct_type = status.structs.find((s) => s.name === type.name && !s.is_simple_type);
+		const struct_type = structs_named(status.structs, type.name).find((s) => !s.is_simple_type);
 		// An enum carrying payloads is stored by value (tag, then payload
 		// words): the item is a copy of the whole element, like a struct's.
 		const payload_enum_elem =

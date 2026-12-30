@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -76,7 +77,7 @@ export function enumerable_shape_of(
 	status: CheckStatus,
 ): (EnumerableShape & { struct: StructNode }) | undefined {
 	if (!type?.name || type.is_array) return undefined;
-	const struct = status.structs.find((s) => s.name === type.name);
+	const struct = structs_named(status.structs, type.name).at(0);
 	const shape = struct ? enumerable_shape(struct) : undefined;
 	return shape && struct ? { ...shape, struct } : undefined;
 }

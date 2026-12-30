@@ -23,6 +23,7 @@ import { box_clone_refs } from "../build_common/raw_refs.ts";
 import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts";
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { emit_c_trace } from "../build_common/trace.ts";
 import { trait_slot_names } from "../build_common/trait_slots.ts";
 import { array_row_type } from "../check/utils/array_row_types.ts";
@@ -396,7 +397,7 @@ function emit_struct_node(node: StructNode, status: BuildStatus) {
 				// (class_vars — the pointer IS the value); primitives go through
 				// function_ref_params like a `ref` param of any free function.
 				if (!p.is_self_param && (p.is_ref || p.type.is_ref)) {
-					const p_struct = status.structs.find((s) => s.name === p.type.name);
+					const p_struct = structs_named(status.structs, p.type.name).at(0);
 					const p_trait = status.traits.find((t) => t.name === p.type.name);
 					if (p_struct?.is_class || p_trait) {
 						status.class_vars!.add(p.name);
@@ -416,7 +417,7 @@ function emit_struct_node(node: StructNode, status: BuildStatus) {
 					!p.type.is_array &&
 					!p.type.is_view
 				) {
-					const p_struct = status.structs.find((s) => s.name === p.type.name);
+					const p_struct = structs_named(status.structs, p.type.name).at(0);
 					if (p_struct && !p_struct.is_simple_type && !p_struct.is_class) {
 						status.function_ref_params!.add(p.name);
 					}
@@ -548,8 +549,8 @@ function emit_struct_node(node: StructNode, status: BuildStatus) {
 				// own copies at its scope exit, so the field would hold dangling
 				// pointers. strdup each in place — the same uniform-heap
 				// normalization the single-string-field arms above apply.
-				const elem_struct = status.structs.find(
-					(s) => s.name === field.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+				const elem_struct = structs_named(status.structs, field.type.name).find(
+					(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 				);
 				if (elem_struct && owns_strings_uniformly(elem_struct)) {
 					const arr_len = parseInt(
@@ -671,9 +672,10 @@ function emit_struct_node(node: StructNode, status: BuildStatus) {
 						// Resolve a generic field type (e.g. `List<int>`) to its
 						// mono struct so the pointer/value decision matches the
 						// (already monomorphized) ctor signature.
-						const field_struct = status.structs.find(
-							(s) => s.name === mono_struct_name(field.type, status) && !s.is_simple_type,
-						);
+						const field_struct = structs_named(
+							status.structs,
+							mono_struct_name(field.type, status),
+						).find((s) => !s.is_simple_type);
 						// A trait-typed param is the boxed handle the field holds
 						// (B5), so it is stored as is, like a class pointer.
 						// A heap `Array<T>` param is already the buffer pointer
@@ -865,8 +867,8 @@ function build_struct_traits(node: StructNode, status: BuildStatus) {
 					continue;
 				}
 				const mono_name = mono_type_name(field.type);
-				const field_struct = status.structs.find(
-					(s) => s.name === mono_name && !s.is_simple_type && !s.is_class,
+				const field_struct = structs_named(status.structs, mono_name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				);
 				if (field_struct && struct_needs_auto_destroy(field_struct, status)) {
 					status.code += `${field_struct.name}_destroy(&self->${field.name});\n`;
@@ -1140,7 +1142,7 @@ function build_struct_functions(
 			const param_struct =
 				param.type.is_array_heap || param.type.is_view
 					? undefined
-					: status.structs.find((s) => s.name === param.type.name);
+					: structs_named(status.structs, param.type.name).at(0);
 			const param_trait =
 				param.type.is_array_heap || param.type.is_view
 					? undefined
@@ -1224,12 +1226,12 @@ function build_struct_functions(
 				}
 				continue;
 			}
-			const named_struct = status.structs.find((s) => s.name === param.type.name);
+			const named_struct = structs_named(status.structs, param.type.name).at(0);
 			// A generic container param (`mv List<string>`) names the template;
 			// its teardown is the instantiation's.
 			const param_struct =
 				named_struct?.is_generic && param.type.type_args?.length
-					? status.structs.find((s) => s.name === mono_type_name(param.type))
+					? structs_named(status.structs, mono_type_name(param.type)).at(0)
 					: named_struct;
 			// D3 transfer: a `mv string` param owns its buffer — register it
 			// like a heap `var string` local so the scope-exit auto-free
@@ -1333,8 +1335,8 @@ function build_struct_functions(
 			// so a bare `struct List` return is an incomplete type. No-op
 			// for non-generic returns. Mirrors build_function_node.
 			const mono_return_type = mono_type_name(func.return_type);
-			const return_struct = status.structs.find(
-				(s) => s.name === mono_return_type && !s.is_simple_type,
+			const return_struct = structs_named(status.structs, mono_return_type).find(
+				(s) => !s.is_simple_type,
 			);
 			const return_trait = status.traits.find((t) => t.name === mono_return_type);
 			// A method that RETURNS a value struct by value needs that struct's
@@ -1749,7 +1751,7 @@ function build_auto_destroy_body(node: StructNode, status: BuildStatus) {
 		// `Map<int,int>` → `Map_int_int`), so the destroy call matches the
 		// actual field type — `Map_destroy` doesn't exist.
 		const mono_name = mono_type_name(field.type);
-		const field_struct = status.structs.find((s) => s.name === mono_name && !s.is_simple_type);
+		const field_struct = structs_named(status.structs, mono_name).find((s) => !s.is_simple_type);
 		if (process.env.NOMEN_DEBUG_DESTROY)
 			console.error(
 				"AUTODESTROY-LOOKUP:",
@@ -1854,13 +1856,13 @@ function forward_decl_referenced_types(func: FunctionNode, status: BuildStatus) 
 	const types_to_decl = new Set<string>();
 	if (func.return_type.name) {
 		const mono_name = mono_type_name(func.return_type);
-		if (status.structs.find((s) => s.name === mono_name && !s.is_simple_type)) {
+		if (structs_named(status.structs, mono_name).find((s) => !s.is_simple_type)) {
 			types_to_decl.add(mono_name);
 		}
 	}
 	for (const param of func.params) {
 		if (param.is_self_param) continue;
-		if (status.structs.find((s) => s.name === param.type.name && !s.is_simple_type)) {
+		if (structs_named(status.structs, param.type.name).find((s) => !s.is_simple_type)) {
 			types_to_decl.add(param.type.name);
 		}
 	}

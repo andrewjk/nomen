@@ -1,6 +1,7 @@
 import { is_box_type } from "../check/utils/box.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * STRUCT_PLAN_3 Box elision: when a `Box<T>(...)` construction's single
@@ -41,12 +42,12 @@ export function box_ctor_direct_ctor_arg(
 	if (inner.name !== node.name) {
 		// The wrapper's mono name (Box_TreeNode) and the field's type share
 		// the same suffix; compare against the field type directly.
-		const box_struct = structs.find((s) => s.name === node.name);
+		const box_struct = structs_named(structs, node.name).at(0);
 		const field_type = box_struct?.fields[0]?.type?.name;
 		if (inner.name !== field_type) return undefined;
 	}
-	const inner_struct = structs.find(
-		(s) => s.name === inner.name && !s.is_simple_type && !s.is_class,
+	const inner_struct = structs_named(structs, inner.name).find(
+		(s) => !s.is_simple_type && !s.is_class,
 	);
 	if (!inner_struct) return undefined;
 	if (inner.field_overrides?.length) return undefined;

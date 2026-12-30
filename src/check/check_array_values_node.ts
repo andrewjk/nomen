@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -63,7 +64,7 @@ export default function check_array_values_node(
 		return check_as_tuple(array, expected.tuple_types, status);
 	}
 	if (expected?.name?.startsWith("_Tuple_") && !expected.is_array) {
-		const struct = status.structs.findLast((s) => s.name === expected.name);
+		const struct = structs_named(status.structs, expected.name).at(-1);
 		if (struct) {
 			return check_as_tuple(
 				array,
@@ -90,7 +91,7 @@ export default function check_array_values_node(
 			if (expected.name === "tuple") {
 				tuple_types = expected.tuple_types!;
 			} else if (expected.name?.startsWith("_Tuple_")) {
-				const struct = status.structs.findLast((s) => s.name === expected.name);
+				const struct = structs_named(status.structs, expected.name).at(-1);
 				if (struct) {
 					tuple_types = struct.fields.map((f) => f.type);
 				}
@@ -538,7 +539,7 @@ function row_source(value: BaseNode, elem_type: Type, status: CheckStatus): Base
 /** Elements whose byte copy would share owned state (strings, structs). */
 function elements_need_copy(row: Type, status: CheckStatus): boolean {
 	if (row.name === "string") return true;
-	return status.structs.some((s) => s.name === row.name && !s.is_simple_type && !s.is_class);
+	return structs_named(status.structs, row.name).some((s) => !s.is_simple_type && !s.is_class);
 }
 
 /** A stack-array variable (compile-time length, not a heap `Array<T>`). */

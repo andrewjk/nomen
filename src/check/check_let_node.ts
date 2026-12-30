@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
@@ -193,7 +194,7 @@ function await_async_yield(node: LetNode, status: CheckStatus) {
 	const name = String((node.value as ValueNode).value);
 	if (!check_node(node.value, status)) return;
 	const type = type_from_value_node(node.value, status);
-	const struct = status.structs.find((s) => s.name === type?.name);
+	const struct = structs_named(status.structs, type?.name).at(0);
 	if (!struct?.is_library || (struct.generic_name ?? struct.name) !== "Task") {
 		// A plain value runs inline (the deadline can't interrupt it) and
 		// lifts into the expression's `T ! Cancelled`; a result keeps its

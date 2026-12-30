@@ -1,3 +1,4 @@
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
@@ -57,8 +58,8 @@ function zero_value(type: Type | undefined, status: BuildStatus): string {
 		if (n && /^\d+$/.test(n) && !type.elem && get_built_in_type(type.name)) {
 			return `Array.from({ length: ${n} }, () => ${zero_value(new Type(type.name), status)})`;
 		}
-		const struct = status.structs.find(
-			(s) => s.name === type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		const struct = structs_named(status.structs, type.name).find(
+			(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 		);
 		if (n && /^\d+$/.test(n) && !type.elem && struct) {
 			return `Array.from({ length: ${n} }, () => (${struct_zero_object(struct, status)}))`;

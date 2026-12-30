@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { call_returns_borrow, is_owned_scrutinee } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -935,7 +936,7 @@ function is_inline_aggregate(type: Type, status: CheckStatus): boolean {
 	if (!type.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) return false;
 	if (is_scalar_type(type.name) || type.name === "string") return false;
 	return (
-		status.structs.some((s) => s.name === type.name && !s.is_class && !s.is_simple_type) ||
+		structs_named(status.structs, type.name).some((s) => !s.is_class && !s.is_simple_type) ||
 		status.enums.some((e) => e.name === type.name && e.has_associated_data)
 	);
 }

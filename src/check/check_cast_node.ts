@@ -1,6 +1,7 @@
 import add_error from "../add_error.ts";
 import { enum_copy_is_deep } from "../build_common/box_clone.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import {
 	ALL_FLOAT_TYPES,
 	ALL_INT_TYPES,
@@ -100,7 +101,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 		}
 		// A struct/class pointer reinterpreted as an integer (e.g.
 		// `self as uint64` to reach a header word / inline storage).
-		const from_struct = status.structs.find((s) => s.name === from);
+		const from_struct = structs_named(status.structs, from).at(0);
 		if (!value_type.is_pointer && from_struct && to === "uint64") return;
 		add_error(
 			status,
@@ -161,7 +162,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 	if (from === "char" && to_idx !== -1) return;
 	if (from_idx !== -1 && to === "char") return;
 
-	const source_struct = status.structs.find((s) => s.name === from && !s.is_simple_type);
+	const source_struct = structs_named(status.structs, from).find((s) => !s.is_simple_type);
 	if (source_struct) {
 		const as_func = source_struct.functions.find((f) => f.name === "as");
 		if (as_func) {

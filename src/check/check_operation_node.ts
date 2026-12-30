@@ -4,6 +4,7 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_flagged_type } from "../build_common/nullable_scalar.ts";
 import { is_call_expression } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import {
 	get_built_in_type,
 	is_float_type,
@@ -66,6 +67,7 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
+import { functions_named } from "./utils/functions_named.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
@@ -805,7 +807,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		const struct_name =
 			custom_op.mono_struct_name || (left_type.is_array ? "Array" : left_type.name);
 		const func_name = operator_to_func_name(op.op) || func.name;
-		const struct_node = status.structs.find((s) => s.name === struct_name);
+		const struct_node = structs_named(status.structs, struct_name).at(0);
 		op.operator_func = {
 			struct_name,
 			func_name: func.name,
@@ -863,7 +865,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	// But ref and nullable types can use == and != (comparing pointers or checking null)
 	const struct_name = left_type.is_array ? "Array" : left_type.name;
 	if (
-		status.structs.find((s) => s.name === struct_name && !s.is_simple_type) &&
+		structs_named(status.structs, struct_name).find((s) => !s.is_simple_type) &&
 		!(left_type.is_ref || left_type.is_nullable || left_type.is_nullable_array)
 	) {
 		const ordering = op.op === "<" || op.op === "<=" || op.op === ">" || op.op === ">=";
@@ -888,7 +890,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		if (
 			!is_int_type(right_type.name) &&
 			(get_built_in_type(right_type.name) ||
-				status.structs.some((s) => s.name === right_type.name) ||
+				structs_named(status.structs, right_type.name).length > 0 ||
 				right_type.is_array)
 		) {
 			add_error(
@@ -926,7 +928,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		!left_type.is_ref &&
 		!left_type.is_nullable &&
 		get_built_in_type(left_type.name)?.kind !== "string"
-			? status.structs.find((s) => s.name === left_type.name && s.is_simple_type)
+			? structs_named(status.structs, left_type.name).find((s) => s.is_simple_type)
 			: undefined;
 	if (left_is_simple) {
 		const op_func_name = operator_to_func_name(op.op);
@@ -948,7 +950,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		status.enums.some((e) => e.name === left_type.name)
 	) {
 		const fname = enum_method_name(left_type.name, op.op === "==" ? "eq" : "ne");
-		if (status.functions.some((f) => f.name === fname)) {
+		if (functions_named(status, fname).length > 0) {
 			const call = new FunctionCallNode(op.start, fname, undefined, [
 				op.left_value,
 				op.right_value,
@@ -964,7 +966,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	// Mark it deferred — the build backends resolve it against the concrete
 	// type (custom `eq`/`ne` call if the struct defines one, else builtin).
 	if ((op.op === "==" || op.op === "!=") && left_type.name) {
-		const left_is_unresolved = !status.structs.find((s) => s.name === left_type.name);
+		const left_is_unresolved = !structs_named(status.structs, left_type.name).at(0);
 		if (left_is_unresolved) {
 			op.operator_func = {
 				struct_name: left_type.name,
@@ -1117,7 +1119,7 @@ function find_custom_operator(
 		return undefined;
 	}
 
-	let struct = status.structs.find((s) => s.name === struct_name);
+	let struct = structs_named(status.structs, struct_name).at(0);
 	if (!struct) {
 		return undefined;
 	}
@@ -1212,7 +1214,7 @@ function rewrite_ordering_operator(
 	status: CheckStatus,
 ): boolean | undefined {
 	if (left_type.is_array || left_type.is_nullable || !left_type.name) return undefined;
-	let struct = status.structs.find((s) => s.name === left_type.name);
+	let struct = structs_named(status.structs, left_type.name).at(0);
 	if (left_type.type_args?.length && struct?.is_generic) {
 		struct = monomorphize(struct, left_type.type_args, status) ?? undefined;
 	}
@@ -1441,7 +1443,7 @@ function verify_operator_param_constraint(
 function tuple_element_types(t: Type, status: CheckStatus): Type[] | undefined {
 	if (t.tuple_types?.length) return t.tuple_types;
 	if (t.name?.startsWith("_Tuple_")) {
-		const struct = status.structs.findLast((s) => s.name === t.name && !s.is_simple_type);
+		const struct = structs_named(status.structs, t.name).findLast((s) => !s.is_simple_type);
 		if (struct) return struct.fields.map((f) => f.type);
 	}
 	return undefined;
@@ -1922,7 +1924,7 @@ function hoist_owning_operator_operands(op: OperationNode, status: CheckStatus):
 		if (!is_call) continue;
 		const type = type_from_value_node(operand, status);
 		if (!type.name || type.is_array || type.is_nullable || type.name === "string") continue;
-		const struct = status.structs.find((s) => s.name === type.name);
+		const struct = structs_named(status.structs, type.name).at(0);
 		if (!struct || struct.is_class || !type_owns_heap(type, status)) continue;
 		const name = `_param_${status.var_name_counter.value++}`;
 		status.allocations.push(new DeclarationNode(op.start, "private", "const", name, type, operand));

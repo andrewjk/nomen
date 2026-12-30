@@ -394,6 +394,36 @@ func f = () {
 		).toEqual(["global_argument_changed"]);
 	});
 
+	test("only read, through an element", () => {
+		expect(
+			codes(`
+mv struct Pet {
+	pub mv name = ""
+}
+mv struct Box2<T> {
+	mv items = List<T>()
+	pub func add = (ref self { items }, mv T item) {
+		self.items.push(mv item)
+	}
+	pub func at = (self, int i, ref out T) {
+		return self.items.at_or_panic(i)
+	}
+	pub func copy = (ref self { items }, int i) {
+		self.items.clear()
+	}
+}
+var pets = Box2<Pet>()
+func greeting = (string s, int i, out string) {
+	const other = pets.at(i).name.copy()
+	return "\\{pets.at(i).name} \\{other} \\{s}"
+}
+func f = () {
+	Console.write_line(greeting(pets.at(0).name, 1))
+}
+`),
+		).toEqual([]);
+	});
+
 	test("another variable is fine", () => {
 		expect(
 			codes(`

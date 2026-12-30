@@ -14,7 +14,7 @@ export function c_member_name(name: string): string {
 export function escape_member_uses(code: string, names: Iterable<string>): string {
 	const escaped = [...names].filter(is_c_word);
 	if (!escaped.length) return code;
-	const skipped = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*[\s\S]*?\*/`;
+	const skipped = String.raw`"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'|//[^\n]*|/\*[\s\S]*?\*/`;
 	return code.replace(
 		new RegExp(`${skipped}|((?:\\.|->)\\s*)(${escaped.join("|")})\\b`, "g"),
 		(text, access?: string, name?: string) => (access ? access + c_member_name(name!) : text),

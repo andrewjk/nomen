@@ -18,6 +18,7 @@ import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts"
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import { ref_param_entry_dup_fields } from "../build_common/scan_ref_string_writes.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { emit_c_trace } from "../build_common/trace.ts";
 import { lower_function } from "../nir/from_ast.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -274,12 +275,12 @@ function emit_function_node(node: FunctionNode, status: BuildStatus) {
 				// the specialized struct definition.
 				const mono_return_name = mono_type_name(node.return_type);
 				// TODO: Set is_struct / is_trait on type when checking
-				const return_is_class = !!status.structs.find(
-					(s) => s.name === mono_return_name && s.is_class,
+				const return_is_class = !!structs_named(status.structs, mono_return_name).find(
+					(s) => s.is_class,
 				);
 				if (
-					status.structs.find((s) => s.name === mono_return_name && !s.is_simple_type) ||
-					status.structs.find((s) => s.name === node.return_type.name && !s.is_simple_type) ||
+					structs_named(status.structs, mono_return_name).find((s) => !s.is_simple_type) ||
+					structs_named(status.structs, node.return_type.name).find((s) => !s.is_simple_type) ||
 					status.traits.find((t) => t.name === node.return_type.name)
 				) {
 					// Struct/trait return uses the `struct Tag` form (the tag is
@@ -393,8 +394,8 @@ function emit_function_node(node: FunctionNode, status: BuildStatus) {
 		status.closure_env = new Map();
 		for (const cap of node.captures) {
 			const field = `_env->${c_function_name(cap.name)}`;
-			const elem = status.structs.find(
-				(s) => s.name === cap.type.name && !s.is_simple_type && !s.is_class,
+			const elem = structs_named(status.structs, cap.type.name).find(
+				(s) => !s.is_simple_type && !s.is_class,
 			);
 			// A value struct's env field is a pointer (see c_env_field_type);
 			// `(*field)` reads it as the struct value/address everywhere.
@@ -547,7 +548,7 @@ function emit_function_node(node: FunctionNode, status: BuildStatus) {
 		// element type is — never a struct/trait pointer.
 		const param_struct = param.type.is_view
 			? undefined
-			: status.structs.find((s) => s.name === param.type.name);
+			: structs_named(status.structs, param.type.name).at(0);
 		const param_trait = param.type.is_view
 			? undefined
 			: status.traits.find((t) => t.name === param.type.name);
@@ -660,7 +661,7 @@ function emit_function_node(node: FunctionNode, status: BuildStatus) {
 			// its teardown is the instantiation's (`List_string_destroy`).
 			const torn_struct =
 				param_struct?.is_generic && param.type.type_args?.length
-					? status.structs.find((s) => s.name === mono_type_name(param.type))
+					? structs_named(status.structs, mono_type_name(param.type)).at(0)
 					: param_struct;
 			if (
 				param.is_moved &&
@@ -735,8 +736,8 @@ function emit_function_node(node: FunctionNode, status: BuildStatus) {
 				!param.type.is_view &&
 				!param.type.is_array &&
 				param.type.name
-					? status.structs.find(
-							(st) => st.name === param.type.name && !st.is_simple_type && !st.is_class,
+					? structs_named(status.structs, param.type.name).find(
+							(st) => !st.is_simple_type && !st.is_class,
 						)
 					: undefined;
 			if (
@@ -929,8 +930,8 @@ function emit_ref_param_entry_dups(node: FunctionNode, status: BuildStatus) {
 		if (!(param.is_ref || param.type.is_ref)) continue;
 		const fields = dups.get(param.name);
 		if (!fields?.size) continue;
-		const struct = status.structs.find(
-			(s) => s.name === param.type.name && !s.is_simple_type && !s.is_class,
+		const struct = structs_named(status.structs, param.type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		const base = c_function_name(param.name);
 		for (const field of fields) {

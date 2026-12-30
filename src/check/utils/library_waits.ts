@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
@@ -128,8 +129,7 @@ function receiver_of(
 	if (!target || depth > 8) return undefined;
 	const of = (node: BaseNode | undefined): StructNode | undefined =>
 		receiver_of(node, func, owner, status, locals, depth + 1);
-	const named = (name: string): StructNode | undefined =>
-		status.structs.find((s) => s.name === name);
+	const named = (name: string): StructNode | undefined => structs_named(status.structs, name).at(0);
 	switch (target.node_type) {
 		case "value": {
 			const { value: name, type } = target as ValueNode;

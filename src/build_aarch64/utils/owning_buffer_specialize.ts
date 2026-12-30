@@ -12,6 +12,7 @@ import {
 import { has_string_fields, owns_strings_uniformly } from "../../build_common/has_string_fields.ts";
 import { resolve_struct_type } from "../../build_common/mono_name.ts";
 import { packed_own_fields } from "../../build_common/struct_packing.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type EnumNode from "../../nodes/EnumNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import aarch64_size from "./aarch64_size.ts";
@@ -40,8 +41,8 @@ export function owning_buffer_element_aarch64(
 ): StructNode | undefined {
 	if (!node.name.startsWith("Buffer_")) return undefined;
 	const elem_name = node.name.substring("Buffer_".length);
-	const elem = status.structs.find(
-		(s) => s.name === elem_name && !s.is_simple_type && !s.is_generic,
+	const elem = structs_named(status.structs, elem_name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
 	);
 	if (!elem || elem.is_class) return undefined;
 	// Mirror the C backend's `has_owning_fields`: string fields need the
@@ -241,8 +242,8 @@ function collect_string_fields(
 			result.push({ offset: base_offset + offset });
 			offset += aarch64_size("string");
 		} else {
-			const field_struct = status.structs.find(
-				(s) => s.name === field.type.name && !s.is_simple_type && !s.is_generic,
+			const field_struct = structs_named(status.structs, field.type.name).find(
+				(s) => !s.is_simple_type && !s.is_generic,
 			);
 			if (field_struct && !field_struct.is_class && has_string_fields(field_struct, status)) {
 				result.push(...collect_string_fields(field_struct, status, base_offset + offset));
@@ -1628,7 +1629,7 @@ function enum_payload_is_reference_a64(
 	status: BuildStatus,
 ): boolean {
 	return (
-		status.structs.some((s) => s.name === p.type.name && s.is_class) ||
+		structs_named(status.structs, p.type.name).some((s) => s.is_class) ||
 		status.traits.some((t) => t.name === p.type.name)
 	);
 }

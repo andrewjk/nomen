@@ -1,4 +1,5 @@
 import { is_branch_expression } from "../../build_common/branching_join.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -71,7 +72,7 @@ function peek_access_type(node: BaseNode, status: CheckStatus): Type | undefined
 			? peek_access_type(access.target, status)
 			: type_from_value_node(access.target, status);
 	if (!target_type?.name || target_type.type_args?.length || target_type.is_array) return;
-	const struct = status.structs.find((s) => s.name === target_type.name && !s.is_generic);
+	const struct = structs_named(status.structs, target_type.name).find((s) => !s.is_generic);
 	if (!struct) return;
 	if (access.access.node_type === "access_field") {
 		const field = struct.fields.find((f) => f.name === access.access.name);

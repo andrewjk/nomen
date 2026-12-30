@@ -23,6 +23,7 @@ import {
 	current_function_returns_borrow,
 	is_string_borrow,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { tuple_owned_paths, tuple_string_paths } from "../build_common/tuple_join_copies.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -268,7 +269,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		const arr = node.value as ArrayValuesNode;
 		return_array_len = arr.values.length;
 		return_array_var = "_return_array";
-		const elem_struct = status.structs.find((s) => s.name === ret_type.name && !s.is_simple_type);
+		const elem_struct = structs_named(status.structs, ret_type.name).find((s) => !s.is_simple_type);
 		const elem_is_class = !!elem_struct?.is_class;
 		const elem_c_type = ret_type.elem
 			? array_elem_c_type(ret_type)
@@ -338,8 +339,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		// something else never destroy it.
 		const returned_struct = returned_value_decl?.type?.is_array
 			? undefined
-			: status.structs.find(
-					(s) => s.name === returned_value_decl?.type?.name && !s.is_class && !s.is_generic,
+			: structs_named(status.structs, returned_value_decl?.type?.name).find(
+					(s) => !s.is_class && !s.is_generic,
 				);
 		const returns_flagged_local =
 			!!returned_value_decl &&
@@ -422,8 +423,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		const val_t = is_flow ? undefined : type_from_value_node(node.value);
 		const val_struct =
 			ret_trait_here && val_t?.name
-				? status.structs.find(
-						(st) => st.name === val_t.name && !st.is_simple_type && !st.is_class && !st.is_generic,
+				? structs_named(status.structs, val_t.name).find(
+						(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 					)
 				: undefined;
 		if (ret_trait_here && !ret_type_here.is_view && !ret_type_here.is_array && val_struct) {
@@ -481,7 +482,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	) {
 		const elem_name = ret_type.name;
 		const array_struct = `Array_${elem_name}`;
-		const elem_struct = status.structs.find((s) => s.name === elem_name && !s.is_simple_type);
+		const elem_struct = structs_named(status.structs, elem_name).find((s) => !s.is_simple_type);
 		const elem_is_class = !!elem_struct?.is_class;
 		const elem_c_type = ret_type.elem
 			? array_elem_c_type(ret_type)
@@ -541,7 +542,9 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		const ret_type = status.function_return_type || node.type;
 		// Monomorphize generic return types: `List<int>` → `List_int`.
 		const mono_ret_name = mono_type_name(ret_type);
-		const return_struct = status.structs.find((s) => s.name === mono_ret_name && !s.is_simple_type);
+		const return_struct = structs_named(status.structs, mono_ret_name).find(
+			(s) => !s.is_simple_type,
+		);
 		// A `ptr T` return is a bare machine word (the pointee's address) —
 		// never a struct value: the element-borrow primitive returns the SLOT
 		// pointer, and a value-copy classification would deref-copy the row
@@ -613,12 +616,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				join_branch_values.every((v) => type_from_value_node(v)?.name === first_branch_type);
 			const join_val_struct =
 				return_trait && !ret_type.is_view && !ret_type.is_array && uniform_branch_type
-					? status.structs.find(
-							(st) =>
-								st.name === first_branch_type &&
-								!st.is_simple_type &&
-								!st.is_class &&
-								!st.is_generic,
+					? structs_named(status.structs, first_branch_type).find(
+							(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 						)
 					: undefined;
 			if (join_val_struct) {
@@ -876,8 +875,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		// type-erased load_int/move_int), cast the expression to the correct
 		// pointer type so C's type system is satisfied.
 		const expr_type_name = node.type?.name || "";
-		const expr_is_simple = !status.structs.find(
-			(s) => s.name === expr_type_name && !s.is_simple_type,
+		const expr_is_simple = !structs_named(status.structs, expr_type_name).find(
+			(s) => !s.is_simple_type,
 		);
 		const needs_type_erasure_cast =
 			is_struct &&

@@ -1,4 +1,5 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
@@ -16,7 +17,7 @@ export function pointer_element_size(elem: Type, status: BuildStatus): number {
 	// buffer pointer, whatever the leaf is.
 	if (elem.is_array_heap) return 8;
 	if (name === "string") return 16;
-	const struct = status.structs.find((s) => s.name === name && !s.is_simple_type);
+	const struct = structs_named(status.structs, name).find((s) => !s.is_simple_type);
 	if (struct && !struct.is_class) return get_struct_size(name, status);
 	// A data enum is a tag+payload blob.
 	if (is_data_enum(name, status)) return get_enum_size(name, status);
@@ -94,7 +95,7 @@ export function emit_index_load(elem: Type, status: BuildStatus) {
 		return;
 	}
 	const is_struct =
-		!!status.structs.find((s) => s.name === name && !s.is_simple_type && !s.is_class) ||
+		!!structs_named(status.structs, name).find((s) => !s.is_simple_type && !s.is_class) ||
 		is_data_enum(name, status);
 	if (is_struct && size > 8) {
 		emit_asm(status, `mov x0, x8\n`);
@@ -122,7 +123,7 @@ export function emit_index_store(elem: Type, status: BuildStatus) {
 		return;
 	}
 	const is_struct =
-		!!status.structs.find((s) => s.name === name && !s.is_simple_type && !s.is_class) ||
+		!!structs_named(status.structs, name).find((s) => !s.is_simple_type && !s.is_class) ||
 		is_data_enum(name, status);
 	if (is_struct && size > 8) {
 		emit_asm(status, `mov x1, x0\n`);
