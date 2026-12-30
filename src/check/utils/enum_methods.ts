@@ -307,8 +307,8 @@ function hash_source(enum_node: EnumNode): string {
 	return `func ${enum_method_name(name, "hash")} = (${name} _self, out uint) {\n\tvar uint acc = 0\n\tmatch _self {\n${arms.join("\n")}\n\t}\n\treturn acc\n}\n`;
 }
 
-/** Parse generated declarations and mark them as the enum's methods. */
-function parse_snippet(source: string, enum_node: EnumNode): FunctionNode[] {
+/** Parse generated functions, with every node placed at `start`. */
+export function parse_functions(source: string, start: number): FunctionNode[] {
 	const root = new RootNode();
 	const status: ParseStatus = {
 		tokens: tokenize(source),
@@ -326,12 +326,18 @@ function parse_snippet(source: string, enum_node: EnumNode): FunctionNode[] {
 		);
 	}
 	const funcs = root.statements.filter((s) => s.node_type === "func") as FunctionNode[];
+	for (const func of funcs) restamp_starts(func, start);
+	return funcs;
+}
+
+/** Parse generated declarations and mark them as the enum's methods. */
+function parse_snippet(source: string, enum_node: EnumNode): FunctionNode[] {
+	const funcs = parse_functions(source, enum_node.start);
 	for (const func of funcs) {
 		func.enum_method_of = enum_node.name;
 		func.method_name = func.name.substring(enum_method_name(enum_node.name, "").length);
 		func.is_derived = true;
 		func.visibility = enum_node.visibility;
-		restamp_starts(func, enum_node.start);
 		stamp_declaration(func, enum_node);
 	}
 	return funcs;

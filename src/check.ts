@@ -7,6 +7,7 @@ import check_test_functions from "./check/check_test_functions.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
 import { mark_dead_library_bodies } from "./check/utils/dead_library.ts";
 import { rewrite_enum_method_calls } from "./check/utils/enum_methods.ts";
+import { lower_fallible_main } from "./check/utils/fallible_main.ts";
 import { finalize_handler_hosts } from "./check/utils/handlers.ts";
 import {
 	move_on_last_use_enabled,
@@ -133,7 +134,10 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		},
 		status,
 	);
-	if (root.node_type === "root") expand_named_types(root_node, status);
+	if (root.node_type === "root") {
+		expand_named_types(root_node, status);
+		lower_fallible_main(root_node, status);
+	}
 	rename_shadowing_names(root);
 	// One walk counts the declared type names and stamps move-on-last-use
 	// for bracket-literal elements (`[t, c]`): pure syntax/position analysis

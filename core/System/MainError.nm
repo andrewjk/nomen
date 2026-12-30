@@ -1,0 +1,8 @@
+/**
+ * Print the error a program's `main` returned and end the program with exit status 1.
+ * The compiler calls this for a `main` that can fail (`pub func main = (out ! E)`).
+ **/
+func report_main_error = (string text) {
+	Console.write_error_line("Error: \{text}")
+	Process.exit(1)
+}

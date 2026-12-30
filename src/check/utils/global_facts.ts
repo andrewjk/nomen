@@ -108,7 +108,7 @@ export function forget_globals_after_wait(status: CheckStatus): void {
 export function forget_globals_at_entry(func: FunctionNode, status: CheckStatus): void {
 	if (func.is_library || !has_mutable_globals(status)) return;
 	// `main` runs once, right after the program's own statements.
-	const is_main = func.name === "main" && !func.is_closure;
+	const is_main = (func.name === "main" || func.is_main_body) && !func.is_closure;
 	forget_written(is_main ? writes_at_top(status, func.start) : writes_anywhere(status), status);
 }
 

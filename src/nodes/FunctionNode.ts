@@ -59,6 +59,9 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	/** A method the compiler derived (an enum's `copy`, `to_string`,
 	 *  `hash`) rather than one the user wrote. */
 	is_derived?: boolean;
+	/** The program's own `main`, which a generated one calls because it can fail
+	 *  (check/utils/fallible_main.ts). */
+	is_main_body?: boolean;
 	is_generic?: boolean;
 	checked?: boolean;
 	/**

@@ -1052,7 +1052,7 @@ function find_task_writes(root: BaseNode, status: CheckStatus): TaskWrites {
 	if (outlives) {
 		// A task that no block waits for: anything `main` does after the first
 		// place that may start one runs beside it.
-		const main = funcs.find((f) => f.name === "main");
+		const main = funcs.find((f) => f.is_main_body) ?? funcs.find((f) => f.name === "main");
 		const from = main && summary_of(main, status);
 		if (!from || top?.tasks.length) by_starters.push(...writes_anywhere(status));
 		else {

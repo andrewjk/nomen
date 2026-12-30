@@ -414,6 +414,7 @@ func pad = (string s, int width = 8, char fill = ' ', out string) { ... }
 pad("x", fill = '.')                          // named args: after positional ones, any order
 
 pub func main = (Init init) { ... }           // program entry point
+pub func main = (Init init, out ! E) { ... }  // may fail: prints the error, exits 1
 ```
 
 Special function names are `#init` (constructor), `#destroy` (auto-raii

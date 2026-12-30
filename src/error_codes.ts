@@ -321,6 +321,7 @@ export const ERROR_CODES = {
 	loop_ignores_cancellation: "warning",
 	loop_item_modifier: "error",
 	map_loop_needs_pair: "error",
+	main_returns_value: "error",
 	match_case_type: "error",
 	match_else_outside_braces: "error",
 	meta_generic_reflect: "error",

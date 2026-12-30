@@ -235,7 +235,13 @@ function warn_unused_function(
 	struct?: StructNode,
 ): void {
 	if (func.is_library || (struct && struct.is_library) || func.is_derived) return;
-	if (func.name === "main" || is_discard(func.name) || func.name.startsWith("#")) return;
+	if (
+		func.name === "main" ||
+		func.is_main_body ||
+		is_discard(func.name) ||
+		func.name.startsWith("#")
+	)
+		return;
 	// A `pub` function/method is part of a module's public API — it may be
 	// called from another file in the project, so it can't be proven unused.
 	if (func.visibility === "pub") return;
@@ -304,7 +310,7 @@ function warn_unused_param(
 	if (func.is_library) return;
 	// `main`'s parameters are mandated by the entry-point signature (e.g. the
 	// runtime `Init init` handle) and can't be removed, so don't flag them.
-	if (func.name === "main") return;
+	if (func.name === "main" || func.is_main_body) return;
 	if (param.is_self_param || param.is_moved || param.is_ref || param.is_variadic) return;
 	if (is_discard(param.name)) return;
 	if (locals.reads.has(param.name)) return;

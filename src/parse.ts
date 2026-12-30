@@ -5,6 +5,7 @@ import add_error from "./add_error.ts";
 import check from "./check.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
 import { collect_spawned_starts } from "./check/utils/comptime.ts";
+import { REPORT_MAIN_ERROR } from "./check/utils/fallible_main.ts";
 import { ns_is_ancestor_or_self } from "./check/utils/namespaces.ts";
 import { fold_pragma_ifs } from "./check/utils/pragma.ts";
 import default_platform from "./default_platform.ts";
@@ -804,6 +805,10 @@ export function resolve_linked_types(source: string, library: Library, file_path
 		needed.add("Task");
 	}
 
+	// A `main` that can fail (`out ! E`) gets a generated caller that reports the
+	// error (check/utils/fallible_main.ts).
+	if (main_can_fail(tokens)) needed.add(REPORT_MAIN_ERROR);
+
 	const resolved = resolve_types_with_deps(
 		needed,
 		library,
@@ -812,6 +817,17 @@ export function resolve_linked_types(source: string, library: Library, file_path
 	if (!resolved) return source;
 
 	return source + "\n" + resolved;
+}
+
+/** Whether some `func main` declares an error (`out ! E`) among its parameters. */
+function main_can_fail(tokens: Token[]): boolean {
+	for (let i = 0; i + 1 < tokens.length; i++) {
+		if (tokens[i].value !== "func" || tokens[i + 1].value !== "main") continue;
+		for (let j = i + 2; j < tokens.length && tokens[j].value !== "{"; j++) {
+			if (tokens[j].value === "out" && tokens[j + 1]?.value === "!") return true;
+		}
+	}
+	return false;
 }
 
 // Is `child` located inside `parent` (inclusive)? Both should be absolute.

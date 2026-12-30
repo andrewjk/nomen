@@ -7178,6 +7178,32 @@ pub func main = (Init init) {
 }
 ```
 
+`main` can also fail. Declare its errors with `out ! E`, and `!` passes an error
+on from any call in it. An error that `main` returns is printed to stderr, and the
+program exits with status 1:
+
+```
+import System
+import System::IO
+
+error ConfigError {
+    case empty
+}
+
+pub func main = (out ! FileError, ConfigError) {
+    const text = File.read_all("config.txt")!
+    if text == "" {
+        return .empty
+    }
+    Console.write_line(text)
+}
+```
+
+When the file is missing, this prints `Error: FileError.not_found`. A case's data is
+printed after its name, as in `Error: ParseError.bad_line(line=3)`. An error enum
+that has its own `to_string` method is printed with that instead. `main` can't return
+a value: call `Process.exit(code)` to end with another status.
+
 A normal return exits with status 0. `panic("message")` prints the message to
 stderr with its file and line, and ends the program with a non-zero status, and `todo("...")` does the same. A test
 file (below) needs no `main`, because the test harness supplies one.
