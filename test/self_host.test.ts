@@ -597,3 +597,41 @@ pub func main = () {
 	"6 1 1 1 pair 4\n",
 	{ raw: true, alone: true },
 );
+
+batch.test(
+	"match arms can call functions that return nothing",
+	`import System
+
+func early = (int n) {
+	if n == 0 {
+		return
+	}
+	Console.write_line("early")
+}
+
+func pick = (int n) {
+	match n {
+		case 1 -> early(n)
+		case 2 -> later(n)
+		case _ {
+		}
+	}
+	switch {
+		case n > 1 -> early(n)
+		case _ -> later(n)
+	}
+}
+
+pub func main = () {
+	pick(1)
+	pick(2)
+}
+
+func later = (int n) {
+	Console.write_line("later")
+}
+`,
+	"arms_return_nothing",
+	"early\nlater\nlater\nearly\n",
+	{ raw: true },
+);
