@@ -458,6 +458,9 @@ export default function build_block_node(
 			// the index-aligned NIR entry when the emission ctx owns this
 			// statement list; falls back to the plain AST walk otherwise.
 			emit_stmt_from_nir(child, index, node.statements, status);
+			// Nothing after it runs, and another `return` would declare a second
+			// `_return_val`.
+			if (child.node_type === "return") break;
 		}
 	}
 }

@@ -247,6 +247,8 @@ export function emit_method_body_from_nir(func: FunctionNode, status: BuildStatu
 			// freeze `while xs.at_or(start + n, …)` at its first value.
 			if (child.node_type !== "while") emit_allocations(child, status);
 			emit_stmt_from_nir(child, index, func.statements, status);
+			// (See build_block_node: nothing after it runs.)
+			if (child.node_type === "return") break;
 		}
 	}
 	end_ref_string_entries();
