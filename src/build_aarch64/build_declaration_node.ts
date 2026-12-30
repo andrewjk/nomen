@@ -85,8 +85,8 @@ import {
 import { build_in_place_donor_declaration } from "./build_in_place_push.ts";
 import build_node from "./build_node.ts";
 import { has_null_chain_a64, emit_null_chain_value_a64 } from "./build_null_chain_value.ts";
+import { load_nullable_has } from "./build_operation_node.ts";
 import {
-	load_nullable_has,
 	build_float_tree,
 	float_tree_ok,
 	is_owned_heap_temp,
@@ -1239,6 +1239,21 @@ function find_global_const(name: string, status: BuildStatus): DeclarationNode |
 			(s as DeclarationNode).declaration === "const" &&
 			(s as DeclarationNode).name === name,
 	);
+}
+
+/** What a module-level const holds when it is set from another one: a data
+ *  directive given the other's name would hold its address. */
+function named_const_text(value: ValueNode, status: BuildStatus): string | undefined {
+	const seen = new Set<string>();
+	let named = value;
+	while (!seen.has(named.value)) {
+		seen.add(named.value);
+		const next = find_global_const(named.value, status)?.value;
+		if (!next) break;
+		if (next.node_type !== "value") return fold_const_scalar(next, status, seen) ?? undefined;
+		named = next as ValueNode;
+	}
+	return named === value ? undefined : get_raw_value(named, status);
 }
 
 /**
@@ -4633,7 +4648,8 @@ function build_declaration(
 					if (!status.string_literal_lengths) status.string_literal_lengths = new Map();
 					status.string_literal_lengths.set(node.name, string_literal_length(raw));
 				} else {
-					emit_root_scalar(status, node, directive, raw, size);
+					const text = named_const_text(node.value as ValueNode, status) ?? raw;
+					emit_root_scalar(status, node, directive, text, size);
 				}
 			}
 		} else if (node.value.node_type === "array") {
