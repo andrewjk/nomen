@@ -827,7 +827,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		if (
 			!for_loop.item_is_ref &&
 			is_call_result(for_loop.list) &&
-			(!!list_element_type(list_type, for_status) || (list_type.is_array && !list_type.elem))
+			(!!list_element_type(list_type, for_status) || list_type.is_array)
 		) {
 			const list = for_loop.list;
 			const dropped_errors = for_status.errors.splice(errors_before);
