@@ -4108,9 +4108,18 @@ func rx_star = (
 			}
 		}
 	}
+	const next = rx_needed_atom(p, cont_alt, cont_step, caps)
 	if lazy > 0 {
 		var int try_pos = in_pos + min_count
 		while try_pos <= max_pos; try_pos += 1 {
+			if next >= 0 {
+				if try_pos >= in_len {
+					break
+				}
+				if !rx_byte_matches(p, next, input, try_pos) {
+					continue
+				}
+			}
 			var int r = rx_match_alt(p, cont_alt, cont_step, input, try_pos, in_len, ref caps)
 			if r >= 0 {
 				return r
@@ -4120,12 +4129,54 @@ func rx_star = (
 	}
 	var int try_pos = max_pos
 	while try_pos >= in_pos + min_count; try_pos -= 1 {
+		if next >= 0 {
+			if try_pos >= in_len {
+				continue
+			}
+			if !rx_byte_matches(p, next, input, try_pos) {
+				continue
+			}
+		}
 		var int r = rx_match_alt(p, cont_alt, cont_step, input, try_pos, in_len, ref caps)
 		if r >= 0 {
 			return r
 		}
 	}
 	return -1
+}
+
+// The atom that must match a byte right where a loop stops, when the step
+// after it is a plain byte, `.` or class (once or more), or -1. A loop asks it
+// before trying the rest of the pattern from each place it could stop. At the
+// end of a group, the step after it is what the group's frame says follows.
+func rx_needed_atom = (RxProg p, int from_alt, int from_step, RxCaps caps, out int) {
+	var alt = from_alt
+	var step_idx = from_step
+	var frame = caps.k
+	while alt >= 0 && step_idx >= p.nsteps.load_int(alt) {
+		if frame < 0 {
+			return -1
+		}
+		const at = frame * RX_K_SIZE
+		const mode = caps.frames.load_int(at + RX_K_MODE)
+		if mode != RX_MODE_ONCE && mode != RX_MODE_OPTIONAL {
+			return -1
+		}
+		alt = caps.frames.load_int(at + RX_K_ALT)
+		step_idx = caps.frames.load_int(at + RX_K_STEP)
+		frame = caps.frames.load_int(at + RX_K_PARENT)
+	}
+	if alt < 0 {
+		return -1
+	}
+	const st = p.step0.load_int(alt) + step_idx
+	const q = p.step_q.load_int(st)
+	if q == RX_Q_STAR || q == RX_Q_OPT || q == RX_Q_COUNTED {
+		return -1
+	}
+	const atom = p.step_atom.load_int(st)
+	const kind = p.atom_kind.load_int(atom)
+	return if kind == RX_A_LIT || kind == RX_A_ANY || kind == RX_A_CLASS -> atom else -> -1
 }
 
 // match_star_group + match_group_iteration: one more iteration of a
