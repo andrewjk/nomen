@@ -321,3 +321,37 @@ pub func main = () {
 	{ raw: true, alone: true },
 );
 
+// The argument's temporary was freed as if it owned the field's string.
+batch.test(
+	"a string an if lends to a call isn't freed",
+	`import System
+
+mv struct Holder {
+	pub mv name = "a".copy()
+	pub var on = true
+}
+
+mv struct Outer {
+	pub mv Holder? maybe = null
+	pub mv holder = Holder()
+}
+
+func size = (string name, out int) => name.length
+
+pub func main = (Init init) {
+	var o = Outer()
+	o.holder.name = "h\\{init.args.length > 90}"
+	Console.write_line("one \\{size(if o.holder.on -> o.holder.name else -> "none")}")
+	var h = Holder()
+	h.name = "local\\{init.args.length > 90}"
+	Console.write_line("two \\{size(if h.on -> h.name else -> "none")}")
+	o.maybe = Holder()
+	Console.write_line("three \\{size(if o.maybe != null -> o.maybe.name else -> "none")}")
+	const n = size(if o.maybe != null -> o.maybe.name else -> "none")
+	Console.write_line("four \\{n}")
+}`,
+	"branch_lends_string",
+	"one 6\ntwo 10\nthree 1\nfour 1\n",
+	{ raw: true, alone: true },
+);
+

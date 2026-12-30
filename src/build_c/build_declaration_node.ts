@@ -1795,6 +1795,9 @@ function build_declaration(
 					status.join_needs_owned_string = true;
 					if (!status.string_join_owned_vars) status.string_join_owned_vars = new Set();
 					status.string_join_owned_vars.add(node.name);
+				} else if (join_is_string && !node.type.is_static) {
+					// Every branch lends a string something else owns.
+					(status.string_borrow_vars ??= new Set()).add(node.name);
 				}
 				const old_tuple_join = status.tuple_join_owned;
 				const tuple_fields = tuple_local_owned_fields(node, status);
