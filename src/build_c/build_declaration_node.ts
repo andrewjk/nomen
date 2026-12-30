@@ -33,6 +33,8 @@ import {
 	drop_taken_temp,
 	is_producer_call,
 	is_string_borrow,
+} from "../build_common/string_return_analysis.ts";
+import {
 	collect_expression_branch_values,
 	is_owned_string_branch_value,
 	match_arms_alias_payload_yields,
@@ -2078,16 +2080,16 @@ function build_declaration(
 					node.value.node_type === "access"
 				) {
 					const acc = node.value as AccessNode;
-					if (acc.access.node_type === "access_field" && acc.target.node_type === "value") {
-						const field_owner = (acc.target as ValueNode).value;
+					// (The owner may be any expression: `pool.edit(id).text` too.)
+					if (acc.access.node_type === "access_field") {
 						const field_name = (acc.access as AccessFieldNode).name;
 						// Only a `mv` struct's string fields are uniformly
 						// heap and freed by its destroy. A tuple/anon temp's
 						// fields stay record/binding-based (the dedicated paths
 						// own them), so the swap handling must not fire for them.
 						const owner_type = type_from_value_node(acc.target);
-						const owner_struct = owner_type.name
-							? status.structs.find((s) => s.name === owner_type.name && !s.is_simple_type)
+						const owner_struct = owner_type?.name
+							? structs_named(status.structs, owner_type.name).find((s) => !s.is_simple_type)
 							: undefined;
 						if (owner_struct && owns_strings_uniformly(owner_struct)) {
 							const field_type =
@@ -2095,7 +2097,10 @@ function build_declaration(
 								type_from_value_node(acc.access);
 							field_owns_string =
 								field_type?.name === "string" && !field_type.is_array && !field_type.is_view;
-							status.heap_string_fields?.delete(`${field_owner}.${field_name}`);
+							if (acc.target.node_type === "value") {
+								const field_owner = (acc.target as ValueNode).value;
+								status.heap_string_fields?.delete(`${field_owner}.${field_name}`);
+							}
 							if (!status.heap_strings) status.heap_strings = new Set();
 							status.heap_strings.add(node.name);
 						}

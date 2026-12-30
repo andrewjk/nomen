@@ -261,3 +261,77 @@ Console.write_line("\\{arrays(4)} \\{lists()} \\{strings()} \\{maybe(true)} \\{m
 		"21 21 ba 21 12\n",
 	);
 });
+
+describe("a string taken from a field and put into one", () => {
+	// (The text is made at run time: a constant's bytes are nobody's to free.)
+	const SOURCE = `
+mv struct Page {
+	pub mv text = ""
+	pub mv notes = ""
+}
+
+mv struct Pages {
+	pub mv items = List<Box<Page>>()
+
+	pub func edit = (self, int id, ref out Box<Page>) {
+		return self.items.at_or_panic(id)
+	}
+}
+
+// Through a call, where the C backend copied the bytes and leaked the originals.
+func swap_in_place = (ref Pages pages, int id) {
+	const text = mv pages.edit(id).text swap ""
+	const notes = mv pages.edit(id).notes swap ""
+	pages.edit(id).text = mv notes
+	pages.edit(id).notes = mv text
+}
+
+func swap_texts = (ref Page page) {
+	const text = mv page.text swap ""
+	const notes = mv page.notes swap ""
+	page.text = mv notes
+	page.notes = mv text
+}
+
+// The text is put back on one path only.
+func set_aside = (ref Pages pages, int id, bool restore, out int) {
+	const saved = mv pages.edit(id).text swap ""
+	pages.edit(id).text = "new \\{pages.edit(id).text.length}"
+	if restore {
+		pages.edit(id).text = mv saved
+	}
+	return pages.edit(id).text.length
+}
+
+// Never put back.
+func dropped = (ref Pages pages, int id, out int) {
+	const gone = mv pages.edit(id).notes swap "none"
+	return gone.length
+}
+
+var pages = Pages()
+pages.items.push(Box<Page>(Page()))
+const count = pages.items.length
+pages.edit(0).text = "one \\{count}"
+pages.edit(0).notes = "two \\{count + 1} and more"
+for i of 0..3 {
+	swap_in_place(ref pages, 0)
+}
+Console.write_line("\\{pages.edit(0).text}|\\{pages.edit(0).notes}")
+Console.write_line("\\{set_aside(ref pages, 0, true)} \\{set_aside(ref pages, 0, false)} \\{pages.edit(0).text}")
+Console.write_line("\\{dropped(ref pages, 0)} \\{pages.edit(0).notes}")
+
+var page = Page()
+page.text = "one \\{count}"
+page.notes = "two \\{count + 1} and more"
+swap_texts(ref page)
+Console.write_line("\\{page.text}|\\{page.notes}")
+`;
+
+	batch.test(
+		"moves its bytes, and frees them once",
+		SOURCE,
+		"field_string_moves",
+		"two 2 and more|one 1\n14 5 new 0\n5 none\ntwo 2 and more|one 1\n",
+	);
+});
