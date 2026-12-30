@@ -4,7 +4,11 @@ import path from "node:path";
 
 import { describe, expect, test, vi } from "vite-plus/test";
 
-import { extract_bench_functions, extract_test_functions } from "../cli/src/discover_tests.ts";
+import {
+	extract_bench_functions,
+	extract_expected_errors,
+	extract_test_functions,
+} from "../cli/src/discover_tests.ts";
 import {
 	collect_test_files,
 	extract_leaks,
@@ -326,6 +330,51 @@ test("run_test_file links the companion C file (spawn fixture)", async () => {
 		expect(result.fails).toEqual([]);
 	}
 }, 60_000);
+
+test("a test can expect a panic or a compile error, and one that checks nothing fails", async () => {
+	for (const arch of ["aarch64", "c"] as const) {
+		const result = await run_test_file("test/fixtures/expectations.test.nm", "core", arch, true);
+		expect(result.crashed).toBeUndefined();
+		expect(result.leaks).toEqual([]);
+		// Those that panic run first, each in a process of its own.
+		expect(result.tests.map((t) => `${t.name} ${t.failed ? "fails" : "passes"}`)).toEqual([
+			"test_panics passes",
+			"test_wrong_panic fails",
+			"test_no_panic fails",
+			"test_after_panic passes",
+			"test_no_compile passes",
+			"test_compiles fails",
+			"test_other_error fails",
+			"test_not_literal fails",
+			"test_empty fails",
+			"test_last passes",
+		]);
+		expect(Object.fromEntries(result.fails.map((f) => [f.test, f.message]))).toEqual({
+			test_wrong_panic:
+				'expected a panic with "too old", got "negative age at test/fixtures/expectations.test.nm:8"',
+			test_no_panic: "expected a panic, but the test reached its end",
+			test_compiles:
+				"'const n = set_age(1)': expected the error \"constraint not satisfied\", but it compiled",
+			test_other_error:
+				'\'set_age(-1)\': expected the error "no such message", got "Parameter constraint not satisfied: age"',
+			test_not_literal:
+				"'set_age(-1)' was never compiled: 't.expect_error' needs two string literals, in the test itself",
+			test_empty: "nothing was checked: no 't.equal', 't.expect' or other check ran",
+		});
+	}
+}, 120_000);
+
+test("extract_expected_errors reads the literals of each t.expect_error", () => {
+	const src = `
+pub func test_a = (ref Tester t) {
+	t.expect_error("f(\\"x\\")", "bad")
+	t.expect_error(code, "bad")
+	t.expect_error("f(\\{n})", "bad")
+}`;
+	expect(extract_expected_errors(src)).toEqual([
+		{ test: "test_a", source: 'f("x")', message: "bad", when: undefined },
+	]);
+});
 
 test("t.equal shows both sides of a failure", async () => {
 	for (const arch of ["aarch64", "c"] as const) {

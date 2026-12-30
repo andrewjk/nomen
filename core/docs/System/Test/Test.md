@@ -29,6 +29,8 @@ skipped, so a single root cause reports as a single failure. Check
 - `func expect = (ref self {}, bool condition, string message)` — Record a passing or failing assertion. Does nothing once the current test has already failed.
 - `func equal<T> = (ref self {}, T actual, T expected, string message = "")` — Assert that two values are equal, showing both when they aren't. Does nothing once the current test has already failed.
 - `func fail = (ref self {}, string message)` — Record an unconditional failure. Useful for branches that should be unreachable.
+- `func expect_panic = (ref self {}, string message)` — Expect the rest of this test to panic, with a message that contains `message`. The test fails if it gets to its end instead. The other tests in the file still run.
+- `func expect_error = (ref self {}, string source, string message)` — Expect `source` not to compile, with an error whose message contains `message` or whose code is `message`. `source` is what the body of a function in this file could hold, and is written as a string literal, because `nomen test` compiles it with the file.
 - `func assert = (ref self {}, int? value, string message)` — Assert that `value` is not null, failing the test with `message` otherwise.
 - `func assert = (ref self {}, uint? value, string message)` — Assert that `value` is not null, failing the test with `message` otherwise.
 - `func assert = (ref self {}, int64? value, string message)` — Assert that `value` is not null, failing the test with `message` otherwise.

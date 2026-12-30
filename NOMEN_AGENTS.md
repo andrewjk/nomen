@@ -350,7 +350,9 @@ Print errors and progress with `Console.write_error_line`, not `write_line`.
 
 A test is any `pub func <name> = (ref Tester t)` in a `*.test.nm` file. Assert
 with `t.equal(actual, expected)`, which shows both when they differ, or
-`t.expect(cond, "msg")`; benchmark with `t.bench("label", fn)`. A `test_…`
+`t.expect(cond, "msg")`. A test that runs no check fails. Call
+`t.expect_panic("message")` before code that should panic, and
+`t.expect_error("code", "part of the error")` for code that shouldn't compile. Benchmark with `t.bench("label", fn)`. A `test_…`
 function there with any other signature is an error; a helper needs another
 name, or no `pub`.
 

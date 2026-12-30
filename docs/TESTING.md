@@ -86,6 +86,8 @@ function receives one by reference.
 t.expect(condition, message)   // pass/fail; no-op once this test has failed
 t.equal(actual, expected)      // like expect, but shows both when they differ
 t.equal(actual, expected, message) // the same, with a message before them
+t.expect_panic(message)        // the rest of the test panics with this message
+t.expect_error(code, message)  // this code doesn't compile
 t.fail(message)                // unconditional failure (e.g. an unreachable branch)
 t.assert(value, message)       // assert a nullable holds a value (see below)
 ```
@@ -97,6 +99,9 @@ t.assert(value, message)       // assert a nullable holds a value (see below)
   `got 3, expected 2`, or `the owner: got "Bob", expected "Ann"` with a message.
   Strings are quoted and line breaks in them are written `\n`, so that a stray space
   shows and the record stays on one line.
+- A test that ends without running any check fails: `nothing was checked`. A test that
+  only calls `t.fail` on a bad path needs a `t.expect` for the good one. Benchmarks are
+  exempt.
 - After the first failure in a test, `has_failed` is set and every later
   `expect` / `equal` / `fail` / `assert` / `bench` in **that test** is a no-op. The next
   test resets `has_failed`. This keeps a single root cause from spamming a
@@ -107,6 +112,24 @@ t.assert(value, message)       // assert a nullable holds a value (see below)
   	return
   }
   ```
+
+### `expect_panic`
+
+A panic ends the process, so a test that panics as it said it would ends the test binary.
+The runner checks the message, records the result, and starts the binary again with one
+argument for each test already run, which makes the harness skip those. The harness puts
+tests that call `expect_panic` first, so the others share the last process. Checks
+before the panic count as usual. A crash (a signal) isn't a panic, and still fails the file.
+
+### `expect_error`
+
+The runner compiles the code along with the file: it reads each `t.expect_error` call from
+the source, so both arguments must be plain string literals (no `\{…}`) in the test itself,
+not in a helper. The code becomes the body of a function at the end of the file, so it can
+use whatever the file declares or imports. All of a file's snippets are checked in one
+extra pass; one that doesn't parse, or doesn't give its error, is then checked by itself.
+The second argument matches part of an error's message, or its whole code
+(`t.expect_error("missing()", "function_not_found")`); `""` accepts any error.
 
 ### `assert` (nullable is-not-null)
 
@@ -243,6 +266,8 @@ lines as ordinary `Console.write_line` output). Fields are `|`-separated:
 \nomen|fail|<test>|<message>
 \nomen|leaks|<test>|<n>
 \nomen|done|<test>|<passed>|<failed>|<ns>
+\nomen|expect_panic|<test>|<message>
+\nomen|expect_error|<test>|<code, on one line>
 \nomen|bench|<label>|<n>|<min>|<median>|<max>|<mean>|<stddev>
 ```
 

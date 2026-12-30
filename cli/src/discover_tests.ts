@@ -6,6 +6,8 @@ export interface TestFunction {
 	name: string;
 	/** The `#if` condition it is declared under, if any. */
 	when?: string;
+	/** Set if it calls `t.expect_panic`. */
+	panics?: boolean;
 }
 
 // A discovered benchmark: `pub func <name> = (ref Tester t)` whose body calls
@@ -20,6 +22,17 @@ export interface BenchFunction {
 	// Explicit sample count from `bench_n`, or undefined for the default.
 	samples?: number;
 	/** The `#if` condition it is declared under, if any. */
+	when?: string;
+}
+
+/** A `t.expect_error(source, message)` in a test. */
+export interface ExpectedError {
+	test: string;
+	/** The code that shouldn't compile. */
+	source: string;
+	/** Part of the error's message, or its code. */
+	message: string;
+	/** The `#if` condition the test is declared under, if any. */
 	when?: string;
 }
 
@@ -40,7 +53,14 @@ const IDENTIFIER = /^[A-Za-z_]\w*$/;
  * the two must agree on what a test is.
  */
 export function extract_test_functions(source: string): TestFunction[] {
-	return find_tests(source).map(({ name, when }) => (when ? { name, when } : { name }));
+	return find_tests(source).map(({ name, tester, body, when }) => {
+		const test: TestFunction = { name };
+		if (when) test.when = when;
+		if (body.some((_, i) => read_tester_call(body, i, tester, ["expect_panic"]))) {
+			test.panics = true;
+		}
+		return test;
+	});
 }
 
 /**
@@ -58,6 +78,30 @@ export function extract_bench_functions(source: string): BenchFunction[] {
 		}
 	}
 	return benches;
+}
+
+/** The code that a file's tests expect not to compile, where it is a plain string. */
+export function extract_expected_errors(source: string): ExpectedError[] {
+	const out: ExpectedError[] = [];
+	for (const { name, tester, body, when } of find_tests(source)) {
+		for (let i = 0; i < body.length; i++) {
+			const args = read_tester_call(body, i, tester, ["expect_error"]);
+			const texts = args?.map((arg) => (arg.length === 1 ? plain_string(arg[0]) : undefined));
+			if (texts?.[0] === undefined || texts[1] === undefined) continue;
+			out.push({ test: name, source: texts[0], message: texts[1], when });
+		}
+	}
+	return out;
+}
+
+const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
+
+/** What a string token holds; undefined if it's something else or has a `\{…}`. */
+function plain_string(token: Token): string | undefined {
+	const { value } = token;
+	if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return undefined;
+	if (/(?<!\\)(?:\\\\)*\\\{/.test(value)) return undefined;
+	return value.slice(1, -1).replace(/\\(.)/gs, (_, c: string) => ESCAPES[c] ?? c);
 }
 
 function find_tests(source: string): FoundTest[] {
@@ -178,17 +222,8 @@ function read_bench_call(
 	i: number,
 	tester: string,
 ): Omit<BenchFunction, "name"> | undefined {
-	const method = tokens[i + 2]?.value;
-	if (
-		tokens[i].value !== tester ||
-		tokens[i - 1]?.value === "." ||
-		tokens[i + 1]?.value !== "." ||
-		(method !== "bench" && method !== "bench_n") ||
-		tokens[i + 3]?.value !== "("
-	) {
-		return undefined;
-	}
-	const args = split_arguments(tokens.slice(i + 4, skip_group(tokens, i + 3) - 1));
+	const args = read_tester_call(tokens, i, tester, ["bench", "bench_n"]);
+	if (!args) return undefined;
 	const [label, target, samples] = args;
 	if (!label?.length || target?.length !== 1 || !IDENTIFIER.test(target[0].value)) return undefined;
 	const text = label.map((t) => t.value).join(" ");
@@ -198,6 +233,25 @@ function read_bench_call(
 		target: target[0].value,
 		samples: /^\d+$/.test(count) ? parseInt(count, 10) : undefined,
 	};
+}
+
+/** The arguments of a call at `i` to one of `methods` on the tester. */
+function read_tester_call(
+	tokens: Token[],
+	i: number,
+	tester: string,
+	methods: string[],
+): Token[][] | undefined {
+	if (
+		tokens[i].value !== tester ||
+		tokens[i - 1]?.value === "." ||
+		tokens[i + 1]?.value !== "." ||
+		!methods.includes(tokens[i + 2]?.value) ||
+		tokens[i + 3]?.value !== "("
+	) {
+		return undefined;
+	}
+	return split_arguments(tokens.slice(i + 4, skip_group(tokens, i + 3) - 1));
 }
 
 function split_arguments(tokens: Token[]): Token[][] {

@@ -7105,9 +7105,36 @@ pub func test_add = (ref Tester t) {
 - `t.fail("message")` always fails the test.
 - `t.assert(nullable, "message")` fails when the nullable value is null. It has
   an overload for each nullable primitive (`int?`, `string?`, `bool?`, ...).
+- `t.expect_panic("message")` says that the rest of the test panics, with a
+  message that contains this one. The test fails if it reaches its end instead.
+  The file's other tests still run.
+- `t.expect_error("code", "message")` says that `code`, which could be the body of
+  a function in this file, doesn't compile. The second argument is part of the
+  error's message, or its [code](https://nomenlang.dev/errors). Both are string
+  literals, written in the test itself.
 - `t.bench("label", fn)` benchmarks `fn`, a function with no arguments.
   `t.bench_n("label", fn, n)` fixes the sample count. Run with `--release` to
   get numbers worth comparing.
+
+```
+import System
+import System::Test
+
+func set_age = (int age: age >= 0, out int) => age
+
+pub func test_pop_empty = (ref Tester t) {
+    var Queue<int> queue = Queue()
+    t.expect_panic("queue is empty")
+    queue.pop()
+}
+
+pub func test_negative_age = (ref Tester t) {
+    t.expect_error("set_age(-1)", "constraint not satisfied")
+}
+```
+
+A test fails if it ends without running any check, because it would pass
+whatever the code did.
 
 In a test file, a function that looks like a test but can't run as one is an
 error, so that no test is skipped silently:

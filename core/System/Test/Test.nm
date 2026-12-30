@@ -12,6 +12,8 @@
 //	\nomen|start|<test>
 //	\nomen|fail|<test>|<message>
 //	\nomen|leaks|<test>|<n>
+//	\nomen|expect_panic|<test>|<message>
+//	\nomen|expect_error|<test>|<source, on one line>
 //	\nomen|done|<test>|<passed>|<failed>|<ns>
 //	\nomen|bench|<label>|<n>|<min>|<median>|<max>|<mean>|<stddev>
 //
@@ -69,6 +71,11 @@ pub mv struct Tester {
 	 * The number of assertions that failed in the current test (internal).
 	 **/
 	internal var failed = 0
+
+	/**
+	 * Whether the current test said it would panic (internal).
+	 **/
+	internal var expects_panic = false
 
 	/**
 	 * The number of failures across the whole file (internal).
@@ -137,6 +144,7 @@ pub mv struct Tester {
 		self.has_failed = false
 		self.passed = 0
 		self.failed = 0
+		self.expects_panic = false
 		self.current = name.copy()
 		Console.write_line("\\nomen|start|" + name)
 		self.started = Instant.now()
@@ -146,6 +154,12 @@ pub mv struct Tester {
 	 * Harness hook: finish the current test and report it.
 	 **/
 	pub func end_test = (ref self {}) {
+		if self.expects_panic {
+			self.fail("expected a panic, but the test reached its end")
+		}
+		if self.passed == 0 && self.failed == 0 {
+			self.record_failure("nothing was checked: no 't.equal', 't.expect' or other check ran")
+		}
 		const elapsed = self.started.elapsed().to_nanoseconds()
 		Console.write_line(
 			"\\nomen|done|" + self.current + "|\{self.passed}|\{self.failed}|\{elapsed}",
@@ -211,6 +225,35 @@ pub mv struct Tester {
 			return
 		}
 		self.record_failure(message)
+	}
+
+	/**
+	 * Expect the rest of this test to panic, with a message that contains `message`. The test
+	 * fails if it gets to its end instead. The other tests in the file still run.
+	 *
+	 *	pub func test_empty_queue = (ref Tester t) {
+	 *		var Queue<int> queue = Queue()
+	 *		t.expect_panic("queue is empty")
+	 *		queue.pop()
+	 *	}
+	 **/
+	pub func expect_panic = (ref self {}, string message) {
+		self.expects_panic = true
+		Console.write_line("\\nomen|expect_panic|" + self.current + "|" + shown(message, false))
+	}
+
+	/**
+	 * Expect `source` not to compile, with an error whose message contains `message` or whose
+	 * code is `message`. `source` is what the body of a function in this file could hold, and
+	 * is written as a string literal, because `nomen test` compiles it with the file.
+	 *
+	 *	t.expect_error("set_age(-1)", "constraint not satisfied")
+	 *	t.expect_error("const n = missing", "unknown_value")
+	 **/
+	pub func expect_error = (ref self {}, string source, string message) {
+		// (`nomen test` fails the test if the source compiled.)
+		Console.write_line("\\nomen|expect_error|" + self.current + "|" + shown(source, false))
+		self.expect(true, message)
 	}
 
 	/**

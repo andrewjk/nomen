@@ -13,8 +13,10 @@ import { get_library } from "../../src/lib.ts";
 import { strip_jsonc_comments } from "../../src/packages.ts";
 import {
 	extract_bench_functions,
+	extract_expected_errors,
 	extract_test_functions,
 	type BenchFunction,
+	type ExpectedError,
 	type TestFunction,
 } from "./discover_tests.ts";
 import { find_bundled, find_bundled_audit_runtime } from "./init.ts";
@@ -140,6 +142,9 @@ export function generate_harness(tests: TestFunction[], benches: BenchFunction[]
 	const key = (t: TestFunction): string => `${t.name} ${t.when ?? ""}`;
 	const bench_keys = new Set(benches.map(key));
 	tests = tests.filter((t) => !bench_keys.has(key(t)));
+	// Each test that panics takes a process of its own (run_all_tests). They go first, so
+	// that the rest share the last one, whose exit is where --audit counts leaks.
+	tests = [...tests.filter((t) => t.panics), ...tests.filter((t) => !t.panics)];
 
 	const templatePath = path.join(
 		path.dirname(fileURLToPath(import.meta.url)),
@@ -171,7 +176,7 @@ export function generate_harness(tests: TestFunction[], benches: BenchFunction[]
 	// positive delta emits a `\nomen|leaks|<test>|<n>` record, which the CLI
 	// reports as a leaking test instead of leaving the file's exit-time
 	// total unattributed.
-	main += "\npub func main = () {\n";
+	main += "\npub func main = (Init init) {\n";
 	// Unbuffered stdout: a binary that crashes mid-suite still leaves every
 	// record it printed (the CLI reads them from the run's .out file), and a
 	// crash is diagnosed with the tests that PASSED before it instead of
@@ -180,8 +185,13 @@ export function generate_harness(tests: TestFunction[], benches: BenchFunction[]
 	main += "\tvar Tester t = Tester()\n";
 	main += "\tvar int64 audit_mark = 0\n";
 	main += "\tvar int64 audit_leaked = 0\n";
+	// A test that panics as it said it would ends the process, so the runner starts
+	// another for the rest: one argument for each test already run (run_binary), after
+	// the program's name.
+	main += "\tvar skipped = init.argv.length - 1\n";
 	for (const test of tests) {
 		let call = "";
+		call += `\tif skipped > 0 {\n\t\tskipped -= 1\n\t} else {\n`;
 		call += `\taudit_mark = Tester.audit_count()\n`;
 		call += `\tt.begin_test("${escape_nm_string(test.name)}")\n`;
 		call += `\t${test.name}(ref t)\n`;
@@ -190,6 +200,7 @@ export function generate_harness(tests: TestFunction[], benches: BenchFunction[]
 		call += `\t\tConsole.write_line("\\\\nomen|leaks|" + "${escape_nm_string(test.name)}" + "|\\{audit_leaked}")\n`;
 		call += `\t}\n`;
 		call += `\tt.end_test()\n`;
+		call += `\t}\n`;
 		main += under_condition(test.when, call);
 	}
 	for (const bench of benches) {
@@ -220,6 +231,12 @@ interface RunRecord {
 	fails: FailRecord[];
 	benches: BenchRecord[];
 	leaks: LeakRecord[];
+	/** The tests that started, in order. */
+	started: string[];
+	/** What the last test to say so expects to panic with. */
+	expected_panics: Map<string, string>;
+	/** The code each `expect_error` that ran expects not to compile, on one line. */
+	expected_errors: { test: string; source: string }[];
 	other: string[];
 }
 
@@ -229,6 +246,9 @@ export function parse_records(stdout: string): RunRecord {
 	const fails: FailRecord[] = [];
 	const benches: BenchRecord[] = [];
 	const leaks: LeakRecord[] = [];
+	const started: string[] = [];
+	const expected_panics = new Map<string, string>();
+	const expected_errors: { test: string; source: string }[] = [];
 	const other: string[] = [];
 	for (const line of stdout.split("\n")) {
 		if (!line.startsWith(RECORD_PREFIX)) {
@@ -238,7 +258,11 @@ export function parse_records(stdout: string): RunRecord {
 		const parts = line.slice(RECORD_PREFIX.length).split("|");
 		const kind = parts[0];
 		if (kind === "start") {
-			// no-op; the `done` record carries the result
+			started.push(parts[1]);
+		} else if (kind === "expect_panic") {
+			expected_panics.set(parts[1], parts.slice(2).join("|"));
+		} else if (kind === "expect_error") {
+			expected_errors.push({ test: parts[1], source: parts.slice(2).join("|") });
 		} else if (kind === "done") {
 			tests.push({
 				name: parts[1],
@@ -262,7 +286,7 @@ export function parse_records(stdout: string): RunRecord {
 			});
 		}
 	}
-	return { tests, fails, benches, leaks, other };
+	return { tests, fails, benches, leaks, started, expected_panics, expected_errors, other };
 }
 
 /**
@@ -300,6 +324,7 @@ export async function run_test_file(
 	const tests = extract_test_functions(source_text);
 	const benches = extract_bench_functions(source_text);
 	const harness = generate_harness(tests, benches);
+	const expected_errors = extract_expected_errors(source_text);
 
 	const result: TestFileResult = {
 		file: entry_path,
@@ -329,6 +354,7 @@ export async function run_test_file(
 		audit,
 		release,
 		harness,
+		expected_errors,
 		system,
 		debug_file: debug ? codefile : undefined,
 	});
@@ -489,51 +515,18 @@ export async function run_test_file(
 	// emitted before the crash (the harness runs its stdout unbuffered, so
 	// a crashing binary keeps the records it printed); a timeout is treated
 	// as a crash.
-	const run_out = outfile + ".out";
-	const run_err = outfile + ".err";
-	let runStdout = "";
-	let runStderr = "";
-	let crashed: string | undefined;
-	const out_fd = fs.openSync(run_out, "w");
-	const err_fd = fs.openSync(run_err, "w");
-	try {
-		const child = spawn(outfile, [], {
-			timeout: 30_000,
-			stdio: ["ignore", out_fd, err_fd],
-			cwd: cwd ?? process.cwd(),
-		});
-		const run = await new Promise<{ code: number | null; signal: string | null }>((resolve) => {
-			child.on("error", () => resolve({ code: null, signal: null }));
-			child.on("close", (code, signal) => resolve({ code, signal }));
-		});
-		if (run.signal === "SIGTERM") {
-			crashed = "test binary timed out after 30s";
-		} else if (run.signal !== null) {
-			crashed = `test binary exited abnormally (signal ${run.signal})`;
-		} else if (run.code === null) {
-			crashed = "test binary could not be run";
-		} else if (run.code !== 0) {
-			crashed = `test binary exited abnormally (signal ${run.code})`;
-		}
-	} finally {
-		fs.closeSync(out_fd);
-		fs.closeSync(err_fd);
-	}
-	runStdout = fs.readFileSync(run_out, "utf8");
-	try {
-		runStderr = fs.readFileSync(run_err, "utf8");
-	} catch {
-		runStderr = "";
-	}
-	if (crashed && runStderr.trim()) {
-		// A crashed binary's own diagnosis (a libmalloc abort message, a
-		// panic dump) goes to stderr — surface it with the crash record.
-		crashed += `\n${runStderr.trim()}`;
-	}
+	const run = await run_all_tests(outfile, cwd ?? process.cwd());
+	const { crashed, stdout: runStdout } = run;
 
 	const records = parse_records(runStdout);
 	result.tests = records.tests;
-	result.fails = records.fails;
+	result.fails = [
+		...records.fails,
+		...wrong_errors(records, expected_errors, buildResult.wrong_errors),
+	];
+	for (const test of result.tests) {
+		if (result.fails.some((f) => f.test === test.name)) test.failed ||= 1;
+	}
 	result.benches = records.benches;
 	result.leaking_tests = records.leaks;
 	result.other = records.other;
@@ -561,6 +554,111 @@ export async function run_test_file(
 
 	result.ms = performance.now() - start;
 	return result;
+}
+
+interface BinaryRun {
+	stdout: string;
+	/** What went wrong, if the run didn't end well. */
+	crashed?: string;
+}
+
+/**
+ * Run a test binary until every test has had its turn: one that panics as it said
+ * it would (`t.expect_panic`) ends the process, and a new one runs those after it.
+ * The records of all the runs come back as one, with a `done` for each such test.
+ */
+async function run_all_tests(binary: string, cwd: string): Promise<BinaryRun> {
+	let all = "";
+	let count = 0;
+	fs.rmSync(`${binary}.out`, { force: true });
+	fs.rmSync(`${binary}.err`, { force: true });
+	for (;;) {
+		const { stdout, stderr, code, crashed } = await run_binary(binary, count, cwd);
+		all += stdout;
+		if (!crashed) return { stdout: all };
+		const { started, tests, fails, expected_panics } = parse_records(stdout);
+		const last = started.at(-1);
+		const expected = last === undefined ? undefined : expected_panics.get(last);
+		const is_done = started.length === tests.length;
+		// (A panic exits with a status; a signal is a crash of another kind.)
+		if (expected === undefined || is_done || !code || !stderr.trim()) {
+			return { stdout: all, crashed };
+		}
+		if (!all.endsWith("\n")) all += "\n";
+		if (!one_line(stderr).includes(expected)) {
+			const got = one_line(stderr.trim()).replace(/\\n {2}at /g, " at ");
+			all += `${RECORD_PREFIX}fail|${last}|expected a panic with "${expected}", got "${got}"\n`;
+			all += `${RECORD_PREFIX}done|${last}|0|1|0\n`;
+		} else {
+			const failed = fails.some((f) => f.test === last);
+			all += `${RECORD_PREFIX}done|${last}|1|${failed ? 1 : 0}|0\n`;
+		}
+		count += started.length;
+	}
+}
+
+/** `text` as `shown` in core/System/Test/Test.nm puts it in a record. */
+function one_line(text: string): string {
+	return text.replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+}
+
+/** The failures of the tests that ran an `expect_error`. */
+function wrong_errors(
+	{ expected_errors }: RunRecord,
+	found: ExpectedError[],
+	wrong: FailRecord[],
+): FailRecord[] {
+	const out = wrong.filter((w) => expected_errors.some((e) => e.test === w.test));
+	for (const { test, source } of expected_errors) {
+		if (found.some((e) => e.test === test && one_line(e.source) === source)) continue;
+		const message = `'${source}' was never compiled: 't.expect_error' needs two string literals, in the test itself`;
+		out.push({ test, message });
+	}
+	return out;
+}
+
+async function run_binary(
+	binary: string,
+	skip: number,
+	cwd: string,
+): Promise<BinaryRun & { stderr: string; code: number | null }> {
+	const start_of = (file: string): number =>
+		fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+	const files = [`${binary}.out`, `${binary}.err`];
+	const starts = files.map(start_of);
+	const [out_fd, err_fd] = files.map((file) => fs.openSync(file, "a"));
+	let run: { code: number | null; signal: string | null };
+	try {
+		const child = spawn(binary, Array<string>(skip).fill("done"), {
+			timeout: 30_000,
+			stdio: ["ignore", out_fd, err_fd],
+			cwd,
+		});
+		run = await new Promise((resolve) => {
+			child.on("error", () => resolve({ code: null, signal: null }));
+			child.on("close", (code, signal) => resolve({ code, signal }));
+		});
+	} finally {
+		fs.closeSync(out_fd);
+		fs.closeSync(err_fd);
+	}
+	const [stdout, stderr] = files.map((file, i) =>
+		fs.readFileSync(file).subarray(starts[i]).toString("utf8"),
+	);
+	let crashed: string | undefined;
+	if (run.signal === "SIGTERM") {
+		crashed = "test binary timed out after 30s";
+	} else if (run.signal !== null) {
+		crashed = `test binary exited abnormally (signal ${run.signal})`;
+	} else if (run.code === null) {
+		crashed = "test binary could not be run";
+	} else if (run.code !== 0) {
+		crashed = `test binary exited abnormally (status ${run.code})`;
+	}
+	// A crashed binary's own diagnosis (a libmalloc abort message, a panic) goes to
+	// stderr: show it with the crash.
+	if (crashed && stderr.trim()) crashed += `\n${stderr.trim()}`;
+	return { stdout, stderr, crashed, code: run.code };
 }
 
 // Format a millisecond duration (as returned by `performance.now()` deltas)
