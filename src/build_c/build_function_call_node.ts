@@ -6,6 +6,7 @@ import { has_destroy, struct_needs_auto_destroy } from "../build_common/destroy_
 import emission_label from "../build_common/emission_label.ts";
 import { find_enum_for_case } from "../build_common/find_enum.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
+import is_func_param from "../build_common/is_func_param.ts";
 import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_move_owners.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
@@ -280,7 +281,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			if (p.node_type !== "func") continue;
 			if (!(p as FunctionNode).captures?.length) continue;
 			const cp = callee_params?.[i];
-			if (!cp || !(cp.func_params || cp.func_return_type)) continue;
+			if (!cp || !is_func_param(cp)) continue;
 			lambda_arg_temps.set(i, next_lambda_arg_temp(p as FunctionNode));
 		}
 	}
@@ -897,7 +898,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 		// descriptor through build_node's func case.
 		const callee_param = callee_params?.[i];
 		const callee_param_is_func =
-			!!(callee_param && (callee_param.func_params || callee_param.func_return_type)) ||
+			!!(callee_param && is_func_param(callee_param)) ||
 			(!callee_params && param_type.name === "func");
 		if (
 			callee_param_is_func &&

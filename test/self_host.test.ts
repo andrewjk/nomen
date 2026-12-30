@@ -240,6 +240,55 @@ pub func main = () {
 	{ raw: true },
 );
 
+// C declared a `func ()` parameter as `void`, a nested condition inherited the
+// owned-string join around it, and an `if` couldn't be assigned to a string global.
+batch.test(
+	"plain function parameters, nested conditions and string globals build",
+	`import System
+var place = "start"
+func label = (int n, out int) => n * 2
+func pick = (int a, string name, out string) {
+	const w = (if a == 5 && label(name.copy().length) == 2 -> "\\{name}!" else -> (if a != 0 && label(name.copy().length) != 0 -> name.copy() else -> "none".copy()))
+	return w.copy()
+}
+func each = (int n, func () body) {
+	for i of 0..n {
+		body()
+	}
+}
+func twice = (func () body) {
+	each(1, func () {
+		Console.write_line("in")
+	})
+	body()
+}
+func set_place = (bool test, string name) {
+	place = (if test -> "\\{name}/test" else -> name.copy())
+	place = (if test -> "literal" else -> place.copy())
+}
+func say = () {
+	Console.write_line("said")
+}
+pub func main = () {
+	Console.write_line(pick(5, "a"))
+	Console.write_line(pick(1, "ab"))
+	Console.write_line(pick(0, "ab"))
+	each(2, func () {
+		Console.write_line("hi")
+	})
+	twice(say)
+	Console.write_line(place)
+	set_place(false, "x")
+	Console.write_line(place)
+	set_place(true, "x")
+	Console.write_line(place)
+	Console.write_line(if label(1) == 2 && label(2) == 4 -> "both" else -> "no")
+}`,
+	"func_params_and_string_joins",
+	"a!\nab\nnone\nhi\nhi\nin\nsaid\nstart\nx\nliteral\nboth\n",
+	{ raw: true, alone: true },
+);
+
 // A global set from a constant became a local of `main`, and a constant set
 // from another wasn't a compile-time value.
 batch.test(

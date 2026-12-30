@@ -1,3 +1,4 @@
+import is_func_param from "../build_common/is_func_param.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { classify_param } from "../build_common/param_classify.ts";
 import { structs_named } from "../build_common/structs_named.ts";
@@ -59,7 +60,7 @@ export default function build_parameter_node(node: ParameterNode, status: BuildS
 	// invokes through the descriptor (`code(env, args...)`); a raw body
 	// forwards through the same two words. The old typed
 	// `Ret (*f)(Args)` form can't carry the env.
-	if (node.func_params || node.func_return_type) {
+	if (is_func_param(node)) {
 		status.code += `struct nomen_closure *${c_function_name(node.name)}`;
 		return;
 	}
