@@ -1,3 +1,4 @@
+import type BuildStatus from "../build_c/BuildStatus.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
@@ -32,7 +33,7 @@ export default function emit_field_overrides(
 	var_name: string,
 	value: BaseNode,
 	build: (node: BaseNode, status: any) => void,
-	status: any,
+	status: BuildStatus,
 	declaration_terminator = "",
 	statement_terminator = "",
 	opts?: { owning_temp_carrier?: boolean },
@@ -182,7 +183,7 @@ function references_destination(node: BaseNode | undefined | null, dest_name: st
 export function hoist_field_overrides(
 	value: BaseNode | undefined | null,
 	build: (node: BaseNode, status: any) => void,
-	status: any,
+	status: BuildStatus,
 	declaration_terminator = "",
 	dest_name?: string,
 ): void {
@@ -230,7 +231,7 @@ export function hoist_field_overrides(
 			override.value.node_type === "access" &&
 			(override.value as AccessNode).access.node_type === "access_field";
 		if (is_string || (is_value_struct && is_field_borrow_read)) {
-			const temp = `_fov_${(status._fov_counter = (status._fov_counter ?? 0) + 1)}`;
+			const temp = `_fov_${(status.fov_counter = (status.fov_counter ?? 0) + 1)}`;
 			const start = override.value.start;
 			if (is_string) {
 				// The base lands (and may displace/free the destination's old
@@ -278,7 +279,7 @@ export function hoist_field_overrides(
 			!status.enums?.find((e: any) => e.name === type.name) &&
 			!status.bitsets?.find((b: any) => b.name === type.name);
 		if (!is_scalar) continue;
-		const temp = `_fov_${(status._fov_counter = (status._fov_counter ?? 0) + 1)}`;
+		const temp = `_fov_${(status.fov_counter = (status.fov_counter ?? 0) + 1)}`;
 		const start = override.value.start;
 		const decl = new DeclarationNode(
 			start,

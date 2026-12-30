@@ -1,6 +1,7 @@
 import add_error from "../add_error.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -249,7 +250,7 @@ export default function parse_string_interpolation(status: ParseStatus): Functio
 	const start = get_index(status);
 
 	let pattern = consume(status);
-	let values = [];
+	const values: BaseNode[] = [];
 	let specs: (FormatSpec | null)[] = [];
 	let has_spec = false;
 

@@ -84,8 +84,8 @@ import {
 import { build_in_place_donor_declaration } from "./build_in_place_push.ts";
 import build_node from "./build_node.ts";
 import { has_null_chain_a64, emit_null_chain_value_a64 } from "./build_null_chain_value.ts";
-import { load_nullable_has } from "./build_operation_node.ts";
 import {
+	load_nullable_has,
 	build_float_tree,
 	float_tree_ok,
 	is_owned_heap_temp,
@@ -93,6 +93,7 @@ import {
 	tree_is_call_free,
 } from "./build_operation_node.ts";
 import build_range_node from "./build_range_node.ts";
+import { double_bits, fold_doubles } from "./double_text.ts";
 import { emit_expr_from_nir } from "./emit_nir.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import aarch64_type from "./utils/aarch64_type.ts";
@@ -178,9 +179,7 @@ export function mark_moved_array_element(value: BaseNode, status: BuildStatus): 
 function float_literal_bits(raw: string): string | null {
 	const text = raw.replace(/_/g, "");
 	if (!/^[+-]?(\d+\.\d*|\.\d+|\d+(\.\d*)?[eE][+-]?\d+)$/.test(text)) return null;
-	const view = new DataView(new ArrayBuffer(8));
-	view.setFloat64(0, Number(text));
-	return view.getBigUint64(0).toString();
+	return double_bits(text);
 }
 
 // Load an integer literal into x0. aarch64 `mov` (movz) only encodes unsigned
@@ -1186,21 +1185,7 @@ function fold_const_scalar(
  *  Float operands use JS doubles; integral operands stay exact via BigInt. */
 function apply_const_op(op: string, left: string, right: string): string | null {
 	if (FLOAT_LITERAL_RE.test(left) || FLOAT_LITERAL_RE.test(right)) {
-		const a = Number(left);
-		const b = Number(right);
-		if (!isFinite(a) || !isFinite(b)) return null;
-		switch (op) {
-			case "+":
-				return String(a + b);
-			case "-":
-				return String(a - b);
-			case "*":
-				return String(a * b);
-			case "/":
-				return b === 0 ? null : String(a / b);
-			default:
-				return null;
-		}
+		return fold_doubles(op, left, right);
 	}
 	let a: bigint;
 	let b: bigint;
@@ -2734,7 +2719,8 @@ function build_declaration(
 				? range_to_values(node.value as RangeNode)
 				: undefined;
 		if (array_literal_values || range_literal_values) {
-			const values = array_literal_values ?? (range_literal_values as string[]);
+			const values: (string | BaseNode)[] =
+				array_literal_values ?? (range_literal_values as string[]);
 			const is_range = !!range_literal_values;
 			// A NESTED array's slots are row POINTERS — never string pairs or
 			// class handles — so the per-element ownership registries stay out
@@ -2802,10 +2788,7 @@ function build_declaration(
 				if (!status.heap_struct_arrays) status.heap_struct_arrays = new Map();
 				status.heap_struct_arrays.set(node.name, owned_struct_element.name);
 			}
-			const str_labels = emit_string_array_labels(
-				values.filter((v): v is BaseNode => typeof v !== "string"),
-				status,
-			);
+			const str_labels = emit_string_array_labels(array_literal_values ?? [], status);
 			if (status.function_return_label) {
 				const offset = allocate_stack_space(status, 8);
 				status.stack_offsets!.set(node.name, offset);

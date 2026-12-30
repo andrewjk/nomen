@@ -49,7 +49,7 @@ export default function join(
 ): string {
 	const folder_path = path.dirname(entry_file_path);
 	const file_path = path.basename(entry_file_path);
-	const inputs = new Map();
+	const inputs = new Map<string, string>();
 	// Every real file in the graph, by resolved absolute path. A file is
 	// marked BEFORE its imports are processed, so self-imports and mutual
 	// imports (A imports B imports A) terminate instead of recursing

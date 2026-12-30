@@ -25,7 +25,8 @@ const SCALAR_TYPES = new Set([
 	"char",
 ]);
 
-type Path = Array<[unknown[], number]>;
+/** Where a node sits: at each level, a list (its owner and field) and a place in it. */
+type Path = Array<{ owner: BaseNode; key: string; index: number }>;
 
 interface Found {
 	decls: Array<{ decl: DeclarationNode; path: Path }>;
@@ -88,7 +89,7 @@ export function nrvo_with_fields(
 			const child = (n as unknown as Record<string, unknown>)[key];
 			if (Array.isArray(child)) {
 				child.forEach((item, i) => {
-					path.push([child, i]);
+					path.push({ owner: n, key, index: i });
 					if (item && typeof item === "object" && "node_type" in item) {
 						walk(item as BaseNode, path);
 					} else if (is_arm_record(item)) {
@@ -105,7 +106,7 @@ export function nrvo_with_fields(
 	};
 	const root: Path = [];
 	func.statements.forEach((st, i) => {
-		root.push([func.statements, i]);
+		root.push({ owner: func, key: "statements", index: i });
 		walk(st, root);
 		root.pop();
 	});
@@ -126,17 +127,20 @@ export function nrvo_with_fields(
 	// `inside(b, a)`: b sits after a in a's statement list (or nested in a
 	// later statement of it) — i.e. within a's scope.
 	const inside = (b: Path, a: Path): boolean => {
-		const [list, idx] = a[a.length - 1];
-		return b.some(([l, j]) => l === list && j > idx);
+		const at = a[a.length - 1];
+		return b.some((p) => p.owner === at.owner && p.key === at.key && p.index > at.index);
 	};
 	for (const a of found.decls) {
 		for (const b of found.decls) {
 			if (a !== b && inside(b.path, a.path)) return undefined;
 		}
-		const [list, idx] = a.path[a.path.length - 1];
+		const at = a.path[a.path.length - 1];
+		const list = (at.owner as unknown as Record<string, unknown>)[at.key] as unknown[];
 		let returned = false;
-		for (let j = idx + 1; j < list.length; j++) {
-			const st = list[j] as BaseNode;
+		for (let j = at.index + 1; j < list.length; j++) {
+			const item = list[j];
+			if (!item || typeof item !== "object" || !("node_type" in item)) continue;
+			const st = item as BaseNode;
 			if (contains_loop_exit(st)) return undefined;
 			if (st?.node_type === "return") {
 				returned = true;

@@ -190,9 +190,14 @@ function sums_of(node: BaseNode, value: BaseNode, status: CheckStatus): Sum[] {
 		const { op, left_value, right_value } = node as OperationNode;
 		if (op !== "+" && op !== "-" && op !== "*") return [];
 		const rights = sums_of(right_value, value, status);
-		return sums_of(left_value, value, status).flatMap((l) =>
-			rights.flatMap((r) => combine(op, l, r) ?? []),
-		);
+		const out: Sum[] = [];
+		for (const l of sums_of(left_value, value, status)) {
+			for (const r of rights) {
+				const sum = combine(op, l, r);
+				if (sum) out.push(sum);
+			}
+		}
+		return out;
 	}
 	if (node.node_type === "access") {
 		const { target, access } = node as AccessNode;

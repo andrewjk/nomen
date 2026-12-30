@@ -91,7 +91,7 @@ export default function build_trait_node(node: TraitNode, status: BuildStatus) {
 		status.headers += `${signature};\n`;
 
 		status.code += `\n{\n`;
-		const body_start = status.code.length;
+		const before_body = begin_code_scratch(status);
 		emit_c_trace(
 			status,
 			`${node.name}_${func.name.replace(/#/g, "")}`,
@@ -104,7 +104,9 @@ export default function build_trait_node(node: TraitNode, status: BuildStatus) {
 		for (let child of func.statements) {
 			build_node(child, status, true);
 		}
-		mark_unused_params(signature, body_start, status);
+		const body = end_code_scratch(status, before_body);
+		status.code += mark_unused_params(signature, body);
+		status.code += body;
 		status.code += `}\n`;
 		// The body's hoisted temps were freed by the body's own tail; drop the
 		// (now empty) frame so nothing leaks into the enclosing scope.

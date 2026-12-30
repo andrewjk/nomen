@@ -167,9 +167,14 @@ export function check_bounded_body(
 	}
 	const before = status.errors.length;
 	check_bound_names(func, status);
-	const traits = func.type_param_bounds.map((bounds) =>
-		bounds.flatMap((b) => status.traits.find((t) => t.name === b) ?? []),
-	);
+	const traits = func.type_param_bounds.map((bounds) => {
+		const named: TraitNode[] = [];
+		for (const bound of bounds) {
+			const trait = status.traits.find((t) => t.name === bound);
+			if (trait) named.push(trait);
+		}
+		return named;
+	});
 	for (const trait of traits.flat()) {
 		if (!trait.type_params.length) continue;
 		add_error(

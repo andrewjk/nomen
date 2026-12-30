@@ -93,7 +93,11 @@ function width_of(low: number, high: number): Width {
 	return refuse();
 }
 
-const ARRANGED: Record<Width, string> = { 8: "16b", 16: "8h", 32: "4s" };
+const ARRANGED = new Map<number, string>([
+	[8, "16b"],
+	[16, "8h"],
+	[32, "4s"],
+]);
 
 /** The comparison `cond` makes: [op, whether its answer is turned round]. */
 const CONDITIONS: Record<string, [string, boolean]> = {
@@ -110,7 +114,7 @@ const CONDITIONS: Record<string, [string, boolean]> = {
 };
 
 /** The body of one loop, run symbolically. */
-class Body {
+class ByteBody {
 	nodes = new Map<string, Node>();
 	regs = new Map<string, Value>();
 	totals = new Set<string>();
@@ -120,7 +124,7 @@ class Body {
 		readonly written: Set<string>,
 		readonly index: string,
 	) {
-		this.regs.set(index, { is: "index", by: 0 });
+		this.regs.set(this.index, { is: "index", by: 0 });
 	}
 
 	node(op: string, args: Node[], of: string, low: number, high: number, width?: Width): Node {
@@ -339,7 +343,7 @@ class Body {
 const is_zero = (n: Node): boolean => n.op === "const" && n.low === 0;
 
 /** The loop's sums as vector code. */
-class Emitter {
+class ByteEmitter {
 	before: string[] = [];
 	out: string[] = [];
 	/** The registers a value is in, in order, by its lanes' width. */
@@ -367,7 +371,7 @@ class Emitter {
 
 	make(n: Node, width: Width): number[] {
 		const count = width / 8;
-		const kind = ARRANGED[width];
+		const kind = ARRANGED.get(width)!;
 		if (n.op === "const" || n.op === "splat") {
 			const [r] = this.take(1);
 			const w = `w${this.temp.slice(1)}`;
@@ -385,7 +389,7 @@ class Emitter {
 			const low = half === 8 ? "8b" : "4h";
 			const regs = this.take(count);
 			regs.forEach((r, i) => {
-				const [name, part] = i % 2 ? [`${long}2`, ARRANGED[half]] : [long, low];
+				const [name, part] = i % 2 ? [`${long}2`, ARRANGED.get(half)!] : [long, low];
 				this.out.push(`${name} v${r}.${kind}, v${from[i >> 1]}.${part}, #0`);
 			});
 			return regs;
@@ -488,11 +492,13 @@ function rewrite_loop(lines: string[], loop: Range, id: number): string[] | null
 		const step = /^add x\d+, (x\d+), #1$/.exec(l);
 		if (!step || !written.has(step[1])) continue;
 		try {
-			const body = new Body(written, step[1]);
+			const body = new ByteBody(written, step[1]);
 			for (const line of body_lines) body.run(line);
-			return emit(lines, t, loop, body, id, body_lines.length);
+			const made = emit(lines, t, loop, body, id, body_lines.length);
+			return made;
 		} catch (e) {
-			if (!(e instanceof Refused)) throw e;
+			if (e instanceof Refused) continue;
+			throw e;
 		}
 	}
 	return null;
@@ -502,7 +508,7 @@ function emit(
 	lines: string[],
 	t: string[],
 	loop: Range,
-	body: Body,
+	body: ByteBody,
 	id: number,
 	length: number,
 ): string[] {
@@ -523,7 +529,7 @@ function emit(
 	const [end, temp] = spare.splice(0, 2);
 	const setup: string[] = [];
 	const bases = new Map<string, string>();
-	const e = new Emitter(temp, (of) => {
+	const e = new ByteEmitter(temp, (of) => {
 		let base = bases.get(of);
 		if (!base) {
 			const [reg, off] = [of.split(",")[0], Number(of.split(",")[1])];
@@ -544,11 +550,11 @@ function emit(
 		let parts = e.value(n, width);
 		let signed = width === 8 ? "u" : "s";
 		let wide = width as number;
-		const shapes: Record<number, string> = { 8: "16b", 16: "8h", 32: "4s", 64: "2d" };
+		const shapes = new Map(ARRANGED).set(64, "2d");
 		while (wide < 32) {
 			const to = e.take(parts.length);
 			parts.forEach((p, i) =>
-				e.out.push(`${signed}addlp v${to[i]}.${shapes[wide * 2]}, v${p}.${shapes[wide]}`),
+				e.out.push(`${signed}addlp v${to[i]}.${shapes.get(wide * 2)!}, v${p}.${shapes.get(wide)!}`),
 			);
 			parts = to;
 			wide *= 2;

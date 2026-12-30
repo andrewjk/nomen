@@ -3,8 +3,10 @@ import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
-import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
-import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
+import {
+	call_returns_borrow,
+	collect_expression_branch_values,
+} from "../build_common/string_return_analysis.ts";
 import { get_built_in_type, is_int_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -1570,6 +1572,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				? [] // `var w = mv v` owns the string `v` gave up.
 				: borrowed_edges(borrow_src, status, is_view);
 		reject_same_scope_redeclaration(decl, status);
+		const views_held = held_view_fields(held);
 		status.values.push({
 			declaration: declaration,
 			name: decl.name,
@@ -1591,7 +1594,11 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			decl_depth: status.scope_depth,
 			borrow_depth: pushed_borrow_depth,
 			...edge_fields(edges),
-			...held_view_fields(held),
+			has_view_borrows: views_held.has_view_borrows,
+			view_field_owners: views_held.view_field_owners,
+			view_field_source_of: views_held.view_field_source_of,
+			view_field_unattributed_owners: views_held.view_field_unattributed_owners,
+			view_field_paths: views_held.view_field_paths,
 			class_alias_of: class_alias_src,
 			is_ref_binding: is_ref_keyword || undefined,
 			ref_source: is_ref_keyword ? ref_src : undefined,

@@ -91,7 +91,7 @@ function set(args: Args, key: string, value: string | boolean): void {
 
 /** Parse `argv` (excluding the node binary and script path) into an `Args` object. */
 export function parse_args(argv: string[] = process.argv.slice(2)): Args {
-	const args: Args = { command: undefined, ...DEFAULTS, program_args: [] } as Args;
+	const args: Args = { ...DEFAULTS, command: undefined, program_args: [] } as Args;
 	const positional: string[] = [];
 
 	const next_value = (i: number, spelling: string): string => {

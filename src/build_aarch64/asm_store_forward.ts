@@ -141,14 +141,11 @@ function mem_names(o: Operand, reg: string): boolean {
 	return o.base === reg || (o.offset?.kind === "reg" && family(o.offset.name) === reg);
 }
 
+/** `forward`: a load of the value whose replacement isn't known. */
+const NO_REPLACEMENT = "?";
+
 /** The replacement for `load` of a value `store` just wrote, or null. */
-function forward(
-	st_op: string,
-	cls: string,
-	t: string,
-	line: string,
-	addr: string,
-): string | null | undefined {
+function forward(st_op: string, cls: string, t: string, line: string, addr: string): string | null {
 	// A sign-extending reload of a sub-word store is the extension of the
 	// stored register's low bits: `str wT` + `ldrsw xD` reads back exactly
 	// `sxtw xD, wT`, and likewise `strh`/`ldrsh` (sxth) and `strb`/`ldrsb`
@@ -164,7 +161,7 @@ function forward(
 	}
 	const want = st_op === "strb" ? "ldrb" : st_op === "strh" ? "ldrh" : "ldr";
 	const m = new RegExp(`^${want} (${cls})(\\d+), (\\[[^\\]!]*\\])$`).exec(line);
-	if (!m || m[3] !== addr) return undefined; // not a matching load
+	if (!m || m[3] !== addr) return null; // not a matching load
 	const d = m[2];
 	if (st_op === "strb") return `and w${d}, w${t}, #0xff`;
 	if (st_op === "strh") return `and w${d}, w${t}, #0xffff`;
@@ -172,13 +169,13 @@ function forward(
 		case "x":
 			return d === t ? "" : `mov x${d}, x${t}`;
 		case "w":
-			return d === t ? null : `mov w${d}, w${t}`;
+			return d === t ? NO_REPLACEMENT : `mov w${d}, w${t}`;
 		case "d":
 			return d === t ? "" : `fmov d${d}, d${t}`;
 		case "s":
-			return d === t ? null : `fmov s${d}, s${t}`;
+			return d === t ? NO_REPLACEMENT : `fmov s${d}, s${t}`;
 		default:
-			return null;
+			return NO_REPLACEMENT;
 	}
 }
 
@@ -228,12 +225,12 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 			if (line_op_ !== null && is_conditional_branch(line_op_)) continue;
 			if (LABEL_RE.test(line) || line.startsWith(".") || line_ends_straight_line(line)) break;
 			let rep = forward(is_load ? "str" : st_op, cls, t, line, addr);
-			if (rep !== undefined && t_lost) {
+			if (rep !== null && t_lost) {
 				const d = /^ldr x(\d+), /.exec(line);
-				rep = d ? `mov x${d[1]}, ${imm}` : null;
+				rep = d ? `mov x${d[1]}, ${imm}` : NO_REPLACEMENT;
 			}
-			if (rep !== undefined) {
-				if (rep === null) break;
+			if (rep !== null) {
+				if (rep === NO_REPLACEMENT) break;
 				out ??= input.slice();
 				out[j] = rep;
 				// The replacement defines its destination like the load did:

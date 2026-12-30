@@ -66,6 +66,7 @@ import {
 	type RegMask,
 	xw_live,
 } from "./asm_liveness.ts";
+import { double_text, fmov_immediate } from "./double_text.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
 let remat_on = true;
@@ -81,42 +82,20 @@ export function set_const_remat_enabled(enabled: boolean): void {
 const LABEL_LINE_RE = /^([A-Za-z_.$][\w.$]*|\d+):$/;
 const NUM_TARGET_RE = /^(\d+)([fb])$/;
 
-/** `.double` constant-pool entries: label → numeric value. ONLY the
+/** `.double` constant-pool entries: label → value (see double_text). ONLY the
  *  compiler's literal pools qualify — a top-level `var float f` also
  *  emits a `.double` data line named after the VARIABLE, and its
  *  `adr+ldr` accesses are mutable loads, not constants. */
 const POOL_LABEL_RE = /^_(?:float_op|float_const|float_lit)_\d+$/;
 
-export function collect_double_labels(lines: string[]): Map<string, number> {
-	const out = new Map<string, number>();
+export function collect_double_labels(lines: string[]): Map<string, string> {
+	const out = new Map<string, string>();
 	for (const line of lines) {
 		const t = line.trim();
 		const m = /^([A-Za-z_.$][\w.$]*):\s*\.double\s+(\S+)\s*$/.exec(t);
-		if (m && POOL_LABEL_RE.test(m[1])) out.set(m[1], Number(m[2]));
+		if (m && POOL_LABEL_RE.test(m[1])) out.set(m[1], double_text(m[2]) ?? "NaN");
 	}
 	return out;
-}
-
-/** The FP modified-immediate set: ±m/16 × 2^e, m ∈ [16,31], e ∈ [-3,4],
- *  plus ±0 (its own encoding). Every member is exactly representable, so
- *  the comparison is exact. Negative zero keeps the pool load — the
- *  immediate form would print sign-less and flip `1/x`-style results. */
-export function fmov_encodable(value: number): boolean {
-	if (!Number.isFinite(value)) return false;
-	if (value === 0) return !Object.is(value, -0);
-	for (let e = -3; e <= 4; e++) {
-		for (let m = 16; m <= 31; m++) {
-			const pos = (m / 16) * 2 ** e;
-			if (Object.is(value, pos) || Object.is(value, -pos)) return true;
-		}
-	}
-	return false;
-}
-
-/** Canonical immediate text — an explicit decimal point keeps the FP
- *  immediate form (an integer-looking token could parse as a movz). */
-function fmt_double(value: number): string {
-	return Number.isInteger(value) ? value.toFixed(1) : String(value);
 }
 
 function escape_re(s: string): string {
@@ -128,12 +107,13 @@ interface PairCandidate {
 	adr_idx: number;
 	xR: string;
 	dX: string;
-	value: number;
+	/** The constant as an `fmov` operand. */
+	immediate: string;
 }
 
 /** The `adr xR, LABEL` + `ldr dX, [xR]` shape with an encodable pool
  *  value — at most one per staging register per round. */
-function find_pair_candidates(lines: string[], doubles: Map<string, number>): PairCandidate[] {
+function find_pair_candidates(lines: string[], doubles: Map<string, string>): PairCandidate[] {
 	const parsed: (AsmInstruction | null)[] = lines.map((l, i) =>
 		parse_asm_instruction_shared(l, i + 1),
 	);
@@ -172,8 +152,9 @@ function find_pair_candidates(lines: string[], doubles: Map<string, number>): Pa
 			continue;
 		}
 		const value = doubles.get(adr.operands[1].name);
-		if (value === undefined || !fmov_encodable(value)) continue;
-		out.push({ adr_idx: i, xR, dX, value });
+		const immediate = value === undefined ? null : fmov_immediate(value);
+		if (immediate === null) continue;
+		out.push({ adr_idx: i, xR, dX, immediate });
 		seen_xr.add(xR);
 	}
 	return out;
@@ -193,7 +174,7 @@ function apply_pairs(lines: string[], cands: PairCandidate[], fmov_at?: number[]
 		const c = by_adr.get(i);
 		if (c) {
 			fmov_at?.push(out.length);
-			out.push(`fmov ${c.dX}, #${fmt_double(c.value)}`);
+			out.push(`fmov ${c.dX}, #${c.immediate}`);
 			skip_next = true; // the pair's ldr line dies with it
 			continue;
 		}

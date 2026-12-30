@@ -943,7 +943,7 @@ function promote_fp_slots(m: ChunkModel, deleted: boolean[]): Map<number, string
 			for (const g of granules_overlapping(r)) {
 				if (plain && Number(plain[2]) === g * 8 && r[1] === 8) {
 					const list = acc.get(g);
-					if (list === null) continue;
+					if (!list && acc.has(g)) continue;
 					const entry = { i, st: !!sm, reg: plain[1] };
 					if (list) {
 						if (!list.some((x) => x.i === i)) list.push(entry);
@@ -1532,9 +1532,8 @@ export function eliminate_dead_fp_values_lines(input: string[]): string[] {
 	for (const [s, e] of function_chunk_bounds(lines)) {
 		const chunk = lines.slice(s, e).join("\n");
 		const key = flags + chunk;
-		const hit = memo.get(key);
-		if (hit !== undefined) {
-			out.push(hit ?? chunk);
+		if (memo.has(key)) {
+			out.push(memo.get(key) ?? chunk);
 			continue;
 		}
 		const result = optimize_chunk(chunk);

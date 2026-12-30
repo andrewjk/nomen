@@ -1,5 +1,5 @@
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { file_url } from "../host_info.ts";
 
 import type { DebugLineMap } from "../build_common/debug_info.ts";
 
@@ -85,7 +85,7 @@ export function finalize_source_map(
 	const source_map = {
 		version: 3,
 		file: file ? path.basename(file) : undefined,
-		sources: sources.map((s) => (path.isAbsolute(s) ? pathToFileURL(s).href : s)),
+		sources: sources.map((s) => (path.isAbsolute(s) ? file_url(s) : s)),
 		names: [],
 		mappings: mappings.join(";"),
 	};

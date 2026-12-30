@@ -50,8 +50,7 @@ import { pointer_element_c_type } from "./build_index_node.ts";
 import build_node from "./build_node.ts";
 import { is_owned_heap_temp } from "./build_operation_node.ts";
 import build_parameter_node from "./build_parameter_node.ts";
-import { ensure_weak_runtime } from "./build_spawn_node.ts";
-import { ensure_runtime_for_method } from "./build_spawn_node.ts";
+import { ensure_weak_runtime, ensure_runtime_for_method } from "./build_spawn_node.ts";
 import { build_struct_body_to_header } from "./build_struct_body.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_method_body_from_nir } from "./emit_nir.ts";
@@ -1413,7 +1412,7 @@ function build_struct_functions(
 		status.headers += `${signature};\n`;
 
 		status.code += `\n{\n`;
-		const body_start = status.code.length;
+		const before_body = begin_code_scratch(status);
 		emit_c_trace(
 			status,
 			func_label_name,
@@ -1486,7 +1485,9 @@ function build_struct_functions(
 		// conditional early return still falls through, and those fall-through
 		// declarations must be reclaimed.
 		build_auto_free(status);
-		mark_unused_params(signature, body_start, status);
+		const body = end_code_scratch(status, before_body);
+		status.code += mark_unused_params(signature, body);
+		status.code += body;
 		status.code += `}\n`;
 		status.code += c_line_reset(status.debug);
 		status.function_ref_params = old_ref_params;

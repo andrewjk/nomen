@@ -59,7 +59,7 @@ export function find_plain_parameters(user: BaseNode[], status: CheckStatus): Pl
 	}
 	return {
 		signature_is_free: (param) => !!owners.get(param.start)?.free,
-		only_reads(param) {
+		only_reads: (param) => {
 			const func = owners.get(param.start)?.func;
 			return !!func && !func.return_type?.is_ref && !changes_through(func, param, status);
 		},

@@ -231,7 +231,7 @@ export function fold_constant_indexes_lines(input: string[]): string[] {
 		// Analyze from a line INSIDE the chunk: the chunk-start lookup scans
 		// backward from its argument, so the chunk's own first line would
 		// resolve to the previous function.
-		const an = analyze_function_at_lines(work, fed.values().next().value!);
+		const an = analyze_function_at_lines(work, [...fed][0]);
 		if (!an) continue;
 		const after = live_after_lines(an.a);
 		for (const line of fed) {

@@ -161,8 +161,9 @@ class Prover {
 			const found = this.solve([...broken, ...this.facts], own);
 			if (found === undefined) return undefined;
 			if (!found) continue;
+			const values: Map<string, number> = found;
 			return [...own].map((name) => {
-				const value = found.get(name)!;
+				const value = values.get(name)!;
 				const is_known = this.compares(this.named(name)!, "==", constant(value));
 				return { name, value, is_known };
 			});
@@ -535,8 +536,9 @@ function literal(sum: Linear): number | undefined {
 
 /** The one name `sum` is, if it is one. */
 function single(sum: Linear): string | undefined {
-	const [first] = sum.terms;
-	return sum.terms.size === 1 && sum.constant === 0 && first[1] === 1 ? first[0] : undefined;
+	if (sum.terms.size !== 1 || sum.constant !== 0) return undefined;
+	for (const [name, n] of sum.terms) if (n === 1) return name;
+	return undefined;
 }
 
 function add(a: Linear, b: Linear, times: number): Linear {
@@ -598,7 +600,7 @@ function contradicts(facts: Linear[]): boolean {
 function tidy(rows: Linear[]): Linear[] | undefined {
 	const strongest = new Map<string, Linear>();
 	for (const row of rows) {
-		const sizes = [...row.terms.values()].map(Math.abs);
+		const sizes = [...row.terms.values()].map((n) => Math.abs(n));
 		if ([...sizes, Math.abs(row.constant)].some((n) => !(n < EXACT))) return undefined;
 		const shared = sizes.reduce(gcd, 0) || 1;
 		const terms = new Map([...row.terms].map(([name, n]) => [name, n / shared]));

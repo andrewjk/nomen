@@ -21,14 +21,14 @@ export default function build_null_chain(node: BaseNode, status: BuildStatus): s
 	// The base of the chain is tested and then read: a hoisted call there
 	// (`_chain_N`, otherwise built wherever it is named) is bound once.
 	const base = null_chain_base(flat.hops[0]);
-	const bound = base && status.allocations?.get(base.value);
+	const bound = base && status.hoisted?.get(base.value);
 	if (bound) {
 		const argument = expr(base, status);
-		status.allocations!.delete(base.value);
+		status.hoisted!.delete(base.value);
 		try {
 			return `((${base.value}) => ${guarded_chain(flat, status)})(${argument})`;
 		} finally {
-			status.allocations!.set(base.value, bound);
+			status.hoisted!.set(base.value, bound);
 		}
 	}
 	return guarded_chain(flat, status);

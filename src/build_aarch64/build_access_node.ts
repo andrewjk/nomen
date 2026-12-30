@@ -20,8 +20,13 @@ import {
 	tuple_literal_payload_copies,
 	tuple_string_paths,
 } from "../build_common/tuple_join_copies.ts";
-import { is_float_type, is_scalar_type } from "../built_in_types.ts";
-import { is_built_in_type, is_signed_int_type, is_signed_type } from "../built_in_types.ts";
+import {
+	is_float_type,
+	is_scalar_type,
+	is_built_in_type,
+	is_signed_int_type,
+	is_signed_type,
+} from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
 import { mangled_label } from "../check/utils/function_overload.ts";
 import { is_int_literal } from "../int_literal.ts";
@@ -43,8 +48,11 @@ import {
 	unwrap_noop_int_cast,
 } from "./access_staging.ts";
 import { array_licm_enabled } from "./array_licm.ts";
-import build_function_call_node, { build_function_call } from "./build_function_call_node.ts";
-import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_function_call_node.ts";
+import build_function_call_node, {
+	build_function_call,
+	boxable_value_struct_arg,
+	emit_box_value_struct_arg,
+} from "./build_function_call_node.ts";
 import {
 	build_in_place_donor_bump,
 	build_in_place_push,
@@ -103,9 +111,9 @@ import {
 	emit_strdup_string,
 	emit_string_pair_load_at,
 } from "./utils/string_pair.ts";
-import { get_enum_size } from "./utils/struct_layout.ts";
-import { get_enum_sret_size } from "./utils/struct_layout.ts";
 import {
+	get_enum_size,
+	get_enum_sret_size,
 	emit_struct_copy,
 	get_enum_payload_offset,
 	get_field,
@@ -1757,7 +1765,7 @@ export function resolve_at_element_addr(target: BaseNode, status: BuildStatus): 
 	if (alloc_array_cache_reg(status) === null) return undefined;
 	status.at_addr_reg = undefined;
 	build_node(acc, status);
-	const reg = status.at_addr_reg;
+	const reg: string | undefined = status.at_addr_reg;
 	status.at_addr_reg = undefined;
 	return reg ?? undefined;
 }
@@ -3817,11 +3825,6 @@ function build_access_method(
 		!access_func.type.is_pointer &&
 		(!!status.structs.find((s) => s.name === ret_type_name && !s.is_simple_type && !s.is_class) ||
 			get_enum_sret_size(ret_type_name, status) !== undefined);
-	if (process.env.NOMEN_DBG_SRET)
-		require("node:fs").appendFileSync(
-			"/var/folders/j7/hblq8b2n0t5258cz04tslkg80000gp/T/opencode/nom_asm/dbg.log",
-			`access method=${method_name} ret=${access_func.type.name} mono=${mono_struct_name} return_struct=${return_struct}\n`,
-		);
 	// A nullable SCALAR method return (`out int?`) also rides the x8 sret
 	// buffer (value + flag word) — a single x0 return cannot carry the flag.
 	// Use the declared method return type (the inner `access_func.type` may

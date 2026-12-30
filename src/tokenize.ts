@@ -1,4 +1,5 @@
 import { is_raw_directive_at, scan_raw_body_end } from "./raw_block.ts";
+import { char_width } from "./source_text.ts";
 import type Token from "./types/Token.ts";
 
 export const COMPOUND_SYMBOLS = [
@@ -207,7 +208,7 @@ export default function tokenize(
 							k++;
 						}
 					} else {
-						k++;
+						k += char_width(input, k);
 					}
 					if (input[k] === "'") {
 						value = input.substring(status.i, k + 1);

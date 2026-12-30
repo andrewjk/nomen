@@ -7,7 +7,7 @@ import StructNode from "../../nodes/StructNode.ts";
  * Whether a type's origin is entirely within the System library: a primitive,
  * or a System struct whose own concrete type arguments are all System-origin
  * (so `Buffer<int>` / `List<int>` are System, but `List<UserType>` is not).
- * Memoized per build via a cache stashed on the structs array.
+ * Memoized per build (see system_origin_cache).
  */
 function type_origin_is_system(
 	name: string,
@@ -34,11 +34,13 @@ function type_origin_is_system(
 	return result;
 }
 
+const system_origin_caches = new WeakMap<StructNode[], Map<string, boolean>>();
+
 function system_origin_cache(structs: StructNode[]): Map<string, boolean> {
-	const c = (structs as any).__system_origin_cache as Map<string, boolean> | undefined;
+	const c = system_origin_caches.get(structs);
 	if (c) return c;
 	const fresh = new Map<string, boolean>();
-	(structs as any).__system_origin_cache = fresh;
+	system_origin_caches.set(structs, fresh);
 	return fresh;
 }
 

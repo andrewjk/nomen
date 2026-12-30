@@ -1,3 +1,5 @@
+import { units_of, utf8_bytes_at } from "../../source_text.ts";
+
 /**
  * Compile-time lint for Regex pattern literals (FOLLOWUP "Regex pattern
  * escapes").
@@ -25,27 +27,9 @@ function decode_string_literal_bytes(raw: string): number[] {
 	const end = raw.endsWith('"') ? raw.length - 1 : raw.length;
 	while (i < end) {
 		if (raw[i] !== "\\") {
-			// Raw source character: its UTF-8 encoding. Astral characters
-			// arrive as UTF-16 surrogate pairs — consume both.
-			const cp = raw.codePointAt(i) ?? 0;
-			if (cp < 0x80) {
-				bytes.push(cp);
-				i += 1;
-			} else if (cp < 0x800) {
-				bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
-				i += 1;
-			} else if (cp < 0x10000) {
-				bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
-				i += 1;
-			} else {
-				bytes.push(
-					0xf0 | (cp >> 18),
-					0x80 | ((cp >> 12) & 0x3f),
-					0x80 | ((cp >> 6) & 0x3f),
-					0x80 | (cp & 0x3f),
-				);
-				i += 2;
-			}
+			const encoded = utf8_bytes_at(raw, i);
+			bytes.push(...encoded);
+			i += units_of(encoded);
 			continue;
 		}
 		const next = raw[i + 1];

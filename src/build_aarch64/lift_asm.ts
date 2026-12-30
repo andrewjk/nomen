@@ -129,7 +129,8 @@ function clone_parsed(c: AsmInstruction, line: number): AsmInstruction {
 
 export function parse_asm_instruction(text: string, line: number): AsmInstruction | null {
 	const cached = parse_memo.get(text);
-	if (cached !== undefined) return cached === null ? null : clone_parsed(cached, line);
+	if (cached) return clone_parsed(cached, line);
+	if (parse_memo.has(text)) return null;
 	const parsed = parse_asm_instruction_uncached(text, line);
 	if (parse_memo.size >= PARSE_MEMO_CAP) parse_memo.clear();
 	parse_memo.set(text, parsed ? clone_parsed(parsed, 0) : null);
@@ -147,7 +148,7 @@ export function parse_asm_instruction(text: string, line: number): AsmInstructio
  */
 export function parse_asm_instruction_shared(text: string, line: number): AsmInstruction | null {
 	const cached = parse_memo.get(text);
-	if (cached !== undefined) return cached === null ? null : cached;
+	if (cached || parse_memo.has(text)) return cached ?? null;
 	const parsed = parse_asm_instruction_uncached(text, line);
 	if (parse_memo.size >= PARSE_MEMO_CAP) parse_memo.clear();
 	parse_memo.set(text, parsed ?? null);
@@ -649,7 +650,9 @@ export function stack_balance_errors_from_lift(result: LiftResult): LiftError[] 
 	return errors;
 }
 
-type SpDelta = number | "unknown";
+type SpDelta = number;
+/** The delta of something this can't work out. */
+const UNKNOWN: SpDelta = Number.MIN_SAFE_INTEGER;
 
 const BRANCH_OPS = new Set(["b", "cbz", "cbnz", "tbz", "tbnz"]);
 // Conditional branches ride both spellings the emitters and raw blocks use:
@@ -673,7 +676,7 @@ function branch_target_token(op: string, rest: string): string | null {
 	return TARGET_RE.test(token) ? token : null;
 }
 
-/** sp effect of one instruction: a numeric delta, "unknown", or null when
+/** sp effect of one instruction: a numeric delta, UNKNOWN, or null when
  *  the instruction does not mv sp. Also reports branches and rets. */
 interface LineEffect {
 	delta: SpDelta | null;
@@ -722,7 +725,7 @@ function line_effect(text: string): LineEffect {
 					unknown_jump: false,
 				};
 			}
-			return { delta: "unknown", branch: null, cond: false, ret: false, unknown_jump: false };
+			return { delta: UNKNOWN, branch: null, cond: false, ret: false, unknown_jump: false };
 		}
 		return { delta: null, branch: null, cond: false, ret: false, unknown_jump: false };
 	}
@@ -751,7 +754,7 @@ function line_effect(text: string): LineEffect {
 	}
 	// A direct write to sp with an unknown value (`mov sp, xN`, `ldr sp, …`).
 	if (dest.kind === "reg" && dest.name === "sp") {
-		return { delta: "unknown", branch: null, cond: false, ret: false, unknown_jump: false };
+		return { delta: UNKNOWN, branch: null, cond: false, ret: false, unknown_jump: false };
 	}
 	return { delta: null, branch: null, cond: false, ret: false, unknown_jump: false };
 }
@@ -759,7 +762,7 @@ function line_effect(text: string): LineEffect {
 interface BalanceBlock {
 	/** Body line indices of the block's instructions. */
 	lines: number[];
-	/** Sum of numeric effects, or "unknown" if any effect poisons it. */
+	/** Sum of numeric effects, or UNKNOWN if any effect poisons it. */
 	delta: SpDelta;
 	/** The block ends in a `ret` (checked against its entry delta). */
 	ret: boolean;
@@ -886,8 +889,8 @@ function check_function_balance(fn: LiftedFunction, errors: LiftError[]): void {
 		blk.lines.push(i);
 		const eff = effects[i];
 		// null delta = the instruction does not touch sp — never poisons.
-		if (eff.delta === "unknown") blk.delta = "unknown";
-		else if (eff.delta !== null && typeof blk.delta === "number") blk.delta += eff.delta;
+		if (eff.delta === UNKNOWN) blk.delta = UNKNOWN;
+		else if (eff.delta !== null && blk.delta !== UNKNOWN) blk.delta += eff.delta;
 		if (eff.ret) {
 			blk.ret = true;
 			terminated = true;
@@ -932,32 +935,32 @@ function check_function_balance(fn: LiftedFunction, errors: LiftError[]): void {
 	}
 
 	// A block's EXIT delta = its entry delta composed with its own effects.
-	const combine = (entry: number | "unknown" | null, delta: SpDelta): number | "unknown" | null => {
-		if (entry === null || entry === "unknown" || delta === "unknown")
-			return entry === null ? null : "unknown";
+	const combine = (entry: SpDelta | null, delta: SpDelta): SpDelta | null => {
+		if (entry === null || entry === UNKNOWN || delta === UNKNOWN)
+			return entry === null ? null : UNKNOWN;
 		return entry + delta;
 	};
 
 	// Pass 5: dataflow fixpoint on ENTRY deltas. null = bottom (unreached),
-	// number = known, "unknown" = top (conflicting joins / poisoned effects).
+	// UNKNOWN = top (conflicting joins / poisoned effects).
 	// Block 0 is the body's entry; every entry-candidate label (pass 1)
 	// seeds its own root at 0 — a fresh function's sp always starts at its
 	// entry value, regardless of what the text above it left on sp.
-	const in_delta: (number | "unknown" | null)[] = Array.from({ length: blocks.length }, () => null);
+	const in_delta: (SpDelta | null)[] = Array.from({ length: blocks.length }, () => null);
 	if (blocks.length > 0) in_delta[0] = 0;
 	for (const r of roots) in_delta[r] = 0;
-	const join = (a: number | "unknown" | null, b: number | "unknown" | null) => {
+	const join = (a: SpDelta | null, b: SpDelta | null) => {
 		if (a === null) return b;
 		if (b === null) return a;
-		if (a === "unknown" || b === "unknown") return "unknown";
-		return a === b ? a : "unknown";
+		if (a === UNKNOWN || b === UNKNOWN) return UNKNOWN;
+		return a === b ? a : UNKNOWN;
 	};
 	let changed = true;
 	let guard = blocks.length * blocks.length + 8;
 	while (changed && guard-- > 0) {
 		changed = false;
 		for (let b = 1; b < blocks.length; b++) {
-			let merged: number | "unknown" | null = null;
+			let merged: SpDelta | null = null;
 			for (const p of preds[b]) {
 				merged = join(merged, combine(in_delta[p], blocks[p].delta));
 			}
@@ -974,7 +977,7 @@ function check_function_balance(fn: LiftedFunction, errors: LiftError[]): void {
 		const blk = blocks[b];
 		if (!blk.ret) continue;
 		const at_ret = combine(in_delta[b], blk.delta);
-		if (typeof at_ret === "number" && at_ret !== 0) {
+		if (at_ret !== null && at_ret !== UNKNOWN && at_ret !== 0) {
 			const line = body[blk.lines[blk.lines.length - 1] ?? 0];
 			errors.push({
 				message: `unbalanced stack: sp offset ${at_ret} at ret`,
@@ -1013,14 +1016,11 @@ function prev_ends_function(stripped: string[], prev_nonblank: number[], i: numb
 }
 
 function shape_matches(operands: Operand[], shapes: Pos[][]): boolean {
-	outer: for (const shape of shapes) {
-		if (shape.length !== operands.length) continue;
-		for (let i = 0; i < shape.length; i++) {
-			if (!operand_matches(shape[i], operands[i])) continue outer;
-		}
-		return true;
-	}
-	return false;
+	return shapes.some(
+		(shape) =>
+			shape.length === operands.length &&
+			shape.every((pos, i) => operand_matches(pos, operands[i])),
+	);
 }
 
 function operand_matches(pos: Pos, o: Operand): boolean {

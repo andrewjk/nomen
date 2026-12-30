@@ -312,7 +312,7 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	}
 	let changed = false;
 	// Pairs with a half in a register: line → the instruction for each half.
-	const halves = new Map<number, [string, string]>();
+	const halves = new Map<number, string[]>();
 	const rewrite = (a: Access, move: string) => {
 		if (a.half === undefined) {
 			lines[a.line] = lines[a.line].replace(text(a.line), move);

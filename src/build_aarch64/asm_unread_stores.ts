@@ -71,7 +71,10 @@ function round_trips(
 		if (!m) return new Set();
 		const live_after = fp_units_after(m);
 		const kept = [...words].filter((w) =>
-			loads.get(w)!.some(({ line, reg }) => live_after(line - start)?.has(reg) !== false),
+			loads.get(w)!.some(({ line, reg }) => {
+				const live = live_after(line - start);
+				return !live || live.has(reg);
+			}),
 		);
 		if (kept.length === 0) break;
 		for (const w of kept) words.delete(w);

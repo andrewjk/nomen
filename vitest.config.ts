@@ -10,6 +10,8 @@ export default defineConfig({
 			"./temp/**",
 			"./tests/**",
 			"./test/out/**",
+			// The Nomen port's build folder, which can hold copies of the source.
+			"./compiler/build/**",
 			"**/.claude/**",
 		],
 		// Build the single precompiled system.o once before all tests; every

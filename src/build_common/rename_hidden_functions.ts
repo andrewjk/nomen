@@ -54,7 +54,7 @@ function declared_names(node: BaseNode): string[] {
 	if (node.node_type === "match") {
 		return (node as MatchNode).cases.flatMap((arm) => arm.params ?? []);
 	}
-	const { name } = node as { name?: unknown };
-	if (typeof name !== "string" || node.node_type === "func" || CALLS.has(node.node_type)) return [];
+	const { name } = node as { name?: string };
+	if (!name || node.node_type === "func" || CALLS.has(node.node_type)) return [];
 	return [name];
 }

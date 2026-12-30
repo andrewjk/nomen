@@ -165,37 +165,45 @@ function check_order(
 	inits: FunctionNode[],
 	status: CheckStatus,
 ): void {
-	const follow = (call: BaseNode, root_name: string) => {
-		const ctx: WalkContext = {
-			root_name,
-			root_struct: struct,
-			aliases: new Set(),
-			status,
-			visiting: new Set(),
-			result: fresh_writes(),
-		};
-		const is_root = (node: BaseNode) => is_bare_root(node, root_name);
-		const method = call.node_type === "access" ? ((call as AccessNode).access as BaseNode) : call;
-		const { params } = method as AccessFunctionCallNode;
-		// (Passed twice, it would have two names.)
-		const is_receiver = call !== method && is_root((call as AccessNode).target);
-		const at = params?.findIndex(is_root) ?? -1;
-		if (!params || params.filter(is_root).length + Number(is_receiver) !== 1) return undefined;
-		const callee =
-			call === method
-				? resolve_free(call as unknown as { name: string }, params.length, ctx)
-				: resolve_method(method as AccessFunctionCallNode, call as AccessNode, ctx);
-		if (!callee) return undefined;
-		const has_self = !!callee.params[0]?.is_self_param;
-		const index = is_receiver ? 0 : at + Number(has_self);
-		const param = callee.params[index];
-		if (!param || param.is_variadic || (is_receiver && !has_self)) return undefined;
-		return { callee, at: index, is_alias: is_receiver || param_aliases_instance(param, status) };
-	};
 	for (const init of inits) {
 		const self_index = init.params.findIndex((p) => p.is_self_param);
-		if (self_index !== -1) check_init_order(init, self_index, field, struct.fields, follow, status);
+		if (self_index !== -1) check_init_order(init, self_index, field, struct, status);
 	}
+}
+
+/** The function a call in `struct`'s `#init` runs, and which of its parameters is
+ *  the instance (called `root_name` where the call is). */
+export function followed_call(
+	call: BaseNode,
+	root_name: string,
+	struct: StructNode,
+	status: CheckStatus,
+): { callee: FunctionNode; at: number; is_alias: boolean } | undefined {
+	const ctx: WalkContext = {
+		root_name,
+		root_struct: struct,
+		aliases: new Set(),
+		status,
+		visiting: new Set(),
+		result: fresh_writes(),
+	};
+	const is_root = (node: BaseNode) => is_bare_root(node, root_name);
+	const method = call.node_type === "access" ? ((call as AccessNode).access as BaseNode) : call;
+	const { params } = method as AccessFunctionCallNode;
+	// (Passed twice, it would have two names.)
+	const is_receiver = call !== method && is_root((call as AccessNode).target);
+	const at = params?.findIndex(is_root) ?? -1;
+	if (!params || params.filter(is_root).length + Number(is_receiver) !== 1) return undefined;
+	const callee =
+		call === method
+			? resolve_free(call as unknown as { name: string }, params.length, ctx)
+			: resolve_method(method as AccessFunctionCallNode, call as AccessNode, ctx);
+	if (!callee) return undefined;
+	const has_self = !!callee.params[0]?.is_self_param;
+	const index = is_receiver ? 0 : at + Number(has_self);
+	const param = callee.params[index];
+	if (!param || param.is_variadic || (is_receiver && !has_self)) return undefined;
+	return { callee, at: index, is_alias: is_receiver || param_aliases_instance(param, status) };
 }
 
 /**

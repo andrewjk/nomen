@@ -54,6 +54,10 @@ function visual_start(line_text: string, col: number): number {
 	return v;
 }
 
+function shown(place: number | undefined): string {
+	return place === undefined ? "?" : String(place);
+}
+
 export interface SourceLocation {
 	file: string;
 	line: number;
@@ -89,10 +93,10 @@ export function error_location(source: string, e: CompileError): string {
 	for (let m = markers.length - 1; m >= 0; m--) {
 		if (markers[m].joined_line < line) {
 			const rel = display_path(markers[m].abs_path);
-			return `${rel}:${line - markers[m].joined_line}:${e.column ?? "?"}`;
+			return `${rel}:${line - markers[m].joined_line}:${shown(e.column)}`;
 		}
 	}
-	return `${e.line ?? "?"}:${e.column ?? "?"}`;
+	return `${shown(e.line)}:${shown(e.column)}`;
 }
 
 export default function render_errors(source: string, errors: CompileError[]): string {

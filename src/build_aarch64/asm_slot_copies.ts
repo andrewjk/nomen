@@ -79,17 +79,23 @@ function frame_private(ins: AsmInstruction, text: string): boolean {
 	return true;
 }
 
+/** Whether `ins` stores to the frame at an offset or width not known here. */
+function unknown_frame_store(ins: AsmInstruction): boolean {
+	if (!ins.op.startsWith("st")) return false;
+	const mem = ins.operands.find((o) => o.kind === "mem");
+	if (!mem || mem.kind !== "mem" || mem.base !== "x29") return false;
+	if (mem.writeback !== undefined || mem.scale) return true;
+	return (mem.offset && mem.offset.kind !== "imm") || ins.operands[0].kind !== "reg";
+}
+
 /** The [lo, hi) frame bytes a store writes through x29, or null when it
- *  writes none; undefined when it does and the range is unknown. */
-function frame_store_bytes(ins: AsmInstruction): [number, number] | null | undefined {
+ *  writes none (or `unknown_frame_store`). */
+function frame_store_bytes(ins: AsmInstruction): [number, number] | null {
 	if (!ins.op.startsWith("st")) return null;
 	const mem = ins.operands.find((o) => o.kind === "mem");
-	if (!mem || mem.kind !== "mem" || mem.base !== "x29") return null;
-	if (mem.writeback !== undefined || mem.scale) return undefined;
-	if (mem.offset !== undefined && mem.offset.kind !== "imm") return undefined;
-	const k = mem.offset ? Number(mem.offset.value) : 0;
 	const r = ins.operands[0];
-	if (r.kind !== "reg") return undefined;
+	if (!mem || mem.kind !== "mem" || mem.base !== "x29" || r.kind !== "reg") return null;
+	const k = mem.offset?.kind === "imm" ? Number(mem.offset.value) : 0;
 	let w = r.width === 128 ? 16 : r.width === 32 ? 4 : 8;
 	if (ins.op === "strb" || ins.op === "sturb") w = 1;
 	if (ins.op === "strh" || ins.op === "sturh") w = 2;
@@ -144,8 +150,8 @@ function slot_copies_chunk(lines: string[]): Map<number, string> | null {
 		if (!ins) return null;
 		const text = a.lines[i].trim();
 		if (!frame_private(ins, text)) return null;
+		if (unknown_frame_store(ins)) return null;
 		const r = frame_store_bytes(ins);
-		if (r === undefined) return null;
 		if (r) stores.push({ line: i, range: r });
 	}
 	// Candidate slots: one store, 64-bit from an x register, entry block.

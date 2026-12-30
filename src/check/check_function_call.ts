@@ -32,8 +32,7 @@ import { demand_body, set_resolved_function } from "../nodes/set_resolved_functi
 import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import { substitute_type } from "./check_function_call_node.ts";
-import { instantiate_generic_type } from "./check_function_call_node.ts";
+import { substitute_type, instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import type StackValue from "./StackValue.ts";
@@ -41,8 +40,8 @@ import {
 	check_receiver_constraints,
 	check_ref_argument_constraints,
 	receiver_constraints,
+	terms_of,
 } from "./utils/assigned_constraint.ts";
-import { terms_of } from "./utils/assigned_constraint.ts";
 import {
 	can_hold_async_scoped,
 	declared_outside_block,
@@ -2959,8 +2958,8 @@ function lint_regex_entry_pattern(
 	func: FunctionNode,
 	status: CheckStatus,
 ): void {
-	if (!is_library_regex_func(func, status)) return;
 	if (!REGEX_PATTERN_ENTRY_POINTS.has(func.name)) return;
+	if (!is_library_regex_func(func, status)) return;
 	const pattern = node.params[0];
 	if (!pattern || pattern.node_type !== "value") return;
 	const raw = (pattern as ValueNode).value;

@@ -484,7 +484,19 @@ export function find_with_bounds(name: string, status: CheckStatus): StackValue 
 	const value = status.values.findLast((v) => v.name === name);
 	if (value || !name.includes(".")) return value;
 	const root = status.values.findLast((v) => v.name === name.split(".")[0]);
-	return root && { ...root, ...facts_of_path(root.path_bounds?.get(name)) };
+	if (!root) return undefined;
+	const facts = facts_of_path(root.path_bounds?.get(name));
+	return {
+		...root,
+		range_lower: facts.range_lower,
+		range_upper: facts.range_upper,
+		upper_bound_expr: undefined,
+		lower_bound_expr: undefined,
+		upper_bound_exprs: facts.upper_bound_exprs,
+		lower_bound_exprs: facts.lower_bound_exprs,
+		upper_bound_inclusive_exprs: facts.upper_bound_inclusive_exprs,
+		lower_bound_inclusive_exprs: facts.lower_bound_inclusive_exprs,
+	};
 }
 
 /** A path's facts, named as a variable's are. */

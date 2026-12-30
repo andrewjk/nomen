@@ -1,5 +1,4 @@
 import path from "node:path";
-
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type { AsmVarLocation, DebugState } from "../build_common/debug_info.ts";
 import { resolve_mono_type } from "../build_common/mono_name.ts";
@@ -14,6 +13,7 @@ import {
 	get_type_size,
 	layout_fields,
 } from "./utils/struct_layout.ts";
+
 
 /**
  * AArch64 debug-info post-pass (docs/DEBUGGING.md). Runs on the FINAL
@@ -358,7 +358,7 @@ function make_labels_temporary(lines: string[], entries: Set<string>): void {
 	for (let i = 0; i < lines.length; i++) {
 		// Quoted strings (`.asciz "end_0"`) keep their text.
 		lines[i] = lines[i]
-			.split(/("(?:[^"\\]|\\.)*")/)
+			.split(/("[^"\\]*(?:\\.[^"\\]*)*")/)
 			.map((part, j) =>
 				j % 2
 					? part

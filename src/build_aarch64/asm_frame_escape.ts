@@ -40,7 +40,7 @@ export interface FrameFacts {
 	/** Per line (chunk-relative), x0–x30 and sp (31): the lowest frame
 	 *  offset the register may hold before the line, or Infinity. Null when
 	 *  the line is unreachable. */
-	before: (Float64Array | null)[];
+	before: (number[] | null)[];
 }
 
 const SP = 31;
@@ -82,14 +82,14 @@ export function frame_escapes(lines: string[], start: number, end: number): Fram
 	const escape = (origin: number): void => {
 		if (origin !== Infinity) escape_from = Math.min(escape_from, origin - 8);
 	};
-	const before: (Float64Array | null)[] = Array.from({ length: n }, () => null);
-	const entry = new Float64Array(32).fill(Infinity);
+	const before: (number[] | null)[] = Array.from({ length: n }, () => null);
+	const entry = Array.from({ length: 32 }, () => Infinity);
 	entry[SP] = -Infinity;
 	before[0] = entry;
 	const work: number[] = [0];
 	const queued = new Uint8Array(n);
 	queued[0] = 1;
-	const flow = (to: number, state: Float64Array): void => {
+	const flow = (to: number, state: number[]): void => {
 		if (to >= n) return;
 		const cur = before[to];
 		let changed = false;

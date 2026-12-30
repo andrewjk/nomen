@@ -84,6 +84,8 @@ const MIN_PAIRS_TRIP = 16;
 const MAX_TOTALS = 4;
 /** Conditions a body may branch on (masks are truth tables over them). */
 const MAX_CONDITIONS = 5;
+/** The truth table of a path every condition allows. */
+const ALWAYS = (1n << BigInt(1 << MAX_CONDITIONS)) - 1n;
 const MAX_BUFFERS = 8;
 
 const LABEL_RE = /^([A-Za-z_.$][\w.$]*):$/;
@@ -106,7 +108,7 @@ interface Mask {
 }
 
 /** Where a buffer starts: a register the loop leaves alone, plus bytes. */
-interface Buffer {
+interface LoopBuffer {
 	reg: string;
 	off: number;
 	key: string;
@@ -210,7 +212,7 @@ const is_zero = (n: Node): boolean => n.op === "const" && n.of === "0";
 class Body {
 	nodes = new Map<string, Node>();
 	conditions: Node[] = [];
-	buffers = new Map<string, Buffer>();
+	buffers = new Map<string, LoopBuffer>();
 	/** The paths that touch each buffer, as a truth table. */
 	reached = new Map<string, bigint>();
 	/** Registers the loop reads as they were on entry. */
@@ -232,8 +234,8 @@ class Body {
 		/** Registers to follow from one iteration to the next. */
 		readonly carried: string[],
 	) {
-		for (const c of carried) this.set(c, this.node("carry", [], c));
-		this.path = this.mask((1n << BigInt(1 << MAX_CONDITIONS)) - 1n, null);
+		for (const c of this.carried) this.set(c, this.node("carry", [], c));
+		this.path = this.mask(ALWAYS, null);
 	}
 
 	node(op: string, args: Node[] = [], of = ""): Node {
@@ -243,10 +245,6 @@ class Body {
 		return n;
 	}
 
-	get always(): bigint {
-		return (1n << BigInt(1 << MAX_CONDITIONS)) - 1n;
-	}
-
 	mask(table: bigint, node: Node | null, parts: Mask[] = []): Mask {
 		let m = this.masks.get(table);
 		if (!m) this.masks.set(table, (m = { table, node, parts }));
@@ -254,7 +252,7 @@ class Body {
 	}
 
 	invert(m: Mask): Mask {
-		return this.mask(this.always & ~m.table, m.node && this.node("not", [m.node]));
+		return this.mask(ALWAYS & ~m.table, m.node && this.node("not", [m.node]));
 	}
 
 	both(a: Mask, b: Mask): Mask {
@@ -281,7 +279,7 @@ class Body {
 		if (table === b.table) return b;
 		const known = this.masks.get(table);
 		if (known) return known;
-		if (table === this.always) return this.mask(table, null);
+		if (table === ALWAYS) return this.mask(table, null);
 		for (const [p, q] of [
 			[a, b],
 			[b, a],
@@ -998,7 +996,7 @@ function rewrite_loop(lines: string[], loop: Range, next_id: () => number): stri
 		return null;
 	}
 	// An element only some paths reach may not be there on the others.
-	for (const k of body.buffers.keys()) if (body.reached.get(k) !== body.always) return null;
+	for (const k of body.buffers.keys()) if (body.reached.get(k) !== ALWAYS) return null;
 
 	const a = analyze_cfg(lines.join("\n"));
 	if (!a) return null;

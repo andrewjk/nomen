@@ -3,6 +3,7 @@ import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
+import type EnumNode from "../../nodes/EnumNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import GroupedNode from "../../nodes/GroupedNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
@@ -352,12 +353,9 @@ export function fold_pragma_ifs(
 		// arm's `case` declarations append to the enum's list; a name
 		// template cannot resolve without a `#for` binding, so it is an
 		// error here.
-		const enum_node = node as unknown as {
-			cases: { name: string; params: unknown[] }[];
-			member_pragmas: BaseNode[];
-		};
+		const enum_node = node as EnumNode;
 		const kept: BaseNode[] = [];
-		for (const pragma of enum_node.member_pragmas) {
+		for (const pragma of enum_node.member_pragmas ?? []) {
 			if (pragma.node_type !== "pragma_if") {
 				kept.push(pragma);
 				continue;

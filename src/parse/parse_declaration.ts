@@ -701,8 +701,8 @@ function parse_destructuring(
 	if (value_is_simple) {
 		base_node = value;
 	} else {
-		const temp_counter = (status as any).__tuple_destructure_counter || 0;
-		(status as any).__tuple_destructure_counter = temp_counter + 1;
+		const temp_counter = status.tuple_destructure_counter ?? 0;
+		status.tuple_destructure_counter = temp_counter + 1;
 		const temp_name = `_tuple_dst_${temp_counter}`;
 		const any_move = bindings.some((b) => b.mv);
 		const temp_decl = new DeclarationNode(
