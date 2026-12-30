@@ -683,26 +683,15 @@ relates to `Stringable.to_string`); whether it carries a cause chain
 (`source()` in Rust's terms); and whether `HttpError`, `FileError` etc. in
 `core/` should adopt it in the same change.
 
-## Arrays inside lists can't be decoded from JSON
+## An `mv struct` with only plain fields has no copy
 
-`json_decode_into` rejects a `List<Array<int>>` field with a type mismatch inside
-`Json.nm`: passing it to a `ref List<E>` parameter binds `E` to `int`, dropping the
-array (`unify_type_params` in `check_function_call_node.ts`). `Array<Array<int>>`
-fails the same way for an `Array<E>` parameter, so it can't be encoded either.
-`List<List<int>>` works.
-
-## JS: a library generic can't build a struct declared in a function
-
-A function body declares `Item` and decodes JSON into a `StableList<Item>` or
-`List<Item>` field. `json_decode_items_into_…` is emitted at module level and calls
-`Item_init`, which is emitted inside the function: `ReferenceError: Item_init is not
-defined`. A struct declared at file scope works.
-
-## Same-named local structs in two functions can't both be array elements
-
-Two functions each declare `mv struct Item` and use `Array<Item>`: the second fails with
-`Unknown type: Item` and `Unknown type: Array<Item>`, reported in `core/System/Array.nm`.
-`List<Item>` works, and so do two different names.
+`mv struct Item { var n = 0 }` owns nothing, so no `copy` is made for it, and because it
+is declared `mv`, `List<Item>.copy()` and `.to_array()` are errors that warn of a double
+free that can't happen. JSON can't decode an `Array<Item>` field either: it reads the
+elements into a list and calls `to_array()`, and the error points into `Json.nm`. Declaring
+it `struct Item` works, and so does a `List<Item>` field. Either give such a struct a
+byte copy (but not one that has to be finished), or have `json_decode_array` move the
+elements out of its list.
 
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 

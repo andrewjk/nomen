@@ -1618,6 +1618,17 @@ function rewrite_binding_access(
 		const type = field.declared_type;
 		return comptime_bool(node.start, !!type?.is_array && !is_fixed_array(type));
 	}
+	// comptime int: how many arrays deep the field is (2 for `Array<Array<T>>`).
+	if (field_name === "array_depth") {
+		let depth = 0;
+		for (let type = field.declared_type; type?.is_array; type = type.elem) {
+			if (is_fixed_array(type)) break;
+			depth += 1;
+		}
+		const literal = new ValueNode(node.start, String(depth));
+		literal.type = new Type("int", true);
+		return literal;
+	}
 	// comptime bool: the field has a constraint, so what changes it in place has
 	// to be checked (`field.accepts`) before it is stored.
 	if (field_name === "is_constrained") return comptime_bool(node.start, !!field.constraint);
@@ -1633,7 +1644,7 @@ function rewrite_binding_access(
 	add_error(
 		status,
 		"unknown_for_binding_member",
-		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_array, .is_nullable, .is_constrained, .get(obj), .copy(obj), .set(obj, value) and .accepts(obj, value) — not '.${field_name}'`,
+		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_array, .array_depth, .is_nullable, .is_constrained, .get(obj), .copy(obj), .set(obj, value) and .accepts(obj, value) — not '.${field_name}'`,
 		access.access.start,
 	);
 	return node;

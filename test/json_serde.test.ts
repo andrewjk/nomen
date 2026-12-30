@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import { output_batch } from "./output_batch";
-import parse_with_imports from "./parse_with_imports";
+import parse_with_imports, { parse_program } from "./parse_with_imports";
 
 const batch = output_batch("json_serde");
 
@@ -473,9 +473,6 @@ show("{\\"names\\": [\\"a\\", 5, null, \\"b\\"], \\"last\\": 5}")
 batch.test(
 	"json serde -- List and Array fields decode, refill and shrink",
 	`
-import System
-import System::Text
-
 mv struct Item {
 	var n = 0
 	mv s = ""
@@ -494,16 +491,14 @@ mv struct Email {
 	pub var bool[] flags = [true]
 }
 
-pub func main = () {
-	var ns = List<int>()
-	ns.push(4)
-	var e = Email(from = "a", to = ["x", "y"], ns = mv ns)
-	Console.write_line(json_encode(ref e))
-	json_decode_into("{\\"to\\":[\\"p\\",\\"q\\\\n\\",\\"r\\"],\\"ns\\":[1,2],\\"items\\":[{\\"n\\":1,\\"s\\":\\"a\\"},{\\"n\\":2}],\\"names\\":[\\"u\\"],\\"grid\\":[[1.5],[],[2,3]],\\"mixed\\":[[true],[false,true]],\\"other\\":[[\\"k\\",\\"l\\"]],\\"nums\\":[],\\"flags\\":[false,true]}", ref e)
-	Console.write_line(json_encode(ref e))
-	json_decode_into("{\\"to\\":3,\\"ns\\":[9,8,7],\\"items\\":[{\\"s\\":\\"z\\"}],\\"names\\":[\\"v\\",\\"w\\"],\\"grid\\":[[7]],\\"nums\\":[5]}", ref e)
-	Console.write_line(json_encode(ref e))
-}
+var ns = List<int>()
+ns.push(4)
+var e = Email(from = "a", to = ["x", "y"], ns = mv ns)
+Console.write_line(json_encode(ref e))
+json_decode_into("{\\"to\\":[\\"p\\",\\"q\\\\n\\",\\"r\\"],\\"ns\\":[1,2],\\"items\\":[{\\"n\\":1,\\"s\\":\\"a\\"},{\\"n\\":2}],\\"names\\":[\\"u\\"],\\"grid\\":[[1.5],[],[2,3]],\\"mixed\\":[[true],[false,true]],\\"other\\":[[\\"k\\",\\"l\\"]],\\"nums\\":[],\\"flags\\":[false,true]}", ref e)
+Console.write_line(json_encode(ref e))
+json_decode_into("{\\"to\\":3,\\"ns\\":[9,8,7],\\"items\\":[{\\"s\\":\\"z\\"}],\\"names\\":[\\"v\\",\\"w\\"],\\"grid\\":[[7]],\\"nums\\":[5]}", ref e)
+Console.write_line(json_encode(ref e))
 `,
 	"json_serde_lists",
 	[
@@ -511,8 +506,7 @@ pub func main = () {
 		'{"from":"a","to":["p","q\\n","r"],"ns":[1,2],"items":[{"n":1,"s":"a"},{"n":2,"s":""}],"names":["u"],"grid":[[1.5],[],[2.0,3.0]],"mixed":[[true],[false,true]],"other":[["k","l"]],"nums":[],"flags":[false,true]}',
 		'{"from":"a","to":["p","q\\n","r"],"ns":[9,8,7],"items":[{"n":1,"s":"z"}],"names":["v","w"],"grid":[[7.0]],"mixed":[[true],[false,true]],"other":[["k","l"]],"nums":[5],"flags":[false,true]}',
 	].join("\n") + "\n",
-	// A whole program: on JS, a library generic can't build a struct declared in a function.
-	{ js: true, raw: true, alone: true },
+	{ js: true },
 );
 
 batch.test(
@@ -561,23 +555,101 @@ pub func main = () {
 );
 
 batch.test(
-	"json serde -- arrays in a list encode as arrays",
+	"json serde -- arrays in lists and arrays decode, refill and skip other kinds",
 	`
+import System
+import System::Text
+mv struct Item {
+	var n = 0
+	mv tags = List<string>()
+}
 mv struct D {
 	pub mv rows = List<Array<int>>()
-	pub mv srows = StableList<Array<string>>()
+	pub mv names = StableList<Array<string>>()
+	pub mv flags = List<Array<bool>>()
+	pub mv items = List<Array<Item>>()
+	pub mv lists = List<List<Array<float>>>()
+	pub var Array<Array<int>> grid = []
+	pub var Array<Array<string>> words = []
+	pub var Array<Array<Item>> boxes = []
+	pub var Array<List<Array<int>>> deep = []
+	pub var last = 0
 }
-var d = D()
-d.rows.push([1, 2])
-d.srows.push(["a"])
-Console.write_line(json_encode(ref d))
+func show = (ref D d, string text) {
+	json_decode_into(text, ref d)
+	Console.write_line(json_encode(ref d))
+}
+pub func main = () {
+	var d = D()
+	show(ref d, "{\\"rows\\":[[1,2],[],[3]],\\"names\\":[[\\"a\\",\\"b\\"]],\\"flags\\":[[true,false]],\\"items\\":[[{\\"n\\":1,\\"tags\\":[\\"x\\"]},{\\"n\\":2}]],\\"lists\\":[[[1.5],[2]],[]],\\"grid\\":[[1,2],[],[3]],\\"words\\":[[\\"p\\"],[\\"q\\",\\"r\\"]],\\"boxes\\":[[{\\"n\\":7,\\"tags\\":[\\"y\\"]}],[]],\\"deep\\":[[[1],[2,3]]],\\"last\\":1}")
+	show(ref d, "{\\"rows\\":[[9]],\\"names\\":[[],[\\"z\\"]],\\"flags\\":[],\\"items\\":[[{\\"n\\":4}],[]],\\"lists\\":[[[3]]],\\"grid\\":[[5]],\\"words\\":[],\\"boxes\\":[[]],\\"deep\\":[],\\"last\\":2}")
+	show(ref d, "{\\"rows\\":[5,null,[6]],\\"names\\":\\"no\\",\\"grid\\":[[1],\\"x\\",{\\"a\\":[2]},[3]],\\"last\\":3}")
+}
 `,
 	"json_serde_arrays_in_lists",
-	['{"rows":[[1,2]],"srows":[["a"]]}'].join("\n") + "\n",
+	[
+		'{"rows":[[1,2],[],[3]],"names":[["a","b"]],"flags":[[true,false]],"items":[[{"n":1,"tags":["x"]},{"n":2,"tags":[]}]],"lists":[[[1.5],[2.0]],[]],"grid":[[1,2],[],[3]],"words":[["p"],["q","r"]],"boxes":[[{"n":7,"tags":["y"]}],[]],"deep":[[[1],[2,3]]],"last":1}',
+		'{"rows":[[9]],"names":[[],["z"]],"flags":[],"items":[[{"n":4,"tags":[]}],[]],"lists":[[[3.0]]],"grid":[[5]],"words":[],"boxes":[[]],"deep":[],"last":2}',
+		'{"rows":[[],[],[6]],"names":[[],["z"]],"flags":[],"items":[[{"n":4,"tags":[]}],[]],"lists":[[[3.0]]],"grid":[[1],[],[],[3]],"words":[],"boxes":[[]],"deep":[],"last":3}',
+	].join("\n") + "\n",
+	{ js: true, raw: true },
+);
+
+batch.test(
+	"json serde -- structs declared in two functions with the same names",
+	`
+import System
+import System::Text
+
+func one = () {
+	struct Item {
+		var n = 0
+	}
+	mv struct D {
+		pub mv xs = StableList<Item>()
+		pub var Array<Item> ys = []
+	}
+	var d = D()
+	json_decode_into("{\\"xs\\":[{\\"n\\":3}],\\"ys\\":[{\\"n\\":4}]}", ref d)
+	Console.write_line(json_encode(ref d))
+}
+func two = () {
+	mv struct Item {
+		mv s = "-"
+		pub func shout = (self, out string) {
+			return self.s + "!"
+		}
+	}
+	mv struct D {
+		pub mv xs = List<Item>()
+		pub var Array<Item> ys = []
+	}
+	var d = D()
+	json_decode_into("{\\"xs\\":[{\\"s\\":\\"a\\"}],\\"ys\\":[{},{\\"s\\":\\"b\\"}]}", ref d)
+	Console.write_line(json_encode(ref d))
+	for y of d.ys {
+		Console.write_line(y.shout())
+	}
+}
+pub func main = () {
+	one()
+	two()
+	one()
+}
+`,
+	"json_serde_local_structs",
+	[
+		'{"xs":[{"n":3}],"ys":[{"n":4}]}',
+		'{"xs":[{"s":"a"}],"ys":[{"s":"-"},{"s":"b"}]}',
+		"-!",
+		"b!",
+		'{"xs":[{"n":3}],"ys":[{"n":4}]}',
+	].join("\n") + "\n",
+	{ js: true, raw: true },
 );
 
 test("json serde -- a fixed-size array field is an error", () => {
-	const parsed = parse_with_imports(`
+	const parsed = parse_program(`
 import System
 import System::Text
 mv struct D {
@@ -588,5 +660,5 @@ pub func main = () {
 	json_decode_into("{}", ref d)
 }
 `);
-	expect(parsed.errors.length).toBeGreaterThan(0);
+	expect(parsed.errors.map((e) => e.code)).toEqual(["type_mismatch"]);
 });

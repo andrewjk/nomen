@@ -624,7 +624,15 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 						json_decode_list_into(s, ref pos, len, ref field.get(target), ref skipped)
 					}
 				}
-				if field.is_array {
+				if field.array_depth == 2 {
+					const value = json_decode_rows(s, ref pos, len, field.get(target), ref skipped)
+					if field.accepts(target, value) {
+						field.set(target, mv value)
+					} else {
+						skipped += 1
+					}
+				}
+				if field.is_array && field.array_depth != 2 {
 					const value = json_decode_array(s, ref pos, len, field.get(target), ref skipped)
 					if field.accepts(target, value) {
 						field.set(target, mv value)
@@ -769,7 +777,33 @@ func json_decode_items_into<C> = (string s, ref int pos, int len, ref C list, re
 					}
 				}
 			}
-		} else {
+		}
+		if META.is_array(E) {
+			// The element is held in a struct whose one field is the array.
+			#for field of META.info(E).fields {
+				if c == 91 {
+					const blank = E([])
+					pos = p
+					const value = json_decode_array(s, ref pos, len, field.get(blank), ref skipped)
+					p = pos
+					if idx < list.length {
+						list.set(idx, E(mv value))
+					} else {
+						list.push(E(mv value))
+					}
+				} else {
+					pos = p
+					json_skip_value(s, ref pos, len)
+					p = pos
+					if idx < list.length {
+						list.set(idx, E([]))
+					} else {
+						list.push(E([]))
+					}
+				}
+			}
+		}
+		if !META.is_named_type(E) && !META.is_array(E) {
 			if idx < list.length {
 				// REFILL the slot at idx — the comptime dispatch folds to one
 				// arm per specialization, exactly like the fresh arms below.
@@ -894,6 +928,13 @@ func json_decode_array<E> = (string s, ref int pos, int len, Array<E> old, ref i
 	var items = List<E>()
 	json_decode_list_into(s, ref pos, len, ref items, ref skipped)
 	return items.to_array()
+}
+
+// `json_decode_array` for an array of arrays.
+func json_decode_rows<E> = (string s, ref int pos, int len, Array<Array<E>> old, ref int skipped, out Array<Array<E>>) {
+	var rows = List<Array<E>>()
+	json_decode_list_into(s, ref pos, len, ref rows, ref skipped)
+	return rows.to_array()
 }
 
 // The byte at `at`, or 0 past the end.
@@ -1362,6 +1403,20 @@ func json_encode_array<E> = (Array<E> items, ref StringBuilder sb) {
 	sb.append_char(']')
 }
 
+// An array of arrays. (Its rows are plain arrays, not the structs that hold the arrays
+// in a list, so they can't go through `json_encode_element`.)
+func json_encode_rows<E> = (Array<Array<E>> rows, ref StringBuilder sb) {
+	sb.append_char('[')
+	var i = 0
+	while i < rows.length; i += 1 {
+		if i > 0 {
+			sb.append_char(',')
+		}
+		json_encode_array(rows.at(i), ref sb)
+	}
+	sb.append_char(']')
+}
+
 func json_encode_into<T> = (T value, ref StringBuilder sb) {
 	sb.append_char('{')
 	var bool first = true
@@ -1388,9 +1443,13 @@ func json_encode_into<T> = (T value, ref StringBuilder sb) {
 			// encoded object.
 			json_append_quoted(ref sb, key)
 			sb.append_char(':')
-			if field.is_array {
+			if field.array_depth == 2 {
+				json_encode_rows(field.get(value), ref sb)
+			}
+			if field.is_array && field.array_depth != 2 {
 				json_encode_array(field.get(value), ref sb)
-			} else {
+			}
+			if !field.is_array {
 				json_encode_element(field.get(value), ref sb)
 			}
 		}

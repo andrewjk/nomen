@@ -6966,6 +6966,9 @@ func zero_ints = (mv Tagged c, mv out Tagged) {
 - `field.is_array` is a compile-time bool: whether the field is an `Array<T>` (not a
   fixed-size `T[N]`). Its `field.type.name` is the element's name, so check this first
   when you dispatch on names.
+- `field.array_depth` is a compile-time int: how many arrays are nested in the field's
+  type. It is 1 for `Array<int>`, 2 for `Array<Array<int>>` and 0 for a field that isn't
+  an array.
 - `field.is_constrained` is a compile-time bool: whether the field has a constraint, or
   another field has one that names it.
 - `field.get(obj)` reads the field, with its concrete type.
@@ -7776,9 +7779,9 @@ keys to fields.
 
 Supported fields are strings, ints, floats, bools, nested value structs, and
 lists: `List<T>`, `StableList<T>` and `Array<T>`. A list can hold scalars, structs,
-strings or more lists, all decoded recursively, and encoding writes the matching
-objects and arrays. Two shapes don't compile: an array inside another list or array
-can't be decoded (use `List<List<T>>`), and a fixed-size `T[N]` field isn't supported.
+strings, arrays or more lists, all decoded recursively, and encoding writes the
+matching objects and arrays. Two shapes don't compile: arrays nested three deep
+(`Array<Array<Array<T>>>`; use lists inside), and a fixed-size `T[N]` field.
 
 ```
 mv struct Email {

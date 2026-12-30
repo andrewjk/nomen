@@ -89,7 +89,7 @@ Console.write_line("\\{ns.length}")
 );
 
 batch.test(
-	"META.generic_name and field.is_array",
+	"META.generic_name, field.is_array and field.array_depth",
 	`
 func kind<T> = (T x) {
 	Console.write_line("[\\{META.generic_name(T)}]")
@@ -97,18 +97,25 @@ func kind<T> = (T x) {
 mv struct P {
 	var int n
 	pub var Array<int> xs
+	pub var Array<Array<int>> grid
 }
 func arrays<T> = (T x) {
 	#for field of META.info(T).fields {
 		if field.is_array {
-			Console.write_line(field.name)
+			Console.write_line("\\{field.name} \\{field.array_depth}")
+		}
+		if field.array_depth == 2 {
+			Console.write_line("rows")
+		}
+		if field.array_depth == 0 {
+			Console.write_line("none")
 		}
 	}
 }
 kind(List<int>())
 kind(1)
-arrays(P(1, [2]))
+arrays(P(1, [2], [[3]]))
 `,
 	"generic_name",
-	["[List]", "[]", "xs"].join("\n") + "\n",
+	["[List]", "[]", "none", "xs 1", "grid 2", "rows"].join("\n") + "\n",
 );
