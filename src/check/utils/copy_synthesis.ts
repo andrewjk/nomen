@@ -122,6 +122,9 @@ export function struct_is_copyable(
 	visited?: Set<string>,
 ): boolean {
 	if (struct.is_class || struct.is_generic || struct.is_simple_type) return false;
+	// A list of nested arrays can't be copied (List.copy reports it), so the
+	// struct that wraps one of its elements has no copy either.
+	if (struct.name.startsWith("_Wrap_") && struct.fields[0]?.type.elem) return false;
 	// The visited set threads through the whole walk: a self-referential
 	// inline field (illegal per B2's cycle detector, but the synthesis
 	// pre-pass runs BEFORE that detector) would otherwise recurse forever.
