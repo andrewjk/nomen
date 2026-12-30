@@ -1183,13 +1183,6 @@ rounds only need to be kept (on the heap) to go back to; a group that can match
 one way at a position needn't be kept at all. Until then, write the pattern so
 a round takes many characters: `"[^"\\]*(?:\\.[^"\\]*)*"`.
 
-## Assigning a global that a later file declares
-
-`later = "b".copy()` in `main.nm`, where `zed.nm` holds `pub var later = "a".copy()`, fails with
-`Unknown value: later`. Reading the global from there works, and so does assigning it from a file
-that is joined after its declaration. Found while porting the compiler to Nomen, which calls a
-function in the declaring file instead.
-
 ## Moving one global into another frees it twice (aarch64)
 
 `shared = mv other` inside a function other than `main`, where both are file-scope `List<int>`
