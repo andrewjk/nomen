@@ -527,10 +527,11 @@ function gather_top_level_consts(block: BlockNode, status: CheckStatus) {
  *
  * The inference iterates until nothing new is derivable, so a chain may
  * reference consts declared BELOW itself too. Recognized initializers:
- * literals, references to other (typed) consts, and arithmetic/concat
+ * literals, references to other (typed) consts, arithmetic/concat
  * operations (the result type is the left operand's, mirroring
- * check_operation_node). Anything else (constructor calls, function calls)
- * keeps today's behavior: annotate the type or declare before use.
+ * check_operation_node), constructor calls, and a `.copy()` of any of these.
+ * Anything else (function calls) keeps today's behavior: annotate the type or
+ * declare before use.
  */
 function infer_const_decl_types(decls: DeclarationNode[], status: CheckStatus) {
 	const known = new Map<string, Type>();
@@ -581,6 +582,12 @@ function infer_const_expr_type(
 			return new Type("bool");
 		}
 		return infer_const_expr_type(op.left_value, known, status);
+	}
+	if (node.node_type === "access") {
+		const { access, target } = node as AccessNode;
+		const is_copy =
+			access.node_type === "access_func" && (access as AccessFunctionCallNode).name === "copy";
+		return is_copy ? infer_const_expr_type(target, known, status) : undefined;
 	}
 	if (node.node_type === "func_call") {
 		// A constructor call `Name(...)` for a known non-generic struct

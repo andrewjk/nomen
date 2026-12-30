@@ -628,6 +628,24 @@ pub func main = () {
 );
 
 batch.test(
+	"a copied global is known above its declaration",
+	`import System
+
+pub func main = () {
+	Console.write_line("\\{words} \\{more.length}")
+	words = "c".copy()
+	Console.write_line(words)
+}
+
+pub var words = "a".copy()
+pub var more = (words + "b").copy()
+`,
+	"copied_global_above",
+	"a 2\nc\n",
+	{ raw: true, alone: true },
+);
+
+batch.test(
 	"match arms can call functions that return nothing",
 	`import System
 
