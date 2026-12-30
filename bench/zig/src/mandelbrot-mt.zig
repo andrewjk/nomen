@@ -82,10 +82,10 @@ fn worker(s: *Shared) void {
 }
 
 fn mbrot8(cr: Lanes, ci: f64) u8 {
-    var zr = [_]f64{0.0} ** VEC_SIZE;
-    var zi = [_]f64{0.0} ** VEC_SIZE;
-    var tr = [_]f64{0.0} ** VEC_SIZE;
-    var ti = [_]f64{0.0} ** VEC_SIZE;
+    var zr: [VEC_SIZE]f64 = @splat(0.0);
+    var zi: [VEC_SIZE]f64 = @splat(0.0);
+    var tr: [VEC_SIZE]f64 = @splat(0.0);
+    var ti: [VEC_SIZE]f64 = @splat(0.0);
 
     for (0..10) |_| {
         for (0..5) |_| {

@@ -1,5 +1,5 @@
 // Entry point for upstream's fibonacci/zig/fibonacci.zig kernel, written
-// for the installed Zig (0.16-dev): upstream's code.zig uses
+// for Zig 0.17: upstream's code.zig uses
 // std.process.argsAlloc and std.io, which it no longer has.
 const std = @import("std");
 

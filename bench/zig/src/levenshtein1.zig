@@ -1,5 +1,5 @@
 // Entry point for upstream's levenshtein/zig/levenshtein.zig kernel, written
-// for the installed Zig (0.16-dev); see fibonacci1.zig. Like upstream, the
+// for Zig 0.17; see fibonacci1.zig. Like upstream, the
 // rows come from an arena that is never reset.
 const std = @import("std");
 

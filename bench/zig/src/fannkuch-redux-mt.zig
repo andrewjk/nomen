@@ -14,7 +14,7 @@ const Result = struct { checksum: i64, max_flips: i64 };
 fn fannkuch(n: usize, fact: []const usize, idx_min: usize, idx_max: usize) Result {
     var p: [MAX_N]usize = undefined;
     var pp: [MAX_N]usize = undefined;
-    var count: [MAX_N]usize = [_]usize{0} ** MAX_N;
+    var count: [MAX_N]usize = @splat(0);
 
     for (0..MAX_N) |i| p[i] = i;
     var idx = idx_min;

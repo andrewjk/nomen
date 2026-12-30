@@ -7,16 +7,16 @@ autoexamples = false
 autotests = false
 
 [dependencies]
-num-bigint = "0.4"
+num-bigint = "0.5"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 # Floats parsed exactly, as Go, Zig and Nomen do by default.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 regex = "1"
 rayon = "1"
-hashbrown = "0.14"
+hashbrown = "0.17"
 ibig = "0.3"
-md5 = "0.7"
+md5 = "0.8"
 
 [profile.release]
 lto = true

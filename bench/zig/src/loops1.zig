@@ -1,5 +1,5 @@
 // upstream's loops/zig (code.zig + loops.zig) for the installed Zig
-// (0.16-dev). The kernel is upstream's, line for line, except the one
+// (0.17). The kernel is upstream's, line for line, except the one
 // random number: std.crypto.random is gone, so it comes from libc's
 // arc4random_uniform.
 const std = @import("std");
@@ -14,7 +14,7 @@ fn loop(divisor: u32) u32 {
     const random: u32 = arc4random_uniform(10_000);
 
     // array of 10k elements initialized to 0
-    var arr = [_]u32{0} ** LOOPS_OUTER;
+    var arr: [LOOPS_OUTER]u32 = @splat(0);
 
     // iterate over the array itself to prevent bound checks for arr[i]
     for (&arr) |*elem| {
