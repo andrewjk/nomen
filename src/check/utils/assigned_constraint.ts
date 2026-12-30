@@ -36,6 +36,7 @@ import {
 	substitute_constraint,
 } from "./flow_bounds.ts";
 import { ungroup } from "./hoist_array_temp.ts";
+import proves_linearly from "./linear_proof.ts";
 import { overflow_note } from "./overflow.ts";
 import reaches_end from "./reaches_end.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -54,6 +55,8 @@ interface Owed {
 	/** As declared, for a message. */
 	declared: BaseNode;
 	constraint: BaseNode;
+	/** For a call: what each term says of the time before it, as its effects are declared. */
+	before?: Map<BaseNode, { needs: BaseNode; is_known: boolean }>;
 }
 
 /** The name of a value that nothing is known about. */
@@ -531,16 +534,95 @@ export function terms_of(constraint: BaseNode): BaseNode[] {
 export function receiver_constraints(
 	func: FunctionNode,
 	receiver: BaseNode | undefined,
+	args: BaseNode[],
 	status: CheckStatus,
 ): Owed[] {
 	const self = func.params[0];
 	if (!receiver || !self?.is_self_param || !(self.is_ref || self.type.is_ref)) return [];
 	const owed = constraints_on(receiver, status);
+	for (const o of owed) {
+		o.before = new Map();
+		for (const term of terms_of(o.constraint)) {
+			const needs = before_call(term, func, receiver, args, status);
+			if (!needs) continue;
+			const is_known =
+				proves_linearly(needs, status) || evaluate_const_condition(needs, status) === true;
+			o.before.set(term, { needs, is_known });
+		}
+	}
 	for (const { constraint } of owed) {
 		const names = new Map([["out", receiver]]);
 		apply_bounds(substitute_constraint(constraint, "out", names), status);
 	}
 	return owed;
+}
+
+/**
+ * What has to be true before a call of `func` for `term`, about `out`, to be true after
+ * it: `pos <= xs.length - 1` for `pos <= xs.length`, with `out: self.length -= 1`.
+ * Undefined if the call may change anything else that `term` reads. (A method may do less
+ * than it declares, as `pop` does for an empty list, but then the constraint still holds.)
+ */
+function before_call(
+	term: BaseNode,
+	func: FunctionNode,
+	receiver: BaseNode,
+	args: BaseNode[],
+	status: CheckStatus,
+): BaseNode | undefined {
+	const fields = fields_read(term);
+	if (!fields?.length || !func.length_effects?.length) return undefined;
+	// A callee can write a global by its own name.
+	if (status.values.findLast((v) => v.name === root_name(receiver))?.is_global) return undefined;
+	const is_written = args.some((arg, i) => {
+		const param = func.params[i + 1];
+		const path = param && (param.is_ref || param.type.is_ref) ? expr_to_string(arg) : undefined;
+		return path !== undefined && reads_place(term, path);
+	});
+	if (is_written) return undefined;
+
+	const names = new Map<string, BaseNode>();
+	for (const name of new Set(fields)) {
+		const place = new AccessNode(0, receiver, new AccessFieldNode(0, name));
+		const effects = func.length_effects.filter((effect) => {
+			const path = expr_to_string(effect.left_value);
+			return path === `self.${name}` || path?.startsWith(`self.${name}.`);
+		});
+		if (!effects.length) {
+			if (!leaves_field(func, name, status)) return undefined;
+			names.set(name, place);
+			continue;
+		}
+		const [{ left_value, operator, right_value }] = effects;
+		const amount = ungroup(right_value);
+		const is_number = amount.node_type === "value" && /^\d+$/.test((amount as ValueNode).value);
+		if (effects.length > 1 || expr_to_string(left_value) !== `self.${name}` || !is_number) {
+			return undefined;
+		}
+		if (operator === undefined) names.set(name, amount);
+		else if (operator === "+=" || operator === "-=") {
+			const op = operator === "+=" ? "+" : "-";
+			names.set(name, new OperationNode(0, op, place, amount, type_from_value_node(place, status)));
+		} else return undefined;
+	}
+	return with_fields_of_out(term, names);
+}
+
+/** `node` with what `names` has for each `out.name`. */
+function with_fields_of_out(node: BaseNode, names: Map<string, BaseNode>): BaseNode | undefined {
+	node = ungroup(node);
+	if (node.node_type === "op") {
+		const { start, op, left_value, right_value, type } = node as OperationNode;
+		const left = left_value && with_fields_of_out(left_value, names);
+		const right = right_value && with_fields_of_out(right_value, names);
+		return left && right ? new OperationNode(start, op, left, right, type) : undefined;
+	}
+	if (node.node_type !== "access") return node.node_type === "value" ? node : undefined;
+	const { target, access } = node as AccessNode;
+	if (access.node_type !== "access_field") return undefined;
+	const is_out = target.node_type === "value" && (target as ValueNode).value === "out";
+	if (is_out) return names.get((access as AccessFieldNode).name);
+	return names_value(target, "out") ? undefined : node;
 }
 
 /** Once the effects of the call are applied. */
@@ -564,13 +646,22 @@ export function check_receiver_constraints(
 	};
 	const doubt = status.owner_constraints_in_doubt;
 	status.owner_constraints_in_doubt = true;
-	const broken = owed.filter(({ constraint }) => !terms_of(constraint).every(is_kept));
+	const broken = owed.flatMap((o) => {
+		const terms = terms_of(o.constraint).filter(
+			(term) => !o.before?.get(term)?.is_known && !is_kept(term),
+		);
+		return terms.length ? [{ ...o, terms }] : [];
+	});
 	status.owner_constraints_in_doubt = doubt;
-	for (const { name, declared } of broken) {
+	for (const { name, declared, terms, before } of broken) {
+		const needs = terms.map((term) => before?.get(term)?.needs);
+		const advice = needs.every((n) => n !== undefined)
+			? `'${func.name}' keeps it only if this is true before the call: ${needs.map(expression_to_source).join(" && ")} --> check that first`
+			: `'${func.name}' may change it --> call it on a copy, and check that before storing it back`;
 		add_error(
 			status,
 			"constraint_not_verified",
-			`Constraint cannot be verified: ${name}\n  ${expression_to_source(declared)}\n  '${func.name}' may change it --> call it on a copy, and check that before storing it back`,
+			`Constraint cannot be verified: ${name}\n  ${expression_to_source(declared)}\n  ${advice}`,
 			start,
 		);
 	}

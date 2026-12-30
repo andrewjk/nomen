@@ -696,8 +696,27 @@ func first = (Playlist p, out int) {
 }
 ```
 
-A method that may change the part it names can't be called on the field: call it on a
-copy, check the copy, and store it back.
+A method that changes the part it names can be called on the field if it declares how
+(`out: self.length -= 1`, see [Length Effects](#length-effects)), and the constraint is sure
+to hold afterwards:
+
+```
+mv struct Buffer {
+    mv List<int> items
+    var int pos: pos >= 0 && pos <= items.length = 0
+
+    func trim = (ref self) {
+        self.items.pop()           // Error: Constraint cannot be verified: pos
+
+        if self.pos < self.items.length {
+            self.items.pop()       // OK — pos <= length - 1
+        }
+    }
+}
+```
+
+Any other method that may change that part has to be called on a copy: check the copy,
+and store it back.
 
 A new struct's memory holds whatever was there before. So a custom `#init` has to
 assign every field that has no default, with a constraint or not, on every path and

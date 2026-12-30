@@ -935,6 +935,27 @@ func widen = (ref Range r, int n) {
 	});
 
 	describe("spec: constraints - fields that name each other", () => {
+		test("a method that changes the length a field is compared with needs a guard", () => {
+			const input = `
+import System
+mv struct Buffer {
+    mv List<int> items
+    var int pos: pos >= 0 && pos <= items.length = 0
+
+    func trim = (ref self) {
+        self.items.pop()           // Error: Constraint cannot be verified: pos
+
+        if self.pos < self.items.length {
+            self.items.pop()       // OK — pos <= length - 1
+        }
+    }
+}
+`;
+			const errors = compile_module(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("Constraint cannot be verified: pos");
+		});
+
 		test("a write to the named field checks the constraint", () => {
 			const input = `
 struct Range {

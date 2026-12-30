@@ -2754,7 +2754,7 @@ export default function check_function_call(
 	// is bounded by a count field) can mutate it freely — the exact
 	// fact dies for that receiver too (guard-derived bounds keep today's
 	// behavior).
-	const owed = receiver_constraints(func, self_target, status);
+	const owed = receiver_constraints(func, self_target, node.params, status);
 	apply_length_effects(func, self_path, node.params, self_offset, status, node);
 	check_receiver_constraints(owed, func, self_target, node.start, status);
 	if (!func.params.some((p) => p.is_self_param)) {

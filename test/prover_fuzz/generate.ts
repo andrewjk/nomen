@@ -744,6 +744,34 @@ export function generate_unit(seed: number, id: number): Unit {
 		scope.ints.push(v, v);
 		scope.mutable.push(v);
 	}
+	if (chance(0.15)) {
+		const c = fresh("c");
+		body.push({ k: "cursor", name: c, count: int(4), at: ref("b") });
+		scope.ints.push(`${c}.pos`, `${c}.pos`);
+		scope.mutable.push(`${c}.pos`);
+		scope.lists.push(`${c}.xs`);
+		scope.changeable.push(`${c}.xs`, `${c}.xs`);
+		// A guard on what the constraint compares, and then a change to either.
+		const [pos, length] = [ref(`${c}.pos`), len(`${c}.xs`)];
+		const guards = [
+			cmp(nearly("<", "<="), pos, length),
+			cmp("!=", pos, length),
+			cmp(nearly("==", "<=", ">="), pos, num(nearly(0, 1))),
+			cmp("<=", pos, bin("-", length, num(nearly(1, 0, 2)))),
+		];
+		const changes: Stmt[] = [
+			{ k: "pop", list: `${c}.xs` },
+			{ k: "pop", list: `${c}.xs` },
+			{ k: "clear", list: `${c}.xs` },
+			{ k: "set", name: `${c}.pos`, op: "+=", value: num(1) },
+		];
+		const steps = Array.from({ length: 1 + int(2) }, () => pick(changes));
+		body.push({
+			k: chance(0.2) && steps[0].k === "pop" ? "while" : "if",
+			cond: pick(guards),
+			body: steps,
+		});
+	}
 	const outer = chance(0.25) ? any_cond(scope) : undefined;
 	const probes = Array.from({ length: 1 + int(2) }, () => [
 		...maybe_change(scope, 0.15),

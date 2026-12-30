@@ -993,15 +993,6 @@ Left over from the fixes in `src/check/utils/callee_effects.ts`,
   can't tell a receiver's type, it assumes any method of that name, so an unrelated
   method that writes a global can drop facts it doesn't need to.
 
-## Constraints that tie two fields together: what is still missing
-
-Writing either field of `var int hi: hi >= lo` checks it (`assigned_constraint.ts`), so it
-always holds between statements, and `linear_proof.ts` (`tied_to`) uses it as a fact. Not
-done yet:
-
-- `if self.pos < self.xs.length { _ = self.xs.pop() }` is rejected with
-  `pos <= xs.length`: the guard isn't carried through the call. Move `pos` first.
-
 ## Scanning loops still slower than C
 
 From `nomen-language-index` (`bench.py --work`), against `clang -O3`:

@@ -780,6 +780,78 @@ mv struct Cursor {
 	});
 });
 
+describe("a method that declares how it changes a length", () => {
+	const POS = "Constraint cannot be verified: pos";
+	const cursor = (body: string, more = ""): string[] =>
+		errors_of(`
+mv struct Cursor {
+	mv List<int> xs
+	var int pos: pos >= 0 && pos <= xs.length = 0
+	func jump = (ref self, out int) {
+		self.pos = self.xs.length
+		return 0
+	}
+	func f = (ref self, List<int> ys, int n) {
+		${body}
+	}
+}
+${more}`);
+	const GUARD = "if self.pos < self.xs.length";
+	const POP = "_ = self.xs.pop()";
+
+	test.each([
+		`${GUARD} { ${POP} }`,
+		`while ${GUARD.slice(3)} { ${POP} }`,
+		`if self.pos <= self.xs.length - 1 { ${POP} }`,
+		`if self.pos == self.xs.length { return }\n${POP}`,
+		`${GUARD} { ${POP} }\n${GUARD} { ${POP} }`,
+		"if self.pos == 0 { self.xs.clear() }",
+		"self.xs.push(n)",
+	])("can be called when the constraint will hold: %s", (body) => {
+		expect(cursor(body)).toEqual([]);
+	});
+
+	test.each([
+		POP,
+		`if self.pos <= self.xs.length { ${POP} }`,
+		`if self.pos < ys.length { ${POP} }`,
+		`${GUARD} {\n${POP}\n${POP}\n}`,
+		`${GUARD} {\nself.pos = self.xs.length\n${POP}\n}`,
+		`${GUARD} { for i of 0..n { ${POP} } }`,
+		`${GUARD} { _ = self.xs.remove_at_or_panic(self.jump()) }`,
+		"if self.pos == 1 { self.xs.clear() }",
+		"self.xs.clear()",
+	])("can't when it might not: %s", (body) => {
+		expect(cursor(body)).toEqual([POS]);
+	});
+
+	test("the guard is used up by the call", () => {
+		expect(cursor(`${GUARD} {\n${POP}\n_ = self.xs.at(self.pos)\n}`)).toEqual([
+			"Parameter constraint cannot be verified: i",
+		]);
+	});
+
+	test("from outside the struct", () => {
+		const outside = (guard: string) =>
+			cursor("", `func g = (ref Cursor c) { ${guard} { _ = c.xs.pop() } }`);
+		expect(outside("if c.pos < c.xs.length")).toEqual([]);
+		expect(outside("if c.pos <= c.xs.length")).toEqual([POS]);
+	});
+
+	test("the message says what to check", () => {
+		const { errors } = parse_program(`import System
+mv struct Cursor {
+	mv List<int> xs
+	var int pos: pos >= 0 && pos <= xs.length = 0
+	func f = (ref self) { ${POP} }
+}
+pub func main = () {}`);
+		expect(errors.map((e) => e.message)).toEqual([
+			`${POS}\n  pos >= 0 && pos <= xs.length\n  'pop' keeps it only if this is true before the call: self.pos <= self.xs.length - 1 --> check that first`,
+		]);
+	});
+});
+
 describe("a constraint on part of a field", () => {
 	const part = (body: string) =>
 		errors_of(`

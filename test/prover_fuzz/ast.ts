@@ -35,6 +35,11 @@ export type Stmt =
 			deep?: boolean;
 			tied?: boolean;
 	  }
+	/**
+	 * A struct of a list `xs` and an int `pos`, which is from 0 to the list's length. It
+	 * starts with `count` items, and at `at` if it can.
+	 */
+	| { k: "cursor"; name: string; count: number; at: Expr }
 	/** A method of a `low` struct that sets `j`, but declares only what it does to `i`. */
 	| { k: "touch"; name: string; value: Expr }
 	| { k: "set"; name: string; op: "=" | "+=" | "-="; value: Expr }
@@ -144,6 +149,16 @@ function print_stmt(s: Stmt, t: string): string[] {
 			return [
 				`${t}var ${s.name} = ${s.low ? "Low" : "Pos"}(${s.fields.map((f) => strip(print_expr(f))).join(", ")})`,
 			];
+		case "cursor": {
+			const at = print_expr(s.at);
+			return [
+				`${t}var ${s.name} = Cursor(List<int>())`,
+				...Array.from({ length: s.count }, (_, i) => `${t}${s.name}.xs.push(${i})`),
+				`${t}if ${at} >= 0 && ${at} <= ${s.name}.xs.length {`,
+				`${inner}${s.name}.pos = ${strip(at)}`,
+				`${t}}`,
+			];
+		}
 		case "touch":
 			return [`${t}${s.name}.touch(${strip(print_expr(s.value))})`];
 		case "set":
@@ -209,6 +224,7 @@ export function print_program(
 		"struct Pos {\n\tvar int i\n\tvar int j\n}",
 		"struct Deep {\n\tvar Pos p: p.i >= 0\n}",
 		"struct Span {\n\tvar int i: i >= 0\n\tvar int j: j >= i\n}",
+		"mv struct Cursor {\n\tmv List<int> xs\n\tvar int pos: pos >= 0 && pos <= xs.length = 0\n}",
 		"struct Low {\n\tvar int i: i >= 0\n\tvar int j",
 		"\tfunc touch = (ref self, int n, out: self.i += 0) {\n\t\tself.j = n\n\t}\n}",
 	];

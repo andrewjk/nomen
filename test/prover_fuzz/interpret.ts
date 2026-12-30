@@ -36,7 +36,7 @@ const MAX_STEPS = 3000;
 /** Nomen's `int` arithmetic wraps at 64 bits. */
 const wrap = (v: bigint): bigint => BigInt.asIntN(64, v);
 
-type Value = bigint | bigint[] | { i: bigint; j: bigint };
+type Value = bigint | bigint[] | { i: bigint; j: bigint } | { xs: bigint[]; pos: bigint };
 
 export function run_unit(unit: Unit, input: Input): Outcome {
 	let steps = 0;
@@ -72,8 +72,8 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 		name = name.replace(".p.", ".");
 		const dot = name.indexOf(".");
 		if (dot > 0) {
-			const object = lookup(name.slice(0, dot), env) as { i: bigint; j: bigint };
-			return object[name.slice(dot + 1) as "i" | "j"];
+			const object = lookup(name.slice(0, dot), env) as unknown as Record<string, Value>;
+			return object[name.slice(dot + 1)];
 		}
 		const value = env.get(name) ?? globals.get(name);
 		if (value === undefined) throw new Error(`the generator used an unknown name: ${name}`);
@@ -163,8 +163,8 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 		name = name.replace(".p.", ".");
 		const dot = name.indexOf(".");
 		if (dot > 0) {
-			const object = lookup(name.slice(0, dot), env) as { i: bigint; j: bigint };
-			object[name.slice(dot + 1) as "i" | "j"] = value;
+			const object = lookup(name.slice(0, dot), env) as unknown as Record<string, Value>;
+			object[name.slice(dot + 1)] = value;
 		} else if (env.has(name)) env.set(name, value);
 		else globals.set(name, value);
 	};
@@ -180,7 +180,20 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 	};
 
 	const block = (body: Stmt[], env: Map<string, Value>): void => {
-		for (const s of body) statement(s, env);
+		for (const s of body) {
+			statement(s, env);
+			check_cursors(env);
+		}
+	};
+
+	/** Every statement has to leave a cursor's constraint true. */
+	const check_cursors = (env: Map<string, Value>): void => {
+		for (const [name, value] of env) {
+			if (typeof value !== "object" || !("pos" in value)) continue;
+			const { pos, xs } = value;
+			if (pos >= 0n && pos <= BigInt(xs.length)) continue;
+			throw new Violated({ what: `${name}.pos is ${pos} for a list of ${xs.length}` });
+		}
 	};
 
 	const statement = (s: Stmt, env: Map<string, Value>): void => {
@@ -192,6 +205,12 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 			case "new": {
 				const [i, j] = s.fields.map((f) => expr(f, env));
 				env.set(s.name, s.tied && !(i >= 0n && j >= i) ? { i: 0n, j: 0n } : { i, j });
+				return;
+			}
+			case "cursor": {
+				const at = expr(s.at, env);
+				const xs = Array.from({ length: s.count }, (_, i) => BigInt(i));
+				env.set(s.name, { xs, pos: at >= 0n && at <= BigInt(s.count) ? at : 0n });
 				return;
 			}
 			case "touch":
