@@ -1,6 +1,10 @@
 import collect_allocations from "../build_common/collect_allocations.ts";
 import discarded_owned_result_type from "../build_common/discarded_update_result.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import {
+	is_borrow_accessor_carrier,
+	is_string_borrow,
+} from "../build_common/string_return_analysis.ts";
 import { structs_named } from "../build_common/structs_named.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import type AssignmentNode from "../nodes/AssignmentNode.ts";
@@ -11,7 +15,7 @@ import type OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
-import build_auto_free, { emit_struct_destroys } from "./build_auto_free.ts";
+import build_auto_free, { emit_struct_destroys, is_unowned_alias } from "./build_auto_free.ts";
 import build_node from "./build_node.ts";
 import build_parameter_node from "./build_parameter_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -24,6 +28,7 @@ import {
 	pop_c_loop_frame,
 	push_c_loop_frame,
 } from "./utils/c_scope.ts";
+import { emit_load_owned_copies_destroy } from "./utils/owning_buffer_specialize.ts";
 
 /**
  * Whether a hoisted condition temporary can be RE-EVALUATED per iteration
@@ -206,8 +211,18 @@ export default function build_while_loop_node(
 		for (const decl of reeval_allocs) {
 			// Reclaim the displaced value before the re-store: a mv temp
 			// (heap string / class / trait instance) would leak every
-			// iteration otherwise.
-			if (decl.type?.name === "string" && !decl.type?.is_view) {
+			// iteration otherwise. A temp that reads a field or an element
+			// owns nothing: freeing it would free the owner's value.
+			const carrier = is_borrow_accessor_carrier(decl) && value_struct_of(decl);
+			if (carrier) {
+				// The element's own copies are what a load makes, as in
+				// build_auto_free.
+				status.code += `if (${decl.name}_set) { `;
+				emit_load_owned_copies_destroy(status, carrier, c_function_name(decl.name));
+				status.code += `} ${decl.name}_set = 1; `;
+			} else if (is_unowned_alias(decl, status) || is_string_borrow(decl.value)) {
+				// Nothing to reclaim.
+			} else if (decl.type?.name === "string" && !decl.type?.is_view) {
 				status.code += `free(${c_function_name(decl.name)}.ptr); `;
 			} else if (
 				structs_named(status.structs, decl.type?.name).find((s) => s.is_class) ||
