@@ -12,7 +12,7 @@ import type FunctionNode from "../nodes/FunctionNode.ts";
 import type RangeNode from "../nodes/RangeNode.ts";
 import type ReturningNode from "../nodes/ReturningNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
-import { demand_body } from "../nodes/set_resolved_function.ts";
+import { set_resolved_function } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
@@ -695,10 +695,7 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 				const is_local = status.values.some((v) => v.name === name);
 				if (!is_local) {
 					const fn = functions_named(status, name).at(-1);
-					if (fn) {
-						(ret.value as unknown as { resolved_function?: FunctionNode }).resolved_function = fn;
-						demand_body(fn);
-					}
+					if (fn) set_resolved_function(ret.value as ValueNode, fn);
 				}
 			}
 			const sig = func.return_type;
