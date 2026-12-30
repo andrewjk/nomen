@@ -627,6 +627,9 @@ export default interface BuildStatus {
 			type_name: string;
 			type_args?: Type[];
 			is_nullable?: boolean;
+			/** The declaration, which is stamped a borrow carrier only after it
+			 *  has been tracked. */
+			decl?: { name: string; value?: unknown };
 		}[];
 	}[];
 	struct_return_buffer?: string;
