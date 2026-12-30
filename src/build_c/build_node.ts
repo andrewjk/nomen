@@ -385,6 +385,19 @@ function is_condition_value_flow(node: BaseNode, status: BuildStatus): boolean {
 
 function build_flow_value_expr(node: BaseNode, status: BuildStatus): void {
 	const type = (node as IfElseNode | MatchNode | SwitchNode).return_type;
+	if (!type.name || type.name === "void") {
+		// Branches that only do something: there is no value to join.
+		const old_in_condition = status.in_condition;
+		const old_return_assign = status.return_assign;
+		status.in_condition = false;
+		status.return_assign = undefined;
+		status.code += "({ ";
+		build_node(node, status);
+		status.code += " })";
+		status.return_assign = old_return_assign;
+		status.in_condition = old_in_condition;
+		return;
+	}
 	const temp = `_flow_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 	status.code += "({ ";
 	// An `mv struct` parameter is a pointer; a value of one isn't.

@@ -65,3 +65,58 @@ run(
 	Console.write("\\{v}\\n")`,
 	"23\n",
 );
+
+batch.test(
+	"branches that give nothing in parentheses",
+	`import System
+
+func even = (int n) {
+	Console.write_line("even \\{n}")
+}
+
+func odd = (string s) {
+	Console.write_line("odd \\{s}")
+}
+
+func f = (int n) {
+	(if n % 2 == 0 -> even(n) else -> odd("n\\{n}"))
+}
+
+pub func main = () {
+	f(1)
+	f(2)
+}
+`,
+	"flow_operands_branches_give_nothing",
+	"odd n1\neven 2\n",
+	options,
+);
+
+batch.test(
+	"code after a return",
+	`import System
+
+func shout = (string s, out string) {
+	const loud = s + "!"
+	return loud
+	const more = loud + "!"
+	return more
+}
+
+func next = (int n, out int) {
+	if n > 0 {
+		return n + 1
+		return 0
+	}
+	return n
+}
+
+pub func main = () {
+	Console.write_line(shout("hey"))
+	Console.write_line("\\{next(1)} \\{next(0)}")
+}
+`,
+	"flow_operands_code_after_return",
+	"hey!\n2 0\n",
+	options,
+);
