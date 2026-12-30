@@ -590,12 +590,17 @@ function infer_const_expr_type(
 		return is_copy ? infer_const_expr_type(target, known, status) : undefined;
 	}
 	if (node.node_type === "func_call") {
-		// A constructor call `Name(...)` for a known non-generic struct
-		// yields that struct's value.
+		// A constructor call `Name(...)` for a known struct yields that
+		// struct's value. A generic one says which when its type arguments are
+		// written: `Pool<int>()` is what `Pool<int>` before the name declares.
 		const call = node as FunctionCallNode;
 		const target = structs_named(status.structs, call.name).find((s) => !s.is_simple_type);
-		if (target && target.type_params.length === 0) return new Type(target.name);
-		return undefined;
+		if (!target) return undefined;
+		const given = call.type_args_from_expected ? 0 : (call.type_args?.length ?? 0);
+		if (target.type_params.length !== given) return undefined;
+		const type = new Type(target.name);
+		if (given) type.type_args = call.type_args!.map(clone_type);
+		return type;
 	}
 	return undefined;
 }

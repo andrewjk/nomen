@@ -682,3 +682,33 @@ func later = (int n) {
 	"early\nlater\nlater\nearly\n",
 	{ raw: true },
 );
+
+batch.test(
+	"a global of a generic type is known above its declaration",
+	`import System
+
+struct Point {
+	var x = 1
+}
+
+mv struct Pool<T> {
+	mv items = List<T>()
+	var count = 0
+}
+
+pub func main = () {
+	points.items.push(Point())
+	points.count += 1
+	numbers.push(4)
+	names.set("a", 2)
+	Console.write_line("\\{points.items.length} \\{points.count} \\{numbers.length} \\{names.length}")
+}
+
+pub var points = Pool<Point>()
+pub var numbers = List<int>()
+pub var names = Map<string, int>()
+`,
+	"generic_global_above",
+	"1 1 1 1\n",
+	{ raw: true, alone: true },
+);
