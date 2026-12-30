@@ -415,9 +415,11 @@ function build_flow_value_expr(node: BaseNode, status: BuildStatus): void {
 	}
 	const old_owned = status.join_needs_owned_string;
 	const old_tuple = status.tuple_join_owned;
+	// The value this joins into isn't the one an enclosing join copies strings for.
+	const joins_string = type.name === "string" && !type.is_array;
+	if (!joins_string || lazy) status.join_needs_owned_string = joins_string;
 	if (lazy) {
 		status.return_assign_flag = undefined;
-		status.join_needs_owned_string = type.name === "string" && !type.is_array;
 		status.tuple_join_owned = undefined;
 	}
 	if (lazy) build_if_else_node(node as IfElseNode, status);

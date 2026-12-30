@@ -2,6 +2,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import { find_enum_for_case, find_target_enum } from "../build_common/find_enum.ts";
+import is_func_param from "../build_common/is_func_param.ts";
 import { is_fixed_array } from "../build_common/layout.ts";
 import { mono_struct_name, mono_type_name, resolve_mono_type } from "../build_common/mono_name.ts";
 import { move_enum_payload_arg, moved_enum } from "../build_common/moved_enum.ts";
@@ -21,13 +22,8 @@ import {
 	tuple_literal_payload_copies,
 	tuple_string_paths,
 } from "../build_common/tuple_join_copies.ts";
-import {
-	is_float_type,
-	is_scalar_type,
-	is_built_in_type,
-	is_signed_int_type,
-	is_signed_type,
-} from "../built_in_types.ts";
+import { is_float_type, is_scalar_type } from "../built_in_types.ts";
+import { is_built_in_type, is_signed_int_type, is_signed_type } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
 import { mangled_label } from "../check/utils/function_overload.ts";
 import { is_int_literal } from "../int_literal.ts";
@@ -49,11 +45,8 @@ import {
 	unwrap_noop_int_cast,
 } from "./access_staging.ts";
 import { array_licm_enabled } from "./array_licm.ts";
-import build_function_call_node, {
-	build_function_call,
-	boxable_value_struct_arg,
-	emit_box_value_struct_arg,
-} from "./build_function_call_node.ts";
+import build_function_call_node, { build_function_call } from "./build_function_call_node.ts";
+import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_function_call_node.ts";
 import {
 	build_in_place_donor_bump,
 	build_in_place_push,
@@ -112,9 +105,9 @@ import {
 	emit_strdup_string,
 	emit_string_pair_load_at,
 } from "./utils/string_pair.ts";
+import { get_enum_size } from "./utils/struct_layout.ts";
+import { get_enum_sret_size } from "./utils/struct_layout.ts";
 import {
-	get_enum_size,
-	get_enum_sret_size,
 	emit_struct_copy,
 	get_enum_payload_offset,
 	get_field,
@@ -4351,7 +4344,7 @@ function build_access_method(
 		if (p.node_type !== "func") continue;
 		if (!(p as FunctionNode).captures?.length) continue;
 		const cp = access_callee_params?.[i];
-		if (!cp || !(cp.func_params || cp.func_return_type)) continue;
+		if (!cp || !is_func_param(cp)) continue;
 		lambda_arg_indices.add(i);
 		mark_frame_closure_a64(p);
 	}

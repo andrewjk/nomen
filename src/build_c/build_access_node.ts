@@ -8,6 +8,7 @@ import {
 	in_place_receiver_path,
 	type InPlacePushFacts,
 } from "../build_common/in_place_push.ts";
+import is_func_param from "../build_common/is_func_param.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
@@ -128,7 +129,7 @@ function build_func_field_call(
 		if (p.node_type !== "func") continue;
 		if (!(p as FunctionNode).captures?.length) continue;
 		const fp = field.func_params[i];
-		if (!fp || !(fp.func_params || fp.func_return_type)) continue;
+		if (!fp || !is_func_param(fp)) continue;
 		lambda_arg_temps.set(i, next_lambda_arg_temp(p as FunctionNode));
 	}
 	if (lambda_arg_temps.size > 0) {
@@ -1406,7 +1407,7 @@ function build_access(node: AccessNode, status: BuildStatus) {
 					if (p.node_type !== "func") continue;
 					if (!(p as FunctionNode).captures?.length) continue;
 					const tp = trait_callee_params[i];
-					if (!tp || !(tp.func_params || tp.func_return_type)) continue;
+					if (!tp || !is_func_param(tp)) continue;
 					lambda_arg_temps.set(i, next_lambda_arg_temp(p as FunctionNode));
 				}
 				if (lambda_arg_temps.size > 0) {
@@ -1794,7 +1795,7 @@ function build_access(node: AccessNode, status: BuildStatus) {
 					if (p.node_type !== "func") continue;
 					if (!(p as FunctionNode).captures?.length) continue;
 					const mp = method_callee_params?.[i];
-					if (!mp || !(mp.func_params || mp.func_return_type)) continue;
+					if (!mp || !is_func_param(mp)) continue;
 					lambda_arg_temps.set(i, next_lambda_arg_temp(p as FunctionNode));
 				}
 				// A raw array handed to an Array method's `Array<T>` param gets a
