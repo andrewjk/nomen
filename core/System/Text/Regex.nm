@@ -2914,7 +2914,7 @@ mv struct RxProg {
 	// first-byte walk stops at the first non-nullable step, so every path
 	// the gate excludes needs a byte the position does not hold).
 	mv alt_fb = Buffer<int>()
-	mv alt_flags = Buffer<int>() // bit 0: may start with any byte; bit 1: may match empty
+	mv alt_flags = Buffer<int>() // bit 0: may start with any byte; bit 1: may match empty; bit 2: see rx_branches
 	mv seq_fb = Buffer<int>()
 	mv seq_flags = Buffer<int>()
 }
@@ -2925,7 +2925,32 @@ mv struct RxProg {
 mv struct RxCaps {
 	mv slots = Buffer<int>()
 	var n = 0
+	// What to do at the end of a group (rx_continue): a stack of frames, and
+	// the frame for the group being matched, or -1 outside any.
+	mv frames = Buffer<int>()
+	var nf = 0
+	var k = -1
 }
+
+// A frame's fields.
+const RX_K_MODE = 0
+const RX_K_ATOM = 1
+const RX_K_ALT = 2
+const RX_K_STEP = 3
+const RX_K_MIN = 4
+const RX_K_MAX = 5
+const RX_K_LAZY = 6
+const RX_K_COUNT = 7
+const RX_K_START = 8
+const RX_K_PARENT = 9
+const RX_K_SIZE = 10
+
+// A frame's mode: what the group is part of.
+const RX_MODE_ONCE = 0 // the group, then the rest
+const RX_MODE_STAR = 1 // one round of a repeated group
+const RX_MODE_COUNTED = 2 // one round of a counted group
+const RX_MODE_ENDS_AT = 3 // a lookbehind, which must end at RX_K_START
+const RX_MODE_OPTIONAL = 4 // the group once or not at all, then the rest
 
 const RX_A_LIT = 0
 const RX_A_ANY = 1
@@ -2954,6 +2979,124 @@ func rx_table_cap = (int pat_len, out int) {
 // fresh List<int> per position; n = 0 is that fresh log, minus the heap).
 func rx_caps_reset = (ref RxCaps caps) {
 	caps.n = 0
+	caps.nf = 0
+	caps.k = -1
+}
+
+// Push the frame that says what follows the group at `atom`, and make it the
+// current one. rx_pop_frame undoes it.
+func rx_push_frame = (
+	ref RxCaps caps,
+	int mode,
+	int atom,
+	int cont_alt,
+	int cont_step,
+	int min_count,
+	int max_count,
+	int lazy,
+	int count,
+	int start
+) {
+	const at = caps.nf * RX_K_SIZE
+	if at + RX_K_SIZE > caps.frames.cap {
+		var bigger = Buffer<int>()
+		bigger.alloc_int(at * 2 + RX_K_SIZE * 8)
+		var i = 0
+		while i < at; i += 1 {
+			bigger.store_int(i, caps.frames.load_int(i))
+		}
+		caps.frames = mv bigger
+	}
+	caps.frames.store_int(at + RX_K_MODE, mode)
+	caps.frames.store_int(at + RX_K_ATOM, atom)
+	caps.frames.store_int(at + RX_K_ALT, cont_alt)
+	caps.frames.store_int(at + RX_K_STEP, cont_step)
+	caps.frames.store_int(at + RX_K_MIN, min_count)
+	caps.frames.store_int(at + RX_K_MAX, max_count)
+	caps.frames.store_int(at + RX_K_LAZY, lazy)
+	caps.frames.store_int(at + RX_K_COUNT, count)
+	caps.frames.store_int(at + RX_K_START, start)
+	caps.frames.store_int(at + RX_K_PARENT, caps.k)
+	caps.k = caps.nf
+	caps.nf += 1
+}
+
+func rx_pop_frame = (ref RxCaps caps) {
+	caps.nf -= 1
+	caps.k = caps.frames.load_int(caps.nf * RX_K_SIZE + RX_K_PARENT)
+}
+
+// The end of a group's alternative, reached at in_pos: go on with what its
+// frame says follows. Failing here sends the matcher back into the group for
+// another way to match it, as JavaScript does (`(a+)ab` on "aab").
+func rx_continue = (
+	RxProg p,
+	string input,
+	int in_pos,
+	int in_len,
+	ref RxCaps caps,
+	out int
+) {
+	const frame = caps.k
+	const at = frame * RX_K_SIZE
+	const mode = caps.frames.load_int(at + RX_K_MODE)
+	const start = caps.frames.load_int(at + RX_K_START)
+	if mode == RX_MODE_ENDS_AT {
+		return if in_pos == start -> in_pos else -> -1
+	}
+	const atom = caps.frames.load_int(at + RX_K_ATOM)
+	const cont_alt = caps.frames.load_int(at + RX_K_ALT)
+	const cont_step = caps.frames.load_int(at + RX_K_STEP)
+	const min_count = caps.frames.load_int(at + RX_K_MIN)
+	const lazy = caps.frames.load_int(at + RX_K_LAZY)
+	const count = caps.frames.load_int(at + RX_K_COUNT)
+	// A round that matched nothing is only good for reaching the minimum.
+	if in_pos == start {
+		if mode == RX_MODE_STAR && min_count <= 0 {
+			return -1
+		}
+		if mode == RX_MODE_COUNTED && count >= min_count {
+			return -1
+		}
+		if mode == RX_MODE_OPTIONAL {
+			return -1
+		}
+	}
+	const g = p.atom_v0.load_int(atom)
+	const last = rx_last_capture(caps, g)
+	var old_start = -1
+	var old_end = -1
+	if last >= 0 {
+		old_start = caps.slots.load_int(last + 1)
+		old_end = caps.slots.load_int(last + 2)
+	}
+	rx_record(ref caps, g, start, in_pos)
+	const max_count = caps.frames.load_int(at + RX_K_MAX)
+	caps.k = caps.frames.load_int(at + RX_K_PARENT)
+	var r = -1
+	switch {
+		case mode == RX_MODE_ONCE || mode == RX_MODE_OPTIONAL {
+			r = rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		}
+		case mode == RX_MODE_STAR {
+			r = rx_star_group(p, atom, if min_count > 0 -> min_count - 1 else -> 0, lazy, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		}
+		case _ {
+			r = rx_counted(p, atom, min_count, max_count, lazy, count + 1, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		}
+	}
+	if r < 0 {
+		rx_record(ref caps, g, old_start, old_end)
+		caps.k = frame
+	}
+	return r
+}
+
+// Whether the group at `atom` can match in several ways from one position
+// (other than by a different alternative), so that the rest of the pattern
+// has to be able to come back into it.
+func rx_branches = (RxProg p, int atom, out bool) {
+	return (p.seq_flags.load_int(p.atom_v1.load_int(atom)) & 4) == 4
 }
 
 // The log index of the LAST entry for `group`, or -1 (old last_capture_index).
@@ -3597,8 +3740,12 @@ func rx_match_alt = (
 ) {
 	var int s0 = p.step0.load_int(alt)
 	var int ns = p.nsteps.load_int(alt)
-	// Pattern exhausted: match succeeds at the current position.
+	// Pattern exhausted: match succeeds at the current position, or goes on
+	// with what follows the group this is part of.
 	if step_idx >= ns {
+		if caps.k >= 0 {
+			return rx_continue(p, input, in_pos, in_len, ref caps)
+		}
 		return in_pos
 	}
 	var int st = s0 + step_idx
@@ -3631,7 +3778,7 @@ func rx_match_alt = (
 		return rx_match_alt(p, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
 	if kind == RX_A_GROUP {
-		return rx_group_then_rest(p, atom, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_group_then_rest(p, atom, false, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
 	var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 	if next < 0 {
@@ -3706,7 +3853,10 @@ func rx_single_atom = (
 			old_start = caps.slots.load_int(at + 1)
 			old_end = caps.slots.load_int(at + 2)
 		}
+		const outer = caps.k
+		caps.k = -1
 		var int next = rx_match_seq(p, p.atom_v1.load_int(atom), input, in_pos, in_len, ref caps)
+		caps.k = outer
 		if next >= 0 {
 			rx_record(ref caps, g, in_pos, next)
 			return next
@@ -3737,6 +3887,7 @@ func rx_byte_matches = (RxProg p, int atom, string input, int pos, out bool) {
 func rx_group_then_rest = (
 	RxProg p,
 	int atom,
+	bool optional,
 	int cont_alt,
 	int cont_step,
 	string input,
@@ -3753,6 +3904,7 @@ func rx_group_then_rest = (
 		old_start = caps.slots.load_int(at + 1)
 		old_end = caps.slots.load_int(at + 2)
 	}
+	const branches = rx_branches(p, atom)
 	var int seq = p.atom_v1.load_int(atom)
 	var int alt_k = p.seq_alt0.load_int(seq)
 	var int na = p.seq_nalt.load_int(seq)
@@ -3784,8 +3936,18 @@ func rx_group_then_rest = (
 				continue
 			}
 		}
-		var int next = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
-		if next >= 0 {
+		if branches {
+			rx_push_frame(ref caps, if optional -> RX_MODE_OPTIONAL else -> RX_MODE_ONCE, atom, cont_alt, cont_step, 0, 0, 0, 0, in_pos)
+			var int r = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
+			if r >= 0 {
+				return r
+			}
+			rx_pop_frame(ref caps)
+			alt_k = rx_next_alt(p, alt_k)
+			continue
+		}
+		var int next = rx_match_alone(p, alt_k, input, in_pos, in_len, ref caps)
+		if next >= 0 && !(optional && next == in_pos) {
 			rx_record(ref caps, g, in_pos, next)
 			var int r = rx_match_alt(p, cont_alt, cont_step, input, next, in_len, ref caps)
 			if r >= 0 {
@@ -3796,6 +3958,24 @@ func rx_group_then_rest = (
 		alt_k = rx_next_alt(p, alt_k)
 	}
 	return -1
+}
+
+// Match one alternative of a group that doesn't branch, on its own: no frame,
+// so the end of it is the end.
+func rx_match_alone = (
+	RxProg p,
+	int alt,
+	string input,
+	int in_pos,
+	int in_len,
+	ref RxCaps caps,
+	out int
+) {
+	const outer = caps.k
+	caps.k = -1
+	const end = rx_match_alt(p, alt, 0, input, in_pos, in_len, ref caps)
+	caps.k = outer
+	return end
 }
 
 // match_star: greedy/lazy repetition of one atom. Single-byte atoms run the
@@ -3916,6 +4096,7 @@ func rx_group_iteration = (
 		old_start = caps.slots.load_int(at + 1)
 		old_end = caps.slots.load_int(at + 2)
 	}
+	const branches = rx_branches(p, atom)
 	var int seq = p.atom_v1.load_int(atom)
 	var int alt_k = p.seq_alt0.load_int(seq)
 	var int na = p.seq_nalt.load_int(seq)
@@ -3946,10 +4127,20 @@ func rx_group_iteration = (
 				continue
 			}
 		}
-		var int next = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
+		if branches {
+			rx_push_frame(ref caps, RX_MODE_STAR, atom, cont_alt, cont_step, min_count, 0, lazy, 0, in_pos)
+			var int r = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
+			if r >= 0 {
+				return r
+			}
+			rx_pop_frame(ref caps)
+			alt_k = rx_next_alt(p, alt_k)
+			continue
+		}
+		var int next = rx_match_alone(p, alt_k, input, in_pos, in_len, ref caps)
 		if next >= 0 {
 			rx_record(ref caps, g, in_pos, next)
-			if next != in_pos {
+			if next != in_pos || min_count > 0 {
 				var new_min = 0
 				if min_count > 0 {
 					new_min = min_count - 1
@@ -4069,6 +4260,31 @@ func rx_counted = (
 ) {
 	var can_stop = count >= min_count
 	var can_more = max_count < 0 || count < max_count
+	if p.atom_kind.load_int(atom) == RX_A_GROUP {
+		if lazy > 0 && can_stop {
+			const stop = rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			if stop >= 0 {
+				return stop
+			}
+		}
+		if can_more {
+			const seq = p.atom_v1.load_int(atom)
+			var alt_k = p.seq_alt0.load_int(seq)
+			for _ of 0..p.seq_nalt.load_int(seq) {
+				rx_push_frame(ref caps, RX_MODE_COUNTED, atom, cont_alt, cont_step, min_count, max_count, lazy, count, in_pos)
+				const r = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
+				if r >= 0 {
+					return r
+				}
+				rx_pop_frame(ref caps)
+				alt_k = rx_next_alt(p, alt_k)
+			}
+		}
+		if lazy <= 0 && can_stop {
+			return rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		}
+		return -1
+	}
 	if lazy > 0 {
 		if can_stop {
 			var int stop = rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
@@ -4123,7 +4339,7 @@ func rx_optional = (
 			return skip
 		}
 		if kind == RX_A_GROUP {
-			return rx_group_then_rest(p, atom, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			return rx_group_then_rest(p, atom, true, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 		}
 		var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 		if next >= 0 {
@@ -4132,7 +4348,7 @@ func rx_optional = (
 		return -1
 	}
 	if kind == RX_A_GROUP {
-		var int grouped = rx_group_then_rest(p, atom, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		var int grouped = rx_group_then_rest(p, atom, true, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 		if grouped >= 0 {
 			return grouped
 		}
@@ -4215,6 +4431,7 @@ func rx_look_succeeds = (
 	}
 	while s <= in_pos {
 		var trial = RxCaps()
+		rx_push_frame(ref trial, RX_MODE_ENDS_AT, 0, 0, 0, 0, 0, 0, 0, in_pos)
 		var int e = rx_match_seq(p, inner, input, s, in_len, ref trial)
 		if e == in_pos {
 			found = true
@@ -4382,6 +4599,9 @@ func rx_seq_union = (
 	}
 	if (af & 2) == 2 {
 		flags = flags | 2
+	}
+	if (af & 4) == 4 {
+		flags = flags | 4
 	}
 	var w3 = 0
 	while w3 < 4; w3 += 1 {
@@ -4651,6 +4871,19 @@ func rx_compile_alt = (string pattern, int s, int e, ref RxProg p, out int) {
 			si += 1
 		} else {
 			break
+		}
+	}
+	const step0 = p.step0.load_int(alt_id)
+	for k of 0..p.nsteps.load_int(alt_id) {
+		const atom = p.step_atom.load_int(step0 + k)
+		if p.step_q.load_int(step0 + k) != RX_Q_NONE {
+			flags = flags | 4
+		}
+		if p.atom_kind.load_int(atom) == RX_A_GROUP {
+			const inner = p.atom_v1.load_int(atom)
+			if p.seq_nalt.load_int(inner) > 1 || (p.seq_flags.load_int(inner) & 4) == 4 {
+				flags = flags | 4
+			}
 		}
 	}
 	p.alt_flags.store_int(alt_id, flags)
