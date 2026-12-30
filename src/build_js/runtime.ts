@@ -784,9 +784,9 @@ function __copy_value(value) {
 	return value;
 }
 
-function __enum_to_case(value, tag, name) {
+function __enum_to_case(value, tag) {
 	if (!value || value.$tag !== tag) {
-		__panic("base to case conversion: the value carries a different variant (" + name + ")");
+		__panic("base to case conversion: the value carries a different variant");
 	}
 	return value;
 }

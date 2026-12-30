@@ -1477,6 +1477,19 @@ Console.write("\\n")
 		}
 	});
 
+	test("a cast to a case the value isn't panics", () => {
+		const parsed = parse_with_imports(
+			'enum Res {\n\tcase ok(int v)\n\tcase err\n}\nvar Res r = Res.err\nconst ok = r as Res.ok\nConsole.write("\\{ok.v}")',
+			{ arch: "js" },
+		);
+		expect(parsed.errors).toEqual([]);
+		const { code } = build(parsed.root, { arch: "js", js_target: "browser" });
+		const out: string[] = [];
+		const context = { __nomen_write: (text: string) => out.push(String(text)) };
+		expect(() => vm.runInNewContext(code, context)).toThrow("__nomen_exit:2");
+		expect(out.join("")).toContain("the value carries a different variant");
+	});
+
 	test("browser runtime: panic writes then exits by throwing", () => {
 		const parsed = parse_with_imports('Console.write("before")\npanic("boom")', {
 			arch: "js",

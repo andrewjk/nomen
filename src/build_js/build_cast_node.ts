@@ -33,11 +33,11 @@ export default function build_cast_node(node: CastNode, status: BuildStatus): st
 	// narrowing direction checks the tag at runtime.
 	if (node.enum_case_conversion) {
 		if (node.enum_case_conversion.direction === "case_to_base") return value;
-		const enum_node = status.enums.find((e) => e.name === node.target_type.name.split("_")[0]);
-		const case_name = node.target_type.name.split("_").slice(1).join("_");
-		const case_index = enum_node?.cases.findIndex((c) => c.name === case_name) ?? -1;
+		const mono = status.enums.find((e) => e.name === node.target_type.name && e.is_case_mono);
+		const enum_node = status.enums.find((e) => e.name === mono?.parent_enum);
+		const case_index = enum_node?.cases.findIndex((c) => c.name === mono?.cases[0].name) ?? -1;
 		if (enum_node && case_index !== -1) {
-			return `__enum_to_case(${value}, ${case_index}, ${JSON.stringify(node.target_type.name)})`;
+			return `__enum_to_case(${value}, ${case_index})`;
 		}
 		return value;
 	}
