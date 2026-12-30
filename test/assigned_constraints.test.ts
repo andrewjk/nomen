@@ -525,3 +525,19 @@ pub func main = () {
 		).toEqual([UNPROVEN]);
 	});
 });
+
+test("a written #init's parameter isn't taken for the field it's named like", () => {
+	expect(
+		errors_of(`
+mv struct H {
+	mv List<int> xs
+	func #init = (ref self, List<int> xs) { self.xs = List<int>() }
+}
+func f = (out int) {
+	var ys = List<int>()
+	ys.push(1)
+	const h = H(ys)
+	return h.xs.at(0)
+}`),
+	).toEqual(["Parameter constraint cannot be verified: i"]);
+});

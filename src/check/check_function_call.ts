@@ -2682,8 +2682,9 @@ export default function check_function_call(
 	}
 
 	// A construction (`var h = H(Array.with(e, 2))`): each argument's return
-	// contract holds for the field it initializes (`h.xs.length == 2`).
-	if (func.name === "#init") {
+	// contract holds for the field it initializes (`h.xs.length == 2`). A
+	// written `#init` may do anything with a parameter named like a field.
+	if (func.name === "#init" && !func.has_body) {
 		const lhs_name = find_lhs_var_name(status, node);
 		for (let i = 0; lhs_name && i < node.params.length; i++) {
 			const fp = func.params[i + self_offset];
