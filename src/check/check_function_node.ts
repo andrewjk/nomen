@@ -18,6 +18,7 @@ import { summarize_function } from "./utils/callee_effects.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import clone_status from "./utils/clone_status.ts";
 import { collect_rebound_names } from "./utils/devirtualize.ts";
+import { shown_errors } from "./utils/error_member.ts";
 import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field_effects.ts";
 import { check_destroy_views, forget_globals_at_entry } from "./utils/global_facts.ts";
 import { runs_in_started_task } from "./utils/global_facts.ts";
@@ -319,10 +320,11 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 				if (!member.name || member.name === "?") continue;
 				const err_enum = function_status.enums.findLast((e) => e.name === member.name);
 				if (!err_enum?.is_error) {
+					const shown = shown_errors(member, function_status);
 					add_error(
 						function_status,
 						"requires_error_enum",
-						`'!' requires an error enum — '${member.name}' is not declared with 'error'; declare it \`error ${member.name}\` or spell Result<T, ${member.name}> explicitly`,
+						`'!' requires an error enum — '${shown}' is not declared with 'error'; declare it \`error ${shown}\` or spell Result<T, ${shown}> explicitly`,
 						func.return_type_start ?? func.start,
 					);
 				}

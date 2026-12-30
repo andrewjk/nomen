@@ -31,6 +31,7 @@ import { summarize_functions } from "./utils/callee_effects.ts";
 import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/comptime.ts";
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
+import { shown_errors } from "./utils/error_member.ts";
 import { forget_globals_after_destroy } from "./utils/global_facts.ts";
 import { check_global_order } from "./utils/global_order.ts";
 import { package_of } from "./utils/is_visible.ts";
@@ -337,7 +338,7 @@ function check_checked_enum_discard(child: BaseNode, status: CheckStatus) {
 			add_error(
 				status,
 				"detach_discards_result",
-				`\`.detach()\` discards the task's ${checked_type_display_name(detached, receiver!)} result; use \`.start()\` and handle \`.result()\` instead`,
+				`\`.detach()\` discards the task's ${checked_type_display_name(detached, receiver!, status)} result; use \`.start()\` and handle \`.result()\` instead`,
 				child.start,
 			);
 			return;
@@ -350,7 +351,7 @@ function check_checked_enum_discard(child: BaseNode, status: CheckStatus) {
 		add_error(
 			status,
 			"task_result_discarded",
-			`The task's ${checked_type_display_name(dropped, type)} result is discarded; keep the Task and handle \`.result()\` (or \`var _ = …\` to ignore it)`,
+			`The task's ${checked_type_display_name(dropped, type, status)} result is discarded; keep the Task and handle \`.result()\` (or \`var _ = …\` to ignore it)`,
 			child.start,
 		);
 		return;
@@ -363,7 +364,7 @@ function check_checked_enum_discard(child: BaseNode, status: CheckStatus) {
 	add_error(
 		status,
 		"checked_value_discarded",
-		`Value of checked ${checked_enum ? "enum" : "bitset"} ${checked_type_display_name(checked_enum ?? checked_bitset!, type)} is discarded; bind it (e.g. \`var _ = …\`) or match on it`,
+		`Value of checked ${checked_enum ? "enum" : "bitset"} ${checked_type_display_name(checked_enum ?? checked_bitset!, type, status)} is discarded; bind it (e.g. \`var _ = …\`) or match on it`,
 		child.start,
 	);
 }
@@ -423,11 +424,15 @@ function spawn_checked_result(type: Type | undefined, status: CheckStatus): Enum
  * preferring the generic template's spelling (`Result<int, string>`) over the
  * monomorphized name (`Result_int_string`). Bitsets are never generic.
  */
-function checked_type_display_name(en: EnumNode | BitsetNode, type: Type): string {
+function checked_type_display_name(
+	en: EnumNode | BitsetNode,
+	type: Type,
+	status: CheckStatus,
+): string {
 	if (en.node_type === "enum") {
 		const e = en as EnumNode;
 		if (e.template_name && e.template_args?.length) {
-			return `${e.template_name}<${e.template_args.map((a) => type_name(a)).join(", ")}>`;
+			return `${e.template_name}<${e.template_args.map((a) => shown_errors(a, status)).join(", ")}>`;
 		}
 	}
 	return type_name(type);

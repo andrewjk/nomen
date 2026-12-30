@@ -27,8 +27,8 @@ import type_name from "./type_name.ts";
  *       return self.take()!
  *   }
  *
- * `take()!` widens the task's own error into the composed set. A composed
- * `E` contributes its members; an anonymous error set (`! [.a, .b]`) can't
+ * `take()!` widens the task's own error, or set, into the composed set. A
+ * composed `E` contributes its members; an anonymous error set (`! [.a, .b]`) can't
  * join a set, so that task keeps the generic `Result<T, Cancelled>`.
  */
 export function specialize_task_result(
@@ -62,13 +62,7 @@ export function specialize_task_result(
 	const old = mono.functions[old_index];
 
 	const out = `${ok ? type_name(ok) + " " : ""}! ${members.join(", ")}`;
-	const tail = same_set
-		? "return self.take()"
-		: composed_cases(err, status)
-			? retag_tail(unit, composed_cases(err, status)!)
-			: unit
-				? "self.take()!"
-				: "return self.take()!";
+	const tail = same_set ? "return self.take()" : unit ? "self.take()!" : "return self.take()!";
 	const source = `struct __TaskResult {
 	pub func result = (ref self {}, mv out ${out}) {
 		if self.wait_cancelled() {
@@ -87,13 +81,13 @@ export function specialize_task_result(
 	if (!fn) return;
 
 	// A composed set names each case after its member enum's SOURCE name
-	// (`case .FetchError(e)`); a function-local member is spelled by its
-	// label above, so name its case as the declaration does.
+	// (`case .FetchError(e)`); a relabelled member is spelled by its label
+	// above, so name its case as the declaration does.
 	for (const arg of fn.return_type?.type_args ?? []) {
 		if (!arg.is_composed_error_set) continue;
 		for (const c of arg.enum_cases ?? []) {
 			const member = status.enums.find((e) => e.name === c.types?.[0]?.name);
-			if (member && is_local(member) && member.source_name) c.name = member.source_name;
+			if (member?.source_name) c.name = member.source_name;
 		}
 	}
 	restamp(fn, old);
@@ -103,32 +97,6 @@ export function specialize_task_result(
 	if (self_param) self_param.type = new Type(mono.name);
 	mono.functions[old_index] = fn;
 	check_late_method(fn, mono, status, bindings);
-}
-
-/** The case names of a composed error set, or undefined for a single error enum. */
-function composed_cases(err: Type, status: CheckStatus): string[] | undefined {
-	const en = status.enums.find((e) => e.name === err.name) as EnumNode | undefined;
-	return en?.is_composed_error_set ? en.cases.map((c) => c.name) : undefined;
-}
-
-/**
- * `!` can't widen one set into a larger one, so a composed task error is
- * unpacked by hand: each member returns on its own and widens into the
- * flattened set.
- */
-function retag_tail(unit: boolean, cases: string[]): string {
-	const ok = unit ? "case .ok {\n\t\t\t}" : "case .ok(v) {\n\t\t\t\treturn v\n\t\t\t}";
-	const arms = cases
-		.map((c) => `\t\t\t\tcase .${c}(x) {\n\t\t\t\t\treturn x\n\t\t\t\t}`)
-		.join("\n");
-	return `match self.take() {
-			${ok}
-			case .fail(e) {
-				match e {
-${arms}
-				}
-			}
-		}`;
 }
 
 /** The error enums a task's error type spells, or undefined if it can't compose. */
@@ -143,14 +111,10 @@ function error_members(err: Type, status: CheckStatus): string[] | undefined {
 	}
 	// An anonymous error set is its own generated enum, which can't join a set.
 	if (en.name === "anon_enum" || en.name.startsWith("_AnonEnum_")) return undefined;
-	// A function-local enum is spelled by its unique label: the composed
-	// method is checked outside the declaring body.
-	return [is_local(en) ? en.name : (en.source_name ?? en.name)];
-}
-
-/** Whether an enum is declared in a function body (labelled by gather). */
-function is_local(en: EnumNode): boolean {
-	return !!(en as { emission_scope?: string }).emission_scope;
+	// Spelled by its unique label where it has one: the composed method is
+	// checked outside the declaring body, in the library, where the source
+	// name may mean something else (`E` is `UnitResult`'s type parameter).
+	return [en.name];
 }
 
 /** Give the parsed method the source position and file of the one it replaces. */
