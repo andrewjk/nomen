@@ -94,6 +94,7 @@ func emit_file = (string file, string lib_dir, string arch) {
 	const made = compile_program(source, library, file, parse_options, build_options)
 	const parsed = parsed_result_rec_pool.at(made).parsed
 	show_messages("E", parse_result_pool.at(parsed).errors)
+	show_messages("W", parse_result_pool.at(parsed).warnings)
 	const result = parsed_result_rec_pool.at(made).result
 	if result == 0 {
 		return

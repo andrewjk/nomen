@@ -109,17 +109,8 @@ Memory:
 - When a program has errors, the compiler checks it a second time with the whole
   library, so a failing check takes about twice as long as a passing one.
 
-## Better fixed in the compiler
+## From writing the port
 
-- A `{` in a string inside an interpolation (`"\{f("a {")}"`) is "Unterminated
-  string": the braces are counted without skipping strings.
-
-- `switch value {` could say "use `match` to compare a value" and stop there.
-- The redundant-annotation warning on globals used before their declaration.
-- C errors reach the user when a name is a C keyword or macro (`asm`,
-  `signed`, `INT64_MIN`).
-- A function and a global with the same name aren't reported: the C compiler
-  finds them.
 - **Small samples don't reach size limits.** Reusing part of a larger spare array passed all 52 samples on three
   backends, and failed on the first array of over 2^20 items. Only the self-build has those: run it after any change to
   how the runtime stores things.
@@ -135,3 +126,27 @@ Memory:
   reject a range of values rather than one: when it didn't, two false constraint errors came out of 9 samples.
 - **Two record types in one parameter become one type.** The translator gives them one table, with the fields of both.
   Pass the few values that are needed instead.
+- **A number kept as an `int` loses its fraction without a word.** The port read `0.5` and `1.0` as "not a number", so
+  `share > 0.5 = 1.0` was rejected and `>= 0.9 = 0.75` could have been accepted. No sample had a decimal limit. Where
+  the original says `number`, look for what can be a fraction before choosing `int`.
+- **`undefined` in a sum is `NaN`, and `NaN` is never less than anything.** A large negative stand-in for "no number" is
+  less than everything, so an unproved constraint came out as broken. Stand-ins need their own functions for `<`, `+`
+  and the rest.
+- **The order of an object's fields is part of its behaviour.** Walks take a node's children in the order its class
+  declares them. One table for all the node classes had another order, and a cancellation warning went missing.
+- **A flag for an exception is cleared by whoever looks first.** A `catch { continue }` that goes on with an outer loop
+  has to leave the flag set in the inner one, or the outer loop carries on with half a result.
+- **Compare on programs that are wrong, too.** The samples all compile. The tests' programs with errors found
+  differences that 1,426 good files didn't, and a crash in the TypeScript version.
+
+## Better fixed in the compiler
+
+- A `{` in a string inside an interpolation (`"\{f("a {")}"`) is "Unterminated
+  string": the braces are counted without skipping strings.
+
+- `switch value {` could say "use `match` to compare a value" and stop there.
+- The redundant-annotation warning on globals used before their declaration.
+- C errors reach the user when a name is a C keyword or macro (`asm`,
+  `signed`, `INT64_MIN`).
+- A function and a global with the same name aren't reported: the C compiler
+  finds them.

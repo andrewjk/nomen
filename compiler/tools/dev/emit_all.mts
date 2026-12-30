@@ -19,6 +19,7 @@ for (const file of readFileSync(list, "utf8").split("\n").filter(Boolean)) {
 			{ arch: arch as "c" | "aarch64" | "js" },
 		);
 		for (const e of parsed.errors) text += `E ${e.line}:${e.column} ${e.code} ${e.message}\n`;
+		for (const e of parsed.warnings) text += `W ${e.line}:${e.column} ${e.code} ${e.message}\n`;
 		for (const e of result?.errors ?? [])
 			text += `B ${e.line}:${e.column} ${e.code} ${e.message}\n`;
 		for (const part of ["headers", "code", "companion"] as const)

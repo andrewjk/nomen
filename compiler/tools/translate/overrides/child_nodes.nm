@@ -45,3 +45,27 @@ pub func add_children_of = (int value, int out_) {
 		}
 	}
 }
+
+pub func unwrap_wrapper = (int value, int out_) {
+	if !mixed.truthy(value) || mixed.kind_at(value) != N_object || mixed.is_array(value) {
+		return
+	}
+	// A type's only node is a fixed array's length.
+	if mixed.is_object(value, REC_TYPE) {
+		const length = type_pool.at(mixed.as_object(value, REC_TYPE)).length
+		if length != 0 {
+			ints.push(out_, length)
+		}
+		return
+	}
+	const list = object_keys(value)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const key = strs.at(list, i)
+		const inner = object_get(value, key)
+		if is_ast_node(inner) {
+			ints.push(out_, mixed.as_node(inner))
+		}
+	}
+}

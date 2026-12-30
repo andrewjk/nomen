@@ -215,7 +215,7 @@ pub mv struct Mixed {
 	pub func show = (self, int value, out string) {
 		return switch {
 			case self.is_text(value) -> strs.text(self.low(value)).copy()
-			case self.is_number(value) -> "\{self.as_number(value)}"
+			case self.is_number(value) -> decimal_text(self.as_number(value))
 			case self.tag(value) == KIND_FLAG -> "\{self.as_flag(value)}"
 			case self.tag(value) == KIND_BIG -> big_text(self.low(value))
 			case value == 0 -> "undefined"

@@ -1,6 +1,7 @@
 // The data side of the output: one struct and pool per record, the functions
 // that build and copy them, and reflection for code that walks any AST value.
 import { nm_type, none, quote, slot_kind, snake } from "./emit.mjs";
+import { field_order } from "./field_order.mjs";
 import { ts } from "./types.mjs";
 
 /** Which slot of a field that classes declare differently a value goes in. */
@@ -499,7 +500,7 @@ export function records_file(emitter, text) {
 		const code = ["pub func node_children = (int id, int skip, int out_) {"];
 		let open;
 		const shut = () => open && code.push("\t}");
-		for (const [key, { tests, group }] of listed) {
+		for (const { key, tests, group, of_class } of listed) {
 			const list = all.filter((f) => f.key === key);
 			if (
 				list.every((f) =>
@@ -524,7 +525,7 @@ export function records_file(emitter, text) {
 					? `add_children(${value}, out_)`
 					: `add_children_of(${made || `node_get(id, ${quote(key)})`}, out_)`;
 			code.push(
-				`\t\tif ${tests.length > 1 ? `(${test})` : test} {`,
+				`\t\tif ${of_class}${tests.length > 1 ? `(${test})` : test} {`,
 				`\t\t\tif ${back}!strs.includes(skip, ${quote(key)}) {`,
 				`\t\t\t\t${add}`,
 				"\t\t\t}",
@@ -539,7 +540,7 @@ export function records_file(emitter, text) {
 		const code = ["func node_links = (int id, int made) {"];
 		let open;
 		const shut = () => open && code.push("\t}");
-		for (const [key, { tests, group }] of listed) {
+		for (const { key, tests, group, of_class } of listed) {
 			if (key === "parent" || key === "scope") continue;
 			const list = all.filter((f) => f.key === key);
 			if (
@@ -554,7 +555,11 @@ export function records_file(emitter, text) {
 			}
 			const test = tests.map(([of, t]) => t.replace(/^seen\./, `${of}.at(id).`)).join(" || ");
 			const value = list.length === 1 ? kind("Node", list[0]) : `node_get(id, ${quote(key)})`;
-			code.push(`\t\tif ${test} {`, `\t\t\tints.push(made, ${value})`, "\t\t}");
+			code.push(
+				`\t\tif ${of_class}${tests.length > 1 && of_class ? `(${test})` : test} {`,
+				`\t\t\tints.push(made, ${value})`,
+				"\t\t}",
+			);
 		}
 		shut();
 		return [...code, "}", ""];
@@ -641,7 +646,18 @@ export function records_file(emitter, text) {
 		}
 		let open;
 		const shut = () => open && out.push("\t}");
-		for (const [key, { pools, tests, group }] of listed) {
+		const is_class = (c) => `node_pool.at(id).node_type == ${quote(emitter.node_type(c))}`;
+		const in_order =
+			rec === "Node"
+				? field_order(emitter.types.classes, [...listed.keys()]).map((e) => ({
+						...listed.get(e.key),
+						key: e.key,
+						of_class: e.only
+							? `${is_class(e.only)} && `
+							: (e.except ?? []).map((c) => `${is_class(c).replace(" == ", " != ")} && `).join(""),
+					}))
+				: [...listed].map(([key, of]) => ({ ...of, key, of_class: "" }));
+		for (const { key, pools, tests, group, of_class } of in_order) {
 			const pool = pools.size === 1 ? [...pools][0] : undefined;
 			if (!pool || pool !== open) {
 				shut();
@@ -652,11 +668,16 @@ export function records_file(emitter, text) {
 				.map(([of, t]) => (pool ? t : t.replace(/^seen\./, `${of}.at(id).`)))
 				.join(" || ");
 			const deep = pool ? "\t\t" : "\t";
-			out.push(`${deep}if ${test} {`, `${deep}\tstrs.push(made, ${quote(key)})`, `${deep}}`);
+			const asked = of_class && tests.length > 1 ? `(${test})` : test;
+			out.push(
+				`${deep}if ${of_class}${asked} {`,
+				`${deep}\tstrs.push(made, ${quote(key)})`,
+				`${deep}}`,
+			);
 		}
 		shut();
 		out.push("\treturn made", "}", "");
-		if (rec === "Node") out.push(...node_children(all, listed), ...node_links(all, listed));
+		if (rec === "Node") out.push(...node_children(all, in_order), ...node_links(all, in_order));
 	}
 	const by_rec = (what, args, other) =>
 		reflected
