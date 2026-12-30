@@ -31,6 +31,41 @@ match x {
 	);
 
 	batch.test(
+		"a constant case matches any integer type it fits",
+		`
+const FIVE = 5
+func name_of = (int32 x, out string) {
+	return match x {
+		case -7 -> "minus seven"
+		case 3, 4 -> "three or four"
+		case FIVE -> "five"
+		case 1 << 20 -> "big"
+		case _ -> "other"
+	}
+}
+const uint8 byte = 200
+match byte {
+	case 200 {
+		Console.write("200 ")
+	}
+	case _ {
+	}
+}
+const uint64 top = 1 << 63
+match top {
+	case 0x8000000000000000 {
+		Console.write("top ")
+	}
+	case _ {
+	}
+}
+Console.write("\\{name_of(-7)} \\{name_of(4)} \\{name_of(5)} \\{name_of(1048576)} \\{name_of(9)}")
+`,
+		"match_constant_width",
+		"200 top minus seven three or four five big other",
+	);
+
+	batch.test(
 		"match single case not matched",
 		`
 var x = 3
@@ -696,6 +731,24 @@ func test = (out int) {
 		];
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
+	});
+	test("a constant case too large for the value's type", () => {
+		const errors = (type: string, value: string) =>
+			parse(`
+func f = (${type} x) {
+	match x {
+		case ${value} {
+		}
+		case _ {
+		}
+	}
+}
+`).errors.map((e) => e.message);
+		const refused = (type: string) => [`Match case type int does not match value type ${type}`];
+		expect(errors("uint8", "255")).toEqual([]);
+		expect(errors("uint8", "256")).toEqual(refused("uint8"));
+		expect(errors("uint8", "-1")).toEqual(refused("uint8"));
+		expect(errors("int32", "1 << 31")).toEqual(refused("int32"));
 	});
 
 	test("non-exhaustive enum match", () => {

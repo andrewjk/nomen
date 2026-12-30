@@ -27,7 +27,7 @@ import { find_mono_enum } from "./utils/enum_mono.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
 import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
-import fold_int_constant from "./utils/fold_int_constant.ts";
+import fold_int_constant, { fits_int_type } from "./utils/fold_int_constant.ts";
 import { unwrap_case_bindings } from "./utils/generic_arg_wrap.ts";
 import lower_match_patterns, { has_rich_patterns } from "./utils/match_patterns.ts";
 import { merge_null_state } from "./utils/may_be_null.ts";
@@ -196,7 +196,11 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		check_node(match_case.match_value, status);
 		status.expected_type = old_expected_type;
 		const case_type = type_from_value_node(match_case.match_value, status);
-		if (match_type.name && case_type.name && match_type.name !== case_type.name) {
+		// A constant converts to any integer type it fits.
+		const constant =
+			is_int_type(match_type.name) && fold_int_constant(match_case.match_value, status);
+		const fits = typeof constant === "bigint" && fits_int_type(constant, match_type.name);
+		if (match_type.name && case_type.name && match_type.name !== case_type.name && !fits) {
 			add_error(
 				status,
 				"match_case_type",
