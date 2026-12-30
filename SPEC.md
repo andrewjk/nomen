@@ -3394,7 +3394,7 @@ func load = (string path, out int ! LoadError, ParseError) {
 
 The compiler combines them into one enum with a case for each listed enum, and each case holds that whole enum. You don't declare these cases. Two functions that list the same enums have the same type, whatever order they list them in.
 
-A shorthand return looks through the listed enums for the case. If more than one declares it, you get an error and must name the enum. Postfix `!` converts an error from one member enum into the enclosing function's set:
+A shorthand return looks through the listed enums for the case. If more than one declares it, you get an error and must name the enum. Postfix `!` converts an error from one member enum, or from a smaller set, into the enclosing function's set:
 
 ```
 func load_all = (string path, out int ! LoadError, ParseError) {

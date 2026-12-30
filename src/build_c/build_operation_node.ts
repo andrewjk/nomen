@@ -188,6 +188,17 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			status.code += `struct ${pi.mono} _av_${id}; `;
 			status.code += `_av_${id}.tag = ${pi.mono}_${pi.case}; _av_${id}._data._${pi.case}.${pi.field} = _pb_${id}._data._fail.${fail_field}; `;
 			status.code += `_rv_${id}.tag = ${pi.outer_mono}_fail; _rv_${id}._data._fail.${pi.outer_field} = _av_${id}; `;
+		} else if (node.propagate_set) {
+			// The same from a smaller set: whichever member it holds.
+			const ps = node.propagate_set;
+			const held = `_pb_${id}._data._fail.${fail_field}`;
+			status.code += `struct ${ps.into} _av_${id}; switch (${held}.tag) { `;
+			ps.cases.forEach((c, i) => {
+				// (The last is `default`, so clang sees `_av` always set.)
+				status.code += i === ps.cases.length - 1 ? `default: ` : `case ${ps.mono}_${c.from}: `;
+				status.code += `_av_${id}.tag = ${ps.into}_${c.to}; _av_${id}._data._${c.to}.${c.to_field} = ${held}._data._${c.from}.${c.from_field}; break; `;
+			});
+			status.code += `} _rv_${id}.tag = ${ps.outer_mono}_fail; _rv_${id}._data._fail.${ps.outer_field} = _av_${id}; `;
 		} else if (left_is_producer) {
 			// The temp owns the payload — move the bytes (fail_init would
 			// strdup and orphan the temp's copy). The tag/ctor come from the

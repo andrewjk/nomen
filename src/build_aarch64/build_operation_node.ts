@@ -2045,11 +2045,13 @@ function build_operation_node_root(
 		// The returned value is the ENCLOSING function's result mono — a unit
 		// enclosing (`out ! E`) shares the fail layout but not the ok case.
 		const rv_mono = status.function_return_type?.name ?? mono;
-		const outer_tag = pi
-			? get_enum_case_index(pi.outer_mono, "fail", status)
+		const ps = node.propagate_set;
+		const wrap = pi ?? ps;
+		const outer_tag = wrap
+			? get_enum_case_index(wrap.outer_mono, "fail", status)
 			: get_enum_case_index(rv_mono, "fail", status);
-		const outer_off = pi
-			? get_enum_payload_offset(pi.outer_mono, "fail", pi.outer_field, status)
+		const outer_off = wrap
+			? get_enum_payload_offset(wrap.outer_mono, "fail", wrap.outer_field, status)
 			: get_enum_payload_offset(rv_mono, "fail", fail_field, status);
 		emit_asm(status, `ldr x8, [x29, #${status.return_buffer_stack_offset ?? 0}]\n`);
 		emit_asm(status, `mov x10, #${outer_tag}\n`);
@@ -2067,6 +2069,32 @@ function build_operation_node_root(
 				emit_asm(status, `ldr x2, [x9, #${fail_off + i * 8}]\n`);
 				emit_asm(status, `str x2, [x8, #${outer_off + anon_off + i * 8}]\n`);
 			}
+		} else if (ps) {
+			// The same from a smaller set: whichever member it holds.
+			const set_done = `.Lrprop_set_${coalesce_counter++}`;
+			emit_asm(status, `ldr x9, [x29, #${spill}]\n`);
+			emit_asm(status, `ldr x10, [x9, #${fail_off}]\n`);
+			ps.cases.forEach((c, i) => {
+				const next = `.Lrprop_set_${coalesce_counter++}`;
+				const last = i === ps.cases.length - 1;
+				const from_off = fail_off + get_enum_payload_offset(ps.mono, c.from, c.from_field, status);
+				const to_off = outer_off + get_enum_payload_offset(ps.into, c.to, c.to_field, status);
+				if (!last) {
+					emit_asm(status, `cmp x10, #${get_enum_case_index(ps.mono, c.from, status)}\n`);
+					emit_asm(status, `b.ne ${next}\n`);
+				}
+				emit_asm(status, `mov x11, #${get_enum_case_index(ps.into, c.to, status)}\n`);
+				emit_asm(status, `str x11, [x8, #${outer_off}]\n`);
+				for (let w = 0; w < Math.ceil(get_enum_size(c.member, status) / 8); w++) {
+					emit_asm(status, `ldr x2, [x9, #${from_off + w * 8}]\n`);
+					emit_asm(status, `str x2, [x8, #${to_off + w * 8}]\n`);
+				}
+				if (!last) {
+					emit_asm(status, `b ${set_done}\n`);
+					emit_asm(status, `${next}:\n`);
+				}
+			});
+			emit_asm(status, `${set_done}:\n`);
 		} else if (has_fail_payload) {
 			emit_asm(status, `ldr x9, [x29, #${spill}]\n`);
 			if (fail_string_payload) {

@@ -45,7 +45,7 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { with_checked_operands } from "./utils/checked_operands.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
-import { member_case_name } from "./utils/error_member.ts";
+import { member_case_name, shown_errors } from "./utils/error_member.ts";
 import { keep_left_first } from "./utils/eval_order.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import flatten_string_concat from "./utils/flatten_string_concat.ts";
@@ -255,15 +255,19 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 						outer_mono: enclosing_enum.name,
 						outer_field: enclosing_fail.params[0].name,
 					};
+				} else if (widen_error_set(op, operand_err, declared_err, status)) {
+					op.propagate_set!.outer_mono = enclosing_enum.name;
+					op.propagate_set!.outer_field = enclosing_fail.params[0].name;
 				} else {
+					const shown = (members.length ? members : [declared_err])
+						.map((m) => shown_errors(m, status))
+						.join(", ");
 					const expected =
-						members.length > 1
-							? `one of the set's error enums (${members.map((m) => m.name).join(", ")})`
-							: `'${declared_err.name}'`;
+						members.length > 1 ? `one of the set's error enums (${shown})` : `'${shown}'`;
 					add_error(
 						status,
 						"propagate_error_mismatch",
-						`'!' propagates '${operand_err.name}' but the enclosing function expects ${expected}`,
+						`'!' propagates '${shown_errors(operand_err, status)}' but the enclosing function expects ${expected}`,
 						op.start,
 					);
 					return false;
@@ -2223,4 +2227,41 @@ function is_pure_operand(node: BaseNode): boolean {
 		}
 	}
 	return false;
+}
+
+/**
+ * `load()!` where `load` fails with a set (`! A, B`) and the enclosing function
+ * with a larger one (`! A, B, C`): stamp how each member moves across. False
+ * when the operand's error isn't a set, or has a member the other lacks.
+ */
+function widen_error_set(
+	op: OperationNode,
+	operand_err: Type,
+	declared_err: Type,
+	status: CheckStatus,
+): boolean {
+	const from = status.enums.findLast((e) => e.name === operand_err.name);
+	const into = status.enums.findLast((e) => e.name === declared_err.name);
+	if (!from?.is_composed_error_set || !into?.is_composed_error_set) return false;
+	const cases: NonNullable<OperationNode["propagate_set"]>["cases"] = [];
+	for (const c of from.cases) {
+		const member = mono_type_name(c.params[0].type);
+		const target = into.cases.find((t) => mono_type_name(t.params[0].type) === member);
+		if (!target) return false;
+		cases.push({
+			from: c.name,
+			from_field: c.params[0].name,
+			to: target.name,
+			to_field: target.params[0].name,
+			member,
+		});
+	}
+	op.propagate_set = {
+		mono: from.name,
+		into: into.name,
+		outer_mono: "",
+		outer_field: "",
+		cases,
+	};
+	return true;
 }

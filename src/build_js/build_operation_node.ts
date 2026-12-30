@@ -129,5 +129,16 @@ function build_propagate(node: OperationNode, status: BuildStatus): string {
 		const outer_tag = outer?.cases.findIndex((c) => c.name === "fail") ?? 1;
 		failure = `({ $tag: ${outer_tag}, ${into.outer_field}: ({ $tag: ${inner_tag}, ${into.field}: __rp.${fail_field} }) })`;
 	}
+	const set = node.propagate_set;
+	if (set) {
+		// The same from a smaller set: whichever member it holds.
+		const tag_of = (mono: string, name: string) =>
+			status.enums.find((e) => e.name === mono)?.cases.findIndex((c) => c.name === name) ?? -1;
+		const cases = set.cases.map(
+			(c) =>
+				`${tag_of(set.mono, c.from)}: (e) => ({ $tag: ${tag_of(set.into, c.to)}, ${c.to_field}: e.${c.from_field} })`,
+		);
+		failure = `({ $tag: ${tag_of(set.outer_mono, "fail")}, ${set.outer_field}: ({ ${cases.join(", ")} })[__rp.${fail_field}.$tag](__rp.${fail_field}) })`;
+	}
 	return `((__rp) => __rp.$tag === 0 ? __rp.${ok_field} : (() => { throw new __NomenReturn(${failure}); })())(${left})`;
 }

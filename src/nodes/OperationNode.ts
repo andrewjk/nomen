@@ -85,6 +85,25 @@ export default class OperationNode extends BaseNode {
 		outer_field: string;
 	};
 	/**
+	 * Set instead of `propagate_into` when the operand's error is itself a
+	 * composed set (`mono`) whose members are all in the enclosing one (`into`):
+	 * each `cases` entry takes one member from its case there to its case here.
+	 */
+	propagate_set?: {
+		mono: string;
+		into: string;
+		outer_mono: string;
+		outer_field: string;
+		cases: {
+			from: string;
+			from_field: string;
+			to: string;
+			to_field: string;
+			/** The member enum both cases hold. */
+			member: string;
+		}[];
+	};
+	/**
 	 * ERRORS_PLAN (postfix `!`): the declaration being initialized when this
 	 * node is evaluated (`var body = load(p)!` → `"body"`), stamped by the
 	 * checker. The fail path returns before the binding is assigned, so the
