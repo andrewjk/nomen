@@ -206,3 +206,35 @@ pub func main = () {
 	{ raw: true },
 );
 
+// A global set from a constant became a local of `main`, and a constant set
+// from another wasn't a compile-time value.
+batch.test(
+	"globals and constants set from other constants",
+	`import System
+const NONE = 0 - 5
+var counter = NONE
+var other = NONE + 1
+const FOUR = 4
+const third = FOUR
+const name = "n"
+const same = "m"
+const half = 0.5
+const more = half * 3.0 - (half + 1.0)
+const wide = third * FOUR
+const yes = true
+const also = yes
+const sum = FOUR + 1
+const also_sum = sum
+func up = () {
+	counter += 1
+	other += 1
+}
+pub func main = () {
+	up()
+	Console.write_line("\\{counter} \\{other} \\{third} \\{same} \\{more} \\{wide} \\{also} \\{also_sum}")
+}`,
+	"globals_from_constants",
+	"-4 -3 4 m 0.0 16 true 5\n",
+	{ raw: true, alone: true },
+);
+
