@@ -1723,6 +1723,10 @@ func atom_end_pos = (string pattern, int pat_pos, int pat_end, out int) {
 			if pattern.at(cs) == ']' {
 				return cs + 1
 			}
+			// An escaped `]` is a member.
+			if (pattern.at(cs) as int) == 92 {
+				cs += 1
+			}
 		}
 		return pat_end
 	}
@@ -1731,6 +1735,15 @@ func atom_end_pos = (string pattern, int pat_pos, int pat_end, out int) {
 		var int j = pat_pos + 1
 		while j < pat_end; j += 1 {
 			var char c = pattern.at(j)
+			// A parenthesis that is escaped or in a class closes nothing.
+			if (c as int) == 92 {
+				j += 1
+				continue
+			}
+			if c == '[' {
+				j = atom_end_pos(pattern, j, pat_end) - 1
+				continue
+			}
 			if c == '(' {
 				d += 1
 			}
@@ -5031,6 +5044,14 @@ func rx_build_shorthand_bits = (char e, ref RxProg p, out int) {
 	return cls
 }
 
+// The byte the class member at `i` names, reading an escape.
+func class_member = (string pattern, int i, int end, out int) {
+	if (pattern.at(i) as int) == 92 && i + 1 < end {
+		return escaped_byte_value(pattern.at(i + 1))
+	}
+	return pattern.at(i) as int
+}
+
 // Build the 256-bit membership set of the class spanning pattern[cs..ce)
 // (the same range char_in_class scans at runtime — same loop shape, same
 // boundaries). Negation is resolved here: the complement set, so the VM's
@@ -5055,36 +5076,31 @@ func rx_build_class_bits = (string pattern, int cs, int ce, ref RxProg p, out in
 	}
 	var i = pos
 	while i < ce {
-		var char c = pattern.at(i)
-		if (c as int) == 92 {
-			if i + 1 < ce {
-				var char e = pattern.at(i + 1)
-				if is_shorthand(e) {
-					rx_set_shorthand_bits(ref p, cls, e)
-				} else {
-					rx_set_bit(ref p, cls, escaped_byte_value(e))
+		const escaped = (pattern.at(i) as int) == 92
+		if escaped && i + 1 < ce && is_shorthand(pattern.at(i + 1)) {
+			rx_set_shorthand_bits(ref p, cls, pattern.at(i + 1))
+			i += 2
+			continue
+		}
+		if escaped && i + 1 >= ce {
+			break
+		}
+		// Either end of a range may be escaped (`[\]-~]`).
+		const lo = class_member(pattern, i, ce)
+		i = if escaped -> i + 2 else -> i + 1
+		if i + 1 < ce && pattern.at(i) == '-' {
+			const hi_escaped = (pattern.at(i + 1) as int) == 92
+			if !(hi_escaped && i + 2 < ce && is_shorthand(pattern.at(i + 2))) {
+				const hi = class_member(pattern, i + 1, ce)
+				var code = lo
+				while code <= hi; code += 1 {
+					rx_set_bit(ref p, cls, code)
 				}
-			}
-			i = i + 2
-		} else {
-			if i + 2 < ce {
-				if pattern.at(i + 1) == '-' {
-					var int lo = c as int
-					var int hi = pattern.at(i + 2) as int
-					while lo <= hi {
-						rx_set_bit(ref p, cls, lo)
-						lo += 1
-					}
-					i += 3
-				} else {
-					rx_set_bit(ref p, cls, c as int)
-					i += 1
-				}
-			} else {
-				rx_set_bit(ref p, cls, c as int)
-				i += 1
+				i = if hi_escaped -> i + 3 else -> i + 2
+				continue
 			}
 		}
+		rx_set_bit(ref p, cls, lo)
 	}
 	if negated {
 		// Negated class: complement the member set. (char_in_class answers
