@@ -2,7 +2,10 @@ import add_error from "../add_error.ts";
 import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
-import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
+import {
+	call_returns_borrow,
+	collect_expression_branch_values,
+} from "../build_common/string_return_analysis.ts";
 import { structs_named } from "../build_common/structs_named.ts";
 import { ALL_FLOAT_TYPES, ALL_INT_TYPES } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -14,6 +17,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import clone_node, { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
+import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
@@ -394,6 +398,39 @@ function accessor_set_assignment(assign: AssignmentNode, status: CheckStatus): b
 	return check_node(store, status);
 }
 
+/**
+ * The call whose result `left` would change (`p.count() = 4`, `make().n = 4`), when it hands back a value rather than
+ * a place: a pointer, a borrow and an array's own `at` can all be written through.
+ */
+function lost_call_result(left: BaseNode, status: CheckStatus): string | undefined {
+	let base = left;
+	while (base.node_type === "access" && (base as AccessNode).access.node_type === "access_field") {
+		base = (base as AccessNode).target;
+	}
+	let name: string;
+	if (base.node_type === "func_call") {
+		name = (base as FunctionCallNode).name;
+	} else if (
+		base.node_type === "access" &&
+		(base as AccessNode).access.node_type === "access_func"
+	) {
+		const container = type_from_value_node((base as AccessNode).target, status);
+		if (!container?.name || container.is_array || container.is_view) return undefined;
+		if (container.is_pointer) return undefined;
+		name = `.${((base as AccessNode).access as AccessFunctionCallNode).name}`;
+	} else return undefined;
+	if (call_returns_borrow(base)) return undefined;
+	const type = type_from_value_node(base, status);
+	if (!type?.name || type.is_array || type.is_ref || type.is_pointer || type.is_view) {
+		return undefined;
+	}
+	if (base === left) return name;
+	const struct = structs_named(status.structs, type.name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
+	);
+	return struct && !struct.is_class ? name : undefined;
+}
+
 function is_fixed_array(t: Type | undefined): t is Type {
 	return (
 		!!t?.is_array &&
@@ -481,6 +518,16 @@ export default function check_assignment_node(
 	if (element_set_assignment(assign, status)) return true;
 	const accessor_set = accessor_set_assignment(assign, status);
 	if (accessor_set !== undefined) return accessor_set;
+	const lost_in = lost_call_result(assign.left_value, status);
+	if (lost_in) {
+		add_error(
+			status,
+			"cannot_assign_returns",
+			`Cannot assign to the result of '${lost_in}(...)': it is a new value, so the change would be lost`,
+			assign.left_value.start,
+		);
+		return false;
+	}
 
 	// Declared field effects (FIELD_EFFECTS.md) rule 1: a write through a
 	// clause-bound `ref` parameter (`item.name = …`) must target a declared
