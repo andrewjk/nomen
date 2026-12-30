@@ -758,14 +758,18 @@ export function generate_unit(seed: number, id: number): Unit {
 			cmp("!=", pos, length),
 			cmp(nearly("==", "<=", ">="), pos, num(nearly(0, 1))),
 			cmp("<=", pos, bin("-", length, num(nearly(1, 0, 2)))),
+			cmp(nearly("<", "<="), bin("+", pos, num(nearly(1, 2))), length),
+			cmp(nearly(">", ">="), length, bin("+", pos, num(nearly(1, 2)))),
+			cmp(nearly("<", "<="), pos, bin("-", length, num(nearly(1, 2)))),
 		];
 		const changes: Stmt[] = [
 			{ k: "pop", list: `${c}.xs` },
 			{ k: "pop", list: `${c}.xs` },
+			{ k: "pop", list: `${c}.xs`, by_ref: true },
 			{ k: "clear", list: `${c}.xs` },
 			{ k: "set", name: `${c}.pos`, op: "+=", value: num(1) },
 		];
-		const steps = Array.from({ length: 1 + int(2) }, () => pick(changes));
+		const steps = Array.from({ length: 1 + int(3) }, () => pick(changes));
 		body.push({
 			k: chance(0.2) && steps[0].k === "pop" ? "while" : "if",
 			cond: pick(guards),

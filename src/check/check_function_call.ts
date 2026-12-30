@@ -1042,15 +1042,6 @@ export default function check_function_call(
 		// referencing this variable (e.g. `j < n - d` from an enclosing loop
 		// condition) is stale the moment the callee writes through the
 		// reference — sweep it conservatively.
-		if (has_ref_keyword) {
-			const args = new Map<string, BaseNode>();
-			if (self_path && self_path !== "?") args.set("self", path_to_node(self_path));
-			for (const [k, arg] of node.params.entries()) {
-				const name = func.params[k + self_offset]?.name;
-				if (name) args.set(name, arg);
-			}
-			check_ref_argument_constraints(param, func_param, func, args, status);
-		}
 		// What the callee is given, before that is forgotten. (Unless a later
 		// argument writes it first.)
 		const passed =
@@ -2754,6 +2745,18 @@ export default function check_function_call(
 	// is bounded by a count field) can mutate it freely — the exact
 	// fact dies for that receiver too (guard-derived bounds keep today's
 	// behavior).
+	// Only now, since a later argument may have changed what a constraint compares.
+	for (const i of node.ref_param_indices ?? []) {
+		if (!node.params[i]) continue;
+		const args = new Map<string, BaseNode>();
+		if (self_path && self_path !== "?") args.set("self", path_to_node(self_path));
+		for (const [k, arg] of node.params.entries()) {
+			const name = func.params[k + self_offset]?.name;
+			if (name) args.set(name, arg);
+		}
+		const param = func.params[i + self_offset];
+		check_ref_argument_constraints(node.params[i], param, func, args, status);
+	}
 	const owed = receiver_constraints(func, self_target, node.params, status);
 	apply_length_effects(func, self_path, node.params, self_offset, status, node);
 	check_receiver_constraints(owed, func, self_target, node.start, status);

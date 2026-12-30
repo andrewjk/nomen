@@ -819,6 +819,8 @@ mv struct Cursor {
 		${body}
 	}
 }
+func take = (ref List<int> a, out: a.length -= 1) { _ = a.pop() }
+func shrink = (ref List<int> a) { _ = a.pop() }
 ${more}`);
 	const GUARD = "if self.pos < self.xs.length";
 	const POP = "_ = self.xs.pop()";
@@ -831,6 +833,11 @@ ${more}`);
 		`${GUARD} { ${POP} }\n${GUARD} { ${POP} }`,
 		"if self.pos == 0 { self.xs.clear() }",
 		"self.xs.push(n)",
+		`if self.pos + 1 < self.xs.length {\n${POP}\n${POP}\n}`,
+		`if self.xs.length > self.pos + 1 {\n${POP}\n${POP}\n}`,
+		`if self.pos < self.xs.length - 1 {\n${POP}\n${POP}\n}`,
+		`if self.pos + 2 < self.xs.length {\n${POP}\n${POP}\n${POP}\n}`,
+		`${GUARD} { take(ref self.xs) }`,
 	])("can be called when the constraint will hold: %s", (body) => {
 		expect(cursor(body)).toEqual([]);
 	});
@@ -844,6 +851,11 @@ ${more}`);
 		`${GUARD} { for i of 0..n { ${POP} } }`,
 		`${GUARD} { _ = self.xs.remove_at_or_panic(self.jump()) }`,
 		"if self.pos == 1 { self.xs.clear() }",
+		`if self.pos + 1 < self.xs.length {\n${POP}\n${POP}\n${POP}\n}`,
+		`if self.pos + 1 <= self.xs.length {\n${POP}\n${POP}\n}`,
+		`${GUARD} {\ntake(ref self.xs)\ntake(ref self.xs)\n}`,
+		"take(ref self.xs)",
+		`${GUARD} { shrink(ref self.xs) }`,
 		"self.xs.clear()",
 	])("can't when it might not: %s", (body) => {
 		expect(cursor(body)).toEqual([POS]);
@@ -860,6 +872,44 @@ ${more}`);
 			cursor("", `func g = (ref Cursor c) { ${guard} { _ = c.xs.pop() } }`);
 		expect(outside("if c.pos < c.xs.length")).toEqual([]);
 		expect(outside("if c.pos <= c.xs.length")).toEqual([POS]);
+	});
+
+	test("a later argument can't change what the guard compared", () => {
+		const f = (last: string) =>
+			cursor(
+				"",
+				`func jump = (ref Cursor c, out int) {
+	c.pos = c.xs.length
+	return 0
+}
+func cut = (ref List<int> a, int k, out: a.length -= 1) { _ = a.pop() }
+func g = (ref Cursor c) { if c.pos < c.xs.length { cut(ref c.xs, ${last}) } }`,
+			);
+		expect(f("1")).toEqual([]);
+		expect(f("jump(ref c)")).toEqual([POS]);
+	});
+
+	test("a global keeps its guard unless the call may write it", () => {
+		const with_global = (write: string): string[] =>
+			parse_program(`import System
+mv struct L {
+	var int length: length >= 0 = 5
+	func drop = (ref self, out: self.length -= 1) {
+		${write}
+		if self.length > 0 { self.length -= 1 }
+	}
+}
+mv struct Holder {
+	mv L xs
+	var int pos: pos <= xs.length = 0
+}
+var c = Holder(L())
+func far = () { c.pos = c.xs.length }
+func f = () { if c.pos < c.xs.length { c.xs.drop() } }
+pub func main = () {}`).errors.map((e) => e.message.split("\n")[0]);
+		expect(with_global("")).toEqual([]);
+		expect(with_global("c.pos = c.xs.length")).toEqual([POS]);
+		expect(with_global("far()")).toEqual([POS]);
 	});
 
 	test("an index with room to spare is still good after it", () => {

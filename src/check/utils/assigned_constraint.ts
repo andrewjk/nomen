@@ -503,18 +503,24 @@ export function check_ref_argument_constraints(
 		.map((other) => other && expr_to_string(other))
 		.filter((other) => other !== undefined);
 	for (const { name, declared, constraint } of owed) {
-		const holds = terms_of(constraint).every(
+		const broken = terms_of(constraint).filter(
 			(term) =>
-				!others.some((other) => reads_place(term, other)) &&
-				(promised.includes(expression_to_source(term)) ||
-					evaluate_const_condition(term, known) === true),
+				others.some((other) => reads_place(term, other)) ||
+				(!promised.includes(expression_to_source(term)) &&
+					evaluate_const_condition(term, known) !== true),
 		);
-		if (holds) continue;
+		const needs = broken.map((term) =>
+			param ? before_call(term, callee, param, arg, others, status) : undefined,
+		);
+		if (needs.every((n) => n !== undefined && holds_now(n, status))) continue;
+		const advice =
+			advice_before(callee, needs) ??
+			`'${callee.name}' may write any value to it through 'ref' --> give its parameter the same constraint, or pass a copy and check it before storing it back`;
 		const text = expression_to_source(declared);
 		add_error(
 			status,
 			"constraint_not_verified",
-			`Constraint cannot be verified: ${name}\n  ${text}\n  '${callee.name}' may write any value to it through 'ref' --> give its parameter the same constraint, or pass a copy and check it before storing it back`,
+			`Constraint cannot be verified: ${name}\n  ${text}\n  ${advice}`,
 			arg.start,
 		);
 	}
@@ -540,14 +546,16 @@ export function receiver_constraints(
 	const self = func.params[0];
 	if (!receiver || !self?.is_self_param || !(self.is_ref || self.type.is_ref)) return [];
 	const owed = constraints_on(receiver, status);
+	const others = args.flatMap((arg, i) => {
+		const param = func.params[i + 1];
+		return (param && (param.is_ref || param.type.is_ref) && expr_to_string(arg)) || [];
+	});
 	for (const o of owed) {
 		o.before = new Map();
 		for (const term of terms_of(o.constraint)) {
-			const needs = before_call(term, func, receiver, args, status);
+			const needs = before_call(term, func, self, receiver, others, status);
 			if (!needs) continue;
-			const is_known =
-				proves_linearly(needs, status) || evaluate_const_condition(needs, status) === true;
-			o.before.set(term, { needs, is_known });
+			o.before.set(term, { needs, is_known: holds_now(needs, status) });
 		}
 	}
 	for (const { constraint } of owed) {
@@ -559,44 +567,45 @@ export function receiver_constraints(
 
 /**
  * What has to be true before a call of `func` for `term`, about `out`, to be true after
- * it: `pos <= xs.length - 1` for `pos <= xs.length`, with `out: self.length -= 1`.
+ * it, where `out` is the `receiver` passed as `param`, and `others` are passed by `ref`:
+ * `pos <= xs.length - 1` for `pos <= xs.length`, with `out: self.length -= 1`.
  * Undefined if the call may change anything else that `term` reads. (A method may do less
  * than it declares, as `pop` does for an empty list, but then the constraint still holds.)
  */
 function before_call(
 	term: BaseNode,
 	func: FunctionNode,
+	param: ParameterNode,
 	receiver: BaseNode,
-	args: BaseNode[],
+	others: string[],
 	status: CheckStatus,
 ): BaseNode | undefined {
 	const fields = fields_read(term);
 	if (!fields?.length || !func.length_effects?.length) return undefined;
 	// A callee can write a global by its own name.
 	if (status.values.findLast((v) => v.name === root_name(receiver))?.is_global) return undefined;
-	const is_written = args.some((arg, i) => {
-		const param = func.params[i + 1];
-		const path = param && (param.is_ref || param.type.is_ref) ? expr_to_string(arg) : undefined;
-		return path !== undefined && reads_place(term, path);
-	});
-	if (is_written) return undefined;
+	if (others.some((other) => reads_place(term, other))) return undefined;
 
 	const names = new Map<string, BaseNode>();
 	for (const name of new Set(fields)) {
 		const place = new AccessNode(0, receiver, new AccessFieldNode(0, name));
 		const effects = func.length_effects.filter((effect) => {
 			const path = expr_to_string(effect.left_value);
-			return path === `self.${name}` || path?.startsWith(`self.${name}.`);
+			return path === `${param.name}.${name}` || path?.startsWith(`${param.name}.${name}.`);
 		});
 		if (!effects.length) {
-			if (!leaves_field(func, name, status)) return undefined;
+			if (!leaves_field(func, param.name, name, status)) return undefined;
 			names.set(name, place);
 			continue;
 		}
 		const [{ left_value, operator, right_value }] = effects;
 		const amount = ungroup(right_value);
 		const is_number = amount.node_type === "value" && /^\d+$/.test((amount as ValueNode).value);
-		if (effects.length > 1 || expr_to_string(left_value) !== `self.${name}` || !is_number) {
+		if (
+			effects.length > 1 ||
+			expr_to_string(left_value) !== `${param.name}.${name}` ||
+			!is_number
+		) {
 			return undefined;
 		}
 		if (operator === undefined) names.set(name, amount);
@@ -606,6 +615,16 @@ function before_call(
 		} else return undefined;
 	}
 	return with_fields_of_out(term, names);
+}
+
+function holds_now(term: BaseNode, status: CheckStatus): boolean {
+	return proves_linearly(term, status) || evaluate_const_condition(term, status) === true;
+}
+
+function advice_before(func: FunctionNode, needs: (BaseNode | undefined)[]): string | undefined {
+	if (!needs.every((n) => n !== undefined)) return undefined;
+	const terms = needs.map(expression_to_source).join(" && ");
+	return `'${func.name}' keeps it only if this is true before the call: ${terms} --> check that first`;
 }
 
 /** `node` with what `names` has for each `out.name`. */
@@ -641,7 +660,9 @@ export function check_receiver_constraints(
 		const own = find_struct(type, status)?.fields ?? [];
 		return (
 			!!fields?.length &&
-			fields.every((name) => own.some((f) => f.name === name) && leaves_field(func, name, status))
+			fields.every(
+				(name) => own.some((f) => f.name === name) && leaves_field(func, "self", name, status),
+			)
 		);
 	};
 	const doubt = status.owner_constraints_in_doubt;
@@ -655,9 +676,9 @@ export function check_receiver_constraints(
 	status.owner_constraints_in_doubt = doubt;
 	for (const { name, declared, terms, before } of broken) {
 		const needs = terms.map((term) => before?.get(term)?.needs);
-		const advice = needs.every((n) => n !== undefined)
-			? `'${func.name}' keeps it only if this is true before the call: ${needs.map(expression_to_source).join(" && ")} --> check that first`
-			: `'${func.name}' may change it --> call it on a copy, and check that before storing it back`;
+		const advice =
+			advice_before(func, needs) ??
+			`'${func.name}' may change it --> call it on a copy, and check that before storing it back`;
 		add_error(
 			status,
 			"constraint_not_verified",
@@ -686,12 +707,17 @@ function fields_read(term: BaseNode): string[] | undefined {
  * Whether the body of a method shows that it leaves `self.field` alone: it is
  * only read, and `self` isn't passed on, or used other than for its fields.
  */
-function leaves_field(func: FunctionNode, field: string, status: CheckStatus): boolean {
+function leaves_field(
+	func: FunctionNode,
+	param: string,
+	field: string,
+	status: CheckStatus,
+): boolean {
 	if (!func.has_body || status.traits.some((t) => t.functions.includes(func))) {
 		return false;
 	}
 	const is_self = (node: BaseNode) =>
-		node.node_type === "value" && (node as ValueNode).value === "self";
+		node.node_type === "value" && (node as ValueNode).value === param;
 	const is_harmless = (node: BaseNode): boolean => {
 		if (node.node_type === "raw" || is_self(node)) return false;
 		if (node.node_type === "access") {

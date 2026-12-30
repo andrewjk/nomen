@@ -993,6 +993,14 @@ Left over from the fixes in `src/check/utils/callee_effects.ts`,
   can't tell a receiver's type, it assumes any method of that name, so an unrelated
   method that writes a global can drop facts it doesn't need to.
 
+## A global's field can't be passed by `ref` when a constraint compares it
+
+`if c.pos < c.xs.length { take(ref c.xs) }` is rejected for a global `c` with
+`pos <= xs.length`, even if `take` declares `out: a.length -= 1` and never touches `c`.
+`before_call` (`assigned_constraint.ts`) gives up on globals, since the callee could write
+one by name. The same guard before `c.xs.pop()` works, because that is checked after the
+call, when `global_facts.ts` has dropped what the callee may change.
+
 ## Scanning loops still slower than C
 
 From `nomen-language-index` (`bench.py --work`), against `clang -O3`:

@@ -47,7 +47,8 @@ export type Stmt =
 	| { k: "while"; cond: Cond; body: Stmt[] }
 	| { k: "for"; name: string; from: Expr; to: Expr; body: Stmt[] }
 	| { k: "push"; list: string; value: Expr }
-	| { k: "pop" | "clear"; list: string }
+	/** (`by_ref` pops it through a function that declares that.) */
+	| { k: "pop" | "clear"; list: string; by_ref?: boolean }
 	| { k: "do"; call: Expr & { k: "call" } }
 	| { k: "break" | "continue" }
 	| { k: "return"; value: Expr };
@@ -181,7 +182,7 @@ function print_stmt(s: Stmt, t: string): string[] {
 		case "push":
 			return [`${t}${s.list}.push(${strip(print_expr(s.value))})`];
 		case "pop":
-			return [`${t}var _ = ${s.list}.pop()`];
+			return [s.by_ref ? `${t}pop_ref(ref ${s.list})` : `${t}var _ = ${s.list}.pop()`];
 		case "clear":
 			return [`${t}${s.list}.clear()`];
 		case "do":
@@ -225,6 +226,7 @@ export function print_program(
 		"struct Deep {\n\tvar Pos p: p.i >= 0\n}",
 		"struct Span {\n\tvar int i: i >= 0\n\tvar int j: j >= i\n}",
 		"mv struct Cursor {\n\tmv List<int> xs\n\tvar int pos: pos >= 0 && pos <= xs.length = 0\n}",
+		"func pop_ref = (ref List<int> xs, out: xs.length -= 1) {\n\tvar _ = xs.pop()\n}",
 		"struct Low {\n\tvar int i: i >= 0\n\tvar int j",
 		"\tfunc touch = (ref self, int n, out: self.i += 0) {\n\t\tself.j = n\n\t}\n}",
 	];

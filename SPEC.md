@@ -715,8 +715,9 @@ mv struct Buffer {
 }
 ```
 
-Any other method that may change that part has to be called on a copy: check the copy,
-and store it back.
+Passing the field by `ref` to a function that declares such a change
+(`out: xs.length -= 1`) works the same way. Anything else that may change that part has
+to be given a copy: check the copy, and store it back.
 
 A new struct's memory holds whatever was there before. So a custom `#init` has to
 assign every field that has no default, with a constraint or not, on every path and
