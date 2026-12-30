@@ -363,3 +363,10 @@ test("keeps `#{...}` splices glued to the text around them", () => {
 	expect(format("@soa\npub struct Star {}\n")).toBe("@soa\npub struct Star {}\n");
 	expect(format("var #{ f.name }_count = 0\n")).toBe("var #{f.name}_count = 0\n");
 });
+
+test("a string may end in an escaped backslash", () => {
+	const line = String.raw`f( "\\", "g","\\\"" )`;
+	const result = format_source(`${line}\n`);
+	expect(result.unsafe).toBeUndefined();
+	expect(result.code).toBe(String.raw`f("\\", "g", "\\\"")` + "\n");
+});
