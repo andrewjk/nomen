@@ -562,6 +562,8 @@ function emit_direct_field_chain(
 		const field = resolve_field_type(hops[i], hop_type.name, status);
 		const field_name = field?.name || "";
 		if (!field_name || field!.is_ref || field!.is_nullable || field!.is_view) return false;
+		// An array is named by its element: the generic path knows its width.
+		if (i === hops.length - 1 && field!.is_array) return false;
 		const field_struct = status.structs.find((s) => s.name === field_name && !s.is_simple_type);
 		// The offset hop is looked up in the struct CONTAINING it (hop_type);
 		// only afterwards does hop_type advance to the field's own struct.
@@ -632,6 +634,8 @@ export function emit_direct_field_load(
 
 	const field_type_obj = resolve_field_type(access_field, target_type.name, status);
 	const resolved_field_type = field_type_obj?.name || "";
+	// An array is named by its element: the generic path knows its width.
+	if (field_type_obj?.is_array) return false;
 	const field_is_struct =
 		!!resolved_field_type &&
 		!field_type_obj?.is_ref &&
@@ -1762,6 +1766,11 @@ export function resolve_at_element_addr(target: BaseNode, status: BuildStatus): 
 	return reg ?? undefined;
 }
 
+/** The width of a field's one-word load. An `Array<T>` field is named by its
+ *  element but holds a pointer, whatever the element's width. */
+function field_load_size(type: Type | undefined, name: string): number {
+	return type?.is_array ? 8 : aarch64_size(name);
+}
 function build_access_field(node: AccessNode, status: BuildStatus) {
 	// `unsafe` member load through a pointer-indexed element (`p[i].field`):
 	// compute the element address (x9), add the member offset, and load with
@@ -2246,7 +2255,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			emit_string_pair_load_at(status, load_base, final_offset);
 			return;
 		}
-		const size = aarch64_size(field_type);
+		const size = field_load_size(method_field_type, field_type);
 		const signed = is_signed_type(field_type);
 		if (at_reg !== undefined && size === 8 && is_float_type(field_type)) {
 			// Float field straight into d0 — mirrors the Buffer load_float
@@ -2337,7 +2346,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			emit_string_pair_load_at(status, "x0", final_offset);
 			return;
 		}
-		const size = aarch64_size(field_type);
+		const size = field_load_size(class_access_field_type, field_type);
 		const signed = is_signed_type(field_type);
 		if (size === 1) {
 			emit_asm(
@@ -2365,7 +2374,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		ensure_newline(status);
 		const final_offset = get_field_offset(access_field.type?.name || "", access_field.name, status);
 		const field_type = access_field.type?.name || "";
-		const size = aarch64_size(field_type);
+		const size = field_load_size(access_field.type, field_type);
 		const signed = is_signed_type(field_type);
 		if (size === 1) {
 			emit_asm(
@@ -2441,7 +2450,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			emit_string_pair_load_at(status, "x0", final_offset);
 			return;
 		}
-		const size = aarch64_size(field_type);
+		const size = field_load_size(field_type_obj, field_type);
 		const signed = is_signed_type(field_type);
 		if (size === 1) {
 			emit_asm(
@@ -2568,7 +2577,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		return;
 	}
 
-	const size = aarch64_size(resolved_field_type);
+	const size = field_load_size(field_type_obj, resolved_field_type);
 	const signed = is_signed_type(resolved_field_type);
 	if (size === 1) {
 		emit_asm(status, signed ? `ldrsb x0, [x0, #${offset}]\n` : `ldrb w0, [x0, #${offset}]\n`);
