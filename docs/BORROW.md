@@ -32,7 +32,7 @@ A plain binding copy of a mv value is a compile error — spell what you mean:
 
 ```nomen
 var Token q = p       // Error: cannot copy 'Token' by value —
-                      //   it owns heap resources; use .copy() or mv
+                      //   it owns heap resources; use 'mv' to transfer it, or .copy()
 var Token r = p.copy()  // deep copy: p stays valid
 ```
 

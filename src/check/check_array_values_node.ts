@@ -713,7 +713,7 @@ function check_owning_struct_array_elements(
 			!donor_param.is_moved &&
 			!donor_param.type.is_ref &&
 			!donor_param.type.is_view
-				? `cannot transfer ownership out of parameter '${vn.value}' — a bare string parameter is a borrow; use '${vn.value}.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)`
+				? `cannot transfer ownership out of parameter '${vn.value}' — a bare string parameter is a borrow; declare it 'mv' (and pass it with 'mv' at the call site), or use '${vn.value}.copy()'`
 				: borrowed_param_transfer_error(donor_param, status);
 		if (transfer_error) {
 			add_error(status, "borrowed_parameter_transfer", transfer_error, value.start);

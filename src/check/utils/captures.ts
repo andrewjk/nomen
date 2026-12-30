@@ -153,7 +153,7 @@ export function capture_rejection(value: StackValue, status: CheckStatus): strin
 	}
 	if (is_owning_struct_type_requiring_move(type, status) && value.is_param && !value.is_moved) {
 		return is_string(type)
-			? "it is a borrowed parameter --> capture a copy ('const s = name.copy()'), or take it as 'mv'"
+			? "it is a borrowed parameter --> take it as 'mv', or capture a copy ('const s = name.copy()')"
 			: "capturing a borrowed mv-struct parameter comes later";
 	}
 	return undefined;

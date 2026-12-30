@@ -1798,7 +1798,7 @@ mv struct Config {
 var c = Config("x")
 mv c2 = c        // transfer: c is invalid afterwards
 var c3 = c.copy()  // deep copy: c stays valid
-var c4 = c         // Error: cannot copy 'Config' by value — use .copy() or mv
+var c4 = c         // Error: cannot copy 'Config' by value — use 'mv' or .copy()
 ```
 
 Construction, methods (`ref self` for mutation), and `#destroy` follow the usual
@@ -4196,7 +4196,7 @@ mv struct Config {
 var c = Config("x")
 mv c2 = c        // transfer: c is invalid afterwards
 var c3 = c.copy()  // explicit deep copy, c stays valid
-var c4 = c         // Error: cannot copy 'Config' by value — use .copy() or mv
+var c4 = c         // Error: cannot copy 'Config' by value — use 'mv' or .copy()
 ```
 
 ```

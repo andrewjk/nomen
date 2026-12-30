@@ -86,6 +86,6 @@ func show = (string name) {
 }
 `),
 	).toEqual([
-		"Cannot capture 'name' in a closure: it is a borrowed parameter --> capture a copy ('const s = name.copy()'), or take it as 'mv'",
+		"Cannot capture 'name' in a closure: it is a borrowed parameter --> take it as 'mv', or capture a copy ('const s = name.copy()')",
 	]);
 });

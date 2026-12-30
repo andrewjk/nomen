@@ -1376,7 +1376,7 @@ export default function check_assignment_node(
 				"cannot_copy_string",
 				rhs_type.name === "string"
 					? `cannot copy a string by value — it owns its bytes; use 'mv' to transfer it, or .copy() for a deep copy`
-					: `cannot copy '${rhs_type.name}' by value — it owns heap resources; use .copy() or mv`,
+					: `cannot copy '${rhs_type.name}' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy`,
 				assign.right_value.start,
 			);
 		}

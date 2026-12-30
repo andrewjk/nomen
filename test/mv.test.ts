@@ -285,7 +285,11 @@ pub func main = () {
 	${body}
 }
 `);
-			expect(parsed.errors.map((e) => e.message)).toEqual([COPY_ERROR]);
+			expect(parsed.errors.map((e) => e.message)).toEqual([
+				body.startsWith("const")
+					? COPY_ERROR.replace("use .copy()", "read its fields in place, or use .copy()")
+					: COPY_ERROR,
+			]);
 		}
 		const parsed = parse_program(`import System
 
@@ -300,8 +304,8 @@ func pick = (S[] xs: xs.length == 2, mv out S) {
 
 	test("binding, assigning or returning a List or Map element without .copy() is an error", () => {
 		const message = (container: string, binding: boolean) =>
-			`cannot copy 'S' out of a ${container} by value — it owns heap resources; use .copy()` +
-			(binding ? ", or bind the element in place with 'ref'" : "");
+			`cannot copy 'S' out of a ${container} by value — it owns heap resources; ` +
+			(binding ? "bind the element in place with 'ref', or use .copy()" : "use .copy()");
 		const cases: [string, string[]][] = [
 			["const s = l.at(0)", [message("List", true)]],
 			["var s = S(Map<string, int>())\n\ts = l.at(0)", [message("List", false)]],
@@ -734,7 +738,7 @@ pub func main = (Init init) {
 `);
 			expect(parsed.errors.length).toBeGreaterThan(0);
 			expect(parsed.errors[0].message).toContain(
-				"bare string parameter is a borrow; use 's.copy()'",
+				"bare string parameter is a borrow; declare it 'mv'",
 			);
 		});
 
@@ -808,7 +812,7 @@ func arr = (string command, out int) {
 }
 `);
 			expect(parsed.errors.map((e) => e.message)).toEqual([
-				"cannot transfer ownership out of parameter 'command' — a bare string parameter is a borrow; use 'command.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)",
+				"cannot transfer ownership out of parameter 'command' — a bare string parameter is a borrow; declare it 'mv' (and pass it with 'mv' at the call site), or use 'command.copy()'",
 			]);
 		});
 	});

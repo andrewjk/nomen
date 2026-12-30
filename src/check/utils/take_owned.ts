@@ -325,7 +325,7 @@ export function take_yielded_variable(node: LetNode, status: CheckStatus): boole
 			add_error(
 				status,
 				"cannot_copy_string",
-				`cannot copy '${read.binding.type.name}' by value — it owns heap resources; use .copy() or mv`,
+				`cannot copy '${read.binding.type.name}' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy`,
 				node.value.start,
 			);
 			return false;

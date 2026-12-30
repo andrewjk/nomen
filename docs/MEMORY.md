@@ -267,7 +267,7 @@ a.value = 9             // ok again
 Because structs that own heap resources (containers, `Buffer`/`File`, or any
 struct with a mv field) cannot be byte-copied without a double-free,
 moving is the only way to transfer one between variables — a plain
-`var List b = a` or `b = a` is rejected (`use .copy() or mv`).
+`var List b = a` or `b = a` is rejected (`use 'mv' to transfer it, or .copy()`).
 
 **Moving a field out requires a swap.** A field cannot be left moved-out, so
 extracting a mv field revalidates it with a replacement:

@@ -44,7 +44,7 @@ var Config c2 = c
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
-				"cannot copy 'Config' by value — it owns heap resources; use .copy() or mv",
+				"cannot copy 'Config' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy",
 				6,
 				17,
 			),

@@ -488,6 +488,6 @@ const f = if a != null -> a else -> Ow("f")`;
 		"cannot copy 'Ow' by value — it owns heap resources; use 'mv a'",
 		"cannot copy 'Ow' by value — it owns heap resources; use 'mv b'",
 		"cannot copy 'Ow' by value — it owns heap resources; use 'mv a'",
-		"cannot copy 'Ow' by value — it owns heap resources; use .copy() or mv",
+		"cannot copy 'Ow' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy",
 	]);
 });

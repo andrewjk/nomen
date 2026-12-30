@@ -1635,7 +1635,7 @@ export default function check_function_call(
 						add_error(
 							status,
 							"borrowed_parameter_transfer",
-							`cannot transfer ownership out of parameter '${param_value}' — a bare string parameter is a borrow; use '${param_value}.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)`,
+							`cannot transfer ownership out of parameter '${param_value}' — a bare string parameter is a borrow; declare it 'mv' (and pass it with 'mv' at the call site), or use '${param_value}.copy()'`,
 							param.start,
 						);
 					} else if (!is_moved(param_value, status)) {

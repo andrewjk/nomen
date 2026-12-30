@@ -156,7 +156,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 		add_error(
 			status,
 			"cannot_copy_owning_value",
-			`cannot copy '${base_type.name}' by value — it owns heap resources; use .copy() or mv`,
+			`cannot copy '${base_type.name}' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy`,
 			node.base!.start,
 		);
 		status.expected_type = old_expected;

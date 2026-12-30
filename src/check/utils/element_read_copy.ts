@@ -39,13 +39,15 @@ export function element_read_owner_error(
 		const has_copy = !!owner?.functions.some((f) => f.name === "copy");
 		const ref_hint = "bind the element in place with 'ref'";
 		const fix = has_copy
-			? `use .copy()${binding ? `, or ${ref_hint}` : ""}`
+			? binding
+				? `${ref_hint}, or use .copy()`
+				: "use .copy()"
 			: `it has no copy() — ${binding ? ref_hint : "read its fields in place"}`;
 		return `cannot copy '${type!.name}' out of a ${container} by value — it owns heap resources; ${fix}`;
 	}
 	const has_copy = struct.functions.some((f) => f.name === "copy");
 	return has_copy
-		? `cannot copy '${type!.name}' out of an array by value — it owns heap resources; use .copy()`
+		? `cannot copy '${type!.name}' out of an array by value — it owns heap resources; ${binding ? "read its fields in place, or " : ""}use .copy()`
 		: `cannot copy '${type!.name}' out of an array by value — it owns heap resources and has no copy(); read its fields in place`;
 }
 

@@ -476,8 +476,8 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 
 			// A destructuring temp (`_tuple_dst_N = pairs.at(i)`) byte-copies
 			// an ELEMENT of an array, `List` or `Map` (`ref out`): its owning
-			// fields are still owned by the slot, so record the provenance — the binding gate below must not
-			// infer a transfer from it.
+			// fields are still owned by the slot, so record the provenance — the
+			// binding gate below must not infer a transfer from it.
 			if (
 				decl.name.startsWith("_tuple_dst_") &&
 				decl.value?.node_type === "access" &&
@@ -485,8 +485,9 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				((type_from_value_node((decl.value as AccessNode).target, status)?.is_array ?? false) ||
 					call_returns_borrow(decl.value))
 			) {
-				if (!status.tuple_dst_from_array) status.tuple_dst_from_array = new Set();
-				status.tuple_dst_from_array.add(decl.name);
+				if (!status.tuple_dst_from_array) status.tuple_dst_from_array = new Map();
+				const in_array = type_from_value_node((decl.value as AccessNode).target, status)?.is_array;
+				status.tuple_dst_from_array.set(decl.name, in_array ? "array" : "container");
 			}
 
 			// A NESTED-array row binding (`var row = g.at(i)`) BORROWS the
@@ -707,8 +708,8 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 
 			// A destructuring temp (`_tuple_dst_N = pairs.at(i)`) byte-copies
 			// an ELEMENT of an array, `List` or `Map` (`ref out`): its owning
-			// fields are still owned by the slot, so record the provenance — the binding gate below must not
-			// infer a transfer from it.
+			// fields are still owned by the slot, so record the provenance — the
+			// binding gate below must not infer a transfer from it.
 			if (
 				decl.name.startsWith("_tuple_dst_") &&
 				decl.value?.node_type === "access" &&
@@ -716,8 +717,8 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				((type_from_value_node((decl.value as AccessNode).target, status)?.is_array ?? false) ||
 					call_returns_borrow(decl.value))
 			) {
-				if (!status.tuple_dst_from_array) status.tuple_dst_from_array = new Set();
-				status.tuple_dst_from_array.add(decl.name);
+				if (!status.tuple_dst_from_array) status.tuple_dst_from_array = new Map();
+				status.tuple_dst_from_array.set(decl.name, "array");
 			}
 
 			// A NESTED-array row binding (`var row = g.at(i)`) BORROWS the
@@ -1209,7 +1210,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 					"cannot_copy_string",
 					val_type.name === "string"
 						? `cannot copy a string by value — it owns its bytes; use 'mv' to transfer it, or .copy() for a deep copy`
-						: `cannot copy '${val_type.name}' by value — it owns heap resources; use .copy() or mv`,
+						: `cannot copy '${val_type.name}' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy`,
 					decl.value.start,
 				);
 			} else if (box_binding && !is_class_type(val_type.name, status)) {
@@ -1295,10 +1296,15 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 					!status.is_mono_body_recheck &&
 					!status.checking_variadic_arg
 				) {
+					// (`ref` can't bind an array's element.)
+					const in_place =
+						status.tuple_dst_from_array.get(target_name) === "array"
+							? "read its fields in place (`pairs.at(i)._0`)"
+							: "bind the element in place (`ref e = pairs.at(i)`)";
 					add_error(
 						status,
 						"cannot_destructure_out",
-						`cannot destructure '${field_type.name}' out of an element that still owns it — destructure a copy (\`pairs.at(i).copy()\`), or bind the element in place (\`ref e = pairs.at(i)\`)`,
+						`cannot destructure '${field_type.name}' out of an element that still owns it — ${in_place}, or destructure a copy (\`pairs.at(i).copy()\`)`,
 						decl.value.start,
 					);
 				} else if (lent || (!decl.value.is_moved && field_is_trait)) {
@@ -1307,7 +1313,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 					add_error(
 						status,
 						"cannot_copy_owning_field",
-						`cannot copy '${field_type.name}' out of field '${field_name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field_type.name === "string" ? ", .copy() for a deep copy, or 'view' to borrow it" : ""}`,
+						`cannot copy '${field_type.name}' out of field '${field_name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field_type.name === "string" ? ", 'view' to borrow it, or .copy() for a deep copy" : ""}`,
 						decl.value.start,
 					);
 				} else if (access_field.swap_follows) {

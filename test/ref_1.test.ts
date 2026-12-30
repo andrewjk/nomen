@@ -1912,7 +1912,8 @@ func f = (ref Named n) {
 	c = n
 	var d = n.copy()
 }`);
-			const msg = "cannot copy 'Named' by value — it owns heap resources; use .copy() or mv";
+			const msg =
+				"cannot copy 'Named' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy";
 			expect(parsed.errors.map((e) => e.message)).toEqual([msg, msg, msg]);
 		});
 	});
