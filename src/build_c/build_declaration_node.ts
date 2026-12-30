@@ -2161,6 +2161,8 @@ function build_declaration(
 					owns_strings_uniformly(binding_struct) &&
 					is_borrow_accessor_init &&
 					!is_borrow_accessor_carrier(node) &&
+					// A deep copy (below) brings its own strings.
+					!node.copy_on_bind &&
 					// The `List<Own>.at()` pure borrow skips the strdup repair:
 					// its scope-exit destroy is suppressed, so privatized string
 					// copies would have nothing to free them (a per-binding

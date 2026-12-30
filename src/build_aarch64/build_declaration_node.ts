@@ -1320,13 +1320,21 @@ export default function build_declaration_node(
 	if (swap_store) build_node(swap_store, status);
 	// An owning binding of an element read (`const s = a.at(0)` over `mv`
 	// structs, checker-stamped): the slot holds a bitwise image of the
-	// element, which the binding must not own — deep-copy it in place
-	// (`<T>_copy` reads each field before writing its result).
+	// element, which the binding must not own — replace it with a deep copy.
+	// The image moves aside first: `<T>_copy` may build its result in the
+	// destination while it still reads the source.
 	const offset = node.copy_on_bind && !node.is_ref_binding && status.stack_offsets?.get(node.name);
 	if (offset !== undefined && offset !== false) {
-		emit_asm(status, `add x0, x29, #${offset}\n`);
-		emit_asm(status, `mov x8, x0\n`);
-		emit_asm(status, `bl ${mono_type_name(node.type)}_copy\n`);
+		const name = mono_type_name(node.type);
+		const size = get_struct_size(name, status);
+		const image = allocate_stack_space(status, size, 8);
+		emit_asm(status, `add x0, x29, #${image}\n`);
+		emit_asm(status, `add x1, x29, #${offset}\n`);
+		emit_asm(status, `mov x2, #${size}\n`);
+		emit_asm(status, `bl _memcpy\n`);
+		emit_asm(status, `add x0, x29, #${image}\n`);
+		emit_asm(status, `add x8, x29, #${offset}\n`);
+		emit_asm(status, `bl ${name}_copy\n`);
 	}
 }
 
@@ -4310,6 +4318,8 @@ function build_declaration(
 						binding_struct &&
 						owns_strings_uniformly(binding_struct) &&
 						is_borrow_accessor_init &&
+						// (A deep copy below brings its own strings.)
+						!node.copy_on_bind &&
 						!pure_borrow_init
 					) {
 						if (is_compiler_carrier) {

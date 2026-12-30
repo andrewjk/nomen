@@ -41,7 +41,11 @@ import { prepare_global_store } from "./utils/computed_globals.ts";
 import { declared_terms } from "./utils/declared_facts.ts";
 import { trait_decl_concrete_struct } from "./utils/devirtualize.ts";
 import { copy_early_exit_operand, mark_early_exit_transfer } from "./utils/early_exit_operand.ts";
-import { element_read_needs_copy, element_read_owner_error } from "./utils/element_read_copy.ts";
+import {
+	element_read_needs_copy,
+	element_read_owner_error,
+	is_array_element_borrow,
+} from "./utils/element_read_copy.ts";
 import {
 	apply_bounds,
 	apply_return_bounds_to_var,
@@ -908,6 +912,15 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		if (!is_ref_keyword && declaration !== "mv") {
 			if (decl.name.startsWith("_tuple_dst_")) {
 				if (element_read_needs_copy(decl.value, decl.type, status)) decl.copy_on_bind = true;
+			} else if (decl.is_loop_iterator && is_array_element_borrow(decl.value, decl.type, status)) {
+				// A for-of iterator over an array of owning structs is freed at
+				// the end of each pass, so it takes its own copy: a plain read
+				// would share (and free) what the array owns.
+				if (element_read_needs_copy(decl.value, decl.type, status)) decl.copy_on_bind = true;
+				else {
+					const message = element_read_owner_error(decl.value, decl.type, status);
+					if (message) add_error(status, "element_read_needs_copy", message, decl.start);
+				}
 			} else if (!decl.is_loop_iterator) {
 				// (A for-of iterator over a List keeps its owning per-iteration
 				// load when the body declares a nested function — the desugar's

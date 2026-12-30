@@ -1898,6 +1898,9 @@ function emit_fixed_array_local_destroys(status: BuildStatus, decl: DeclarationN
 	// The rows moved with the buffer into a new owner (an owning struct's
 	// `Array<T>` field), which frees them.
 	if (decl.moved_to_owner) return true;
+	// A heap `Array<T>` keeps its literal's length in its type, but its slot
+	// holds a pointer: the array arms free its elements with the buffer.
+	if (!decl.type.elem && status.heap_array_vars?.has(decl.name)) return false;
 	const arr_len = parseInt((decl.type.length as unknown as { value?: string }).value || "0");
 	// A NESTED array's slots are inner HEAP buffers (`Array_<T>*`) owned by
 	// this outer row: free each buffer at scope exit (a string inner also
@@ -2034,6 +2037,18 @@ export function emit_destroy_for_decl(
 		addr_offset === undefined &&
 		emit_heap_array_decl_destroy(status, decl_name, decl_type_name)
 	) {
+		return;
+	}
+	// Any other array is in the frame. Its type is named by its element, so the struct
+	// walk below would destroy only the first.
+	const array_decl =
+		addr_offset === undefined
+			? all_scope_frames(status)
+					.flat()
+					.findLast((d) => d.name === decl_name && d.type.is_array)
+			: undefined;
+	if (array_decl) {
+		emit_fixed_array_local_destroys(status, array_decl);
 		return;
 	}
 

@@ -4,6 +4,7 @@ import type AccessNode from "../nodes/AccessNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import { has_copy_protocol } from "./copy_protocol.ts";
+import { is_array_element_read_value } from "./element_copy.ts";
 import type { StructTable } from "./mono_name.ts";
 import { is_load_deep_copy_container, resolve_struct_type } from "./mono_name.ts";
 import { call_returns_borrow } from "./string_return_analysis.ts";
@@ -415,7 +416,7 @@ export function element_load_aliases_destroy_state(
  * element_load_aliases_destroy_state.
  */
 export function is_pure_borrow_element_load(
-	decl: { type?: Type; value?: unknown },
+	decl: { name?: string; type?: Type; value?: unknown },
 	table: StructTable,
 ): boolean {
 	const value = decl.value as AccessNode | undefined;
@@ -427,6 +428,9 @@ export function is_pure_borrow_element_load(
 	if (!decl_type) return false;
 	const struct_type = resolve_struct_type(decl_type, table);
 	if (!struct_type || struct_type.is_class || struct_type.is_generic) return false;
+	// An array read is a bitwise image of the slot (a list's copies): the temp
+	// that hands one to a call (`f(xs.at(i))`) owns none of it.
+	if (decl.name?.startsWith("_param_") && is_array_element_read_value(value)) return true;
 	return element_load_aliases_destroy_state(struct_type, table);
 }
 
