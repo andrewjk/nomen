@@ -232,11 +232,29 @@ export function keep_receiver_first(
 		type.is_nullable ||
 		accessor ||
 		!calls(source) ||
-		place_of(source)
+		place_of(source) ||
+		is_borrowed_field(source)
 	) {
 		return target;
 	}
 	return save(target, type, at, status);
+}
+
+/**
+ * Whether `node` is a field reached through a call's borrow (`a.at(i).items`).
+ * It is the owner's storage, so saving it would have the method work on a copy.
+ */
+function is_borrowed_field(node: BaseNode): boolean {
+	let base = node;
+	while (base.node_type === "access" && (base as AccessNode).access.node_type === "access_field") {
+		base = ungroup((base as AccessNode).target);
+	}
+	return (
+		base !== node &&
+		base.node_type === "access" &&
+		(base as AccessNode).access.node_type === "access_func" &&
+		call_returns_borrow((base as AccessNode).access as AccessFunctionCallNode)
+	);
 }
 
 /** Run every call in `values` now, in this order: they are about to be reordered. */
