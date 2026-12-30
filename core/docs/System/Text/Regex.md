@@ -52,6 +52,7 @@ const n = digits.count("1 22 333")
 - `func test = (self, string input, out bool)` — Whether the pattern matches anywhere in `input`.
 - `func match = (self, string input, mv out string)` — The first substring of `input` that matches the pattern, or "" when there is none.
 - `func captures = (self, string input, ref List<string> dst, out bool)` — Match anywhere in `input`. On a match, append the whole match followed by each capture group to `dst` ("" for a group that took no part) and return true. Returns false, leaving `dst` unchanged, when nothing matches. A repeated group reports its last repetition.
+- `func spans = (self, string input, int from, ref List<int> dst, out bool)` — Match at or after byte offset `from`. On a match, `dst` is replaced with byte offsets: the start and end of the whole match, then of each capture group (-1 and -1 for a group that took no part), and true is returned. `^` still means the start of `input`, so a loop can walk every match by passing the last end.
 - `func find = (self, string input, ref RegexMatch dst)` — Find the first match in `input` and describe it in `dst`: whether it was found, its byte offsets and its text. `dst` is reset first, so it can be reused.
 - `func count = (self, string input, out int)` — The number of non-overlapping matches in `input`.
 - `func replace_all = (self, string input, string replacement, out string)` — A copy of `input` with every non-overlapping match replaced by `replacement`.

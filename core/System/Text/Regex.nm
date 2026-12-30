@@ -275,6 +275,34 @@ pub mv struct CompiledRegex {
 	}
 
 	/**
+	 * Match at or after byte offset `from`. On a match, `dst` is replaced with byte offsets:
+	 * the start and end of the whole match, then of each capture group (-1 and -1 for a
+	 * group that took no part), and true is returned. `^` still means the start of `input`,
+	 * so a loop can walk every match by passing the last end.
+	 **/
+	pub func spans = (self, string input, int from, ref List<int> dst, out bool) {
+		while dst.length > 0 {
+			dst.remove_at_or_panic(dst.length - 1)
+		}
+		var caps = rx_new_caps(self)
+		var start = 0
+		const first = if from < 0 -> 0 else -> from
+		const end = rx_search_from(self, input, first, true, ref caps, ref start)
+		if end < 0 {
+			return false
+		}
+		dst.push(start)
+		dst.push(end)
+		var g = 1
+		while g <= self.groups; g += 1 {
+			const at = if self.compiled -> rx_last_capture(caps, g) else -> -1
+			dst.push(if at >= 0 -> caps.slots.load_int(at + 1) else -> -1)
+			dst.push(if at >= 0 -> caps.slots.load_int(at + 2) else -> -1)
+		}
+		return true
+	}
+
+	/**
 	 * Find the first match in `input` and describe it in `dst`: whether it was found, its
 	 * byte offsets and its text. `dst` is reset first, so it can be reused.
 	 **/
@@ -735,12 +763,25 @@ func rx_search = (
 	ref int start,
 	out int
 ) {
+	return rx_search_from(re, input, 0, charset_ok, ref caps, ref start)
+}
+
+// rx_search, trying only positions at or after `from`.
+func rx_search_from = (
+	CompiledRegex re,
+	string input,
+	int from,
+	bool charset_ok,
+	ref RxCaps caps,
+	ref int start,
+	out int
+) {
 	const len = input.length
 	var last = len
 	if re.anchored {
 		last = 0
 	}
-	var i = 0
+	var i = from
 	var lit_at = -1
 	var lit_lo = 0
 	while i <= last {

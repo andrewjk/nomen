@@ -12,6 +12,24 @@ const opts = { arch: "aarch64", audit: false } as const;
 // line names the case. Cases that need their own declarations stay as
 // ordinary tests in the regex_*.test.ts files.
 const CASES: SnippetCase[] = [
+	// ── regex: spans
+	{
+		name: "regex_spans",
+		source: `
+const re = Regex.compile("(a+)(b)?(c)")
+var spans = List<int>()
+var from = 0
+while re.spans("xaac abc", from, ref spans) {
+	for at of spans {
+		Console.write("\\{at} ")
+	}
+	Console.write("|")
+	from = spans.at_or(1, 0)
+}
+Console.write("\\{spans.length}")
+`,
+		expected: "1 4 1 3 -1 -1 3 4 |5 8 5 6 6 7 7 8 |0",
+	},
 	// ── regex: Regex test
 	// literal substring matches
 	{
