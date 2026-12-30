@@ -4,7 +4,7 @@ import build_auto_free from "./build_auto_free.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
-import { strip_outer_parens } from "./utils/build_condition.ts";
+import { record_moves_in_place, strip_outer_parens } from "./utils/build_condition.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 
@@ -42,7 +42,7 @@ export default function build_switch_node(
 		const old_return_assign = status.return_assign;
 		status.in_condition = true;
 		status.return_assign = undefined;
-		build_node(c.condition, status);
+		record_moves_in_place(status, () => build_node(c.condition, status));
 		status.return_assign = old_return_assign;
 		status.in_condition = old_in_condition;
 		let cond_code = end_code_scratch(status, saved_code);

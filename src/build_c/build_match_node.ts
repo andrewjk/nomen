@@ -20,6 +20,7 @@ import build_auto_free, { emit_enum_payload_reclaim } from "./build_auto_free.ts
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
+import { record_moves_in_place } from "./utils/build_condition.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
@@ -96,7 +97,7 @@ export default function build_match_node(
 	const match_type = node.value;
 	const saved_code = status.code;
 	status.code = "";
-	build_node(match_type, status);
+	record_moves_in_place(status, () => build_node(match_type, status));
 	const value_expr_raw = status.code;
 	status.code = saved_code;
 
