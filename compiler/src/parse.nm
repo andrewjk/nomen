@@ -1,0 +1,91 @@
+import System
+
+// Port of src/parse.ts, as far as the syntax tree. Still to come: the file
+// table and namespaces, qualified path checks, and the type checker.
+
+pub mv struct ParseResult {
+	pub var root = 0
+	pub mv errors = List<CompileError>()
+}
+
+pub mv struct ParseOptions {
+	/** Where the System library's source starts in the input, or -1. **/
+	pub var library_boundary = -1
+	pub var allow_user_raw = false
+	pub var allow_user_unsafe = false
+	pub mv embed_root = ""
+}
+
+pub func parse_source = (string source, ParseOptions options, mv out ParseResult) {
+	ast.reserve_zero()
+	var tokenized = tokenize(source, false)
+	var status = ParseStatus()
+	status.source = source.copy()
+	status.embed_root = options.embed_root.copy()
+	status.allow_user_raw = options.allow_user_raw
+	status.unsafe_boundary = if options.allow_user_unsafe -> 0 else -> options.library_boundary
+	const root = ast.new_root(0)
+	status.stack.push(root)
+	const user_length = if options.library_boundary >= 0 -> options.library_boundary else -> source.length
+	for i of 0..tokenized.tokens.length {
+		if tokenized.tokens.at_or_panic(i).unterminated {
+			add_error(
+				ref status,
+				"unterminated_string_close",
+				"Unterminated string --> close it with '\"', or start each following line with '\"' for a multiline string",
+				tokenized.tokens.at_or_panic(i).i,
+			)
+		}
+	}
+	report_runaway_block_comments(source, tokenized.block_comments, user_length, ref status)
+	status.tokens = mv tokenized.tokens swap List<Token>()
+	parse_statement(ref status)
+	if status.saw_early_exit {
+		lower_early_exits(root, ref status)
+	}
+	attach_doc_comments(root, source)
+	var result = ParseResult()
+	result.root = root
+	result.errors = mv status.errors swap List<CompileError>()
+	return result
+}
+
+func report_runaway_block_comments = (
+	string source,
+	List<BlockComment> comments,
+	int user_length,
+	ref ParseStatus status,
+) {
+	// The original searches from every comment, which is quadratic when no
+	// marker follows; comments come in order, so the last answer mostly holds
+	var marker = source.index_of("\n// file://")
+	for i of 0..comments.length {
+		const c = comments.at_or_panic(i)
+		if c.start >= user_length {
+			continue
+		}
+		if marker >= 0 && marker < c.start {
+			marker = source.index_of_from("\n// file://", c.start)
+		}
+		const runs_past = !c.closed || c.end > user_length || (marker >= 0 && marker < c.end)
+		if !runs_past {
+			continue
+		}
+		const file_end = if marker >= 0 && marker < user_length -> marker else -> user_length
+		if c.nested_at >= 0 && c.nested_at < file_end {
+			add_error(
+				ref status,
+				"unterminated_block_comment_block",
+				"Unterminated block comment --> block comments nest, and this `/*` opens an inner comment; close it with `*/` or reword it",
+				c.nested_at,
+			)
+		} else {
+			add_error(
+				ref status,
+				"unterminated_block_comment_close",
+				"Unterminated block comment --> close it with `*/`",
+				c.start,
+			)
+		}
+	}
+}

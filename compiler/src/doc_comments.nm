@@ -1,0 +1,223 @@
+import System
+
+// Port of src/doc_comments.ts.
+
+pub struct DocComment {
+	pub var int start
+	pub var int end
+}
+
+func opens_comment = (string source, int i, out bool) {
+	return char_at(source, i) == '/' && char_at(source, i + 1) == '*'
+}
+
+func extract_doc_comments = (string source, mv out List<DocComment>) {
+	var docs = List<DocComment>()
+	var i = 0
+	while i < source.length; i += 1 {
+		if opens_comment(source, i) && char_at(source, i + 2) == '*' {
+			const end = find_block_end(source, i)
+			docs.push(DocComment(i, end))
+			i = end - 1
+		}
+	}
+	return docs
+}
+
+func find_block_end = (string source, int start, out int) {
+	var depth = 0
+	for j of start..source.length {
+		if opens_comment(source, j) {
+			depth += 1
+		} else {
+			if char_at(source, j) == '*' && char_at(source, j + 1) == '/' {
+				depth -= 1
+				if depth == 0 {
+					return j + 2
+				}
+			}
+		}
+	}
+	return source.length
+}
+
+func is_space = (char c, out bool) => c.is_ascii_space() || c == '\n'
+
+/** The text of a doc comment: no delimiters, no leading `*`s, no blank ends. **/
+pub func clean_doc_comment = (string raw, mv out string) {
+	var from = 0
+	if opens_comment(raw, 0) {
+		from = 1
+		while char_at(raw, from) == '*'; from += 1 {
+		}
+	}
+	var to = raw.length
+	while to > from && is_space(char_at(raw, to - 1)); to -= 1 {
+	}
+	if char_at(raw, to - 1) == '/' && to - 2 >= from && char_at(raw, to - 2) == '*' {
+		to -= 1
+		while to > from && char_at(raw, to - 1) == '*'; to -= 1 {
+		}
+	} else {
+		to = raw.length
+	}
+	var body = StringBuilder()
+	var i = from
+	var line_start = true
+	while i < to {
+		if line_start {
+			line_start = false
+			var k = i
+			while k < to && is_space(char_at(raw, k)) && char_at(raw, k) != '\n'; k += 1 {
+			}
+			if k < to && char_at(raw, k) == '*' {
+				i = if char_at(raw, k + 1) == ' ' -> k + 2 else -> k + 1
+				continue
+			}
+		}
+		line_start = char_at(raw, i) == '\n'
+		body.append_char(char_at(raw, i))
+		i += 1
+	}
+	return body.to_string().trim()
+}
+
+pub func attach_doc_comments = (int root, string source) {
+	const docs = extract_doc_comments(source)
+	if docs.length == 0 {
+		return
+	}
+	for i of 0..ast.node(root).statements.length {
+		attach_to(ast.node(root).statements.at_or_panic(i), source, docs)
+	}
+}
+
+/** The doc comment right before `start`, cleaned, or "". **/
+func doc_before = (string source, List<DocComment> docs, int start, mv out string) {
+	var lo = 0
+	var hi = docs.length
+	while lo < hi {
+		const mid = (lo + hi) / 2
+		if docs.at_or_panic(mid).end <= start {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo == 0 {
+		return ""
+	}
+	const from = docs.at_or_panic(lo - 1).start
+	const end = docs.at_or_panic(lo - 1).end
+	if !is_declaration_prefix(source, end, start) {
+		return ""
+	}
+	return clean_doc_comment(source.substring(from, end))
+}
+
+func is_declaration_modifier = (string word, out bool) {
+	return match word {
+		case "pub", "internal", "mv", "inline", "unsafe" -> true
+		case "async", "foreign", "readonly", "checked" -> true
+		case _ -> false
+	}
+}
+
+/**
+ * Whether only modifiers, attributes and line comments lie between `from` and
+ * `to`. Stops at the first other word: after the last doc comment of a long
+ * program, `from` stays put while `to` goes on to the end.
+ **/
+func is_declaration_prefix = (string source, int from, int to, out bool) {
+	var i = from
+	while i < to {
+		const c = char_at(source, i)
+		const next = char_at(source, i + 1)
+		switch {
+			case is_space(c) {
+				i += 1
+			}
+			case c == '/' && next == '/' {
+				while i < to && char_at(source, i) != '\n'; i += 1 {
+				}
+			}
+			case c == '@' && is_name_char(next) {
+				i = skip_attribute(source, i + 1, to)
+			}
+			case _ {
+				const word = i
+				while i < to && !is_space(char_at(source, i)); i += 1 {
+				}
+				if !is_declaration_modifier(source.substring(word, i)) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+/** The end of an attribute whose name starts at `from`, arguments included. **/
+func skip_attribute = (string text, int from, int to, out int) {
+	var i = from
+	while is_name_char(char_at(text, i)); i += 1 {
+	}
+	if char_at(text, i) != '(' {
+		return i
+	}
+	const close = text.index_of_from(")", i)
+	return if close >= 0 && close < to -> close + 1 else -> i
+}
+
+func attach_to_node = (int node, string source, List<DocComment> docs) {
+	const doc = doc_before(source, docs, ast.node(node).start)
+	if doc != "" {
+		ast.node(node).doc = mv doc
+	}
+}
+
+func attach_to_members = (List<int> functions, List<int> fields, string source, List<DocComment> docs) {
+	for i of 0..functions.length {
+		attach_to_node(functions.at_or_panic(i), source, docs)
+	}
+	for i of 0..fields.length {
+		attach_to_node(fields.at_or_panic(i), source, docs)
+	}
+}
+
+func attach_to = (int node, string source, List<DocComment> docs) {
+	match ast.node(node).node_type {
+		case .struct {
+			attach_to_node(node, source, docs)
+			const functions = ast.struct(node).functions.copy()
+			attach_to_members(functions, ast.struct(node).fields.copy(), source, docs)
+		}
+		case .trait {
+			attach_to_node(node, source, docs)
+			const functions = ast.trait(node).functions.copy()
+			attach_to_members(functions, ast.trait(node).fields.copy(), source, docs)
+		}
+		case .enum {
+			attach_to_node(node, source, docs)
+			var cases = copy_enum_cases(ast.enum(node).cases.copy())
+			for i of 0..cases.length {
+				ref one = cases.at(i)
+				one.doc = doc_before(source, docs, one.start)
+			}
+			ast.enum(node).cases = mv cases
+		}
+		case .bitset {
+			attach_to_node(node, source, docs)
+			var case_info = copy_case_infos(ast.bitset(node).case_info)
+			for i of 0..case_info.length {
+				ref one = case_info.at(i)
+				one.doc = doc_before(source, docs, one.start)
+			}
+			ast.bitset(node).case_info = mv case_info
+		}
+		case .func, .declare {
+			attach_to_node(node, source, docs)
+		}
+		case _ {}
+	}
+}

@@ -1,0 +1,82 @@
+import System
+
+// Port of src/types/ParseStatus.ts, src/types/CompileError.ts, src/add_error.ts
+// and src/keywords.ts.
+
+pub mv struct CompileError {
+	pub mv string code
+	pub mv string message
+	pub var int start
+}
+
+/** A `>>` token split in two by a speculative parse, to put back if it fails. **/
+pub mv struct JournalEntry {
+	pub var int idx
+	pub mv string value
+}
+
+pub mv struct QualifiedPath {
+	pub mv segments = List<string>()
+	pub var start = 0
+}
+
+pub mv struct ParseStatus {
+	pub mv tokens = List<Token>()
+	pub mv source = ""
+	pub var i = 0
+	/** Set when an early exit (`x ?? return`) was parsed, to be lowered. **/
+	pub var saw_early_exit = false
+	/** The nodes being parsed, outermost first. **/
+	pub mv stack = List<int>()
+	pub mv qualified_paths = List<QualifiedPath>()
+	/** Where the System library's source starts, or -1 without one. **/
+	pub var unsafe_boundary = -1
+	pub var allow_user_raw = false
+	pub mv embed_root = ""
+	pub mv errors = List<CompileError>()
+	/** Whether token changes are being recorded, and the record. **/
+	pub var journaling = false
+	pub mv value_journal = List<JournalEntry>()
+	pub mv pending_attributes = List<AttributeMeta>()
+	pub var has_pending_attributes = false
+	/**
+	 * Set when a position past the last token was asked for. The original
+	 * throws there; speculative parsing catches that and backs out.
+	 **/
+	pub var ran_out = false
+	pub var tuple_destructure_counter = 0
+	pub var exit_counter = 0
+}
+
+pub func add_error = (ref ParseStatus status, string code, string message, int start) {
+	status.errors.push(CompileError(code.copy(), message.copy(), start))
+}
+
+pub func truncate_errors = (ref ParseStatus status, int length) {
+	while status.errors.length > length {
+		status.errors.pop()
+	}
+}
+
+/** RESERVED_WORDS: every word that cannot be used as a declared name. **/
+pub func is_reserved_word = (string word, out bool) {
+	return match word {
+		case "pub", "private", "internal", "readonly", "struct", "class", "trait" -> true
+		case "enum", "error", "bitset", "extend", "func", "var", "const", "mv" -> true
+		case "ref", "out", "view", "import", "return", "if", "else", "switch" -> true
+		case "match", "try", "catch", "case", "for", "of", "while", "break" -> true
+		case "continue", "async", "panic", "todo", "let", "as", "swap" -> true
+		case "foreign", "unsafe", "true", "false", "null", "self" -> true
+		case _ -> false
+	}
+}
+
+/** built_in_types.includes(name) **/
+pub func is_built_in_type = (string name, out bool) {
+	return match name {
+		case "bool", "int", "uint", "int8", "uint8", "int16", "uint16", "int32" -> true
+		case "uint32", "int64", "uint64", "float", "float32", "float64" -> true
+		case "char", "string", "func" -> true
+		case _ -> false
+	}
+}

@@ -1,0 +1,123 @@
+import System
+
+// Port of src/parse/utils/consume_comptime_name.ts.
+
+func splice_error = (ref ParseStatus status, int start) {
+	add_error(
+		ref status,
+		"invalid_name_splice",
+		"a '#' name splice is '#{dotted.path}' — e.g. #{field.name}",
+		start,
+	)
+}
+
+/**
+ * A `#{dotted.path}` name splice, as its template text. Check
+ * `comptime_name_ahead` first: the original returns `undefined` when there is
+ * no splice here, and this returns "" for both that and a broken one.
+ **/
+pub func consume_comptime_name = (ref ParseStatus status, mv out string) {
+	const start = get_index(ref status)
+	var template = StringBuilder()
+	if comptime_prefix_ahead(status) {
+		template.append_string_view(consume(ref status))
+	}
+	var saw_splice = false
+	// End offset of the last consumed template piece
+	var last_end = -1
+	while current_is(status, "#") {
+		const hash_start = token_start(status, 0)
+		// Further splices must be glued
+		if saw_splice && hash_start != last_end {
+			break
+		}
+		skip(ref status)
+		if !current_is(status, "{") || token_start(status, 0) != hash_start + 1 {
+			splice_error(ref status, hash_start)
+			return ""
+		}
+		skip(ref status)
+		const path = consume_comptime_name_path(ref status)
+		if !expect("}", ref status) {
+			return template.to_string()
+		}
+		last_end = token_end(status, -1)
+		template.append_char('#')
+		template.append_char('{')
+		template.append_string_view(path)
+		template.append_char('}')
+		saw_splice = true
+		const next = peek_current(status)
+		if !is_identifier(next) || token_start(status, 0) != last_end {
+			break
+		}
+		template.append_string_view(next)
+		last_end = token_end(status, 0)
+		skip(ref status)
+	}
+	if !saw_splice {
+		splice_error(ref status, start)
+		return ""
+	}
+	return template.to_string()
+}
+
+/** Whether `consume_comptime_name` would find something to consume. **/
+pub func comptime_name_ahead = (ParseStatus status, out bool) {
+	return current_is(status, "#") || comptime_prefix_ahead(status)
+}
+
+pub func comptime_splice_ahead = (ParseStatus status, out bool) {
+	if current_is(status, "#") && next_is(status, "{") {
+		return token_start(status, 1) == token_start(status, 0) + 1
+	}
+	return comptime_prefix_ahead(status)
+}
+
+pub func consume_comptime_name_path = (ref ParseStatus status, mv out string) {
+	if !is_identifier(peek_current(status)) {
+		splice_error(ref status, get_index(ref status))
+		return ""
+	}
+	var path = StringBuilder()
+	path.append_string_view(consume_comptime_name_segment(ref status))
+	while accept(".", ref status) {
+		if !is_identifier(peek_current(status)) {
+			splice_error(ref status, get_index(ref status))
+			return path.to_string()
+		}
+		path.append_char('.')
+		path.append_string_view(consume_comptime_name_segment(ref status))
+	}
+	return path.to_string()
+}
+
+func consume_comptime_name_segment = (ref ParseStatus status, mv out string) {
+	var segment = StringBuilder()
+	segment.append_string_view(consume(ref status))
+	while accept("[", ref status) {
+		const index = peek_current(status)
+		if !is_digits(index) {
+			splice_error(ref status, get_index(ref status))
+			return segment.to_string()
+		}
+		skip(ref status)
+		if !expect("]", ref status) {
+			return segment.to_string()
+		}
+		segment.append_char('[')
+		segment.append_string_view(index)
+		segment.append_char(']')
+	}
+	return segment.to_string()
+}
+
+pub func comptime_prefix_ahead = (ParseStatus status, out bool) {
+	if !next_is(status, "#") || !token_is(status, 2, "{") {
+		return false
+	}
+	if token_start(status, 1) != token_end(status, 0) {
+		return false
+	}
+	return token_start(status, 2) == token_start(status, 1) + 1 && is_identifier(peek_current(status))
+}

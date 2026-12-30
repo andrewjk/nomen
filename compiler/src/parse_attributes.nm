@@ -1,0 +1,218 @@
+import System
+import System::IO
+
+// Port of src/parse/utils/parse_attributes.ts and parse_embed_file.ts.
+
+/** /^-?\d+$/, or with `fraction` /^-?\d+\.\d+$/ **/
+func is_plain_number = (string text, bool fraction, out bool) {
+	const from = if char_at(text, 0) == '-' -> 1 else -> 0
+	const middle = digits_from(text, from)
+	if middle == from {
+		return false
+	}
+	if !fraction {
+		return middle == text.length
+	}
+	return char_at(text, middle) == '.' &&
+		middle + 1 < text.length &&
+		digits_from(text, middle + 1) == text.length
+}
+
+/** The kind of literal `text` is, or "". **/
+func attribute_value_kind = (string text, mv out string) {
+	return switch {
+		case text.length >= 2 && is_quoted(text, '"') -> "string"
+		case is_plain_number(text, false) -> "int"
+		case is_plain_number(text, true) -> "float"
+		case text == "true" || text == "false" -> "bool"
+		case _ -> ""
+	}
+}
+
+func parse_attribute_value = (ref ParseStatus status, ref AttributeMeta attr) {
+	const start = get_index(ref status)
+	if at_end(status) || current_is(status, ")") {
+		add_error(
+			ref status,
+			"expected_attribute_value",
+			"Expected an attribute value (string, int, float or bool literal)",
+			start,
+		)
+		return
+	}
+	const text = consume(ref status)
+	const kind = attribute_value_kind(text)
+	if kind == "" {
+		add_error(
+			ref status,
+			"attribute_arguments_comptime",
+			"Attribute arguments must be comptime literals (string, int, float or bool)",
+			start,
+		)
+	} else {
+		var value = AttributeValue()
+		value.text = if kind == "string" -> text.substring(1, text.length - 1) else -> text.copy()
+		value.kind = mv kind
+		value.start = start
+		attr.values.push(mv value)
+	}
+	if accept(",", ref status) {
+		add_error(
+			ref status,
+			"one_value_per_attribute",
+			"One value per attribute — repeat the attribute for more values",
+			get_index(ref status),
+		)
+	}
+}
+
+func has_attribute = (List<AttributeMeta> attrs, string name, out bool) {
+	for i of 0..attrs.length {
+		if attrs.at_or_panic(i).name == name {
+			return true
+		}
+	}
+	return false
+}
+
+pub func parse_attributes = (ref ParseStatus status, mv out List<AttributeMeta>) {
+	var attrs = List<AttributeMeta>()
+	while current_is(status, "@") {
+		const start = get_index(ref status)
+		skip(ref status)
+		if !is_identifier(peek_current(status)) {
+			add_error(
+				ref status,
+				"expected_attribute_name",
+				"Expected attribute name after @",
+				get_index(ref status),
+			)
+			break
+		}
+		var attr = AttributeMeta()
+		attr.name = consume(ref status)
+		attr.start = start
+		if accept("(", ref status) {
+			parse_attribute_value(ref status, ref attr)
+			expect(")", ref status)
+		}
+		if has_attribute(attrs, attr.name) {
+			add_error(
+				ref status,
+				"attribute_repeated",
+				"Attribute '@\{attr.name}' repeated — repeats are not supported (attr/has_attr read the first)",
+				start,
+			)
+		}
+		attrs.push(mv attr)
+		if !accept(",", ref status) {
+			break
+		}
+	}
+	return attrs
+}
+
+pub func attributes_target_allowed = (string token, out bool) {
+	return match token {
+		case "pub", "private", "internal", "mv", "struct", "class", "trait", "func" -> true
+		case "inline", "foreign", "const", "var", "view", "ref", "readonly" -> true
+		case _ -> false
+	}
+}
+
+pub func take_attributes = (ref ParseStatus status, mv out List<AttributeMeta>) {
+	const attrs = copy_attribute_metas(status.pending_attributes)
+	status.pending_attributes = List<AttributeMeta>()
+	status.has_pending_attributes = false
+	return attrs
+}
+
+pub func parse_embed_file = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	skip(ref status)
+	const name = consume(ref status)
+	if name != "embed_file" {
+		add_error(
+			ref status,
+			"unknown_compiler_directive",
+			"Unknown compiler directive '#\{name}' — did you mean '#embed_file'?",
+			start,
+		)
+		return new_value(start, "\"\"")
+	}
+	if !expect("(", ref status) {
+		return new_value(start, "\"\"")
+	}
+	const path_token = peek_current(status)
+	if char_at(path_token, 0) != '"' {
+		add_error(
+			ref status,
+			"expected_string_literal",
+			"Expected a string literal path in #embed_file",
+			start,
+		)
+		return new_value(start, "\"\"")
+	}
+	status.i += 1
+	const rel_path = path_token.substring(1, path_token.length - 1)
+	if !expect(")", ref status) {
+		return new_value(start, "\"\"")
+	}
+	if rel_path == "" {
+		add_error(ref status, "embed_file_path_empty", "#embed_file path is empty", start)
+		return new_value(start, "\"\"")
+	}
+	const full = if char_at(rel_path, 0) == '/' -> rel_path.copy() else -> "\{status.embed_root}/\{rel_path}"
+	match File.read_all(full) {
+		case .ok(content) {
+			return new_value(start, escape_embedded_bytes(content))
+		}
+		case .fail(e) {
+			add_error(
+				ref status,
+				"embed_file_not_read",
+				"#embed_file could not read '\{rel_path}' (resolved '\{full}')",
+				start,
+			)
+		}
+	}
+	return new_value(start, "\"\"")
+}
+
+/** `content` as a quoted literal, with every byte that needs it escaped. **/
+func escape_embedded_bytes = (string content, mv out string) {
+	var out_ = StringBuilder()
+	out_.append_char('"')
+	for i of 0..content.length {
+		const c = char_at(content, i)
+		const byte = content.char_code_at_or_panic(i)
+		switch {
+			case c == '\\' {
+				out_.append("\\\\")
+			}
+			case c == '"' {
+				out_.append("\\\"")
+			}
+			case c == '\n' {
+				out_.append("\\n")
+			}
+			case c == '\r' {
+				out_.append("\\r")
+			}
+			case c == '\t' {
+				out_.append("\\t")
+			}
+			case byte < 32 || byte >= 127 {
+				out_.append_char('\\')
+				out_.append_int(byte / 64)
+				out_.append_int(byte / 8 % 8)
+				out_.append_int(byte % 8)
+			}
+			case _ {
+				out_.append_char(c)
+			}
+		}
+	}
+	out_.append_char('"')
+	return out_.to_string()
+}

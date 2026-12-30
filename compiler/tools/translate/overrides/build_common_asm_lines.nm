@@ -1,0 +1,5 @@
+/** Drop the lines kept from the last text split. **/
+pub func forget_lines = () {
+	cached_code = NO_STR.copy()
+	cached_lines = 0
+}

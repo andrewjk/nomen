@@ -1,0 +1,11 @@
+// (The text so far is moved out and back: it may be the whole program's.)
+pub func begin_code_scratch = (int status, out string) {
+	const saved = mv status_pool.edit(status).code swap ""
+	return saved
+}
+
+pub func end_code_scratch = (int status, mv string saved, out string) {
+	const scratch = mv status_pool.edit(status).code swap ""
+	status_pool.edit(status).code = mv saved
+	return scratch
+}

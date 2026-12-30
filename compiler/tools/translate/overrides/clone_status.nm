@@ -1,0 +1,165 @@
+/**
+ * The copies of a status that are being used, newest last: each is made for
+ * a part of the program (a branch, a loop, a function) and is done with when
+ * the function checking that part returns. All that lasts is what the enclosing
+ * status took from it.
+ **/
+var List<int> clones = List<int>()
+var List<int> clone_kinds = List<int>()
+const CLONED_STATUS = 0
+const CLONED_VALUES = 1
+const CLONED_LIST = 2
+const CLONED_FRAME = 3
+const CLONED_OUTER_FRAME = 4
+
+pub func clones_made = (out int) => clones.length
+
+/** What was cloned since `from`, to free once this goes. **/
+pub mv struct Clones {
+	pub var int from
+
+	func #destroy = (self) {
+		while clones.length > self.from {
+			finished.push(clones.pop())
+			finished_kinds.push(if clone_kinds.length > 0 -> clone_kinds.pop() else -> CLONED_STATUS)
+		}
+	}
+}
+
+func note_clone = (int id, int kind, out int) {
+	release_finished()
+	clones.push(id)
+	clone_kinds.push(kind)
+	return id
+}
+
+/** A loop's copies of the values it starts with. **/
+pub func own_values = (int values, out int) => note_clone(values, CLONED_VALUES)
+
+/** The statuses a loop's `continue`s, or its `break`s, leave with, which go when the loop does. **/
+pub func own_continues = (int list, out int) => note_clone(list, CLONED_LIST)
+
+/** What a loop notes about borrows, which goes when the loop does. **/
+pub func own_frame = (int frame, bool is_outermost, out int) => note_clone(frame, if is_outermost -> CLONED_OUTER_FRAME else -> CLONED_FRAME)
+
+/** What a status knew about borrows, for the function that asks. **/
+pub func own_state = (int status, out int) => note_clone(status, CLONED_STATUS)
+
+/** `status` was just cloned, and goes in a loop's list of them. **/
+pub func leave_to_loop = (int status, out int) {
+	if clones.length > 0 && clone_kinds.length > 0 {
+		const gone = clones.pop()
+		const kind = clone_kinds.pop()
+	}
+	return status
+}
+
+// The clones that are done. The next one frees them, not the destructor: a
+// call may run any destructor, so one that changed the pool of values would end
+// every borrow from it at every call.
+var List<int> finished = List<int>()
+var List<int> finished_kinds = List<int>()
+
+pub func release_finished = () {
+	while finished.length > 0 {
+		const id = finished.pop()
+		const kind = if finished_kinds.length > 0 -> finished_kinds.pop() else -> CLONED_STATUS
+		switch {
+			case kind == CLONED_STATUS {
+				release_clone(id)
+			}
+			case kind == CLONED_VALUES {
+				release_values(id)
+			}
+			case kind == CLONED_LIST {
+				release_clones(id)
+			}
+			case kind == CLONED_FRAME {
+				release_frame(id, false)
+			}
+			case kind == CLONED_OUTER_FRAME {
+				release_frame(id, true)
+			}
+		}
+	}
+}
+
+func release_clones = (int list) {
+	for i of 0..ints.length(list) {
+		release_clone(ints.at(list, i))
+	}
+	ints.release(list)
+}
+
+// Each loop around an invalidation notes it, with the same function: it goes with the outermost.
+func release_frame = (int frame, bool is_outermost) {
+	const int list = loop_borrows_pool.at(frame).invalidations
+	for i of 0..ints.length(list) {
+		const id = ints.at(list, i)
+		if is_outermost {
+			release_held(at_owner_hits_rec_pool.at(id).hits)
+		}
+		if !is_poisoned() {
+			at_owner_hits_rec_pool.release(id)
+		}
+	}
+	ints.release(list)
+	release_clones(loop_borrows_pool.at(frame).continued)
+	release_clones(loop_borrows_pool.at(frame).broke)
+}
+
+// Not its traits, enums and bitsets: a generic's methods wait with those.
+func release_clone = (int status) {
+	release_values(status_pool.at(status).values)
+	strs.release(status_pool.at(status).with_targets)
+	dicts.release(status_pool.at(status).null_paths)
+	dicts.release(status_pool.at(status).moved_variables)
+	dicts.release(status_pool.at(status).invalidated_view_structs)
+	dicts.release(status_pool.at(status).invalidated_view_fields)
+	ints.release(status_pool.at(status).nursery_scope_depths)
+	ints.release(status_pool.at(status).nursery_frozen_roots)
+	ints.release(status_pool.at(status).iterated_containers)
+	release_status(status)
+}
+
+pub func release_status = (int status) {
+	if is_poisoned() {
+		status_pool.edit(status).values = 0x7FFFFFFF
+		status_pool.edit(status).stack = 0x7FFFFFFF
+		status_pool.edit(status).structs = 0x7FFFFFFF
+		return
+	}
+	status_pool.release(status)
+}
+
+func release_values = (int values) {
+	for i of 0..ints.length(values) {
+		release_stack_value(ints.at(values, i))
+	}
+	ints.release(values)
+}
+
+pub func release_stack_value = (int id) {
+	if id != 0 && is_poisoned() {
+		stack_value_pool.edit(id).type_ = 0x7FFFFFFF
+		stack_value_pool.edit(id).more_borrows = 0x7FFFFFFF
+		return
+	}
+	stack_value_pool.release(id)
+}
+
+var List<int> brief_values = List<int>()
+
+/** A value for the call or `return` being checked, which goes with the declaration that is in. **/
+pub func brief_value = (int id, out int) {
+	brief_values.push(id)
+	return id
+}
+
+pub func brief_values_made = (out int) => brief_values.length
+
+pub func free_brief_values = (int count) {
+	while brief_values.length > count {
+		release_stack_value(brief_values.pop())
+	}
+}
