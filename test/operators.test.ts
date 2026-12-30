@@ -292,3 +292,32 @@ const p3 = p1 + 5
 		expect(parsed.errors).toEqual(expected);
 	});
 });
+
+test("a call that returns nothing on either side of an operator", () => {
+	const input = `func quiet = (int n) {
+}
+func left = (int n, out bool) {
+	return quiet(n) > 3
+}
+func right = (int n, out bool) {
+	return 3 < quiet(n)
+}
+pub func main = () {
+	left(1)
+	right(1)
+}`;
+	const message = "Type mismatch in operation: unknown value ? (expected int)";
+	expect(parse(input).errors).toEqual([
+		test_error(input, message, 4, 9),
+		test_error(input, message, 7, 13),
+	]);
+});
+
+test("a call to a function further on, whose return type is inferred", () => {
+	const input = `pub func main = () {
+	const same = add(2, 2) == 4
+	const less = add(2, 2) < 5
+}
+func add = (int a, int b) => a + b`;
+	expect(parse(input).errors).toEqual([]);
+});

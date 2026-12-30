@@ -664,6 +664,17 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	}
 
 	const right_type = type_from_value_node(op.right_value, status);
+	if (gives_nothing(op.left_value)) {
+		check_type_and_value_match(
+			right_type,
+			new Type(""),
+			"?",
+			status,
+			op.left_value.start,
+			"operation",
+		);
+		return false;
+	}
 	// The fallback's temporaries are built only when it runs. (An array or a
 	// view fallback is borrowed past the operator, so its temps must outlive it.)
 	if (op.op === "??" && !right_type.is_array && !right_type.is_view) {
@@ -2229,6 +2240,16 @@ function is_pure_operand(node: BaseNode): boolean {
 		}
 	}
 	return false;
+}
+
+/** A call to a function that returns nothing. (What an unannotated `=>` function
+ * further on returns isn't known yet.) */
+function gives_nothing(node: BaseNode): boolean {
+	const call = node.node_type === "access" ? (node as AccessNode).access : node;
+	if (call.node_type !== "func_call" && call.node_type !== "access_func") return false;
+	const func = (call as FunctionCallNode | AccessFunctionCallNode).resolved_function;
+	if (!func || func.is_arrow_body) return false;
+	return !func.return_type.name || func.return_type.name === "void";
 }
 
 /**
