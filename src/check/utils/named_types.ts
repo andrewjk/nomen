@@ -539,6 +539,8 @@ class Expander {
 		type.qualifier = undefined;
 		type.named_type = named.node.name;
 		this.seen.add(type);
+		// (Its declaration was wrong, which has been reported.)
+		if (!named.terms.length) return constraint;
 		const full = constraint_for(named.terms, name, start);
 		return constraint ? new OperationNode(constraint.start, "&&", full, constraint) : full;
 	}

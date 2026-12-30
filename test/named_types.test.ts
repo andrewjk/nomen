@@ -548,6 +548,16 @@ describe("declaring a named type", () => {
 		expect(codes(source)).toContain(code);
 	});
 
+	test.each([
+		["a parameter", "func f = (Bad b) {\n}"],
+		["a result", "func f = (out Bad) {\n\treturn 1\n}"],
+		["a field", "struct S {\n\tvar Bad b\n}"],
+		["a variable", "func f = () {\n\tconst Bad b = 1\n}"],
+	])("one declared wrongly, used as %s, is reported once", (_, source) => {
+		const bad = "type Bad = int: self > 3 && self < 3";
+		expect(codes(`${bad}\n${source}`)).toEqual(["named_type_has_no_values"]);
+	});
+
 	test("a constant may be a limit", () => {
 		expect(errors("const TOP = 10\ntype A = int: self >= -5 && self < TOP * 2")).toEqual([]);
 	});
