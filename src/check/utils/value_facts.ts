@@ -169,14 +169,18 @@ export default function value_facts(
 			if (base_name) {
 				const decl = status.values.findLast((v) => v.name === base_name);
 				if (decl) {
+					// (What the variable's own entry has may be about another of its fields.)
+					const known = base_path?.includes(".")
+						? facts_of_path(decl.path_bounds?.get(base_path))
+						: decl;
 					// `i >= 0` carries to `i + 1` only if the sum can't wrap
 					// round to a negative, nor `i < n` to `i - 1` the other way.
 					const sign = pop.op as "+" | "-";
 					const fits_up = stays_in_range("up", sign, pop.left_value, pop.right_value, status);
 					const fits_down = stays_in_range("down", sign, pop.left_value, pop.right_value, status);
 					const shift = (exprs?: string[]) => exprs?.map((e) => shift_offset_expr(e, c));
-					range_lower = decl.range_lower !== undefined ? decl.range_lower + c : undefined;
-					range_upper = decl.range_upper !== undefined ? decl.range_upper + c : undefined;
+					range_lower = known.range_lower !== undefined ? known.range_lower + c : undefined;
+					range_upper = known.range_upper !== undefined ? known.range_upper + c : undefined;
 					if (offset_token) {
 						// The NUMERIC ranges computed above describe the BARE
 						// base variable; the arg is `base + d` — transferring
@@ -191,10 +195,10 @@ export default function value_facts(
 						// needs d's MAXIMUM — unprovable here — dropped.
 						range_upper = undefined;
 						range_lower = undefined;
-						if (offset_token_sign > 0 && decl.range_lower !== undefined && fits_up) {
+						if (offset_token_sign > 0 && known.range_lower !== undefined && fits_up) {
 							const tok_decl = status.values.findLast((v) => v.name === offset_token);
 							if (tok_decl?.range_lower !== undefined && tok_decl.range_lower >= 0) {
-								range_lower = decl.range_lower;
+								range_lower = known.range_lower;
 							}
 						}
 						// Token cancellation: keep only facts whose trailing
@@ -214,22 +218,22 @@ export default function value_facts(
 							}
 							return out.length > 0 ? out : undefined;
 						};
-						upper_bound_exprs = cancel(decl.upper_bound_exprs);
-						lower_bound_exprs = cancel(decl.lower_bound_exprs);
-						upper_bound_inclusive_exprs = cancel(decl.upper_bound_inclusive_exprs);
-						lower_bound_inclusive_exprs = cancel(decl.lower_bound_inclusive_exprs);
+						upper_bound_exprs = cancel(known.upper_bound_exprs);
+						lower_bound_exprs = cancel(known.lower_bound_exprs);
+						upper_bound_inclusive_exprs = cancel(known.upper_bound_inclusive_exprs);
+						lower_bound_inclusive_exprs = cancel(known.lower_bound_inclusive_exprs);
 						upper_bound_expr = undefined;
 						lower_bound_expr = undefined;
 					} else {
-						upper_bound_exprs = shift(decl.upper_bound_exprs);
-						lower_bound_exprs = shift(decl.lower_bound_exprs);
-						upper_bound_inclusive_exprs = shift(decl.upper_bound_inclusive_exprs);
-						lower_bound_inclusive_exprs = shift(decl.lower_bound_inclusive_exprs);
-						upper_bound_expr = decl.upper_bound_expr
-							? shift_offset_expr(decl.upper_bound_expr, c)
+						upper_bound_exprs = shift(known.upper_bound_exprs);
+						lower_bound_exprs = shift(known.lower_bound_exprs);
+						upper_bound_inclusive_exprs = shift(known.upper_bound_inclusive_exprs);
+						lower_bound_inclusive_exprs = shift(known.lower_bound_inclusive_exprs);
+						upper_bound_expr = known.upper_bound_expr
+							? shift_offset_expr(known.upper_bound_expr, c)
 							: undefined;
-						lower_bound_expr = decl.lower_bound_expr
-							? shift_offset_expr(decl.lower_bound_expr, c)
+						lower_bound_expr = known.lower_bound_expr
+							? shift_offset_expr(known.lower_bound_expr, c)
 							: undefined;
 					}
 					if (!fits_up) {
@@ -470,6 +474,43 @@ export function record_field_facts(target: BaseNode, value: BaseNode, status: Ch
 		range_upper: exact === undefined ? facts.range_upper : exact + 1,
 	});
 	decl.path_bounds = map;
+}
+
+/**
+ * The variable called `name`, or for a path (`r.pos`) the one it starts from, with the
+ * bounds of that path. The variable's own may be about another of its fields.
+ */
+export function find_with_bounds(name: string, status: CheckStatus): StackValue | undefined {
+	const value = status.values.findLast((v) => v.name === name);
+	if (value || !name.includes(".")) return value;
+	const root = status.values.findLast((v) => v.name === name.split(".")[0]);
+	return root && { ...root, ...facts_of_path(root.path_bounds?.get(name)) };
+}
+
+/** A path's facts, named as a variable's are. */
+function facts_of_path(
+	facts: PathBounds | undefined,
+): Pick<
+	StackValue,
+	| "range_lower"
+	| "range_upper"
+	| "upper_bound_expr"
+	| "lower_bound_expr"
+	| "upper_bound_exprs"
+	| "lower_bound_exprs"
+	| "upper_bound_inclusive_exprs"
+	| "lower_bound_inclusive_exprs"
+> {
+	return {
+		range_lower: facts?.range_lower,
+		range_upper: facts?.range_upper,
+		upper_bound_expr: undefined,
+		lower_bound_expr: undefined,
+		upper_bound_exprs: facts?.upper,
+		lower_bound_exprs: facts?.lower,
+		upper_bound_inclusive_exprs: facts?.upper_inclusive,
+		lower_bound_inclusive_exprs: facts?.lower_inclusive,
+	};
 }
 
 /**

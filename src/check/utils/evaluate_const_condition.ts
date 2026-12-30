@@ -22,6 +22,7 @@ import {
 import { offset_stays_in_range, result_fits, subtracted_range } from "./overflow.ts";
 import { is_class_type } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
+import { find_with_bounds } from "./value_facts.ts";
 
 /**
  * Parse a bound expression string of the form `name`, `name + c`, or
@@ -320,13 +321,7 @@ function evaluate_operation(
 
 			let left_decl: ReturnType<typeof status.values.findLast> | undefined;
 			if (left_var) {
-				left_decl = status.values.findLast((v) => v.name === left_var);
-				// For dotted names like "self.length", bounds are stored on the base
-				// variable "self" with key "self.length" in upper_bound_exprs.
-				if (!left_decl && left_var.includes(".")) {
-					const base = left_var.split(".")[0];
-					left_decl = status.values.findLast((v) => v.name === base);
-				}
+				left_decl = find_with_bounds(left_var, status);
 				const right_str = equal_path ?? expr_to_string(op.right_value, status);
 				// When the left operand carries a constant offset (e.g. `at(i + 1)`
 				// checks `i + 1 < len`), shift the target by the same offset so we
@@ -848,11 +843,7 @@ function evaluate_operation(
 			return undefined;
 		};
 		const lookup = (var_name: string) => {
-			let decl = status.values.findLast((v) => v.name === var_name);
-			if (!decl && var_name.includes(".")) {
-				decl = status.values.findLast((v) => v.name === var_name.split(".")[0]);
-			}
-			return decl;
+			return find_with_bounds(var_name, status);
 		};
 
 		const left_var = resolve_var(op.left_value);
@@ -1055,15 +1046,8 @@ function evaluate_operation(
 			var_name = expr_to_string(left, status);
 		}
 		if (!var_name) return undefined;
-		let vdecl = status.values.findLast((v) => v.name === var_name);
-		// Dotted left (`ships.length > 0`): the interval machinery resolves the
-		// PATH (numeric_interval consults the path's exact facts), so fall
-		// back to the base declaration — this is what lets a param contract
-		// like `ships.length > 0` verify at the call site against the caller's
-		// exact length.
-		if (!vdecl && var_name.includes(".")) {
-			vdecl = status.values.findLast((v) => v.name === var_name.split(".")[0]);
-		}
+		// (For a path, `numeric_interval` below knows its exact value, if it has one.)
+		const vdecl = find_with_bounds(var_name, status);
 		if (!vdecl) return undefined;
 
 		// Resolve the variable's interval, allowing PARTIAL (half-open) ranges:

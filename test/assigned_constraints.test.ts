@@ -610,6 +610,36 @@ struct Range {
 	});
 });
 
+test("a bound on one field isn't one on another", () => {
+	const pair = (body: string): string[] =>
+		errors_of(`
+struct Pair {
+	var int i
+	var int j
+}
+func f = (Pair s, ref List<int> xs, List<int> ys, int b, out int) {
+	${body}
+	return 0
+}`);
+	const AT = "Parameter constraint cannot be verified: i";
+	const at = (guard: string, index: string) => pair(`if ${guard} { return xs.at(${index}) }`);
+	expect(at("s.i >= 1 && s.j <= b && b < xs.length", "b")).toEqual([AT]);
+	expect(at("s.j >= 1 && s.j <= b && b < xs.length", "b")).toEqual([]);
+	expect(at("s.i < xs.length && s.j >= 1", "s.j - 1")).toEqual([AT]);
+	expect(at("s.j < xs.length && s.j >= 1", "s.j - 1")).toEqual([]);
+	expect(pair("if s.i > 0 { return 10 / s.j }")).toHaveLength(1);
+	expect(pair("if s.j > 0 { return 10 / s.j }")).toEqual([]);
+	// The same from what a constructor was given.
+	expect(pair("const p = Pair(1, b)\nif b < xs.length { return xs.at(b) }")).toEqual([AT]);
+	expect(
+		pair(`const p = Pair(1, b)
+if p.j >= 4 && p.j - 4 < ys.length {
+	xs.clear()
+	return xs.at(p.j - 4)
+}`),
+	).toEqual([AT]);
+});
+
 describe("a constraint on part of a field", () => {
 	const part = (body: string) =>
 		errors_of(`

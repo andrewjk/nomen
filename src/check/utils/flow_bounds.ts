@@ -739,7 +739,9 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 	// `Y > X >= xlo`, so `Y >= xlo + 1` (integers). This lets a loop like
 	// `while find < order_len` (with `find = 0`) establish `order_len >= 1`
 	// inside the body, so `arr.at(order_len - 1)` verifies.
-	apply_inverse_numeric_bound(bound, var_decl, status);
+	// (A struct's own range says nothing of which field it is about.)
+	const is_path = bound.var_name !== var_decl.name;
+	apply_inverse_numeric_bound(bound, is_path ? path_entry : var_decl, status);
 }
 
 /**
