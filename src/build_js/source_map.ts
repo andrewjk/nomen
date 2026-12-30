@@ -1,7 +1,7 @@
 import path from "node:path";
-import { file_url } from "../host_info.ts";
 
 import type { DebugLineMap } from "../build_common/debug_info.ts";
+import { file_url } from "../host_info.ts";
 
 /**
  * JS-backend source maps (docs/DEBUGGING.md). Statement emission prefixes

@@ -89,6 +89,9 @@ the original, so these are for later. "Kept" means the port does the same.
   the first check wrongly skipped one. The first tree is still in memory then, so a large program with one mistake
   can run out of memory (the port's own source: over 6 GB) without ever printing it. Drop the first tree
   before the second check, or only check again for errors a skipped body can cause.
+- The needless `.copy()` warning takes a literal for a variable: `Array<int>.with(1, 5)` links the
+  array to a variable called `5`, and the `5` in its type (its length) then counts as a use that
+  could change it, so the copy isn't reported.
 
 ## Language and library
 

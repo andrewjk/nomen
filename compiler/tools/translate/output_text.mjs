@@ -131,6 +131,7 @@ export function append_in_place(text) {
 export function append_named_in_place(text) {
 	return text.replace(
 		/^(\t+)(\w+_pool\.edit\(\w+\)\.\w+) \+= (strs\.text\(.*)$/gm,
-		(_, tabs, to, more, at) => `${tabs}const named_${at} = ${more}.copy()\n${tabs}${to} += named_${at}`,
+		(_, tabs, to, more, at) =>
+			`${tabs}const named_${at} = ${more}.copy()\n${tabs}${to} += named_${at}`,
 	);
 }

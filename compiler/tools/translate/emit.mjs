@@ -64,6 +64,32 @@ export const slot_kind = (r) =>
 /** `[]`, which is a list of anything. */
 const is_empty_list = (r) => r.k === "arr" && r.of?.k === "none";
 const TRI = { k: "tri", opt: true };
+/** The modules that compare and work out numbers with a fraction (runtime/fractions.nm). */
+const FRACTIONAL = new Set([
+	"declared_facts",
+	"evaluate_const_condition",
+	"flow_bounds",
+	"loop_induction",
+	"named_types",
+	"overflow",
+	"proof_note",
+	"unset_values",
+	"value_facts",
+]);
+const FRACTION_FUNCTIONS = {
+	"<": "number_below",
+	"<=": "number_at_most",
+	">": "number_below",
+	">=": "number_at_most",
+	"+": "number_sum",
+	"-": "number_difference",
+	"*": "number_product",
+	"/": "number_ratio",
+};
+/** A number that can only be whole, as it is written: a count, a position, or a limit with a name. */
+const WHOLE =
+	/^-?\d+$|^[A-Z_]+$|\b(?:i|j|dot|\w*depth|round|bits|size|length|charCodeAt\(.*\)|\w*offset)$/;
+const COUNT = /\b(?:i|j|dot|\w*depth|round|bits|size|length)$/;
 const wide = (r) => (r.k === "bool" && r.opt ? TRI : r);
 const arr = (r) => (r.of && is_str(r.of) ? "strs" : "ints");
 
@@ -1309,12 +1335,22 @@ export class Emitter {
 		// (Out of the function, also from a `forEach` body made into a loop.)
 		const inner = f.ret;
 		f.ret = f.whole_ret ?? inner;
-		if (f.refused) f.lines.push(`if raised() {\n${this.block(f.refused)}\n}`);
+		if (f.refused && this.in_inner_loop(s, f.refused[0]))
+			// (The loop itself is looked at next, which does what the `catch` says.)
+			f.lines.push("if failing() {\nbreak\n}");
+		else if (f.refused) f.lines.push(`if raised() {\n${this.block(f.refused)}\n}`);
 		else
 			f.lines.push(
 				`if failing() {\nreturn${f.ret.k === "none" ? (f.whole_ret ? " // out of the function" : "") : ` ${this.none_value(f.ret)}`}\n}`,
 			);
 		f.ret = inner;
+	}
+	/** Whether `s` is in a loop of its own inside the `try` whose `catch` goes on with the next pass. */
+	in_inner_loop(s, caught) {
+		if (!this.has_continue(caught)) return false;
+		for (let p = s.parent; p && !ts.isTryStatement(p); p = p.parent)
+			if (ts.isIterationStatement(p, false) || ts.isFunctionLike(p)) return true;
+		return false;
 	}
 	/** Whether running `n` may throw a `Refused`. */
 	refuses(n) {
@@ -1610,7 +1646,9 @@ export class Emitter {
 					own: true,
 				};
 			if (!ts.isIdentifier(e.name)) return this.destructure(e.name, value);
-			if (rep.k === "tri") value = this.coerce(value, rep);
+			// (A cast to a type written out in place says less than the field's own.)
+			if (rep.k === "tri" || (rep.k === "mix") !== (value.rep.k === "mix"))
+				value = this.coerce(value, rep);
 			const symbol = this.checker.getSymbolAtLocation(e.name);
 			const cell = this.is_cell(symbol);
 			const name = this.local(symbol, e.name.text, rep, { cell });
@@ -2333,6 +2371,7 @@ export class Emitter {
 		return { code: `${text}"`, rep: { k: "str" }, own: true };
 	}
 	show(x, node) {
+		if (x.rep.k === "num" && this.fractional()) return `decimal_text(${x.code})`;
 		if (is_str(x.rep) || x.rep.k === "num" || x.rep.k === "bool") return x.code;
 		if (x.rep.k === "tri") return `${this.paren(x)} == TRI_TRUE`;
 		if (x.rep.k === "mix") return `mixed.show(${x.code})`;
@@ -2598,6 +2637,8 @@ export class Emitter {
 			const code = e.operator === SK.TildeToken ? `big_sub(${minus}, big("1"))` : minus;
 			return { code, rep: x.rep };
 		}
+		if (e.operator === SK.MinusToken && this.fractional() && !WHOLE.test(e.operand.getText()))
+			return { code: `number_difference(0, ${x.code})`, rep: { k: "num" } };
 		if (e.operator === SK.MinusToken)
 			return {
 				code: /^\d+$/.test(x.code) ? `-${x.code}` : `(0 - ${this.paren(x)})`,
@@ -2844,6 +2885,14 @@ export class Emitter {
 						rep: { k: "none" },
 					};
 				}
+				const by = this.fractional() && FRACTION_FUNCTIONS[word.slice(0, -1)];
+				if (by && this.rep(e.left).k === "num" && !COUNT.test(e.left.getText())) {
+					const made = () => ({
+						code: `${by}(${this.expr(e.left).code}, ${this.expr(e.right).code})`,
+						rep: { k: "num" },
+					});
+					return { code: this.store(e.left, made), rep: { k: "none" } };
+				}
 				return { code: this.store(e.left, () => this.expr(e.right), word), rep: { k: "none" } };
 			}
 			if (op === SK.AmpersandAmpersandToken || op === SK.BarBarToken) {
@@ -2988,6 +3037,10 @@ export class Emitter {
 		return this.arith(word, a, b, e);
 	}
 
+	fractional() {
+		return FRACTIONAL.has(this.module_name(this.source));
+	}
+
 	instance(e) {
 		const name = e.right.getText();
 		const x = this.expr(e.left);
@@ -3046,13 +3099,25 @@ export class Emitter {
 			this.problem("adding untyped values", e);
 		if (a.rep.k === "mix") a = this.coerce(a, { k: "num" });
 		if (b.rep.k === "mix") b = this.coerce(b, { k: "num" });
+		const num = { k: "num" };
+		const by = this.fractional() && FRACTION_FUNCTIONS[word];
+		const [l, r] = ts.isBinaryExpression(e) ? [e.left.getText(), e.right.getText()] : ["", ""];
+		// (What a count is compared with or moved by is whole as well.)
+		if (by && !COUNT.test(l) && !COUNT.test(r) && !(WHOLE.test(l) && WHOLE.test(r))) {
+			const [x, y] = word[0] === ">" ? [b, a] : [a, b];
+			return {
+				code: `${by}(${x.code}, ${y.code})`,
+				rep: /^[<>]/.test(word) ? { k: "bool" } : num,
+			};
+		}
 		if (/^[<>]=?$/.test(word))
 			return { code: `${this.paren(a)} ${word} ${this.paren(b)}`, rep: { k: "bool" } };
-		const num = { k: "num" };
 		if (/^[-+*]$/.test(word))
 			return { code: `${this.paren(a)} ${word} ${this.paren(b)}`, rep: num };
 		if (word === "%") return { code: `modulo(${a.code}, ${b.code})`, rep: num };
 		if (word === "/") {
+			// (Only a limit to count up to: its fraction makes no difference.)
+			if (l.startsWith("MAX_")) return { code: `quotient(${a.code}, ${b.code})`, rep: num };
 			return { code: `exact_div(${a.code}, ${b.code})`, rep: num };
 		}
 		const name = {
@@ -3065,6 +3130,8 @@ export class Emitter {
 			"**": "power",
 		}[word];
 		if (!name) this.problem(`operator ${word}`, e);
+		if (name === "power" && this.fractional())
+			return { code: `number_power(${a.code}, ${b.code})`, rep: num };
 		return { code: `bit_${name}(${a.code}, ${b.code})`, rep: num };
 	}
 
@@ -3730,7 +3797,11 @@ export class Emitter {
 					};
 			}
 			const x = a();
-			if (is_str(x.rep)) return { code: `text_to_number(${x.code})`, rep: num };
+			if (is_str(x.rep))
+				return {
+					code: `${this.fractional() ? "text_to_decimal" : "text_to_number"}(${x.code})`,
+					rep: num,
+				};
 			if (x.rep.k === "big") return { code: `big_to_number(${x.code})`, rep: num };
 			if (x.rep.k === "bool") return { code: `(if ${x.code} -> 1 else -> 0)`, rep: num };
 			if (x.rep.k === "mix") return { code: `mixed.to_number(${x.code})`, rep: num };
@@ -3741,7 +3812,7 @@ export class Emitter {
 				code: `parse_int(${this.expr(e.arguments[0], { k: "str" }).code}, ${e.arguments[1] ? this.expr(e.arguments[1]).code : 0})`,
 				rep: num,
 			};
-		if (name === "parseFloat") return { code: `text_to_number(${a().code})`, rep: num };
+		if (name === "parseFloat") return { code: `text_to_decimal(${a().code})`, rep: num };
 		if (name === "BigInt") {
 			const x = a();
 			return {
@@ -4030,7 +4101,7 @@ export class Emitter {
 				const x = this.strip(args[0]);
 				if (ts.isBinaryExpression(x) && x.operatorToken.kind === SK.SlashToken) {
 					return {
-						code: `${name}_div(${this.number(x.left).code}, ${this.number(x.right).code})`,
+						code: `${name === "trunc" && this.fractional() ? "number_quotient" : `${name}_div`}(${this.number(x.left).code}, ${this.number(x.right).code})`,
 						rep: num,
 					};
 				}
@@ -4038,7 +4109,19 @@ export class Emitter {
 				this.problem(`Math.${name}`, e);
 				return this.number(args[0]);
 			}
-			if (name === "abs") return { code: `number_abs(${this.number(args[0]).code})`, rep: num };
+			if (name === "abs")
+				return {
+					code: `${this.fractional() ? "number_size" : "number_abs"}(${this.number(args[0]).code})`,
+					rep: num,
+				};
+			if (
+				(name === "max" || name === "min") &&
+				this.fractional() &&
+				!args.some(ts.isSpreadElement)
+			) {
+				const [x, y] = args.map((x) => this.number(x).code);
+				return { code: `number_${name === "max" ? "larger" : "smaller"}(${x}, ${y})`, rep: num };
+			}
 			if (name === "max" || name === "min") {
 				if (args.some(ts.isSpreadElement)) {
 					let code;
@@ -4076,6 +4159,8 @@ export class Emitter {
 				return { code: `${this.paren(a(0))} == NOT_A_NUMBER`, rep: { k: "bool" } };
 			if (name === "isSafeInteger")
 				return { code: `is_safe_number(${a(0).code})`, rep: { k: "bool" } };
+			if (name === "isInteger" && this.fractional())
+				return { code: `is_whole_number(${a(0).code})`, rep: { k: "bool" } };
 			if (/^isInteger$|^isFinite$/.test(name))
 				return { code: `is_finite_number(${a(0).code})`, rep: { k: "bool" } };
 			if (name === "parseInt") return this.global_call("parseInt", e);
