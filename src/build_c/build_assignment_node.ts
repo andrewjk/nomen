@@ -5,6 +5,7 @@ import emit_field_overrides, {
 import branching_join, {
 	branch_values_all_non_null,
 	is_branch_expression,
+	referenced_type,
 	uniform_branch_conformer,
 } from "../build_common/branching_join.ts";
 import {
@@ -281,6 +282,7 @@ function build_assignment_inner(
 			return;
 		}
 	}
+	if (build_branch_into_ref(node, status)) return;
 	// Assignment-position branching RHS (`x = match/switch/if …` — try/catch
 	// desugars to a match). A branch expression lowers to a C `switch`
 	// STATEMENT — `n = switch (...) {…}` is invalid C, exactly the disease
@@ -3160,4 +3162,33 @@ function inner_trait_field_hop(
 		parent = hop;
 	}
 	return undefined;
+}
+
+/** `at = if …` through a reference: the branch fills a temp, which is then stored. */
+function build_branch_into_ref(node: AssignmentNode, status: BuildStatus): boolean {
+	if (node.operator || node.swap || node.left_value.node_type !== "value") return false;
+	if (!is_branch_expression(node.right_value)) return false;
+	const name = (node.left_value as ValueNode).value;
+	const type = referenced_type(name, type_from_value_node(node.left_value), status);
+	const join = branching_join(type, status);
+	if (!type || !join) return false;
+	const temp = `_through_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+	const struct = structs_named(status.structs, join.mono_name).find((s) => !s.is_simple_type);
+	const c_spell = struct
+		? `struct ${join.mono_name}${struct.is_class ? "*" : ""}`
+		: c_type(join.mono_name);
+	status.code += `${c_spell} ${temp};\n`;
+	const old_return_assign = status.return_assign;
+	const old_join_owned = status.join_needs_owned_string;
+	status.return_assign = temp;
+	if (join.kind === "string") status.join_needs_owned_string = true;
+	build_node(node.right_value, status);
+	status.join_needs_owned_string = old_join_owned;
+	status.return_assign = old_return_assign;
+	const value = new ValueNode(node.right_value.start, temp, type);
+	// (A string is copied by the store, so the temp's own is freed after it.)
+	value.is_moved = !!struct || join.kind === "struct";
+	build_assignment_node(new AssignmentNode(node.start, node.left_value, value), status);
+	if (join.kind === "string") status.code += `free(${temp}.ptr);\n`;
+	return true;
 }
