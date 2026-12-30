@@ -711,6 +711,61 @@ if p.j >= 4 && p.j - 4 < ys.length {
 	).toEqual([AT]);
 });
 
+describe("a bound that is ruled out", () => {
+	const reads = (body: string): string[] =>
+		parse_program(`import System
+var g = 0
+func bump = (out bool) {
+	g = 3
+	return true
+}
+func f = (int[] xs, int i, bool c, out int) {
+	${body}
+	return 0
+}
+pub func main = () {}`).errors.map((e) => e.message.split("\n")[0]);
+	const BROKEN_INDEX = "Parameter constraint not satisfied: index";
+
+	test.each([
+		"if i < 0 || i > xs.length { return 0 }\nif i == xs.length { return 0 }\nreturn xs.at(i)",
+		"if i < 0 || i > xs.length || i == xs.length { return 0 }\nreturn xs.at(i)",
+		"if i >= 0 && i <= xs.length && i != xs.length { return xs.at(i) }",
+		"if i != xs.length && i >= 0 && i <= xs.length { return xs.at(i) }",
+		"if i >= 0 && xs.length >= i && xs.length != i { return xs.at(i) }",
+		"if i >= 0 && i <= xs.length {\nif i == xs.length { return 1 } else { return xs.at(i) }\n}",
+	])("makes the other strict: %s", (body) => {
+		expect(reads(body)).toEqual([]);
+	});
+
+	test("for a field, by its own constraint", () => {
+		const cursor = (step: string): string[] =>
+			errors_of(`
+mv struct Cursor {
+	mv List<int> xs
+	var int pos: pos >= 0 && pos <= xs.length = 0
+	func next = (ref self, out int) {
+		if self.pos == self.xs.length { return 0 }
+		${step}
+	}
+}`);
+		expect(cursor("const n = self.xs.at(self.pos)\nself.pos += 1\nreturn n")).toEqual([]);
+		expect(cursor("self.pos += 1\nreturn self.xs.at(self.pos)")).toHaveLength(1);
+	});
+
+	test.each([
+		"if i >= 0 && i != xs.length { return xs.at(i) }",
+		"if i >= 0 && i <= xs.length && (i != xs.length || c) { return xs.at(i) }",
+		"if i >= 0 && i <= xs.length {\nif i == xs.length { bump() }\nreturn xs.at(i)\n}",
+		"var k = i\nif k >= 0 && k <= xs.length && k != xs.length {\nk = xs.length\nreturn xs.at(k)\n}",
+		"var k = 0\nwhile k != xs.length {\ng += xs.at(k)\nk += 2\n}",
+		// `bump` changes `g` after it was compared.
+		"if g != xs.length && bump() && g >= 0 && g <= xs.length { return xs.at(g) }",
+	])("not from less than that: %s", (body) => {
+		const errors = reads(body);
+		expect(errors.filter((e) => e === INDEX || e === BROKEN_INDEX)).toHaveLength(1);
+	});
+});
+
 describe("a constraint on part of a field", () => {
 	const part = (body: string) =>
 		errors_of(`

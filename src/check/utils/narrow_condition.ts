@@ -1,10 +1,11 @@
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
 import type GroupedNode from "../../nodes/GroupedNode.ts";
 import type IfElseNode from "../../nodes/IfElseNode.ts";
 import type LetNode from "../../nodes/LetNode.ts";
 import type OperationNode from "../../nodes/OperationNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { apply_bounds, apply_negated_bounds } from "./flow_bounds.ts";
+import { apply_bounds, apply_negated_bounds, tighten_unequal } from "./flow_bounds.ts";
 import get_null_check_var from "./get_null_check_var.ts";
 import { forget_globals_in_condition } from "./global_facts.ts";
 
@@ -70,6 +71,12 @@ export default function narrow_condition(
 				narrow_condition(op.left_value, status, truth, options);
 				forget_globals_in_condition(op.right_value, status);
 				narrow_condition(op.right_value, status, truth, options);
+				// `i != n && i <= n` says as much as the other way round.
+				if (!has_call(op)) {
+					for (const unequal of unequal_terms(op.left_value, truth)) {
+						tighten_unequal(unequal, status);
+					}
+				}
 			}
 			return;
 		}
@@ -123,4 +130,23 @@ export function restore_null_state(
 		if (snap.values.has(v)) v.is_null = snap.values.get(v);
 	}
 	status.null_paths = snap.null_paths;
+}
+
+/** The comparisons in `condition` that say, by its outcome, that two values differ. */
+function unequal_terms(condition: BaseNode, truth: boolean): OperationNode[] {
+	if (condition.node_type !== "op") return [];
+	const { op, left_value, right_value } = condition as OperationNode;
+	if (op === (truth ? "&&" : "||")) {
+		return [...unequal_terms(left_value, truth), ...unequal_terms(right_value, truth)];
+	}
+	return op === (truth ? "!=" : "==") ? [condition as OperationNode] : [];
+}
+
+/** Whether `node` runs code that may change what an earlier operand compared. */
+function has_call(node: BaseNode): boolean {
+	return (
+		node.node_type === "func_call" ||
+		node.node_type === "access_func" ||
+		child_nodes(node).some(has_call)
+	);
 }

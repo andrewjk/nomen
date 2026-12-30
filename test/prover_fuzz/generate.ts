@@ -140,7 +140,11 @@ export function generate_unit(seed: number, id: number): Unit {
 		if (chance(0.92)) parts.push(spelled(lower(e)));
 		// Sometimes the bound comes from another list, or another name.
 		const bound = chance(0.92) ? list : pick(s.lists);
-		if (chance(0.94)) parts.push(spelled(upper(e, bound)));
+		if (chance(0.1)) {
+			// `i <= n && i != n`, nearly always about the same list.
+			const end = chance(0.9) ? bound : pick(s.lists);
+			parts.push(cmp("<=", e, len(bound)), cmp("!=", e, len(end)));
+		} else if (chance(0.94)) parts.push(spelled(upper(e, bound)));
 		if (chance(0.15)) parts.push(any_cond(s));
 		if (parts.length === 0) return any_cond(s);
 		if (chance(0.3)) parts.reverse();

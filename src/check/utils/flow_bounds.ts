@@ -183,6 +183,25 @@ export function expr_to_string(node: BaseNode, status?: CheckStatus): string | u
 	return undefined;
 }
 
+/** The two sides of `op` differ: if one is known to be at most the other, it is less. */
+export function tighten_unequal(op: OperationNode, status: CheckStatus): void {
+	const { start, left_value, right_value, type } = op;
+	const is_zero = (node: BaseNode) =>
+		node.node_type === "value" && /^[+-]?0+$/.test((node as ValueNode).value);
+	// (Those have a fact of their own.)
+	if (is_zero(left_value) || is_zero(right_value)) return;
+	for (const [less, more] of [
+		[left_value, right_value],
+		[right_value, left_value],
+	]) {
+		if (!proves_linearly(new OperationNode(start, "<=", less, more, type), status)) continue;
+		// A bound is kept on the entry of the side it was recorded from.
+		apply_bounds(new OperationNode(start, "<", less, more, type), status);
+		apply_bounds(new OperationNode(start, ">", more, less, type), status);
+		return;
+	}
+}
+
 /**
  * Extract flow-sensitive bounds from a comparison condition.
  * E.g. `j < list.length` → { var: "j", op: "<", expr: "list.length" }
@@ -493,6 +512,7 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 	if (condition.node_type === "op") {
 		const nz = condition as OperationNode;
 		if (nz.op === "!=") {
+			tighten_unequal(nz, status);
 			const is_zero_lit = (x: BaseNode): boolean =>
 				x.node_type === "value" && /^[+-]?0+$/.test((x as ValueNode).value);
 			const as_path = (x: BaseNode): string | undefined => {
@@ -2038,6 +2058,7 @@ export function apply_negated_bounds(
 		//   if n != 0 { return }  → the code after knows n == 0 — pinned to
 		//     the singleton interval [0, 1), which the evaluator reads as a
 		//     literal.
+		if (op.op === "==") tighten_unequal(op, status);
 		if (!refine_numeric || (op.op !== "==" && op.op !== "!=")) return;
 		const is_zero_lit = (x: BaseNode): boolean =>
 			x.node_type === "value" && /^[+-]?0+$/.test((x as ValueNode).value);
