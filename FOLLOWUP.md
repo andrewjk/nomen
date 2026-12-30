@@ -793,16 +793,6 @@ Functions and methods take bounds, and their bodies are checked against them
   per operator: `Duration * int` and `DateTime - DateTime` would need Rust's
   `Add<Rhs, Output = …>`.
 
-## An unbounded generic can empty its caller's value
-
-In `func add<T> = (ref List<T> xs, T a) { xs.push(a) }`, `a` is only borrowed, but
-called with an `mv struct` that owns memory, `push` takes it and leaves the
-caller's variable empty, with no error (both backends; nothing is freed twice).
-Outside a generic it is "Missing 'mv' keyword". `check_function_call.ts` stops
-asking for `mv` in instantiated bodies (`demand_mv`), because one body serves every
-`T`. A bounded body is checked as if `T` owns memory, so it does get the error. An
-unbounded one could get it when the argument is a plain parameter of an owning type.
-
 ## Cancellation-loop warning: misses
 
 The warning (src/check/utils/cancel_loops.ts) finds task code by function

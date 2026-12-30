@@ -67,8 +67,8 @@ mv struct Packed {
 mv struct Outer<T> {
 	var List<Box<T>> items = List<Box<T>>()
 
-	pub func add = (ref self, T value) {
-		self.items.push(Box<T>(value))
+	pub func add = (ref self, mv T value) {
+		self.items.push(Box<T>(mv value))
 	}
 }
 var Outer<Packed> o = Outer<Packed>()
@@ -89,17 +89,16 @@ mv struct Packed {
 mv struct Outer<T> {
 	var List<Box<T>> items = List<Box<T>>()
 
-	pub func add = (ref self, T value) {
-		self.items.push(Box<T>(value))
+	pub func add = (ref self, mv T value) {
+		self.items.push(Box<T>(mv value))
 	}
 
-	pub func first_or_new = (ref self, T fallback, out Box<T>) {
+	pub func first_or_new = (ref self, mv T fallback, out Box<T>) {
 		if self.items.length > 0 {
 			return self.items.at(0)
 		}
-		var Box<T> fresh = Box<T>(fallback)
-		self.items.push(fresh)
-		return fresh
+		self.items.push(Box<T>(mv fallback))
+		return self.items.at_or_panic(0)
 	}
 }
 var Outer<Packed> o = Outer<Packed>()
@@ -120,7 +119,7 @@ mv struct Outer<T> {
 	pub func seed = (ref self, T value) {
 		var List<T> inner = List<T>()
 		inner.push(value)
-		self.items.push(inner)
+		self.items.push(mv inner)
 	}
 }
 var Outer<int> o = Outer<int>()

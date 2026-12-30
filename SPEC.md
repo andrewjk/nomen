@@ -2095,6 +2095,27 @@ A lambda with a `{ }` body doesn't infer its result, so write its `out` type. A
 type parameter bound by a function's result can't be nullable or an array. If
 nothing binds a type parameter, you get an error asking for the type arguments.
 
+A generic is checked again for each type it is used with. Passing a plain `T` parameter
+on to an `mv` one would empty the caller's variable if `T` is an `mv struct`, so using
+it with one is an error:
+
+```
+mv struct Bag {
+    mv List<int> items = List<int>()
+}
+
+func add<T> = (ref List<T> xs, T value) {
+    xs.push(value)             // Error: for Bag, missing 'mv' keyword for mv parameter
+}
+
+func run = () {
+    var bags = List<Bag>()
+    add(ref bags, Bag())
+}
+```
+
+Declare it `mv T value` and pass `mv value`, which works for every `T`.
+
 ### Generic Methods
 
 A method can declare its own type parameters after its name, in addition to the

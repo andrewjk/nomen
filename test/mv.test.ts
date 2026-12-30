@@ -853,3 +853,40 @@ pub func main = () {
 		);
 	});
 });
+
+// One spelling serves every `T`, so passing on a borrowed one is only wrong for
+// a type that owns memory: it would leave the caller's variable empty.
+describe("a generic that passes on a value it only borrows", () => {
+	const errors_of = (generic: string, use: string) =>
+		parse_with_imports(`
+mv struct Bag {
+	mv List<int> items = List<int>()
+}
+${generic}
+func f = () {
+	${use}
+}`).errors.map((e) => e.message.split(" — ")[0]);
+	const MISSING = "Missing 'mv' keyword for mv parameter 'value'";
+	const ADD = "func add<T> = (ref List<T> xs, T a) { xs.push(a) }";
+	const TAKE = "func add<T> = (ref List<T> xs, mv T a) { xs.push(mv a) }";
+	const USE_BAG = "var xs = List<Bag>()\nvar b = Bag()\nadd(ref xs, b)";
+
+	test("is an error for a type that owns memory", () => {
+		expect(errors_of(ADD, USE_BAG)).toEqual([MISSING]);
+		expect(errors_of(TAKE, USE_BAG.replace(", b)", ", mv b)"))).toEqual([]);
+	});
+
+	test("is fine for one that is copied", () => {
+		expect(errors_of(ADD, "var xs = List<int>()\nadd(ref xs, 3)")).toEqual([]);
+		expect(errors_of(ADD, 'var xs = List<string>()\nadd(ref xs, "a")')).toEqual([]);
+	});
+
+	test("is an error in a generic struct's method", () => {
+		const holder = `
+mv struct Holder<T> {
+	mv List<T> xs = List<T>()
+	func put = (ref self, T a) { self.xs.push(a) }
+}`;
+		expect(errors_of(holder, "var h = Holder<Bag>()\nvar b = Bag()\nh.put(b)")).toEqual([MISSING]);
+	});
+});

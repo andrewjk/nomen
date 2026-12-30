@@ -1238,6 +1238,28 @@ mv struct Label {
 		});
 	});
 
+	describe("spec: generic functions", () => {
+		test("passing a borrowed T on to an mv parameter is an error for an mv struct", () => {
+			const input = `
+mv struct Bag {
+    mv List<int> items = List<int>()
+}
+
+func add<T> = (ref List<T> xs, T value) {
+    xs.push(value)             // Error: for Bag, missing 'mv' keyword for mv parameter
+}
+
+func run = () {
+    var bags = List<Bag>()
+    add(ref bags, Bag())
+}
+`;
+			const errors = compile_module(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("Missing 'mv' keyword for mv parameter");
+		});
+	});
+
 	describe("spec: generic structs", () => {
 		test("generic struct instantiation", () => {
 			const input = `

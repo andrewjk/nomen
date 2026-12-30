@@ -1471,13 +1471,20 @@ export default function check_function_call(
 		// so the receiver's instantiation is the signal.
 		const param_is_mv_string =
 			param_is_string_transfer(func, func_param) && !(target_type?.type_args?.length ?? 0);
-		// A generic body checked per instantiation (a mono method clone, a
-		// specialized function) is spelled once for every T: the template's
-		// spelling is the contract, so a concrete owning T never demands an
-		// `mv` the template couldn't write (mirrors the mv-param stand-down
-		// in check_function_parameter_node). A bounded body's own check does
-		// demand it: its stand-in types own memory (type_bounds.ts).
-		const demand_mv = !status.is_mono_body_recheck || is_stand_in(func_param.type.name);
+		// A generic body is spelled once for every T, and checked again for each
+		// one it is used with. Passing on a T that owns memory would empty the
+		// caller's variable, so it has to be spelled `mv` there too; a string is
+		// copied instead. The library's own containers are written for this. A
+		// bounded body's own check demands it for its stand-ins, which own
+		// memory (type_bounds.ts).
+		const in_instance = !!status.is_mono_body_recheck && !is_stand_in(func_param.type.name);
+		const demand_mv =
+			!in_instance ||
+			(!status.is_library_instance &&
+				(func_param.type.name !== "string" || !!func_param.type.is_array));
+		const generic_note = in_instance
+			? ` — this generic is used with ${type_from_value_node(param, status)?.name}, which is moved, not copied, so the call would leave '${(param as ValueNode).value}' empty: declare it 'mv' and pass 'mv ${(param as ValueNode).value}', or pass a copy`
+			: "";
 		if (
 			demand_mv &&
 			func_param.is_moved &&
@@ -1497,7 +1504,7 @@ export default function check_function_call(
 			add_error(
 				status,
 				"missing_mv_keyword",
-				`Missing 'mv' keyword for mv parameter '${func_param.name}'`,
+				`Missing 'mv' keyword for mv parameter '${func_param.name}'${generic_note}`,
 				param.start,
 			);
 		} else if (
