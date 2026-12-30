@@ -1,3 +1,4 @@
+import { is_branch_expression } from "../../build_common/branching_join.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
@@ -71,12 +72,25 @@ export function emit_string_global_store(
 	const ownership = value_ownership(value);
 	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 	const temp = `_nm_g_${id}`;
-	status.code += `{ nomen_string ${temp} = `;
-	if (ownership === "copy") status.code += `nomen_str_dup(`;
-	if (is_null(value)) status.code += `(nomen_string){ 0, 0 }`;
-	else emit_value(value);
-	if (ownership === "copy") status.code += `)`;
-	status.code += `;\nif (${flag}) { ${free_function(status)}(${c_name}.ptr); }\n`;
+	if (is_branch_expression(value)) {
+		// Statements in C: each branch assigns the temp a copy of its own.
+		status.code += `{ nomen_string ${temp} = {0};\n`;
+		const old_return_assign = status.return_assign;
+		const old_join_owned = status.join_needs_owned_string;
+		status.return_assign = temp;
+		status.join_needs_owned_string = true;
+		emit_value(value);
+		status.join_needs_owned_string = old_join_owned;
+		status.return_assign = old_return_assign;
+	} else {
+		status.code += `{ nomen_string ${temp} = `;
+		if (ownership === "copy") status.code += `nomen_str_dup(`;
+		if (is_null(value)) status.code += `(nomen_string){ 0, 0 }`;
+		else emit_value(value);
+		if (ownership === "copy") status.code += `)`;
+		status.code += `;\n`;
+	}
+	status.code += `if (${flag}) { ${free_function(status)}(${c_name}.ptr); }\n`;
 	status.code += `${c_name} = ${temp};\n${flag} = ${ownership === "literal" ? 0 : 1};\n}\n`;
 }
 
