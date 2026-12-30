@@ -24,9 +24,17 @@ export type Stmt =
 	| { k: "var"; name: string; value: Expr; low?: boolean }
 	/**
 	 * A struct of two ints. With `low`, its `i` is declared `i >= 0`. With `deep`,
-	 * they are in its field `p`, which is declared `p.i >= 0`.
+	 * they are in its field `p`, which is declared `p.i >= 0`. With `tied`, `i >= 0` and
+	 * `j >= i`, so both are 0 unless the fields are like that.
 	 */
-	| { k: "new"; name: string; fields: [Expr, Expr]; low?: boolean; deep?: boolean }
+	| {
+			k: "new";
+			name: string;
+			fields: [Expr, Expr];
+			low?: boolean;
+			deep?: boolean;
+			tied?: boolean;
+	  }
 	/** A method of a `low` struct that sets `j`, but declares only what it does to `i`. */
 	| { k: "touch"; name: string; value: Expr }
 	| { k: "set"; name: string; op: "=" | "+=" | "-="; value: Expr }
@@ -124,6 +132,15 @@ function print_stmt(s: Stmt, t: string): string[] {
 				const part = s.fields.map((f) => strip(print_expr(f))).join(", ");
 				return [`${t}var ${s.name}_p = Pos(${part})`, `${t}var ${s.name} = Deep(${s.name}_p)`];
 			}
+			if (s.tied) {
+				const [i, j] = s.fields.map(print_expr);
+				return [
+					`${t}var ${s.name} = Span(0, 0)`,
+					`${t}if ${i} >= 0 && ${j} >= ${i} {`,
+					`${inner}${s.name} = Span(${strip(i)}, ${strip(j)})`,
+					`${t}}`,
+				];
+			}
 			return [
 				`${t}var ${s.name} = ${s.low ? "Low" : "Pos"}(${s.fields.map((f) => strip(print_expr(f))).join(", ")})`,
 			];
@@ -191,6 +208,7 @@ export function print_program(
 		"type Least = int: self >= 0",
 		"struct Pos {\n\tvar int i\n\tvar int j\n}",
 		"struct Deep {\n\tvar Pos p: p.i >= 0\n}",
+		"struct Span {\n\tvar int i: i >= 0\n\tvar int j: j >= i\n}",
 		"struct Low {\n\tvar int i: i >= 0\n\tvar int j",
 		"\tfunc touch = (ref self, int n, out: self.i += 0) {\n\t\tself.j = n\n\t}\n}",
 	];

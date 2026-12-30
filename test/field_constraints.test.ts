@@ -74,6 +74,7 @@ func f = (R<int> r, int[] xs, out int) {
 	return 0
 }`,
 		],
+		["against another field", reads("var int low: low >= 0\n\tvar int pos: pos >= low")],
 	])("%s", (_, source) => {
 		expect(errors(source)).toEqual([]);
 	});
@@ -84,8 +85,7 @@ func f = (R<int> r, int[] xs, out int) {
 		["one that allows less", reads("var int pos: pos >= -1")],
 		["less than its least value", reads("var int pos: pos >= 0", "r.pos - 1")],
 		["either of two", reads("var int pos: pos >= 0 || pos == -5")],
-		// Writing `low` doesn't check `pos` again.
-		["against another field", reads("var int low: low >= 0\n\tvar int pos: pos >= low")],
+		["against a field that may be less", reads("var int low\n\tvar int pos: pos >= low")],
 		["negated", reads("var int pos: !(pos >= 0)")],
 	])("not from %s", (_, source) => {
 		expect(errors(source)).toEqual([INDEX]);

@@ -983,15 +983,13 @@ Left over from the fixes in `src/check/utils/callee_effects.ts`,
 ## Constraints that tie two fields together: what is still missing
 
 Writing either field of `var int hi: hi >= lo` checks it (`assigned_constraint.ts`), so it
-always holds between statements. Not done yet:
+always holds between statements, and `linear_proof.ts` (`tied_to`) uses it as a fact. Not
+done yet:
 
-- It isn't used as a fact, so `self.hi += n` with `n >= 0` needs a guard. Only comparisons
-  with a number are (`declared_facts.ts`, `range_of_field`). It would have to be left out
-  while a write to either field is being proved, as `owner_constraints_in_doubt` does.
 - `if self.pos < self.xs.length { _ = self.xs.pop() }` is rejected with
   `pos <= xs.length`: the guard isn't carried through the call. Move `pos` first.
-- A `#for` body that calls `field.set` on every field needs `field.accepts` for one that
-  another field's constraint names (`json_decode_into` decodes again to fit such pairs).
+- `if self.pos == self.xs.length { return }` doesn't give `pos < xs.length` after it, though
+  `pos <= xs.length` is known. Write `>=`.
 - In `#init`, a branch that sets the two fields in the opposite order to an earlier branch
   may be asked to prove a constraint on a field that has no value yet.
 

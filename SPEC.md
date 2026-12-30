@@ -661,8 +661,23 @@ struct Ring {
 }
 ```
 
-A constraint that names another field (`high >= low`) isn't used as a fact. Nor is
-one with `||`.
+A comparison with another field is a fact too:
+
+```
+struct Slot {
+    var int first: first >= 0
+    var int last: last >= first
+}
+
+func ends = (Slot s, int[] xs, out int) {
+    if s.last < xs.length {
+        return xs.at(s.first) + xs.at(s.last)    // OK — 0 <= first <= last
+    }
+    return 0
+}
+```
+
+A constraint with `||` isn't used as a fact.
 
 A value that no code set can't have a constrained field either, unless zero satisfies
 the constraint. So `var Meter[3] ms` needs a value, and `Map.get`, which gives a zeroed

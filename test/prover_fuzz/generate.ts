@@ -726,8 +726,9 @@ export function generate_unit(seed: number, id: number): Unit {
 		const s = fresh("s");
 		const low = chance(0.5);
 		const deep = !low && chance(0.5);
+		const tied = !low && !deep && chance(0.6);
 		const first = low || deep ? num(small()) : ref("a");
-		body.push({ k: "new", name: s, fields: [first, ref("b")], low, deep });
+		body.push({ k: "new", name: s, fields: [first, ref("b")], low, deep, tied });
 		if (low) scope.low = [s];
 		const at = deep ? `${s}.p` : s;
 		scope.ints.push(`${at}.i`, `${at}.j`);

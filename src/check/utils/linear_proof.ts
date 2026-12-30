@@ -1,16 +1,23 @@
 import { get_built_in_type, is_int_type } from "../../built_in_types.ts";
+import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
+import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
+import { expression_to_source } from "../../nodes/expression_to_source.ts";
 import type OperationNode from "../../nodes/OperationNode.ts";
-import type ValueNode from "../../nodes/ValueNode.ts";
+import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import { constraint_on_write, terms_of } from "./assigned_constraint.ts";
 import {
 	expr_to_string,
 	field_at_path,
+	find_struct,
 	is_never_negative,
 	numeric_interval,
 	type ReturnBounds,
 	string_to_node,
+	substitute_constraint,
 } from "./flow_bounds.ts";
 import { highest, lowest, offset_stays_in_range, parse_bound } from "./overflow.ts";
 
@@ -80,6 +87,8 @@ class Prover {
 	private seen = new Set<string>();
 	private products: { name: string; a: string; b: string }[] = [];
 	private pending: string[] = [];
+	/** The comparisons between fields that `facts` has. */
+	private tied = new Set<string>();
 	/** How many of `products` have been compared with each other. */
 	private related = 0;
 
@@ -396,7 +405,21 @@ class Prover {
 				this.facts.push(fact);
 			}
 		}
-		if (is_path) return;
+		if (is_path) {
+			for (const term of tied_to(name, this.status)) {
+				const text = expression_to_source(term);
+				if (this.tied.has(text)) continue;
+				this.tied.add(text);
+				const { op, left_value, right_value } = term;
+				const left = this.linear(left_value);
+				const right = left && this.linear(right_value);
+				if (!right) continue;
+				const strict = constant(op === "<" || op === ">" ? 1 : 0);
+				if (op[0] !== ">") this.facts.push(add(add(left, right, -1), strict, 1));
+				if (op[0] !== "<") this.facts.push(add(add(right, left, -1), strict, 1));
+			}
+			return;
+		}
 		for (const same of equal_to(root)) {
 			const bound = this.bound(same);
 			if (bound) this.facts.push(add(self, bound, -1), add(bound, self, -1));
@@ -442,6 +465,51 @@ type Lists = (string[] | undefined)[];
 
 const COMPARISONS = new Set<string>(["<", "<=", ">", ">=", "=="]);
 const ARITHMETIC = new Set<string>(["+", "-", "*", "/", "%"]);
+
+/**
+ * What the structs that the field at `path` is part of say of it and their other
+ * fields: `r.hi >= r.lo` for `r.hi`, with `hi: hi >= lo`. Every write keeps these, so
+ * they hold wherever the fields are read, but for two places: `#init`, which may
+ * not have set both yet, and the proof that a call kept them.
+ */
+function tied_to(path: string, status: CheckStatus): OperationNode[] {
+	const terms: OperationNode[] = [];
+	const [root, ...names] = path.split(".");
+	const func = status.current_function;
+	if (status.owner_constraints_in_doubt || (root === "self" && func?.name === "#init")) return [];
+	let type = status.values.findLast((v) => v.name === root)?.type;
+	let owner: BaseNode = new ValueNode(0, root);
+	for (const name of names) {
+		if (!type?.name || type.is_nullable || type.is_array) break;
+		const fields = find_struct(type, status)?.fields ?? [];
+		const field = fields.find((f) => f.name === name);
+		if (!field) break;
+		const written = constraint_on_write(name, fields);
+		for (const term of written ? terms_of(written) : []) {
+			const { op, left_value, right_value } = term as OperationNode;
+			if (term.node_type !== "op" || !COMPARISONS.has(op) || !left_value || !right_value) continue;
+			const used = names_in(term);
+			// (`hi >= 0` is known already, and a name that isn't a field may be hidden here.)
+			if (used.size < 2 || ![...used].every((n) => fields.some((f) => f.name === n))) continue;
+			const places = new Map<string, BaseNode>();
+			for (const n of used) places.set(n, new AccessNode(0, owner, new AccessFieldNode(0, n)));
+			terms.push(substitute_constraint(term, "out", places) as OperationNode);
+		}
+		owner = new AccessNode(0, owner, new AccessFieldNode(0, name));
+		type = field.type;
+	}
+	return terms;
+}
+
+/** The variables or fields that `node` starts from: `xs` for `xs.length`. */
+function names_in(node: BaseNode, found = new Set<string>()): Set<string> {
+	if (node.node_type === "value") {
+		const { value } = node as ValueNode;
+		if (/^[A-Za-z_]/.test(value)) found.add(value);
+	}
+	for (const child of child_nodes(node)) names_in(child, found);
+	return found;
+}
 
 /** What a variable was set to and still equals. */
 function equal_to(value: StackValue): string[] {

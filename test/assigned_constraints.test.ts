@@ -776,6 +776,82 @@ func f = (ref Low t) { t.lo = 100 }`);
 	});
 });
 
+describe("a constraint between two fields is a fact", () => {
+	const types = `
+struct Span {
+	var int lo: lo >= 0
+	var int hi: hi >= lo
+	func grow = (ref self) { self.lo += 1 }
+	func shrink = (ref self) { self.hi = self.hi - 1 }
+	func step = (ref self) { if self.lo < self.hi { self.lo += 1 } }
+	func close = (ref self) { self.lo = self.hi }
+}
+struct Holder { var Span s }
+func natural = (int x: x >= 0) { Console.write("\\{x}") }`;
+	const HI = "Constraint cannot be verified: hi";
+	const own = ["Constraint cannot be verified: lo", HI, HI];
+	/** The errors of `body`, without those of the two wrong methods. */
+	const in_f = (params: string, body: string): string[] => {
+		const all = errors_of(
+			`${types}\nfunc f = (${params}, int[] xs, out int) {\n${body}\nreturn 0\n}`,
+		);
+		expect(all.slice(0, 3)).toEqual(own);
+		return all.slice(3);
+	};
+
+	test("where the fields are read", () => {
+		expect(in_f("Span s", "if s.hi < xs.length { return xs.at(s.lo) + xs.at(s.hi) }")).toEqual([]);
+		expect(in_f("Holder h", "if h.s.hi < xs.length { return xs.at(h.s.lo) }")).toEqual([]);
+		expect(in_f("Span s", "natural(s.hi - s.lo)")).toEqual([]);
+		expect(in_f("Span s", "if s.lo < xs.length { return xs.at(s.hi) }")).toEqual([INDEX]);
+	});
+
+	test("not of a value that was replaced", () => {
+		const body = "if s.hi < xs.length {\ns.hi = xs.length\nreturn xs.at(s.lo)\n}";
+		expect(in_f("ref Span s", body)).toEqual([INDEX]);
+	});
+
+	// `grow` (both fields) and `shrink` are the errors that `in_f` expects.
+	test("but a write can't use it to prove itself", () => {
+		expect(in_f("ref Span s, int n", "if n >= 0 { s.lo = n }")).toEqual([HI]);
+		expect(in_f("ref Span s, int n", "if n > s.hi { s.hi = n }")).toEqual([]);
+	});
+
+	test("nor can a call, or #init", () => {
+		const cursor = (method: string): string[] =>
+			errors_of(`
+mv struct Cursor {
+	mv List<int> xs
+	var int pos: pos >= 0 && pos <= xs.length = 0
+	${method}
+}`);
+		expect(cursor("func cut = (ref self) { self.xs.clear() }")).toEqual([
+			"Constraint cannot be verified: pos",
+		]);
+		const init = `
+struct Span {
+	var int lo
+	var int hi: hi >= lo
+	func #init = (ref self, int n) {
+		self.lo = n
+		self.hi = 0
+	}
+}`;
+		expect(errors_of(init)).toEqual(["Constraint cannot be verified: hi"]);
+	});
+
+	test("one that may wrap isn't", () => {
+		const source = `
+struct Span {
+	var int lo
+	var int hi: hi >= lo
+}
+func natural = (int x: x >= 0) { Console.write("\\{x}") }
+func f = (Span s) { natural(s.hi - s.lo) }`;
+		expect(errors_of(source)).toEqual(["Parameter constraint cannot be verified: x"]);
+	});
+});
+
 test("a written #init's parameter isn't taken for the field it's named like", () => {
 	expect(
 		errors_of(`

@@ -189,9 +189,11 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 			case "var":
 				env.set(s.name, expr(s.value, env));
 				return;
-			case "new":
-				env.set(s.name, { i: expr(s.fields[0], env), j: expr(s.fields[1], env) });
+			case "new": {
+				const [i, j] = s.fields.map((f) => expr(f, env));
+				env.set(s.name, s.tied && !(i >= 0n && j >= i) ? { i: 0n, j: 0n } : { i, j });
 				return;
+			}
 			case "touch":
 				assign(`${s.name}.j`, expr(s.value, env), env);
 				return;

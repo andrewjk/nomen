@@ -114,7 +114,8 @@ swaps, and each arm of an `if`/`switch`/`match` value. It can only be passed by
 comparison with a number is a fact wherever the field is read: with `var int pos: pos >= 0`,
 `if r.pos < xs.length { xs.at(r.pos) }` needs no lower guard. A field can constrain a
 part of itself (`mv List<int> xs: xs.length > 0` makes `r.xs.at(0)` fine) or name another
-field (`var int hi: hi >= lo`). Writing `lo` checks that too, so change both in an order
+field (`var int hi: hi >= lo`), which is a fact too: `if r.hi < xs.length { xs.at(r.lo) }`
+needs nothing more for an `lo` that is at least 0. Writing `lo` checks that too, so change both in an order
 that stays valid, or replace the value: `r = Range(a, b)`.
 
 A constraint can use comparisons, `&&`, `||`, `!`, parentheses, `+ - * /` and
