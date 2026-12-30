@@ -1,6 +1,7 @@
 import add_error from "../../add_error.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
 import { is_nullable_flagged_type } from "../../build_common/nullable_scalar.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import AssignmentNode from "../../nodes/AssignmentNode.ts";
@@ -207,8 +208,8 @@ function swapped_field(
 	status.errors.length = errors;
 	if (!checked) return undefined;
 	const owner = mono_type_name(type_from_value_node(target, status));
-	const field = status.structs
-		.findLast((s) => s.name === owner)
+	const field = structs_named(status.structs, owner)
+		.at(-1)
 		?.fields.find((f) => f.name === field_name);
 	if (!field || !is_nullable_flagged_type(field.type, status)) return undefined;
 	if (field.type.is_array || field.type.is_view) return undefined;

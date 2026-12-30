@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { is_reserved_type, RESERVED_TYPE_PREFIX } from "../build_common/reserved_names.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_int_literal } from "../int_literal.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -25,6 +26,7 @@ import check_node from "./check_node.ts";
 import { resolve_struct_field_types } from "./check_struct_node.ts";
 import { synthesize_auto_inits } from "./check_struct_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import add_visible_struct from "./utils/add_visible_struct.ts";
 import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
 import { BOX_MARKER } from "./utils/box.ts";
 import { summarize_functions } from "./utils/callee_effects.ts";
@@ -32,6 +34,7 @@ import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/com
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { shown_errors } from "./utils/error_member.ts";
+import { add_visible_function } from "./utils/functions_named.ts";
 import { forget_globals_after_destroy } from "./utils/global_facts.ts";
 import { check_global_order } from "./utils/global_order.ts";
 import { package_of } from "./utils/is_visible.ts";
@@ -53,6 +56,7 @@ import { split_swaps } from "./utils/split_swaps.ts";
 import { bind_trait_defaults_for_all } from "./utils/trait_defaults.ts";
 import { reject_comma_bounds } from "./utils/type_bounds.ts";
 import type_name from "./utils/type_name.ts";
+import { visible_types_changed } from "./utils/visible_types_changed.ts";
 
 export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	const names = gather_structs(node, status);
@@ -119,7 +123,7 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	if (node.node_type === "root") {
 		for (const child of node.statements) {
 			if (child.node_type === "func" && (child as FunctionNode).is_foreign) {
-				status.functions.push(child as FunctionNode);
+				add_visible_function(child as FunctionNode, status);
 				register_foreign_for_ownership(child as FunctionNode);
 			}
 		}
@@ -198,7 +202,8 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	// expansion, and `Regex`'s forward `RxProg()` calls caught the gap).
 	// check_struct_node re-synthesizes after member expansion when the
 	// member list changed (see build_auto_init).
-	synthesize_auto_inits(status);
+	const types_changed = visible_types_changed(status);
+	if (types_changed) synthesize_auto_inits(status);
 
 	// Bind the trait reflection defaults (`Stringable`/`Equatable`/`Hashable`
 	// — the derive traits' `#for`-based default bodies, utils/trait_defaults.ts)
@@ -208,18 +213,20 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	// type is a later-declared struct resolves against that struct's bound
 	// clone. Like the auto `#init`, a hand-written method always wins, and the
 	// "already has function" guards make both idempotent across nested blocks.
-	synthesize_copy_methods(status);
+	if (types_changed) synthesize_copy_methods(status);
 	// Enum methods: hoist body-declared methods to free functions and derive
 	// `copy` / `to_string` / `hash` (utils/enum_methods.ts).
-	synthesize_enum_methods(node, status, (generated) =>
-		gather_declarations(generated, node, status, names),
-	);
+	if (types_changed) {
+		synthesize_enum_methods(node, status, (generated) =>
+			gather_declarations(generated, node, status, names),
+		);
+	}
 	// A function body's own types are visible only while it is on the
 	// stack: the bound defaults' `META.info(#self)` chains (and the body's
 	// own chains below) resolve against them.
 	const push_body = node.node_type === "func" && !status.stack.includes(node);
 	if (push_body) status.stack.push(node);
-	bind_trait_defaults_for_all(status);
+	if (types_changed) bind_trait_defaults_for_all(status);
 
 	// Compile-time `META.info(T).name` chains (stage 2) resolve to string
 	// literals before the walk — including inside re-checked specialization
@@ -383,7 +390,7 @@ function auto_discard_task(block: BlockNode, child: BaseNode, status: CheckStatu
 	if (!type?.name) return;
 	const is_task =
 		type.name === "Task" ||
-		status.structs.some((s) => s.name === type.name && s.is_library && s.generic_name === "Task");
+		structs_named(status.structs, type.name).some((s) => s.is_library && s.generic_name === "Task");
 	if (!is_task || !spawn_checked_result(type, status)) return;
 	const index = block.statements.indexOf(child);
 	if (index < 0) return;
@@ -411,7 +418,7 @@ function spawn_checked_result(type: Type | undefined, status: CheckStatus): Enum
 	if (spawn_types.includes(type.name)) {
 		arg = type.type_args?.[0]?.name;
 	} else if (spawn_types.some((t) => type.name.startsWith(t + "_"))) {
-		const mono = status.structs.find((s) => s.name === type.name && s.is_library);
+		const mono = structs_named(status.structs, type.name).find((s) => s.is_library);
 		if (mono?.generic_name && spawn_types.includes(mono.generic_name)) {
 			arg = mono.source_type_args?.[0]?.name;
 		}
@@ -581,7 +588,7 @@ function infer_const_expr_type(
 		// A constructor call `Name(...)` for a known non-generic struct
 		// yields that struct's value.
 		const call = node as FunctionCallNode;
-		const target = status.structs.find((s) => s.name === call.name && !s.is_simple_type);
+		const target = structs_named(status.structs, call.name).find((s) => !s.is_simple_type);
 		if (target && target.type_params.length === 0) return new Type(target.name);
 		return undefined;
 	}
@@ -683,7 +690,7 @@ function discarded_class_result_type(
 			? ((child as AccessNode).access as { type?: Type })?.type
 			: (child as { type?: Type }).type;
 	if (!t?.name || t.name === "void") return undefined;
-	const struct = status.structs.find((s) => s.name === t.name);
+	const struct = structs_named(status.structs, t.name).at(0);
 	const is_class = !!struct?.is_class;
 	const is_owning =
 		!is_class && !!struct && is_owning_struct_type_requiring_move(new Type(struct.name), status);
@@ -732,7 +739,7 @@ function scope_owned_discards(block: BlockNode, status: CheckStatus) {
 
 function discard_needs_destroy(t: Type | undefined, status: CheckStatus): boolean {
 	if (!t?.name || t.name === "void" || t.is_ref) return false;
-	const struct = status.structs.find((s) => s.name === t.name);
+	const struct = structs_named(status.structs, t.name).at(0);
 	if (!struct) return false;
 	return !!struct.is_class || is_owning_struct_type_requiring_move(new Type(struct.name), status);
 }
@@ -911,7 +918,7 @@ function gather_declarations(
 					struct.is_generic = struct.type_params.length > 0;
 					stamp_box_wrapper_representation(struct);
 					status.types.push(struct.name);
-					status.structs.push(struct);
+					add_visible_struct(struct, status);
 				}
 				break;
 			}
@@ -1032,7 +1039,7 @@ function gather_declarations(
 					// it down the plain-call path (never specialized, then
 					// emitted as a call to a function that is never defined).
 					func.is_generic = func.type_params.length > 0;
-					status.functions.push(func);
+					add_visible_function(func, status);
 				}
 				break;
 			}
@@ -1254,8 +1261,8 @@ function apply_extensions(block: BlockNode, status: CheckStatus) {
 			(n) => n.node_type === "struct" && (n as StructNode).source_name === ext.name,
 		) as StructNode | undefined;
 		const target = local
-			? status.structs.find((s) => s.name === local.name)
-			: status.structs.find((s) => s.name === ext.name);
+			? structs_named(status.structs, local.name).at(0)
+			: structs_named(status.structs, ext.name).at(0);
 		if (!target) {
 			add_error(
 				status,

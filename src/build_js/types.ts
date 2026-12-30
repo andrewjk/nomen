@@ -1,3 +1,4 @@
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import type AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -93,7 +94,7 @@ export function is_float_kind(node: BaseNode | undefined): boolean {
  *  creates an independent copy"). `mv`/owning structs move instead. */
 export function is_value_struct(name: string | undefined, status: BuildStatus): boolean {
 	if (!name) return false;
-	const struct = status.structs.find((s) => s.name === name);
+	const struct = structs_named(status.structs, name).at(0);
 	return !!struct && !struct.is_owning && !struct.is_class;
 }
 
@@ -142,7 +143,7 @@ export function copy_for_owner(
 	if (call.node_type !== "access_func" || call.owned_return || !ELEMENT_READS.has(call.name)) {
 		return value;
 	}
-	const struct = status.structs.find((s) => s.name === type_name);
+	const struct = structs_named(status.structs, type_name).at(0);
 	return struct?.is_owning && !struct.is_class ? `__copy(${value})` : value;
 }
 

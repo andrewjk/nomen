@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type AssignmentNode from "../../nodes/AssignmentNode.ts";
@@ -249,7 +250,7 @@ function collect_writes(
 
 function resolve_struct(name: string | undefined, status: CheckStatus): StructNode | undefined {
 	if (!name) return undefined;
-	return status.structs.find((s) => s.name === name && !s.is_simple_type);
+	return structs_named(status.structs, name).find((s) => !s.is_simple_type);
 }
 
 function is_bare_root(node: BaseNode, root_name: string): boolean {
@@ -277,7 +278,7 @@ function param_aliases_instance(param: ParameterNode | undefined, status: CheckS
 	if (param.is_ref || param.type?.is_ref) return true;
 	const name = param.type?.name;
 	if (!name) return false;
-	if (status.structs.find((s) => s.name === name && s.is_class)) return true;
+	if (structs_named(status.structs, name).find((s) => s.is_class)) return true;
 	if (status.traits.some((t) => t.name === name)) return true;
 	return false;
 }

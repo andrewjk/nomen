@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -24,6 +25,7 @@ import {
 } from "./check_function_call_node.ts";
 import check_function_node from "./check_function_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import add_visible_struct from "./utils/add_visible_struct.ts";
 import { constraint_on_write, terms_of } from "./utils/assigned_constraint.ts";
 import {
 	BOX_MARKER,
@@ -540,7 +542,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	}
 
 	status.types.push(struct.name);
-	status.structs.push(struct);
+	add_visible_struct(struct, status);
 
 	// A `$`-generated type binds `Self` in its member bodies to its own
 	// (now-registered) name before the walk checks them (stage 6).
@@ -677,7 +679,7 @@ function rewrite_generic_buffer_fields(struct: StructNode, status: CheckStatus) 
 		if (field.type.name !== "Buffer" || !field.type.type_args?.length) continue;
 		const elem = field.type.type_args[0];
 		if (!elem?.name) continue;
-		const elem_is_class = !!status.structs.find((s) => s.name === elem.name && s.is_class);
+		const elem_is_class = !!structs_named(status.structs, elem.name).find((s) => s.is_class);
 		const elem_is_trait = !!status.traits.find((t) => t.name === elem.name);
 		const generic = status.structs.find(
 			(s) => s.name === (elem_is_class || elem_is_trait ? "HandleBuffer" : "Buffer"),
@@ -711,7 +713,7 @@ function infer_field_type_from_value(
 		const call = value as FunctionCallNode;
 		// Only infer when the call names a registered struct (a constructor);
 		// a free-function initializer can't be typed without checking it.
-		const struct = status.structs.find((s) => s.name === call.name);
+		const struct = structs_named(status.structs, call.name).at(0);
 		if (struct) {
 			const t = new Type(call.name);
 			if (call.type_args?.length) {
@@ -1079,8 +1081,8 @@ function detect_inline_containment_cycle(struct: StructNode, status: CheckStatus
 		for (const field of current.fields) {
 			if (!field.type.name || field.type.is_ref || field.type.is_array) continue;
 			if (is_box_type(field.type.name, status.structs)) continue;
-			const next = status.structs.find(
-				(st) => st.name === field.type.name && !st.is_class && !st.is_simple_type,
+			const next = structs_named(status.structs, field.type.name).find(
+				(st) => !st.is_class && !st.is_simple_type,
 			);
 			if (!next) continue;
 			if (next.name === struct.name) {

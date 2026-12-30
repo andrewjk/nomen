@@ -5,6 +5,7 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_wrapped_array_result, result_slot_free_c } from "../build_common/result_slot_free.ts";
 import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_built_in_type } from "../built_in_types.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -67,7 +68,7 @@ export function spawn_instance_info(
 	status: BuildStatus,
 ): { mono_name: string; has_started: boolean; traits: boolean; is_class: boolean } {
 	const class_name = spawn_ctor_class_name(node);
-	const struct: StructNode | undefined = status.structs.find((s) => s.name === class_name);
+	const struct: StructNode | undefined = structs_named(status.structs, class_name).at(0);
 	const generic = !!struct && struct.type_params.length > 0;
 	const is_class = !!struct?.is_class;
 	return {
@@ -103,7 +104,7 @@ export function spawn_task_c_types(
 		return_type_name !== "?"
 	);
 	const is_class_ret =
-		returns_value && !!status.structs.find((s) => s.name === return_type_name && s.is_class);
+		returns_value && !!structs_named(status.structs, return_type_name).find((s) => s.is_class);
 	const is_trait_ret = returns_value && !!status.traits.find((t) => t.name === return_type_name);
 	// A value-struct result is named by its struct TAG — the typedef may be
 	// `nm_`-mangled (the aarch64 companion, a GUI C build) — and by its MONO
@@ -114,7 +115,9 @@ export function spawn_task_c_types(
 			: undefined;
 	const is_struct_ret =
 		!!struct_ret_name &&
-		!!status.structs.find((s) => s.name === struct_ret_name && !s.is_simple_type && !s.is_generic);
+		!!structs_named(status.structs, struct_ret_name).find(
+			(s) => !s.is_simple_type && !s.is_generic,
+		);
 	// An enum result (a `T ! E` result is the `Result` enum) is named the same
 	// way: a payload enum by its struct TAG. In the aarch64 companion, where
 	// enum typedef names are mangled, a payload-less enum is the `int` its C
@@ -188,7 +191,7 @@ export function emit_spawn_task_body(
 	const arg_mono_struct = (t: Type | undefined): ReturnType<typeof status.structs.at> => {
 		if (!t?.name) return undefined;
 		const mono = mono_type_name(t);
-		return status.structs.find((s) => s.name === mono && !s.is_simple_type);
+		return structs_named(status.structs, mono).find((s) => !s.is_simple_type);
 	};
 	const arg_c_types_with_owned = arg_c_types.map((ct, i) => {
 		const st = arg_mono_struct(arg_types[i]);
@@ -787,7 +790,7 @@ function is_class_or_trait_ret(node: FunctionCallNode, status: BuildStatus): boo
 	const name = node.function_return_type?.name;
 	if (!name) return false;
 	return (
-		!!status.structs.find((s) => s.name === name && s.is_class) ||
+		!!structs_named(status.structs, name).find((s) => s.is_class) ||
 		!!status.traits.find((t) => t.name === name)
 	);
 }
@@ -797,7 +800,7 @@ function is_class_or_trait_ret(node: FunctionCallNode, status: BuildStatus): boo
 function is_struct_ret(node: FunctionCallNode, status: BuildStatus): boolean {
 	const name = node.function_return_type?.name;
 	if (!name) return false;
-	return !!status.structs.find((s) => s.name === name && !s.is_class && !s.is_simple_type);
+	return !!structs_named(status.structs, name).find((s) => !s.is_class && !s.is_simple_type);
 }
 
 /**

@@ -24,6 +24,7 @@ import {
 	drop_taken_temp,
 	takes_temp,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import {
 	tuple_join_arm_copies,
 	tuple_join_string_fields,
@@ -200,7 +201,7 @@ function at_inline_is_call_free(
 		const name = (target as unknown as { value?: string }).value;
 		if (typeof name === "string" && status.heap_array_vars?.has(name)) return false;
 	}
-	const elem_struct = status.structs.find((s) => s.name === t.name && !s.is_simple_type);
+	const elem_struct = structs_named(status.structs, t.name).find((s) => !s.is_simple_type);
 	if (elem_struct?.is_class) return false;
 	return true;
 }
@@ -308,7 +309,7 @@ function inline_method_is_call_free(
 		type_name = status.current_struct.name;
 	}
 	if (!type_name) return false;
-	const struct = status.structs.find((s) => s.name === type_name);
+	const struct = structs_named(status.structs, type_name).at(0);
 	if (!struct) return false;
 	const func = struct.functions.find(
 		(f) =>
@@ -1342,7 +1343,7 @@ export function build_operand(node: BaseNode, target_reg: string, status: BuildS
 				// params ride the pointer-to-storage dereference.
 				const is_class =
 					(param_type_name &&
-						status.structs.find((s) => s.name === param_type_name && s.is_class)) ||
+						structs_named(status.structs, param_type_name).find((s) => s.is_class)) ||
 					(!!param_type_name && !!status.traits.find((t) => t.name === param_type_name));
 				if (is_class) {
 					if (paramReg !== target_reg) {
@@ -1655,7 +1656,7 @@ function map_float_op(op: string): string {
 
 function is_struct_type(node: BaseNode, status: BuildStatus): boolean {
 	const type = type_from_value_node(node as ValueNode);
-	return !!status.structs.find((s) => s.name === type.name && !s.is_simple_type);
+	return !!structs_named(status.structs, type.name).find((s) => !s.is_simple_type);
 }
 
 function build_operator_operand(node: BaseNode, target_reg: string, status: BuildStatus) {
@@ -1809,10 +1810,10 @@ function build_operation_node_root(
 		// substituted type (ValueNodes are substituted; access-func results
 		// like `load_T()` may keep the generic "T"). Try both sides.
 		let left_type = type_from_value_node(node.left_value);
-		let struct = status.structs.find((s) => s.name === left_type.name);
+		let struct = structs_named(status.structs, left_type.name).at(0);
 		if (!struct) {
 			const right_type = type_from_value_node(node.right_value);
-			struct = status.structs.find((s) => s.name === right_type.name);
+			struct = structs_named(status.structs, right_type.name).at(0);
 		}
 		const target = node.operator_func.func_name;
 		const dual = target === "eq" ? "ne" : "eq";
@@ -2034,7 +2035,7 @@ function build_operation_node_root(
 			: undefined;
 		const payload_struct =
 			!payload_enum && payload_name
-				? status.structs.find((s) => s.name === payload_name && !s.is_simple_type)
+				? structs_named(status.structs, payload_name).find((s) => !s.is_simple_type)
 				: undefined;
 		const payload_size = payload_enum
 			? get_enum_size(payload_enum.name, status)
@@ -2199,7 +2200,7 @@ function build_operation_node_root(
 		// chain's hops, build the guarded value path or the fallback (lazy)
 		// into a slot, then yield it. Strings ride the (x0, x1) pair slot.
 		const flat_chain = flatten_null_chain(node.left_value, (t, f) => {
-			const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+			const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 			return st?.fields.find((fld) => fld.name === f)?.type;
 		});
 		if (flat_chain) {
@@ -2388,19 +2389,19 @@ function build_operation_node_root(
 		is_null_literal(node.left_value) !== is_null_literal(node.right_value)
 	) {
 		const chain_side = flatten_null_chain(node.left_value, (t, f) => {
-			const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+			const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 			return st?.fields.find((fld) => fld.name === f)?.type;
 		})
 			? node.left_value
 			: flatten_null_chain(node.right_value, (t, f) => {
-						const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+						const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 						return st?.fields.find((fld) => fld.name === f)?.type;
 				  })
 				? node.right_value
 				: undefined;
 		if (chain_side) {
 			const flat = flatten_null_chain(chain_side, (t, f) => {
-				const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+				const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 				return st?.fields.find((fld) => fld.name === f)?.type;
 			})!;
 			const null_label = `.Lnull_cmp_null_${coalesce_counter++}`;
@@ -2605,8 +2606,8 @@ function build_operation_node_root(
 	if (node.operator_func) {
 		// An enum-with-data operator result uses sret like a struct (see
 		// build_function_node) — preset x8 with a caller-owned temp.
-		const return_struct = status.structs.find(
-			(s) => s.name === node.type?.name && !s.is_simple_type && !s.is_class,
+		const return_struct = structs_named(status.structs, node.type?.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		const return_enum_size = get_enum_sret_size(node.type?.name, status);
 		let return_temp_offset: number | undefined;
@@ -3683,8 +3684,8 @@ export function build_lazy_scope(node: IfElseNode, status: BuildStatus): void {
 	}
 	const is_struct =
 		plain &&
-		status.structs.some(
-			(s) => s.name === type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		structs_named(status.structs, type.name).some(
+			(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 		);
 	const struct_size = is_struct
 		? get_struct_size(type.name, status)

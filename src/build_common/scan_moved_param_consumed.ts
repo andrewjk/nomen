@@ -2,6 +2,7 @@ import BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type TraitNode from "../nodes/TraitNode.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * Whether a `mv` class parameter's ownership escapes the function body —
@@ -199,7 +200,7 @@ function receiver_escapes_through(
 		}
 		return false;
 	}
-	const struct = state.structs.find((s) => s.name === receiver_type);
+	const struct = structs_named(state.structs, receiver_type).at(0);
 	if (!struct) return true;
 	const overloads = struct.functions.filter((f) => f.name === method_name);
 	if (overloads.length === 0) return true;

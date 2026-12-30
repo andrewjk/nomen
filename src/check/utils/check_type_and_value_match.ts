@@ -4,6 +4,7 @@ import {
 	type_arg_needs_wrapper,
 	type_arg_wrapper_name,
 } from "../../build_common/mono_name.ts";
+import { is_struct_type_param, structs_named } from "../../build_common/structs_named.ts";
 import {
 	ALL_INT_TYPES,
 	UINT_TYPES,
@@ -99,7 +100,7 @@ export default function check_type_and_value_match(
 			effective_target.name !== "char" &&
 			!value_type.is_view &&
 			value_type.name !== "null" &&
-			status.structs.some((s) => s.name === value_type.name) &&
+			structs_named(status.structs, value_type.name).length > 0 &&
 			!is_type_param(effective_target.name, status)
 		) {
 			// A single struct into a `view T` (a slice of T elements): pass a
@@ -132,7 +133,7 @@ export default function check_type_and_value_match(
 				return;
 			}
 
-			const struct = status.structs.find((f) => f.name === value_type.name);
+			const struct = structs_named(status.structs, value_type.name).at(0);
 			if (struct?.traits.includes(effective_target.name)) {
 				return;
 			}
@@ -198,8 +199,8 @@ function source_level_arg(arg: Type, status: CheckStatus, depth: number): Type {
 	if (wrapped?.named_type) return arg;
 	if (wrapped) return source_level_type(wrapped, status, depth);
 	if (!arg.type_args?.length) {
-		const mono = status.structs.find(
-			(s) => s.name === arg.name && s.generic_name && s.source_type_args?.length,
+		const mono = structs_named(status.structs, arg.name).find(
+			(s) => s.generic_name && s.source_type_args?.length,
 		);
 		if (mono) {
 			const spelled = clone_type(arg);
@@ -366,10 +367,7 @@ function mixed_sign_message(target_type: string, value_type: string): string | u
 
 function is_type_param(name: string, status: CheckStatus): boolean {
 	if (status.type_params.includes(name)) return true;
-	for (const s of status.structs) {
-		if (s.type_params.includes(name)) return true;
-	}
-	return false;
+	return is_struct_type_param(status.structs, name);
 }
 
 /**

@@ -5,6 +5,7 @@ import fold_string_const from "../build_common/fold_string_const.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { MOVED_ENUM_TAG, moved_enum } from "../build_common/moved_enum.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_signed_int_type, is_signed_type } from "../built_in_types.ts";
 import { is_int_literal, to_decimal_string } from "../int_literal.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -260,7 +261,8 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			// a class — the register holds the value itself; only non-class/
 			// non-trait var/ref params ride the pointer-to-storage deref.
 			const is_class =
-				(param_type_name && status.structs.find((s) => s.name === param_type_name && s.is_class)) ||
+				(param_type_name &&
+					structs_named(status.structs, param_type_name).find((s) => s.is_class)) ||
 				(!!param_type_name && !!status.traits.find((t) => t.name === param_type_name)) ||
 				!!status.class_vars?.has(value) ||
 				!!status.class_vars?.has(original_value);
@@ -323,7 +325,9 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 	if (status.closure_env_offsets?.has(value) && !status.function_param_regs?.has(value)) {
 		const off = status.closure_env_offsets.get(value)!;
 		emit_asm(status, `ldr x9, [x29, #${status.closure_env_slot}]\n`);
-		const cap_struct = status.structs.find((s) => s.name === node.type?.name && !s.is_simple_type);
+		const cap_struct = structs_named(status.structs, node.type?.name).find(
+			(s) => !s.is_simple_type,
+		);
 		if (cap_struct && !cap_struct.is_class) {
 			// A captured value struct is read by ADDRESS (its env field is the
 			// struct's bytes), matching how local struct values are used.
@@ -375,7 +379,8 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			// Trait-typed values are pointers like classes — no deref (see the
 			// paramReg branch above).
 			const is_class =
-				(param_type_name && status.structs.find((s) => s.name === param_type_name && s.is_class)) ||
+				(param_type_name &&
+					structs_named(status.structs, param_type_name).find((s) => s.is_class)) ||
 				(!!param_type_name && !!status.traits.find((t) => t.name === param_type_name)) ||
 				!!status.class_vars?.has(value) ||
 				!!status.class_vars?.has(original_value);
@@ -415,7 +420,7 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			status.function_ref_params?.has(value) || status.function_ref_params?.has(original_value);
 		const param_type_name = node.type?.name;
 		const is_class =
-			(param_type_name && status.structs.find((s) => s.name === param_type_name && s.is_class)) ||
+			(param_type_name && structs_named(status.structs, param_type_name).find((s) => s.is_class)) ||
 			!!status.class_vars?.has(value) ||
 			!!status.class_vars?.has(original_value);
 		if (is_array) {

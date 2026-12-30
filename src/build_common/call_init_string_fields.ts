@@ -2,10 +2,12 @@ import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import { direct_string_fields } from "./has_string_fields.ts";
 import { mono_type_name } from "./mono_name.ts";
 import { call_returns_borrow } from "./string_return_analysis.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The struct table + record set both backends' BuildStatus satisfy for the
@@ -127,7 +129,9 @@ export function record_call_init_string_fields(
 	// bindings' own cleanup reclaims them (a recorded field here would
 	// double-free).
 	if (mono_name.startsWith("_Tuple_")) return;
-	const struct = status.structs.find((s) => s.name === mono_name && !s.is_simple_type);
+	const struct = structs_named(status.structs as StructNode[], mono_name).find(
+		(s) => !s.is_simple_type,
+	);
 	if (!struct || struct.is_class) return;
 	// STRUCT_PLAN_3 B1 cutover: an OWNING struct never records — its string
 	// fields are uniformly heap and the scope-exit destroy frees them

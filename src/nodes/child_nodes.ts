@@ -26,14 +26,12 @@ const DEFAULT_SKIP = new Set(["parent", "scope"]);
 
 export function child_nodes(node: BaseNode, skip?: string[]): BaseNode[] {
 	const out: BaseNode[] = [];
-	// The default skip set is shared (the common case — every generic AST
-	// walk); a custom skip list still gets its own Set.
-	const skipped = skip ? new Set(skip) : DEFAULT_SKIP;
 	// for-in over class instances enumerates the own fields (methods sit on
 	// the non-enumerable prototype), and avoids the Object.keys array
 	// allocation per visited node.
 	for (const key in node) {
-		if (skipped.has(key)) continue;
+		// (A list of a caller's own is short: a set of it for each node costs more.)
+		if (skip ? skip.includes(key) : DEFAULT_SKIP.has(key)) continue;
 		const value = (node as unknown as Record<string, unknown>)[key];
 		if (Array.isArray(value)) {
 			for (const item of value) {

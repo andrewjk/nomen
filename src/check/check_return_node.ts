@@ -1,6 +1,7 @@
 import add_error from "../add_error.ts";
 import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_int_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -35,6 +36,7 @@ import {
 import { member_case_name } from "./utils/error_member.ts";
 import { declared_returned_field, expr_to_string } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
+import { functions_named } from "./utils/functions_named.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { ungroup } from "./utils/hoist_array_temp.ts";
 import { holds_literal, lift_literal_arms, lift_literals } from "./utils/lift_literals.ts";
@@ -55,7 +57,7 @@ import {
 } from "./utils/view_fields.ts";
 
 function is_class_type(type_name: string, status: CheckStatus): boolean {
-	return !!status.structs.find((s) => s.name === type_name && s.is_class);
+	return !!structs_named(status.structs, type_name).find((s) => s.is_class);
 }
 
 function get_inner_value_node(node: import("../nodes/BaseNode.ts").default): ValueNode | null {
@@ -322,8 +324,8 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 		const base_is_binding = !!base_name && status.values.some((v) => v.name === base_name);
 		// An unwrapped wrapper `T` (generic_arg_wrap.ts) reads as the `T`.
 		if (base_type.name && base_is_binding && !af.generic_unwrap) {
-			const owner_struct = status.structs.findLast(
-				(s) => s.name === mono_type_name(base_type) && !s.is_generic,
+			const owner_struct = structs_named(status.structs, mono_type_name(base_type)).findLast(
+				(s) => !s.is_generic,
 			);
 			const field = owner_struct?.fields.find((f) => f.name === af.name);
 			// A plain `out string` copies a borrowed path on the way out
@@ -385,8 +387,8 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 			);
 			const param_struct =
 				param && !param.is_self_param
-					? status.structs.find(
-							(s) => s.name === param.type.name && !s.is_simple_type && !s.is_class,
+					? structs_named(status.structs, param.type.name).find(
+							(s) => !s.is_simple_type && !s.is_class,
 						)
 					: undefined;
 			if (param && !param.is_self_param && (param.is_ref || param.type.is_ref) && param_struct) {
@@ -692,7 +694,7 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 				const name = (ret.value as ValueNode).value;
 				const is_local = status.values.some((v) => v.name === name);
 				if (!is_local) {
-					const fn = status.functions.findLast((f) => f.name === name);
+					const fn = functions_named(status, name).at(-1);
 					if (fn) {
 						(ret.value as unknown as { resolved_function?: FunctionNode }).resolved_function = fn;
 						demand_body(fn);

@@ -3,6 +3,7 @@ import {
 	direct_string_fields,
 	owns_strings_uniformly,
 } from "../../build_common/has_string_fields.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
@@ -29,8 +30,8 @@ export function value_struct_arg_type(status: BuildStatus, arg: BaseNode): Struc
 		type_name = type_from_value_node(arg)?.name;
 	}
 	if (!type_name) return undefined;
-	return status.structs.find(
-		(s) => s.name === type_name && !s.is_simple_type && !s.is_class && !s.is_generic,
+	return structs_named(status.structs, type_name).find(
+		(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 	);
 }
 

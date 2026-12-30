@@ -1,5 +1,6 @@
 import { is_nullable_scalar_type } from "../../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { trait_slot } from "../../build_common/trait_slots.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
@@ -106,7 +107,7 @@ export function trait_field_flag_lvalues(
 	const of = trait_field_of(node, status);
 	if (!of || !trait_field_has_flag(of.field.type, status)) return undefined;
 	const { type } = of.field;
-	const value_type = status.structs.some((s) => s.name === type.name && !s.is_simple_type)
+	const value_type = structs_named(status.structs, type.name).some((s) => !s.is_simple_type)
 		? `struct ${type.name}`
 		: c_type(type.name);
 	return {

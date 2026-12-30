@@ -7,6 +7,7 @@ import {
 	type LayoutTarget,
 } from "../../build_common/layout.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { get_built_in_type } from "../../built_in_types.ts";
 import { is_int_type } from "../../built_in_types.ts";
 import default_platform from "../../default_platform.ts";
@@ -661,7 +662,7 @@ function reflected_items(
 		const raw_type = f.type as Type;
 		let reflect_type: Type = raw_type;
 		if (!raw_type.type_args?.length && raw_type.name) {
-			const mono = status.structs.findLast((s) => s.name === raw_type.name);
+			const mono = structs_named(status.structs, raw_type.name).at(-1);
 			const source_args = (mono as unknown as { source_type_args?: Type[] } | undefined)
 				?.source_type_args;
 			if (source_args?.length) {
@@ -1048,8 +1049,8 @@ function rewrite(
 				if ((access.access as AccessFieldNode).name === "name") {
 					return comptime_string(node.start, matched.field.type_name);
 				}
-				const count = status.structs
-					.findLast((s) => s.name === matched.field.type_name)
+				const count = structs_named(status.structs, matched.field.type_name)
+					.at(-1)
 					?.fields.filter((f) => f.type && f.type.name).length;
 				const literal = new ValueNode(node.start, String(count ?? 0));
 				literal.type = new Type("int", true);
@@ -1286,8 +1287,8 @@ function classify_type_name(
 		const suffix = source_type_args.map((arg) => mono_type_name(arg)).join("_");
 		if (declared.name.endsWith(suffix)) {
 			const canonical_name = declared.name.slice(0, declared.name.length - suffix.length - 1);
-			const canonical = status.structs.find(
-				(s) => s.name === canonical_name && s.type_params.length > 0,
+			const canonical = structs_named(status.structs, canonical_name).find(
+				(s) => s.type_params.length > 0,
 			);
 			mono_container = !!canonical?.is_library;
 		} else {
@@ -1752,7 +1753,7 @@ export function substitute_generic_constructs(
 			return literal;
 		}
 		if (seen.has(t.name)) return undefined;
-		const struct = status!.structs.findLast((s) => s.name === t.name);
+		const struct = structs_named(status!.structs, t.name).at(-1);
 		if (!struct || struct.is_generic) return undefined;
 		const init = struct.functions.find((f) => f.name === "#init");
 		if (!init || init.params.some((p) => p.is_variadic)) return undefined;
@@ -1777,7 +1778,7 @@ export function substitute_generic_constructs(
 	// nothing is missing, undefined when the shape is out of scope.
 	const zero_args_for = (target: string, start: number, given: number): BaseNode[] | undefined => {
 		if (!status) return undefined;
-		const struct = status.structs.findLast((s) => s.name === target);
+		const struct = structs_named(status.structs, target).at(-1);
 		if (!struct || struct.is_generic) return undefined;
 		const init = struct.functions.find((f) => f.name === "#init");
 		if (!init || init.params.some((p) => p.is_variadic)) return undefined;

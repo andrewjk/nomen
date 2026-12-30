@@ -1,6 +1,7 @@
 import add_error from "../../add_error.ts";
 import is_compiler_temp_name from "../../build_common/is_compiler_temp_name.ts";
 import { call_returns_borrow } from "../../build_common/string_return_analysis.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
@@ -31,7 +32,7 @@ export function read_only_root(target: BaseNode, status: CheckStatus): StackValu
 		if (
 			type.name &&
 			!is_box_type(type.name, status.structs) &&
-			status.structs.some((s) => s.name === type.name && s.is_class)
+			structs_named(status.structs, type.name).some((s) => s.is_class)
 		) {
 			return undefined;
 		}

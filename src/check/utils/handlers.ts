@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -152,7 +153,7 @@ export function try_check_handler_registration(
 	if (!HANDLER_EVENT.test(node.name)) return undefined;
 	// Reserved on CONTROL receivers only: any other type's `on_*` member (or
 	// the "Function not found" for a missing one) resolves ordinarily.
-	const receiver = status.structs.find((s) => s.name === target_type.name);
+	const receiver = structs_named(status.structs, target_type.name).at(0);
 	if (!receiver) return undefined;
 
 	const fail = (message: string): false => {
@@ -883,7 +884,7 @@ function forwardable_field_type(
 		return undefined;
 	}
 	if (is_box_type(type.name, status.structs)) return undefined;
-	const s = status.structs.find((st) => st.name === type.name);
+	const s = structs_named(status.structs, type.name).at(0);
 	if (!s) return undefined;
 	// A monomorphized instance of a generic (List_Pager, Box_Pager, …) or a
 	// raw generic template: no static single-instance path.
@@ -964,8 +965,8 @@ function forwardable_list_element(
 	const t = field.type;
 	if (t.is_ref || t.is_view || t.is_array || t.is_nullable) return undefined;
 	const container = t.type_args?.length
-		? status.structs.find((s) => s.name === t.name && s.is_generic)
-		: status.structs.find((s) => s.name === t.name && !s.is_generic);
+		? structs_named(status.structs, t.name).find((s) => s.is_generic)
+		: structs_named(status.structs, t.name).find((s) => !s.is_generic);
 	if (
 		!container ||
 		!container.traits.includes("Indexable") ||
@@ -979,7 +980,7 @@ function forwardable_list_element(
 	if (!elem_name) return undefined;
 	// The element must be a concrete registered struct (a row composite —
 	// never a trait handle or a primitive).
-	return status.structs.find((s) => s.name === elem_name && !s.is_generic);
+	return structs_named(status.structs, elem_name).find((s) => !s.is_generic);
 }
 
 /**

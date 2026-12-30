@@ -1,5 +1,6 @@
 import { struct_needs_destroy } from "../../build_common/destroy_analysis.ts";
 import emission_label from "../../build_common/emission_label.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type BuildStatus from "../BuildStatus.ts";
@@ -22,7 +23,7 @@ function capture_kind(type: Type, status: BuildStatus): CaptureKind {
 	if (type.name === "string" && !type.is_view && !type.is_array) return "string";
 	if (type.name === "func") return "func";
 	if (status.traits.find((t) => t.name === type.name)) return "trait";
-	const elem = status.structs.find((s) => s.name === type.name);
+	const elem = structs_named(status.structs, type.name).at(0);
 	if (elem?.is_class) return "class";
 	if (elem && !elem.is_simple_type) return "struct";
 	return "scalar";
@@ -100,7 +101,7 @@ export function emit_closure_env_free(func: FunctionNode, status: BuildStatus): 
 			continue;
 		}
 		if (kind === "struct") {
-			const elem = status.structs.find((s) => s.name === cap.type.name && !s.is_simple_type);
+			const elem = structs_named(status.structs, cap.type.name).find((s) => !s.is_simple_type);
 			// A MOVE-captured mv struct owns its heap fields: run the
 			// struct's destroy before freeing the env copy. A copied
 			// (non-mv) struct owns only the malloc'd copy.

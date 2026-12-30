@@ -1,3 +1,4 @@
+import { structs_named } from "../build_common/structs_named.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
 import { expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -67,7 +68,7 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	// itself (string) keep the native lowering.
 	if (node.operator_func && !node.operator_func.deferred) {
 		const { struct_name, func_name, invert, mangled_name } = node.operator_func;
-		const struct = status.structs.find((s) => s.name === struct_name);
+		const struct = structs_named(status.structs, struct_name).at(0);
 		if (struct) {
 			const call = `${user_call_label(struct, struct_name, func_name, mangled_name)}(${left}, ${right})`;
 			return invert ? `(!${call})` : `(${call})`;

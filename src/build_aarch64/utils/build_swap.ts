@@ -1,6 +1,7 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import type_from_value_node from "../../build_c/utils/type_from_value_node.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -60,7 +61,7 @@ export function build_swap_params(node: FunctionCallNode, status: BuildStatus) {
 				src_access.target.node_type === "value" ? (src_access.target as ValueNode).value : "";
 
 			const receiver_struct = src_target_type.name
-				? status.structs.find((s) => s.name === src_target_type.name)
+				? structs_named(status.structs, src_target_type.name).at(0)
 				: undefined;
 			const field_type =
 				receiver_struct?.fields.find((f) => f.name === src_field)?.type ??

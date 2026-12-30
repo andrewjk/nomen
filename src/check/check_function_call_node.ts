@@ -5,6 +5,7 @@ import { fold_asm_constants } from "../build_common/fold_asm_constants.ts";
 import { layout_size_of_name } from "../build_common/layout.ts";
 import { mono_type_name, type StructTable } from "../build_common/mono_name.ts";
 import type { NullableTypeTables } from "../build_common/nullable_scalar.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { tuple_owns_strings } from "../build_common/tuple_helpers.ts";
 import { tuple_string_paths } from "../build_common/tuple_join_copies.ts";
 import { get_built_in_type } from "../built_in_types.ts";
@@ -27,6 +28,7 @@ import check_function_call from "./check_function_call.ts";
 import check_function_node from "./check_function_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import add_visible_struct from "./utils/add_visible_struct.ts";
 import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
 import { array_row_type, heap_array_type_of, register_array_row } from "./utils/array_row_types.ts";
 import { BOX_MARKER, is_box_type } from "./utils/box.ts";
@@ -57,6 +59,7 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
+import { enum_methods_in, functions_named } from "./utils/functions_named.ts";
 import { take_lambda_param_types, wrapper_unwraps_to_array } from "./utils/generic_arg_wrap.ts";
 import {
 	unwrap_generic_call,
@@ -120,7 +123,7 @@ function find_free_function(
 	qualifier?: string,
 ): FunctionNode | undefined {
 	const is_method = (f: FunctionNode) => !!f.params?.[0]?.is_self_param;
-	let free = status.functions.filter((f) => f.name === name && !is_method(f));
+	let free = functions_named(status, name).filter((f) => !is_method(f));
 	if (qualifier && free.length > 1) {
 		const qualified = free.filter((f) => matches_qualifier(decl_namespace(f), qualifier));
 		if (qualified.length) free = qualified;
@@ -137,7 +140,7 @@ function find_free_function(
 			if (visible.length) return nearest(visible, status);
 		}
 	}
-	return free.at(-1) ?? status.functions.findLast((f) => f.name === name);
+	return free.at(-1) ?? functions_named(status, name).at(-1);
 }
 
 export default function check_function_call_node(
@@ -210,7 +213,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 			: undefined;
 	const first_fn =
 		first?.node_type === "value" && typeof (first as ValueNode).value === "string"
-			? status.functions.findLast((f) => f.name === (first as ValueNode).value)
+			? functions_named(status, (first as ValueNode).value).at(-1)
 			: undefined;
 	const func_value_arg =
 		first?.node_type === "func" ||
@@ -274,7 +277,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 			report_ambiguous_reference(
 				"function",
 				node.name,
-				status.functions.filter((f) => f.name === node.name && !f.params?.[0]?.is_self_param),
+				functions_named(status, node.name).filter((f) => !f.params?.[0]?.is_self_param),
 				status,
 				node.start,
 			);
@@ -304,6 +307,8 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	if (
 		func &&
 		!func.params?.[0]?.is_self_param &&
+		// (A file-scope function is in no type, and most calls are to one.)
+		func.scope?.node_type !== "root" &&
 		status.structs.some((s) => s.functions.includes(func!))
 	) {
 		const owner = status.structs.find((s) => s.functions.includes(func!))!;
@@ -498,7 +503,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	// The private field-wise `#init` a synthesized `copy()` builds with
 	// (copy_synthesis): only that call binds it (overload resolution skips it).
 	if (node.synthesized_copy_ctor) {
-		const owner = status.structs.findLast((s) => s.name === node.name);
+		const owner = structs_named(status.structs, node.name).at(-1);
 		const shell = owner?.functions.find((f) => f.is_copy_shell_init);
 		if (owner && shell) {
 			func = shell;
@@ -513,7 +518,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	// default (required fields are owned by #init). This keeps the overlay
 	// from becoming a back door around construction.
 	if (node.field_overrides?.length) {
-		const override_struct = status.structs.findLast((s) => s.name === node.name);
+		const override_struct = structs_named(status.structs, node.name).at(-1);
 		if (override_struct && func) {
 			validate_field_overrides(node, override_struct, func, status);
 		} else {
@@ -780,13 +785,13 @@ export function monomorphize(
 
 	const mono_name = mono_type_name(generic_struct.name, flat_args);
 
-	const existing = status.structs.find((s) => s.name === mono_name);
+	const existing = structs_named(status.structs, mono_name).at(0);
 	if (existing) return existing;
 	// Made in a scope that has since ended: this scope gets the same one.
 	const root_node = status.stack[0] as RootNode | undefined;
 	const made = root_node?.mono_structs?.get(mono_name);
 	if (made) {
-		status.structs.push(made);
+		add_visible_struct(made, status);
 		return made;
 	}
 
@@ -831,7 +836,7 @@ export function monomorphize(
 			// that does not exist yet.
 			if (!mono_field.type.name && mono_field.value.node_type === "func_call") {
 				const call = mono_field.value as FunctionCallNode;
-				const target = status.structs.find((s) => s.name === call.name);
+				const target = structs_named(status.structs, call.name).at(0);
 				if (target?.type_params.length && call.type_args?.length === target.type_params.length) {
 					const constructed = new Type(call.name);
 					constructed.type_args = call.type_args.map((arg) => substitute_type(arg, substitution));
@@ -865,7 +870,7 @@ export function monomorphize(
 	for (const field of mono_fields) {
 		const elem = field.type.name === "Buffer" ? field.type.type_args?.[0] : undefined;
 		if (!elem?.name) continue;
-		const elem_is_class = !!status.structs.find((s) => s.name === elem.name && s.is_class);
+		const elem_is_class = !!structs_named(status.structs, elem.name).find((s) => s.is_class);
 		const elem_is_trait = !!status.traits.find((t) => t.name === elem.name);
 		const generic = status.structs.find(
 			(s) => s.name === (elem_is_class || elem_is_trait ? "HandleBuffer" : "Buffer"),
@@ -940,7 +945,7 @@ export function monomorphize(
 	// Register the mono struct BEFORE processing methods, so the method and
 	// custom #init checks below resolve self's type and field/method
 	// accesses against it.
-	status.structs.push(mono_struct);
+	add_visible_struct(mono_struct, status);
 	status.types.push(mono_name);
 	if (root_node?.node_type === "root") {
 		(root_node.mono_structs ??= new Map()).set(mono_name, mono_struct);
@@ -1134,7 +1139,7 @@ export function monomorphize(
 		flat_args.some(
 			(arg) =>
 				status.traits.some((tr) => tr.name === arg.name) ||
-				status.structs.some((s) => s.name === arg.name && s.is_class),
+				structs_named(status.structs, arg.name).some((s) => s.is_class),
 		);
 	// Only treat a custom #init as the monomorphized constructor when its
 	// body is real Nomen code. A raw-`#arch`-only #init (e.g. Array<T>'s) is
@@ -1417,7 +1422,8 @@ function declaring_scope_functions(
 ): FunctionNode[] {
 	const generic_name = (struct as { generic_name?: string }).generic_name;
 	const template =
-		(generic_name && status.structs.find((s) => s.name === generic_name && s.is_generic)) || struct;
+		(generic_name && structs_named(status.structs, generic_name).find((s) => s.is_generic)) ||
+		struct;
 	const cached = declaring_scope_cache.get(template);
 	if (cached) return cached;
 	let found: FunctionNode[] = [];
@@ -1463,17 +1469,20 @@ export function check_mono_method(
 	// the root's tables.
 	const merge = <T>(local: T[] | undefined, global: T[]): T[] => {
 		if (!local || local === global) return global;
-		const merged = global.slice();
-		for (const item of local) if (!merged.includes(item)) merged.push(item);
-		return merged;
+		// Usually the scope is a copy of the root's table, made earlier.
+		if (local.every((item, i) => global[i] === item)) return global;
+		const known = new Set(global);
+		const own = new Set(local.filter((item) => !known.has(item)));
+		return own.size ? [...global, ...own] : global;
 	};
 	// The scope's enum methods (`enum__<Enum>__hash`, hoisted where a
 	// function body declares its enum) come along too: their names carry
 	// the enum's unique emission label, so they shadow nothing, and a
 	// `Map<Tag, int>`'s `key.hash()` must find a body-declared `Tag`'s.
-	const enum_methods = scope?.functions?.filter(
-		(f) => f.enum_method_of && !status.functions.includes(f),
-	);
+	const enum_methods =
+		scope?.functions && scope.functions !== status.functions
+			? enum_methods_in(scope.functions).filter((f) => !status.functions.includes(f))
+			: undefined;
 	// A struct a function body declares calls that body's nested functions
 	// (and its enclosing bodies') by name, as its non-generic methods do.
 	const nested = struct.is_library ? [] : declaring_scope_functions(struct, root, status);
@@ -1485,10 +1494,12 @@ export function check_mono_method(
 		bitsets: status.bitsets,
 		functions: extra.length ? [...status.functions, ...extra] : status.functions,
 	};
+	// (Cut back below to what it has now, which is cheaper than a copy.)
+	const type_count = status.types.length;
 	const method_status: CheckStatus = {
 		stack: [root],
 		scope_depth: status.scope_depth,
-		types: status.types.slice(),
+		types: status.types,
 		values: [],
 		function_value_base: 0,
 		...tables,
@@ -1516,12 +1527,12 @@ export function check_mono_method(
 	with_bound_wrappers(mono_type_bindings?.values() ?? [], () =>
 		check_function_node(func, method_status),
 	);
+	status.types.length = type_count;
 	if (!scope) return;
 	const keep = <T>(merged: T[], local: T[], global: T[]) => {
 		if (merged === global) return;
-		for (const item of merged) {
-			if (!global.includes(item) && !local.includes(item)) global.push(item);
-		}
+		const known = new Set([...global, ...local]);
+		global.push(...merged.filter((item) => !known.has(item)));
 	};
 	keep(tables.structs, scope.structs, status.structs);
 	keep(tables.traits, scope.traits, status.traits);
@@ -1562,7 +1573,7 @@ export function flatten_nested_generic_arg(t: Type, status: CheckStatus): Type {
 		instantiate_generic_type(mono, status);
 		return mono;
 	}
-	const inner_generic = status.structs.findLast((s) => s.name === t.name && s.is_generic);
+	const inner_generic = structs_named(status.structs, t.name).findLast((s) => s.is_generic);
 	if (!inner_generic || inner_generic.type_params.length !== t.type_args.length) return t;
 	if (type_contains_unresolved_param(t, status)) return t;
 	const inner_mono = monomorphize(inner_generic, t.type_args, status);
@@ -1592,7 +1603,7 @@ export function flatten_nested_generic_arg(t: Type, status: CheckStatus): Type {
 export function instantiate_generic_type(type: Type, status: CheckStatus) {
 	const args = type.type_args;
 	if (args?.length) {
-		const generic = status.structs.findLast((s) => s.name === type.name);
+		const generic = structs_named(status.structs, type.name).at(-1);
 		if (generic?.is_generic) {
 			if (generic.type_params.length !== args.length) return;
 			// Recursive: a nested arg (`Wrapper<List<T>>` inside a generic) still
@@ -1636,7 +1647,7 @@ export function instantiate_generic_type(type: Type, status: CheckStatus) {
 	// call elsewhere having instantiated it (the old order-dependent gate). This
 	// is the deterministic counterpart of the generic-struct instantiation above.
 	if (type.is_array_heap) {
-		const array_struct = status.structs.find((s) => s.name === "Array");
+		const array_struct = structs_named(status.structs, "Array").at(0);
 		if (array_struct?.is_generic) {
 			monomorphize(array_struct, [new Type(type.name)], status);
 		}
@@ -2080,14 +2091,14 @@ function stamp_spawn_type_args(
 	name: string,
 	result_type_arg: Type,
 ) {
-	const spawn_struct = status.structs.find((s) => s.name === name);
+	const spawn_struct = structs_named(status.structs, name).at(0);
 	if (!spawn_struct || spawn_struct.type_params.length > 0) {
 		if (spawn_struct) {
 			monomorphize(spawn_struct, [result_type_arg], status);
 		}
 		node.type.type_args = [result_type_arg];
 	}
-	const task_struct = status.structs.find((s) => s.name === "Task");
+	const task_struct = structs_named(status.structs, "Task").at(0);
 	if (task_struct && task_struct.type_params.length > 0) {
 		monomorphize(task_struct, [result_type_arg], status);
 	}
@@ -2181,7 +2192,7 @@ function check_magic_ctor_fn_value(
 			// check_declaration_node leaves those resolving as the direct
 			// function). Its static descriptor is borrowed, never owned:
 			// there is nothing to mv.
-			const fn = status.functions.findLast((f) => f.name === value.value);
+			const fn = functions_named(status, value.value).at(-1);
 			if (!fn) {
 				add_error(
 					status,
@@ -2544,7 +2555,7 @@ function substitute_raw_types(
 		if (array_row_type(resolved)) continue;
 		// So is an `Array<T>` param (`Array<Rec> other`), whatever its T.
 		if (param.type.is_array) continue;
-		const s = structs.find((x) => x.name === resolved);
+		const s = structs_named(structs, resolved).at(0);
 		// Dereference struct params in raw blocks (they're passed by pointer
 		// but the raw C code assumes pass-by-value). Skip class params —
 		// classes are heap pointers, so the pointer IS the value and must
@@ -2634,7 +2645,7 @@ function is_reference_type_arg(
 ): boolean {
 	return (
 		!!traits.some((tr) => tr.name === t.name) ||
-		!!structs.find((s) => s.name === t.name && s.is_class)
+		!!structs_named(structs, t.name).find((s) => s.is_class)
 	);
 }
 
@@ -2662,7 +2673,7 @@ function substitute_raw_in_node(
 	if (node.node_type === "value") {
 		const vn = node as ValueNode;
 		const takes_ownership = (type: string): boolean => {
-			const st = structs.find((s) => s.name === type);
+			const st = structs_named(structs, type).at(0);
 			return (
 				!!st &&
 				!st.is_class &&
@@ -2707,7 +2718,7 @@ function substitute_raw_in_node(
 			// convention) versus the deep-copying `store` (strings arrive as
 			// by-value pairs, classes as shared pointers).
 			if (vn.value === `${param}_IS_VALUE_STRUCT`) {
-				const st = structs.find((s) => s.name === type);
+				const st = structs_named(structs, type).at(0);
 				vn.value = st && !st.is_class && !st.is_simple_type && !st.is_generic ? "true" : "false";
 				vn.type = new Type("bool", true);
 				return;
@@ -2772,7 +2783,7 @@ function substitute_raw_in_node(
 					!element_copy_struct(type, structs) &&
 					(is_reference_type_arg(new Type(type), structs, traits) ||
 						takes_ownership(type) ||
-						structs.find((st) => st.name === type)?.is_owning === true);
+						structs_named(structs, type).at(0)?.is_owning === true);
 				vn.value = shares ? "true" : "false";
 				vn.type = new Type("bool", true);
 				return;
@@ -2805,7 +2816,7 @@ function substitute_raw_in_node(
 			// buffer pointer, not the `Array_int` struct value.
 			const struct_node = array_row_type(type)
 				? undefined
-				: structs.find((s) => s.name === type && !s.is_simple_type);
+				: structs_named(structs, type).find((s) => !s.is_simple_type);
 			let c_type_name: string;
 			if (array_row_type(type)) {
 				// A nested array's row element: the row buffer pointer.
@@ -3098,7 +3109,7 @@ function substitute_raw_in_node(
 		any_node.value?.node_type === "func_call"
 	) {
 		const call = any_node.value as FunctionCallNode;
-		const target = structs.find((s) => s.name === call.name);
+		const target = structs_named(structs, call.name).at(0);
 		if (target?.type_params.length && call.type_args?.length === target.type_params.length) {
 			const constructed = new Type(call.name);
 			constructed.type_args = call.type_args;
@@ -3465,7 +3476,7 @@ function specialize_function(
 			type_arg_indices.push(i);
 			continue;
 		}
-		const generic_struct = status.structs.findLast((s) => s.name === param.type.name);
+		const generic_struct = structs_named(status.structs, param.type.name).at(-1);
 		// A generic-trait parameter (`mv Spawnable<T> job`): bind through the
 		// argument's conformance (`Thread<T> : Spawnable<T>` over a
 		// `Thread<int>` gives `Spawnable<int>`).
@@ -3664,7 +3675,7 @@ function instantiate_function(
 ): FunctionNode | null {
 	for (let i = 0; i < generic_func.params.length; i++) {
 		const param = generic_func.params[i];
-		const generic_struct = status.structs.findLast((s) => s.name === param.type.name);
+		const generic_struct = structs_named(status.structs, param.type.name).at(-1);
 		if (!generic_struct?.is_generic) continue;
 		instantiate_generic_type(substitute_type(param.type, substitution), status);
 	}
@@ -3827,12 +3838,12 @@ function conformance_type(
 	status: CheckStatus,
 ): Type | undefined {
 	if (!arg_type?.name) return undefined;
-	let struct = status.structs.findLast((s) => s.name === arg_type.name);
+	let struct = structs_named(status.structs, arg_type.name).at(-1);
 	let args = arg_type.type_args;
 	if (struct && !struct.is_generic && struct.source_type_args?.length) {
 		args = struct.source_type_args;
 		const source = struct.generic_name;
-		struct = status.structs.findLast((s) => s.name === source && s.is_generic) ?? struct;
+		struct = structs_named(status.structs, source).findLast((s) => s.is_generic) ?? struct;
 	}
 	if (!struct) return undefined;
 	const idx = struct.traits.indexOf(trait_name);
@@ -3907,7 +3918,7 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 		// (`main_Version`) from a same-named one elsewhere.
 		const ctor_struct =
 			(resolve_declared_struct(fc.name, status) as StructNode | undefined) ??
-			status.structs.findLast((s) => s.name === fc.name);
+			structs_named(status.structs, fc.name).at(-1);
 		if (ctor_struct) {
 			const spawned = spawn_ctor_arg_type(fc, ctor_struct, status);
 			if (spawned) return spawned;
@@ -3915,7 +3926,7 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 		}
 		// An unchecked call of a plain function (`id(two())`): its declared
 		// return type, when every overload of the name agrees on it.
-		const callees = status.functions.filter((f) => f.name === fc.name);
+		const callees = functions_named(status, fc.name);
 		const ret = callees[0]?.return_type;
 		if (
 			ret?.name &&
@@ -4118,7 +4129,7 @@ function init_arg_type(arg: BaseNode, status: CheckStatus): Type | undefined {
 	if (t?.name) return t;
 	if (arg.node_type !== "func_call") return undefined;
 	const call = arg as FunctionCallNode;
-	const struct = status.structs.find((s) => s.name === call.name);
+	const struct = structs_named(status.structs, call.name).at(0);
 	if (!struct) return undefined;
 	if (struct.type_params.length === 0) return new Type(struct.name);
 	if (call.type_args?.length !== struct.type_params.length) return undefined;
@@ -4148,7 +4159,7 @@ function infer_tuple_element_types(
 	const t = infer_scalar_type(arg, status);
 	if (t.tuple_types?.length) return t.tuple_types;
 	if (t.name?.startsWith("_Tuple_")) {
-		const s = status.structs.findLast((s) => s.name === t.name);
+		const s = structs_named(status.structs, t.name).at(-1);
 		if (s) return s.fields.map((f) => f.type);
 	}
 	return null;
@@ -4473,7 +4484,7 @@ function unify_type_params(
 	if (declared.type_args?.length) {
 		const args = actual.type_args?.length
 			? actual.type_args
-			: status.structs.findLast((s) => s.name === actual.name)?.source_type_args;
+			: structs_named(status.structs, actual.name).at(-1)?.source_type_args;
 		declared.type_args.forEach((t, i) =>
 			unify_type_params(t, args?.[i], type_params, substitution, status),
 		);

@@ -1,3 +1,4 @@
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import type CastNode from "../nodes/CastNode.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
@@ -22,7 +23,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus): st
 	// A struct's custom cast (`func #op_as`) — the checker resolved the target
 	// method; call it.
 	const cast_struct = node.operator_func
-		? status.structs.find((s) => s.name === node.operator_func?.struct_name)
+		? structs_named(status.structs, node.operator_func?.struct_name).at(0)
 		: undefined;
 	if (node.operator_func && cast_struct) {
 		const { struct_name, func_name, mangled_name } = node.operator_func;

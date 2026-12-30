@@ -8,6 +8,7 @@ import {
 	layout_type_size,
 	packed_layout_fields,
 } from "../../build_common/layout.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import { emit_asm } from "./code_buffer.ts";
@@ -61,7 +62,7 @@ export function get_field_offset(
 	const dot = field_name.indexOf(".");
 	if (dot > 0) {
 		const head = field_name.slice(0, dot);
-		const st = status.structs.find((s) => s.name === struct_name && !s.is_simple_type);
+		const st = structs_named(status.structs, struct_name).find((s) => !s.is_simple_type);
 		const inner = st?.fields.find((f) => f.name === head)?.type.name;
 		if (inner) {
 			return (
@@ -102,7 +103,7 @@ function get_type_size_for_field(
 	field_name: string,
 	status: BuildStatus,
 ): number {
-	const struct = status.structs.find((s) => s.name === struct_name);
+	const struct = structs_named(status.structs, struct_name).at(0);
 	if (!struct) return 0;
 	const field = layout_fields(struct, status).find((f) => f.name === field_name);
 	if (!field) return 0;
@@ -114,7 +115,7 @@ export function get_field(
 	field_name: string,
 	status: BuildStatus,
 ): DeclarationNode | undefined {
-	const struct = status.structs.find((s) => s.name === struct_name);
+	const struct = structs_named(status.structs, struct_name).at(0);
 	if (!struct) return undefined;
 	return struct.fields.find((f) => f.name === field_name);
 }

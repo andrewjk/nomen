@@ -3,6 +3,7 @@ import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { ALL_FLOAT_TYPES, ALL_INT_TYPES } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -515,7 +516,7 @@ export default function check_assignment_node(
 				lhs_name === "char");
 		const lhs_struct =
 			!!lhs_name &&
-			status.structs.find((s) => s.name === lhs_name && !s.is_simple_type) !== undefined;
+			structs_named(status.structs, lhs_name).find((s) => !s.is_simple_type) !== undefined;
 		const scalar_divmod = is_primitive && (arith === "/" || arith === "%");
 		// `s += t` on a string has no compound store on either backend (C
 		// would emit `+=` on two structs): rewrite it to `s = s + t`, which
@@ -574,7 +575,7 @@ export default function check_assignment_node(
 			// The field's Type carries only the "func" name — the signature
 			// lives on the struct's field declaration.
 			const target_type = type_from_value_node((assign.left_value as AccessNode).target, status);
-			const struct = status.structs.find((s) => s.name === target_type.name);
+			const struct = structs_named(status.structs, target_type.name).at(0);
 			const fd = struct?.fields.find((f) => f.name === (field as AccessFieldNode).name);
 			lambda_signature = {
 				params: fd?.func_params,
@@ -1468,7 +1469,7 @@ export default function check_assignment_node(
 		if (access.access.node_type === "access_field") {
 			const field_access = access.access as AccessFieldNode;
 			const target_type = type_from_value_node(access.target, status);
-			const struct = status.structs.findLast((s) => s.name === target_type.name);
+			const struct = structs_named(status.structs, target_type.name).at(-1);
 			const field = struct?.fields.find((f) => f.name === field_access.name);
 			// Write access for `const` / `readonly` fields:
 			//  - `const`: immutable to Nomen code (a raw `#arch` body may still
@@ -1586,7 +1587,7 @@ export default function check_assignment_node(
 				}
 			}
 			if (field?.type?.name === "func") {
-				const target_struct_node = status.structs.findLast((s) => s.name === target_type.name);
+				const target_struct_node = structs_named(status.structs, target_type.name).at(-1);
 				// An OWNING struct is move-only — the descriptor moves with the
 				// struct and is never shared — so a capturing closure in its
 				// func field is sound. Only a COPYABLE value struct shares.
@@ -1879,8 +1880,8 @@ function lhs_field_access_owning(access: AccessNode, status: CheckStatus): boole
 	const af = access.access as AccessFieldNode;
 	const target_type = type_from_value_node(access.target, status);
 	if (!target_type.name) return false;
-	const struct = status.structs.findLast(
-		(s) => s.name === mono_type_name(target_type) && !s.is_generic,
+	const struct = structs_named(status.structs, mono_type_name(target_type)).findLast(
+		(s) => !s.is_generic,
 	);
 	const field = struct?.fields.find((f) => f.name === af.name);
 	if (!field || !field.type.name || field.type.is_array || field.type.is_view) return false;

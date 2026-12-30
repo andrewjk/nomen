@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named, structs_removed } from "../../build_common/structs_named.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import clone_node from "../../nodes/clone_node.ts";
@@ -13,6 +14,7 @@ import type CompileError from "../../types/CompileError.ts";
 import { substitute_param_signature, substitute_type } from "../check_function_call_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { DERIVED_BOUNDS } from "./derived_bounds.ts";
+import { functions_removed } from "./functions_named.ts";
 import is_visible from "./is_visible.ts";
 import { decl_namespace } from "./namespaces.ts";
 import type_name from "./type_name.ts";
@@ -109,7 +111,7 @@ export function check_type_bounds(
 	for (const [i, param] of generic.type_params.entries()) {
 		const arg = args[i];
 		if (!arg) continue;
-		const arg_struct = status.structs.findLast((s) => s.name === arg.name);
+		const arg_struct = structs_named(status.structs, arg.name).at(-1);
 		const conformer = arg_struct ?? status.enums.findLast((e) => e.name === arg.name);
 		for (const bound of generic.type_param_bounds[i] ?? []) {
 			// A derived bound (`Channel<T: ChannelElement>`): the compiler
@@ -260,6 +262,8 @@ function check_with_stand_ins(
 		for (const n of kept) list.push(n);
 	};
 	for (const list of [status.structs, status.enums, status.functions, status.traits]) drop(list);
+	structs_removed(status.structs);
+	functions_removed(status.functions);
 	drop(root.statements);
 	for (const node of [...status.structs, ...root.statements]) {
 		if (node.node_type === "struct") drop((node as StructNode).functions);

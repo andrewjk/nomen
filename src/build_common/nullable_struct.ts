@@ -1,5 +1,6 @@
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * Nullable struct value-type support (shared by both backends).
@@ -30,7 +31,7 @@ export function is_nullable_struct_type(
 ): boolean {
 	if (!type?.is_nullable) return false;
 	if (type.is_array || type.is_ref) return false;
-	const s = type.name ? status.structs.find((s) => s.name === type.name) : undefined;
+	const s = type.name ? structs_named(status.structs as StructNode[], type.name).at(0) : undefined;
 	return !!s && !s.is_class && !s.is_simple_type;
 }
 

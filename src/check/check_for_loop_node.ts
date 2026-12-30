@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -92,7 +93,7 @@ function returned_element(
 	const generic = struct.is_generic
 		? struct
 		: struct.generic_name
-			? status.structs.find((s) => s.name === struct.generic_name && s.is_generic)
+			? structs_named(status.structs, struct.generic_name).find((s) => s.is_generic)
 			: undefined;
 	const args = struct.is_generic ? t.type_args : struct.source_type_args;
 	if (generic) {
@@ -121,11 +122,11 @@ function unwrap_element(elem: Type | undefined): Type | undefined {
 // Display name for the `'ref' iteration` diagnostic: spell the container the
 // way the user wrote it (`StableList<T>`, `List<T>`, `Bag`).
 function iterated_container_name(t: Type, status: CheckStatus): string {
-	const struct = status.structs.find((s) => s.name === t.name);
+	const struct = structs_named(status.structs, t.name).at(0);
 	const name = struct?.generic_name ?? t.name;
 	const generic = struct?.is_generic
 		? struct
-		: status.structs.find((s) => s.name === name && s.is_generic);
+		: structs_named(status.structs, name).find((s) => s.is_generic);
 	return generic?.type_params.length ? `${name}<${generic.type_params.join(", ")}>` : name;
 }
 
@@ -248,8 +249,8 @@ function desugar_channel_for_loop(for_loop: ForLoopNode, status: CheckStatus): b
 function iterable_struct(t: Type, status: CheckStatus): StructNode | undefined {
 	if (!t.name || t.is_array || t.is_nullable || t.is_view) return undefined;
 	const struct =
-		status.structs.find((s) => s.name === mono_type_name(t)) ??
-		status.structs.find((s) => s.name === t.name);
+		structs_named(status.structs, mono_type_name(t)).at(0) ??
+		structs_named(status.structs, t.name).at(0);
 	return struct?.traits.includes("Iterable") ? struct : undefined;
 }
 
@@ -346,8 +347,8 @@ function hoist_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
 function slot_walk_struct(t: Type, status: CheckStatus): StructNode | undefined {
 	if (!t.name || t.is_array || t.is_nullable || t.is_view) return undefined;
 	const struct =
-		status.structs.find((s) => s.name === mono_type_name(t)) ??
-		status.structs.find((s) => s.name === t.name);
+		structs_named(status.structs, mono_type_name(t)).at(0) ??
+		structs_named(status.structs, t.name).at(0);
 	return struct?.traits.includes("SlotWalkable") ? struct : undefined;
 }
 

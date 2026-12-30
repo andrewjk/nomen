@@ -1,6 +1,7 @@
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_flagged_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_enum_with_data } from "../build_common/nullable_struct.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
@@ -389,8 +390,8 @@ function build_flow_value_expr(node: BaseNode, status: BuildStatus): void {
 	// An `mv struct` parameter is a pointer; a value of one isn't.
 	const by_value =
 		!type.is_array && !type.is_ref && !type.is_view && !type.is_pointer
-			? status.structs.find(
-					(s) => s.name === type.name && !s.is_simple_type && !s.is_generic && !s.is_class,
+			? structs_named(status.structs, type.name).find(
+					(s) => !s.is_simple_type && !s.is_generic && !s.is_class,
 				)
 			: undefined;
 	if (by_value) status.code += `struct ${by_value.name} ${temp}`;

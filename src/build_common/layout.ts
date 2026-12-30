@@ -1,10 +1,12 @@
 import { get_built_in_type, is_built_in_type } from "../built_in_types.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import { is_nullable_scalar_type } from "./nullable_scalar.ts";
 import { is_nullable_struct_type } from "./nullable_struct.ts";
 import { packed_own_fields, packed_trait_extra_fields } from "./struct_packing.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The compiler's shared struct-layout model — sizes, alignments and field
@@ -136,7 +138,7 @@ export function layout_type_alignment(
 	const primitive = is_built_in_type(type.name);
 	const struct = primitive
 		? undefined
-		: tables.structs.find((s) => s.name === type.name && !s.is_simple_type);
+		: structs_named(tables.structs as StructNode[], type.name).find((s) => !s.is_simple_type);
 	if (type.is_ref || (struct && struct.is_class)) return 8;
 	if (struct) return 8;
 	const enum_node = primitive ? undefined : tables.enums.find((e) => e.name === type.name);
@@ -186,7 +188,7 @@ export function layout_struct_size(
 	tables: LayoutTables,
 	target: LayoutTarget = "aarch64",
 ): number {
-	const struct = tables.structs.find((s) => s.name === name);
+	const struct = structs_named(tables.structs as StructNode[], name).at(0);
 	if (!struct) return LAYOUT_VT_SIZE;
 	if (struct.is_simple_type) return LAYOUT_VT_SIZE;
 	let size = layout_header_size(struct);
@@ -233,7 +235,7 @@ export function layout_type_size(
 	const primitive = is_built_in_type(type.name);
 	const struct = primitive
 		? undefined
-		: tables.structs.find((s) => s.name === type.name && !s.is_simple_type);
+		: structs_named(tables.structs as StructNode[], type.name).find((s) => !s.is_simple_type);
 	// A fixed-size array of structs or enums (`Body[3]`): the lookups below
 	// key on the ELEMENT name and would size the field as ONE element, so the
 	// next field (and a local's frame slot) overlapped elements 1..N-1.
@@ -281,7 +283,7 @@ export function layout_field_offset(
 	tables: LayoutTables,
 	target: LayoutTarget = "aarch64",
 ): number {
-	const struct = tables.structs.find((s) => s.name === struct_name);
+	const struct = structs_named(tables.structs as StructNode[], struct_name).at(0);
 	if (!struct) return LAYOUT_VT_SIZE;
 	return layout_field_offset_of_fields(
 		packed_layout_fields(struct, tables),
@@ -348,7 +350,7 @@ export function layout_size_of_name(
 	tables: LayoutTables,
 	target: LayoutTarget = "aarch64",
 ): number | undefined {
-	const struct = tables.structs.find((s) => s.name === name && !s.is_simple_type);
+	const struct = structs_named(tables.structs as StructNode[], name).find((s) => !s.is_simple_type);
 	if (struct) {
 		if (struct.is_generic) return undefined;
 		if (struct.is_class) return 8;
@@ -368,7 +370,7 @@ export function layout_size_of_name(
  * align to their storage width (`string` to 8 — it is a (ptr, len) pair).
  */
 export function layout_align_of_name(name: string, tables: LayoutTables): number | undefined {
-	const struct = tables.structs.find((s) => s.name === name && !s.is_simple_type);
+	const struct = structs_named(tables.structs as StructNode[], name).find((s) => !s.is_simple_type);
 	if (struct) {
 		if (struct.is_generic) return undefined;
 		return 8;
@@ -391,7 +393,9 @@ export function layout_field_offset_of_name(
 	tables: LayoutTables,
 	target: LayoutTarget = "aarch64",
 ): number | undefined {
-	const struct = tables.structs.find((s) => s.name === struct_name && !s.is_simple_type);
+	const struct = structs_named(tables.structs as StructNode[], struct_name).find(
+		(s) => !s.is_simple_type,
+	);
 	if (!struct || struct.is_generic || struct.is_class) return undefined;
 	if (!packed_layout_fields(struct, tables).some((f) => f.name === field_name)) return undefined;
 	return layout_field_offset(struct_name, field_name, tables, target);

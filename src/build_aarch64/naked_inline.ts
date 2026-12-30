@@ -36,6 +36,7 @@
  */
 
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -270,7 +271,7 @@ function field_type_of(
 	field_name: string,
 	status: BuildStatus,
 ): string | null {
-	const struct = status.structs.find((s) => s.name === struct_name);
+	const struct = structs_named(status.structs, struct_name).at(0);
 	const field = struct?.fields.find((f) => f.name === field_name);
 	return field?.type?.name ?? null;
 }

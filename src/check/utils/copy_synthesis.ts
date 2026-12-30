@@ -3,6 +3,7 @@ import { owned_fixed_string_array_length } from "../../build_common/destroy_anal
 import { element_copy_struct } from "../../build_common/element_copy.ts";
 import { direct_string_fields } from "../../build_common/has_string_fields.ts";
 import { mono_struct_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { is_built_in_type } from "../../built_in_types.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
@@ -58,7 +59,7 @@ export function array_elements_copyable(
 	// `<E>_copy` / `nomen_enum_copy_<E>`).
 	const en = status.enums.find((e) => e.name === name && e.has_associated_data);
 	if (en) return !!(en as { is_owning?: boolean }).is_owning;
-	const st = status.structs.find((s) => s.name === name);
+	const st = structs_named(status.structs, name).at(0);
 	if (!st || st.is_class || st.is_generic || st.is_simple_type) return false;
 	if (element_copy_struct(name, status.structs)) return true;
 	// A self-referential element (`Array<Node>` inside `Node`): the walk
@@ -98,10 +99,19 @@ function self_param(struct: StructNode): ParameterNode {
  */
 export function synthesize_copy_methods(status: CheckStatus): void {
 	for (const struct of status.structs) {
-		if (struct.is_generic || struct.is_simple_type) continue;
+		if (struct.is_generic || struct.is_simple_type || no_copy.has(struct)) continue;
+		met_unknown_type = false;
 		synthesize_copy_method(struct, status);
+		// Every scope with types of its own asks again. The answer only
+		// changes when a type the walk couldn't find turns up.
+		if (!met_unknown_type) no_copy.add(struct);
 	}
 }
+
+/** Structs already given a `copy`, or that can't have one. */
+const no_copy = new WeakSet<StructNode>();
+/** Whether the last walk met a field whose type isn't declared (yet, or here). */
+let met_unknown_type = false;
 
 /**
  * Whether `struct` is eligible for a synthesized `copy` method: a value
@@ -126,6 +136,7 @@ export function struct_is_copyable(
 	// inline field (illegal per B2's cycle detector, but the synthesis
 	// pre-pass runs BEFORE that detector) would otherwise recurse forever.
 	const seen = visited ?? new Set<string>();
+	if (struct.fields.some((f) => !f.type.name)) met_unknown_type = true;
 	if (struct_owns_resource(struct, status, seen)) return false;
 	if (!struct_needs_copy(struct, status, seen)) return false;
 	return struct_copy_ctor_args(struct) !== null;
@@ -226,14 +237,14 @@ function container_element_args(type: Type, status: CheckStatus): Type[] | undef
 		return undefined;
 	}
 	const generic = (name: string | undefined): StructNode | undefined =>
-		name ? status.structs.find((s) => s.name === name && s.is_generic) : undefined;
+		name ? structs_named(status.structs, name).find((s) => s.is_generic) : undefined;
 	let template: StructNode | undefined;
 	let args: Type[] | undefined;
 	if (type.type_args?.length) {
 		template = generic(type.name);
 		args = type.type_args;
 	} else {
-		const mono = status.structs.find((s) => s.name === type.name && !s.is_generic);
+		const mono = structs_named(status.structs, type.name).find((s) => !s.is_generic);
 		template = generic(mono?.generic_name);
 		args = mono?.source_type_args;
 	}
@@ -284,7 +295,7 @@ function field_copyable(type: Type, status: CheckStatus, visited?: Set<string>):
 	if (is_box_type(type.name, status.structs)) return false;
 	const container = container_copyable(type, status, visited);
 	if (container !== undefined) return container;
-	const nested_struct = status.structs.find((s) => s.name === type.name);
+	const nested_struct = structs_named(status.structs, type.name).at(0);
 	if (nested_struct) {
 		// A simple type (int/float/bool/char-sized) is a flat value.
 		if (nested_struct.is_simple_type) return true;
@@ -313,7 +324,7 @@ function element_copyable(
 	// A nested container copies when each of its own arguments does.
 	const elem_args = container_element_args(type, status);
 	if (elem_args) return elem_args.every((arg) => element_copyable(arg, status, visited));
-	const nested = status.structs.find((s) => s.name === type.name);
+	const nested = structs_named(status.structs, type.name).at(0);
 	if (nested) {
 		if (nested.is_simple_type) return true;
 		if (nested.is_class) return false;
@@ -338,7 +349,9 @@ function element_copyable(
  */
 function has_plain_copy(name: string, status: CheckStatus): boolean {
 	if (status.traits.some((t) => t.name === name)) return false;
-	return is_built_in_type(name) || status.bitsets.some((b) => b.name === name);
+	if (is_built_in_type(name) || status.bitsets.some((b) => b.name === name)) return true;
+	met_unknown_type = true;
+	return false;
 }
 
 /** Whether `build_copy` must route the field through a `.copy()` call (a
@@ -354,7 +367,7 @@ function field_copy_call(
 	// Container fields route the synthesized body through their library `copy`.
 	const container = container_copyable(type, status, visited);
 	if (container !== undefined) return container;
-	const nested_struct = status.structs.find((s) => s.name === type.name);
+	const nested_struct = structs_named(status.structs, type.name).at(0);
 	return (
 		!!nested_struct &&
 		!nested_struct.is_simple_type &&
@@ -382,8 +395,8 @@ function ctor_arg_deep_copy(type: Type, status: CheckStatus): boolean {
 	if (is_box_type(type.name, status.structs)) return false;
 	const mono_name = mono_struct_name(type, status);
 	if (container_element_args(type, status)) return false;
-	const nested = status.structs.find(
-		(s) => s.name === mono_name && !s.is_simple_type && !s.is_class && !s.is_generic,
+	const nested = structs_named(status.structs, mono_name).find(
+		(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 	);
 	if (!nested) return false;
 	if (nested.name.startsWith("_Tuple_") || nested.name.startsWith("_Anon_")) return false;

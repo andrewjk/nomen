@@ -6,6 +6,7 @@ import {
 	match_arms_alias_payload_yields,
 	takes_temp,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { tuple_join_string_fields } from "../build_common/tuple_join_copies.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -32,7 +33,7 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
  */
 function payload_is_reference(type: Type, status: BuildStatus): boolean {
 	if (!type.name || type.is_array) return false;
-	const struct = status.structs.find((s) => s.name === type.name);
+	const struct = structs_named(status.structs, type.name).at(0);
 	if (struct?.is_class) return true;
 	return !!status.traits.find((t) => t.name === type.name);
 }

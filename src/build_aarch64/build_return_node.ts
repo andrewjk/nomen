@@ -5,9 +5,8 @@ import emit_field_overrides, {
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { is_normalized_struct_call } from "../build_common/call_init_string_fields.ts";
-import ctor_return_owned_string_fields, {
-	override_return_string_fields,
-} from "../build_common/ctor_return_owned.ts";
+import { override_return_string_fields } from "../build_common/ctor_return_owned.ts";
+import ctor_return_owned_string_fields from "../build_common/ctor_return_owned.ts";
 import {
 	is_pure_borrow_element_load,
 	struct_needs_auto_destroy,
@@ -21,8 +20,8 @@ import {
 	is_nullable_struct_type,
 } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { is_call_expression } from "../build_common/string_return_analysis.ts";
 import {
-	is_call_expression,
 	collect_expression_branch_values,
 	current_function_returns_borrow,
 	is_container_borrow_access,
@@ -30,6 +29,7 @@ import {
 	is_producer_call,
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { tuple_string_paths } from "../build_common/tuple_join_copies.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
 import { is_float_type } from "../built_in_types.ts";
@@ -47,12 +47,8 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { resolve_static_value } from "./build_array_values_node.ts";
 import { get_source_address, recorded_tuple_fields } from "./build_assignment_node.ts";
 import { emit_nursery_joins_on_return_a64 } from "./build_async_block_node.ts";
-import {
-	emit_string_array_labels,
-	resolve_array_element,
-	build_constructor_params,
-	builds_as_call,
-} from "./build_declaration_node.ts";
+import { emit_string_array_labels, resolve_array_element } from "./build_declaration_node.ts";
+import { build_constructor_params, builds_as_call } from "./build_declaration_node.ts";
 import { emit_struct_address } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
@@ -500,7 +496,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		array_literal_len = arr.values.length;
 		const struct_element = return_type_top.elem
 			? undefined
-			: status.structs.find((s) => s.name === return_type_top.name && !s.is_simple_type);
+			: structs_named(status.structs, return_type_top.name).find((s) => !s.is_simple_type);
 		// A nested literal's slots are row pointers.
 		const element_size = return_type_top.elem
 			? 8
@@ -588,8 +584,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	) {
 		const val_t = type_from_value_node(node.value);
 		const val_struct = val_t?.name
-			? status.structs.find(
-					(st) => st.name === val_t.name && !st.is_simple_type && !st.is_class && !st.is_generic,
+			? structs_named(status.structs, val_t.name).find(
+					(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 				)
 			: undefined;
 		if (val_struct) {
@@ -789,12 +785,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				!status.function_return_type.is_view &&
 				!status.function_return_type.is_array &&
 				uniform_branch_type
-					? status.structs.find(
-							(st) =>
-								st.name === first_branch_type &&
-								!st.is_simple_type &&
-								!st.is_class &&
-								!st.is_generic,
+					? structs_named(status.structs, first_branch_type).find(
+							(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 						)
 					: undefined;
 			if (join_val_struct) {
@@ -876,8 +868,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			// displace them un-freed — so reclaim each overridden string
 			// field's displaced value before the raw store.
 			if (anon.base!.node_type === "func_call" && is_normalized_struct_call(anon.base!, status)) {
-				const base_struct = status.structs.find(
-					(s) => s.name === anon.type!.name && !s.is_simple_type && !s.is_class,
+				const base_struct = structs_named(status.structs, anon.type!.name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				);
 				if (base_struct) {
 					for (const field of direct_string_fields(base_struct)) {
@@ -1210,8 +1202,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	}
 
 	if (status.function_return_label && status.struct_return_buffer && status.function_return_type) {
-		const ret_struct = status.structs.find(
-			(s) => s.name === status.function_return_type!.name && !s.is_simple_type && !s.is_class,
+		const ret_struct = structs_named(status.structs, status.function_return_type!.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		// An enum-with-data return shares the sret convention: copy the
 		// tag+payload blob into the caller-provided x8 buffer (sized by
@@ -1539,7 +1531,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				!!return_type.elem && node.value?.node_type === "value" && array_literal_len === 0;
 			const struct_element = return_type.elem
 				? undefined
-				: status.structs.find((s) => s.name === return_type.name && !s.is_simple_type);
+				: structs_named(status.structs, return_type.name).find((s) => !s.is_simple_type);
 			const element_size = return_type.elem
 				? 8
 				: struct_element

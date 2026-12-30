@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -132,7 +133,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 		return false;
 	}
 	const struct = base_type?.name
-		? status.structs.findLast((s) => s.name === base_type.name && !s.is_simple_type)
+		? structs_named(status.structs, base_type.name).findLast((s) => !s.is_simple_type)
 		: undefined;
 	if (!struct || struct.is_class) {
 		add_error(
@@ -218,7 +219,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 	const base_call = node.base as unknown as FunctionCallNode;
 	if (
 		base_call.node_type === "func_call" &&
-		status.structs.some((s) => s.name === base_call.name && !s.is_simple_type)
+		structs_named(status.structs, base_call.name).some((s) => !s.is_simple_type)
 	) {
 		// `T(a, b) + [ a = 1 ]` was rejected as a likely typo — keep that rule:
 		// an #init parameter is set positionally by the base, not overridden.

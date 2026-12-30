@@ -4,6 +4,7 @@ import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The state a view-borrow classification needs. Both backends' BuildStatus
@@ -40,7 +41,7 @@ export function value_struct_name(node: BaseNode, status: ViewValueStatus): stri
 		const inner = (node as AccessNode).access;
 		const base = value_struct_name((node as AccessNode).target, status);
 		if (!base) return undefined;
-		const struct = status.structs.find((s) => s.name === base && !s.is_generic);
+		const struct = structs_named(status.structs, base).find((s) => !s.is_generic);
 		if (!struct) return undefined;
 		if (inner.node_type === "access_field") {
 			const field = struct.fields.find((f) => f.name === (inner as AccessFieldNode).name);
@@ -72,7 +73,7 @@ export function is_view_value(node: BaseNode, status: ViewValueStatus): boolean 
 	if (node.node_type === "access" && (node as AccessNode).access.node_type === "access_func") {
 		const access = (node as AccessNode).access as AccessFunctionCallNode;
 		const recv_struct = value_struct_name((node as AccessNode).target, status);
-		const struct = status.structs.find((s) => s.name === recv_struct && !s.is_generic);
+		const struct = structs_named(status.structs, recv_struct).find((s) => !s.is_generic);
 		const func = struct?.functions.find(
 			(f) => f.name === access.name || f.name === `#${access.name}`,
 		);

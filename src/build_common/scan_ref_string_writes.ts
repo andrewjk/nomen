@@ -5,6 +5,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import { direct_string_fields, owns_strings_uniformly } from "./has_string_fields.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The plain `string` fields of `func`'s `ref` value-struct parameters that the
@@ -102,8 +103,8 @@ export function ref_param_entry_dup_fields(
 	const result = new Map<string, Set<string>>();
 	for (const [param, fields] of may) {
 		const param_node = (func.params ?? []).find((p) => p.name === param);
-		const struct = structs.find(
-			(s) => s.name === param_node?.type.name && !s.is_simple_type && !s.is_class,
+		const struct = structs_named(structs, param_node?.type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		if (struct && owns_strings_uniformly(struct)) continue;
 		const dup = new Set<string>();
@@ -135,7 +136,7 @@ function ref_param_writable_fields(
 	structs: StructNode[],
 ): Set<string> {
 	if (!type_name) return new Set<string>();
-	const struct = structs.find((s) => s.name === type_name && !s.is_simple_type && !s.is_class);
+	const struct = structs_named(structs, type_name).find((s) => !s.is_simple_type && !s.is_class);
 	if (!struct) return new Set<string>();
 	return new Set(direct_string_fields(struct).map((f) => f.name));
 }

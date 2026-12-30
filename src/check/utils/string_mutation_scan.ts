@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import BaseNode from "../../nodes/BaseNode.ts";
@@ -7,6 +8,7 @@ import type ParameterNode from "../../nodes/ParameterNode.ts";
 import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { functions_named } from "./functions_named.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
 /**
@@ -336,13 +338,13 @@ function resolve_callee(
 	if (receiver) {
 		const recv_type = type_from_value_node_safe(receiver, status);
 		if (recv_type?.name) {
-			const struct = status.structs.find((s) => s.name === recv_type.name);
+			const struct = structs_named(status.structs, recv_type.name).at(0);
 			const method = struct?.functions.findLast((f) => f.name === call.name);
 			if (method) return method;
 		}
 		return undefined; // method call with unresolved receiver — conservative
 	}
-	return status.functions.findLast((f) => f.name === call.name);
+	return functions_named(status, call.name).at(-1);
 }
 
 function type_from_value_node_safe(node: BaseNode, status: CheckStatus): Type | undefined {
@@ -356,7 +358,7 @@ function type_from_value_node_safe(node: BaseNode, status: CheckStatus): Type | 
 /** Whether the method this access_func names takes `ref self` on the string
  *  struct — the only byte-mutating dispatch shape for a string receiver. */
 function method_self_is_ref(access_func: AccessFunctionCallNode, status: CheckStatus): boolean {
-	const string_struct = status.structs.find((s) => s.name === "string");
+	const string_struct = structs_named(status.structs, "string").at(0);
 	if (!string_struct) return true; // can't verify — conservative
 	const method = string_struct.functions.find((f) => f.name === access_func.name);
 	if (!method) return true; // unknown method — conservative

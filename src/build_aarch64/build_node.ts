@@ -1,6 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
@@ -107,8 +108,8 @@ function emit_capturing_closure_value_a64(fn: FunctionNode, status: BuildStatus)
 	for (const cap of fn.captures!) {
 		const off = offsets.get(cap.name)!;
 		const is_string = cap.type.name === "string" && !cap.type.is_view && !cap.type.is_array;
-		const cap_struct = status.structs.find(
-			(s) => s.name === cap.type.name && !s.is_simple_type && !s.is_class,
+		const cap_struct = structs_named(status.structs, cap.type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		if (cap_struct) {
 			// A value struct captures by COPY: take the source's ADDRESS (a

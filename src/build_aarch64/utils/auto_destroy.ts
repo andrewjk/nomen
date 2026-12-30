@@ -27,6 +27,7 @@ import { is_generic_unwrap_chain } from "../../build_common/null_chain.ts";
 import { has_flag_name, is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
 import { partially_moved_fields, record_partial_move } from "../../build_common/partial_moves.ts";
 import { packed_own_fields } from "../../build_common/struct_packing.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { superseded_param_temp_names } from "../../build_common/temp_anchor_consolidation.ts";
 import {
 	tuple_join_string_fields,
@@ -794,8 +795,8 @@ function class_element_name(
 	if (!type?.name) return undefined;
 	const resolved = resolve_struct_name(type.name, type.type_args, status);
 	const st =
-		status.structs.find((x) => x.name === resolved && x.is_class) ??
-		status.structs.find((x) => x.name === type.name && x.is_class);
+		structs_named(status.structs, resolved).find((x) => x.is_class) ??
+		structs_named(status.structs, type.name).find((x) => x.is_class);
 	return st?.name;
 }
 
@@ -812,18 +813,14 @@ export function emit_heap_array_buffer_free(status: BuildStatus, type: Type): vo
 	emit_asm(status, `cbz x0, ${skip}\n`);
 	const elem_is_string = type.name === "string" && !type.elem;
 	const elem_is_class =
-		!type.elem && !!status.structs.find((st) => st.name === type.name && st.is_class);
+		!type.elem && !!structs_named(status.structs, type.name).find((st) => st.is_class);
 	// Owning value-struct elements (mv string fields, …): destroy each in
 	// place before the buffer goes.
 	const elem_struct = type.elem
 		? undefined
-		: status.structs.find(
+		: structs_named(status.structs, type.name).find(
 				(st) =>
-					st.name === type.name &&
-					!st.is_simple_type &&
-					!st.is_class &&
-					!st.is_generic &&
-					struct_needs_destroy(st, status),
+					!st.is_simple_type && !st.is_class && !st.is_generic && struct_needs_destroy(st, status),
 			);
 	if (elem_struct) {
 		const elem_size = get_struct_size(elem_struct.name, status);
@@ -1087,7 +1084,7 @@ export function resolve_struct_name(
 ): string {
 	if (type_args?.length) {
 		const mono_name = mono_type_name(type_name, type_args);
-		if (status?.structs.find((s) => s.name === mono_name)) return mono_name;
+		if (status && structs_named(status.structs, mono_name).at(0)) return mono_name;
 	}
 	return type_name;
 }
@@ -1342,13 +1339,13 @@ export function emit_enum_payload_strdups_at(
  *  instance pointer — see build_enum_node on C). */
 function enum_payload_is_reference(p: { type: Type }, status: BuildStatus): boolean {
 	if (!p.type.name || p.type.is_array) return false;
-	const struct = status.structs.find((s) => s.name === p.type.name);
+	const struct = structs_named(status.structs, p.type.name).at(0);
 	if (struct?.is_class) return true;
 	return !!status.traits.find((t) => t.name === p.type.name);
 }
 
 export function is_struct_type(type_name: string, status: BuildStatus): StructNode | undefined {
-	return status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+	return structs_named(status.structs, type_name).find((s) => !s.is_simple_type);
 }
 
 /**
@@ -1678,8 +1675,8 @@ function emit_heap_struct_array_destroy(
 	decl_name: string,
 	elem_type_name: string,
 ): void {
-	const elem_struct = status.structs.find(
-		(s) => s.name === elem_type_name && !s.is_simple_type && !s.is_class && !s.is_generic,
+	const elem_struct = structs_named(status.structs, elem_type_name).find(
+		(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 	);
 	if (!elem_struct) return;
 	const elem_size = get_struct_size(elem_type_name, status);
@@ -3326,7 +3323,7 @@ export function mark_moved_arg(
 	const value = call.params[idx] as
 		| { node_type?: string; value?: unknown; type?: { name?: string; is_array?: boolean } }
 		| undefined;
-	const is_init = status.structs.some((s) => s.name === call.name && !s.is_class);
+	const is_init = structs_named(status.structs, call.name).some((s) => !s.is_class);
 	if (is_init && value?.node_type === "value") {
 		const decl = all_scope_frames(status)
 			.flat()
@@ -3451,15 +3448,15 @@ export function emit_owning_field_strdups_at(
 	base_reg: string,
 	base_offset = 0,
 ) {
-	const struct = status.structs.find(
-		(s) => s.name === struct_name && !s.is_simple_type && !s.is_class,
+	const struct = structs_named(status.structs, struct_name).find(
+		(s) => !s.is_simple_type && !s.is_class,
 	);
 	if (!struct) return;
 	emit_string_field_strdups_at(status, struct_name, base_reg, base_offset);
 	for (const field of struct.fields) {
 		if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
-		const field_struct = status.structs.find(
-			(s) => s.name === field.type.name && !s.is_simple_type && !s.is_class,
+		const field_struct = structs_named(status.structs, field.type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		if (!field_struct) continue;
 		// The mv load_T deep-copy (field_load_deep_copy) already replaced this
@@ -3509,8 +3506,8 @@ export function emit_string_field_strdups_at(
 	base_offset = 0,
 	skip_fields?: Set<string>,
 ) {
-	const struct = status.structs.find(
-		(s) => s.name === struct_name && !s.is_simple_type && !s.is_class,
+	const struct = structs_named(status.structs, struct_name).find(
+		(s) => !s.is_simple_type && !s.is_class,
 	);
 	if (!struct) return;
 	// A tuple's strings include those of the tuples nested in it.

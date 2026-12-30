@@ -1,3 +1,4 @@
+import { structs_named } from "../build_common/structs_named.ts";
 import type { ErrorCode } from "../error_codes.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
@@ -426,7 +427,7 @@ function warn_redundant_annotation(decl: DeclarationNode, status: CheckStatus): 
 		)
 			return;
 		if (call.resolved_function?.name !== "#init") return;
-		const struct = status.structs.find((s) => s.name === call.name);
+		const struct = structs_named(status.structs, call.name).at(0);
 		if (!struct) return;
 		// Type arguments the checker recovered from the annotation (or that
 		// weren't written at the call) make the annotation load-bearing —

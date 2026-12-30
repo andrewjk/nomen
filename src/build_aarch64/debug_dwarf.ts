@@ -1,7 +1,9 @@
 import path from "node:path";
+
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type { AsmVarLocation, DebugState } from "../build_common/debug_info.ts";
 import { resolve_mono_type } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import { source_name } from "../check/utils/shadowed_names.ts";
 import { tuple_struct_name } from "../check/utils/tuple_struct.ts";
@@ -13,7 +15,6 @@ import {
 	get_type_size,
 	layout_fields,
 } from "./utils/struct_layout.ts";
-
 
 /**
  * AArch64 debug-info post-pass (docs/DEBUGGING.md). Runs on the FINAL
@@ -606,7 +607,7 @@ class TypeTable {
 			this.types.set(opaque, { kind: "struct", name, size: 0, members: [] });
 			return this.pointer_to(opaque);
 		}
-		const struct = this.status.structs.find((s) => s.name === name);
+		const struct = structs_named(this.status.structs, name).at(0);
 		if (!struct || struct.is_generic || struct.is_simple_type) return undefined;
 		const desc: DwarfType = {
 			kind: "struct",

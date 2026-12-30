@@ -1,5 +1,6 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
 import { has_flag_name } from "../../build_common/nullable_struct.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import { free_scoped_declarations } from "../build_auto_free.ts";
 import type BuildStatus from "../BuildStatus.ts";
@@ -246,7 +247,7 @@ export function mark_struct_moved(decl: DeclarationNode, status: BuildStatus): s
 	const owning =
 		!type_name.startsWith("_Tuple_") &&
 		!type_name.startsWith("_Anon_") &&
-		status.structs.some((s) => s.name === type_name && s.is_owning && !s.is_class);
+		structs_named(status.structs, type_name).some((s) => s.is_owning && !s.is_class);
 	if (!owning) return undefined;
 	const flag = status.c_mv_owns_flags?.get(decl.name);
 	if (flag) return `${flag} = 1;`;

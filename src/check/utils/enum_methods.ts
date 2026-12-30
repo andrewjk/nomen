@@ -1,6 +1,7 @@
 import add_error from "../../add_error.ts";
 import { enum_copy_is_deep } from "../../build_common/box_clone.ts";
 import { enum_payload_destroy_struct } from "../../build_common/destroy_analysis.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { SCALAR_TYPES } from "../../built_in_types.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
@@ -239,7 +240,7 @@ function payloads_comparable(enum_node: EnumNode, status: CheckStatus, seen: Set
 					return false;
 				continue;
 			}
-			const payload_struct = status.structs.find((st) => st.name === type.name);
+			const payload_struct = structs_named(status.structs, type.name).at(0);
 			if (
 				payload_struct &&
 				!payload_struct.is_class &&

@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -133,7 +134,7 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 
 	// Resolve the member on the base (non-null) type.
 	const base_name = target_type.name;
-	const struct = status.structs.findLast((s) => s.name === base_name && !s.is_generic);
+	const struct = structs_named(status.structs, base_name).findLast((s) => !s.is_generic);
 	const field = struct?.fields.find((f) => f.name === node.access.name);
 	if (!field?.type?.name) {
 		add_error(status, "field_not_found", `Field not found: ${node.access.name}`, node.access.start);

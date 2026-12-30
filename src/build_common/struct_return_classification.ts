@@ -6,6 +6,7 @@ import ReturnNode from "../nodes/ReturnNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import { struct_needs_destroy } from "./destroy_analysis.ts";
 import { direct_string_fields } from "./has_string_fields.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * Pre-build classification of which functions return value structs whose
@@ -200,8 +201,8 @@ export function gather_normalized_struct_returners(root: BaseNode, status: Build
 		if (address_taken.has(fn.name)) continue;
 		const ret = fn.return_type;
 		if (!ret || ret.is_array || ret.is_view) continue;
-		const ret_struct = structs.find(
-			(st) => st.name === ret.name && !st.is_simple_type && !st.is_class,
+		const ret_struct = structs_named(structs, ret.name).find(
+			(st) => !st.is_simple_type && !st.is_class,
 		);
 		if (!ret_struct || direct_string_fields(ret_struct).length === 0) continue;
 		return_candidates.push(fn);
@@ -212,8 +213,8 @@ export function gather_normalized_struct_returners(root: BaseNode, status: Build
 		changed = false;
 		for (const fn of return_candidates) {
 			if (!return_normalizing.has(return_key(fn))) continue;
-			const ret_struct = structs.find(
-				(st) => st.name === fn.return_type?.name && !st.is_simple_type && !st.is_class,
+			const ret_struct = structs_named(structs, fn.return_type?.name).find(
+				(st) => !st.is_simple_type && !st.is_class,
 			);
 			for (const ret of direct_returns(fn)) {
 				// A base-bearing anonymous struct literal (`[ .. <base>, f = v ]`)
@@ -292,7 +293,7 @@ export function gather_normalized_struct_returners(root: BaseNode, status: Build
 			if (param.type.is_ref || param.type.is_nullable || param.type.is_view || param.type.is_array)
 				continue;
 			const struct = param.type.name
-				? structs.find((st) => st.name === param.type.name && !st.is_simple_type && !st.is_class)
+				? structs_named(structs, param.type.name).find((st) => !st.is_simple_type && !st.is_class)
 				: undefined;
 			if (!struct) continue;
 			if (

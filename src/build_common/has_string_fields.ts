@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type StructNode from "../nodes/StructNode.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * Whether any field (recursively, through nested mv value structs)
@@ -16,8 +17,8 @@ export function has_string_fields(node: StructNode, status: BuildStatus): boolea
 		if (field.type.is_ref) continue;
 		if (field.type.is_view) continue;
 		if (field.type.name === "string" && !field.type.is_array) return true;
-		const field_struct = status.structs.find(
-			(s) => s.name === field.type.name && !s.is_simple_type && !s.is_generic,
+		const field_struct = structs_named(status.structs, field.type.name).find(
+			(s) => !s.is_simple_type && !s.is_generic,
 		);
 		if (field_struct && !field_struct.is_class && has_string_fields(field_struct, status))
 			return true;

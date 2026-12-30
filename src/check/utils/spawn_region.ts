@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
@@ -41,7 +42,7 @@ import type_from_value_node from "./type_from_value_node.ts";
 function is_shared_reference_type(type_name: string | undefined, status: CheckStatus): boolean {
 	if (!type_name) return false;
 	if (status.traits.some((t) => t.name === type_name)) return true;
-	return !!status.structs.find((s) => s.name === type_name && s.is_class);
+	return !!structs_named(status.structs, type_name).find((s) => s.is_class);
 }
 
 /**
@@ -82,7 +83,7 @@ function innermost_nursery_depth(status: CheckStatus): number | undefined {
  */
 function is_owning_struct_name(type_name: string | undefined, status: CheckStatus): boolean {
 	if (!type_name) return false;
-	const st = status.structs.find((s) => s.name === type_name && !s.is_class && !s.is_simple_type);
+	const st = structs_named(status.structs, type_name).find((s) => !s.is_class && !s.is_simple_type);
 	if (!st) return false;
 	return is_owning_struct_type(new Type(type_name), status);
 }

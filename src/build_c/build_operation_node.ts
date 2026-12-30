@@ -11,8 +11,10 @@ import {
 	is_owned_result,
 	is_producer_call,
 	lazy_scope_value,
+	call_returns_borrow,
+	drop_taken_temp,
 } from "../build_common/string_return_analysis.ts";
-import { call_returns_borrow, drop_taken_temp } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import {
 	tuple_join_arm_copies,
 	tuple_join_string_fields,
@@ -123,10 +125,10 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		// substituted type (ValueNodes are substituted; access-func results
 		// like `load_T()` may keep the generic "T"). Try both sides.
 		let left_type = type_from_value_node(node.left_value);
-		let struct = status.structs.find((s) => s.name === left_type.name);
+		let struct = structs_named(status.structs, left_type.name).at(0);
 		if (!struct) {
 			const right_type = type_from_value_node(node.right_value);
-			struct = status.structs.find((s) => s.name === right_type.name);
+			struct = structs_named(status.structs, right_type.name).at(0);
 		}
 		const target = node.operator_func.func_name;
 		const dual = target === "eq" ? "ne" : "eq";
@@ -362,7 +364,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		// nullness is consumed here — evaluate it once inside an if/else
 		// (lazy fallback), per-arm ownership like `??` (string arms dup).
 		const flat_chain = flatten_null_chain(node.left_value, (t, f) => {
-			const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+			const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 			return st?.fields.find((fld) => fld.name === f)?.type;
 		});
 		if (flat_chain) {
@@ -371,8 +373,8 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			const is_str = t?.name === "string";
 			const is_struct =
 				!!t?.name &&
-				!!status.structs.find(
-					(st) => st.name === t.name && !st.is_simple_type && !st.is_class && !st.is_generic,
+				!!structs_named(status.structs, t.name).find(
+					(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 				);
 			const c_t = is_str
 				? "nomen_string"
@@ -510,19 +512,19 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		// Nullable chaining (ERRORS_PLAN): `a?.b != null` is "every hop is
 		// non-null"; `== null` is its negation.
 		const chain_side = flatten_null_chain(node.left_value, (t, f) => {
-			const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+			const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 			return st?.fields.find((fld) => fld.name === f)?.type;
 		})
 			? node.left_value
 			: flatten_null_chain(node.right_value, (t, f) => {
-						const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+						const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 						return st?.fields.find((fld) => fld.name === f)?.type;
 				  })
 				? node.right_value
 				: undefined;
 		if (chain_side) {
 			const flat = flatten_null_chain(chain_side, (t, f) => {
-				const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+				const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 				return st?.fields.find((fld) => fld.name === f)?.type;
 			})!;
 			status.code += node.op === "==" ? `(!(` : `((`;
@@ -1102,7 +1104,7 @@ function build_operand(node: any, status: BuildStatus) {
 		return;
 	}
 	const is_struct =
-		status.structs.find((s) => s.name === param_type.name && !s.is_simple_type) ||
+		structs_named(status.structs, param_type.name).find((s) => !s.is_simple_type) ||
 		status.traits.find((t) => t.name === param_type.name);
 	if (!is_struct) {
 		build_node(node, status);

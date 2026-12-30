@@ -2,6 +2,7 @@ import flatten_null_chain, { chain_value_type } from "../build_common/null_chain
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_producer_call } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type NullAccessNode from "../nodes/NullAccessNode.ts";
@@ -95,7 +96,7 @@ export function build_null_chain_value_c(
 	status: BuildStatus,
 ): void {
 	const flat = flatten_null_chain(node, (t, f) => {
-		const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+		const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 		return st?.fields.find((fld) => fld.name === f)?.type;
 	});
 	if (!flat) {
@@ -118,8 +119,8 @@ export function build_null_chain_value_c(
 	const is_str = t?.name === "string" && !t.is_view;
 	const is_struct =
 		!!t?.name &&
-		!!status.structs.find(
-			(st) => st.name === t.name && !st.is_simple_type && !st.is_class && !st.is_generic,
+		!!structs_named(status.structs, t.name).find(
+			(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 		);
 	// The value arm's ownership: a call (free function or method) transfers
 	// its fresh result; an access path aliases its owner and is dup'd.

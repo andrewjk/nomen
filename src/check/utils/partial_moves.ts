@@ -1,4 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type { ErrorCode } from "../../error_codes.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
@@ -49,8 +50,8 @@ export function check_partial_move(
 	}
 	const name = binding.type.type_args?.length ? mono_type_name(binding.type) : binding.type.name;
 	const struct =
-		status.structs.findLast((s) => s.name === name) ??
-		status.structs.findLast((s) => s.name === binding.type.name);
+		structs_named(status.structs, name).at(-1) ??
+		structs_named(status.structs, binding.type.name).at(-1);
 	if (!struct || struct.is_class || struct.is_simple_type) return undefined;
 	if (!struct.fields.some((f) => f.name === field)) return undefined;
 

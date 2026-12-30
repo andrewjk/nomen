@@ -1,4 +1,5 @@
 import flatten_null_chain, { null_chain_base } from "../build_common/null_chain.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type Type from "../nodes/Type.ts";
 import { expr } from "./build_node.ts";
@@ -14,7 +15,7 @@ import { stamped_type } from "./types.ts";
  */
 export default function build_null_chain(node: BaseNode, status: BuildStatus): string {
 	const flat = flatten_null_chain(node, (t, f) => {
-		const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
+		const st = structs_named(status.structs, t).findLast((s) => !s.is_generic);
 		return st?.fields.find((fld) => fld.name === f)?.type;
 	});
 	if (!flat) return `__skip("expression null_access")`;

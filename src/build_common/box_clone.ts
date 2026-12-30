@@ -10,6 +10,7 @@ import {
 } from "./destroy_analysis.ts";
 import { owns_strings_uniformly } from "./has_string_fields.ts";
 import { resolve_struct_type, type StructTable } from "./mono_name.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The load/transfer deep-copy story for `Box<T>` FIELDS on mv struct elements
@@ -93,7 +94,7 @@ export function enum_copy_is_deep(
 ): boolean {
 	for (const c of elem.cases) {
 		for (const p of c.params) {
-			const ps = table.structs.find((s) => s.name === p.type.name);
+			const ps = structs_named(table.structs, p.type.name).at(0);
 			if (ps?.is_class || table.traits?.some((t) => t.name === p.type.name)) return false;
 			if (enum_payload_destroy_struct(p, table) && !enum_payload_deep_copy_struct(p, table))
 				return false;

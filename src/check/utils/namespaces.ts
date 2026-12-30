@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import built_in_types from "../../built_in_types.ts";
 
 /**
@@ -156,7 +157,7 @@ export function accessor_context(
  * struct was stamped from (`List_int` -> `List`), else its source name.
  */
 export function user_type_name(name: string, status: import("../CheckStatus.ts").default): string {
-	const decl = status.structs.findLast((s) => s.name === name) as
+	const decl = structs_named(status.structs, name).at(-1) as
 		| { generic_name?: string; source_name?: string }
 		| undefined;
 	return decl?.generic_name ?? decl?.source_name ?? name;

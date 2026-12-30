@@ -1,3 +1,5 @@
+import { structs_named } from "../../build_common/structs_named.ts";
+import built_in_types from "../../built_in_types.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
@@ -19,7 +21,9 @@ import type Type from "../../nodes/Type.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type { WithInfo } from "../../parse/parse_with.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import type StackValue from "../StackValue.ts";
 import { find_struct } from "./flow_bounds.ts";
+import { functions_named } from "./functions_named.ts";
 import { library_waits } from "./library_waits.ts";
 import { grown_fields } from "./loop_facts.ts";
 import is_spawnable_construction from "./spawnable.ts";
@@ -47,15 +51,23 @@ export interface Place {
 export interface GlobalWrite {
 	/** `names`, or `state.items` for a field of a global. */
 	path: string;
+	/** `path` in two parts: the global, and the fields. */
+	global: string;
+	fields: string[];
 	may_null: boolean;
 	/** The fields a method that only grows them grows (`List.push`). */
 	grows?: string[];
+	/** The same for every write that changes the same thing. */
+	key: string;
 	/** The call that writes, for a write through its receiver or a `ref` argument. */
 	by?: BaseNode;
 	/** Under a lock: in a `with`, or after a call that takes one. */
 	is_locked?: boolean;
 	at?: Spot;
 }
+
+/** Writes by the name of the global, each once. */
+export type GlobalWrites = Map<string, GlobalWrite[]>;
 
 /** Where something happens in its function. */
 interface Spot {
@@ -157,9 +169,11 @@ const LOCKING = new Set(["lock", "try_lock"]);
 /** The program's mutable globals, by name. Undefined for a shadowed name. */
 export function mutable_global(name: string, status: CheckStatus) {
 	const value = status.values.findLast((v) => v.name === name);
-	return value?.is_global && value.declaration === "var" && !is_library_start(value.start, status)
-		? value
-		: undefined;
+	return value && is_mutable_global(value, status) ? value : undefined;
+}
+
+export function is_mutable_global(value: StackValue, status: CheckStatus): boolean {
+	return !!value.is_global && value.declaration === "var" && !is_library_start(value.start, status);
 }
 
 export function is_library_start(start: number | undefined, status: CheckStatus): boolean {
@@ -169,9 +183,7 @@ export function is_library_start(start: number | undefined, status: CheckStatus)
 
 /** Whether the program has a global that a call could change. */
 export function has_mutable_globals(status: CheckStatus): boolean {
-	return status.values.some(
-		(v) => v.is_global && v.declaration === "var" && !is_library_start(v.start, status),
-	);
+	return status.values.some((v) => is_mutable_global(v, status));
 }
 
 /** Read every function's body as written, before any of them is checked. */
@@ -191,6 +203,15 @@ export function summarize_function(func: FunctionNode, status: CheckStatus): voi
 
 function user_functions(status: CheckStatus): FunctionNode[] {
 	return [...status.functions, ...status.structs.flatMap((s) => s.functions)].filter(is_user);
+}
+
+/** Whether `user_functions` has `func`. */
+function is_user_function(func: FunctionNode, status: CheckStatus): boolean {
+	return (
+		is_user(func) &&
+		(functions_named(status, func.name).includes(func) ||
+			status.structs.some((s) => s.functions.includes(func)))
+	);
 }
 
 function is_user(func: FunctionNode): boolean {
@@ -312,10 +333,14 @@ function summarize(
 		}
 		if (node.node_type === "func_call") {
 			const { name } = node as FunctionCallNode;
-			return status.structs.some((s) => s.name === name) ? ({ name } as Type) : undefined;
+			return structs_named(status.structs, name).length > 0 ? ({ name } as Type) : undefined;
 		}
 		if (node.node_type !== "access") return undefined;
-		if ((node as AccessNode).access.node_type !== "access_field") return undefined;
+		const { target, access } = node as AccessNode;
+		if (access.node_type === "access_func") {
+			return returned_type(type_of(target, scope), access.name, status);
+		}
+		if (access.node_type !== "access_field") return undefined;
 		return field_of(node as AccessNode, scope)?.type;
 	};
 
@@ -350,12 +375,16 @@ function summarize(
 		if (target?.place.global === undefined) return;
 		// Assigning a local that only holds a copy.
 		if (target.name && scope.has(target.name) && !scope.get(target.name)!.aliases) return;
-		const path = [target.place.global, ...target.place.path].join(".");
+		const { global, path: fields } = target.place;
+		const path = [global, ...fields].join(".");
 		const may_null = !!value && !never_null(value, status);
 		(later ? out.later_writes : out.writes).push({
 			path,
+			global,
+			fields,
 			may_null,
 			grows,
+			key: `${path}|${may_null}|${grows ? grows.join(",") : "-"}`,
 			by,
 			is_locked,
 			at: spot(node.start),
@@ -412,7 +441,7 @@ function summarize(
 				held.set(decl.name, out.tasks.slice(made));
 				const written = decl.type?.name ? decl.type : undefined;
 				const type = written ?? type_of(decl.value, scope);
-				const is_class = !!type && !!status.structs.find((s) => s.name === type.name)?.is_class;
+				const is_class = !!type && !!structs_named(status.structs, type.name).at(0)?.is_class;
 				const source = decl.value && storage_of(decl.value, scope);
 				const aliases = !!decl.is_ref_binding || is_class;
 				if (at_top && scope === top_scope) return;
@@ -504,7 +533,7 @@ function summarize(
 				use_global(value.value);
 				setup.kept.push(...named_function(value.value, status));
 				add_edge({
-					callees: status.functions.filter((f) => f.name === value.value),
+					callees: functions_named(status, value.value),
 					args: [],
 					start: node.start,
 					is_value: true,
@@ -624,7 +653,7 @@ function summarize(
 	};
 
 	const call_free = (call: FunctionCallNode, scope: Map<string, Local>): void => {
-		const struct = status.structs.find((s) => s.name === call.name);
+		const struct = structs_named(status.structs, call.name).at(0);
 		if (is_spawnable_construction(struct)) make_task(call, scope);
 		else visit_all(call.params, scope);
 		for (const i of call.ref_param_indices ?? []) {
@@ -658,7 +687,7 @@ function summarize(
 		}
 		const callees = struct
 			? struct.functions.filter((f) => f.name === "#init")
-			: status.functions.filter((f) => f.name === call.name);
+			: functions_named(status, call.name);
 		if (!struct && !callees.some(is_user)) setup.calls_library = true;
 		if (!is_spawnable_construction(struct)) add_library(callees);
 		visit_defaults(callees);
@@ -697,7 +726,7 @@ function summarize(
 			access.target.node_type === "value" ? (access.target as ValueNode).value : undefined;
 		const named_type =
 			target_name && !scope.has(target_name)
-				? status.structs.find((s) => s.name === target_name)
+				? structs_named(status.structs, target_name).at(0)
 				: undefined;
 		const type = named_type ? ({ name: named_type.name } as Type) : type_of(access.target, scope);
 		const owner = find_struct(type, status);
@@ -706,7 +735,9 @@ function summarize(
 			setup.calls_held = true;
 			return;
 		}
-		const methods = all_methods_named(call.name, type, status);
+		// A string or a number is only read: `to_string` isn't another type's.
+		const is_plain = !!type && call.name === "to_string" && is_plain_type(type);
+		const methods = is_plain ? [] : all_methods_named(call.name, type, status);
 		if (!methods.some(is_user)) {
 			setup.calls_library = true;
 			// (`button.click()` calls what the button was given.)
@@ -738,6 +769,36 @@ function summarize(
 function is_channel(type: Type | undefined, status: CheckStatus): boolean {
 	const struct = find_struct(type, status) as StructNode | undefined;
 	return !!struct?.is_library && (struct.generic_name ?? struct.name) === "Channel";
+}
+
+function is_plain_type(type: Type): boolean {
+	return !type.is_array && built_in_types.includes(type.name);
+}
+
+/**
+ * What the method `name` of a `receiver` returns, where that can be told
+ * without checking the call. A box is what it holds.
+ */
+function returned_type(
+	receiver: Type | undefined,
+	name: string,
+	status: CheckStatus,
+): Type | undefined {
+	if (!receiver || receiver.is_array) return undefined;
+	const owner = find_struct(receiver, status) as StructNode | undefined;
+	const methods = owner?.functions?.filter((f) => f.name === name) ?? [];
+	const type = methods[0]?.return_type;
+	const differs = (f: FunctionNode): boolean =>
+		f.return_type.name !== type?.name || f.type_params.length > 0;
+	if (!owner || !type?.name || methods.some(differs)) return undefined;
+	const bound = (t: Type): Type | undefined => {
+		const i = t.is_array ? -1 : (owner.type_params ?? []).indexOf(t.name);
+		if (i >= 0) return receiver.type_args?.[i];
+		if (t.name === "Box" && t.type_args?.length === 1) return bound(t.type_args[0]);
+		// Only a type that names no parameter is the same for every receiver.
+		return t.type_args?.length || t.is_array ? undefined : t;
+	};
+	return bound(type);
 }
 
 /** Whether `func` may call the function it is given as `name`, rather than keep it. */
@@ -817,9 +878,7 @@ function all_methods_named(
 	const owner = find_struct(type, status) as StructNode | undefined;
 	const own = owner?.functions?.filter((f) => f.name === name);
 	if (own?.length) return own;
-	const all = status.structs.flatMap((s) => s.functions.filter((f) => f.name === name));
-	// An enum's methods are free functions.
-	return [...all, ...status.functions.filter((f) => f.enum_method_of && f.method_name === name)];
+	return seen_functions(status).methods.get(name) ?? [];
 }
 
 function methods_named(name: string, type: Type | undefined, status: CheckStatus) {
@@ -833,7 +892,193 @@ function never_null(value: BaseNode, status: CheckStatus): boolean {
 	if (value.node_type === "op") return true;
 	if (value.node_type !== "func_call") return false;
 	const { name } = value as FunctionCallNode;
-	return name.startsWith("_string_") || status.structs.some((s) => s.name === name);
+	return name.startsWith("_string_") || structs_named(status.structs, name).length > 0;
+}
+
+/** Add `more` to the writes of the global `name`. */
+function add_writes(writes: GlobalWrites, name: string, more: GlobalWrite[]): void {
+	const known = writes.get(name);
+	if (!known) {
+		writes.set(name, more);
+	} else if (known !== more) {
+		const added = more.filter((w) => !known.some((k) => k.key === w.key));
+		// A new list: other maps may hold the old one.
+		if (added.length) writes.set(name, [...known, ...added]);
+	}
+}
+
+function add_all_writes(writes: GlobalWrites, more: GlobalWrites): void {
+	for (const [name, list] of more) add_writes(writes, name, list);
+}
+
+function add_each_write(writes: GlobalWrites, more: GlobalWrite[]): void {
+	for (const w of more) add_writes(writes, w.global, [w]);
+}
+
+/** A list of writes by the global they change; none for an empty list. */
+function by_global(...lists: GlobalWrite[][]): GlobalWrites[] {
+	const writes: GlobalWrites = new Map();
+	for (const list of lists) add_each_write(writes, list);
+	return writes.size ? [writes] : [];
+}
+
+/** What the program's functions are and do, as far as they have been met. */
+interface SeenFunctions {
+	/** How long the lists of functions and types were at their longest. */
+	functions: number;
+	structs: number;
+	seen: WeakSet<BaseNode>;
+	/** Every type's methods, by name. An enum's are free functions. */
+	methods: Map<string, FunctionNode[]>;
+	/** The user's functions whose writes aren't in `writes` yet. */
+	unread: FunctionNode[];
+	/** What any of them may write. */
+	writes: GlobalWrites;
+}
+
+const seen_in = new WeakMap<object, SeenFunctions>();
+
+function seen_functions(status: CheckStatus): SeenFunctions {
+	const root = status.stack[0];
+	let found = seen_in.get(root);
+	if (!found) {
+		found = {
+			functions: 0,
+			structs: 0,
+			seen: new WeakSet(),
+			methods: new Map(),
+			unread: [],
+			writes: new Map(),
+		};
+		seen_in.set(root, found);
+	}
+	const { functions, structs } = status;
+	const { seen, methods, unread } = found;
+	const is_known = (list: BaseNode[], most: number): boolean =>
+		!list.length || (list.length <= most && seen.has(list.at(-1)!));
+	const add_method = (name: string, func: FunctionNode): void => {
+		const list = methods.get(name);
+		if (list) list.push(func);
+		else methods.set(name, [func]);
+	};
+	if (!is_known(functions, found.functions)) {
+		for (const func of functions) {
+			if (seen.has(func)) continue;
+			seen.add(func);
+			if (func.enum_method_of && func.method_name) add_method(func.method_name, func);
+			if (is_user(func)) unread.push(func);
+		}
+		found.functions = Math.max(found.functions, functions.length);
+	}
+	if (!is_known(structs, found.structs)) {
+		for (const struct of structs) {
+			if (seen.has(struct)) continue;
+			seen.add(struct);
+			for (const func of struct.functions) {
+				add_method(func.name, func);
+				if (is_user(func)) unread.push(func);
+			}
+		}
+		found.structs = Math.max(found.structs, structs.length);
+	}
+	return found;
+}
+
+/** What any function may write: a call through a function value could be to any. */
+function writes_of_all(status: CheckStatus): GlobalWrites {
+	const { unread, writes } = seen_functions(status);
+	for (const func of unread.splice(0)) {
+		const summary = summary_of(func, status);
+		add_each_write(writes, summary.writes);
+		add_each_write(writes, summary.later_writes);
+	}
+	return writes;
+}
+
+/** What a function and every function it can reach do. */
+interface Reach {
+	writes: GlobalWrites;
+	calls_unknown: boolean;
+}
+
+/** By calls and by function values, and only by calling. */
+const reached = new WeakMap<FunctionNode, Reach>();
+const reached_now = new WeakMap<FunctionNode, Reach>();
+
+function callees_of(func: FunctionNode, status: CheckStatus, now: boolean): FunctionNode[] {
+	const { edges } = summary_of(func, status);
+	return edges.filter((e) => !now || !e.is_value).flatMap((e) => e.callees);
+}
+
+interface OpenCall {
+	func: FunctionNode;
+	callees: FunctionNode[];
+	next: number;
+}
+
+/**
+ * Functions that can all reach each other do the same, so each such group is
+ * worked out once, after the groups it calls (Tarjan's algorithm).
+ */
+function reach_of(from: FunctionNode, status: CheckStatus, now: boolean): Reach {
+	const cache = now ? reached_now : reached;
+	const known = cache.get(from);
+	if (known) return known;
+	const order = new Map<FunctionNode, number>();
+	/** The earliest function still open that each one can reach. */
+	const lowest = new Map<FunctionNode, number>();
+	const group: FunctionNode[] = [];
+	const open: OpenCall[] = [];
+	const enter = (func: FunctionNode): void => {
+		lowest.set(func, order.size);
+		order.set(func, order.size);
+		group.push(func);
+		open.push({ func, callees: callees_of(func, status, now), next: 0 });
+	};
+	enter(from);
+	while (open.length) {
+		const at = open.at(-1)!;
+		if (at.next < at.callees.length) {
+			const callee = at.callees[at.next];
+			at.next++;
+			if (cache.has(callee)) continue;
+			if (!order.has(callee)) enter(callee);
+			else lowest.set(at.func, Math.min(lowest.get(at.func)!, order.get(callee)!));
+			continue;
+		}
+		open.pop();
+		const low = lowest.get(at.func)!;
+		const caller = open.at(-1);
+		if (caller) lowest.set(caller.func, Math.min(lowest.get(caller.func)!, low));
+		if (low !== order.get(at.func)) continue;
+		const members = group.splice(group.lastIndexOf(at.func));
+		const reach = reach_together(members, status, now);
+		for (const member of members) cache.set(member, reach);
+	}
+	return cache.get(from)!;
+}
+
+function reach_together(members: FunctionNode[], status: CheckStatus, now: boolean): Reach {
+	const cache = now ? reached_now : reached;
+	const reach: Reach = { writes: new Map(), calls_unknown: false };
+	const callees = new Set<Reach>();
+	for (const func of members) {
+		const summary = summary_of(func, status);
+		add_each_write(reach.writes, summary.writes);
+		if (!now) {
+			add_each_write(reach.writes, summary.later_writes);
+			if (summary.calls_unknown) reach.calls_unknown = true;
+		}
+		for (const callee of callees_of(func, status, now)) {
+			const known = cache.get(callee);
+			if (known) callees.add(known);
+		}
+	}
+	for (const callee of callees) {
+		add_all_writes(reach.writes, callee.writes);
+		if (callee.calls_unknown) reach.calls_unknown = true;
+	}
+	return reach;
 }
 
 /** Every function reachable from `edges`, by calls and by function values. */
@@ -866,17 +1111,15 @@ function writes_of(
 	calls_unknown: boolean,
 	status: CheckStatus,
 	now = false,
-): GlobalWrite[] {
-	let funcs = reachable(edges, status, now ? (e) => !!e.is_value : undefined);
-	if (!now && (calls_unknown || [...funcs].some((f) => summary_of(f, status).calls_unknown))) {
-		funcs = new Set(user_functions(status));
+): GlobalWrites[] {
+	const reaches = new Set<Reach>();
+	for (const edge of edges) {
+		if (now && edge.is_value) continue;
+		for (const callee of edge.callees) reaches.add(reach_of(callee, status, now));
 	}
-	const out: GlobalWrite[] = [];
-	for (const func of funcs) {
-		const { writes, later_writes } = summary_of(func, status);
-		out.push(...writes, ...(now ? [] : later_writes));
-	}
-	return out;
+	const found = [...reaches];
+	if (!now && (calls_unknown || found.some((r) => r.calls_unknown))) return [writes_of_all(status)];
+	return found.map((r) => r.writes).filter((w) => w.size > 0);
 }
 
 /** Whether running `edges` may wait. `now` is as for `writes_of`. */
@@ -906,18 +1149,22 @@ function waits_later({ later_waits, later_library }: Summary, status: CheckStatu
 
 /** The functions `func` stands for: a trait method is any implementation. */
 function targets_of(func: FunctionNode, receiver: Type | undefined, status: CheckStatus) {
-	const is_trait = !!receiver && status.traits.some((t) => t.name === receiver.name);
+	const is_trait = receiver_is_trait(receiver, status);
 	if (!is_trait && (func.has_body || func.is_library)) return { callees: [func], unknown: false };
 	if (!is_trait) return { callees: [], unknown: !func.is_foreign };
 	const callees = status.structs.flatMap((s) => s.functions.filter((f) => f.name === func.name));
 	return { callees, unknown: false };
 }
 
+function receiver_is_trait(receiver: Type | undefined, status: CheckStatus): boolean {
+	return !!receiver && status.traits.some((t) => t.name === receiver.name);
+}
+
 export interface CallWrites {
 	/** What the functions it reaches write. */
-	writes: GlobalWrite[];
+	writes: GlobalWrites[];
 	/** What other tasks may write while it waits. */
-	meanwhile: GlobalWrite[];
+	meanwhile: GlobalWrites[];
 }
 
 /** What one checked call may write: through its callee and the function values it is given. */
@@ -933,12 +1180,12 @@ export function call_writes(
 	let calls_unknown = unknown;
 	const meanwhile = writes_meanwhile(status);
 	let waits = meanwhile.length > 0 && callees.some((f) => f.is_library && library_waits(f, status));
-	const out: GlobalWrite[] = [];
+	const out: GlobalWrites[] = [];
 	if (!now) {
 		for (const arg of args) {
 			if (arg.node_type === "func") {
 				const lambda = summarize([arg], visible_locals(status), status);
-				out.push(...lambda.later_writes);
+				out.push(...by_global(lambda.later_writes));
 				edges.push(...lambda.edges);
 				calls_unknown ||= lambda.calls_unknown;
 				waits ||= meanwhile.length > 0 && waits_later(lambda, status);
@@ -946,7 +1193,8 @@ export function call_writes(
 				const { value } = arg as ValueNode;
 				const local = status.values.findLast((v) => v.name === value);
 				if (local?.func_params) calls_unknown = true;
-				if (!local) edges.push({ callees: named_function(value, status), args: [], start: 0 });
+				const named = local ? [] : named_function(value, status);
+				if (named.length) edges.push({ callees: named, args: [], start: 0 });
 			}
 		}
 	}
@@ -958,7 +1206,7 @@ export function call_writes(
 }
 
 function named_function(name: string, status: CheckStatus): FunctionNode[] {
-	return status.functions.filter((f) => f.name === name && is_user(f));
+	return functions_named(status, name).filter(is_user);
 }
 
 function visible_locals(status: CheckStatus): Map<string, Local> {
@@ -985,16 +1233,16 @@ export function writes_of_calls_in(node: BaseNode, status: CheckStatus): CallWri
 			waits_later(summary, status) ||
 			waits_in(edges, calls_unknown, status));
 	return {
-		writes: [...later_writes, ...writes_of(edges, calls_unknown, status)],
+		writes: [...by_global(later_writes), ...writes_of(edges, calls_unknown, status)],
 		meanwhile: waits ? meanwhile : [],
 	};
 }
 
 interface TaskWrites {
 	/** What the program's tasks write. */
-	by_tasks: GlobalWrite[];
+	by_tasks: GlobalWrites[];
 	/** What the code that starts them writes while they may be running. */
-	by_starters: GlobalWrite[];
+	by_starters: GlobalWrites[];
 	/** The functions that run in a task. */
 	in_tasks: Set<FunctionNode>;
 }
@@ -1005,41 +1253,45 @@ const task_writes = new WeakMap<object, TaskWrites>();
  * What other tasks may write while the function being checked waits. Setting a
  * global up before any task starts doesn't count.
  */
-export function writes_meanwhile(status: CheckStatus): GlobalWrite[] {
+export function writes_meanwhile(status: CheckStatus): GlobalWrites[] {
 	const root = status.stack[0];
 	let found = task_writes.get(root);
 	if (!found) task_writes.set(root, (found = find_task_writes(root, status)));
 	const { by_tasks, by_starters, in_tasks } = found;
+	if (!by_starters.length) return by_tasks;
 	const func = status.current_function;
 	// Code outside any task is what starts them, and it is the one waiting.
 	const is_outside =
-		!func || (!func.is_closure && user_functions(status).includes(func) && !in_tasks.has(func));
+		!func || (!func.is_closure && !in_tasks.has(func) && is_user_function(func, status));
 	return is_outside ? by_tasks : [...by_tasks, ...by_starters];
 }
 
 function find_task_writes(root: BaseNode, status: CheckStatus): TaskWrites {
 	const funcs = user_functions(status);
 	const top = top_summaries.get(root);
-	const by_tasks: GlobalWrite[] = [];
-	const by_starters: GlobalWrite[] = [];
+	const by_tasks: GlobalWrites[] = [];
+	const by_starters: GlobalWrites[] = [];
 	const in_tasks = new Set<FunctionNode>();
 	const summaries = [...funcs.map((f) => summary_of(f, status)), ...(top ? [top] : [])];
 	/** What `from` writes, itself or through a call, at a spot that `when` allows. */
-	const add_writes = (from: Summary, when: (at: Spot) => boolean): void => {
+	const add_from = (from: Summary, when: (at: Spot) => boolean): void => {
 		const edges = from.edges.filter((e) => when(e.at!));
 		by_starters.push(
-			...[...from.writes, ...from.later_writes].filter((w) => when(w.at!)),
+			...by_global(
+				from.writes.filter((w) => when(w.at!)),
+				from.later_writes.filter((w) => when(w.at!)),
+			),
 			...writes_of(edges, from.calls_unknown, status),
 		);
 	};
 	let outlives = false;
 	for (const summary of summaries) {
 		for (const task of summary.tasks) {
-			by_tasks.push(...task.writes, ...writes_of(task.edges, false, status));
+			by_tasks.push(...by_global(task.writes), ...writes_of(task.edges, false, status));
 			for (const f of reachable(task.edges, status)) in_tasks.add(f);
 			const { block } = task;
 			if (block && !task.is_detached) {
-				add_writes(summary, (at) => at.blocks.includes(block) && at.start > task.at.first);
+				add_from(summary, (at) => at.blocks.includes(block) && at.start > task.at.first);
 			} else {
 				outlives = true;
 			}
@@ -1060,21 +1312,21 @@ function find_task_writes(root: BaseNode, status: CheckStatus): TaskWrites {
 				[...reachable([e], status)].some((f) => summary_of(f, status).tasks.length > 0);
 			const spots = [...from.tasks, ...from.edges.filter(starts)].map((x) => x.at!.first);
 			const first = from.calls_unknown ? 0 : Math.min(...spots);
-			add_writes(from, (at) => at.start >= first);
+			add_from(from, (at) => at.start >= first);
 		}
 	}
 	return { by_tasks, by_starters, in_tasks };
 }
 
 const top_summaries = new WeakMap<object, Summary>();
-const everywhere = new WeakMap<object, GlobalWrite[]>();
-const in_destructors = new WeakMap<object, GlobalWrite[]>();
+const everywhere = new WeakMap<object, GlobalWrites[]>();
+const in_destructors = new WeakMap<object, GlobalWrites[]>();
 
 function once(
-	cache: WeakMap<object, GlobalWrite[]>,
+	cache: WeakMap<object, GlobalWrites[]>,
 	status: CheckStatus,
-	find: () => GlobalWrite[],
-): GlobalWrite[] {
+	find: () => GlobalWrites[],
+): GlobalWrites[] {
 	const key = status.stack[0];
 	let writes = cache.get(key);
 	if (!writes) cache.set(key, (writes = find()));
@@ -1082,18 +1334,17 @@ function once(
 }
 
 /** Every write of a global in the program, outside its declaration. */
-export function writes_anywhere(status: CheckStatus): GlobalWrite[] {
+export function writes_anywhere(status: CheckStatus): GlobalWrites[] {
 	return once(everywhere, status, () => {
-		const funcs = user_functions(status).map((f) => summary_of(f, status));
-		return [...funcs.flatMap((f) => [...f.writes, ...f.later_writes]), ...writes_at_top(status, 0)];
+		return [new Map(writes_of_all(status)), ...writes_at_top(status, 0)];
 	});
 }
 
 /** The writes of the statements outside any function, from `start` on. */
-export function writes_at_top(status: CheckStatus, start: number): GlobalWrite[] {
+export function writes_at_top(status: CheckStatus, start: number): GlobalWrites[] {
 	const nodes = top_statements(status, start);
 	const { writes, later_writes, edges, calls_unknown } = summarize(nodes, new Map(), status, true);
-	return [...writes, ...later_writes, ...writes_of(edges, calls_unknown, status)];
+	return [...by_global(writes, later_writes), ...writes_of(edges, calls_unknown, status)];
 }
 
 function top_statements(status: CheckStatus, start: number): BaseNode[] {
@@ -1107,7 +1358,7 @@ function top_statements(status: CheckStatus, start: number): BaseNode[] {
 }
 
 /** What the program's own destructors write: they run without a call. */
-export function destructor_writes(status: CheckStatus): GlobalWrite[] {
+export function destructor_writes(status: CheckStatus): GlobalWrites[] {
 	return once(in_destructors, status, () => {
 		const callees = user_functions(status).filter((f) => f.name === "#destroy" && !f.is_derived);
 		return callees.length ? writes_of([{ callees, args: [], start: 0 }], false, status) : [];

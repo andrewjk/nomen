@@ -2,6 +2,7 @@ import { is_int_literal } from "../../int_literal.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { maybe_record_capture } from "./captures.ts";
+import { functions_named } from "./functions_named.ts";
 import resolve_declared_type from "./resolve_declared_type.ts";
 
 export default function type_from_value(
@@ -68,7 +69,7 @@ export default function type_from_value(
 		return new Type(declared.name);
 	}
 
-	const func_value = status.functions.findLast((f) => f.name === value);
+	const func_value = functions_named(status, value).at(-1);
 	if (func_value) {
 		return new Type("func");
 	}

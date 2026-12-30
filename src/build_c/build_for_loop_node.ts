@@ -1,4 +1,5 @@
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
@@ -181,7 +182,9 @@ export default function build_for_loop_node(
 			status.code += `; ${idx_var}++)\n{\n`;
 			// Class-typed elements are pointers — emit `struct T *item`
 			// instead of `T item` (which would be a by-value struct).
-			const elem_struct = status.structs.find((s) => s.name === element_type && !s.is_simple_type);
+			const elem_struct = structs_named(status.structs, element_type).find(
+				(s) => !s.is_simple_type,
+			);
 			const elem_is_class = !!elem_struct?.is_class;
 			// A class (`Box<T>`) element is already a handle: a `ref` item is
 			// the slot's pointer itself, so field writes land in the pointee.

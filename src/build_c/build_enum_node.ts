@@ -3,6 +3,7 @@ import {
 	enum_payload_deep_copy_struct,
 	enum_payload_destroy_struct,
 } from "../build_common/destroy_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { tuple_join_string_fields } from "../build_common/tuple_join_copies.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import type Type from "../nodes/Type.ts";
@@ -60,7 +61,7 @@ export default function build_enum_node(node: EnumNode, status: BuildStatus) {
  */
 function payload_is_reference(type: Type, status: BuildStatus): boolean {
 	if (!type.name || type.is_array) return false;
-	const struct = status.structs.find((s) => s.name === type.name);
+	const struct = structs_named(status.structs, type.name).at(0);
 	if (struct?.is_class) return true;
 	return !!status.traits.find((t) => t.name === type.name);
 }

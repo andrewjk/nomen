@@ -1,4 +1,5 @@
 import { call_returns_borrow } from "../../build_common/string_return_analysis.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -26,8 +27,8 @@ export function element_copy_accessor(node: BaseNode, status: CheckStatus): stri
 	if (!type?.name || type.is_array || type.is_ref || type.is_pointer || type.is_view) {
 		return undefined;
 	}
-	const struct = status.structs.find(
-		(s) => s.name === type.name && !s.is_simple_type && !s.is_generic,
+	const struct = structs_named(status.structs, type.name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
 	);
 	return struct && !struct.is_class ? name : undefined;
 }
@@ -58,7 +59,7 @@ export function container_accessor_call(
 	if (container.name === "string") return undefined;
 	// The generic declaration (`Buffer` for a `Buffer<int>`) carries the
 	// same method signatures as its monomorphizations.
-	const struct = status.structs.find((s) => s.name === container.name);
+	const struct = structs_named(status.structs, container.name).at(0);
 	if (!struct || struct.is_class) return undefined;
 	return { call: access.access as AccessFunctionCallNode, struct };
 }

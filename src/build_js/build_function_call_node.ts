@@ -1,3 +1,4 @@
+import { structs_named } from "../build_common/structs_named.ts";
 import { is_interp_name, parse_interp_name } from "../check/utils/interp_arg_kinds.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -79,7 +80,7 @@ export default function build_function_call_node(
 
 function build_call(node: FunctionCallNode, status: BuildStatus): string {
 	const name = node.name;
-	const struct = status.structs.find((s) => s.name === name);
+	const struct = structs_named(status.structs, name).at(0);
 	if (struct) return with_field_overrides(node, struct_constructor(node, struct, status), status);
 
 	// Library containers (List/Map/Box/StringBuilder) map onto JS values.

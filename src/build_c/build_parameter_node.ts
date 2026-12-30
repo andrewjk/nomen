@@ -1,5 +1,6 @@
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { classify_param } from "../build_common/param_classify.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import { pointer_element_c_type } from "./build_index_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -16,8 +17,8 @@ export default function build_parameter_node(node: ParameterNode, status: BuildS
 	// static) names that mono, not the enclosing struct: resolved below.
 	const spells_own_mono =
 		!!node.type.type_args?.length &&
-		!!status.structs.find(
-			(s) => s.name === mono_type_name(node.type.name, node.type.type_args!) && !s.is_generic,
+		!!structs_named(status.structs, mono_type_name(node.type.name, node.type.type_args!)).find(
+			(s) => !s.is_generic,
 		);
 	if (
 		!node.is_self_param &&
@@ -46,7 +47,7 @@ export default function build_parameter_node(node: ParameterNode, status: BuildS
 	if (!node.is_self_param && node.type.type_args?.length) {
 		const mono_name = mono_type_name(type_name, node.type.type_args);
 		if (
-			status.structs.find((s) => s.name === mono_name && !s.is_generic) ||
+			structs_named(status.structs, mono_name).find((s) => !s.is_generic) ||
 			status.enums.find((e) => e.name === mono_name)
 		) {
 			type_name = mono_name;

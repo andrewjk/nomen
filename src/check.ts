@@ -22,6 +22,7 @@ import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
 import type FunctionNode from "./nodes/FunctionNode.ts";
 import type RootNode from "./nodes/RootNode.ts";
+import { newly_demanded } from "./nodes/set_resolved_function.ts";
 import Type from "./nodes/Type.ts";
 import { moved_namespace_grants } from "./parse/utils/moved_namespace.ts";
 import type CheckResult from "./types/CheckResult.ts";
@@ -365,13 +366,37 @@ function check_pending_mono_methods(
 	// A library instance's method may wait for a call to it (monomorphize):
 	// check the rest, and whatever their checks demand, until nothing more is.
 	const waits = (func: FunctionNode) => func.checked_on_demand && !func.body_demanded;
+	// Always the first in the queue that is ready. Everything before `next` is
+	// checked, or waits in its `queue_place`, or is in `newly_demanded`.
+	let next = 0;
+	newly_demanded.length = 0;
 	for (;;) {
-		const ready = pending.findIndex(({ func }) => !waits(func));
-		if (ready < 0) break;
-		const { func, struct, bindings, scope } = pending.splice(ready, 1)[0];
+		let first = -1;
+		for (let i = newly_demanded.length - 1; i >= 0; i--) {
+			const place = newly_demanded[i].queue_place;
+			// (Not reached yet: it will be ready when it is.)
+			if (place === undefined) newly_demanded.splice(i, 1);
+			else if (first < 0 || place < first) first = place;
+		}
+		let ready = first;
+		if (first >= 0) {
+			pending[first].func.queue_place = undefined;
+		} else {
+			while (next < pending.length && waits(pending[next].func)) {
+				pending[next].func.queue_place = next;
+				next++;
+			}
+			if (next >= pending.length) break;
+			ready = next++;
+		}
+		const { func, struct, bindings, scope } = pending[ready];
 		func.checked = false;
 		check_mono_method(func, struct, status, bindings, scope);
 	}
+	const left = pending.filter(({ func }) => waits(func));
+	for (const { func } of left) func.queue_place = undefined;
+	pending.length = 0;
+	pending.push(...left);
 	if (!last) return;
 	// Never called: skipped like a dead library body (neither checked nor
 	// built). A miss leaves its label in the output, and compile_program

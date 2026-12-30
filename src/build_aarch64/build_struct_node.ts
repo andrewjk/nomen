@@ -22,6 +22,7 @@ import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts"
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import scan_reassigned_vars from "../build_common/scan_reassigned_vars.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { trace_function } from "../build_common/trace.ts";
 import { trait_slot_names } from "../build_common/trait_slots.ts";
 import { get_built_in_type } from "../built_in_types.ts";
@@ -54,8 +55,8 @@ import {
 	emit_enum_payload_strdups_at,
 	emit_field_destroys,
 	release_heap_string_fields,
-	param_partial_moves,
 } from "./utils/auto_destroy.ts";
+import { param_partial_moves } from "./utils/auto_destroy.ts";
 import { ensure_box_clone_aarch64 } from "./utils/box_clone.ts";
 import {
 	emit_descriptor_address,
@@ -66,8 +67,8 @@ import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import { emit_enum_payload_helpers_for } from "./utils/enum_payload_helpers.ts";
 import { nir_regalloc_enabled, seed_function_allocations } from "./utils/nir_regalloc.ts";
+import { owns_specialized_primitive_for } from "./utils/owning_buffer_specialize.ts";
 import {
-	owns_specialized_primitive_for,
 	emit_owning_buffer_destroy_aarch64,
 	emit_owning_buffer_standalone_aarch64,
 } from "./utils/owning_buffer_specialize.ts";
@@ -301,7 +302,7 @@ function init_fixed_array_field_default(
 	const length = parseInt((t.length as ValueNode).value ?? "", 10);
 	if (!(length > 0)) return false;
 	const is_string = t.name === "string";
-	if (!is_string && status.structs.find((s) => s.name === t.name && !s.is_simple_type)) {
+	if (!is_string && structs_named(status.structs, t.name).find((s) => !s.is_simple_type)) {
 		return false;
 	}
 	const elem_size = is_string ? 16 : aarch64_size(t.name);
@@ -370,7 +371,7 @@ function init_heap_array_literal_default(
 		return false;
 	}
 	const is_string = t.name === "string";
-	if (!is_string && status.structs.find((s) => s.name === t.name && !s.is_simple_type)) {
+	if (!is_string && structs_named(status.structs, t.name).find((s) => !s.is_simple_type)) {
 		return false;
 	}
 	if (!is_string && status.enums.some((e) => e.name === t.name && e.has_associated_data)) {
@@ -440,7 +441,7 @@ function init_expr_field_default(
 		emit_pair_store_to(status, base_reg, offset, "x0", "x1");
 		return;
 	}
-	const field_struct = status.structs.find((s) => s.name === t.name && !s.is_simple_type);
+	const field_struct = structs_named(status.structs, t.name).find((s) => !s.is_simple_type);
 	if (field_struct?.is_class) {
 		emit_typed_store(status, "x0", base_reg, offset, 8);
 		return;
@@ -1129,8 +1130,8 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 			// the field's tail unwritten.
 			const elem_struct = elem_is_fat_string
 				? undefined
-				: status.structs.find(
-						(s) => s.name === field.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+				: structs_named(status.structs, field.type.name).find(
+						(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 					);
 			const element_size = elem_is_fat_string
 				? 16
@@ -1238,7 +1239,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 			// A heap `Array<T>` field holds the buffer pointer; its type name
 			// keys the ELEMENT struct, which it must not be copied as.
 			field.type.storage_kind !== "heap_array" &&
-			status.structs.find((s) => s.name === field.type.name && !s.is_simple_type && !s.is_class)
+			structs_named(status.structs, field.type.name).find((s) => !s.is_simple_type && !s.is_class)
 		) {
 			// Struct/tuple field: copy word-by-word from the param register
 			// (which holds a pointer to the struct value). x9 is the copy
@@ -1391,7 +1392,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 				emit_typed_store(status, "x1", "x19", offset, get_type_size(field.type, status));
 			} else if (
 				field.value.node_type === "func_call" &&
-				status.structs.find((s) => s.name === field.type.name && !s.is_simple_type)
+				structs_named(status.structs, field.type.name).find((s) => !s.is_simple_type)
 			) {
 				// Run the constructor (e.g. `Inner()`); the call sequence
 				// leaves x0 pointing at the return-value temp. Copy the
@@ -1400,8 +1401,8 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 				if (init_empty_value_default(field, offset, status)) continue;
 				build_node(field.value, status);
 				ensure_newline(status);
-				const field_struct = status.structs.find(
-					(s) => s.name === field.type.name && !s.is_simple_type,
+				const field_struct = structs_named(status.structs, field.type.name).find(
+					(s) => !s.is_simple_type,
 				)!;
 				if (field_struct.is_class) {
 					// A CLASS-typed field stores the heap instance POINTER
@@ -1775,7 +1776,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 		// crashed in their constructors).
 		if (!param.type.is_ref && !param.type.is_array && !param.is_variadic) {
 			const spilled_is_structish =
-				!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
+				!!structs_named(status.structs, param.type.name).find((s) => !s.is_simple_type) ||
 				!!status.traits.find((t) => t.name === param.type.name) ||
 				!!(param.type.is_array
 					? undefined
@@ -1983,7 +1984,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 				emit_typed_store(status, "x1", "x19", offset, get_type_size(field.type, status));
 			} else if (
 				field.value.node_type === "func_call" &&
-				status.structs.find((s) => s.name === field.type.name && !s.is_simple_type)
+				structs_named(status.structs, field.type.name).find((s) => !s.is_simple_type)
 			) {
 				// Run the constructor and copy the return-value temp into
 				// the field slot. self lives in x19, so it survives the
@@ -1991,8 +1992,8 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 				if (init_empty_value_default(field, offset, status)) continue;
 				build_node(field.value, status);
 				ensure_newline(status);
-				const field_struct = status.structs.find(
-					(s) => s.name === field.type.name && !s.is_simple_type,
+				const field_struct = structs_named(status.structs, field.type.name).find(
+					(s) => !s.is_simple_type,
 				)!;
 				if (field_struct.is_class) {
 					// A CLASS-typed field stores the heap instance POINTER
@@ -2419,8 +2420,8 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			const return_struct =
 				!func.return_type?.is_array &&
 				!func.return_type?.is_pointer &&
-				(!!status.structs.find(
-					(s) => s.name === func.return_type?.name && !s.is_simple_type && !s.is_class,
+				(!!structs_named(status.structs, func.return_type?.name).find(
+					(s) => !s.is_simple_type && !s.is_class,
 				) ||
 					get_enum_sret_size(func.return_type?.name, status) !== undefined);
 			// A nullable SCALAR return (`out int?`) also rides the x8 sret buffer
@@ -2529,7 +2530,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 				// build_function_node).
 				const is_struct_type =
 					!param.type.is_array_heap &&
-					(!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
+					(!!structs_named(status.structs, param.type.name).find((s) => !s.is_simple_type) ||
 						!!(param.type.is_array
 							? undefined
 							: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
@@ -2584,7 +2585,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 				) {
 					status.function_array_params!.add(param.name);
 				}
-				const param_struct = status.structs.find((s) => s.name === param.type.name && s.is_class);
+				const param_struct = structs_named(status.structs, param.type.name).find((s) => s.is_class);
 				if (param_struct) {
 					status.function_ref_params!.add(param.name);
 					// Register class params in class_vars so value-access recognises
@@ -2782,7 +2783,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 				}
 				const is_struct_type =
 					!param.type.is_array_heap &&
-					(!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
+					(!!structs_named(status.structs, param.type.name).find((s) => !s.is_simple_type) ||
 						!!(param.type.is_array
 							? undefined
 							: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
@@ -2866,7 +2867,9 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 					// a dedicated slot) for the reassignment write-back path.
 					// Mirrors build_function_node's top-level prologue.
 					if (param.type.is_ref) {
-						const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
+						const is_class = !!structs_named(status.structs, param.type.name).find(
+							(s) => s.is_class,
+						);
 						if (is_class) {
 							const reg = status.function_param_regs.get(param.name);
 							if (reg) {
@@ -2887,7 +2890,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 						const saved_reg = status.function_param_regs.get(param.name);
 						const ref_class =
 							param.type.is_ref && saved_reg
-								? !!status.structs.find((s) => s.name === param.type.name && s.is_class)
+								? !!structs_named(status.structs, param.type.name).find((s) => s.is_class)
 								: false;
 						const ref_slot = ref_class ? status.ref_class_slots?.get(param.name) : undefined;
 						if (ref_class && ref_slot !== undefined) {
@@ -2965,7 +2968,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 					}
 					continue;
 				}
-				const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
+				const is_class = !!structs_named(status.structs, param.type.name).find((s) => s.is_class);
 				// A mv VALUE-struct param rides by address (the caller's
 				// storage): the callee owns the CONTENTS, so the return path runs
 				// the field destroys on the saved address and never frees it.
@@ -3125,7 +3128,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			if (moved_param_save_slots.size > 0) {
 				const ret_is_class =
 					!!func.return_type?.name &&
-					!!status.structs.find((s) => s.name === func.return_type!.name && s.is_class);
+					!!structs_named(status.structs, func.return_type!.name).find((s) => s.is_class);
 				const need_save = !!func.return_type?.name;
 				// A string return rides the (x0, x1) fat pair — save BOTH halves
 				// around the reclaim calls (any `bl` may clobber x1; mirrors
@@ -3162,7 +3165,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 						// then the field destroys (strings skipped — they may be
 						// rodata literals); a user `#destroy` owns the whole
 						// sequence (`<T>_destroy` frees fields+strings).
-						const vstruct = status.structs.find((s) => s.name === info.value_struct_destroy_name);
+						const vstruct = structs_named(status.structs, info.value_struct_destroy_name).at(0);
 						release_heap_string_fields(status, name, info.value_struct_destroy_name);
 						// A partial move (`mv self.field`, in a finisher or a
 						// consuming method) took some fields: free the rest.
@@ -3555,7 +3558,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 						emit_asm(status, `str x9, [x29, #${offset}]\n`);
 					}
 					const is_structish =
-						!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
+						!!structs_named(status.structs, param.type.name).find((s) => !s.is_simple_type) ||
 						!!(param.type.is_array
 							? undefined
 							: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
@@ -3580,7 +3583,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 					if (is_fixed_array_param && !is_ref) {
 						status.function_array_params!.add(param.name);
 					}
-					if (status.structs.find((s) => s.name === param.type.name && s.is_class)) {
+					if (structs_named(status.structs, param.type.name).find((s) => s.is_class)) {
 						status.function_ref_params!.add(param.name);
 						status.class_vars!.add(param.name);
 					}

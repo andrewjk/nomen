@@ -7,6 +7,7 @@ import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import { has_copy_protocol } from "./copy_protocol.ts";
 import { call_returns_borrow } from "./string_return_analysis.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The value struct whose own `copy()` deep-copies an `Array<T>` element of
@@ -24,8 +25,8 @@ export function element_copy_struct(
 	// pointer; its copy ABI differs from a value struct's (row-T copy is
 	// docs/ARRAY_NESTED_MONO.md step 2 — nested `copy()` lowers inline).
 	if (array_row_type(name)) return undefined;
-	const st = structs.find(
-		(s) => s.name === name && !s.is_class && !s.is_simple_type && !s.is_generic,
+	const st = structs_named(structs, name).find(
+		(s) => !s.is_class && !s.is_simple_type && !s.is_generic,
 	);
 	if (!st) return undefined;
 	return has_copy_protocol(st) ? st : undefined;

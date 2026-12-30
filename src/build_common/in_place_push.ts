@@ -6,6 +6,7 @@ import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { mono_type_name } from "./mono_name.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * The in-place construction guarantee (container-push tranche):
@@ -161,7 +162,7 @@ export function in_place_field_path_owners(
 	const owners: string[] = [];
 	const class_hops: boolean[] = [];
 	for (let i = 0; i < fields.length; i++) {
-		const struct = structs.find((s) => s.name === owner);
+		const struct = structs_named(structs, owner).at(0);
 		if (!struct || struct.is_simple_type || struct.is_generic) return undefined;
 		if (i === 0 && struct.is_class) return undefined;
 		const field_decl = struct.fields.find((f) => f.name === fields[i]);
@@ -170,7 +171,7 @@ export function in_place_field_path_owners(
 		if (field_type.is_view || field_type.is_ref || field_type.is_array) return undefined;
 		const type_mono = mono_type_name(field_type);
 		owners.push(owner);
-		class_hops.push(!!structs.find((s) => s.name === type_mono)?.is_class);
+		class_hops.push(!!structs_named(structs, type_mono).at(0)?.is_class);
 		owner = type_mono;
 	}
 	return { owners, class_hops, container_mono: owner };
@@ -209,7 +210,7 @@ export function in_place_element_ok(
 	if (!type?.name) return false;
 	if (type.is_view || type.is_array || type.is_ref || type.is_nullable) return false;
 	if (type.name === "string") return true;
-	const struct = structs.find((s) => s.name === type.name);
+	const struct = structs_named(structs, type.name).at(0);
 	return !!struct && !struct.is_simple_type && !struct.is_class && !struct.is_generic;
 }
 
@@ -331,7 +332,7 @@ export function in_place_arg_tree_ok(arg: BaseNode, structs: readonly StructNode
 			if (
 				tname &&
 				tname !== "string" &&
-				!!structs.find((s) => s.name === tname && !s.is_simple_type && !s.is_class)
+				!!structs_named(structs, tname).find((s) => !s.is_simple_type && !s.is_class)
 			) {
 				return false;
 			}

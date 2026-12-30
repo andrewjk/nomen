@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import type CheckStatus from "../CheckStatus.ts";
 
 /**
@@ -16,7 +17,7 @@ export default function is_async_scoped_type(
 ): boolean {
 	if (!type_name || visited.has(type_name)) return false;
 	visited.add(type_name);
-	const struct = status.structs.find((s) => s.name === type_name);
+	const struct = structs_named(status.structs, type_name).at(0);
 	if (!struct) return false;
 	if (struct.traits.includes("AsyncScoped")) return true;
 	return struct.fields.some(

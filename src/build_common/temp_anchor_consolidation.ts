@@ -1,4 +1,5 @@
 import type StructNode from "../nodes/StructNode.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * Shared OWNERSHIP decision for hoisted call-temporary consolidation.
@@ -23,7 +24,7 @@ export function superseded_param_temp_names(
 ): string[] {
 	if (!call_node || call_node.node_type !== "func_call" || !call_node.params) return [];
 	if (!result_type_name) return [];
-	const is_class = !!table.structs.find((s) => s.name === result_type_name && s.is_class);
+	const is_class = !!structs_named(table.structs, result_type_name).find((s) => s.is_class);
 	if (!is_class) return [];
 	const names: string[] = [];
 	for (let i = 0; i < call_node.params.length; i++) {

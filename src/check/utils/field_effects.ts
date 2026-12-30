@@ -1,6 +1,7 @@
 import add_error from "../../add_error.ts";
 import { struct_needs_destroy } from "../../build_common/destroy_analysis.ts";
 import { resolve_struct_type } from "../../build_common/mono_name.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { SCALAR_TYPES, SIMPLE_TYPES } from "../../built_in_types.ts";
 import type { ErrorCode } from "../../error_codes.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
@@ -257,7 +258,7 @@ function resolve_effects_struct(
 	if (scope?.node_type === "struct" && scope.name === type.name && scope.fields) {
 		return { fields: scope.fields };
 	}
-	const template = status.structs.find((s) => s.name === type.name);
+	const template = structs_named(status.structs, type.name).at(0);
 	if (template) return template;
 	// A trait-typed receiver has no static field list of its own (the set
 	// describes whichever conformer is dispatched), so it stays unresolved:

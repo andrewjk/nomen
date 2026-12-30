@@ -14,6 +14,7 @@ import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable
 import { ref_string_slot_plan } from "../build_common/ref_string_slot.ts";
 import { scan_ref_string_param_writes } from "../build_common/scan_ref_string_writes.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { tuple_literal_payload_copies } from "../build_common/tuple_join_copies.ts";
 import { is_box_type } from "../check/utils/box.ts";
@@ -168,7 +169,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 		return;
 	}
 
-	const is_struct = status.structs.find((s) => s.name === node.name && !s.is_simple_type);
+	const is_struct = structs_named(status.structs, node.name).find((s) => !s.is_simple_type);
 
 	// STRUCT_PLAN_3 Box elision: `Box<T>(T(...))` builds the wrapped value
 	// DIRECTLY into the freshly malloc'd box slot — no hoisted `_param_N`
@@ -368,8 +369,8 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 		const resolved =
 			node.resolved_function ??
 			(is_struct
-				? status.structs
-						.find((s) => s.name === node.name)
+				? structs_named(status.structs, node.name)
+						.at(0)
 						?.functions.find((f) => f.name === "#init")
 				: undefined);
 		const variadic_param = resolved?.params?.find((p) => p.is_variadic);
@@ -448,12 +449,8 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 				!callee_param.type.is_array;
 			const arg_struct =
 				callee_param_is_moved_trait && node.params[i].node_type === "value"
-					? status.structs.find(
-							(st) =>
-								st.name === mono_type_name(param_type) &&
-								!st.is_simple_type &&
-								!st.is_class &&
-								!st.is_generic,
+					? structs_named(status.structs, mono_type_name(param_type)).find(
+							(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 						)
 					: undefined;
 			if (callee_param_is_moved_trait && arg_struct) {
@@ -521,7 +518,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 		// a constructor, which stores the tuple as it is.
 		const donor_is_tuple_temp =
 			!!donor_name &&
-			!status.structs.some((s) => s.name === node.name) &&
+			!(structs_named(status.structs, node.name).length > 0) &&
 			is_compiler_temp_name(donor_name) &&
 			[status.scoped_declarations, ...(status.c_scope_stack ?? [])].some((frame) =>
 				frame.some((d) => d.name === donor_name && !!d.type?.name?.startsWith("_Tuple_")),
@@ -530,12 +527,8 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			node.move_owned_param_indices?.includes(i) ||
 			(callee_param_moved && (donor_is_named || donor_is_tuple_temp));
 		if (transfer_row && node.params[i].node_type === "value") {
-			const transfer_struct = status.structs.find(
-				(st) =>
-					st.name === mono_type_name(param_type) &&
-					!st.is_simple_type &&
-					!st.is_class &&
-					!st.is_generic,
+			const transfer_struct = structs_named(status.structs, mono_type_name(param_type)).find(
+				(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 			);
 			const transfer_var = (node.params[i] as ValueNode).value;
 			if (
@@ -729,8 +722,8 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			const callee_param_is_trait =
 				!!callee_param_type && !!status.traits.find((t) => t.name === callee_param_type.name);
 			const arg_type = type_from_value_node(node.params[i]);
-			const arg_is_class_backed = !!status.structs.find(
-				(s) => s.name === arg_type.name && s.is_class,
+			const arg_is_class_backed = !!structs_named(status.structs, arg_type.name).find(
+				(s) => s.is_class,
 			);
 			if (callee_param_is_trait && arg_is_class_backed) {
 				status.suppress_dereference = true;
@@ -744,7 +737,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			// through the param mutate the caller's struct in place.
 			const arg_value_struct =
 				callee_param_is_trait && arg_type && !arg_type.is_nullable
-					? status.structs.find((s) => s.name === mono_type_name(arg_type) && !s.is_class)
+					? structs_named(status.structs, mono_type_name(arg_type)).find((s) => !s.is_class)
 					: undefined;
 			if (arg_value_struct) {
 				const arg = node.params[i];
@@ -761,7 +754,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 		// Class-typed arguments are already pointers (the pointer IS the
 		// value). They must NOT be passed by address — `&h1->content` would
 		// produce a `struct Box**` instead of the intended `struct Box*`.
-		const param_is_class = !!status.structs.find((s) => s.name === param_type.name && s.is_class);
+		const param_is_class = !!structs_named(status.structs, param_type.name).find((s) => s.is_class);
 		// A `ref` class param is a double pointer: pass the address of the
 		// caller's pointer slot so the callee can reassign it (write-back).
 		if (is_ref_param && param_is_class) {
@@ -822,12 +815,8 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 		// The struct resolves through the type args — a generic call site
 		// carries `Box` + [string], and only the mono `Box_string` has the
 		// substituted (string) field layout the strdup loop needs.
-		const arg_struct = status.structs.find(
-			(st) =>
-				st.name === mono_type_name(param_type) &&
-				!st.is_simple_type &&
-				!st.is_class &&
-				!st.is_generic,
+		const arg_struct = structs_named(status.structs, mono_type_name(param_type)).find(
+			(st) => !st.is_simple_type && !st.is_class && !st.is_generic,
 		);
 		if (
 			node.owned_value_param_indices?.includes(i) &&
@@ -861,7 +850,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			(!param_is_class &&
 				param_type.storage_kind !== "heap_array" &&
 				callee_params?.[i]?.type.storage_kind !== "heap_array" &&
-				!!status.structs.find((s) => s.name === param_type.name && !s.is_simple_type)) ||
+				!!structs_named(status.structs, param_type.name).find((s) => !s.is_simple_type)) ||
 			!!status.traits.find((t) => t.name === param_type.name) ||
 			is_ref_param;
 		if (wants_address) {
@@ -1083,7 +1072,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			// moves into the tuple. A nested tuple's strings are detached by
 			// the init, so its temp still frees the originals.
 			const temp_type = (param as ValueNode).type?.name;
-			const temp_struct = status.structs.find((s) => s.name === temp_type && !s.is_class);
+			const temp_struct = structs_named(status.structs, temp_type).find((s) => !s.is_class);
 			if (!temp_struct || temp_struct.is_simple_type || temp_struct.name.startsWith("_Tuple_")) {
 				continue;
 			}
@@ -1183,7 +1172,7 @@ export function release_moved_args(
 				// scoped_declarations and auto_free reclaims its payloads.
 				if (tname && status.enums.find((e) => e.name === tname && e.has_associated_data)) continue;
 				const decl_struct = decl_hit
-					? status.structs.find((s) => s.name === tname && !s.is_simple_type)
+					? structs_named(status.structs, tname).find((s) => !s.is_simple_type)
 					: undefined;
 				const is_value_struct = !!decl_struct && !decl_struct.is_class;
 				const prefix = `${vname}.`;
@@ -1355,8 +1344,8 @@ function build_func_value_bytes(
 	const by_value = !!type && (type.is_array || type.is_view || type.is_pointer);
 	const is_value_struct =
 		!by_value &&
-		status.structs.some(
-			(s) => s.name === struct_name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		structs_named(status.structs, struct_name).some(
+			(s) => !s.is_simple_type && !s.is_class && !s.is_generic,
 		);
 	const is_trait = !by_value && status.traits.some((t) => t.name === type?.name);
 	if (!is_ref && !is_value_struct && !is_trait) {
@@ -1523,8 +1512,8 @@ function emit_trait_pack_c(
 		if (j > 0) status.code += ", ";
 		const vtype = type_from_value_node(value);
 		const vstruct = vtype
-			? status.structs.find(
-					(st) => st.name === mono_type_name(vtype) && !st.is_simple_type && !st.is_generic,
+			? structs_named(status.structs, mono_type_name(vtype)).find(
+					(st) => !st.is_simple_type && !st.is_generic,
 				)
 			: undefined;
 		if (!vstruct || vstruct.is_class) {

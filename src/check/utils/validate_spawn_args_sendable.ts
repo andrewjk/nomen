@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { SCALAR_TYPES } from "../../built_in_types.ts";
 import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
@@ -15,7 +16,7 @@ import type_name from "./type_name.ts";
 import { struct_has_view_fields } from "./view_fields.ts";
 
 function is_struct_name(name: string | undefined, status: CheckStatus): boolean {
-	return status.structs.some((s) => s.name === name && !s.is_simple_type);
+	return structs_named(status.structs, name).some((s) => !s.is_simple_type);
 }
 
 /** Whether a non-struct value can be lent to a task by `ref`: a number, a
@@ -136,8 +137,8 @@ export default function validate_spawn_args_sendable(
 			!arg_type.is_view &&
 			!arg_type.is_array
 		) {
-			const st = status.structs.find(
-				(st_) => st_.name === arg_type.name && !st_.is_class && !st_.is_simple_type,
+			const st = structs_named(status.structs, arg_type.name).find(
+				(st_) => !st_.is_class && !st_.is_simple_type,
 			);
 			if (st) {
 				if (!call.region_borrowed_args) call.region_borrowed_args = [];

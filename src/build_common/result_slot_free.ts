@@ -3,6 +3,7 @@ import { wrapped_type_arg } from "../check/utils/wrapped_args.ts";
 import type Type from "../nodes/Type.ts";
 import { has_destroy } from "./destroy_analysis.ts";
 import { mono_type_name } from "./mono_name.ts";
+import { structs_named } from "./structs_named.ts";
 
 /**
  * Freeing an unread task result that owns heap memory beyond a bare string
@@ -78,8 +79,8 @@ function owning_enum(tag: string, status: BuildStatus) {
 }
 
 function value_struct(tag: string, status: BuildStatus) {
-	return status.structs.find(
-		(s) => s.name === tag && !s.is_class && !s.is_generic && !s.is_simple_type,
+	return structs_named(status.structs, tag).find(
+		(s) => !s.is_class && !s.is_generic && !s.is_simple_type,
 	);
 }
 

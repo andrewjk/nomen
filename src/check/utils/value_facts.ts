@@ -1,4 +1,5 @@
 import string_literal_length from "../../build_common/string_literal_length.ts";
+import { structs_named } from "../../build_common/structs_named.ts";
 import { is_float_type, is_int_type } from "../../built_in_types.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
@@ -402,7 +403,7 @@ function own_field(target: BaseNode, decl: StackValue, status: CheckStatus): str
 	const path = target.node_type === "access" ? expr_to_string(target) : undefined;
 	const [root, ...fields] = path?.split(".") ?? [];
 	if (root !== decl.name || fields.length !== 1) return undefined;
-	return status.structs.some((s) => s.name === decl.type.name) ? path : undefined;
+	return structs_named(status.structs, decl.type.name).length > 0 ? path : undefined;
 }
 
 /**

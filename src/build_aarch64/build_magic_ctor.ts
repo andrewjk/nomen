@@ -18,6 +18,7 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_wrapped_array_result, result_slot_free_c } from "../build_common/result_slot_free.ts";
 import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type Type from "../nodes/Type.ts";
@@ -227,9 +228,9 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	for (let i = 0; i < call.params.length; i++) {
 		const t = arg_types[i];
 		const mono_name = mono_type_name(t);
-		const is_class = !!status.structs.find((s) => s.name === mono_name && s.is_class);
+		const is_class = !!structs_named(status.structs, mono_name).find((s) => s.is_class);
 		const is_trait = !!status.traits.find((tr) => tr.name === mono_name);
-		const is_struct = !!status.structs.find((s) => s.name === mono_name && !s.is_simple_type);
+		const is_struct = !!structs_named(status.structs, mono_name).find((s) => !s.is_simple_type);
 		if (t.name === "string" && !t.is_view && !t.is_array) {
 			// D3 transfer: a `mv string` argument to the wrapped call hands
 			// the buffer to the CALLEE — the env packs the pair raw and owns
@@ -279,7 +280,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 			arg_c_types.push(`struct ${mono_name} *`);
 			is_value_struct_arg.push(true);
 			struct_mono_names.push(mono_name);
-			const st = status.structs.find((s) => s.name === mono_name && !s.is_simple_type);
+			const st = structs_named(status.structs, mono_name).find((s) => !s.is_simple_type);
 			if (st) {
 				struct_owns.push(has_destroy(st) || struct_needs_auto_destroy(st, status));
 				struct_string_fieldss.push(
@@ -324,7 +325,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// explicit `#destroy`: auto destroys are emitted on demand and may not
 	// exist (see the env-destroy note below).
 	const env_destroys_moved = call.params.map((_, i) => {
-		const st = status.structs.find((s) => s.name === struct_mono_names[i] && !s.is_simple_type);
+		const st = structs_named(status.structs, struct_mono_names[i]).find((s) => !s.is_simple_type);
 		return (
 			!!st &&
 			has_destroy(st) &&
@@ -705,13 +706,15 @@ function build_fn_value_ctor_a64(
 		return_type_name !== "?"
 	);
 	const is_class_ret = returns_value
-		? !!status.structs.find((s) => s.name === return_type_name && s.is_class)
+		? !!structs_named(status.structs, return_type_name).find((s) => s.is_class)
 		: false;
 	const is_trait_ret = returns_value
 		? !!status.traits.find((t) => t.name === return_type_name)
 		: false;
 	const is_struct_ret = returns_value
-		? !!status.structs.find((s) => s.name === return_type_name && !s.is_simple_type && !s.is_class)
+		? !!structs_named(status.structs, return_type_name).find(
+				(s) => !s.is_simple_type && !s.is_class,
+			)
 		: false;
 	const {
 		c_ret_type,

@@ -1,3 +1,4 @@
+import { structs_named } from "../../build_common/structs_named.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
@@ -27,8 +28,8 @@ export default function hoist_struct_params(
 		if (param.node_type === "value") continue;
 		const param_type = type_from_value_node(param, status);
 		if (!param_type.name) continue;
-		const struct = status.structs.find(
-			(s) => s.name === param_type.name && !s.is_simple_type && !s.is_class,
+		const struct = structs_named(status.structs, param_type.name).find(
+			(s) => !s.is_simple_type && !s.is_class,
 		);
 		const is_struct = !!struct;
 		// A data-carrying enum (`[1, word()]` with `word` returning

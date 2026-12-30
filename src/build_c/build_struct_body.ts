@@ -3,6 +3,7 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { packed_own_fields, packed_trait_extra_fields } from "../build_common/struct_packing.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import { clone_type } from "../nodes/clone_node.ts";
@@ -174,8 +175,8 @@ export function emit_by_value_return_type_headers(root: BlockNode, status: Build
 		seen_fns.add(fn);
 		if (fn.is_generic || !fn.return_type) return;
 		const mono = mono_type_name(fn.return_type);
-		const return_struct = status.structs.find(
-			(s) => s.name === mono && !s.is_simple_type && !s.is_generic,
+		const return_struct = structs_named(status.structs, mono).find(
+			(s) => !s.is_simple_type && !s.is_generic,
 		);
 		if (return_struct && !return_struct.is_class) {
 			emit_enum_deps_for_struct(return_struct, status);
@@ -221,8 +222,8 @@ export function field_c_type(type: Type, status: BuildStatus): string {
 	const mono_name = mono_type_name(type);
 	// Non-simple struct types must use the `struct` tag (the typedef may not
 	// be in scope yet, e.g. forward references between monomorphized structs).
-	const struct_node = status.structs.find(
-		(s) => s.name === mono_name && !s.is_simple_type && !s.is_generic,
+	const struct_node = structs_named(status.structs, mono_name).find(
+		(s) => !s.is_simple_type && !s.is_generic,
 	);
 	if (struct_node) {
 		// Class-typed fields are heap pointers, not embedded structs.
@@ -251,7 +252,9 @@ function embedded_value_struct(type: Type, status: BuildStatus): StructNode | un
 	const element = clone_type(type);
 	element.is_array = false;
 	const mono_name = mono_type_name(element);
-	const s = status.structs.find((n) => n.name === mono_name && !n.is_simple_type && !n.is_generic);
+	const s = structs_named(status.structs, mono_name).find(
+		(n) => !n.is_simple_type && !n.is_generic,
+	);
 	if (!s || s.is_class) return undefined;
 	return s;
 }

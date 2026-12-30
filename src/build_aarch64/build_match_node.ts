@@ -7,6 +7,7 @@ import {
 	match_arms_alias_payload_yields,
 	takes_temp,
 } from "../build_common/string_return_analysis.ts";
+import { structs_named } from "../build_common/structs_named.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -234,7 +235,7 @@ function build_match_node_inner(
 					// slot to reach the instance's vtable (build_access_node).
 					const is_class =
 						!!field.type.name &&
-						!!status.structs.find((s) => s.name === field.type.name && s.is_class);
+						!!structs_named(status.structs, field.type.name).find((s) => s.is_class);
 					const is_trait =
 						!!field.type.name && !!status.traits.find((t) => t.name === field.type.name);
 					if ((is_class || is_trait) && !field.type.is_array) {
