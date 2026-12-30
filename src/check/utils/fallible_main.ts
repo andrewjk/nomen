@@ -34,8 +34,8 @@ export function lower_fallible_main(root: RootNode, status: CheckStatus): void {
 	const main = root.statements.find(
 		(s) => s.node_type === "func" && (s as FunctionNode).name === "main" && !is_library(s),
 	) as FunctionNode | undefined;
-	if (!main?.returns_result || !main.has_body) return;
-	if (!main.unit_result) {
+	if (!main?.has_body) return;
+	if (main.return_type.name && !main.unit_result) {
 		add_error(
 			status,
 			"main_returns_value",
@@ -44,6 +44,7 @@ export function lower_fallible_main(root: RootNode, status: CheckStatus): void {
 		);
 		return;
 	}
+	if (!main.returns_result) return;
 	const has_reporter = root.statements.some(
 		(s) =>
 			s.node_type === "func" && (s as FunctionNode).name === REPORT_MAIN_ERROR && is_library(s),

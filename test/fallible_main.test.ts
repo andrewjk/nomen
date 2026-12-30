@@ -172,6 +172,48 @@ pub func main = (out ! [.notfound, .code(int, string)]) {
 		);
 		expect(run()).toEqual({ stdout: "start\n", stderr: "Error: .code(4, x)\n", status: 1 });
 	});
+
+	test(`errors named like the library's type parameters (${arch})`, () => {
+		const run = build_program(
+			`import System
+
+mv error E {
+	case bad
+	case text(string why)
+}
+
+error T {
+	case other
+}
+
+func work = (int n, out int ! E) {
+	if n == 1 { return E.text("so" + "!") }
+	return n
+}
+
+func both = (int n, out int ! T, E) {
+	if n == 2 { return E.bad }
+	if n == 3 { return T.other }
+	return n
+}
+
+pub func main = (Init init, out ! E, Cancelled, T) {
+	const n = init.argc - 1
+	async {
+		var t = Coroutine(work(n)).start()
+		Console.write_line("\\{t.result()!}")
+	}
+	Console.write_line("\\{both(n)!}")
+}
+`,
+			"fallible_main_letters",
+			arch,
+		);
+		expect(run()).toEqual({ stdout: "0\n0\n", stderr: "", status: 0 });
+		expect(run("a")).toEqual({ stdout: "", stderr: "Error: E.text(why=so!)\n", status: 1 });
+		expect(run("a", "b")).toEqual({ stdout: "2\n", stderr: "Error: E.bad\n", status: 1 });
+		expect(run("a", "b", "c")).toEqual({ stdout: "3\n", stderr: "Error: T.other\n", status: 1 });
+	});
 }
 
 function errors_of(source: string): [string, number][] {
@@ -181,10 +223,10 @@ function errors_of(source: string): [string, number][] {
 	]);
 }
 
-test("main can't return a value next to its error", () => {
+test.each(["out int ! Bad", "out int"])("main can't return a value (%s)", (out) => {
 	expect(
 		errors_of(
-			`import System\n\nerror Bad {\n\tcase no\n}\n\npub func main = (out int ! Bad) {\n\treturn 3\n}\n`,
+			`import System\n\nerror Bad {\n\tcase no\n}\n\npub func main = (${out}) {\n\treturn 3\n}\n`,
 		),
 	).toEqual([
 		[
@@ -201,4 +243,9 @@ test("main's error still has to be an error enum", () => {
 	expect(errors).toHaveLength(1);
 	expect(errors[0][0]).toContain("'!' requires an error enum — 'Bad'");
 	expect(errors[0][1]).toBe(7);
+});
+
+test("an error enum is named as it was written", () => {
+	const source = `import System\n\nenum E {\n\tcase no\n}\n\nfunc work = (out ! E) {\n\treturn .no\n}\n\npub func main = () {\n\tvar _ = work()\n}\n`;
+	expect(errors_of(source)[0][0]).toContain("'!' requires an error enum — 'E' is not declared");
 });

@@ -683,20 +683,6 @@ relates to `Stringable.to_string`); whether it carries a cause chain
 (`source()` in Rust's terms); and whether `HttpError`, `FileError` etc. in
 `core/` should adopt it in the same change.
 
-## Error sets: three gaps found with a failing `main`
-
-- `return E.case` doesn't work in a set with a `mv error` member: "cannot pass a
-  field read to case '.E'" treats the case name as a field. `return .case` works.
-- `!` can't pass a set on into a larger one: `read()!` with `! FileError, AppError`
-  in a function with `! HttpError, FileError, AppError` is `propagate_error_mismatch`.
-  Each single error can be passed on.
-- An error named `E` can't be a task's error (`Coroutine(work())` with
-  `work = (out ! E)`): it clashes with the library's type parameter `E`.
-  Messages about such a type also show its internal name (`root__E`).
-
-`pub func main = (out int)` isn't covered either: C exits with that status, aarch64
-and JS exit with 0. It should be an error like `out int ! E` (`main_returns_value`).
-
 ## JSON lists have to be `StableList`
 
 `json_encode` and `json_decode_into` take only `StableList<T>` for a list, not `List`
