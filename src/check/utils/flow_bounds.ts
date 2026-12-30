@@ -470,6 +470,21 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 		}
 	}
 
+	// `r.pos == 3`: both inequalities hold.
+	if (condition.node_type === "op" && (condition as OperationNode).op === "==") {
+		const { start, left_value, right_value, type } = condition as OperationNode;
+		const [path, number] =
+			int_literal(right_value) !== undefined
+				? [left_value, right_value]
+				: [right_value, left_value];
+		if (path.node_type === "access" && int_literal(number) !== undefined) {
+			for (const op of ["<=", ">="] as const) {
+				apply_bounds(new OperationNode(start, op, path, number, type), status, is_loop);
+			}
+			return;
+		}
+	}
+
 	// Equality of two non-literal sides (`a.length == b.length`): both
 	// inequalities hold, so a bound on one side carries to the other
 	// (`i < a.length` gives `i < b.length`).

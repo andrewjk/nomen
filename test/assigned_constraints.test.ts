@@ -737,6 +737,20 @@ pub func main = () {}`).errors.map((e) => e.message.split("\n")[0]);
 		expect(reads(body)).toEqual([]);
 	});
 
+	test("a field that equals a number is bounded by it", () => {
+		const reads_field = (guard: string): string[] =>
+			errors_of(`
+struct P { var int i }
+func f = (P p, int[] xs, out int) {
+	if ${guard} { return xs.at(p.i) }
+	return 0
+}`);
+		expect(reads_field("p.i == 3 && xs.length > 3")).toEqual([]);
+		expect(reads_field("3 == p.i && xs.length > 3")).toEqual([]);
+		expect(reads_field("p.i == 3 && xs.length >= 3")).toEqual([INDEX]);
+		expect(reads_field("p.i != 3 && xs.length > 3")).toEqual([INDEX]);
+	});
+
 	test("for a field, by its own constraint", () => {
 		const cursor = (step: string): string[] =>
 			errors_of(`
