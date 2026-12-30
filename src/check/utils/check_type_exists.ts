@@ -144,6 +144,10 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 				start as number,
 			);
 		}
+		// (A nested array's rows carry the same name.)
+		for (let row = type.elem; row && row.name === type.name; row = row.elem) {
+			row.name = declared.name;
+		}
 		type.name = declared.name;
 		// `?` on a payload-carrying enum: the tag word conflates null with the
 		// first case, and a companion flag would need full data-enum nullable

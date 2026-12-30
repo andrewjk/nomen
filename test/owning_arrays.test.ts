@@ -3,8 +3,7 @@ import { output_batch } from "./output_batch";
 const batch = output_batch("owning_arrays");
 
 // Arrays whose elements own memory (`Array<List<int>>`): each element is freed once.
-// The harness audits every allocation. (The structs have different names: FOLLOWUP.md,
-// "Same-named local structs in two functions".)
+// The harness audits every allocation.
 
 batch.test(
 	"a loop over an array of owning structs copies each element",
@@ -78,27 +77,27 @@ Console.write_line("\\{total(m)}")
 batch.test(
 	"an array of owning structs is freed once when returned",
 	`
-mv struct Row {
+mv struct Item {
 	mv s = ""
 	mv l = List<int>()
 }
 func early = (bool b, out int) {
-	var i = Row()
+	var i = Item()
 	i.l.push(1)
 	i.s = "abc".copy()
-	var j = Row()
+	var j = Item()
 	j.l.push(1)
-	var Row[2] two = [mv i, mv j]
+	var Item[2] two = [mv i, mv j]
 	if b {
 		return two.length
 	}
 	return 7
 }
-func rows = (out Array<Row>) {
-	var i = Row()
+func rows = (out Array<Item>) {
+	var i = Item()
 	i.l.push(1)
 	i.s = "abc".copy()
-	const Array<Row> xs = [mv i, Row()]
+	const Array<Item> xs = [mv i, Item()]
 	if xs.length > 5 {
 		return []
 	}
@@ -117,13 +116,13 @@ for x of r {
 batch.test(
 	"a field's default can be an array of structs",
 	`
-mv struct Part {
+mv struct Item {
 	mv s = "hi"
 	mv l = List<int>()
 }
 mv struct D {
 	pub var Array<List<int>> lists = []
-	pub var Array<Part> items = [Part(), Part()]
+	pub var Array<Item> items = [Item(), Item()]
 }
 const d = D()
 Console.write_line("\\{d.lists.length} \\{d.items.length}")

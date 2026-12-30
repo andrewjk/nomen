@@ -1021,8 +1021,13 @@ function gather_declarations(
 					// A generic function's `out Box<T>` names its own parameter,
 					// which isn't on the stack at gather time: each
 					// specialization instantiates its concrete return instead.
-					else if (!type_mentions_names(func.return_type, func.type_params))
+					else if (!type_mentions_names(func.return_type, func.type_params)) {
+						// (With the block on the stack: see `push_block` above.)
+						const push_block = block.node_type === "func";
+						if (push_block) status.stack.push(block);
 						instantiate_generic_type(func.return_type, status);
+						if (push_block) status.stack.pop();
+					}
 					status.type_params = old_type_params;
 					assign_function_label(func, block, status);
 					// The generic flag must be set at REGISTRATION, not only

@@ -84,6 +84,7 @@ import {
 	resolve_declared_struct,
 	resolve_type_arg_names,
 } from "./utils/resolve_declared_type.ts";
+import resolve_declared_type from "./utils/resolve_declared_type.ts";
 import {
 	adapt_spawned_call,
 	adapt_spawned_lambda,
@@ -102,6 +103,16 @@ import type_has_equality from "./utils/type_has_equality.ts";
 import type_has_ordering from "./utils/type_has_ordering.ts";
 import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.ts";
 import { with_bound_wrappers } from "./utils/wrapped_args.ts";
+
+/** `type`, named as the build knows it: a type declared in a function may have been
+ *  labelled apart (`run_Item`) from a same-named one elsewhere. */
+function with_declared_name(type: Type, status: CheckStatus): Type {
+	const name = resolve_declared_type(type.name, status, type.qualifier)?.name;
+	if (!name || name === type.name) return type;
+	const named = clone_type(type);
+	named.name = name;
+	return named;
+}
 
 /**
  * Find a plain (free) function by name. `status.functions` also holds every
@@ -775,7 +786,10 @@ export function monomorphize(
 		}
 	}
 	const flat_args = type_args.map((t) =>
-		flatten_nested_generic_arg(wrap_type_arg(generic_struct.name, t, status), status),
+		flatten_nested_generic_arg(
+			wrap_type_arg(generic_struct.name, with_declared_name(t, status), status),
+			status,
+		),
 	);
 
 	const mono_name = mono_type_name(generic_struct.name, flat_args);
