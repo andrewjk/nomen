@@ -1475,6 +1475,36 @@ func first_again = (out string) {
 		).toEqual(["parameter_constraint_not_verified"]);
 	});
 
+	test("a view of a global held across a wait", () => {
+		expect(
+			codes(
+				compile_module(`
+var names = List<string>()
+
+func clear_names = () {
+    names.clear()
+}
+
+func show_first = () {
+    if names.length > 0 {
+        view name = names.at(0)
+        Coroutine.yield()
+        Console.write_line(name)   // Error: another task may have changed 'names'
+    }
+}
+
+pub func main = () {
+    names.push("one".copy())
+    async {
+        Coroutine(show_first()).start()
+        Coroutine(clear_names()).start()
+    }
+}
+`),
+			),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
 	test("a constrained function as a value", () => {
 		expect(
 			codes(

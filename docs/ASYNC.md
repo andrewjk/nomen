@@ -685,7 +685,11 @@ what is task-specific is the region, not the spelling:
   conflict. Waiting on the first task doesn't end the lend: use two `async`
   blocks. Self-synchronised types (`Atomic`, `Locked`, `Mutex`, `Channel`,
   `Task`, `Nursery`, and structs made only of them) are exempt. Writes to a
-  global from inside a task are not checked.
+  global from inside a task aren't lends: two at once get a warning, and a
+  call that waits ends the borrows of, and the facts about, a global another
+  task can write (`writes_meanwhile` in `callee_effects.ts`). Which library
+  functions wait is worked out from the runtime calls in their bodies
+  (`library_waits.ts`): add a new waiting runtime function to its list.
 - **Copy** (everything else): scalars, strings (deep-copied at pack), and
   plain-data value structs (byte-copied) — the task holds independent
   values.

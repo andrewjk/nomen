@@ -24,7 +24,7 @@ Nothing from these projects was built or run for these pages. Statements about t
 
 ## Bugs found in Nomen
 
-I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-30 all are fixed except three: a view of a global, or a fact about one, can still cross a wait while another task changes it; tasks can still write the same ordinary global (now a warning), and writing a field can still break the constraint of a field that names it (`high: high >= low`, then writing `low`). A field's own constraint is now checked on every write. Those, and rarer forms of the others, are in [FOLLOWUP.md](../../FOLLOWUP.md).
+I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-30 all are fixed except two: tasks can still write the same ordinary global (now a warning), and writing a field can still break the constraint of a field that names it (`high: high >= low`, then writing `low`). A field's own constraint is now checked on every write. Those, and rarer forms of the others, are in [FOLLOWUP.md](../../FOLLOWUP.md).
 
 | Bug                                                                                                                                                                                                   | Effect                                                 | Found through                                             |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------- |
@@ -67,7 +67,7 @@ The numbers are labels that the pages refer to. Items from 29 up came with later
 | 8   | One page on what a passing `nomen check` guarantees, what is trusted and which holes are known                                                         | S    | [RATTLE](RATTLE.md), [WEIR](WEIR.md), [MILLIPEDE](MILLIPEDE.md) |
 | 33  | A program that must be refused for every "is an error" rule in SPEC.md                                                                                 | S–M  | [ULTRAVIOLET](ULTRAVIOLET.md)                                   |
 | 34  | Warn about a constraint that is always true or can never hold                                                                                          | S    | [VOW](VOW.md), [QUOD](QUOD.md)                                  |
-| 51  | End views of globals, and forget facts about them, at any call that may wait                                                                           | M    | [MILO](MILO.md)                                                 |
+| 51  | End views of globals, and forget facts about them, at any call that may wait **Done.**                                                                 | M    | [MILO](MILO.md)                                                 |
 | 52  | One table of what every kind of container does with every risky operation, compared on each run                                                        | S    | [MILO](MILO.md)                                                 |
 | 41  | A switch that compares every cached build with a fresh one                                                                                             | S    | [BLAZE](BLAZE.md), [RUX](RUX.md)                                |
 

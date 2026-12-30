@@ -5,6 +5,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { merge_borrows } from "./utils/borrow_edges.ts";
 import clone_status from "./utils/clone_status.ts";
+import { forget_globals_after_wait } from "./utils/global_facts.ts";
 
 /**
  * Check an `async { ... }` nursery block.
@@ -53,4 +54,5 @@ export default function check_async_block_node(node: AsyncBlockNode, status: Che
 	}
 	check_block_node(node, block_status);
 	merge_borrows(status, [block_status]);
+	forget_globals_after_wait(status);
 }

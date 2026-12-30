@@ -281,6 +281,8 @@ export default interface StackValue {
 	borrow_invalidated?: boolean;
 	/** The owner whose change invalidated it, for the message. */
 	invalidated_by?: string;
+	/** Another task may have changed the owner during a wait. */
+	invalidated_in_wait?: boolean;
 	/**
 	 * True for an ELEMENT BORROW (`ref T x = container.at(i)` → the slot
 	 * pointer, the for-of desugar's loop binding, or a pure element-borrow

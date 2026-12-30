@@ -956,20 +956,17 @@ compiled, and nothing runs these on Linux automatically.
 Linking against musl fails: the C runtime's fibers call `swapcontext`, which musl
 doesn't have.
 
-## A view of a global, or a fact about one, survives a wait
+## A global changed by another task: what the wait rule misses
 
-Found 2026-12-30 while reading Milo ([docs/langs/MILO.md](docs/langs/MILO.md) item 1, which
-has the program). A coroutine that waits (`Coroutine.yield()`; other waiting calls are
-probably the same) lets another change a global, but the checker keeps what it knew:
+A call that waits ends borrows of, and facts about, a global that another task can write
+(`writes_meanwhile`, 2026-12-30). It doesn't cover:
 
-- `view first = names.at(0)`, a yield, then a read of `first`: heap-use-after-free under
-  AddressSanitizer when the other coroutine calls `names.clear()`.
-- `if xs.length > 50 { Coroutine.yield() … xs.at(50) }`: crashes when the other assigns
-  `xs = List()`.
-- `for n of names { Coroutine.yield() … n }`: `n` prints as `(null)` after a `clear()`.
+- a `Thread` that changes the global while this one runs, with no wait between: a view or
+  a length check on it can go stale at any moment (a data race, see the next section)
+- a library destructor that waits (`ChildProcess`, `PtyChild`), at the end of a scope
 
-A direct call that changes the global is caught. The fix is to treat a call that may wait
-as one that may change any global (`callee_effects.ts`, `global_facts.ts`).
+It also rejects some correct code: a global that every task only touches under the same
+lock, held across the wait, and one that a single task both changes and reads.
 
 ## Task races on a global: what the warning misses
 

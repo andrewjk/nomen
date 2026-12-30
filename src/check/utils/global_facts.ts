@@ -17,6 +17,7 @@ import {
 	touches_of,
 	writes_anywhere,
 	writes_at_top,
+	writes_meanwhile,
 	writes_of_calls_in,
 	type GlobalWrite,
 } from "./callee_effects.ts";
@@ -29,12 +30,14 @@ import {
 } from "./flow_bounds.ts";
 import { lent_places, place_of } from "./param_aliasing.ts";
 import { enforce_not_iterated } from "./spawn_region.ts";
+import { is_self_synchronised, types_on_path } from "./task_lends.ts";
 
 /**
  * A global can change behind a function's back: any call may reach a function
  * that writes it. What is known of a global (bounds, null checks, divisors,
  * borrows into it) is dropped at each call that may write it, and a function
- * starts out knowing nothing of a global that something else writes.
+ * starts out knowing nothing of a global that something else writes. A call
+ * that waits lets other tasks run, so it may change what any of them writes.
  */
 
 function applies(status: CheckStatus): boolean {
@@ -74,6 +77,33 @@ function forget_written(writes: GlobalWrite[], status: CheckStatus): void {
 	}
 }
 
+/** The writes other tasks may make during a wait, but not to what guards itself. */
+function unguarded(writes: GlobalWrite[], status: CheckStatus): GlobalWrite[] {
+	return writes.filter(({ path }) => {
+		const [name, ...fields] = path.split(".");
+		const type = mutable_global(name, status)?.type;
+		return (
+			!!type && !types_on_path(type, fields, status).some((t) => is_self_synchronised(t, status))
+		);
+	});
+}
+
+/** The same for writes made during a wait, which a borrow's error then says. */
+function forget_meanwhile(writes: GlobalWrite[], status: CheckStatus): void {
+	const changed = unguarded(writes, status);
+	if (!changed.length) return;
+	const before = new Set(status.values.filter((v) => v.borrow_invalidated));
+	forget_written(changed, status);
+	for (const v of status.values) {
+		if (v.borrow_invalidated && !before.has(v)) v.invalidated_in_wait = true;
+	}
+}
+
+/** The end of an `async` block: it has waited for its tasks. */
+export function forget_globals_after_wait(status: CheckStatus): void {
+	if (applies(status)) forget_meanwhile(writes_meanwhile(status), status);
+}
+
 /** The start of a function's body: other functions may have run since. */
 export function forget_globals_at_entry(func: FunctionNode, status: CheckStatus): void {
 	if (func.is_library || !has_mutable_globals(status)) return;
@@ -89,12 +119,22 @@ export function forget_globals_after_call(
 	receiver: Type | undefined,
 	status: CheckStatus,
 	start: number,
+	/** The call is what a `Thread(…)` runs, so this function doesn't wait for it. */
+	starts_task = false,
 ): void {
 	if (!applies(status)) return;
-	const writes = call_writes(func, args, receiver, status);
+	const { writes, meanwhile } = call_writes(func, args, receiver, status);
 	for (const { path } of writes) {
 		const [name, ...fields] = path.split(".");
 		if (mutable_global(name, status)) enforce_not_iterated(name, status, start, fields);
+	}
+	if (!starts_task) {
+		for (const { path } of unguarded(meanwhile, status)) {
+			const [name, ...fields] = path.split(".");
+			// (The error covers the loop's own item too.)
+			if (enforce_not_iterated(name, status, start, fields, true)) return;
+		}
+		forget_meanwhile(meanwhile, status);
 	}
 	forget_written([...writes, ...destructor_writes(status)], status);
 }
@@ -107,7 +147,9 @@ export function forget_globals_after_destroy(status: CheckStatus): void {
 /** Before a loop's body and after the loop: the calls in it may have run. */
 export function forget_globals_in_loop(loop: BaseNode, status: CheckStatus): void {
 	if (!applies(status)) return;
-	forget_written([...writes_of_calls_in(loop, status), ...destructor_writes(status)], status);
+	const { writes, meanwhile } = writes_of_calls_in(loop, status);
+	forget_written([...writes, ...destructor_writes(status)], status);
+	forget_meanwhile(meanwhile, status);
 }
 
 /**
@@ -121,7 +163,8 @@ export function forget_globals_in_condition(
 	mentioned?: BaseNode,
 ): void {
 	if (!applies(status) || !has_call(condition)) return;
-	let writes = writes_of_calls_in(condition, status);
+	const calls = writes_of_calls_in(condition, status);
+	let writes = [...calls.writes, ...unguarded(calls.meanwhile, status)];
 	if (mentioned) {
 		const names = new Set<string>();
 		collect_names(mentioned, names);
@@ -157,8 +200,10 @@ export function check_global_arguments(
 	receiver_type: Type | undefined,
 	status: CheckStatus,
 ): void {
-	if (func.is_library || status.spawned_call === node || !applies(status)) return;
-	const writes = call_writes(func, [], receiver_type, status, true);
+	if (status.spawned_call === node || !applies(status)) return;
+	const calls = call_writes(func, [], receiver_type, status, true);
+	const meanwhile = unguarded(calls.meanwhile, status);
+	const writes = [...calls.writes, ...meanwhile];
 	if (!writes.length) return;
 	const offset = func.params[0]?.is_self_param ? 1 : 0;
 	func.params.forEach((param, i) => {
@@ -173,6 +218,15 @@ export function check_global_arguments(
 		const place = reached.find((p) => writes.some((w) => overlap(w.path.split("."), p)));
 		const write = place && writes.find((w) => overlap(w.path.split("."), place));
 		if (!write) return;
+		if (meanwhile.includes(write)) {
+			add_error(
+				status,
+				"global_argument_changed",
+				`'${place.join(".")}' is passed as '${param.name}', but '${func.name}' may wait, and another task can change the global '${write.path}' meanwhile --> pass a copy`,
+				i < offset ? node.start : (arg?.start ?? node.start),
+			);
+			return;
+		}
 		add_error(
 			status,
 			"global_argument_changed",

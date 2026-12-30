@@ -157,7 +157,9 @@ For floats, `x < 0.0` being false proves nothing (NaN): write `if !(x >= 0.0) { 
 A function with a constrained parameter can't be used as a function value, and a
 method can't constrain a parameter more than its trait does: a call through
 either wouldn't check it. A call that may write a global drops what you proved
-about that global; copy it to a `const` first, or guard again after the call.
+about that global; copy it to a `const` first, or guard again after the call. So does
+a call that waits (a yield, a sleep, a lock, a channel or a task), when another task
+can write the global.
 
 ### Memory modifiers
 

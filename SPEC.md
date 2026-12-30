@@ -3590,6 +3590,37 @@ func first_again = (out string) {
 You can't pass a global to a function that also changes that global by name: its
 parameter and the global would be the same value.
 
+A call that may wait (`Coroutine.yield()`, `Channel.receive`, `Task.wait`, a lock, a
+sleep, or a function that calls one) lets other tasks run. If one of them can write a
+`var` global, the same rules apply to the wait: what a guard proved about the global is
+dropped, a borrow into it ends, a `for` loop over it can't wait, and it can't be passed
+to a function that waits. So does the end of an `async` block. A global that is filled
+before any task starts, and not changed while they run, isn't affected:
+
+```
+var names = List<string>()
+
+func clear_names = () {
+    names.clear()
+}
+
+func show_first = () {
+    if names.length > 0 {
+        view name = names.at(0)
+        Coroutine.yield()
+        Console.write_line(name)   // Error: another task may have changed 'names'
+    }
+}
+
+pub func main = () {
+    names.push("one".copy())
+    async {
+        Coroutine(show_first()).start()
+        Coroutine(clear_names()).start()
+    }
+}
+```
+
 Prefer passing state through parameters. Use a global only for a value that
 lives as long as the process, such as an app-wide `Channel` or a shared
 registry. For concurrency, a global has its own lifetime. You can pass it across

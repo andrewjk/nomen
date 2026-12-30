@@ -355,6 +355,8 @@ export function enforce_not_iterated(
 	status: CheckStatus,
 	start: number,
 	path: string[] | undefined,
+	/** Another task may change it during the wait at `start`. */
+	in_wait = false,
 ): boolean {
 	const entry = status.iterated_containers?.find(
 		(c) =>
@@ -365,6 +367,15 @@ export function enforce_not_iterated(
 	);
 	if (!entry) return false;
 	const shown = [entry.root, ...entry.path].join(".");
+	if (in_wait) {
+		add_error(
+			status,
+			"mutated_while_iterating",
+			`This may wait, and another task can change '${shown}' meanwhile, while a for-of loop iterates it --> loop over a copy (${shown}.copy())`,
+			start,
+		);
+		return true;
+	}
 	add_error(
 		status,
 		"mutated_while_iterating",

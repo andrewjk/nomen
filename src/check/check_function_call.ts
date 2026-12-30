@@ -2561,7 +2561,8 @@ export default function check_function_call(
 	check_param_aliasing(node, func, places, self_target, status, written);
 	check_global_arguments(node, func, places, written, self_target, target_type, status);
 	check_relock(node, func, places, self_target, status);
-	forget_globals_after_call(func, node.params, target_type, status, node.start);
+	const starts_task = status.spawned_call === node;
+	forget_globals_after_call(func, node.params, target_type, status, node.start, starts_task);
 	check_zero_result(func, node.start, status);
 
 	// Record known minimum capacity for Buffer after grow/alloc calls.

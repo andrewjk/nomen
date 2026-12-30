@@ -572,6 +572,8 @@ export function invalidate_element_borrows_of(status: CheckStatus, owner: string
 function invalidate(hits: (v: StackValue) => boolean, owner: string, status: CheckStatus) {
 	for (const v of status.values) {
 		if (!hits(v)) continue;
+		// (A second change doesn't alter what ended it.)
+		if (!v.borrow_invalidated) v.invalidated_in_wait = undefined;
 		v.borrow_invalidated = true;
 		v.invalidated_by = owner;
 	}
@@ -854,6 +856,15 @@ export function report_invalidated_borrow(
 ): void {
 	const changed = value.invalidated_by ?? value.borrowed_from;
 	const owner = changed ? ` of '${changed}'` : "";
+	if (value.invalidated_in_wait) {
+		add_error(
+			status,
+			"borrow_invalidated_mutation",
+			`Borrow '${value.name}' points into the global '${changed}', which another task may have changed during a wait --> fetch it again after the wait, or copy it before`,
+			start,
+		);
+		return;
+	}
 	const again = value.case_binding_of
 		? "read it before the mutation, or match again"
 		: "re-fetch it after the mutation";

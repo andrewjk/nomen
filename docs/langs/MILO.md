@@ -58,7 +58,9 @@ fn clamp(x: i64, lo: i64, hi: i64): i64
 
 **Milo.** A task that waits lets others run, and they may change a global. So a view of a global's element [can't be live across a call that may wait](https://github.com/milo-language/milo/blob/main/docs/language-reference.md). The compiler works out which calls may wait: one runtime function is marked `@parks`, and so is everything that reaches it. Milo added the rule after a real use after free.
 
-**Nomen today.** There is no such rule, and it is a hole. The checker accepts this:
+**Done** (2026-12-30), as described under "In Nomen", except for threads.
+
+**Nomen before.** There was no such rule, and it was a hole. The checker accepted this:
 
 ```
 var List<string> names = List()
@@ -90,7 +92,7 @@ I ran three forms of it on the C backend under AddressSanitizer, with coroutines
 | `if xs.length > 50`, then `xs.at(50)`       | Crashes                                    |
 | The element of a `for` loop over the global | Prints a string that was freed as `(null)` |
 
-A direct call that changes the list is already caught ("Borrow 'first' was invalidated by a mutation of its owner"). Only the change made by another task is missed.
+A direct call that changes the list was already caught ("Borrow 'first' was invalidated by a mutation of its owner"). Only the change made by another task was missed.
 
 **In Nomen.** Treat a call that may wait as a call that may change any global:
 

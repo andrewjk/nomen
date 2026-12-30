@@ -20,6 +20,7 @@ import type ValueNode from "../../nodes/ValueNode.ts";
 import type { WithInfo } from "../../parse/parse_with.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { find_struct } from "./flow_bounds.ts";
+import { library_waits } from "./library_waits.ts";
 import { grown_fields } from "./loop_facts.ts";
 import is_spawnable_construction from "./spawnable.ts";
 
@@ -53,6 +54,16 @@ export interface GlobalWrite {
 	by?: BaseNode;
 	/** Under a lock: in a `with`, or after a call that takes one. */
 	is_locked?: boolean;
+	at?: Spot;
+}
+
+/** Where something happens in its function. */
+interface Spot {
+	start: number;
+	/** The start of the outermost loop around it, which may have run it before. */
+	first: number;
+	/** The `async` blocks around it. */
+	blocks: BaseNode[];
 }
 
 /** A `Thread(…)` or `Coroutine(…)` a function makes. */
@@ -63,6 +74,7 @@ export interface TaskMade {
 	edges: CallEdge[];
 	/** The `async` block it is made in, if any. */
 	block?: BaseNode;
+	at: Spot;
 	is_detached: boolean;
 	/** The nodes around it, outermost first. */
 	stack: BaseNode[];
@@ -91,6 +103,9 @@ interface CallEdge {
 	is_awaited?: boolean;
 	/** Made under a lock (see GlobalWrite). */
 	is_locked?: boolean;
+	/** Run by a task, not by this function. */
+	in_task?: boolean;
+	at?: Spot;
 }
 
 interface Summary {
@@ -103,6 +118,12 @@ interface Summary {
 	tasks: TaskMade[];
 	/** Calls through a function value: it may be any function. */
 	calls_unknown: boolean;
+	/** It waits for tasks itself, letting others run: directly, or in a lambda. */
+	waits: boolean;
+	later_waits: boolean;
+	/** The library functions it calls, which may wait too. */
+	library: FunctionNode[];
+	later_library: FunctionNode[];
 	setup: SetupEffects;
 }
 
@@ -206,6 +227,10 @@ function summarize(
 		edges: [],
 		tasks: [],
 		calls_unknown: false,
+		waits: false,
+		later_waits: false,
+		library: [],
+		later_library: [],
 		setup: {
 			uses: [],
 			later_uses: [],
@@ -231,6 +256,8 @@ function summarize(
 	let started: BaseNode | undefined;
 	let detached: BaseNode | undefined;
 	let task_body: BaseNode | undefined;
+	/** How many tasks deep the walk is. */
+	let task_depth = 0;
 	/** The code being walked holds a lock. */
 	let is_locked = false;
 	/** The `async` block around the walk, and every node around it. */
@@ -239,6 +266,23 @@ function summarize(
 	let clock = 0;
 	/** The tasks a variable holds: `const t = Thread(…).start()`. */
 	const held = new Map<string, TaskMade[]>();
+
+	const spot = (start: number): Spot => ({
+		start,
+		first: stack.find((n) => n.node_type === "for" || n.node_type === "while")?.start ?? start,
+		blocks: stack.filter((n) => n.node_type === "async_block"),
+	});
+
+	const wait = (): void => {
+		if (task_depth) return;
+		if (later) out.later_waits = true;
+		else out.waits = true;
+	};
+
+	const add_library = (callees: FunctionNode[]): void => {
+		if (task_depth) return;
+		(later ? out.later_library : out.library).push(...callees.filter((f) => f.is_library));
+	};
 
 	const place_of = (node: BaseNode | undefined, scope: Map<string, Local>): Place | undefined => {
 		if (!node) return undefined;
@@ -308,12 +352,21 @@ function summarize(
 		if (target.name && scope.has(target.name) && !scope.get(target.name)!.aliases) return;
 		const path = [target.place.global, ...target.place.path].join(".");
 		const may_null = !!value && !never_null(value, status);
-		(later ? out.later_writes : out.writes).push({ path, may_null, grows, by, is_locked });
+		(later ? out.later_writes : out.writes).push({
+			path,
+			may_null,
+			grows,
+			by,
+			is_locked,
+			at: spot(node.start),
+		});
 	};
 
 	const add_edge = (edge: CallEdge): void => {
 		edge.callees = edge.callees.filter(is_user);
 		edge.is_locked = is_locked;
+		edge.in_task = task_depth > 0;
+		edge.at = spot(edge.start);
 		if (edge.callees.length)
 			out.edges.push(later ? { ...edge, is_value: true, is_awaited: awaited } : edge);
 	};
@@ -387,6 +440,8 @@ function summarize(
 			case "for": {
 				const loop = node as ForLoopNode;
 				visit(loop.list, scope);
+				// (It receives until the channel is closed.)
+				if (is_channel(type_of(loop.list, scope), status)) wait();
 				const inner = new Map(scope);
 				const source = storage_of(loop.list, scope)?.place;
 				inner.set(loop.item.value, {
@@ -416,6 +471,7 @@ function summarize(
 			}
 			case "async_block": {
 				const async_block = node as AsyncBlockNode;
+				wait();
 				const before = [in_async, block] as const;
 				visit_all([async_block.timeout], scope);
 				in_async = true;
@@ -496,7 +552,9 @@ function summarize(
 		awaited = starts && in_async && (!later || awaited);
 		task_body = nodes[0];
 		later++;
+		task_depth++;
 		visit_all(nodes, scope);
+		task_depth--;
 		later--;
 		[awaited, task_body] = before;
 	};
@@ -558,6 +616,7 @@ function summarize(
 				.slice(before[2])
 				.filter((e) => is_lambda || e.start === body.start || e.start === runs.start),
 			block,
+			at: spot(call.start),
 			is_detached: call === detached,
 			stack: stack.slice(),
 			made_at: clock++,
@@ -601,6 +660,7 @@ function summarize(
 			? struct.functions.filter((f) => f.name === "#init")
 			: status.functions.filter((f) => f.name === call.name);
 		if (!struct && !callees.some(is_user)) setup.calls_library = true;
+		if (!is_spawnable_construction(struct)) add_library(callees);
 		visit_defaults(callees);
 		hand_over(call.params, callees, scope, is_spawnable_construction(struct));
 		add_edge({
@@ -652,6 +712,7 @@ function summarize(
 			// (`button.click()` calls what the button was given.)
 			if (owner?.fields.some((f) => f.func_params)) setup.calls_held = true;
 		}
+		add_library(methods);
 		hand_over(call.params, methods, scope);
 		const mutators = methods.filter((f) => f.params[0]?.is_self_param && changes_self(f));
 		if (mutators.length) {
@@ -672,6 +733,11 @@ function summarize(
 
 	visit_all(nodes, top_scope);
 	return out;
+}
+
+function is_channel(type: Type | undefined, status: CheckStatus): boolean {
+	const struct = find_struct(type, status) as StructNode | undefined;
+	return !!struct?.is_library && (struct.generic_name ?? struct.name) === "Channel";
 }
 
 /** Whether `func` may call the function it is given as `name`, rather than keep it. */
@@ -813,6 +879,31 @@ function writes_of(
 	return out;
 }
 
+/** Whether running `edges` may wait. `now` is as for `writes_of`. */
+function waits_in(
+	edges: CallEdge[],
+	calls_unknown: boolean,
+	status: CheckStatus,
+	now = false,
+): boolean {
+	let funcs = reachable(edges, status, (e) => !!e.in_task || (now && !!e.is_value));
+	if (!now && (calls_unknown || [...funcs].some((f) => summary_of(f, status).calls_unknown))) {
+		funcs = new Set(user_functions(status));
+	}
+	return [...funcs].some((f) => {
+		const summary = summary_of(f, status);
+		return waits_itself(summary, status) || (!now && waits_later(summary, status));
+	});
+}
+
+function waits_itself({ waits, library }: Summary, status: CheckStatus): boolean {
+	return waits || library.some((f) => library_waits(f, status));
+}
+
+function waits_later({ later_waits, later_library }: Summary, status: CheckStatus): boolean {
+	return later_waits || later_library.some((f) => library_waits(f, status));
+}
+
 /** The functions `func` stands for: a trait method is any implementation. */
 function targets_of(func: FunctionNode, receiver: Type | undefined, status: CheckStatus) {
 	const is_trait = !!receiver && status.traits.some((t) => t.name === receiver.name);
@@ -822,6 +913,13 @@ function targets_of(func: FunctionNode, receiver: Type | undefined, status: Chec
 	return { callees, unknown: false };
 }
 
+export interface CallWrites {
+	/** What the functions it reaches write. */
+	writes: GlobalWrite[];
+	/** What other tasks may write while it waits. */
+	meanwhile: GlobalWrite[];
+}
+
 /** What one checked call may write: through its callee and the function values it is given. */
 export function call_writes(
 	func: FunctionNode,
@@ -829,10 +927,12 @@ export function call_writes(
 	receiver: Type | undefined,
 	status: CheckStatus,
 	now = false,
-): GlobalWrite[] {
+): CallWrites {
 	const { callees, unknown } = targets_of(func, receiver, status);
 	const edges: CallEdge[] = [{ callees: callees.filter(is_user), args: [], start: 0 }];
 	let calls_unknown = unknown;
+	const meanwhile = writes_meanwhile(status);
+	let waits = meanwhile.length > 0 && callees.some((f) => f.is_library && library_waits(f, status));
 	const out: GlobalWrite[] = [];
 	if (!now) {
 		for (const arg of args) {
@@ -841,6 +941,7 @@ export function call_writes(
 				out.push(...lambda.later_writes);
 				edges.push(...lambda.edges);
 				calls_unknown ||= lambda.calls_unknown;
+				waits ||= meanwhile.length > 0 && waits_later(lambda, status);
 			} else if (arg.node_type === "value") {
 				const { value } = arg as ValueNode;
 				const local = status.values.findLast((v) => v.name === value);
@@ -849,7 +950,11 @@ export function call_writes(
 			}
 		}
 	}
-	return [...out, ...writes_of(edges, calls_unknown, status, now)];
+	waits ||= meanwhile.length > 0 && waits_in(edges, calls_unknown, status, now);
+	return {
+		writes: [...out, ...writes_of(edges, calls_unknown, status, now)],
+		meanwhile: waits ? meanwhile : [],
+	};
 }
 
 function named_function(name: string, status: CheckStatus): FunctionNode[] {
@@ -866,13 +971,99 @@ function visible_locals(status: CheckStatus): Map<string, Local> {
 }
 
 /** What the calls written in `node` may write (not `node`'s own assignments). */
-export function writes_of_calls_in(node: BaseNode, status: CheckStatus): GlobalWrite[] {
-	const { edges, calls_unknown, later_writes } = summarize(
+export function writes_of_calls_in(node: BaseNode, status: CheckStatus): CallWrites {
+	const summary = summarize(
 		node.node_type === "for" || node.node_type === "while" ? child_nodes(node) : [node],
 		visible_locals(status),
 		status,
 	);
-	return [...later_writes, ...writes_of(edges, calls_unknown, status)];
+	const { edges, calls_unknown, later_writes } = summary;
+	const meanwhile = writes_meanwhile(status);
+	const waits =
+		meanwhile.length > 0 &&
+		(waits_itself(summary, status) ||
+			waits_later(summary, status) ||
+			waits_in(edges, calls_unknown, status));
+	return {
+		writes: [...later_writes, ...writes_of(edges, calls_unknown, status)],
+		meanwhile: waits ? meanwhile : [],
+	};
+}
+
+interface TaskWrites {
+	/** What the program's tasks write. */
+	by_tasks: GlobalWrite[];
+	/** What the code that starts them writes while they may be running. */
+	by_starters: GlobalWrite[];
+	/** The functions that run in a task. */
+	in_tasks: Set<FunctionNode>;
+}
+
+const task_writes = new WeakMap<object, TaskWrites>();
+
+/**
+ * What other tasks may write while the function being checked waits. Setting a
+ * global up before any task starts doesn't count.
+ */
+export function writes_meanwhile(status: CheckStatus): GlobalWrite[] {
+	const root = status.stack[0];
+	let found = task_writes.get(root);
+	if (!found) task_writes.set(root, (found = find_task_writes(root, status)));
+	const { by_tasks, by_starters, in_tasks } = found;
+	const func = status.current_function;
+	// Code outside any task is what starts them, and it is the one waiting.
+	const is_outside =
+		!func || (!func.is_closure && user_functions(status).includes(func) && !in_tasks.has(func));
+	return is_outside ? by_tasks : [...by_tasks, ...by_starters];
+}
+
+function find_task_writes(root: BaseNode, status: CheckStatus): TaskWrites {
+	const funcs = user_functions(status);
+	const top = top_summaries.get(root);
+	const by_tasks: GlobalWrite[] = [];
+	const by_starters: GlobalWrite[] = [];
+	const in_tasks = new Set<FunctionNode>();
+	const summaries = [...funcs.map((f) => summary_of(f, status)), ...(top ? [top] : [])];
+	/** What `from` writes, itself or through a call, at a spot that `when` allows. */
+	const add_writes = (from: Summary, when: (at: Spot) => boolean): void => {
+		const edges = from.edges.filter((e) => when(e.at!));
+		by_starters.push(
+			...[...from.writes, ...from.later_writes].filter((w) => when(w.at!)),
+			...writes_of(edges, from.calls_unknown, status),
+		);
+	};
+	let outlives = false;
+	for (const summary of summaries) {
+		for (const task of summary.tasks) {
+			by_tasks.push(...task.writes, ...writes_of(task.edges, false, status));
+			for (const f of reachable(task.edges, status)) in_tasks.add(f);
+			const { block } = task;
+			if (block && !task.is_detached) {
+				add_writes(summary, (at) => at.blocks.includes(block) && at.start > task.at.first);
+			} else {
+				outlives = true;
+			}
+		}
+	}
+	if ([...in_tasks].some((f) => summary_of(f, status).calls_unknown)) {
+		for (const f of funcs) in_tasks.add(f);
+		by_tasks.push(...writes_of([], true, status));
+	}
+	if (outlives) {
+		// A task that no block waits for: anything `main` does after the first
+		// place that may start one runs beside it.
+		const main = funcs.find((f) => f.name === "main");
+		const from = main && summary_of(main, status);
+		if (!from || top?.tasks.length) by_starters.push(...writes_anywhere(status));
+		else {
+			const starts = (e: CallEdge): boolean =>
+				[...reachable([e], status)].some((f) => summary_of(f, status).tasks.length > 0);
+			const spots = [...from.tasks, ...from.edges.filter(starts)].map((x) => x.at!.first);
+			const first = from.calls_unknown ? 0 : Math.min(...spots);
+			add_writes(from, (at) => at.start >= first);
+		}
+	}
+	return { by_tasks, by_starters, in_tasks };
 }
 
 const top_summaries = new WeakMap<object, Summary>();
