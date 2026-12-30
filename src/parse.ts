@@ -622,6 +622,12 @@ export function resolve_linked_types(source: string, library: Library, file_path
 	const user_defined = new Set<string>();
 	const shadowed_tokens = new Set<number>();
 	const DECL_KEYWORDS = ["struct", "class", "trait", "enum", "bitset"];
+	// (`error` is a name too, so it takes a body or traits to make a declaration.)
+	const declares = (i: number): boolean =>
+		DECL_KEYWORDS.includes(tokens[i].value) ||
+		(tokens[i].value === "error" &&
+			/^\w+$/.test(tokens[i + 1]?.value ?? "") &&
+			["{", ":"].includes(tokens[i + 2]?.value));
 	// Each open brace: the function body it opens (with the type names
 	// declared in it), or null for any other brace.
 	type Body = { start: number; names: Set<string> };
@@ -647,7 +653,7 @@ export function resolve_linked_types(source: string, library: Library, file_path
 			pending_func = false;
 		} else if (value === "type" && tokens[i + 2]?.value === "=") {
 			user_defined.add(tokens[i + 1].value);
-		} else if (DECL_KEYWORDS.includes(value)) {
+		} else if (declares(i)) {
 			pending_func = false;
 			if (i + 1 >= tokens.length) continue;
 			// `extend struct BigInt` names the library's type, not one of its own.
