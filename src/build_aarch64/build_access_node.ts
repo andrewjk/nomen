@@ -2237,6 +2237,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		if (
 			method_field_name &&
 			!method_field_type?.is_ref &&
+			method_field_type?.storage_kind !== "heap_array" &&
 			!is_nullable_word(method_field_type, method_field_name, status) &&
 			is_struct_type(method_field_name, status)
 		) {
@@ -2334,6 +2335,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		const class_access_is_struct =
 			!!field_type &&
 			!class_access_field_type?.is_ref &&
+			class_access_field_type?.storage_kind !== "heap_array" &&
 			!is_nullable_word(class_access_field_type, field_type, status) &&
 			is_struct_type(field_type, status);
 		if (class_access_is_struct) {
@@ -2817,7 +2819,10 @@ function build_access_method(
 		(access_func.name === "at" || access_func.name === "set" || checked_at)
 	) {
 		const elem_type_name = target_type.name;
-		const elem_struct = status.structs.find((s) => s.name === elem_type_name && !s.is_simple_type);
+		// (A nested array is named by its innermost element, but its slots are row pointers.)
+		const elem_struct = target_type?.elem
+			? undefined
+			: status.structs.find((s) => s.name === elem_type_name && !s.is_simple_type);
 		const is_struct_field_target =
 			node.target.node_type === "access" &&
 			(node.target as AccessNode).access.node_type === "access_field";
