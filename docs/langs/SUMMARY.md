@@ -1,6 +1,6 @@
 # New languages, compared with Nomen
 
-What 65 recent programming languages do differently from Nomen, and what is worth taking. Each has its own page here with sources. Written 2026-12-25 against Nomen `213c5d78c`.
+What 66 recent programming languages do differently from Nomen, and what is worth taking. Each has its own page here with sources. Written 2026-12-25 against Nomen `213c5d78c`.
 
 The languages come from five places:
 
@@ -8,7 +8,7 @@ The languages come from five places:
 - [This thread](https://x.com/southpolesteve/status/2135790792124026905). X shows a signed-out reader only a few of its 54 replies, so languages named in the others may be missing.
 - Ultra and Goose, by request.
 - 16 picked from the [Agentic Language Index](https://language-index.parkerrhunt.workers.dev/), which ranks 100 languages by run time, memory and tokens. I chose those whose approach to memory, proof or tools bears on Nomen, not the highest ranked. The index is run by the author of [Metal](METAL.md), which it ranks first.
-- Eight found by searching the web, GitHub and Hacker News for languages getting attention (Blaze, Evergreen, Jacquard, Mojo, MoonBit, Rux, Valen and Wyzer), and [Copper](COPPER.md), by request.
+- Eight found by searching the web, GitHub and Hacker News for languages getting attention (Blaze, Evergreen, Jacquard, Mojo, MoonBit, Rux, Valen and Wyzer), and [Copper](COPPER.md) and [Milo](MILO.md), by request.
 
 Languages without public code are left out: Astra (Majid Nisar's), Axiom, Ship and potetolang.
 
@@ -16,7 +16,7 @@ Nothing from these projects was built or run for these pages. Statements about t
 
 ## The short version
 
-1. **Fix the safety bugs first.** Comparing notes with languages that prove things turned up seven kinds of program that Nomen accepted and that broke memory safety. Most are now fixed.
+1. **Fix the safety bugs first.** Comparing notes with other languages turned up eight kinds of program that Nomen accepted and that broke memory safety. Most are now fixed.
 2. **Then make the checker hard to fool.** The best ideas here aren't syntax. They are ways of attacking your own compiler: sanitizers, planted bugs, false claims that must be rejected, a record of every proof accepted.
 3. **Give the CLI structured output.** `nomen check --json` and `--fix` are the most common feature on this list that Nomen lacks, and most of the work is done.
 4. **Accept more correct index code.** Binary search is rejected today.
@@ -24,7 +24,7 @@ Nothing from these projects was built or run for these pages. Statements about t
 
 ## Bugs found in Nomen
 
-I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-28 all are fixed except two: tasks can still write the same ordinary global (now a warning), and writing a field can still break the constraint of a field that names it (`high: high >= low`, then writing `low`). A field's own constraint is now checked on every write. Those, and rarer forms of the others, are in [FOLLOWUP.md](../../FOLLOWUP.md).
+I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-30 all are fixed except three: a view of a global, or a fact about one, can still cross a wait while another task changes it; tasks can still write the same ordinary global (now a warning), and writing a field can still break the constraint of a field that names it (`high: high >= low`, then writing `low`). A field's own constraint is now checked on every write. Those, and rarer forms of the others, are in [FOLLOWUP.md](../../FOLLOWUP.md).
 
 | Bug                                                                                                                                                                                                   | Effect                                                 | Found through                                             |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------- |
@@ -35,12 +35,13 @@ I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-28 all are fixe
 | Facts about a global survive a call that changes it                                                                                                                                                   | Crashes and bad reads                                  | [DEWDROP](DEWDROP.md), [VERA](VERA.md), [CALOR](CALOR.md) |
 | A parameter constraint is lost when the function is called through a function value, or through a trait that lacks it                                                                                 | Bad reads and crashes                                  | [QUOD](QUOD.md)                                           |
 | Two tasks may write the same `ref` or global                                                                                                                                                          | Crashes and lost updates                               | [IYI](IYI.md)                                             |
+| A view of a global, or a fact about its length, is kept across a wait, where another task can change it                                                                                               | Reads freed memory, and crashes                        | [MILO](MILO.md)                                           |
 | Locking the same `Locked` again through a helper function                                                                                                                                             | Hangs, with no report                                  | [WITH](WITH.md)                                           |
 | Writing one field can break another field's constraint                                                                                                                                                | No bad read: such a constraint is never used as a fact | [VX](VX.md), [RATTLE](RATTLE.md)                          |
 | `nomen test` silently skips a `test_*` function with extra parameters                                                                                                                                 | A test you think runs doesn't                          | [NUTRIA](NUTRIA.md)                                       |
 | Two valid programs fail to build on C: a function named `div`, and a nullable string global with a value                                                                                              | Build error                                            | [VERA](VERA.md), [BUILDLANG](BUILDLANG.md)                |
 
-The first seven matter more in Nomen than they would elsewhere. Many of these languages keep a run-time check when a proof fails. Nomen has no such net, so a mistake in the checker is a bad memory access.
+The first eight matter more in Nomen than they would elsewhere. Many of these languages keep a run-time check when a proof fails. Nomen has no such net, so a mistake in the checker is a bad memory access.
 
 ## What to take, in order
 
@@ -66,6 +67,8 @@ The numbers are labels that the pages refer to. Items from 29 up came with later
 | 8   | One page on what a passing `nomen check` guarantees, what is trusted and which holes are known                                                         | S    | [RATTLE](RATTLE.md), [WEIR](WEIR.md), [MILLIPEDE](MILLIPEDE.md) |
 | 33  | A program that must be refused for every "is an error" rule in SPEC.md                                                                                 | S–M  | [ULTRAVIOLET](ULTRAVIOLET.md)                                   |
 | 34  | Warn about a constraint that is always true or can never hold                                                                                          | S    | [VOW](VOW.md), [QUOD](QUOD.md)                                  |
+| 51  | End views of globals, and forget facts about them, at any call that may wait                                                                           | M    | [MILO](MILO.md)                                                 |
+| 52  | One table of what every kind of container does with every risky operation, compared on each run                                                        | S    | [MILO](MILO.md)                                                 |
 | 41  | A switch that compares every cached build with a fresh one                                                                                             | S    | [BLAZE](BLAZE.md), [RUX](RUX.md)                                |
 
 Item 2 is the cheapest protection on this page. `--audit` reported nothing for the freed-memory bug, while AddressSanitizer pointed at the right line.
@@ -100,11 +103,12 @@ Item 32 paid for itself at once: its first runs found three ways to read out of 
 | 15  | `t.equal(a, b)` showing both sides, then the parts of any failed condition, then snapshots **Done:** `t.equal`. | S    | [POLAR](POLAR.md), [POMARLANG](POMARLANG.md)        |
 | 16  | Fail a test that asserts nothing **Done.**                                                                      | S    | [ENT](ENT.md), [NUTRIA](NUTRIA.md)                  |
 | 17  | Tests that must not compile, or must panic **Done:** `t.expect_error` and `t.expect_panic`.                     | S    | [NUTRIA](NUTRIA.md), [K1](K1.md), [CINCH](CINCH.md) |
-| 18  | Property tests that use a parameter's constraint as the range of inputs, edge values first †                    | S–M  | [NUTRIA](NUTRIA.md), [ENT](ENT.md)                  |
+| 18  | Property tests that use a parameter's constraint as the range of inputs, edge values first †                    | S–M  | [NUTRIA](NUTRIA.md), [ENT](ENT.md), [MILO](MILO.md) |
 | 19  | Seeded task order, as a first step to virtual time †                                                            | M    | [IYI](IYI.md), [MK](MK.md)                          |
 | 20  | Model checker that calls the compiled `step` function and says what it didn't cover †                           | S–M  | [ULTRA](ULTRA.md), [CINCH](CINCH.md)                |
 | 45  | Line and branch coverage, using clang's own on the C backend's output                                           | S–M  | [MOONBIT](MOONBIT.md)                               |
 | 46  | Run a test once for every combination of outcomes its fakes can give                                            | S    | [JACQUARD](JACQUARD.md)                             |
+| 53  | Fail `nomen test -f` when the filter matches nothing                                                            | S    | [MILO](MILO.md)                                     |
 | 47  | Skip a test file that passed and whose inputs haven't changed                                                   | M    | [BLAZE](BLAZE.md), [SILK](SILK.md)                  |
 | 51  | Collect known security bugs from other HTTP servers and parsers, and test the library for each kind             | S–M  | [BLOOD](BLOOD.md)                                   |
 | 55  | Shrink a failing concurrency test to the shortest sequence of events that still fails. Needs item 19 †          | M    | [BLOOD](BLOOD.md)                                   |
@@ -188,27 +192,28 @@ Grouped by what they are mainly about. "Take" is the best idea on each page.
 
 ### Proof and contracts
 
-| Language                  | What it is                                             | Main contrast with Nomen              | Take                            |
-| ------------------------- | ------------------------------------------------------ | ------------------------------------- | ------------------------------- |
-| [Truss](TRUSS.md)         | Contracts, with providers that carry proofs            | Separate proof checker                | Result contracts                |
-| [Fire](FIRE.md)           | Contracts checked by Z3; nearest to Nomen's approach   | A general solver                      | Loop facts from shape           |
-| [Rattle](RATTLE.md)       | Rust-like, proved down to x86 bytes                    | A separate proof language             | Constraints on every write      |
-| [Clever](CLEVER.md)       | Lean-based laws, constant-time checks                  | Laws beside code                      | Show a failing input            |
-| [Bend](BEND.md)           | Pure functional, proofs as programs                    | No mutation                           | Disjoint parallel writes        |
-| [Zed](ZED.md)             | Dataflow language with ranges in types                 | No reading of current state           | Prove `y * w + x`               |
-| [Alien](ALIEN.md)         | Pure S-expressions with proved contracts               | Garbage collected, immutable          | Break rules on purpose          |
-| [Cinch](CINCH.md)         | Dependent and refinement types                         | Hand-written proofs                   | Reject empty checks             |
-| [Chelis](CHELIS.md)       | Tensors and derivatives, with `prove`                  | Numeric domain                        | Check prover arithmetic         |
-| [Brass](BRASS.md)         | A spec and a Python prototype                          | No compiler                           | List what must be proved        |
-| [Omega](OMEGA.md)         | Systems language with proofs required by default       | Effects spread to every caller        | Rules across two fields         |
-| [Millipede](MILLIPEDE.md) | Graydon Hoare's language inside Lean 4                 | No heap or unbounded loops            | "A failed call changed nothing" |
-| [Metal](METAL.md)         | Near-assembly, with proved integer functions           | No heap or general loops              | Calls as writes to globals      |
-| [Vow](VOW.md)             | Contracts checked by an outside model checker          | May answer "unknown"                  | Report empty constraints        |
-| [Vera](VERA.md)           | Mandatory contracts, compiles to WebAssembly           | Undecided becomes a run-time check    | Compare accepted proofs         |
-| [Aver](AVER.md)           | Pure, with examples beside each function               | Sampled and proved kept apart         | Long-running coroutine warning  |
-| [Intent](INTENT.md)       | Contracts compiled to Rust, JavaScript and WebAssembly | Run-time assertions do the work       | `nomen test --arch all`         |
-| [Quod](QUOD.md)           | Contracts must fully determine the result              | A contract is the whole specification | API change report               |
-| [Evergreen](EVERGREEN.md) | Systems language where memory safety is proved by hand | References may overlap freely         | Mark passes that rest on trust  |
+| Language                  | What it is                                             | Main contrast with Nomen                    | Take                            |
+| ------------------------- | ------------------------------------------------------ | ------------------------------------------- | ------------------------------- |
+| [Truss](TRUSS.md)         | Contracts, with providers that carry proofs            | Separate proof checker                      | Result contracts                |
+| [Milo](MILO.md)           | References only as parameters; contracts proved by Z3  | An unproved contract is checked at run time | Globals across a wait           |
+| [Fire](FIRE.md)           | Contracts checked by Z3; nearest to Nomen's approach   | A general solver                            | Loop facts from shape           |
+| [Rattle](RATTLE.md)       | Rust-like, proved down to x86 bytes                    | A separate proof language                   | Constraints on every write      |
+| [Clever](CLEVER.md)       | Lean-based laws, constant-time checks                  | Laws beside code                            | Show a failing input            |
+| [Bend](BEND.md)           | Pure functional, proofs as programs                    | No mutation                                 | Disjoint parallel writes        |
+| [Zed](ZED.md)             | Dataflow language with ranges in types                 | No reading of current state                 | Prove `y * w + x`               |
+| [Alien](ALIEN.md)         | Pure S-expressions with proved contracts               | Garbage collected, immutable                | Break rules on purpose          |
+| [Cinch](CINCH.md)         | Dependent and refinement types                         | Hand-written proofs                         | Reject empty checks             |
+| [Chelis](CHELIS.md)       | Tensors and derivatives, with `prove`                  | Numeric domain                              | Check prover arithmetic         |
+| [Brass](BRASS.md)         | A spec and a Python prototype                          | No compiler                                 | List what must be proved        |
+| [Omega](OMEGA.md)         | Systems language with proofs required by default       | Effects spread to every caller              | Rules across two fields         |
+| [Millipede](MILLIPEDE.md) | Graydon Hoare's language inside Lean 4                 | No heap or unbounded loops                  | "A failed call changed nothing" |
+| [Metal](METAL.md)         | Near-assembly, with proved integer functions           | No heap or general loops                    | Calls as writes to globals      |
+| [Vow](VOW.md)             | Contracts checked by an outside model checker          | May answer "unknown"                        | Report empty constraints        |
+| [Vera](VERA.md)           | Mandatory contracts, compiles to WebAssembly           | Undecided becomes a run-time check          | Compare accepted proofs         |
+| [Aver](AVER.md)           | Pure, with examples beside each function               | Sampled and proved kept apart               | Long-running coroutine warning  |
+| [Intent](INTENT.md)       | Contracts compiled to Rust, JavaScript and WebAssembly | Run-time assertions do the work             | `nomen test --arch all`         |
+| [Quod](QUOD.md)           | Contracts must fully determine the result              | A contract is the whole specification       | API change report               |
+| [Evergreen](EVERGREEN.md) | Systems language where memory safety is proved by hand | References may overlap freely               | Mark passes that rest on trust  |
 
 ### Agents, effects and concurrency
 

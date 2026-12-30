@@ -956,6 +956,21 @@ compiled, and nothing runs these on Linux automatically.
 Linking against musl fails: the C runtime's fibers call `swapcontext`, which musl
 doesn't have.
 
+## A view of a global, or a fact about one, survives a wait
+
+Found 2026-12-30 while reading Milo ([docs/langs/MILO.md](docs/langs/MILO.md) item 1, which
+has the program). A coroutine that waits (`Coroutine.yield()`; other waiting calls are
+probably the same) lets another change a global, but the checker keeps what it knew:
+
+- `view first = names.at(0)`, a yield, then a read of `first`: heap-use-after-free under
+  AddressSanitizer when the other coroutine calls `names.clear()`.
+- `if xs.length > 50 { Coroutine.yield() … xs.at(50) }`: crashes when the other assigns
+  `xs = List()`.
+- `for n of names { Coroutine.yield() … n }`: `n` prints as `(null)` after a `clear()`.
+
+A direct call that changes the global is caught. The fix is to treat a call that may wait
+as one that may change any global (`callee_effects.ts`, `global_facts.ts`).
+
 ## Task races on a global: what the warning misses
 
 Two tasks that write the same global at once get a warning (`task_races.ts`). It says
