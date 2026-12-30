@@ -29,7 +29,7 @@ import FunctionNode from "../nodes/FunctionNode.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
-import { demand_body, set_resolved_function } from "../nodes/set_resolved_function.ts";
+import { set_resolved_function } from "../nodes/set_resolved_function.ts";
 import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -1925,10 +1925,7 @@ export default function check_function_call(
 			!(param as unknown as { resolved_function?: unknown }).resolved_function
 		) {
 			const named = functions_named(status, param_value).at(-1);
-			if (named) {
-				(param as unknown as { resolved_function?: unknown }).resolved_function = named;
-				demand_body(named);
-			}
+			if (named) set_resolved_function(param as ValueNode, named);
 		}
 
 		// A RAW `T[]` param given an array with no compile-time length (a heap

@@ -1707,6 +1707,25 @@ struct Bag {
 			expect(bumped_count_field(pop)).toBeUndefined();
 		});
 
+		test("a struct that holds a function is made in the slot", () => {
+			const parsed = parse_raw(`
+import System
+func dbl = (int n, out int) {
+	return n * 2
+}
+struct Rule {
+	var func (int, out int) f
+}
+pub func main = () {
+	var rules = List<Rule>()
+	rules.push(Rule(dbl))
+}
+`);
+			expect(parsed.errors).toEqual([]);
+			const { code } = build(parsed.root, { arch: "c" });
+			expect(code).toMatch(/List_Rule_append_slot_ptr\(&rules\) = Rule_init\(/);
+		});
+
 		test("C backend reserves and constructs into the slot, no temp", async () => {
 			const input = `
 import System

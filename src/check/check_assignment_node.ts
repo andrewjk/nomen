@@ -19,7 +19,7 @@ import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import type { Operator } from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
-import { demand_body } from "../nodes/set_resolved_function.ts";
+import { set_resolved_function } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
@@ -1238,12 +1238,7 @@ export default function check_assignment_node(
 				const rhs_name = (assign.right_value as ValueNode).value;
 				const rhs_fn = status.functions.findLast((f) => f.name === rhs_name);
 				if (rhs_fn && !status.values.some((v) => v.name === rhs_name)) {
-					(
-						assign.right_value as unknown as {
-							resolved_function?: FunctionNode;
-						}
-					).resolved_function = rhs_fn;
-					demand_body(rhs_fn);
+					set_resolved_function(assign.right_value as ValueNode, rhs_fn);
 				}
 			}
 		}

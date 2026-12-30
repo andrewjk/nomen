@@ -16,7 +16,7 @@ import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
-import { demand_body } from "../nodes/set_resolved_function.ts";
+import { set_resolved_function } from "../nodes/set_resolved_function.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -454,8 +454,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				if (fn && !is_value_local) {
 					// Stamp the resolution: the build materializes the closure
 					// descriptor at this value site (CLOSURE.md).
-					(decl.value as unknown as { resolved_function?: FunctionNode }).resolved_function = fn;
-					demand_body(fn);
+					set_resolved_function(decl.value as ValueNode, fn);
 				}
 				// Arity + parameter types + result must match the declared
 				// signature (named function, or a func-typed value — whose

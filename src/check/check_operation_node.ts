@@ -32,6 +32,7 @@ import LetNode from "../nodes/LetNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import OperationNode, { type Operator } from "../nodes/OperationNode.ts";
+import { set_resolved_function } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { is_early_exit_op } from "../parse/utils/lower_early_exits.ts";
@@ -1853,7 +1854,7 @@ function replace_with_call(target: OperationNode, source: FunctionCallNode): voi
 	(target as any).swap_params = source.swap_params;
 	(target as any).variadic_param_name = source.variadic_param_name;
 	(target as any).variadic_param_index = source.variadic_param_index;
-	(target as any).resolved_function = source.resolved_function;
+	set_resolved_function(target as any, source.resolved_function);
 }
 
 /**
