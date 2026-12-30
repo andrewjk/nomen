@@ -16,7 +16,7 @@ import OperationNode, { type Operator } from "../../nodes/OperationNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
 import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
-import { proves_contract } from "../check_return_contract.ts";
+import { contract_note, proves_contract } from "../check_return_contract.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { invalidate_borrows_of_store } from "./borrow.ts";
 import clone_status from "./clone_status.ts";
@@ -173,13 +173,19 @@ function prove(
 		const result = proves_contract(constraint, value, type, status, () => false);
 		if (result === true) continue;
 		const about = `${name}\n  ${expression_to_source(declared)}`;
+		const note = contract_note(constraint, value, type, status, () => false);
 		if (result === false) {
-			add_error(status, "constraint_not_satisfied", `Constraint not satisfied: ${about}`, start);
+			add_error(
+				status,
+				"constraint_not_satisfied",
+				`Constraint not satisfied: ${about}${note}`,
+				start,
+			);
 		} else {
 			add_error(
 				status,
 				"constraint_not_verified",
-				`Constraint cannot be verified: ${about}${overflow_note(value, status)}`,
+				`Constraint cannot be verified: ${about}${overflow_note(value, status) || note}`,
 				start,
 			);
 		}

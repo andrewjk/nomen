@@ -2,6 +2,7 @@ import type AccessFieldNode from "./AccessFieldNode.ts";
 import type AccessFunctionCallNode from "./AccessFunctionCallNode.ts";
 import type AccessNode from "./AccessNode.ts";
 import type BaseNode from "./BaseNode.ts";
+import type CastNode from "./CastNode.ts";
 import type FunctionCallNode from "./FunctionCallNode.ts";
 import type GroupedNode from "./GroupedNode.ts";
 import type OperationNode from "./OperationNode.ts";
@@ -43,6 +44,10 @@ export function expression_to_source(node: BaseNode | null | undefined): string 
 		}
 		return target;
 	}
+	if (node.node_type === "cast") {
+		const { value, target_type } = node as CastNode;
+		return `${expression_to_source(value)} as ${target_type.name}`;
+	}
 	if (node.node_type === "op") {
 		const { op, left_value, right_value } = node as OperationNode;
 		if (op === "!") return `!${expression_to_source(right_value)}`;
@@ -51,6 +56,7 @@ export function expression_to_source(node: BaseNode | null | undefined): string 
 		const own = PRECEDENCE[op] ?? 6;
 		const side = (value: BaseNode, is_right: boolean): string => {
 			const text = expression_to_source(value);
+			if (value?.node_type === "cast") return `(${text})`;
 			if (value?.node_type !== "op") return text;
 			const inner = PRECEDENCE[(value as OperationNode).op] ?? 6;
 			const joins = op === "&&" || op === "||";

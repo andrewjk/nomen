@@ -10,6 +10,7 @@ import type ReturnNode from "../nodes/ReturnNode.ts";
 import Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import { terms_of } from "./utils/assigned_constraint.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
 	declared_returned_field,
@@ -18,6 +19,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import proves_linearly from "./utils/linear_proof.ts";
 import { overflow_note, parse_bound } from "./utils/overflow.ts";
+import proof_note from "./utils/proof_note.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_facts, { field_facts } from "./utils/value_facts.ts";
 
@@ -44,21 +46,37 @@ export default function check_return_contract(
 	if (result === true || (result === undefined && func.is_library)) return;
 	const source = expression_to_source(contract);
 	const about = `out${source ? `\n  ${source}` : ""}`;
+	const note = contract_note(contract, value, type, status, (term) => hidden_name(term, status));
 	if (result === false) {
 		add_error(
 			status,
 			"return_constraint_not_satisfied",
-			`Return constraint not satisfied: ${about}`,
+			`Return constraint not satisfied: ${about}${note}`,
 			value.start,
 		);
 	} else {
 		add_error(
 			status,
 			"return_constraint_not_verified",
-			`Return constraint cannot be verified: ${about}${overflow_note(value, status)}`,
+			`Return constraint cannot be verified: ${about}${overflow_note(value, status) || note}`,
 			value.start,
 		);
 	}
+}
+
+/** What a message about a contract that `value` isn't proved to satisfy adds. */
+export function contract_note(
+	contract: BaseNode,
+	value: BaseNode,
+	type: Type,
+	status: CheckStatus,
+	is_hidden: (term: BaseNode) => boolean,
+): string {
+	const names = new Map([["out", value]]);
+	const unproved = terms_of(contract)
+		.filter((term) => proves_contract(term, value, type, status, is_hidden) !== true)
+		.map((term) => (is_hidden(term) ? undefined : substitute_constraint(term, "out", names)));
+	return proof_note(unproved, contract, status);
 }
 
 /**

@@ -42,6 +42,7 @@ import {
 	check_ref_argument_constraints,
 	receiver_constraints,
 } from "./utils/assigned_constraint.ts";
+import { terms_of } from "./utils/assigned_constraint.ts";
 import {
 	can_hold_async_scoped,
 	declared_outside_block,
@@ -145,6 +146,7 @@ import {
 } from "./utils/ownership.ts";
 import { check_param_aliasing, place_of } from "./utils/param_aliasing.ts";
 import { check_partial_move } from "./utils/partial_moves.ts";
+import proof_note from "./utils/proof_note.ts";
 import { reject_read_only_change } from "./utils/read_only.ts";
 import { readonly_field_on_path, reject_swapped_field } from "./utils/readonly_path.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
@@ -3319,6 +3321,13 @@ function check_argument_constraint(
 	status.values.push(...named, ...fields);
 
 	let satisfied = evaluate_const_condition(renamed, status);
+	const unproved =
+		satisfied === true
+			? []
+			: terms_of(constraint).filter(
+					(term) =>
+						evaluate_const_condition(substitute_constraint(term, "out", names), status) !== true,
+				);
 	status.values.length = saved_values_length;
 	if (satisfied === undefined || satisfied === "unsafe") {
 		const actual = in_callers_words(constraint, args, arg_nodes, self_id);
@@ -3327,12 +3336,20 @@ function check_argument_constraint(
 
 	const constraint_source = expression_to_source(constraint);
 	const suffix = constraint_source ? `\n  ${constraint_source}` : "";
+	const note = (): string => {
+		const terms = unproved.map((term) => in_callers_words(term, args, arg_nodes, self_id));
+		return proof_note(
+			terms.filter((term) => !term || !proves_linearly(term, status)),
+			constraint,
+			status,
+		);
+	};
 
 	if (satisfied === false) {
 		add_error(
 			status,
 			"parameter_constraint_not_satisfied",
-			`Parameter constraint not satisfied: ${func_param.name}${suffix}`,
+			`Parameter constraint not satisfied: ${func_param.name}${suffix}${note()}`,
 			arg_start,
 		);
 	} else if (satisfied === undefined) {
@@ -3353,7 +3370,7 @@ function check_argument_constraint(
 			add_error(
 				status,
 				"parameter_constraint_not_verified",
-				`Parameter constraint cannot be verified: ${func_param.name}${suffix}${arg ? overflow_note(arg, status) : ""}`,
+				`Parameter constraint cannot be verified: ${func_param.name}${suffix}${(arg && overflow_note(arg, status)) || note()}`,
 				arg_start,
 			);
 		}
@@ -3366,7 +3383,7 @@ function check_argument_constraint(
 		add_error(
 			status,
 			"parameter_constraint_not_satisfied",
-			`Parameter constraint not satisfied: ${func_param.name}${suffix}`,
+			`Parameter constraint not satisfied: ${func_param.name}${suffix}${note()}`,
 			arg_start,
 		);
 	}

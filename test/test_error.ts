@@ -26,9 +26,21 @@ export default function test_error(
 		// Every diagnostic carries a stable code (src/error_codes.ts); these
 		// assertions are about the message and position, so any code matches.
 		code: expect.any(String) as unknown as CompileError["code"],
-		message,
+		// A failed proof goes on to say what is known (src/check/utils/proof_note.ts);
+		// test/proof_note.test.ts is about those lines.
+		message: /cannot be verified|not satisfied/.test(message)
+			? (expect.stringMatching(with_note(message)) as unknown as string)
+			: message,
 		start,
 		line,
 		column,
 	};
+}
+
+const NOTE_LINE =
+	"\\n  (?:Not known|Not true|Known|Nothing rules out|The compiler couldn't decide): .*";
+
+/** Matches a message with or without the lines about what is known. */
+export function with_note(message: string): RegExp {
+	return new RegExp(`^${message.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:${NOTE_LINE})*$`);
 }

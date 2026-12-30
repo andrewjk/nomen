@@ -54,6 +54,7 @@ import {
 	is_never_zero,
 	restore_all_bounds,
 	snapshot_all_bounds,
+	substitute_constraint,
 } from "./utils/flow_bounds.ts";
 import fold_int_constant, {
 	coercion_value,
@@ -76,6 +77,7 @@ import narrow_condition, {
 } from "./utils/narrow_condition.ts";
 import { is_owning_struct_type, type_owns_heap } from "./utils/ownership.ts";
 import { park_allocations, restore_allocations } from "./utils/park_allocations.ts";
+import proof_note from "./utils/proof_note.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import scope_lazy_value, { lazy_arm, take_allocations } from "./utils/scope_lazy_value.ts";
 import { maybe_mark_borrow_to_string_operand } from "./utils/string_mutation_scan.ts";
@@ -1402,7 +1404,14 @@ function verify_operator_param_constraint(
 	const satisfied = evaluate_const_condition(other_param.constraint, status);
 	status.values.length = saved_values_length;
 	const constraint_source = expression_to_source(other_param.constraint);
-	const suffix = constraint_source ? `\n  ${constraint_source}` : "";
+	const names = new Map([
+		[other_param.name, op.right_value],
+		["self", op.left_value],
+	]);
+	const in_words = substitute_constraint(other_param.constraint, "out", names);
+	const suffix =
+		(constraint_source ? `\n  ${constraint_source}` : "") +
+		(satisfied === true ? "" : proof_note([in_words], other_param.constraint, status));
 	if (satisfied === false || satisfied === "unsafe") {
 		add_error(
 			status,

@@ -886,6 +886,20 @@ func run = (int n) {
 }
 ```
 
+A failed constraint goes on to say what the compiler knows, and gives values that
+fit those facts but break the rule. For `if i >= 0 && i <= xs.length { xs.at(i) }`:
+
+```text
+Parameter constraint not satisfied: i
+  i >= 0 && i < self.length
+  Not known: i < xs.length
+  Known: i >= 0, i <= xs.length
+  Nothing rules out: i = 0, xs.length = 0
+```
+
+When the rule is beyond what the compiler can work out, such as one about a
+product of two variables, it says that it couldn't decide.
+
 The compiler can prove facts from these:
 
 - **Guards.** A comparison in an `if` condition holds inside the branch, and so

@@ -57,7 +57,7 @@ func guarded = (LinkedList<int> l: l.count > 0, out int) { return l.first() }
 pub func main = () {
 	${body}
 }
-`).errors.map((e) => e.message);
+`).errors.map((e) => e.message.split("\n").slice(0, 2).join("\n"));
 	const list = "Parameter constraint cannot be verified: self\n  self.count > 0";
 	const top = errors('Console.write("")');
 	expect(top).toEqual([list]);

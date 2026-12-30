@@ -105,7 +105,8 @@ Keep independent conditions that can all fire as separate `if`s.
 Write `name: <bool expr>` after a parameter, field or variable. The compiler
 checks a compile-time constant against it. You must prove a runtime value (with
 an `if` guard or a provable initializer), or the compiler reports
-`Parameter constraint cannot be verified`. Field constraints carry over to the
+`Parameter constraint cannot be verified`, followed by what it knows and values that
+would break the rule. Field constraints carry over to the
 parameters of the auto-generated `#init`. A constrained variable, field or `ref`
 parameter is checked again at every write: assignments, `+=` (on the result),
 swaps, and each arm of an `if`/`switch`/`match` value. It can only be passed by

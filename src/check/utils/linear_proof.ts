@@ -40,6 +40,24 @@ export function proved_bounds(value: BaseNode, target: string, status: CheckStat
 	return new Prover(status, 0).bounds_of(value, target);
 }
 
+/** A name, a value for it, and whether that is the only one it can have. */
+export interface ExampleValue {
+	name: string;
+	value: number;
+	is_known: boolean;
+}
+
+/**
+ * Small values for the names in `goal` that break it and fit every fact. "none" if
+ * there are none, and undefined for a goal that isn't about sums of integers.
+ */
+export function find_counterexample(
+	goal: BaseNode,
+	status: CheckStatus,
+): ExampleValue[] | "none" | undefined {
+	return new Prover(status, 0).counterexample(goal);
+}
+
 /** `sum of n * name, plus constant`. */
 interface Linear {
 	terms: Map<string, number>;
@@ -51,6 +69,8 @@ const MAX_NAMES = 24;
 const MAX_COMPARED = 8;
 const MAX_FACTS = 400;
 const MAX_DEPTH = 3;
+/** How many values a search for a counterexample tries. */
+const MAX_TRIED = 20_000;
 /** Larger numbers aren't exact enough to add up as doubles. */
 const EXACT = 2 ** 52;
 
@@ -104,6 +124,88 @@ class Prover {
 			}
 		}
 		return found;
+	}
+
+	counterexample(goal: BaseNode): ExampleValue[] | "none" | undefined {
+		goal = ungroup(goal);
+		if (goal.node_type !== "op") return undefined;
+		const { op, left_value, right_value } = goal as OperationNode;
+		const left = left_value && this.linear(left_value);
+		const right = left && right_value && this.linear(right_value);
+		if (!right) return undefined;
+		const less = add(left, right, -1);
+		const more = scale(less, -1);
+		const strictly = (sum: Linear): Linear => add(sum, constant(1), 1);
+		// Each is a way to break the goal: sums that are all at most zero.
+		const breaks: Linear[][] | undefined = {
+			"<": [[more]],
+			"<=": [[strictly(more)]],
+			">": [[less]],
+			">=": [[strictly(less)]],
+			"==": [[strictly(less)], [strictly(more)]],
+			"!=": [[less, more]],
+		}[op as string];
+		if (!breaks) return undefined;
+		this.gather();
+		const own = new Set([...left.terms.keys(), ...right.terms.keys()]);
+		for (const broken of breaks) {
+			const found = this.solve([...broken, ...this.facts], own);
+			if (found === undefined) return undefined;
+			if (!found) continue;
+			return [...own].map((name) => {
+				const value = found.get(name)!;
+				const is_known = this.compares(this.named(name)!, "==", constant(value));
+				return { name, value, is_known };
+			});
+		}
+		return "none";
+	}
+
+	/** Small integers that make every row at most zero, or false if there are none.
+	 *  Undefined if a row has a product or a remainder, which aren't free to choose. */
+	private solve(rows: Linear[], own: Set<string>): Map<string, number> | false | undefined {
+		// Only the names joined to the goal's by some fact matter.
+		const names = [...own];
+		for (let i = 0; i < names.length; i++) {
+			for (const { terms } of rows) {
+				if (!terms.has(names[i])) continue;
+				for (const name of terms.keys()) if (!names.includes(name)) names.push(name);
+			}
+		}
+		if (names.some((name) => !/^[\w.]+$/.test(name))) return undefined;
+		const near = rows.flatMap((r) => [r.constant - 1, r.constant, r.constant + 1]);
+		const candidates = [0, 1, -1, 2, 3, 4, 5, ...near, ...near.map((n) => -n)];
+		const values = [...new Set(candidates)].filter((n) => Math.abs(n) < EXACT);
+		values.sort((a, b) => Math.abs(a) - Math.abs(b) || b - a);
+		const nonzero = names.map((name) =>
+			this.status.values.some((v) => v.nonzero_exprs?.includes(name)),
+		);
+		// Each row can be judged once its last name has a value.
+		const due = names.map((_, i): Linear[] =>
+			rows.filter((r) => {
+				const at = [...r.terms.keys()].map((name) => names.indexOf(name));
+				return at.length > 0 && Math.max(...at) === i && !at.includes(-1);
+			}),
+		);
+		const chosen = new Map<string, number>();
+		let tried = 0;
+		const choose = (i: number): boolean => {
+			if (i === names.length) return true;
+			for (const value of values) {
+				if (++tried > MAX_TRIED) return false;
+				if (value === 0 && nonzero[i]) continue;
+				chosen.set(names[i], value);
+				const fits = due[i].every((r) => {
+					let sum = r.constant;
+					for (const [name, n] of r.terms) sum += n * chosen.get(name)!;
+					return sum <= 0;
+				});
+				if (fits && choose(i + 1)) return true;
+			}
+			chosen.delete(names[i]);
+			return false;
+		};
+		return choose(0) ? chosen : false;
 	}
 
 	/** Whether `left op right` follows from the facts. */
