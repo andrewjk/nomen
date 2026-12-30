@@ -428,3 +428,19 @@ func main = () {
 	expect(errors("take(p.copy())\n\ttake(mv p)")).toEqual([]);
 	expect(errors("take(mv p)\n\tp = Pick.none\n\ttake(mv p)")).toEqual([]);
 });
+
+test("a payload case on something else says so once", () => {
+	const { errors } = parse_raw(`import System
+
+pub func main = () {
+	const n = 3
+	match n {
+		case .some(b) -> Console.write_line("some")
+		case _ -> Console.write_line("other")
+	}
+}
+`);
+	expect(errors.map((e) => e.message.split("\n")[0])).toEqual([
+		"Type int is not an enum or bitset",
+	]);
+});

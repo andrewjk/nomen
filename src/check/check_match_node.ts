@@ -8,6 +8,7 @@ import BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
 import { is_block_node } from "../nodes/check_node_type.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
+import { expression_to_source } from "../nodes/expression_to_source.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import MatchNode, { type MatchCase } from "../nodes/MatchNode.ts";
@@ -193,8 +194,10 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	for (let match_case of match_node.cases) {
 		const old_expected_type = status.expected_type;
 		status.expected_type = match_type;
+		const errors = status.errors.length;
 		check_node(match_case.match_value, status);
 		status.expected_type = old_expected_type;
+		const is_wrong = status.errors.length > errors;
 		const case_type = type_from_value_node(match_case.match_value, status);
 		// A constant converts to any integer type it fits.
 		const constant =
@@ -218,12 +221,16 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 			const case_name = extract_enum_case_name(match_case.match_value, match_type.name);
 			const enum_case = enum_node?.cases.find((c) => c.name === case_name);
 			if (!enum_case) {
-				add_error(
-					status,
-					"unknown_enum_case",
-					`Unknown enum case: ${case_name} on ${match_type.name}`,
-					match_case.match_value.start,
-				);
+				// (A case that is itself wrong has been reported.)
+				if (case_name !== null || !is_wrong) {
+					const written = case_name ?? (expression_to_source(match_case.match_value) || "this");
+					add_error(
+						status,
+						"unknown_enum_case",
+						`Unknown enum case: ${written} on ${match_type.name}`,
+						match_case.match_value.start,
+					);
+				}
 			} else if (enum_case.params.length !== match_case.params!.length) {
 				add_error(
 					status,
