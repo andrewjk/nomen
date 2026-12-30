@@ -181,6 +181,40 @@ pub func main = () {
 	expect(built.code).not.toContain("nomen_free_wrap");
 });
 
+// The copy of an or-pattern's arm shared the statements of a nested block, so
+// the second copy read temporaries that only the first one declared.
+batch.test(
+	"a nested block in an arm with several patterns",
+	`import System
+
+func full = (string a, int n, out string) => "\\{a}\\{n}"
+func longer = (string s, int n, out bool) => s.length > n
+
+func go = (string k, int m, out int) {
+	match k {
+		case "a", "b" {
+			{
+				if m > 1 && longer(full(k, m), m - 1) {
+					return 3
+				}
+			}
+			return 5
+		}
+		case _ {
+			return 0
+		}
+	}
+}
+
+pub func main = () {
+	Console.write_line("\\{go("a", 2)} \\{go("b", 2)} \\{go("b", 1)} \\{go("c", 1)}")
+}
+`,
+	"or_pattern_nested_block",
+	"3 3 5 0\n",
+	{ raw: true },
+);
+
 // Freeing the first call's argument overwrote the register the outer '&&'
 // tested (aarch64), so the condition went on to its last operand.
 batch.test(

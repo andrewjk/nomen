@@ -780,6 +780,12 @@ export default function clone_node(node: BaseNode): BaseNode {
 			}));
 			return c;
 		}
+		case "block": {
+			const n = node as NestedBlockNode;
+			const c = new NestedBlockNode(n.start, n.statements.map(clone_node));
+			c.allocations = n.allocations?.map(clone_node);
+			return c;
+		}
 		case "pragma_error": {
 			// `#error "message"` — the message EXPRESSION (an interpolated
 			// comptime string) must deep-copy per `#for` iteration: the
