@@ -24,7 +24,7 @@ import {
 } from "./check_function_call_node.ts";
 import check_function_node from "./check_function_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { terms_of } from "./utils/assigned_constraint.ts";
+import { constraint_on_write, terms_of } from "./utils/assigned_constraint.ts";
 import {
 	BOX_MARKER,
 	check_box_referable_shape,
@@ -136,6 +136,10 @@ export function synthesize_auto_inits(status: CheckStatus): void {
 		}
 		synthesize_auto_init_once(struct);
 	}
+}
+
+function sources_of(constraint: BaseNode | undefined): string[] {
+	return constraint ? terms_of(constraint).map(expression_to_source) : [];
 }
 
 /** Synthesize the auto `#init` unless a written one exists. Idempotent:
@@ -866,9 +870,21 @@ function check_trait_conformance(
 		// A write through the trait is checked against the trait's constraint.
 		for (const field of struct.fields) {
 			const declared = trait.fields.find((f) => f.name === field.name);
-			if (!field.constraint || declared?.declaration !== "var") continue;
-			const own = expression_to_source(field.constraint);
-			if (declared.constraint && expression_to_source(declared.constraint) === own) continue;
+			if (declared?.declaration !== "var") continue;
+			// (Another field's constraint may name this one: `hi: hi >= lo` for `lo`.)
+			const own = sources_of(constraint_on_write(field.name, struct.fields));
+			const known = sources_of(constraint_on_write(field.name, trait.fields));
+			if (own.every((term) => known.includes(term))) continue;
+			if (!field.constraint || sources_of(field.constraint).every((t) => known.includes(t))) {
+				const term = own.find((t) => !known.includes(t));
+				add_error(
+					status,
+					"trait_field_constraint",
+					`'${struct.source_name ?? struct.name}' has the constraint '${term}', which trait '${trait.source_name ?? trait.name}' doesn't declare, so a write to '${field.name}' through the trait could break it --> declare the same constraint in the trait`,
+					field.start,
+				);
+				continue;
+			}
 			add_error(
 				status,
 				"trait_field_constraint",

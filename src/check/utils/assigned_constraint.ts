@@ -439,11 +439,18 @@ export function check_ref_argument_constraints(
 		apply_bounds(promise, known);
 		promised.push(...terms_of(promise).map(expression_to_source));
 	}
+	// The same call may write what a term compares it with, through another `ref`.
+	const others = callee.params
+		.filter((p) => p !== param && (p.is_ref || p.type.is_ref))
+		.map((p) => args.get(p.name))
+		.map((other) => other && expr_to_string(other))
+		.filter((other) => other !== undefined);
 	for (const { name, declared, constraint } of owed) {
 		const holds = terms_of(constraint).every(
 			(term) =>
-				promised.includes(expression_to_source(term)) ||
-				evaluate_const_condition(term, known) === true,
+				!others.some((other) => reads_place(term, other)) &&
+				(promised.includes(expression_to_source(term)) ||
+					evaluate_const_condition(term, known) === true),
 		);
 		if (holds) continue;
 		const text = expression_to_source(declared);

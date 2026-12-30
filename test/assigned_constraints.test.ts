@@ -740,6 +740,42 @@ func f = (ref Range r, int n) {\n${body}\n}`);
 	});
 });
 
+describe("a constraint between two fields can't be broken unseen", () => {
+	test("two refs in one call can't rely on each other", () => {
+		const source = `
+struct Span {
+	var int lo
+	var int hi: hi >= lo
+}
+func set = (ref int a: a <= 5, ref int b: b >= 3) {
+	a = 5
+	b = 3
+}
+func f = () {
+	var s = Span(1, 5)
+	set(ref s.lo, ref s.hi)
+}`;
+		expect(errors_of(source).length).toBeGreaterThan(0);
+	});
+
+	test("a trait has to declare it for either field", () => {
+		const with_trait = (trait: string): string[] =>
+			errors_of(`
+trait Low { ${trait} }
+struct Span: Low {
+	var int lo
+	var int hi: hi >= lo
+}
+func f = (ref Low t) { t.lo = 100 }`);
+		expect(with_trait("var int lo")).toEqual([
+			"'Span' has the constraint 'hi >= lo', which trait 'Low' doesn't declare, so a write to 'lo' through the trait could break it --> declare the same constraint in the trait",
+		]);
+		expect(with_trait("var int lo\nvar int hi: hi >= lo")).toEqual([
+			"Constraint cannot be verified: hi",
+		]);
+	});
+});
+
 test("a written #init's parameter isn't taken for the field it's named like", () => {
 	expect(
 		errors_of(`

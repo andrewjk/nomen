@@ -16,6 +16,7 @@ import FunctionNode from "../nodes/FunctionNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
 import { demand_body } from "../nodes/set_resolved_function.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
@@ -1706,9 +1707,14 @@ function check_constraint(decl: DeclarationNode, status: CheckStatus) {
 	// the constraint then evaluates to `undefined` (unverifiable) rather than a
 	// false "not initialized" error. The real check happens at the constructor
 	// call site, where each argument is a known value.
-	if (decl.scope && (decl.scope as any).node_type === "struct") {
-		const sibling_struct = decl.scope as any;
-		for (const field of sibling_struct.fields) {
+	// (A trait's field has no `scope`.)
+	const owner = decl.is_trait_field
+		? status.traits.find((t) => t.fields.includes(decl))
+		: decl.scope?.node_type === "struct"
+			? (decl.scope as StructNode)
+			: undefined;
+	if (owner) {
+		for (const field of owner.fields) {
 			if (field.name === decl.name) continue;
 			let const_value: number | boolean | undefined;
 			if (field.value?.node_type === "value") {
