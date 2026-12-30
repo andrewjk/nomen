@@ -27,3 +27,17 @@ Console.write_line("\\{count(d.flags)} \\{total(d.small)}")
 	"array_field_arg",
 	["2 6"].join("\n") + "\n",
 );
+
+batch.test(
+	"a ref parameter after a type parameter",
+	`
+func bump<T> = (T x, type E, ref int n) {
+	n += META.name(E).length
+}
+var n = 1
+bump("a", int, ref n)
+Console.write_line("\\{n > 0}")
+`,
+	"ref_after_type",
+	["true"].join("\n") + "\n",
+);

@@ -3625,7 +3625,12 @@ function specialize_function(
 	// param-erased signature (arity, per-arg checks, constraint collection,
 	// and emission all see only runtime arguments).
 	for (let k = type_arg_indices.length - 1; k >= 0; k--) {
-		call_node.params.splice(type_arg_indices[k], 1);
+		const at = type_arg_indices[k];
+		call_node.params.splice(at, 1);
+		// The parser noted which arguments are marked `ref` and `mv` by position.
+		const shift = (i: number): number => (i > at ? i - 1 : i);
+		call_node.ref_param_indices = call_node.ref_param_indices?.map(shift);
+		call_node.move_param_indices = call_node.move_param_indices?.map(shift);
 	}
 
 	const args = generic_func.type_params.map((tp) => new Type(substitution.get(tp)!));
