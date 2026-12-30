@@ -1210,7 +1210,12 @@ export function apply_shifted_bound(condition: BaseNode, status: CheckStatus, is
  * are skipped (their facts die by entry shadowing on the reassignment
  * itself).
  */
-export function invalidate_token_facts(token: string, status: CheckStatus, lower_only = false) {
+export function invalidate_token_facts(
+	token: string,
+	status: CheckStatus,
+	lower_only = false,
+	shrinks_by = 0,
+) {
 	const re = new RegExp(`\\b${token.replace(/[.]/g, "\\.")}\\b`);
 	const scrub = (arr?: string[]): string[] | undefined => {
 		if (!arr) return arr;
@@ -1218,8 +1223,11 @@ export function invalidate_token_facts(token: string, status: CheckStatus, lower
 		return out.length === arr.length ? arr : out.length > 0 ? out : undefined;
 	};
 	const upper = (arr?: string[]) => (lower_only ? arr : scrub(arr));
+	const move_upper = (strict?: string[], inclusive?: string[]) =>
+		shrinks_by > 0 ? move_upper_bounds(token, shrinks_by, strict, inclusive) : undefined;
 	for (const v of status.values) {
 		if (v.name === token) continue;
+		const moved = move_upper(v.upper_bound_exprs, v.upper_bound_inclusive_exprs);
 		v.upper_bound_exprs = upper(v.upper_bound_exprs);
 		v.lower_bound_exprs = scrub(v.lower_bound_exprs);
 		v.upper_bound_inclusive_exprs = upper(v.upper_bound_inclusive_exprs);
@@ -1228,6 +1236,10 @@ export function invalidate_token_facts(token: string, status: CheckStatus, lower
 			v.upper_bound_expr = undefined;
 		}
 		if (v.lower_bound_expr && re.test(v.lower_bound_expr)) v.lower_bound_expr = undefined;
+		for (const e of moved?.strict ?? []) v.upper_bound_exprs = push_new(v.upper_bound_exprs, e);
+		for (const e of moved?.inclusive ?? []) {
+			v.upper_bound_inclusive_exprs = push_new(v.upper_bound_inclusive_exprs, e);
+		}
 		// `const n = xs.length` or `const len = m + 1` no longer stands for a
 		// path or a definition whose variable has changed.
 		if (!token.includes(".")) {
@@ -1236,13 +1248,42 @@ export function invalidate_token_facts(token: string, status: CheckStatus, lower
 		}
 		if (v.path_bounds) {
 			for (const pb of v.path_bounds.values()) {
+				const moved = move_upper(pb.upper, pb.upper_inclusive);
 				pb.upper = upper(pb.upper);
 				pb.upper_inclusive = upper(pb.upper_inclusive);
+				for (const e of moved?.strict ?? []) pb.upper = push_new(pb.upper, e);
+				for (const e of moved?.inclusive ?? []) {
+					pb.upper_inclusive = push_new(pb.upper_inclusive, e);
+				}
 				pb.lower = scrub(pb.lower);
 				pb.lower_inclusive = scrub(pb.lower_inclusive);
 			}
 		}
 	}
+}
+
+/**
+ * What upper bounds by `token` become once it has shrunk by at most `by`: `i < n - 1`
+ * gives `i < n`, and `i < n` gives `i <= n`. A bound above `token` itself is dropped,
+ * since adding to it could wrap.
+ */
+function move_upper_bounds(token: string, by: number, strict?: string[], inclusive?: string[]) {
+	const moved = { strict: [] as string[], inclusive: [] as string[] };
+	const offset = (expr: string): number | undefined => {
+		if (expr === token) return by;
+		const parts = /^(\S+) - (\d+)$/.exec(expr);
+		return parts?.[1] === token ? by - Number(parts[2]) : undefined;
+	};
+	for (const expr of strict ?? []) {
+		const n = offset(expr);
+		if (n !== undefined && n <= 0) moved.strict.push(shift_offset_expr(token, n));
+		else if (n === 1) moved.inclusive.push(token);
+	}
+	for (const expr of inclusive ?? []) {
+		const n = offset(expr);
+		if (n !== undefined && n <= 0) moved.inclusive.push(shift_offset_expr(token, n));
+	}
+	return moved;
 }
 
 /**
@@ -2427,8 +2468,8 @@ function shift_lower_bounds(arr: string[] | undefined, k: number): string[] | un
  * - The field's own lower bounds shift by k (symbolic ones die on a
  *   shrink); its upper bounds die, since a floor never caps growth.
  * - Other values' facts against the field: lower bounds (`n >= xs.length`)
- *   die, since the field may grow; upper bounds (`i < xs.length`) die only
- *   on a possible shrink.
+ *   die, since the field may grow; upper bounds (`i < xs.length - 1`) move
+ *   by a declared shrink (`i < xs.length`), and die on an unknown one.
  * - Snapshot aliases (`var n = xs.length`) stop standing for the field
  *   (their own facts about the old value stay).
  *
@@ -2476,7 +2517,7 @@ function change_field(
 		});
 		decl.path_bounds = map;
 	}
-	invalidate_token_facts(len_path, status, k !== undefined && k >= 0);
+	invalidate_token_facts(len_path, status, k !== undefined && k >= 0, k !== undefined ? -k : 0);
 	// `!= 0` survives growth only from above zero: -1 may grow to 0.
 	if (!(k !== undefined && k >= 0 && is_never_negative(len_path, status))) {
 		decl.nonzero_exprs = decl.nonzero_exprs?.filter((e) => e !== len_path);

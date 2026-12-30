@@ -1233,8 +1233,10 @@ A boolean term is a condition on the result.
 
 With `+= k` and `-= k`, the length afterwards is at least the old length plus or
 minus `k`, and it may be any amount higher. At the call site, every lower bound
-on the length shifts by `k` and every upper bound is dropped. A shrink also
-drops facts that compared other values against the old length. A `ref self`
+on the length shifts by `k` and every upper bound is dropped. After a shrink, a
+value that was below the old length is only known to be that much closer to the
+new one: `i < xs.length - 1` becomes `i < xs.length`, and `i < xs.length` becomes
+`i <= xs.length`. A `ref self`
 method or `ref` parameter that declares no effect may change any of its fields
 by any amount, so everything known about its fields is dropped. An effect speaks
 only for the field it names: facts about the others are dropped too. `out` with

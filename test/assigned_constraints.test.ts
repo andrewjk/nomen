@@ -851,7 +851,7 @@ ${more}`);
 
 	test("the guard is used up by the call", () => {
 		expect(cursor(`${GUARD} {\n${POP}\n_ = self.xs.at(self.pos)\n}`)).toEqual([
-			"Parameter constraint cannot be verified: i",
+			"Parameter constraint not satisfied: i",
 		]);
 	});
 
@@ -860,6 +860,26 @@ ${more}`);
 			cursor("", `func g = (ref Cursor c) { ${guard} { _ = c.xs.pop() } }`);
 		expect(outside("if c.pos < c.xs.length")).toEqual([]);
 		expect(outside("if c.pos <= c.xs.length")).toEqual([POS]);
+	});
+
+	test("an index with room to spare is still good after it", () => {
+		const reads = (guard: string, change: string) =>
+			errors_of(`
+func f = (ref List<int> xs, int i, int n, out int) {
+	if i >= 0 && ${guard} {
+		${change}
+		return xs.at(i)
+	}
+	return 0
+}`);
+		const bad = ["Parameter constraint cannot be verified: i"];
+		expect(reads("i < xs.length - 1", POP.replace("self.", ""))).toEqual([]);
+		expect(reads("i <= xs.length && i + 1 < xs.length", POP.replace("self.", ""))).toEqual([]);
+		// (`i + 1` may have wrapped.)
+		expect(reads("i + 1 < xs.length", POP.replace("self.", ""))).toEqual(bad);
+		expect(reads("i < xs.length", "xs.clear()")).toHaveLength(1);
+		expect(reads("i < xs.length", POP.replace("self.", ""))).toHaveLength(1);
+		expect(reads("i < xs.length - 1", "for k of 0..n { _ = xs.pop() }")).toEqual(bad);
 	});
 
 	test("the message says what to check", () => {
