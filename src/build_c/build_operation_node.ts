@@ -11,9 +11,8 @@ import {
 	is_owned_result,
 	is_producer_call,
 	lazy_scope_value,
-	call_returns_borrow,
-	drop_taken_temp,
 } from "../build_common/string_return_analysis.ts";
+import { call_returns_borrow, drop_taken_temp } from "../build_common/string_return_analysis.ts";
 import { structs_named } from "../build_common/structs_named.ts";
 import {
 	tuple_join_arm_copies,
@@ -33,6 +32,7 @@ import { owning_payload_cases } from "./build_match_node.ts";
 import build_node from "./build_node.ts";
 import { emit_chain_tests } from "./build_null_chain_value.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { record_moves_in_place } from "./utils/build_condition.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { reclaim_all_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
@@ -956,7 +956,11 @@ function build_default_binary(node: OperationNode, status: BuildStatus) {
 	status.code += `(`;
 	build_node(node.left_value, status);
 	status.code += ` ${node.op} `;
-	build_node(node.right_value, status);
+	if (node.op === "&&" || node.op === "||") {
+		record_moves_in_place(status, () => build_node(node.right_value, status));
+	} else {
+		build_node(node.right_value, status);
+	}
 	status.code += `)`;
 }
 

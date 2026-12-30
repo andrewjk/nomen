@@ -30,7 +30,7 @@ export default function build_condition(
 	const old_return_assign = status.return_assign;
 	status.in_condition = true;
 	status.return_assign = undefined;
-	build_node(node, status);
+	record_moves_in_place(status, () => build_node(node, status));
 	status.return_assign = old_return_assign;
 	status.in_condition = old_in_condition;
 	// NOTE: `end_code_scratch` must run BEFORE `status.code +=` — a compound
@@ -38,6 +38,28 @@ export default function build_condition(
 	// the left before the call restores the outer code, discarding it.
 	const cond = strip_outer_parens(end_code_scratch(status, saved));
 	status.code += options?.is_loop ? join_loop_bounds(cond) : cond;
+}
+
+/**
+ * Build a condition, or an operand that may not run, along with the record of
+ * what it moves (`if send(mv text) == 0`). Left for the end of the statement,
+ * the record would land in the branch, and a path that skips the branch would
+ * free `text` again.
+ */
+export function record_moves_in_place(status: BuildStatus, build: () => void): void {
+	const sets_before = status.pending_mv_owns_sets?.length ?? 0;
+	const releases_before = status.pending_string_releases?.length ?? 0;
+	const start = status.code.length;
+	build();
+	const after = [
+		...(status.pending_mv_owns_sets?.splice(sets_before) ?? []),
+		...(status.pending_string_releases?.splice(releases_before) ?? []),
+	];
+	if (!after.length) return;
+	const built = status.code.slice(start);
+	status.label_counter = (status.label_counter ?? 0) + 1;
+	const name = `_cond_${status.label_counter}`;
+	status.code = `${status.code.slice(0, start)}({ __auto_type ${name} = ${built}; ${after.join(" ")} ${name}; })`;
 }
 
 /**
