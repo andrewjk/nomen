@@ -5,7 +5,7 @@ import { units_of, utf8_bytes_at } from "../../source_text.ts";
  * escapes").
  *
  * The Regex engine (core/System/Text/Regex.nm) recognizes only the
- * shorthands (`\d \D \w \W \s \S`), backreferences (`\1`-`\9`), the control
+ * shorthands (`\d \D \w \W \s \S`), word boundaries (`\b \B`), backreferences (`\1`-`\9`), the control
  * escapes (`\n \r \t`), and escaped metacharacters. Any OTHER engine escape
  — most notably a typo like `\z` — silently matches a literal letter. When a
  * Regex entry point's pattern argument is a static string literal, the check
@@ -112,7 +112,7 @@ function is_ascii_letter(code: number): boolean {
 }
 
 /** Scan the decoded pattern bytes for escapes outside the engine's known set
- * (`\d \D \w \W \s \S`, `\1`-`\9`, `\n \r \t`, escaped punctuation) and
+ * (`\d \D \w \W \s \S`, `\b \B`, `\1`-`\9`, `\n \r \t`, escaped punctuation) and
  * return one warning message per probable typo. */
 export default function lint_regex_pattern(raw: string): string[] {
 	const bytes = decode_string_literal_bytes(raw);
@@ -132,6 +132,8 @@ export default function lint_regex_pattern(raw: string): string[] {
 			escaped === 87 || // \w \W
 			escaped === 115 ||
 			escaped === 83 || // \s \S
+			escaped === 98 ||
+			escaped === 66 || // \b \B
 			escaped === 110 ||
 			escaped === 114 ||
 			escaped === 116 || // \n \r \t
@@ -140,7 +142,7 @@ export default function lint_regex_pattern(raw: string): string[] {
 			const letter = String.fromCharCode(escaped);
 			messages.push(
 				`Regex pattern: unsupported escape '\\${letter}' matches a literal '${letter}' — ` +
-					`supported escapes are \\d \\D \\w \\W \\s \\S \\1-\\9 \\n \\r \\t and escaped punctuation`,
+					`supported escapes are \\d \\D \\w \\W \\s \\S \\b \\B \\1-\\9 \\n \\r \\t and escaped punctuation`,
 			);
 		}
 		i += 2;

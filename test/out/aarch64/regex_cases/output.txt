@@ -1,3 +1,4 @@
+[regex_spans] 1 4 1 3 -1 -1 3 4 |5 8 5 6 6 7 7 8 |0
 [regex_test_literal] yes
 [regex_test_none] no
 [regex_test_class] digit
@@ -62,6 +63,10 @@ true
 [regex_lookahead_pos] yes
 [regex_lookahead_neg] yes
 [regex_lookbehind_split] a/b/-|c
+[regex_lookbehind_widths] ab aaX aaaX
+b xX xxxX
+abX cX bd
+foor br aX
 [regex_alt_continuation] true [header>]
 
 [regex_alt_captures] true [header>][header][>]
@@ -157,6 +162,30 @@ false
 [regex_shorthand_word] [foo_bar1]
 false
 true
+
+[regex_word_boundary] #|a #.|concat|cat_1|xcat||
+cat|a cat.|con#|cat_1|x#||
+cat|a cat.|concat|#_1|xcat||
+#|# #.|#|#_1|#||
+cat|# cat.|concat|cat_1|xcat||
+#|a cat.|concat|#_1|xcat||
+ca#|##ca#.|conca#|cat_#|xca#||
+true false
+
+[regex_backtracks_into_groups] #|abcd|x1, x19|#c|[x12]|f(a, [b]);|a]"b|x@P||
+aaab|#|x1, x19|a#|[x12]|f(a, [b]);|a]"b|x@P||
+aaab|abcd|#|aabc|[x12]|#|a]"b|x@P||
+aaab|abcd|x1, x19|#|[x12]|f(a, [b]);|a]"b|x@P||
+aaab|abcd|x1, x19|aabc|[#|f(a, [b]);|a]"b|x@P||
+#|#cd|x1, x19|#c|[x12]|f(a, [#]);|a]"#|x@P||
+aa#|#cd|x1, x19|a#c|[x12]|f(a, [#]);|a]"#|x@P||
+aaab|abcd|x1, x19|aabc|[x12]|f(a, [b]);|a]"b|x@P||
+#b|#bcd|x1, x19|#bc|[x12#|f(#, [b#);|#"b|x@P||
+#|#|#|#|#|#|#"#|#||
+aaab|abcd|x1, x19|aabc|[x12]|f#|a]"b|x@P||
+aaa#|a#cd|x1, x19|aa#c|[x12]|f(a, [b]);|a]"b|x@P||
+#|#|x1, x19|#|[x12]|f(a, [b]);|a]"b|#||
+aaab|#d|x1, x19|a#|[x12]|f(a, [b]);|a]"b|x@P||
 
 [regex_shorthand_space] [	
 ]
