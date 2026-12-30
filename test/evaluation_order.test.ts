@@ -571,3 +571,83 @@ pub func main = () {
 	"s5 s22 s15 s20 s22 ws25 s27 ws30 s32 ws2 s6 s6 true s37 s38 38",
 	{ js: true, raw: true },
 );
+
+// The left side is read through the pool's borrow, and the call on the right
+// frees that string.
+batch.test(
+	"a field of a borrow keeps its text while the right side runs",
+	`
+import System
+
+mv struct Page {
+	mv text = ""
+}
+mv struct Pool {
+	mv items = List<Box<Page>>()
+	pub func edit = (ref self { items }, int id, ref out Box<Page>) {
+		return self.items.at_or_panic(id)
+	}
+	pub func add = (ref self { items }) {
+		self.items.push(Box<Page>(Page()))
+	}
+}
+var pool = Pool()
+
+func change = (int id, out string) {
+	const saved = pool.edit(id).text.copy()
+	pool.edit(id).text = ""
+	pool.edit(id).text += "something else for a while"
+	pool.edit(id).text = saved.copy()
+	return "+\\{id}"
+}
+
+pub func main = () {
+	pool.add()
+	pool.edit(0).text += "a long enough beginning"
+	pool.edit(0).text += change(0)
+	const both = pool.edit(0).text + change(0)
+	Console.write("\\{pool.edit(0).text} \\{both}")
+}
+`,
+	"field_of_borrow_order",
+	"a long enough beginning+0 a long enough beginning+0+0",
+	// The pool is a file-scope variable.
+	{ js: true, raw: true, alone: true },
+);
+
+batch.test(
+	"interpolation added to a string through a call",
+	`import System
+mv struct Page {
+	pub mv text = ""
+}
+mv struct Pool {
+	mv items = List<Box<Page>>()
+	pub func edit = (ref self { items }, int id, ref out Box<Page>) {
+		return self.items.at_or_panic(id)
+	}
+	pub func add = (ref self { items }) {
+		self.items.push(Box<Page>(Page()))
+	}
+}
+var pool = Pool()
+
+func change = (int id, out string) {
+	pool.edit(id).text += "[lost]"
+	return "+\\{id}"
+}
+
+pub func main = () {
+	pool.add()
+	const name = "n\\{1}"
+	pool.edit(0).text += "\\{name} = "
+	pool.edit(0).text += "\\{name.length + 1};"
+	pool.edit(0).text += "<\\{change(0)}>"
+	Console.write(pool.edit(0).text)
+}
+`,
+	"interpolation_through_call",
+	"n1 = 3;<+0>",
+	// The pool is a file-scope variable.
+	{ js: true, raw: true, alone: true },
+);

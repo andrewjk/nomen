@@ -137,9 +137,12 @@ function save(value: BaseNode, type: Type, at: number, status: CheckStatus): Val
 	saved_type.is_ref = undefined;
 	const name = `_param_${status.var_name_counter.value++}`;
 	let source = ungroup(value);
-	if (type.name === "string" && (place_of(source) || is_string_borrow(source))) {
-		// A read (or a `ref out` accessor's result) only borrows the buffer,
-		// which the write frees.
+	if (
+		type.name === "string" &&
+		(place_of(source) || is_string_borrow(source) || is_borrowed_field(source))
+	) {
+		// A read (or a `ref out` accessor's result, or a field of one) only
+		// borrows the buffer, which the write frees.
 		source = new AccessNode(value.start, source, new AccessFunctionCallNode(value.start, "copy"));
 		check_node(source, status);
 	}
