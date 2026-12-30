@@ -4107,6 +4107,46 @@ func rx_optional = (
 	return rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 }
 
+// The most bytes a sequence can match, or -1 when nothing limits it. A
+// lookbehind only has to try the starts within that distance.
+func rx_widest = (RxProg p, int seq, out int) {
+	var widest = 0
+	var alt = p.seq_alt0.load_int(seq)
+	const na = p.seq_nalt.load_int(seq)
+	for _ of 0..na {
+		var width = 0
+		const s0 = p.step0.load_int(alt)
+		const ns = p.nsteps.load_int(alt)
+		var st = s0
+		while st < s0 + ns; st += 1 {
+			const atom = p.step_atom.load_int(st)
+			const each = match p.atom_kind.load_int(atom) {
+				case RX_A_LIT, RX_A_ANY, RX_A_CLASS -> 1
+				case RX_A_GROUP -> rx_widest(p, p.atom_v1.load_int(atom))
+				case RX_A_BACKREF -> -1
+				case _ -> 0
+			}
+			const q = p.step_q.load_int(st)
+			const times = match q {
+				case RX_Q_NONE, RX_Q_OPT -> 1
+				case RX_Q_COUNTED -> p.step_max.load_int(st)
+				case _ -> -1
+			}
+			if each != 0 {
+				if each < 0 || times < 0 {
+					return -1
+				}
+				width += each * times
+			}
+		}
+		if width > widest {
+			widest = width
+		}
+		alt = rx_next_alt(p, alt)
+	}
+	return widest
+}
+
 // lookaround_succeeds: kinds 2/3 look ahead from in_pos; 4/5 look behind for
 // a match ending exactly at in_pos. Trials use a throwaway capture log.
 func rx_look_succeeds = (
@@ -4127,7 +4167,11 @@ func rx_look_succeeds = (
 		return rx_match_seq(p, inner, input, in_pos, in_len, ref trial) < 0
 	}
 	var found = false
+	const widest = rx_widest(p, inner)
 	var s = 0
+	if widest >= 0 && widest < in_pos {
+		s = in_pos - widest
+	}
 	while s <= in_pos {
 		var trial = RxCaps()
 		var int e = rx_match_seq(p, inner, input, s, in_len, ref trial)
