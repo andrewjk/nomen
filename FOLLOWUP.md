@@ -980,35 +980,22 @@ Left over from the fixes in `src/check/utils/callee_effects.ts`,
   can't tell a receiver's type, it assumes any method of that name, so an unrelated
   method that writes a global can drop facts it doesn't need to.
 
-## A field's constraint isn't checked when a field it names is written
+## Constraints that tie two fields together: what is still missing
 
-```nomen
-struct Range {
-	var int lo
-	var int hi: hi >= lo
-}
+Writing either field of `var int hi: hi >= lo` checks it (`assigned_constraint.ts`), so it
+always holds between statements. Not done yet:
 
-var r = Range(1, 5)
-r.lo = 10    // accepted: hi is 5
-```
-
-Only the written field's own constraint is checked (`assigned_constraint.ts`). Nothing
-assumes a field's constraint when the field is read, so this proves no bad index; it
-only breaks the promise. SPEC.md says so ("Only the constraint of the field being
-written is checked"). Which rule to use is a design choice:
-
-1. **Check every constraint in the struct that names the written field.** No new syntax.
-   Moving both fields needs an order in which each step is valid, or a new value:
-   `r = Range(a, b)`. Construction would have to record its arguments as facts, or
-   `r.hi = 50` right after `Range(1, 5)` needs a guard.
-2. **Reject a constraint that names a `var` field.** The smallest change, and nothing in
-   the repo breaks, but it gives up the `lo`/`hi` pattern.
-3. **Make fields tied by a constraint read-only one at a time**, so only the whole value
-   can be replaced. Simple to explain, stricter than 1.
-4. **Check at the end of a run of writes to the same struct.** The most convenient, but
-   the checker has to track a "broken" state through branches, loops, calls and `ref`.
-
-1 is a compatible start: 4 could relax it later.
+- It isn't used as a fact, so `self.hi += n` with `n >= 0` needs a guard. Only comparisons
+  with a number are (`declared_facts.ts`, `range_of_field`). It would have to be left out
+  while a write to either field is being proved, as `owner_constraints_in_doubt` does.
+- `r.p = P(k)` and `R(P(3))` aren't looked into: with `var P p: p.i >= 0`, put the `P` in a
+  variable first.
+- `if self.pos < self.xs.length { _ = self.xs.pop() }` is rejected with
+  `pos <= xs.length`: the guard isn't carried through the call. Move `pos` first.
+- A `#for` body that calls `field.set` on every field needs `field.accepts` for one that
+  another field's constraint names (`json_decode_into` decodes again to fit such pairs).
+- In `#init`, a branch that sets the two fields in the opposite order to an earlier branch
+  may be asked to prove a constraint on a field that has no value yet.
 
 ## Scanning loops still slower than C
 

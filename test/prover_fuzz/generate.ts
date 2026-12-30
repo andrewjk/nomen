@@ -725,10 +725,13 @@ export function generate_unit(seed: number, id: number): Unit {
 	if (chance(0.2)) {
 		const s = fresh("s");
 		const low = chance(0.5);
-		body.push({ k: "new", name: s, fields: [low ? num(small()) : ref("a"), ref("b")], low });
+		const deep = !low && chance(0.5);
+		const first = low || deep ? num(small()) : ref("a");
+		body.push({ k: "new", name: s, fields: [first, ref("b")], low, deep });
 		if (low) scope.low = [s];
-		scope.ints.push(`${s}.i`, `${s}.j`);
-		scope.mutable.push(`${s}.i`, `${s}.j`);
+		const at = deep ? `${s}.p` : s;
+		scope.ints.push(`${at}.i`, `${at}.j`);
+		scope.mutable.push(`${at}.i`, `${at}.j`);
 	}
 	if (chance(0.15)) {
 		const v = fresh("v");

@@ -609,8 +609,24 @@ func widen = (ref Range r, int n) {
 }
 ```
 
-Only the constraint of the field being written is checked. Writing `r.low` above
-doesn't check `high` again.
+Writing a field also checks the constraints of the other fields that name it, so
+moving `low` above `high` is an error too:
+
+```
+struct Range {
+    var int low
+    var int high: high >= low
+}
+
+func shift = () {
+    var r = Range(1, 5)
+    r.low = 10             // Error: Constraint not satisfied: high
+}
+```
+
+Each write has to leave the value valid. To move both fields, write them in an order
+that does (`r.high = 20`, then `r.low = 10`), or replace the value:
+`r = Range(10, 20)`.
 
 Since every write is checked, a comparison between the field and a number is a fact
 wherever the field is read. The library declares its lengths this way, and so can
@@ -645,8 +661,8 @@ struct Ring {
 }
 ```
 
-A constraint that names another field (`high >= low`) isn't used as a fact, since
-writing the other field may break it. Nor is one with `||`.
+A constraint that names another field (`high >= low`) isn't used as a fact. Nor is
+one with `||`.
 
 A value that no code set can't have a constrained field either, unless zero satisfies
 the constraint. So `var Meter[3] ms` needs a value, and `Map.get`, which gives a zeroed
@@ -6889,13 +6905,14 @@ func zero_ints = (mv Tagged c, mv out Tagged) {
 - `field.is_struct` is a compile-time bool. It is true when the field is a
   struct that is neither built-in nor a container, which tells you to decode it
   recursively.
-- `field.is_constrained` is a compile-time bool: whether the field has a constraint.
+- `field.is_constrained` is a compile-time bool: whether the field has a constraint, or
+  another field has one that names it.
 - `field.get(obj)` reads the field, with its concrete type.
 - `field.copy(obj)` reads a copy of it, which can be changed and stored with `field.set`.
 - `field.set(obj, value)` assigns it. It is a statement, not an expression.
-- `field.accepts(obj, value)` is the field's constraint, about `value`: whether
-  setting it would keep the constraint. Both arguments have to be variables. It is
-  `true` for a field without one. `json_decode_into` skips a value that fails it.
+- `field.accepts(obj, value)` is what the constraints say about `value`: whether
+  setting it would keep the field's own, and those of other fields that name it. Both arguments have to be variables. It is
+  `true` for a field without any. `json_decode_into` skips a value that fails it.
 
 `META.is_named_type(T)` is true when `T` is an element of a
 [named type](#named-constrained-types). Its one field in `META.info(T).fields` is the

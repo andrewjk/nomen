@@ -459,7 +459,7 @@ func raise = (ref Range r, Range other, int n) {
 		raise("r.low <= 101"),
 		raise("other.low < 100"),
 		raise("r.high < 100"),
-		raise("r.low < 100", "r.low = n; r.high = 100".replace("; ", "\n\t\t")),
+		raise("r.low < 100", "r = other; r.high = 100".replace("; ", "\n\t\t")),
 	])("rejected: %s", (source) => {
 		expect(errors(source)).toEqual([expect.stringMatching(/^Constraint cannot be verified/)]);
 	});

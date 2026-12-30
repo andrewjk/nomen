@@ -13,14 +13,14 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
-import built_in_types from "../built_in_types.ts";
+import built_in_types, { is_int_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
-import { clone_type } from "../nodes/clone_node.ts";
+import clone_node, { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import { expression_to_source } from "../nodes/expression_to_source.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -92,6 +92,7 @@ import {
 	forget_known_path_value,
 	forget_scalar_facts,
 	string_to_node,
+	int_literal,
 } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
@@ -2704,6 +2705,21 @@ export default function check_function_call(
 					: (arg as FunctionCallNode);
 			if (!fp?.name) continue;
 			const field_path = `${lhs_name}.${fp.name}`;
+			// `Range(1, n)`: the fields are what was passed, until either changes.
+			if (
+				arg.node_type === "value" &&
+				is_int_type(fp.type.name) &&
+				!fp.type.is_array &&
+				!fp.type.is_nullable &&
+				(int_literal(arg) !== undefined || is_plain_local(arg as ValueNode, status)) &&
+				(arg as ValueNode).value !== lhs_name &&
+				!status.values.some((v) => v.name === lhs_name)
+			) {
+				for (const op of [">=", "<="] as const) {
+					const bound = new OperationNode(0, op, path_to_node(field_path), clone_node(arg));
+					bind_lhs_bound(lhs_name, bound, status);
+				}
+			}
 			if (call.return_contract) {
 				const bound = substitute_constraint(
 					call.return_contract,
@@ -2801,6 +2817,19 @@ function bind_lhs_bound(lhs_name: string, bound: BaseNode, status: CheckStatus) 
 		status.pending_return_bounds.set(lhs_name, arr);
 	}
 	arr.push(bound);
+}
+
+/** Whether `node` is an integer variable of this function that `ref` doesn't reach. */
+function is_plain_local(node: ValueNode, status: CheckStatus): boolean {
+	const decl = status.values.findLast((v) => v.name === node.value);
+	return (
+		!!decl &&
+		!decl.is_global &&
+		!decl.is_ref_binding &&
+		!decl.type.is_ref &&
+		!decl.type.is_nullable &&
+		is_int_type(decl.type.name)
+	);
 }
 
 function find_lhs_var_name(status: CheckStatus, call: BaseNode): string | undefined {

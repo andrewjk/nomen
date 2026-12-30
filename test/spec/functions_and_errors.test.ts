@@ -934,6 +934,25 @@ func widen = (ref Range r, int n) {
 		});
 	});
 
+	describe("spec: constraints - fields that name each other", () => {
+		test("a write to the named field checks the constraint", () => {
+			const input = `
+struct Range {
+    var int low
+    var int high: high >= low
+}
+
+func shift = () {
+    var r = Range(1, 5)
+    r.low = 10             // Error: Constraint not satisfied: high
+}
+`;
+			const errors = compile_module(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("Constraint not satisfied: high");
+		});
+	});
+
 	describe("spec: constraints - ref", () => {
 		test("a ref argument needs a parameter with its constraint", () => {
 			const input = `

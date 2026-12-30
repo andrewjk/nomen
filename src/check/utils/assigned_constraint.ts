@@ -89,19 +89,86 @@ function constraints_on(target: BaseNode, status: CheckStatus): Owed[] {
 			status.structs.findLast((s) => s.name === mono_type_name(type)) ??
 			status.traits.find((t) => t.name === type?.name);
 		const { name } = access as AccessFieldNode;
-		const constraint = struct?.fields.find((f) => f.name === name)?.constraint;
-		if (!struct || !constraint) continue;
-		// The fields it names are the owner's; anything else is at file scope.
-		const names = hidden_names(constraint, (used) => {
-			const value = status.values.findLast((v) => v.name === used);
-			return !!value && !value.is_global && (!!value.is_param || value.decl_depth !== undefined);
-		});
-		for (const field of struct.fields) {
-			const sibling = new AccessFieldNode(0, field.name);
-			names.set(field.name, new AccessNode(0, clone_node(owner), sibling));
+		for (const { name: constrained, constraint } of struct?.fields ?? []) {
+			if (!constraint) continue;
+			const is_own = constrained === name;
+			// The field's own constraint, and those of others that name it.
+			const terms = is_own
+				? [constraint]
+				: terms_of(constraint).filter((term) => names_value(term, name));
+			if (!terms.length) continue;
+			if (!is_own && !may_be_set(owner, constrained, target, struct!, status)) continue;
+			// The fields it names are the owner's; anything else is at file scope.
+			const names = hidden_names(constraint, (used) => {
+				const value = status.values.findLast((v) => v.name === used);
+				return !!value && !value.is_global && (!!value.is_param || value.decl_depth !== undefined);
+			});
+			for (const field of struct!.fields) {
+				const sibling = new AccessFieldNode(0, field.name);
+				names.set(field.name, new AccessNode(0, clone_node(owner), sibling));
+			}
+			const about = terms.reduce((l, r) => new OperationNode(l.start, "&&", l, r));
+			add(place, name, about, names);
+			const last = owed.at(-1);
+			if (!is_own && last?.declared === about) {
+				last.name = constrained;
+				last.declared = constraint;
+			}
 		}
-		add(place, name, constraint, names);
 	}
+}
+
+/**
+ * What a write to the field `name` has to keep: its own constraint, and the
+ * parts of the other fields' that name it.
+ */
+export function constraint_on_write(name: string, fields: DeclarationNode[]): BaseNode | undefined {
+	const terms = fields.flatMap(({ name: constrained, constraint }) => {
+		if (!constraint) return [];
+		if (constrained === name) return [constraint];
+		return terms_of(constraint).filter((term) => names_value(term, name));
+	});
+	if (!terms.length) return undefined;
+	return terms.reduce((l, r) => new OperationNode(l.start, "&&", l, r));
+}
+
+/** Whether `node` reads the variable or field called `name`. */
+function names_value(node: BaseNode, name: string): boolean {
+	if (node.node_type === "value") return (node as ValueNode).value === name;
+	return child_nodes(node).some((child) => names_value(child, name));
+}
+
+/**
+ * Whether `field` of `owner` may have its value by the time `written` is set.
+ * In `#init` it may not: its constraint is then proved when it gets one.
+ */
+function may_be_set(
+	owner: BaseNode,
+	field: string,
+	written: BaseNode,
+	struct: { fields: DeclarationNode[] },
+	status: CheckStatus,
+): boolean {
+	const init = status.current_function;
+	if (init?.name !== "#init" || expr_to_string(owner) !== "self") return true;
+	if (struct.fields.some((f) => f.name === field && f.value)) return true;
+	// A loop may come back round to an earlier write.
+	if (status.stack.some((n) => n.node_type === "while" || n.node_type === "for")) return true;
+	const sets_it = (node: BaseNode): boolean => {
+		if (node.start >= written.start && node.node_type === "assign") return false;
+		if (node.node_type === "access") {
+			const { target, access } = node as AccessNode;
+			if (expr_to_string(target) === "self" && access.node_type === "access_field") {
+				return node.start < written.start && (access as AccessFieldNode).name === field;
+			}
+		}
+		// `self` passed on, or a method called on it, may set anything.
+		if (node.node_type === "value" && (node as ValueNode).value === "self") {
+			return node.start < written.start;
+		}
+		return child_nodes(node).some(sets_it);
+	};
+	return init.statements.some(sets_it);
 }
 
 /**

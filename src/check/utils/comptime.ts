@@ -33,6 +33,7 @@ import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type AttributeMeta from "../../types/AttributeMeta.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { constraint_on_write } from "./assigned_constraint.ts";
 import { substitute_constraint } from "./flow_bounds.ts";
 import { distribute_member, fold_member_pragmas, type PragmaConsts } from "./pragma.ts";
 import resolve_declared_type, {
@@ -136,7 +137,7 @@ interface ComptimeField {
 	type_value?: Type;
 	/** The field's type exactly as declared — what `#{field.type}` copies. */
 	declared_type?: Type;
-	/** The field's constraint, and the names in it that mean the struct's fields. */
+	/** What a write to the field has to keep, and the names in it that mean the struct's fields. */
 	constraint?: BaseNode;
 	sibling_names?: string[];
 	/** The folded value for value bindings (int/string kinds). */
@@ -681,7 +682,7 @@ function reflected_items(
 			attrs: (f as unknown as { attrs?: AttributeMeta[] }).attrs,
 			type_value: reflect_type,
 			declared_type: raw_type,
-			constraint: f.constraint,
+			constraint: constraint_on_write(f.name, resolved.struct.fields),
 			sibling_names: resolved.struct.fields.map((sibling) => sibling.name),
 		};
 	});

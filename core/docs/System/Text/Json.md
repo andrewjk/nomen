@@ -26,8 +26,10 @@ field's name, or its `@rename("…")` value; `@skip` fields are ignored. Missing
 the field as it was and unknown keys are skipped. Supports string, int, float and bool
 fields, nested structs and `StableList<T>` arrays of those. A value of another kind than
 its field (`null`, or a number for a string) is skipped, and so is one that breaks the
-field's constraint: the field stays as it was. An element of a named type that breaks the
-type's constraint is left out of its list.
+field's constraint, or that of a field it is compared with: the field stays as it was.
+Keys can come in any order: in `{"low":30,"high":40}`, `low` is checked again once `high`
+is set. An element of a named type that breaks the type's constraint is left out of its
+list.
 
 Decoding into the same value again refills it in place, reusing list storage.
 

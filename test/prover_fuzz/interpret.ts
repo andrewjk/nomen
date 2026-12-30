@@ -68,6 +68,8 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 	};
 
 	const lookup = (name: string, env: Map<string, Value>): Value => {
+		// (A `deep` struct's two ints are in its field `p`.)
+		name = name.replace(".p.", ".");
 		const dot = name.indexOf(".");
 		if (dot > 0) {
 			const object = lookup(name.slice(0, dot), env) as { i: bigint; j: bigint };
@@ -158,6 +160,7 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 	};
 
 	const assign = (name: string, value: bigint, env: Map<string, Value>): void => {
+		name = name.replace(".p.", ".");
 		const dot = name.indexOf(".");
 		if (dot > 0) {
 			const object = lookup(name.slice(0, dot), env) as { i: bigint; j: bigint };

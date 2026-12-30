@@ -112,7 +112,10 @@ parameter is checked again at every write: assignments, `+=` (on the result),
 swaps, and each arm of an `if`/`switch`/`match` value. It can only be passed by
 `ref` to a parameter that has the same constraint, or a stricter one. In return, a
 comparison with a number is a fact wherever the field is read: with `var int pos: pos >= 0`,
-`if r.pos < xs.length { xs.at(r.pos) }` needs no lower guard.
+`if r.pos < xs.length { xs.at(r.pos) }` needs no lower guard. A field can constrain a
+part of itself (`mv List<int> xs: xs.length > 0` makes `r.xs.at(0)` fine) or name another
+field (`var int hi: hi >= lo`). Writing `lo` checks that too, so change both in an order
+that stays valid, or replace the value: `r = Range(a, b)`.
 
 A constraint can use comparisons, `&&`, `||`, `!`, parentheses, `+ - * /` and
 fields. `%`, bitwise operators, calls and `null` tests are errors in one.

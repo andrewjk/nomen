@@ -526,6 +526,90 @@ pub func main = () {
 	});
 });
 
+describe("a constraint that names the written field", () => {
+	const HIGH = "Constraint cannot be verified: hi";
+	const HIGH_BROKEN = "Constraint not satisfied: hi";
+	const range = (body: string, members = "") =>
+		errors_of(`
+struct Range {
+	var int lo
+	var int hi: hi >= lo
+	${members}
+}
+func f = (ref Range r, int n) {
+	${body}
+}`);
+
+	test("is checked by a write to either field", () => {
+		expect(range("r.lo = n")).toEqual([HIGH]);
+		expect(range("r.lo += 1")).toEqual([HIGH]);
+		expect(range("if n <= r.hi { r.lo = n }")).toEqual([]);
+		expect(range("if r.lo < r.hi { r.lo += 1 }")).toEqual([]);
+		expect(range("if n >= 0 { r = Range(0, n) }")).toEqual([]);
+	});
+
+	test("is checked in the struct's own methods", () => {
+		expect(range("", "func up = (ref self) { self.lo += 1 }")).toEqual([HIGH]);
+	});
+
+	test("is checked for a ref argument", () => {
+		expect(
+			errors_of(`
+struct Range {
+	var int lo
+	var int hi: hi >= lo
+}
+func bump = (ref int n) { n += 100 }
+func f = (ref Range r) { bump(ref r.lo) }`),
+		).toEqual([HIGH]);
+	});
+
+	test("knows what a new value was given", () => {
+		expect(range("var q = Range(1, 5)\nq.hi = 50\nq.lo = 3\nq.lo = 50")).toEqual([]);
+		expect(range("var q = Range(1, 5)\nq.lo = 10")).toEqual([HIGH_BROKEN]);
+		// Not once the variable it was given has changed.
+		expect(range("var k = 9\nvar q = Range(1, k)\nk = 100\nq.lo = k")).toEqual([HIGH_BROKEN]);
+	});
+
+	test("covers a part of the field it names", () => {
+		const parts = (body: string) =>
+			errors_of(`
+struct P { var int i }
+struct R {
+	var P p
+	var int hi: hi > p.i
+}
+func f = (ref R r, int n) { ${body} }`);
+		expect(parts("r.p.i = n")).toEqual([HIGH]);
+		expect(parts("if n < r.hi { r.p.i = n }")).toEqual([]);
+	});
+
+	test("covers a method on the field it names", () => {
+		const cursor = (body: string) =>
+			errors_of(`
+mv struct Cursor {
+	mv List<int> xs
+	var int pos: pos >= 0 && pos <= xs.length = 0
+	func f = (ref self, int n) { ${body} }
+}`);
+		expect(cursor("self.xs.push(n)")).toEqual([]);
+		expect(cursor("_ = self.xs.pop()")).toEqual(["Constraint cannot be verified: pos"]);
+		expect(cursor("self.pos = 0\nself.xs.clear()")).toEqual([]);
+	});
+
+	test("waits in #init until the constrained field has its value", () => {
+		const init = (body: string) =>
+			errors_of(`
+struct Range {
+	var int lo
+	var int hi: hi >= lo
+	func #init = (ref self) { ${body} }
+}`);
+		expect(init("self.lo = 1\nself.hi = 5")).toEqual([]);
+		expect(init("self.lo = 1\nself.hi = 5\nself.lo = 9")).toEqual([HIGH_BROKEN]);
+	});
+});
+
 describe("a constraint on part of a field", () => {
 	const part = (body: string) =>
 		errors_of(`

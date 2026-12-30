@@ -271,10 +271,17 @@ pub func main = () {
 	show(r)
 	json_decode_into("{\\"pos\\":5,\\"name\\":\\"bc\\",\\"high\\":20,\\"share\\":2.5}", ref r)
 	show(r)
+	// low fits once high is set, whichever comes first.
+	json_decode_into("{\\"low\\":30,\\"high\\":40}", ref r)
+	show(r)
+	json_decode_into("{\\"high\\":2,\\"low\\":1}", ref r)
+	show(r)
+	json_decode_into("{\\"low\\":9,\\"high\\":8}", ref r)
+	show(r)
 }
 `,
 	"field_constraints",
-	"1 a 3 10 1.0 -7\n5 bc 3 20 2.5 -7",
+	"1 a 3 10 1.0 -7\n5 bc 3 20 2.5 -7\n5 bc 30 40 2.5 -7\n5 bc 1 2 2.5 -7\n5 bc 1 8 2.5 -7",
 	{ raw: true },
 );
 

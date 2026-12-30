@@ -439,8 +439,10 @@ func json_ser_value = (ref JsonTree tree, int n, ref StringBuilder sb) {
  * the field as it was and unknown keys are skipped. Supports string, int, float and bool
  * fields, nested structs and `StableList<T>` arrays of those. A value of another kind than
  * its field (`null`, or a number for a string) is skipped, and so is one that breaks the
- * field's constraint: the field stays as it was. An element of a named type that breaks the
- * type's constraint is left out of its list.
+ * field's constraint, or that of a field it is compared with: the field stays as it was.
+ * Keys can come in any order: in `{"low":30,"high":40}`, `low` is checked again once `high`
+ * is set. An element of a named type that breaks the type's constraint is left out of its
+ * list.
  *
  * Decoding into the same value again refills it in place, reusing list storage.
  **/
@@ -449,7 +451,17 @@ func json_ser_value = (ref JsonTree tree, int n, ref StringBuilder sb) {
 // decode cycle allocation-free) and re-fill struct fields in place.
 pub func json_decode_into<T> = (string text, ref T target) {
 	var int pos = 0
-	json_decode_object_into(text, ref pos, text.length, ref target)
+	var int skipped = 0
+	json_decode_object_into(text, ref pos, text.length, ref target, ref skipped)
+	// One that broke a constraint with another field (`high >= low`) may fit
+	// now that the other has its new value.
+	var int before = skipped + 1
+	while skipped > 0 && skipped < before {
+		before = skipped
+		skipped = 0
+		pos = 0
+		json_decode_object_into(text, ref pos, text.length, ref target, ref skipped)
+	}
 }
 
 /**
@@ -476,7 +488,7 @@ pub func json_encode<T> = (ref T value, out string) {
 // `field.set` (an owned value assigned through a `ref` parameter LEAKS —
 // see FOLLOWUP); struct and container fields recurse by `ref`. Reached
 // with plain-struct T only.
-func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target) {
+func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target, ref int skipped) {
 	// `p` is the cursor between values: a local, written back to `pos`
 	// only where a reader takes over and on the way out.
 	var p = json_ws_end(s, pos, len)
@@ -556,48 +568,60 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 					const value = json_read_string_value(s, ref pos, len)
 					if field.accepts(target, value) {
 						field.set(target, mv value)
+					} else {
+						skipped += 1
 					}
 				}
 				if field.type.name == "int" {
 					const value = json_read_int(s, ref pos, len)
 					if field.accepts(target, value) {
 						field.set(target, value)
+					} else {
+						skipped += 1
 					}
 				}
 				if field.type.name == "float" {
 					const value = json_read_float(s, ref pos, len)
 					if field.accepts(target, value) {
 						field.set(target, value)
+					} else {
+						skipped += 1
 					}
 				}
 				if field.type.name == "bool" {
 					const value = json_read_bool(s, ref pos, len)
 					if field.accepts(target, value) {
 						field.set(target, value)
+					} else {
+						skipped += 1
 					}
 				}
 				if field.type.name == "StableList" {
 					if field.is_constrained {
 						// Decoded apart: only the whole value can be checked.
 						var value = field.copy(target)
-						json_decode_list_into(s, ref pos, len, ref value)
+						json_decode_list_into(s, ref pos, len, ref value, ref skipped)
 						if field.accepts(target, value) {
 							field.set(target, mv value)
+						} else {
+							skipped += 1
 						}
 					} else {
-						json_decode_list_into(s, ref pos, len, ref field.get(target))
+						json_decode_list_into(s, ref pos, len, ref field.get(target), ref skipped)
 					}
 				}
 				if field.is_struct {
 					if field.is_constrained {
 						// Decoded apart: only the whole value can be checked.
 						var value = field.copy(target)
-						json_decode_object_into(s, ref pos, len, ref value)
+						json_decode_object_into(s, ref pos, len, ref value, ref skipped)
 						if field.accepts(target, value) {
 							field.set(target, mv value)
+						} else {
+							skipped += 1
 						}
 					} else {
-						json_decode_object_into(s, ref pos, len, ref field.get(target))
+						json_decode_object_into(s, ref pos, len, ref field.get(target), ref skipped)
 					}
 				}
 			}
@@ -620,7 +644,7 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 // refills the container storage instead of re-allocating a fresh chunk-0
 // slab per nested array. Assigning an owned value through a `ref`
 // parameter leaks, so fresh elements still decode into a LOCAL.
-func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<E> list) {
+func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<E> list, ref int skipped) {
 	// `p` is the cursor between elements: a local, written back to `pos`
 	// only where a reader takes over and on the way out. Numbers and bools
 	// never leave it — they are scanned and parsed by value.
@@ -748,13 +772,13 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 				if META.is_container(E) {
 					ref elem = list.at(idx)
 					pos = p
-					json_decode_list_into(s, ref pos, len, ref elem)
+					json_decode_list_into(s, ref pos, len, ref elem, ref skipped)
 					p = pos
 				}
 				if META.is_struct(E) {
 					ref elem = list.at(idx)
 					pos = p
-					json_decode_object_into(s, ref pos, len, ref elem)
+					json_decode_object_into(s, ref pos, len, ref elem, ref skipped)
 					p = pos
 				}
 			} else {
@@ -781,12 +805,12 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 				}
 				if META.is_container(E) {
 					pos = p
-					json_decode_list_into(s, ref pos, len, ref item)
+					json_decode_list_into(s, ref pos, len, ref item, ref skipped)
 					p = pos
 				}
 				if META.is_struct(E) {
 					pos = p
-					json_decode_object_into(s, ref pos, len, ref item)
+					json_decode_object_into(s, ref pos, len, ref item, ref skipped)
 					p = pos
 				}
 				if META.is_struct(E) {
