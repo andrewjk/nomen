@@ -927,9 +927,6 @@ it. `report_must_end_holder` (`src/check/utils/must_end.ts`) rejects these; capt
 are checked in `src/check/utils/captures.ts`. `for mv` itself only takes a `List`
 (`desugar_taking_loop` in `src/check/check_for_loop_node.ts`).
 
-Still accepted: reading a field straight off a call that makes such a value
-(`begin().name`) drops the value unfinished.
-
 Related limit: `mv x.field` (a partial move, `src/check/utils/partial_moves.ts`)
 only works in the block that declares `x`, not inside a nested `if` or loop.
 Allowing it there needs runtime flags per field, so that `x`'s teardown knows

@@ -80,7 +80,7 @@ import { is_indexable_slot_write, keeps_element_borrows } from "./utils/indexabl
 import is_visible from "./utils/is_visible.ts";
 import { note_view_field_read } from "./utils/loop_borrows.ts";
 import { is_moved } from "./utils/moved_variables.ts";
-import { report_dropped_elements } from "./utils/must_end.ts";
+import { report_dropped_elements, report_dropped_temporary } from "./utils/must_end.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
@@ -130,9 +130,11 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 		// `Thread(…).start()`, or a nursery's `pool.start(Thread(…))`.
 		status.started_task = (node.access as AccessFunctionCallNode).params[0] ?? node.target;
 	}
+	const { target } = node; // (The check may move a call into a variable.)
 	const ok = check_access_node_inner(node, status);
 	status.started_task = outer_task;
 	if (!node.access) return ok; // (`a.copy()` became `a`.)
+	if (ok) report_dropped_temporary(target, status, method_name(node.access));
 	if (ok && node.access.node_type === "access_func") {
 		const list = type_from_value_node(node.target, status);
 		report_dropped_elements(list, node.access.name, status, node.access.start);
@@ -144,6 +146,10 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 		unwrap_generic_access(node, status);
 	}
 	return ok;
+}
+
+function method_name(access: BaseNode): string | undefined {
+	return access.node_type === "access_func" ? (access as AccessFunctionCallNode).name : undefined;
 }
 
 /**

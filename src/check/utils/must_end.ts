@@ -1,5 +1,7 @@
 import add_error from "../../add_error.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
+import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type StructNode from "../../nodes/StructNode.ts";
@@ -7,9 +9,12 @@ import type Type from "../../nodes/Type.ts";
 import type WhileLoopNode from "../../nodes/WhileLoopNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import { is_call, is_unwrap, unwrapped } from "./declared_facts.ts";
 import { expr_to_string } from "./flow_bounds.ts";
+import { ungroup } from "./hoist_array_temp.ts";
 import { is_moved, moved_from_key } from "./moved_variables.ts";
 import { clone_type } from "./tuple_struct.ts";
+import type_from_value_node from "./type_from_value_node.ts";
 
 /**
  * Finishers (`final func`) and the values that must reach one.
@@ -132,6 +137,40 @@ export function report_dropped_elements(
 		"value_not_finished",
 		`'${method}' can't be used on a list of ${element.name}: it could drop one without finishing it --> take them out with 'pop', 'remove_at' or a 'for mv' loop`,
 		at,
+	);
+}
+
+/**
+ * Reject reading a field of, calling a method on, or lending out a value that
+ * must be finished and that a call has just made: nothing would have it
+ * afterwards to finish it. (`begin().commit()` finishes it.)
+ */
+export function report_dropped_temporary(
+	value: BaseNode,
+	status: CheckStatus,
+	method?: string,
+): void {
+	if (status.is_library_instance || must_end_index(status.structs).size === 0) return;
+	value = ungroup(value);
+	const call = is_unwrap(value) ? unwrapped(value) : value;
+	if (!is_call(value) && !is_unwrap(value)) return;
+	// (`xs.at(0)` lends an element: the list still has it.)
+	const inner = call.node_type === "access" ? (call as AccessNode).access : call;
+	const { borrow_return, owned_return } = inner as AccessFunctionCallNode;
+	if (borrow_return && !owned_return) return;
+	const type = type_from_value_node(value, status);
+	const struct = must_end_struct(type, status);
+	const ends = (f: FunctionNode) =>
+		f.name === method && (f.is_final || (!!f.params[0]?.is_self_param && f.params[0].is_moved));
+	if (struct?.functions.some(ends)) return;
+	const needs = must_end_how(type, "it", status);
+	if (!needs) return;
+	const what = struct ? struct.name : `list of ${must_end_element(type, status)!.name}`;
+	add_error(
+		status,
+		"value_not_finished",
+		`This ${what} is dropped without being finished — keep it in a variable, so it can be ${needs.how}`,
+		value.start,
 	);
 }
 

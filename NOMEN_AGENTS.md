@@ -548,6 +548,7 @@ finisher (or be moved on, e.g. `_ = mv t`) on every path — forgetting is an
 error. It can be a field only of a struct whose finishers move it out and
 finish it (`const tx = mv self.tx`), or an element of a `List`, which must then
 be emptied (`for mv t of open { t.commit() }`, with no early `break`/`return`).
+Keep it in a variable before reading it: `begin().name` would drop it unfinished.
 It can't be an array element, nullable or a closure capture yet.
 
 `mv x.field` moves one field out of an owned value (a partial move) in the

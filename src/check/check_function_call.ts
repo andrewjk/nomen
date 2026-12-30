@@ -123,6 +123,7 @@ import { literal_array_length, literal_length_of } from "./utils/literal_length.
 import materialize_type from "./utils/materialize_type.ts";
 import { may_store_param } from "./utils/may_store_param.ts";
 import { is_moved, move_variable } from "./utils/moved_variables.ts";
+import { report_dropped_temporary } from "./utils/must_end.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
@@ -1551,6 +1552,8 @@ export default function check_function_call(
 				param.start,
 			);
 		}
+		// The callee only borrows it, and nothing has it afterwards.
+		if (!func_param.is_moved) report_dropped_temporary(param, status);
 		// mv is allowed on any type at the call site. The caller's variable is
 		// invalidated when the parameter type is a class, a mv value struct,
 		// or a `mv string` (the D3 transfer — see the branch below); for the

@@ -727,3 +727,39 @@ func g = (mv Guarded g) {
 		]);
 	});
 });
+
+// Nothing has a value that a call just made once its field has been read.
+describe("a value that must be finished, used where it is made", () => {
+	const errors_of = (body: string) =>
+		compile_module(`
+mv struct Tx {
+	var int id
+	func show = (self, out int) => self.id
+	final func commit = (self) {}
+}
+func begin = (out Tx) => Tx(5)
+func all = (out List<Tx>) => List<Tx>()
+func look = (Tx t) {}
+func f = (mv List<Tx> txs) {
+	${body}
+	for mv t of txs { t.commit() }
+}`).map((e) => e.message);
+	const DROPPED =
+		"This Tx is dropped without being finished — keep it in a variable, so it can be finished with commit()";
+
+	test("is an error when nothing finishes it", () => {
+		expect(errors_of("_ = begin().id")).toEqual([DROPPED]);
+		expect(errors_of("_ = Tx(4).id")).toEqual([DROPPED]);
+		expect(errors_of("_ = begin().show()")).toEqual([DROPPED]);
+		expect(errors_of("look(begin())")).toEqual([DROPPED]);
+		expect(errors_of("_ = all().length")).toEqual([
+			"This list of Tx is dropped without being finished — keep it in a variable, so it can be emptied with 'for mv x of it'",
+		]);
+	});
+
+	test("is fine when it is finished, or something still has it", () => {
+		expect(errors_of("begin().commit()")).toEqual([]);
+		expect(errors_of("if txs.length > 0 { _ = txs.at(0).id + txs.at(0).show() }")).toEqual([]);
+		expect(errors_of("for mv t of all() { t.commit() }")).toEqual([]);
+	});
+});

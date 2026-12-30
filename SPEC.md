@@ -1746,6 +1746,10 @@ func forget = () {
 }   // Error: 't' must be finished with commit() or rollback() before it goes out of scope
 ```
 
+So is reading a field of such a value, or calling a method on it, right where a call
+makes it (`begin().handle`), as nothing would have it afterwards. Keep it in a variable,
+or finish it there (`begin().commit()`).
+
 A type with finishers **and** a `#destroy` gets both: finishing is optional,
 and a value that isn't finished is destroyed as usual.
 
