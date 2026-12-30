@@ -1,3 +1,6 @@
+import type AccessFieldNode from "../nodes/AccessFieldNode.ts";
+import type AccessNode from "../nodes/AccessNode.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
 import type MatchNode from "../nodes/MatchNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { branch_body, capture_expression, emit, expr, next_temp } from "./build_node.ts";
@@ -17,6 +20,15 @@ export function build_match_expression(node: MatchNode, status: BuildStatus): st
 	return capture_expression(status, () => emit_match(node, status, true));
 }
 
+/** `Enum_case`, for a case written `.case` or in full as `Enum.case`. */
+function flattened_case_name(match_value: BaseNode): string | undefined {
+	if (match_value.node_type === "value") return (match_value as ValueNode).value;
+	if (match_value.node_type !== "access") return undefined;
+	const { target, access } = match_value as AccessNode;
+	if (target.node_type !== "value" || access.node_type !== "access_field") return undefined;
+	return `${(target as ValueNode).value}_${(access as AccessFieldNode).name}`;
+}
+
 function emit_match(node: MatchNode, status: BuildStatus, value_mode: boolean): void {
 	const temp = next_temp(status, "match");
 	emit(status, "{");
@@ -25,10 +37,8 @@ function emit_match(node: MatchNode, status: BuildStatus, value_mode: boolean): 
 	emit(status, `const ${temp} = ${scrutinee};`);
 
 	node.cases.forEach((match_case, index) => {
-		const enum_hit =
-			match_case.match_value.node_type === "value"
-				? find_enum_case(status.enums, (match_case.match_value as ValueNode).value)
-				: undefined;
+		const case_name = flattened_case_name(match_case.match_value);
+		const enum_hit = case_name ? find_enum_case(status.enums, case_name) : undefined;
 		const condition = enum_hit
 			? `${temp}.$tag === ${enum_hit.case_index}`
 			: `${temp} === ${expr(match_case.match_value, status)}`;
