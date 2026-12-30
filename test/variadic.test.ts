@@ -131,3 +131,118 @@ pub func main = () {
 	"de/nm/nmnm/lit/de/de/de/",
 	{ js: true, raw: true },
 );
+
+// An `if`, `match` or `switch` as an element: C has no statement inside an
+// initializer, and a struct that a branch makes needs an owner.
+describe("branches as elements", () => {
+	batch.test(
+		"of a pack or an array literal",
+		`
+func total = (...int items, out int) {
+	var sum = 0
+	for item of items {
+		sum += item
+	}
+	return sum
+}
+
+func joined = (...string items, out string) {
+	var made = ""
+	for item of items {
+		made += item + ","
+	}
+	return made
+}
+
+func level = (int n, out int) => n * 10
+
+
+mv struct Named {
+	mv string name
+}
+
+func names = (...Named items, out string) {
+	var made = ""
+	for item of items {
+		made += item.name + ";"
+	}
+	return made
+}
+
+func more = (int n) {
+	const text = "own \\{n}"
+	const flags = [n > 2, if n > 5 -> true else -> false]
+	Console.write_line("\\{flags.at(0)} \\{flags.at(1)}")
+	const words = [if n > 2 -> "w\\{n}" else -> text, "x"]
+	Console.write_line("\\{words.at(0)} \\{words.at(1)}")
+	const picked = if n > 2 -> [1, if n > 2 -> 2 else -> 3] else -> [4, 5]
+	Console.write_line("\\{picked.at(1)}")
+	while total(if n > 5 -> 1 else -> 0, n) == 0 {
+		break
+	}
+	if total(n, if n > 5 -> 1 else -> 0) == 3 {
+		Console.write_line("three")
+	}
+}
+
+const n = 3
+const text = "t\\{n}"
+Console.write_line("\\{total(if n > 2 -> 1 else -> 0)}")
+Console.write_line("\\{total(5, (if n > 5 -> 1 else -> level(n)), 7)}")
+Console.write_line(joined("a", if n > 2 -> "b\\{n}" else -> text, text))
+const m = [if n > 2 -> 4 else -> 5, 6]
+Console.write_line("\\{m.at(0)} \\{m.at(1)}")
+const k = match n {
+	case 3 -> 1
+	case _ -> 2
+}
+Console.write_line("\\{total(k, match n {
+	case 3 -> 30
+	case _ -> 0
+})}")
+more(n)
+Console.write_line(names(Named("p"), if n > 2 -> Named("q\\{n}") else -> Named("r")))
+`,
+		"variadic_branch_elements",
+		"1\n42\na,b3,t3,\n4 6\n31\ntrue false\nw3 x\n2\nthree\np;q3;\n",
+		{ audit: true, js: true },
+	);
+
+	batch.test(
+		"that make structs, borrowed or handed over",
+		`
+mv struct Named {
+	mv string name
+}
+struct Spot {
+	var int x
+	var int y
+}
+func names = (...Named items, out string) {
+	var made = ""
+	for item of items {
+		made += item.name + ";"
+	}
+	return made
+}
+func kept = (mv ...Named items, out int) => items.length
+func far = (...Spot items, out int) {
+	var sum = 0
+	for item of items {
+		sum += item.x * item.y
+	}
+	return sum
+}
+
+const n = 3
+Console.write_line(names(Named("t\\{n}")))
+Console.write_line(names(Named("p"), if n > 2 -> Named("q\\{n}") else -> Named("r")))
+Console.write_line(names(if n > 5 -> Named("q\\{n}") else -> Named("r"), Named("s\\{n}")))
+Console.write_line("\\{far(Spot(1, 2), if n > 2 -> Spot(3, 4) else -> Spot(5, 6))}")
+Console.write_line("\\{kept(Named("p"), if n > 2 -> Named("q\\{n}") else -> Named("r"))}")
+`,
+		"variadic_branch_structs",
+		"t3;\np;q3;\nr;s3;\n14\n2\n",
+		{ audit: true, js: true },
+	);
+});

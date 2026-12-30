@@ -33,7 +33,7 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { string_transfer_donor_owns_heap } from "./build_assignment_node.ts";
 import { ensure_enum_case_take_c } from "./build_enum_node.ts";
-import build_node from "./build_node.ts";
+import build_node, { build_element } from "./build_node.ts";
 import build_parameter_node from "./build_parameter_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import array_arg_wraps from "./utils/array_arg_wrap.ts";
@@ -1473,7 +1473,7 @@ function emit_value_pack_c(arr: ArrayValuesNode, status: BuildStatus): void {
 				? status.c_mv_owns_flags?.get((value as ValueNode).value)
 				: undefined;
 		if (donor_flag) (status.pending_mv_owns_sets ??= []).push(`${donor_flag} = 1;`);
-		build_node(value, status);
+		build_element(value, status);
 	}
 	status.code += "}";
 }
