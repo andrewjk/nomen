@@ -577,6 +577,17 @@ Console.write(r)
 `,
 		expected: "a/b/-|c",
 	},
+	// how far back a lookbehind can start: counted, unbounded and grouped
+	{
+		name: "regex_lookbehind_widths",
+		source: `
+Console.write_line(Regex.replace_all("(?<=a{2,3})b", "ab aab aaab", "X"))
+Console.write_line(Regex.replace_all("(?<=x+)b", "b xb xxxb", "X"))
+Console.write_line(Regex.replace_all("(?<=(ab|c))d", "abd cd bd", "X"))
+Console.write(Regex.replace_all("(?<!foo|b)r", "foor br ar", "X"))
+`,
+		expected: "ab aaX aaaX\nb xX xxxX\nabX cX bd\nfoor br aX",
+	},
 	// ── regex_alternation: Regex alternation retries into the continuation
 	// a later alternative is tried when the continuation rejects an earlier one
 	{
