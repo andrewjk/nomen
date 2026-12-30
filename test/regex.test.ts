@@ -1037,6 +1037,40 @@ Console.write("\\{Regex.test("\\\\w", "_")}\\n")
 `,
 		expected: "[foo_bar1]\nfalse\ntrue\n",
 	},
+	// \\b and \\B are zero-width, and the ends of the input are not words
+	{
+		name: "regex_word_boundary",
+		source: `
+for p of ["\\\\bcat\\\\b", "\\\\Bcat", "cat\\\\B", "\\\\b[a-z]+", "a\\\\b|b", "(?:^|x)\\\\bcat", "[^c]\\\\b"] {
+	const re = Regex.compile(p)
+	var line = ""
+	for text of ["cat", "a cat.", "concat", "cat_1", "xcat", ""] {
+		line += re.replace_all(text, "#") + "|"
+	}
+	Console.write_line(line)
+}
+Console.write_line("\\{Regex.test_ci("\\\\bCAT\\\\b", "a cat")} \\{Regex.test_ci("\\\\Bcat", "a cat")}")
+`,
+		expected:
+			"#|a #.|concat|cat_1|xcat||\ncat|a cat.|con#|cat_1|x#||\ncat|a cat.|concat|#_1|xcat||\n#|# #.|#|#_1|#||\ncat|# cat.|concat|cat_1|xcat||\n#|a cat.|concat|#_1|xcat||\nca#|##ca#.|conca#|cat_#|xca#||\ntrue false\n",
+	},
+	// Each pattern, over each text, replaces what JavaScript does: a group is
+	// gone back into when the rest fails, and an escape doesn't end a class
+	{
+		name: "regex_backtracks_into_groups",
+		source: `
+for p of ["(a+)ab", "(a|ab)(c|bcd)$", "^(\\\\S+), (\\\\S+)$", "(?:a|ab){2}c", "(x(?:\\\\d|1[0-7]))\\\\]", "(a*)+b", "(a?)?b", "[^[]*\\\\[(x|y)[\\\\],]", "[\\\\]a]+", "[ -!#-[\\\\]-~]+", "(\\\\([^)]*\\\\))?;", "(?<=a+)b", "^([a-z]*?)(?:@P)?$", "(?:ab??)??c"] {
+	const re = Regex.compile(p)
+	var line = ""
+	for text of ["aaab", "abcd", "x1, x19", "aabc", "[x12]", "f(a, [b]);", "a]\\"b", "x@P", ""] {
+		line += re.replace_all(text, "#") + "|"
+	}
+	Console.write_line(line)
+}
+`,
+		expected:
+			'#|abcd|x1, x19|#c|[x12]|f(a, [b]);|a]"b|x@P||\naaab|#|x1, x19|a#|[x12]|f(a, [b]);|a]"b|x@P||\naaab|abcd|#|aabc|[x12]|#|a]"b|x@P||\naaab|abcd|x1, x19|#|[x12]|f(a, [b]);|a]"b|x@P||\naaab|abcd|x1, x19|aabc|[#|f(a, [b]);|a]"b|x@P||\n#|#cd|x1, x19|#c|[x12]|f(a, [#]);|a]"#|x@P||\naa#|#cd|x1, x19|a#c|[x12]|f(a, [#]);|a]"#|x@P||\naaab|abcd|x1, x19|aabc|[x12]|f(a, [b]);|a]"b|x@P||\n#b|#bcd|x1, x19|#bc|[x12#|f(#, [b#);|#"b|x@P||\n#|#|#|#|#|#|#"#|#||\naaab|abcd|x1, x19|aabc|[x12]|f#|a]"b|x@P||\naaa#|a#cd|x1, x19|aa#c|[x12]|f(a, [b]);|a]"b|x@P||\n#|#|x1, x19|#|[x12]|f(a, [b]);|a]"b|#||\naaab|#d|x1, x19|a#|[x12]|f(a, [b]);|a]"b|x@P||\n',
+	},
 	// \\s matches ASCII whitespace
 	{
 		name: "regex_shorthand_space",

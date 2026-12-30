@@ -4,12 +4,13 @@
 // returns the first matched substring (or "" when there is no match).
 // Patterns use POSIX Extended Regular Expression syntax, extended with
 // non-capturing groups `(?:...)`, lookaround (`(?=...)` / `(?!...)` /
-// `(?<=...)` / `(?<!...)`), and counted repetition (`{n}` / `{n,}` / `{n,m}`).
+// `(?<=...)` / `(?<!...)`), counted repetition (`{n}` / `{n,}` / `{n,m}`), and
+// word boundaries (`\b` / `\B`).
 
 /**
  * Regular-expression helpers. Patterns use POSIX extended syntax plus non-capturing groups
- * `(?:…)`, lookaround (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`), counted repetition `{n,m}` and
- * lazy quantifiers. Each function has a `_ci` twin that ignores ASCII case.
+ * `(?:…)`, lookaround (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`), counted repetition `{n,m}`,
+ * lazy quantifiers and word boundaries (`\b`, `\B`). Each function has a `_ci` twin that ignores ASCII case.
  *
  * Every function here compiles its pattern on each call. To match one pattern many times,
  * compile it once with `compile` (or `compile_ci`) and call the same methods on the
@@ -896,13 +897,13 @@ func fold_pattern = (string pattern, mv out string) {
 	while i < n; i += 1 {
 		var char c = pattern.at(i)
 		if (c as int) == 92 {
-			// Escaped char: shorthands, backrefs, and control escapes
-			// (\n \r \t) keep their backslash; other escaped letters
+			// Escaped char: shorthands, backrefs, word boundaries, and control
+			// escapes (\n \r \t) keep their backslash; other escaped letters
 			// become both-case classes; escaped punctuation is copied
 			// literally.
 			if i + 1 < n {
 				var char e = pattern.at(i + 1)
-				if is_shorthand(e) || is_backref_digit(e) || is_control_escape(e) {
+				if is_shorthand(e) || is_backref_digit(e) || is_control_escape(e) || is_boundary_escape(e) {
 					sb.append_char(c)
 					sb.append_char(e)
 				} else {
@@ -1130,6 +1131,11 @@ func alt_first_bytes = (string pattern, int start, int end, ref StringBuilder sb
 				var char e = pattern.at(i + 1)
 				if is_backref_digit(e) {
 					return -1
+				}
+				if is_boundary_escape(e) {
+					// zero-width, like an anchor
+					i += 2
+					continue
 				}
 				if is_shorthand(e) {
 					if shorthand_members(e, ref sb) < 0 {
@@ -1476,6 +1482,16 @@ func match_here = (
 			return -1
 		}
 		return match_here(pattern, pat_pos + 1, pat_end, input, in_pos, in_len, ref caps)
+	}
+
+	if (pc as int) == 92 && pat_pos + 1 < pat_end {
+		var char ec = pattern.at(pat_pos + 1)
+		if is_boundary_escape(ec) {
+			if at_word_boundary(input, in_pos, in_len) != (ec == 'b') {
+				return -1
+			}
+			return match_here(pattern, pat_pos + 2, pat_end, input, in_pos, in_len, ref caps)
+		}
 	}
 
 	// Lookaround assertions are zero-width: evaluate the inner pattern and
@@ -2753,6 +2769,26 @@ func is_shorthand = (char c, out bool) {
 	return code == 100 || code == 68 || code == 119 || code == 87 || code == 115 || code == 83
 }
 
+// Whether the escaped character c names a word-boundary assertion: \b (at a
+// boundary) or \B (not at one).
+func is_boundary_escape = (char c, out bool) {
+	return c == 'b' || c == 'B'
+}
+
+// Whether exactly one side of `pos` is a word character (\w). The ends of the
+// input count as non-word.
+func at_word_boundary = (string input, int pos, int len, out bool) {
+	var before = false
+	if pos > 0 && pos <= input.length {
+		before = matches_shorthand('w', input.at(pos - 1))
+	}
+	var after = false
+	if pos >= 0 && pos < len && pos < input.length {
+		after = matches_shorthand('w', input.at(pos))
+	}
+	return before != after
+}
+
 // Whether the escaped character c names a control-character shorthand
 // (\n \r \t) that the engine maps to its real control byte.
 func is_control_escape = (char c, out bool) {
@@ -2974,6 +3010,7 @@ const RX_A_LOOK = 5
 const RX_A_BOL = 6
 const RX_A_EOL = 7
 const RX_A_NOMATCH = 8
+const RX_A_WORD = 9
 
 const RX_Q_NONE = 0
 const RX_Q_STAR = 1
@@ -3843,6 +3880,12 @@ func rx_single_atom = (
 	}
 	if kind == RX_A_EOL {
 		if in_pos != in_len {
+			return -1
+		}
+		return in_pos
+	}
+	if kind == RX_A_WORD {
+		if at_word_boundary(input, in_pos, in_len) != (p.atom_v0.load_int(atom) == 1) {
 			return -1
 		}
 		return in_pos
@@ -4724,7 +4767,12 @@ func rx_compile_alt = (string pattern, int s, int e, ref RxProg p, out int) {
 										}
 										atom = rx_push_atom(ref p, RX_A_CLASS, cls, 0)
 									} else {
-										atom = rx_push_atom(ref p, RX_A_LIT, escaped_byte_value(ec), 0)
+										if is_boundary_escape(ec) {
+											atom = rx_push_atom(ref p, RX_A_WORD, if ec == 'b' -> 1 else -> 0, 0)
+											no_quant = true
+										} else {
+											atom = rx_push_atom(ref p, RX_A_LIT, escaped_byte_value(ec), 0)
+										}
 									}
 								}
 								consumed = i + 2
@@ -4864,7 +4912,7 @@ func rx_compile_alt = (string pattern, int s, int e, ref RxProg p, out int) {
 								atom_nullable = true
 							}
 						} else {
-							if akind == RX_A_LOOK || akind == RX_A_BOL || akind == RX_A_EOL {
+							if akind == RX_A_LOOK || akind == RX_A_BOL || akind == RX_A_EOL || akind == RX_A_WORD {
 								// Zero-width: no bytes; what follows can be
 								// first.
 								atom_zero_width = true

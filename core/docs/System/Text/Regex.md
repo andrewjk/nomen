@@ -3,8 +3,8 @@
 ## `struct Regex`
 
 Regular-expression helpers. Patterns use POSIX extended syntax plus non-capturing groups
-`(?:…)`, lookaround (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`), counted repetition `{n,m}` and
-lazy quantifiers. Each function has a `_ci` twin that ignores ASCII case.
+`(?:…)`, lookaround (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`), counted repetition `{n,m}`,
+lazy quantifiers and word boundaries (`\b`, `\B`). Each function has a `_ci` twin that ignores ASCII case.
 
 Every function here compiles its pattern on each call. To match one pattern many times,
 compile it once with `compile` (or `compile_ci`) and call the same methods on the
