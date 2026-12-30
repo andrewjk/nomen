@@ -481,9 +481,8 @@ function checked_type_display_name(
  * checked in statement order; this placeholder only carries the type so the
  * name resolves.
  *
- * A function parameter may legitimately shadow a module-level `const`; the
- * "Parameter already declared" guard in `check_function_parameter_node`
- * ignores `const` entries, so pre-registering them is safe.
+ * A function parameter may shadow a global (`check_function_parameter_node`),
+ * so pre-registering them is safe.
  *
  * `is_set` matches the entry the statement-order walk would later push (true
  * iff the declaration has an initializer) because some lookups
@@ -514,7 +513,6 @@ function gather_top_level_consts(block: BlockNode, status: CheckStatus) {
 			start: decl.start,
 			constraint: decl.constraint,
 			is_global: true,
-			is_hoisted: true,
 		});
 	}
 }

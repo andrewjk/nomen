@@ -598,6 +598,35 @@ pub func main = () {
 	{ raw: true, alone: true },
 );
 
+// Whether another file's global has been checked yet depends on the order the files are joined in.
+batch.test(
+	"a parameter shadows a global declared above it",
+	`import System
+
+pub var found = 5
+
+func collect = (int n, ref List<int> found) {
+	found.push(n)
+}
+
+func twice = (int found, out int) => found * 2
+
+func bump = (ref int found) {
+	found += 1
+}
+
+pub func main = () {
+	var list = List<int>()
+	collect(3, ref list)
+	bump(ref found)
+	Console.write_line("\\{list.length} \\{twice(4)} \\{twice(found)} \\{found}")
+}
+`,
+	"parameter_shadows_global",
+	"1 8 12 6\n",
+	{ raw: true, alone: true },
+);
+
 batch.test(
 	"match arms can call functions that return nothing",
 	`import System
