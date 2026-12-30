@@ -7,7 +7,10 @@ import branching_join, {
 	is_branch_expression,
 	uniform_branch_conformer,
 } from "../build_common/branching_join.ts";
-import { is_normalized_struct_call } from "../build_common/call_init_string_fields.ts";
+import {
+	call_may_read_old_value,
+	is_normalized_struct_call,
+} from "../build_common/call_init_string_fields.ts";
 import record_ctor_heap_default_fields from "../build_common/ctor_heap_default_fields.ts";
 import { override_displaced_string_fields } from "../build_common/ctor_return_owned.ts";
 import {
@@ -413,6 +416,7 @@ function build_assignment_inner(
 		const slot_struct = slot_struct_name
 			? structs_named(status.structs, slot_struct_name).find((s) => !s.is_simple_type)
 			: undefined;
+		let destroy_after = "";
 		// A displaced OWNING value (the slot's struct has a destroy) ends its
 		// life at this assignment — destroy it (flag-guarded) before the new
 		// value/null lands. The scope-exit destroy only sees the slot's FINAL
@@ -425,7 +429,15 @@ function build_assignment_inner(
 			!is_nullable_scalar_type(slot_type, status)
 		) {
 			if (slot_struct && struct_needs_destroy(slot_struct, status)) {
-				status.code += `if (${flag}) { ${slot_struct_name}_destroy(&${lhs_expr}); }\n`;
+				if (call_may_read_old_value(node.right_value)) {
+					// The call may read the old value: destroy its bytes after the store.
+					const kept = `_displaced_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+					status.code += `struct ${slot_struct_name} ${kept} = ${lhs_expr};\n`;
+					status.code += `unsigned char ${kept}_has = ${flag};\n`;
+					destroy_after = `;\nif (${kept}_has) { ${slot_struct_name}_destroy(&${kept}); }`;
+				} else {
+					status.code += `if (${flag}) { ${slot_struct_name}_destroy(&${lhs_expr}); }\n`;
+				}
 			}
 		}
 		// STRUCT_PLAN_3 B1 cutover: an OWNING slot's records are obsolete —
@@ -540,6 +552,7 @@ function build_assignment_inner(
 				status.code += `;\n${flag} = ${rhs_flag ?? "1"}`;
 			}
 		}
+		status.code += destroy_after;
 		return;
 	}
 
@@ -787,6 +800,11 @@ function build_assignment_inner(
 						build_node(node.right_value, status);
 						status.return_assign = old_return_assign;
 					}
+				} else if (!node.operator && !node.swap && call_may_read_old_value(node.right_value)) {
+					branch_temp = `_reassign_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+					status.code += `struct ${field_struct.name}* ${branch_temp} = `;
+					emit_rhs_value(node.right_value, nir_rhs, status);
+					status.code += `;\n`;
 				}
 				if (!first_init_write) {
 					if (field_type?.is_nullable) {
@@ -876,8 +894,7 @@ function build_assignment_inner(
 		node.right_value.node_type === "value" && (node.right_value as ValueNode).is_moved;
 	const assign_rhs_is_fresh_call =
 		!node.swap &&
-		(node.right_value.node_type === "func_call" ||
-			is_normalized_struct_call(node.right_value, status));
+		(node.right_value.node_type === "func_call" || call_may_read_old_value(node.right_value));
 	if (
 		!node.operator &&
 		node.left_value.node_type === "access" &&
@@ -933,13 +950,14 @@ function build_assignment_inner(
 				// reclaiming it would free another owner's heap state.
 				!(node as unknown as { displaced_is_alias?: boolean }).displaced_is_alias &&
 				struct_needs_destroy_by_name(field_struct.name, status);
-			// A METHOD-call RHS may READ the displaced field — the receiver can
-			// be the field itself (`h.r = h.r.copy()`) — so the copy is
-			// materialized into a temp BEFORE the displaced reclaim (the same
-			// temp-first posture the string field store uses). A plain function
-			// call cannot name the field through a receiver, so it keeps the
-			// destroy-then-store order.
-			if (assign_rhs_is_moved_value || node.right_value.node_type === "func_call") {
+			// A call may READ the displaced field, through its receiver
+			// (`h.r = h.r.copy()`) or an argument (`h.r = f(h.r.name)`), so the
+			// result is materialized into a temp BEFORE the displaced reclaim
+			// (the same temp-first posture the string field store uses).
+			if (
+				assign_rhs_is_moved_value ||
+				(node.right_value.node_type === "func_call" && !call_may_read_old_value(node.right_value))
+			) {
 				if (needs_displaced_reclaim) {
 					emit_struct_destroys(status, field_struct, field_access);
 				}
@@ -2135,7 +2153,11 @@ function build_assignment_inner(
 					// variable so its new value is freed at scope exit.
 					const rhs_is_free_factory =
 						node.right_value.node_type === "func_call" &&
-						(struct_type?.is_owning === true || !rhs_references_var(node, lhs_name));
+						(!rhs_references_var(node, lhs_name) ||
+							(struct_type?.is_owning === true &&
+								!(node.right_value as FunctionCallNode).params.some(
+									(p) => p.node_type === "value" && (p as ValueNode).is_moved,
+								)));
 					// A `mv out T` METHOD (`t = t2.start()`, `l = l2.pop()`) —
 					// STRUCT_PLAN_3 Phase R tranche 2: an owned method return is
 					// an ownership TRANSFER of a value the callee owns, never an
@@ -2180,30 +2202,19 @@ function build_assignment_inner(
 						rhs_is_fresh_copy ||
 						rhs_is_field_move
 					) {
-						// A fresh value made from the old one (`p = p.copy()`,
-						// `r = r.mul(r)`, `a = join(a, b)`) READS the
-						// displaced value — materialize it into a temp BEFORE
+						// A call that may READ the displaced value (`p = p.copy()`,
+						// `p = f(p.name)`): materialize the result into a temp BEFORE
 						// the displaced reclaim (the `s = s + "x"` treatment), then
-						// reclaim, then store. Freeing before the call would strdup
-						// freed fields (a use-after-free); keeping the historical
-						// no-reclaim order leaked the old value's fields.
-						if (
-							!node.swap &&
-							struct_type &&
-							(rhs_is_fresh_copy || rhs_is_owned_method_return || rhs_is_free_factory) &&
-							!is_fresh_constructor(node, status) &&
-							rhs_references_var(node, lhs_name)
-						) {
-							const id = (status.label_counter = (status.label_counter ?? 0) + 1);
-							const temp = `_tcopy_${id}`;
-							status.code += `{ struct ${struct_type.name} ${temp} = `;
+						// reclaim, then store. Freeing before the call would hand it
+						// freed fields.
+						const temp =
+							!node.swap && struct_type && call_may_read_old_value(node.right_value)
+								? `_tcopy_${(status.label_counter = (status.label_counter ?? 0) + 1)}`
+								: undefined;
+						if (temp) {
+							status.code += `{ struct ${struct_type!.name} ${temp} = `;
 							emit_rhs_value(node.right_value, nir_rhs, status);
 							status.code += `;\n`;
-							release_recorded_string_fields(status, struct_type, lhs_name);
-							if (needs_destroy) emit_displaced_destroys(status, struct_type, lhs_name);
-							status.code += `${c_function_name(lhs_name)} = ${temp};\n}\n`;
-							if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
-							return;
 						}
 						// Fresh constructor / factory / owned method return:
 						// eagerly reclaim the discarded old value, then keep the
@@ -2233,6 +2244,11 @@ function build_assignment_inner(
 							}
 						}
 						if (needs_destroy) emit_displaced_destroys(status, struct_type!, lhs_name);
+						if (temp) {
+							status.code += `${c_function_name(lhs_name)} = ${temp};\n}\n`;
+							if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
+							return;
+						}
 					} else if (is_self_method_call(node, lhs_name)) {
 						// `a = a.new(...)`: the method reuses/reallocs the
 						// variable's own buffer in place, so KEEP the variable

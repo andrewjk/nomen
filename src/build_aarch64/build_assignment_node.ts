@@ -9,7 +9,10 @@ import branching_join, {
 	is_branch_expression,
 	uniform_branch_conformer,
 } from "../build_common/branching_join.ts";
-import { is_normalized_struct_call } from "../build_common/call_init_string_fields.ts";
+import {
+	call_may_read_old_value,
+	is_normalized_struct_call,
+} from "../build_common/call_init_string_fields.ts";
 import record_ctor_heap_default_fields from "../build_common/ctor_heap_default_fields.ts";
 import {
 	enum_payload_destroy_struct,
@@ -2496,7 +2499,8 @@ function build_assignment_inner(
 			// and reclaim after it, mirroring the C backend's temp-first
 			// treatment (expressed here through the sret temp the call already
 			// produced).
-			const rhs_reads_lhs = rhs_references_var(node.right_value, name);
+			const rhs_reads_lhs =
+				rhs_references_var(node.right_value, name) || call_may_read_old_value(node.right_value);
 			// A local that was moved out on some path (`take(mv x)`, then
 			// `x = mk(3)`) carries a runtime moved flag: the displaced value
 			// is destroyed only when the local still owns it, and the store
@@ -3869,6 +3873,13 @@ function build_assignment_inner(
 							status.return_assign = old_return_assign;
 							status.return_assign_size = old_return_assign_size;
 						}
+					} else if (!node.operator && !node.swap && call_may_read_old_value(node.right_value)) {
+						field_branch_temp = `_field_join_${assign_join_counter++}`;
+						const slot = allocate_stack_space(status, 8, 8);
+						status.stack_offsets!.set(field_branch_temp, slot);
+						emit_rhs_value(node.right_value, nir_rhs, status);
+						ensure_newline(status);
+						emit_asm(status, `str x0, [x29, #${slot}]\n`);
 					}
 					mark_moved_if_struct(node.right_value, status);
 
@@ -3956,20 +3967,11 @@ function build_assignment_inner(
 					const struct_size = get_struct_size(field_type!.name, status);
 					mark_moved_if_struct(node.right_value, status);
 
-					// A normalized METHOD-call RHS (`field = src.copy()`) is a
-					// fresh uniformly-heap value the field takes ownership of —
-					// the same fresh-call shape as the func_call arm below — but
-					// the call may READ the displaced field (the receiver can be
-					// the field itself: `h.r = h.r.copy()`), so the copy is
+					// A call gives the field a fresh value to own, but it may READ
+					// the displaced one, through its receiver (`h.r = h.r.copy()`)
+					// or an argument (`h.r = f(h.r.name)`). So the result is
 					// materialized FIRST and the displaced reclaim runs after it.
-					// Without this arm the store fell to the plain struct copy
-					// and the displaced field value's heap fields leaked at the
-					// store (borrow accessors are excluded by the classifier).
-					const field_rhs_is_method_call =
-						!node.swap &&
-						node.right_value.node_type !== "func_call" &&
-						is_normalized_struct_call(node.right_value, status);
-					if (field_rhs_is_method_call) {
+					if (!node.operator && !node.swap && call_may_read_old_value(node.right_value)) {
 						const field_resolved = resolve_struct_type(field_type!, status);
 						if (field_resolved && !field_resolved.is_class) {
 							const method_target_var =
