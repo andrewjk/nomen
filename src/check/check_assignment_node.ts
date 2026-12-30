@@ -1234,10 +1234,10 @@ export default function check_assignment_node(
 			} else {
 				// Stamp the resolution: the build materializes the closure
 				// descriptor at this value site (CLOSURE.md).
-				const rhs_fn = status.functions.findLast(
-					(f) => f.name === (assign.right_value as ValueNode).value,
-				);
-				if (rhs_fn) {
+				// (A local or parameter of the same name holds its own.)
+				const rhs_name = (assign.right_value as ValueNode).value;
+				const rhs_fn = status.functions.findLast((f) => f.name === rhs_name);
+				if (rhs_fn && !status.values.some((v) => v.name === rhs_name)) {
 					(
 						assign.right_value as unknown as {
 							resolved_function?: FunctionNode;
