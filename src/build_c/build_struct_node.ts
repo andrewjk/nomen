@@ -317,7 +317,9 @@ function emit_struct_node(node: StructNode, status: BuildStatus) {
 							if (wrap_dup) {
 								status.code += `nomen_str_dup(`;
 							}
-							build_node(field.value, status);
+							if (field.type.storage_kind === "heap_array" && field.value.node_type === "array") {
+								emit_heap_array_literal(field.value as ArrayValuesNode, field.type, status);
+							} else build_node(field.value, status);
 							if (wrap_dup) {
 								status.code += `)`;
 							}
@@ -1871,6 +1873,22 @@ function forward_decl_referenced_types(func: FunctionNode, status: BuildStatus) 
 // holding the elements. String literals are copied in (build_array_values_node),
 // so the field owns every slot and its destroy frees them all.
 function emit_heap_array_literal(arr: ArrayValuesNode, type: Type, status: BuildStatus): void {
+	if (type.elem) {
+		// Rows: the slots are pointers to the rows' own buffers.
+		const row = `struct Array_${type.name}*`;
+		const size = `sizeof(struct Array_${type.name})`;
+		status.code += `({ ${row} _hr = malloc(${size} + ${arr.values.length}L * sizeof(void*)); `;
+		status.code += `_hr->_vt = 0; _hr->length = ${arr.values.length}L; `;
+		arr.values.forEach((value, i) => {
+			status.code += `((void**)((char *)_hr + ${size}))[${i}] = `;
+			if (value.node_type === "array") {
+				emit_heap_array_literal(value as ArrayValuesNode, type.elem!, status);
+			} else build_node(value, status);
+			status.code += `; `;
+		});
+		status.code += `_hr; })`;
+		return;
+	}
 	const elem_name = type.name;
 	const elem_c = heap_elem_c_type(elem_name, status);
 	const header = `sizeof(struct Array_${elem_name})`;

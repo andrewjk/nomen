@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
+import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { clone_type } from "../nodes/clone_node.ts";
 import clone_node from "../nodes/clone_node.ts";
@@ -463,6 +464,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		} else {
 			check_declaration_node(decl, status);
 		}
+		if (decl.type.elem && decl.value) inline_default_rows(decl.value, status);
 	}
 	status.values.length = values_length_before_fields;
 	status.function_value_base = old_value_base;
@@ -661,6 +663,26 @@ function mark_owning_auto_init_params(struct: StructNode, status: CheckStatus) {
 		}
 		if (field.type.is_nullable) continue;
 	}
+}
+
+/**
+ * Checking a nested array literal moves its rows to declarations before the statement it
+ * is in (hoist_array_elements). A field's default isn't in a statement, so put them back:
+ * the constructor builds each row where it goes.
+ */
+function inline_default_rows(value: BaseNode, status: CheckStatus): void {
+	if (value.node_type !== "array") return;
+	const values = (value as ArrayValuesNode).values;
+	values.forEach((row, i) => {
+		const at =
+			row.node_type === "value"
+				? status.allocations.findIndex(
+						(d) => d.name === (row as ValueNode).value && d.transferred_to_outer,
+					)
+				: -1;
+		if (at >= 0) values[i] = status.allocations.splice(at, 1)[0].value as BaseNode;
+		inline_default_rows(values[i], status);
+	});
 }
 
 /**

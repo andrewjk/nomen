@@ -2,7 +2,7 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import { output_batch } from "./output_batch";
-import parse_with_imports from "./parse_with_imports";
+import parse_with_imports, { parse_program } from "./parse_with_imports";
 
 const batch = output_batch("nested_arrays");
 
@@ -429,4 +429,143 @@ pub func main = () {
 		"z",
 		{ raw: true, js: true },
 	);
+
+	batch.test(
+		"a field default can be a nested array",
+		`import System
+mv struct Item {
+	mv s = "hi"
+	mv l = List<int>()
+}
+mv struct D {
+	pub var Array<Array<int>> grid = [[1], [2, 3], []]
+	pub var Array<Array<string>> words = [["a", "b"], ["c"]]
+	pub var Array<Array<Item>> items = [[Item()], [], [Item(), Item()]]
+	pub var Array<Array<Array<int>>> cube = [[[1], [2, 3]], [[4]]]
+	pub var int[][] raw = [[7, 8]]
+	pub var Array<Array<bool>> none = []
+}
+mv struct C {
+	pub var Array<Array<string>> words = [["x"]]
+	pub var n = 0
+	pub func #init = (ref self, int n) {
+		self.n = n
+	}
+}
+pub func main = () {
+	var d = D()
+	Console.write_line("\\{d.grid.length} \\{d.grid.at(1).at(1)} \\{d.words.at(0).at(1)} \\{d.items.at(2).length} \\{d.cube.at(0).at(1).at(1)} \\{d.raw.at(0).at(1)} \\{d.none.length}")
+	d.grid = [[9]]
+	d.words = [["z"]]
+	Console.write_line("\\{d.grid.at(0).at(0)} \\{d.words.at(0).at(0)}")
+	const e = D()
+	Console.write_line("\\{e.grid.at(0).at(0)} \\{e.items.at(0).length}")
+	const c = C(4)
+	Console.write_line("\\{c.words.at(0).at(0)} \\{c.n}")
+}
+`,
+		"nested_field_default",
+		["3 3 b 2 3 8 0", "9 z", "1 1", "x 4"].join("\n") + "\n",
+		{ raw: true, js: true },
+	);
+
+	batch.test(
+		"the length of a row of structs in a field",
+		`import System
+mv struct Item {
+	mv s = "hi"
+}
+mv struct D {
+	pub var Array<Array<Item>> items = []
+}
+pub func main = () {
+	const Array<Array<Item>> g = [[Item()], [Item(), Item()]]
+	Console.write_line("\\{g.at(1).length}")
+	const n = g.at(1).length
+	Console.write_line("\\{n}")
+	var d = D()
+	d.items = [[Item()], [Item(), Item()]]
+	if d.items.length > 1 {
+		const m = d.items.at(1).length
+		Console.write_line("\\{m}")
+	}
+}
+`,
+		"nested_field_row_length",
+		"2\n2\n2\n",
+		{ raw: true, js: true },
+	);
+
+	batch.test(
+		"a loop over a nested array returned by a call",
+		`import System
+mv struct Item {
+	mv s = "hi"
+}
+func rows = (out Array<Array<int>>) {
+	return [[1], [2, 3]]
+}
+func items = (out Array<Array<Item>>) {
+	return [[Item()], [Item(), Item()]]
+}
+pub func main = () {
+	for r of rows() {
+		Console.write_line("\\{r.length}")
+	}
+	for r of items() {
+		Console.write_line("\\{r.length}")
+	}
+	const g = rows()
+	for r of g {
+		Console.write_line("\\{r.length}")
+	}
+}
+`,
+		"nested_loop_call",
+		"1\n2\n1\n2\n1\n2\n",
+		{ raw: true, js: true },
+	);
+
+	batch.test(
+		"a struct copy has its own rows",
+		`import System
+mv struct Item {
+	mv s = "hi"
+}
+mv struct D {
+	pub var Array<Array<Item>> items = [[Item()], [Item(), Item()]]
+	pub var Array<Array<string>> words = [["a", "b"]]
+	pub var Array<Array<int>> grid = [[1], [2, 3]]
+}
+pub func main = () {
+	var d = D()
+	const e = d.copy()
+	d.grid.at(1).set(0, 9)
+	d.words.at(0).set(0, "z")
+	Console.write_line("\\{e.items.at(1).length} \\{e.words.at(0).at(0)} \\{e.grid.at(1).at(0)} \\{d.grid.at(1).at(0)}")
+}
+`,
+		"nested_struct_copy",
+		"2 a 2 9\n",
+		{ raw: true, js: true },
+	);
+
+	test("a struct holding a list of nested arrays has no copy", () => {
+		const { errors } = parse_program(`
+import System
+mv struct Item {
+	mv s = "hi"
+}
+mv struct D {
+	pub mv l = List<Array<Array<Item>>>()
+	pub mv name = "d"
+}
+pub func main = () {
+	const d = D()
+	const e = d.copy()
+	Console.write_line("\\{e.l.length}")
+}
+`);
+		expect(errors.map((e) => e.code)).toContain("function_not_found");
+	});
 });

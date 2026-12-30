@@ -354,9 +354,9 @@ function init_fixed_array_field_default(
 
 /**
  * A dynamic `Array<T>` field's literal default (`var string[] xs = ["a"]`):
- * a fresh heap buffer ([buf] = length, elements from [buf + 8]) built
- * straight into the field slot. The slot holds the buffer while the elements
- * are built, since an element (`"a".copy()`) may call out. String literals
+ * a fresh heap buffer ([buf] = length, elements from [buf + 8]). A frame slot
+ * holds the buffer while the elements are built, since an element
+ * (`"a".copy()`) may call out. String literals
  * are copied in, so the field owns every slot and its destroy frees them all.
  * Returns false for an element type this doesn't lay out (enums with data).
  */
@@ -366,52 +366,67 @@ function init_heap_array_literal_default(
 	base_reg: string,
 	status: BuildStatus,
 ): boolean {
-	const t = field.type;
-	if (t.storage_kind !== "heap_array" || t.elem || field.value?.node_type !== "array") {
-		return false;
-	}
-	const is_string = t.name === "string";
-	const values = (field.value as { values: any[] }).values;
-	const struct_name = t.type_args?.length ? mono_type_name(t) : t.name;
-	const elem_struct = status.structs.find((s) => s.name === struct_name && !s.is_simple_type);
+	if (field.type.storage_kind !== "heap_array" || field.value?.node_type !== "array") return false;
+	if (!can_build_array_literal(field.value, field.type, status)) return false;
+	emit_heap_array_literal(field.value, field.type, status);
+	emit_asm(status, `str x0, [${base_reg}, #${offset}]\n`);
+	return true;
+}
+
+function can_build_array_literal(literal: any, type: Type, status: BuildStatus): boolean {
 	// (An empty array holds no elements, so any type will do.)
-	if (values.length > 0 && status.enums.some((e) => e.name === t.name && e.has_associated_data)) {
-		return false;
-	}
+	return literal.values.every((v: BaseNode) =>
+		type.elem
+			? v.node_type !== "array" || can_build_array_literal(v, type.elem, status)
+			: !status.enums.some((e) => e.name === type.name && e.has_associated_data),
+	);
+}
+
+/** Build an array literal as a heap buffer, leaving its address in x0. */
+function emit_heap_array_literal(literal: any, t: Type, status: BuildStatus): void {
+	const values = literal.values as BaseNode[];
+	const is_string = t.name === "string" && !t.elem;
+	const struct_name = t.type_args?.length ? mono_type_name(t.name, t.type_args) : t.name;
+	const elem_struct = t.elem
+		? undefined
+		: status.structs.find((s) => s.name === struct_name && !s.is_simple_type);
 	const is_inline_struct = !!elem_struct && !elem_struct.is_class;
-	const elem_size = is_string
-		? 16
-		: is_inline_struct
-			? get_struct_size(struct_name, status)
-			: aarch64_size(t.name);
+	let elem_size = aarch64_size(t.name);
+	if (t.elem) elem_size = 8;
+	else if (is_string) elem_size = 16;
+	else if (is_inline_struct) elem_size = get_struct_size(struct_name, status);
 	emit_asm(status, `mov x0, #${8 + values.length * elem_size}\n`);
 	emit_malloc(status);
 	emit_asm(status, `mov x9, #${values.length}\n`);
 	emit_asm(status, `str x9, [x0]\n`);
-	emit_asm(status, `str x0, [${base_reg}, #${offset}]\n`);
+	if (values.length === 0) return;
+	const buffer = allocate_stack_space(status, 8, 8);
+	emit_asm(status, `str x0, [x29, #${buffer}]\n`);
 	values.forEach((v, i) => {
-		status.last_result_is_heap = false;
-		build_node(v, status);
-		ensure_newline(status);
 		const at = 8 + i * elem_size;
-		if (is_string) {
+		if (t.elem && v.node_type === "array") {
+			emit_heap_array_literal(v, t.elem, status);
+		} else {
+			status.last_result_is_heap = false;
+			build_node(v, status);
+			ensure_newline(status);
 			// A borrowed string (a literal) is copied: the buffer owns it.
-			if (!status.last_result_is_heap) emit_strdup(status);
-			emit_asm(status, `ldr x9, [${base_reg}, #${offset}]\n`);
+			if (is_string && !status.last_result_is_heap) emit_strdup(status);
+		}
+		emit_asm(status, `ldr x9, [x29, #${buffer}]\n`);
+		if (is_string) {
 			emit_pair_store_to(status, "x9", at, "x0", "x1");
 		} else if (is_inline_struct) {
 			// x0 is the address of the fresh struct, which moves into the slot.
-			emit_asm(status, `ldr x9, [${base_reg}, #${offset}]\n`);
 			for (let w = 0; w < elem_size; w += 8) {
 				emit_asm(status, `ldr x10, [x0, #${w}]\n`);
 				emit_asm(status, `str x10, [x9, #${at + w}]\n`);
 			}
 		} else {
-			emit_asm(status, `ldr x9, [${base_reg}, #${offset}]\n`);
 			emit_typed_store(status, "x0", "x9", at, elem_size);
 		}
 	});
-	return true;
+	emit_asm(status, `ldr x0, [x29, #${buffer}]\n`);
 }
 
 /**
