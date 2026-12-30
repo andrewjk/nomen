@@ -158,3 +158,26 @@ pub func main = () {
 	{ raw: true },
 );
 
+// The free that only an audit build declares was called in every build.
+test("a string global is freed without the audit runtime", () => {
+	const source = `import System
+
+var kept = ""
+
+func keep = (string name) {
+	kept = name.copy()
+}
+
+pub func main = () {
+	keep("a")
+	keep("b")
+	Console.write_line(kept)
+}
+`;
+	const parsed = parse_raw(source, { arch: "c" });
+	expect(parsed.errors).toEqual([]);
+	const built = build(parsed.root, { arch: "c" });
+	expect(built.code).toContain("_nm_owns_kept");
+	expect(built.code).not.toContain("nomen_free_wrap");
+});
+
