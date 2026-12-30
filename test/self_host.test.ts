@@ -119,3 +119,42 @@ pub func main = () {
 	{ raw: true, alone: true },
 );
 
+// `continue` and `break` freed the strings of an element that the list owns.
+batch.test(
+	"leaving a loop from a test on a list element doesn't free the element",
+	`import System
+
+mv struct Binding {
+	mv name = ""
+	var moved = false
+}
+
+func add = (ref List<Binding> bindings, string name) {
+	var binding = Binding()
+	binding.name = name.copy()
+	bindings.push(mv binding)
+}
+
+pub func main = () {
+	var bindings = List<Binding>()
+	add(ref bindings, "a")
+	add(ref bindings, "_")
+	add(ref bindings, "b")
+	for i of 0..bindings.length {
+		if bindings.at_or_panic(i).name == "_" {
+			continue
+		}
+		Console.write_line(bindings.at_or_panic(i).name)
+	}
+	for i of 0..bindings.length {
+		if bindings.at_or_panic(i).name == "_" {
+			break
+		}
+		Console.write_line(bindings.at_or_panic(i).name)
+	}
+}`,
+	"loop_exit_borrowed_element",
+	"a\nb\na\n",
+	{ raw: true },
+);
+

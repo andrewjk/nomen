@@ -2503,6 +2503,7 @@ function build_declaration(
 			node.type.name,
 			node.type.type_args,
 			node.type.is_nullable,
+			node,
 		);
 	}
 

@@ -1,11 +1,8 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import type { OwnershipFrame } from "../../build_c/BuildStatus.ts";
 import type_from_value_node from "../../build_c/utils/type_from_value_node.ts";
-import {
-	enum_payload_enum,
-	box_field_mono,
-	enum_copy_is_deep,
-} from "../../build_common/box_clone.ts";
+import { enum_payload_enum } from "../../build_common/box_clone.ts";
+import { box_field_mono, enum_copy_is_deep } from "../../build_common/box_clone.ts";
 import {
 	enum_payload_deep_copy_struct,
 	enum_payload_destroy_struct,
@@ -40,13 +37,8 @@ import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import { emit_free, emit_heap_free, emit_strdup } from "./audit.ts";
 import { emit_asm } from "./code_buffer.ts";
-import {
-	allocate_stack_space,
-	share_scalar_reserve,
-	emit_var_address,
-	emit_var_load,
-	emit_var_store,
-} from "./stack_var.ts";
+import { allocate_stack_space, share_scalar_reserve } from "./stack_var.ts";
+import { emit_var_address, emit_var_load, emit_var_store } from "./stack_var.ts";
 import { emit_string_pair_load_at, emit_strdup_string, emit_pair_store_to } from "./string_pair.ts";
 import {
 	get_enum_payload_offset,
@@ -1066,6 +1058,7 @@ export function track_struct_decl(
 	type_name: string,
 	type_args?: Type[],
 	is_nullable?: boolean,
+	decl?: { name: string; value?: unknown },
 ) {
 	if (status.heap_cleanup_stack?.length) {
 		status.heap_cleanup_stack[status.heap_cleanup_stack.length - 1].struct_decls.push({
@@ -1073,6 +1066,7 @@ export function track_struct_decl(
 			type_name,
 			type_args,
 			is_nullable,
+			decl,
 		});
 	}
 }
@@ -3211,6 +3205,9 @@ export function emit_cleanup_to_loop_depth(status: BuildStatus) {
 				}
 				continue;
 			}
+			// (`if list.at(i).name == x { continue }`: the element is the
+			// list's, as on the `return` path.)
+			if (entry.decl && emit_borrow_carrier_exit_free(status, entry.decl)) continue;
 			emit_destroy_for_decl(
 				status,
 				entry.name,
