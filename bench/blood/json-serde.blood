@@ -1,0 +1,55 @@
+/// GeoJSON parsed into generic values and written back, once and then n more
+/// times. std's `Value` keeps a number as its text, so `write` reads each
+/// number's value and prints that, as the other versions do.
+namespace json_serde
+
+fn write(mut out: std.bytes.Bytes, v: std.json.Value) fails { std.Malformed } {
+    match v {
+        .Null => out.push_str("null"),
+        .Bool { value } => out.push_str(if value { "true" } else { "false" }),
+        .Number { value } => {
+            let digits = ""
+            digits.push_f64_shortest(std.num.parse_f64(value.text)?)
+            out.push_str(digits)
+        },
+        .Str { value } => std.json.push_str(mut out, value),
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                write(mut out, items[i])?
+            }
+            out.push_byte(']')
+        },
+        .Object { keys, values } => {
+            out.push_byte('{')
+            for i in 0..keys.len() {
+                if i > 0 { out.push_byte(',') }
+                std.json.push_str(mut out, keys[i])
+                out.push_byte(':')
+                write(mut out, values[i])?
+            }
+            out.push_byte('}')
+        },
+    }
+}
+
+fn round_trip(text: str) -> u64 fails { std.json.Bad, std.Malformed } {
+    let value: std.json.Value = std.json.decode(text)?
+    let out = std.bytes.Bytes.new()
+    write(mut out, value)?
+    out.len()
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text(std.sys.Env.arg(0) ?? "sample.json")?
+        let n = std.num.parse_u64(std.sys.Env.arg(1) ?? "10")?
+        let once = round_trip(text)?
+        let total: u64 = 0
+        for _i in 0..n {
+            total += round_trip(text)?
+        }
+        std.sys.Stdio.write_out("$once\n$total\n")?
+    }
+}

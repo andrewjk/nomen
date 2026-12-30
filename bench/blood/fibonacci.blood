@@ -1,0 +1,21 @@
+/// Naive recursion on u32, as upstream's Rust and Zig versions.
+namespace fibonacci
+
+fn fib(n: u32) -> u32 {
+    if n <= 1 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let sum: u32 = 0
+        for i in 0..arg(0).to_u32() {
+            sum += fib(i)
+        }
+        std.sys.Stdio.write_out("$sum\n")?
+    }
+}

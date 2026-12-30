@@ -1,0 +1,34 @@
+/// GeoJSON decoded into structs and encoded again, once and then n more times,
+/// with std's derived JSON. (It has no impl for fixed arrays, so a point is a
+/// list, as in the Nomen version.)
+namespace json_serde_typed
+
+@derive(std.Json)
+pub struct Properties { name: str }
+
+@derive(std.Json)
+pub struct Geometry { r#type: str, coordinates: Vec<Vec<Vec<f64>>> }
+
+@derive(std.Json)
+pub struct Feature { r#type: str, properties: Properties, geometry: Geometry }
+
+@derive(std.Json)
+pub struct GeoData { r#type: str, features: Vec<Feature> }
+
+fn round_trip(text: str) -> u64 fails { std.json.Bad } {
+    let data: GeoData = std.json.decode(text)?
+    std.json.encode(data).len()
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text(std.sys.Env.arg(0) ?? "sample.json")?
+        let n = std.num.parse_u64(std.sys.Env.arg(1) ?? "10")?
+        let once = round_trip(text)?
+        let total: u64 = 0
+        for _i in 0..n {
+            total += round_trip(text)?
+        }
+        std.sys.Stdio.write_out("$once\n$total\n")?
+    }
+}

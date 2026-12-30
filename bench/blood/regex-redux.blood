@@ -1,0 +1,49 @@
+/// Counts and replaces patterns in a FASTA sequence with Blood's own `regex`
+/// package, as the other versions use their own libraries.
+namespace regex_redux
+
+fn compile(pattern: str) -> regex.Matcher fails { regex.Refused } {
+    regex.Matcher.compile(pattern, regex.CompileOptions { unicode: false })?
+}
+
+fn replace_all(text: [u8], pattern: str, with: str) -> Vec<u8> fails { regex.Refused } {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let from: u64 = 0
+    for span in regex.find_all_bytes(compile(pattern)?, text).view_of() {
+        out.push_bytes(text[from..span.lo])
+        out.push_str(with)
+        from = span.hi
+    }
+    out.push_bytes(text[from..])
+    out.into_vec()
+}
+
+pub fn main() fails { std.sys.IoError, regex.Refused } {
+    provide { std.sys.Host } {
+        let input = std.sys.Fs.read(std.sys.Env.arg(0) ?? "25000_in")?
+        let text = replace_all(input, "(>[^\n]+)?\n", "")?
+        let cleaned = text.len()
+        let out = ""
+        let variants = [
+            "agggtaaa|tttaccct",
+            "[cgt]gggtaaa|tttaccc[acg]",
+            "a[act]ggtaaa|tttacc[agt]t",
+            "ag[act]gtaaa|tttac[agt]ct",
+            "agg[act]taaa|ttta[agt]cct",
+            "aggg[acg]aaa|ttt[cgt]ccct",
+            "agggt[cgt]aa|tt[acg]accct",
+            "agggta[cgt]a|t[acg]taccct",
+            "agggtaa[cgt]|[acg]ttaccct",
+        ]
+        for variant in variants {
+            out.push("$variant ${regex.find_all_bytes(compile(variant)?, text).len()}\n")
+        }
+        text = replace_all(text, "tHa[Nt]", "<4>")?
+        text = replace_all(text, "aND|caN|Ha[DS]|WaS", "<3>")?
+        text = replace_all(text, "a[NSt]|BY", "<2>")?
+        text = replace_all(text, "<[^>]*>", "|")?
+        text = replace_all(text, r"\|[^|][^|]*\|", "-")?
+        out.push("\n${input.len()}\n$cleaned\n${text.len()}\n")
+        std.sys.Stdio.write_out(out)?
+    }
+}

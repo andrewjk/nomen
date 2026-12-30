@@ -1,0 +1,75 @@
+/// Connected components of a sparse graph by label propagation, the same
+/// algorithm as the Go, Rust, Zig and Nomen versions.
+namespace components
+
+pub struct Graph {
+    offsets: Vec<u64>,
+    targets: Vec<u64>,
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn build_graph(nodes: u64, degree: u64) -> Graph {
+    let g = Graph { offsets: [], targets: [] }
+    let seed: u64 = 42
+    let group: u64 = 4096
+    for v in 0..nodes {
+        g.offsets.push(g.targets.len())
+        let base = v - v % group
+        for _d in 0..degree {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            let t = base + (seed / 65536) % group
+            if t < nodes {
+                g.targets.push(t)
+            }
+        }
+    }
+    g.offsets.push(g.targets.len())
+    g
+}
+
+fn propagate(g: Graph, mut labels: Vec<u64>) -> u64 {
+    let changed: u64 = 0
+    for v in 0..labels.len() {
+        let best = labels[v]
+        for t in g.targets[g.offsets[v]..g.offsets[v + 1]] {
+            let label = labels[t]
+            if label < best {
+                best = label
+                labels[v] = best
+                changed += 1
+            }
+        }
+    }
+    changed
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let nodes = arg(0)
+        let rounds = arg(1)
+        let g = build_graph(nodes, 16)
+        let total: u64 = 0
+        for _r in 0..rounds {
+            let labels: Vec<u64> = []
+            for v in 0..nodes {
+                labels.push(v)
+            }
+            let passes: u64 = 1
+            while propagate(g, mut labels) > 0 {
+                passes += 1
+            }
+            let count: u64 = 0
+            for v in 0..nodes {
+                if labels[v] == v {
+                    count += 1
+                }
+            }
+            total += count * 1000 + passes
+        }
+        std.sys.Stdio.write_out("${g.targets.len()} $total\n")?
+    }
+}

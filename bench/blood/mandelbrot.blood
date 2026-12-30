@@ -1,0 +1,128 @@
+/// Escape-time image, eight pixels at a time in plain arrays, as in the Go,
+/// Rust, Zig and Nomen versions.
+namespace mandelbrot
+
+const SHIFTS: [u32; 16] = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+
+/// One 64-byte block of the MD5 digest.
+fn md5_block(mut state: [u32; 4], table: [u32; 64], block: [u8]) {
+    let words: [u32; 16] = [0; 16]
+    for i in 0..16u64 {
+        words[i] = block[i * 4].to_u32() | block[i * 4 + 1].to_u32() << 8 | block[i * 4 + 2].to_u32() << 16 | block[i * 4 + 3].to_u32() << 24
+    }
+    let a = state[0]
+    let b = state[1]
+    let c = state[2]
+    let d = state[3]
+    for i in 0..64u64 {
+        let (f, g) = match i / 16 {
+            0 => ((b & c) | (~b & d), i),
+            1 => ((d & b) | (~d & c), (5 * i + 1) % 16),
+            2 => (b ^ c ^ d, (3 * i + 5) % 16),
+            _ => (c ^ (b | ~d), (7 * i) % 16),
+        }
+        let sum = a.wrapping_add(f).wrapping_add(table[i]).wrapping_add(words[g])
+        let shift = SHIFTS[i / 16 * 4 + i % 4]
+        a = d
+        d = c
+        c = b
+        b = b.wrapping_add(sum << shift | sum >> (32 - shift))
+    }
+    state[0] = state[0].wrapping_add(a)
+    state[1] = state[1].wrapping_add(b)
+    state[2] = state[2].wrapping_add(c)
+    state[3] = state[3].wrapping_add(d)
+}
+
+/// The MD5 digest of the image. (Blood's std has no MD5; the Go, Rust and Zig
+/// versions call a library, and Nomen's carries its own too.)
+fn md5(data: [u8]) -> str {
+    let table: [u32; 64] = [0; 64]
+    for i in 0..64u64 {
+        table[i] = ((i + 1).to_f64().sin().abs() * 4294967296.0).to_u32()
+    }
+    let state: [u32; 4] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]
+    let whole = data.len() / 64 * 64
+    let at: u64 = 0
+    while at < whole {
+        md5_block(mut state, table, data[at..at + 64])
+        at += 64
+    }
+    let tail = data[whole..].to_vec()
+    tail.push(0x80)
+    while tail.len() % 64 != 56 {
+        tail.push(0)
+    }
+    tail.push_u64_le(data.len() * 8)
+    at = 0
+    while at < tail.len() {
+        md5_block(mut state, table, tail[at..at + 64])
+        at += 64
+    }
+    let digest = Vec.with_capacity<u8>(16)
+    for word in state {
+        digest.push_u32_le(word)
+    }
+    std.enc.hex_str(digest)
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+/// Whether each of the eight pixels stays bounded, as the bits of a byte: ten
+/// blocks of five iterations, with an escape check between blocks.
+fn mbrot8(cr: [f64; 8], ci: f64) -> u8 {
+    let zr: [f64; 8] = [0.0; 8]
+    let zi: [f64; 8] = [0.0; 8]
+    let tr: [f64; 8] = [0.0; 8]
+    let ti: [f64; 8] = [0.0; 8]
+    for _block in 0..10u64 {
+        for _step in 0..5u64 {
+            for l in 0..8u64 {
+                let zi1 = (zr[l] + zr[l]) * zi[l] + ci
+                let zr1 = tr[l] - ti[l] + cr[l]
+                zi[l] = zi1
+                zr[l] = zr1
+                tr[l] = zr1 * zr1
+                ti[l] = zi1 * zi1
+            }
+        }
+        let inside = false
+        for l in 0..8u64 {
+            if tr[l] + ti[l] <= 4.0 {
+                inside = true
+                break
+            }
+        }
+        if !inside { return 0 }
+    }
+    let bits: u8 = 0
+    for l in 0..8u64 {
+        if tr[l] + ti[l] <= 4.0 {
+            bits |= 128u8 >> l.to_u8()
+        }
+    }
+    bits
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let size = (arg(0) + 7) / 8 * 8
+        let chunks = size / 8
+        let inv = 2.0 / size.to_f64()
+        let xloc: Vec<[f64; 8]> = Vec.filled(chunks, [0.0; 8])
+        for i in 0..size {
+            xloc[i / 8][i % 8] = i.to_f64() * inv - 1.5
+        }
+        let pixels = Vec.filled(size * chunks, 0u8)
+        for y in 0..size {
+            let ci = y.to_f64() * inv - 1.0
+            for i in 0..chunks {
+                pixels[y * chunks + i] = mbrot8(xloc[i], ci)
+            }
+        }
+        std.sys.Stdio.write_out("P4\n$size $size\n${md5(pixels)}\n")?
+    }
+}

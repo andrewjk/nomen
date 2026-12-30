@@ -1,0 +1,54 @@
+/// The concurrent variant of binarytrees.blood: one task per depth.
+namespace binarytrees_mt
+
+pub enum Tree {
+    Empty,
+    Node { left: Tree, right: Tree },
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn bottom_up_tree(depth: u64) -> Tree {
+    if depth == 0 {
+        Tree.Node { left: Tree.Empty, right: Tree.Empty }
+    } else {
+        Tree.Node { left: bottom_up_tree(depth - 1), right: bottom_up_tree(depth - 1) }
+    }
+}
+
+fn item_check(t: Tree) -> u64 {
+    match t {
+        Tree.Empty => 0,
+        Tree.Node { left: Tree.Empty, .. } => 1,
+        Tree.Node { left, right } => 1 + item_check(left) + item_check(right),
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let min_depth: u64 = 4
+        let max_depth = std.num.max(min_depth + 2, arg(0))
+        let stretch_depth = max_depth + 1
+        let out = ""
+        out.push("stretch tree of depth $stretch_depth\t check: ${item_check(bottom_up_tree(stretch_depth))}\n")
+
+        let long_lived = bottom_up_tree(max_depth)
+        let depths = [min_depth + 2 * k for k in 0..(max_depth - min_depth) / 2 + 1]
+        let lines = std.tasks.par_map_dynamic(depths, 1) { depth =>
+            let iterations = 1u64 << (max_depth - depth + min_depth)
+            let check: u64 = 0
+            for _i in 0..iterations {
+                check += item_check(bottom_up_tree(depth))
+            }
+            "$iterations\t trees of depth $depth\t check: $check\n"
+        }
+        for line in lines {
+            out.push(line)
+        }
+        out.push("long lived tree of depth $max_depth\t check: ${item_check(long_lived)}\n")
+        std.sys.Stdio.write_out(out)?
+    }
+}

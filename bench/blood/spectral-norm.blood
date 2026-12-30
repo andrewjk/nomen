@@ -1,0 +1,57 @@
+/// Matrix-vector products over float lists: one running total per row, as in
+/// the Go, Rust, Zig and Nomen versions.
+namespace spectral_norm
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn eval_a(i: u64, j: u64) -> f64 {
+    ((i + j) * (i + j + 1) / 2 + i + 1).to_f64()
+}
+
+fn times(mut v: Vec<f64>, u: Vec<f64>) {
+    for i in 0..v.len() {
+        let a: f64 = 0.0
+        for j in 0..u.len() {
+            a += u[j] / eval_a(i, j)
+        }
+        v[i] = a
+    }
+}
+
+fn times_trans(mut v: Vec<f64>, u: Vec<f64>) {
+    for i in 0..v.len() {
+        let a: f64 = 0.0
+        for j in 0..u.len() {
+            a += u[j] / eval_a(j, i)
+        }
+        v[i] = a
+    }
+}
+
+fn a_times_transp(mut v: Vec<f64>, u: Vec<f64>) {
+    let x = Vec.filled(u.len(), 0.0f64)
+    times(mut x, u)
+    times_trans(mut v, x)
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let n = arg(0)
+        let u = Vec.filled(n, 1.0f64)
+        let v = Vec.filled(n, 1.0f64)
+        for _i in 0..10u64 {
+            a_times_transp(mut v, u)
+            a_times_transp(mut u, v)
+        }
+        let vbv: f64 = 0.0
+        let vv: f64 = 0.0
+        for i in 0..n {
+            vbv += u[i] * v[i]
+            vv += v[i] * v[i]
+        }
+        std.sys.Stdio.write_out("${std.text.fmt_f64_fixed((vbv / vv).sqrt(), 9)}\n")?
+    }
+}

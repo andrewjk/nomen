@@ -1,5 +1,5 @@
 /**
- * Nomen (both native backends) against Go, Zig and Rust: compile time, run
+ * Nomen (both native backends) against Blood, Go, Zig and Rust: compile time, run
  * time and peak memory, as Markdown tables on stdout, each cell written as
  * soon as it is measured. See README.md.
  *
@@ -25,6 +25,7 @@ A filter is a benchmark's name, or part of one ("json" is both json rows).
   --runs N       timed runs per program (default 5)
   --warmup N     untimed runs before them (default 2)
   --no-compile   leave out the compile-time table
+  --check        build everything and check the outputs, without timing
   --stddev       show each run time as mean ± standard deviation
   --list         print the benchmark names
 `;
@@ -45,13 +46,17 @@ const CACHE =
 	path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "nomen_bench");
 const UPSTREAM = path.join(CACHE, "languages");
 
+const BLOOD_VERSION = "0.0.27";
+const BLOOD = process.env.BLOOD ?? path.join(CACHE, `blood-${BLOOD_VERSION}`, "blood");
+
 const NCPU = os.cpus().length;
 
-type Lang = "nomen" | "nomen_c" | "go" | "zig" | "rust";
-const LANGS: Lang[] = ["nomen", "nomen_c", "go", "zig", "rust"];
+type Lang = "nomen" | "nomen_c" | "blood" | "go" | "zig" | "rust";
+const LANGS: Lang[] = ["nomen", "nomen_c", "blood", "go", "zig", "rust"];
 const LABELS: Record<Lang, string> = {
 	nomen: "Nomen/A",
 	nomen_c: "Nomen/C",
+	blood: "Blood",
 	go: "Go",
 	zig: "Zig",
 	rust: "Rust",
@@ -79,7 +84,7 @@ interface Bench {
 
 // serde_json parses two of the sample's numbers to a neighbouring float,
 // which prints one digit longer, so Rust's lengths differ.
-const JSON_GROUPS: Lang[][] = [["nomen", "nomen_c", "go", "zig"]];
+const JSON_GROUPS: Lang[][] = [["nomen", "nomen_c", "blood", "go", "zig"]];
 
 const here = (file: string): string => path.join(BENCH, file);
 
@@ -195,6 +200,7 @@ const BENCHES: Bench[] = [
 let runs = 5;
 let warmup = 2;
 let compile_table = true;
+let check_only = false;
 let show_stddev = false;
 const selected = new Set<string>();
 
@@ -215,7 +221,10 @@ for (let i = 0; i < argv.length; i++) {
 	if (a === "--runs") runs = count_arg(a, argv[++i], 2);
 	else if (a === "--warmup") warmup = count_arg(a, argv[++i], 0);
 	else if (a === "--no-compile") compile_table = false;
-	else if (a === "--stddev") show_stddev = true;
+	else if (a === "--check") {
+		check_only = true;
+		compile_table = false;
+	} else if (a === "--stddev") show_stddev = true;
 	else if (a === "--list") {
 		console.log(BENCHES.map((b) => b.name).join("\n"));
 		process.exit(0);
@@ -285,7 +294,7 @@ function must(cmd: string, args: string[], options: RunOptions = {}): string {
 /** Thread settings: one core, except in the -mt rows. */
 function thread_env(b: Bench): Record<string, string> {
 	const n = b.name.endsWith("-mt") ? `${NCPU}` : "1";
-	return { GOMAXPROCS: n, RAYON_NUM_THREADS: n };
+	return { BLOOD_THREADS: n, GOMAXPROCS: n, RAYON_NUM_THREADS: n };
 }
 
 function args_for(b: Bench): string[] {
@@ -302,7 +311,7 @@ function args_for(b: Bench): string[] {
  */
 function compare(cells: Map<Lang, number>): string {
 	const nomen = Math.max(cells.get("nomen") ?? 0, cells.get("nomen_c") ?? 0);
-	const others = (["go", "zig", "rust"] as Lang[])
+	const others = (["blood", "go", "zig", "rust"] as Lang[])
 		.map((l) => cells.get(l) ?? 0)
 		.filter((v) => v > 0)
 		.sort((x, y) => y - x);
@@ -313,7 +322,7 @@ function compare(cells: Map<Lang, number>): string {
 type Values = Map<string, Map<Lang, number>>;
 
 const NAME_WIDTH = Math.max("Benchmark".length, ...benches.map((b) => b.name.length));
-const COMPARE_WIDTH = 14;
+const COMPARE_WIDTH = 19;
 
 /**
  * A Markdown table written cell by cell, so each figure shows as soon as it
@@ -364,6 +373,11 @@ for (const tool of ["go", "zig", "cargo", "clang", "hyperfine"]) {
 		note(`missing: ${tool}`);
 		process.exit(1);
 	}
+}
+
+if (run(BLOOD, ["--version"]).error) {
+	note(`missing: Blood at ${BLOOD}; README.md says how to install it, or set $BLOOD`);
+	process.exit(1);
 }
 
 fs.mkdirSync(CACHE, { recursive: true });
@@ -435,6 +449,28 @@ function build_nomen(b: Bench, lang: Lang): string | null {
 		.error;
 }
 
+function build_blood(b: Bench): string | null {
+	const name = b.name.replace(/-/g, "_");
+	const dir = path.join(WORK, `blood-src-${b.name}`);
+	fs.mkdirSync(dir);
+	const source = path.join(BENCH, "blood", b.name);
+	fs.copyFileSync(`${source}.blood`, path.join(dir, "main.blood"));
+	// A program that uses a package of Blood's has its lock file beside it.
+	let deps = "";
+	if (fs.existsSync(`${source}.lock`)) {
+		fs.copyFileSync(`${source}.lock`, path.join(dir, "package.lock"));
+		const names = [...fs.readFileSync(`${source}.lock`, "utf8").matchAll(/name: "(\w+)"/g)];
+		deps = names.map((m) => `Dep { name: "${m[1]}", source: .Blood }`).join(", ");
+	}
+	fs.writeFileSync(
+		path.join(dir, "package.blood"),
+		`Package {\n    name: "${name}"\n    src: "."\n    entry: "${name}.main"\n    deps: [${deps}]\n}\n`,
+	);
+	// A new store and no object cache, so Blood doesn't reuse an earlier build.
+	const args = ["--db", path.join(dir, "store"), "build", `${name}.main`, "-o", bin(b, "blood")];
+	return run(BLOOD, args, { cwd: dir, env: { BLOOD_OBJ_CACHE: "0" } }).error;
+}
+
 function build_go(b: Bench): string | null {
 	// Go's cache is keyed on content, so a unique comment on a copy makes it
 	// compile the benchmark itself rather than reuse the warm-up's result.
@@ -480,6 +516,7 @@ function build_rust(b: Bench): string | null {
 const BUILDERS: Record<Lang, (b: Bench) => string | null> = {
 	nomen: (b) => build_nomen(b, "nomen"),
 	nomen_c: (b) => build_nomen(b, "nomen_c"),
+	blood: build_blood,
 	go: build_go,
 	zig: build_zig,
 	rust: build_rust,
@@ -616,6 +653,19 @@ function time(b: Bench, lang: Lang): string | undefined {
 	if (bytes) set(memory_mb, b.name, lang, bytes / 1048576);
 	const mean = (clock.mean * 1000).toFixed(1);
 	return show_stddev ? `${mean} ± ${(clock.stddev * 1000).toFixed(1)}` : mean;
+}
+
+if (check_only) {
+	for (const b of benches) {
+		for (const lang of LANGS) build(b, lang);
+		check_outputs(b);
+		const passed = LANGS.filter((lang) => good.has(bin(b, lang)));
+		console.log(`${b.name}: ${passed.map((lang) => LABELS[lang]).join(", ")} ok`);
+		for (const message of pending) note(message);
+		pending = [];
+	}
+	if (failures > 0) note(`${failures} failure(s)`);
+	process.exit(failures > 0 ? 1 : 0);
 }
 
 const run_table = show_stddev

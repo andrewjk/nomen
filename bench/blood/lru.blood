@@ -1,0 +1,104 @@
+/// An LRU cache: a map from each key to its entry's place in one list, whose
+/// entries link to each other by index, as in the Rust and Nomen versions.
+namespace lru
+
+const NONE: u64 = std.u64.MAX
+
+@derive(Copy)
+pub struct Entry {
+    prev: u64,
+    next: u64,
+    key: u32,
+    value: u32,
+}
+
+pub struct Lru {
+    size: u64,
+    places: Map<u32, u64>,
+    entries: Vec<Entry>,
+    head: u64,
+    tail: u64,
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+/// The next random number, modulo 2^31.
+fn next(mut seed: u32) -> u32 {
+    seed = seed.wrapping_mul(1103515245).wrapping_add(12345) % 2147483648
+    seed
+}
+
+fn Lru.new(size: u64) -> Lru {
+    Lru {
+        size,
+        places: Map.with_capacity<u32, u64>(size),
+        entries: Vec.with_capacity<Entry>(size),
+        head: NONE,
+        tail: NONE,
+    }
+}
+
+fn Lru.unlink(mut c: Lru, at: u64) {
+    let prev = c.entries[at].prev
+    let next = c.entries[at].next
+    if prev == NONE { c.head = next } else { c.entries[prev].next = next }
+    if next == NONE { c.tail = prev } else { c.entries[next].prev = prev }
+}
+
+fn Lru.push_back(mut c: Lru, at: u64) {
+    c.entries[at].prev = c.tail
+    c.entries[at].next = NONE
+    if c.tail == NONE { c.head = at } else { c.entries[c.tail].next = at }
+    c.tail = at
+}
+
+fn Lru.get(mut c: Lru, key: u32) -> Option<u32> {
+    let .Some(at) = c.places.lookup(key) else { return .None }
+    c.unlink(at)
+    c.push_back(at)
+    .Some(c.entries[at].value)
+}
+
+fn Lru.put(mut c: Lru, key: u32, value: u32) {
+    if c.places.lookup(key) is .Some(at) {
+        c.entries[at].value = value
+        c.unlink(at)
+        c.push_back(at)
+    } else if c.entries.len() == c.size {
+        let at = c.head
+        let _ = c.places.remove(c.entries[at].key)
+        c.entries[at].key = key
+        c.entries[at].value = value
+        c.unlink(at)
+        c.push_back(at)
+        c.places.insert(key, at)
+    } else {
+        let at = c.entries.len()
+        c.entries.push(Entry { prev: NONE, next: NONE, key, value })
+        c.push_back(at)
+        c.places.insert(key, at)
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let size = arg(0)
+        let n = arg(1)
+        let range = size.to_u32() * 10
+        let seed0: u32 = 0
+        let seed1: u32 = 1
+        let hit: u64 = 0
+        let missed: u64 = 0
+        let cache = Lru.new(size)
+        for _i in 0..n {
+            let n0 = next(mut seed0) % range
+            cache.put(n0, n0)
+            let n1 = next(mut seed1) % range
+            if cache.get(n1).is_some() { hit += 1 } else { missed += 1 }
+        }
+        std.sys.Stdio.write_out("$hit\n$missed\n")?
+    }
+}

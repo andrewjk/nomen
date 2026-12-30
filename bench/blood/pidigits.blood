@@ -1,0 +1,50 @@
+/// Digits of pi by the n1/n2/d spigot, as in the Go, Rust, Zig and Nomen
+/// versions, on std's big integers.
+namespace pidigits
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn big(n: u64) -> std.bigint.BigInt { std.bigint.BigInt.from_u64(n) }
+
+pub fn main() fails { std.sys.IoError, std.DivByZero } {
+    provide { std.sys.Host } {
+        let digits = arg(0)
+        let out = ""
+        let ten = big(10)
+        let k: u64 = 1
+        let n1 = big(4)
+        let n2 = big(3)
+        let d = big(1)
+        let printed: u64 = 0
+        while printed < digits {
+            let u = n1.div(d)?
+            let v = n2.div(d)?
+            if u == v {
+                out.push(u.to_str())
+                printed += 1
+                if printed % 10 == 0 {
+                    out.push("\t:$printed\n")
+                }
+                let minus = u.mul(ten).mul(d)
+                n1 = n1.mul(ten).sub(minus)
+                n2 = n2.mul(ten).sub(minus)
+            } else {
+                let w = n1.mul(big(k - 1))
+                n1 = n1.mul(big(2 * k - 1)).add(n2.shl(1))
+                n2 = n2.mul(big(k + 2)).add(w)
+                d = d.mul(big(2 * k + 1))
+                k += 1
+            }
+        }
+        if printed % 10 != 0 {
+            for _i in printed % 10..10 {
+                out.push(" ")
+            }
+            out.push("\t:$printed\n")
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

@@ -1,0 +1,113 @@
+/// Oleg Mazurov's algorithm, run as one chunk over all n! permutations, as in
+/// the Go, Rust, Zig and Nomen versions.
+namespace fannkuch_redux
+
+const MAX_N: u64 = 16
+
+@derive(Copy)
+pub struct Outcome {
+    checksum: i64,
+    max_flips: i64,
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+/// The permutations from `from` (even) up to `to`: work out the first, then walk
+/// the rest with the count-based next-permutation step.
+fn fannkuch(n: u64, fact: [u64; 17], from: u64, to: u64) -> Outcome {
+    let p: [u64; 16] = [0; 16]
+    let pp: [u64; 16] = [0; 16]
+    let count: [u64; 16] = [0; 16]
+    for i in 0..n {
+        p[i] = i
+    }
+    let rest = from
+    let at = n - 1
+    while at > 0 {
+        let d = rest / fact[at]
+        count[at] = d
+        rest = rest % fact[at]
+        pp = p
+        for j in 0..=at {
+            p[j] = if j + d <= at { pp[j + d] } else { pp[j + d - at - 1] }
+        }
+        at -= 1
+    }
+
+    let max_flips: i64 = 1
+    let checksum: i64 = 0
+    let idx = from
+    let sign = true
+    loop {
+        let first = p[0]
+        if first != 0 {
+            let flips: i64 = 1
+            if p[first] != 0 {
+                pp = p
+                let p0 = first
+                loop {
+                    flips += 1
+                    let i: u64 = 1
+                    let j = p0 - 1
+                    while i < j {
+                        let t = pp[i]
+                        pp[i] = pp[j]
+                        pp[j] = t
+                        i += 1
+                        j -= 1
+                    }
+                    let t = pp[p0]
+                    pp[p0] = p0
+                    p0 = t
+                    if pp[p0] == 0 { break }
+                }
+            }
+            max_flips = std.num.max(max_flips, flips)
+            if sign { checksum += flips } else { checksum -= flips }
+        }
+
+        idx += 1
+        if idx == to { return Outcome { checksum, max_flips } }
+
+        if sign {
+            p[0] = p[1]
+            p[1] = first
+        } else {
+            let t = p[1]
+            p[1] = p[2]
+            p[2] = t
+            let k: u64 = 2
+            loop {
+                count[k] += 1
+                if count[k] <= k { break }
+                count[k] = 0
+                for j in 0..=k {
+                    p[j] = p[j + 1]
+                }
+                p[k + 1] = first
+                first = p[0]
+                k += 1
+            }
+        }
+        sign = !sign
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let n = arg(0)
+        if n < 3 || n >= MAX_N {
+            std.sys.Stdio.eprintln("N must be from 3 to 15")
+            return
+        }
+        let fact: [u64; 17] = [1; 17]
+        for i in 1..=n {
+            fact[i] = fact[i - 1] * i
+        }
+        let o = fannkuch(n, fact, 0, fact[n])
+        std.sys.Stdio.write_out("${o.checksum}\nPfannkuchen($n) = ${o.max_flips}\n")?
+    }
+}

@@ -1,0 +1,92 @@
+/// Merkle tree hashes, one heap node per vertex: the same steps as the Go,
+/// Rust, Zig and Nomen versions.
+namespace merkletrees
+
+pub struct Node {
+    hash: Option<i64>,
+    value: Option<i64>,
+    left: Option<Box<Node>>,
+    right: Option<Box<Node>>,
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn create(depth: u64) -> Box<Node> {
+    if depth == 0 {
+        Box.new(Node { hash: .None, value: .Some(1), left: .None, right: .None })
+    } else {
+        Box.new(Node {
+            hash: .None,
+            value: .None,
+            left: .Some(create(depth - 1)),
+            right: .Some(create(depth - 1)),
+        })
+    }
+}
+
+fn hash_of(tree: Box<Node>) -> i64 { tree.view().hash ?? -1 }
+
+fn cal_hash(mut tree: Box<Node>) {
+    let n: [Node] = tree.view_of_mut()
+    if n[0].hash.is_some() { return }
+    if n[0].value.is_some() {
+        n[0].hash = n[0].value
+        return
+    }
+    // (A match can't change what it looks at, so each child is moved out and back.)
+    let sum: i64 = 0
+    if move std.mem.take(mut n[0].left) is .Some(child) {
+        let left = move child
+        cal_hash(mut left)
+        sum += hash_of(left)
+        n[0].left = .Some(left)
+    }
+    if move std.mem.take(mut n[0].right) is .Some(child) {
+        let right = move child
+        cal_hash(mut right)
+        sum += hash_of(right)
+        n[0].right = .Some(right)
+    }
+    n[0].hash = .Some(sum)
+}
+
+fn check(tree: Box<Node>) -> bool {
+    let n = tree.view()
+    if n.hash.is_none() { return false }
+    if n.value.is_some() { return true }
+    match (n.left, n.right) {
+        (.Some(left), .Some(right)) => check(left) && check(right),
+        _ => false,
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let min_depth: u64 = 4
+        let max_depth = std.num.max(min_depth + 2, arg(0))
+        let out = ""
+        let stretch = create(max_depth + 1)
+        cal_hash(mut stretch)
+        out.push("stretch tree of depth ${max_depth + 1}\t root hash: ${hash_of(stretch)} check: ${check(stretch)}\n")
+
+        let long_lived = create(max_depth)
+        let depth = min_depth
+        while depth <= max_depth {
+            let iterations = 1u64 << (max_depth - depth + min_depth)
+            let sum: i64 = 0
+            for _i in 0..iterations {
+                let tree = create(depth)
+                cal_hash(mut tree)
+                sum += hash_of(tree)
+            }
+            out.push("$iterations\t trees of depth $depth\t root hash sum: $sum\n")
+            depth += 2
+        }
+        cal_hash(mut long_lived)
+        out.push("long lived tree of depth $max_depth\t root hash: ${hash_of(long_lived)} check: ${check(long_lived)}\n")
+        std.sys.Stdio.write_out(out)?
+    }
+}

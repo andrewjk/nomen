@@ -1,0 +1,59 @@
+/// Shopping carts: the same steps as the Go, Rust, Zig and Nomen versions. Each
+/// cart counts its items in a small map and collects their categories in a
+/// small set.
+namespace carts
+
+const PRODUCTS: u64 = 512
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn next(mut seed: u64, below: u64) -> u64 {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    (seed / 65536) % below
+}
+
+fn cart_total(mut seed: u64, prices: Vec<u64>) -> u64 {
+    let counts: Map<u64, u64> = Map.new()
+    let shelf = next(mut seed, PRODUCTS - 16)
+    let steps = 2 + next(mut seed, 14)
+    for _s in 0..steps {
+        let product = shelf + next(mut seed, 16)
+        if next(mut seed, 5) == 0 {
+            let _ = counts.remove(product)
+        } else {
+            let _ = counts.update_or_insert(product, { => 1 }) { mut c => c += 1 }
+        }
+    }
+    let categories: std.Set<u64> = std.Set.new()
+    let total: u64 = 0
+    counts.for_each { product, count =>
+        total += prices[product] * count
+        let _ = categories.insert(product % 7)
+    }
+    // Two offers: one for a category, one for having the shelf's first product.
+    if categories.contains(3) {
+        total -= total / 10
+    }
+    if (counts.lookup(shelf) ?? 0) > 1 {
+        total -= 50
+    }
+    total + categories.len()
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let seed: u64 = 42
+        let prices: Vec<u64> = []
+        for _p in 0..PRODUCTS {
+            prices.push(100 + next(mut seed, 5000))
+        }
+        let total: u64 = 0
+        for _c in 0..arg(0) {
+            total += cart_total(mut seed, prices)
+        }
+        std.sys.Stdio.write_out("$total\n")?
+    }
+}

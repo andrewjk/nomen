@@ -1,0 +1,82 @@
+/// DNA k-mer counts: a hash map per k over 2-bit packed keys, as in the Go,
+/// Rust, Zig and Nomen versions.
+namespace knucleotide
+
+const LETTERS: [u8; 4] = b"ACTG"
+
+/// The sequence after the `>THREE` line, each letter packed into two bits.
+fn read_sequence(text: [u8]) -> Vec<u8> {
+    let packed = Vec.with_capacity<u8>(text.len())
+    let at: u64 = 0
+    let found = false
+    while at < text.len() {
+        let start = at
+        let line = text[start..std.bytes.next_line(text, mut at)]
+        if found {
+            for letter in line {
+                packed.push(letter >> 1 & 3)
+            }
+        } else if line.starts_with(">THREE") {
+            found = true
+        }
+    }
+    packed
+}
+
+/// How often each window of `size` letters occurs.
+fn count(data: [u8], size: u64) -> Map<u64, u32> {
+    let counts: Map<u64, u32> = Map.new()
+    let mask = (1u64 << (2 * size)) - 1
+    let key: u64 = 0
+    for i in 0..data.len() {
+        key = (key << 2 | data[i].to_u64()) & mask
+        if i + 1 >= size {
+            let _ = counts.update_or_insert(key, { => 1 }) { mut c => c += 1 }
+        }
+    }
+    counts
+}
+
+fn push_frequencies(mut out: str, data: [u8], size: u64) {
+    let pairs: Vec<(u32, u64)> = []
+    count(data, size).for_each { key, n => pairs.push((n, key)) }
+    pairs.sort_unstable_by { a, b =>
+        match b.0.cmp(a.0) {
+            .Equal => a.1.cmp(b.1),
+            order => order,
+        }
+    }
+    let total = (data.len() - size + 1).to_f64()
+    for pair in pairs {
+        for i in 0..size {
+            out.push_byte(LETTERS[pair.1 >> (2 * (size - 1 - i)) & 3])
+        }
+        out.push(" ")
+        out.push_f64(pair.0.to_f64() * 100.0 / total, 3)
+        out.push("\n")
+    }
+    out.push("\n")
+}
+
+fn push_count(mut out: str, data: [u8], word: str) {
+    let key: u64 = 0
+    for i in 0..word.len() {
+        key = key << 2 | (word.byte(i) >> 1 & 3).to_u64()
+    }
+    let n = count(data, word.len()).lookup(key) ?? 0
+    out.push("$n\t$word\n")
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read(std.sys.Env.arg(0) ?? "25000_in")?
+        let data = read_sequence(text)
+        let out = ""
+        push_frequencies(mut out, data, 1)
+        push_frequencies(mut out, data, 2)
+        for word in ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"] {
+            push_count(mut out, data, word)
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

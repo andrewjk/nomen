@@ -1,0 +1,93 @@
+/// Word frequencies: the same steps as the Go, Rust, Zig and Nomen versions.
+/// Each pass lower-cases the text, splits it into words and counts each one in a
+/// map. A map owns its keys, so a word is copied the first time it is seen.
+namespace wordcount
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn next(mut seed: u64, below: u64) -> u64 {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    (seed / 65536) % below
+}
+
+/// The word for a number: two letters for each digit in base 20.
+fn append_word(mut text: str, number: u64, capital: bool) {
+    let first = b"bcdfghjklmnprstvwzbd"
+    let second = b"aeiouaeiouaeiouaeiou"
+    let n = number
+    let upper = capital
+    loop {
+        let d = n % 20
+        text.push_byte(if upper { first[d] - 32 } else { first[d] })
+        upper = false
+        text.push_byte(second[d])
+        n /= 20
+        if n == 0 { return }
+    }
+}
+
+fn make_text(words: u64) -> str {
+    let text = ""
+    let seed: u64 = 42
+    for i in 0..words {
+        let number = next(mut seed, 8000) * next(mut seed, 8000) / 8000
+        append_word(mut text, number, i % 12 == 0)
+        text.push(if i % 12 == 11 { ".\n" } else if i % 5 == 4 { ", " } else { " " })
+    }
+    text
+}
+
+fn is_lower(b: u8) -> bool { b >= 'a' && b <= 'z' }
+
+/// How often each word of a lower-case text occurs.
+fn count_words(text: str) -> Map<str, u64> {
+    let counts: Map<str, u64> = Map.new()
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len() {
+        let start = at
+        while at < bytes.len() && is_lower(bytes[at]) {
+            at += 1
+        }
+        if at > start {
+            let _ = counts.update_or_insert_str(text[start..at], { => 1 }) { mut c => c += 1 }
+        }
+        at += 1
+    }
+    counts
+}
+
+/// The most frequent words, by count and then alphabetically.
+fn push_top(mut out: str, counts: Map<str, u64>, top: u64) {
+    let places: Vec<u64> = [i for i in 0..counts.len()]
+    let words = counts.keys_view()
+    let totals = counts.values_view()
+    places.sort_unstable_by { a, b =>
+        match totals[b].cmp(totals[a]) {
+            .Equal => words[a].cmp(words[b]),
+            order => order,
+        }
+    }
+    for i in 0..std.num.min(top, places.len()) {
+        out.push("${words[places[i]]} ${totals[places[i]]}\n")
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let text = make_text(arg(0))
+        let distinct: u64 = 0
+        for _pass in 1..arg(1) {
+            distinct += count_words(std.text.ascii_lower_str(text)).len()
+        }
+        let counts = count_words(std.text.ascii_lower_str(text))
+        distinct += counts.len()
+        let out = ""
+        push_top(mut out, counts, 10)
+        out.push("${text.len()} bytes, $distinct words\n")
+        std.sys.Stdio.write_out(out)?
+    }
+}

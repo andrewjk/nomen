@@ -1,0 +1,40 @@
+/// Two-row Wagner-Fischer over every ordered pair of the arguments, as
+/// upstream's Rust and Zig versions.
+namespace levenshtein
+
+fn distance(a: [u8], b: [u8]) -> u32 {
+    // The shorter string sets the length of the rows.
+    if a.len() > b.len() { return distance(b, a) }
+    let m = a.len()
+    let prev = Vec.with_capacity<u32>(m + 1)
+    for i in 0..=m {
+        prev.push(i.to_u32())
+    }
+    let curr = Vec.filled(m + 1, 0u32)
+    for j in 0..b.len() {
+        curr[0] = j.to_u32() + 1
+        for i in 0..m {
+            let cost: u32 = if a[i] == b[j] { 0 } else { 1 }
+            curr[i + 1] = std.num.min(std.num.min(prev[i + 1] + 1, curr[i] + 1), prev[i] + cost)
+        }
+        std.mem.swap(mut prev, mut curr)
+    }
+    prev[m]
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let words = std.os.args()
+        let times: u64 = 0
+        let least = std.u32.MAX
+        for i in 0..words.len() {
+            for j in 0..words.len() {
+                if i != j {
+                    least = std.num.min(least, distance(words[i], words[j]))
+                    times += 1
+                }
+            }
+        }
+        std.sys.Stdio.write_out("times: $times\nmin_distance: $least\n")?
+    }
+}

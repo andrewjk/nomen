@@ -1,0 +1,40 @@
+/// One flag byte per number, every i from 2, crossing off from 2 * i: the same
+/// algorithm as the Go, Rust, Zig and Nomen versions.
+namespace nsieve
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn nsieve(n: u64) -> u64 {
+    let flags = Vec.filled(n, false)
+    let count: u64 = 0
+    for i in 2..n {
+        if !flags[i] {
+            count += 1
+            let j = i << 1
+            while j < n {
+                flags[j] = true
+                j += i
+            }
+        }
+    }
+    count
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let n = arg(0)
+        let out = ""
+        for i in 0..3u64 {
+            let size = 10000u64 << (n - i)
+            out.push("Primes up to ")
+            out.push_u64_pad_start(size, 8, std.text.Char(32))
+            out.push(" ")
+            out.push_u64_pad_start(nsieve(size), 8, std.text.Char(32))
+            out.push("\n")
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

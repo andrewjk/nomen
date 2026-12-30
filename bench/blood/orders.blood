@@ -1,0 +1,118 @@
+/// A sales report: the same steps as the Go, Rust, Zig and Nomen versions. Read
+/// orders from CSV text, total them for each customer, sort the customers by
+/// what they spent and format the report.
+namespace orders
+
+const SPACE: std.text.Char = std.text.Char(32)
+
+pub struct Customer {
+    name: str,
+    orders: u64,
+    units: u64,
+    cents: u64,
+    largest: u64,
+}
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+fn next(mut seed: u64, below: u64) -> u64 {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    (seed / 65536) % below
+}
+
+fn make_csv(count: u64) -> str {
+    let csv = "id,customer,product,quantity,cents\n"
+    let seed: u64 = 42
+    for id in 0..count {
+        let customer = next(mut seed, 2000)
+        let product = next(mut seed, 500)
+        let quantity = next(mut seed, 9) + 1
+        let cents = next(mut seed, 20000) + 99
+        csv.push("$id,customer-$customer,$product,$quantity,$cents\n")
+    }
+    csv
+}
+
+/// The field that starts at `at`, moving `at` past it and its separator.
+fn field(line: str, mut at: u64) -> view str {
+    let start = at
+    let end = std.bytes.find_byte(line, start, line.len(), ',')
+    at = end + 1
+    line[start..end]
+}
+
+fn read_orders(csv: str) -> Vec<Customer> fails { std.Malformed, std.Overflow } {
+    let customers: Vec<Customer> = []
+    let places: Map<str, u64> = Map.new()
+    let from: u64 = 0
+    let _ = std.bytes.next_line(csv, mut from)
+    while from < csv.len() {
+        let start = from
+        let line = csv[start..std.bytes.next_line(csv, mut from)]
+        let at: u64 = 0
+        let _ = field(line, mut at)
+        let name = field(line, mut at)
+        let _ = field(line, mut at)
+        let units = std.num.parse_u64(field(line, mut at))?
+        let cents = units * std.num.parse_u64(field(line, mut at))?
+        let place = places.get_view_str(name) ?? customers.len()
+        if place == customers.len() {
+            places.insert_str_view(name, place)
+            customers.push(Customer { name: name.to_owned(), orders: 0, units: 0, cents: 0, largest: 0 })
+        }
+        customers[place].orders += 1
+        customers[place].units += units
+        customers[place].cents += cents
+        customers[place].largest = std.num.max(customers[place].largest, cents)
+    }
+    customers
+}
+
+/// More spent first, then by name.
+fn report(mut customers: Vec<Customer>) -> str {
+    customers.sort_unstable_by { a, b =>
+        match b.cents.cmp(a.cents) {
+            .Equal => a.name.cmp(b.name),
+            order => order,
+        }
+    }
+    let text = ""
+    for i in 0..customers.len() {
+        let c = customers[i]
+        let spent = c.cents.to_f64() / 100.0
+        let average = spent / c.orders.to_f64()
+        text.push_u64_pad_start(i + 1, 5, SPACE)
+        text.push(" ")
+        text.push_pad_end(c.name, 14, SPACE)
+        text.push(" ")
+        text.push_u64_pad_start(c.orders, 6, SPACE)
+        text.push(" ")
+        text.push_u64_pad_start(c.units, 7, SPACE)
+        text.push(" ")
+        text.push_pad_start(std.text.fmt_f64_fixed(spent, 2), 14, SPACE)
+        text.push(" ")
+        text.push_pad_start(std.text.fmt_f64_fixed(average, 2), 10, SPACE)
+        text.push("\n")
+    }
+    text
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let passes = arg(1)
+        let csv = make_csv(arg(0))
+        let bytes: u64 = 0
+        for pass in 0..passes {
+            let customers = read_orders(csv)?
+            let text = report(mut customers)
+            bytes += text.len()
+            if pass == passes - 1 {
+                std.sys.Stdio.write_out(text[..std.num.min(640, text.len())])?
+            }
+        }
+        std.sys.Stdio.write_out("${csv.len()} bytes read, $bytes written\n")?
+    }
+}

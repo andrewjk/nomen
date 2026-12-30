@@ -1,0 +1,24 @@
+/// A 10k x 100k nested loop with a remainder, adding into an array of u32, as
+/// upstream's Rust and Zig versions.
+namespace loops
+
+fn arg(i: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.arg(i) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+pub fn main() fails { std.sys.IoError, std.os.Errno } {
+    provide { std.sys.Host } {
+        let divisor = arg(0).to_u32()
+        let raw = std.sys.Random.bytes(2)?
+        let random = (raw[0].to_u32() * 256 + raw[1].to_u32()) % 10000
+        let values: [u32; 10000] = [0; 10000]
+        for i in 0..10000u64 {
+            for j in 0..100000u32 {
+                values[i] += j % divisor
+            }
+            values[i] += random
+        }
+        std.sys.Stdio.write_out("${values[random.to_u64()]}\n")?
+    }
+}

@@ -1,0 +1,7 @@
+namespace helloworld
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("Hello world!\n")?
+    }
+}
