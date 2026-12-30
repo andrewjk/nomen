@@ -63,6 +63,7 @@ import check_func_argument_signature from "./utils/check_func_argument_signature
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { is_checked_operand } from "./utils/checked_operands.ts";
+import { read_constructed } from "./utils/constructed.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
 import { add_declared_facts } from "./utils/declared_facts.ts";
 import { container_accessor_call } from "./utils/element_copy.ts";
@@ -3372,13 +3373,18 @@ function check_argument_constraint(
 	status.values.length = saved_values_length;
 	if (satisfied === undefined || satisfied === "unsafe") {
 		const actual = in_callers_words(constraint, args, arg_nodes, self_id);
-		if (actual && proves_linearly(actual, status)) satisfied = true;
+		const read = actual && read_constructed(actual, status);
+		if (read && proves_linearly(read, status)) satisfied = true;
+		else if (read && read !== actual) satisfied = evaluate_const_condition(read, status);
 	}
 
 	const constraint_source = expression_to_source(constraint);
 	const suffix = constraint_source ? `\n  ${constraint_source}` : "";
 	const note = (): string => {
-		const terms = unproved.map((term) => in_callers_words(term, args, arg_nodes, self_id));
+		const terms = unproved.map((term) => {
+			const actual = in_callers_words(term, args, arg_nodes, self_id);
+			return actual && read_constructed(actual, status);
+		});
 		return proof_note(
 			terms.filter((term) => !term || !proves_linearly(term, status)),
 			constraint,

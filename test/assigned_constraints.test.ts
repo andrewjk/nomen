@@ -172,7 +172,7 @@ func f = () {
 
 	test("strings, chars, bools and enums", () => {
 		expect(in_func('var string x: x.length > 0 = "a"\nx = "bc"')).toEqual([]);
-		expect(in_func('var string x: x.length > 0 = "a"\nx = ""')).toEqual([UNPROVEN]);
+		expect(in_func('var string x: x.length > 0 = "a"\nx = ""')).toEqual([BROKEN]);
 		expect(in_func('var string x: x == "r" || x == "w" = "r"\nx = "w"')).toEqual([]);
 		expect(in_func('var string x: x == "r" || x == "w" = "r"\nx = "q"')).toEqual([BROKEN]);
 		expect(in_func("var char x: x != 'a' = 'b'\nx = 'a'")).toEqual([BROKEN]);
@@ -663,6 +663,80 @@ func need = (float x: x ${need}) { Console.write("\\{x}") }
 func f = (R r) { need(r.p.f) }`;
 		expect(errors_of(source("> 0.5"))).toEqual([]);
 		expect(errors_of(source(">= 1.0"))).toEqual(["Parameter constraint cannot be verified: x"]);
+	});
+});
+
+describe("a value being made is looked into", () => {
+	const types = `
+struct Point {
+	var int x
+	var int y
+}
+struct Pin { var Point at: at.x >= 0 }
+func bump = (ref int n, out int) {
+	n = 0 - n
+	return n
+}
+func f = (ref Pin p, int n) {`;
+	const pin = (body: string): string[] => errors_of(`${types}\n${body}\n}`);
+	const UNKNOWN = "Parameter constraint cannot be verified: at";
+
+	test("as an argument", () => {
+		expect(pin("const a = Pin(Point(3, -1))")).toEqual([]);
+		expect(pin("if n >= 0 { const a = Pin(Point(n, 1)) }")).toEqual([]);
+		expect(pin("const a = Pin(Point(y = -1, x = 3))")).toEqual([]);
+		expect(pin("const a = Pin(Point(-3, 1))")).toEqual(["Parameter constraint not satisfied: at"]);
+		expect(pin("const a = Pin(Point(n, 1))")).toEqual([UNKNOWN]);
+	});
+
+	test("as a new value for a field", () => {
+		expect(pin("p.at = Point(3, -1)")).toEqual([]);
+		expect(pin("if n >= 0 { p.at = Point(n, 1) }")).toEqual([]);
+		expect(pin("p.at = Point(-3, 1)")).toEqual(["Constraint not satisfied: at"]);
+		expect(pin("p.at = Point(n, 1)")).toEqual(["Constraint cannot be verified: at"]);
+	});
+
+	test("not where it runs code, or a written #init", () => {
+		expect(pin("var m = 3\nconst a = Pin(Point(m, bump(ref m)))")).toEqual([UNKNOWN]);
+		const written = `
+struct Point {
+	var int x
+	func #init = (ref self, int x) { self.x = 0 - 5 }
+}
+struct Pin { var Point at: at.x >= 0 }
+func f = () { const a = Pin(Point(3)) }`;
+		expect(errors_of(written)).toEqual([UNKNOWN]);
+	});
+
+	test("a string's length and a float", () => {
+		const label = (value: string): string[] =>
+			errors_of(`
+mv struct Name {
+	mv string text
+	var float size
+}
+mv struct Label { mv Name name: name.text.length > 0 && name.size > 0.5 }
+func f = () { const a = Label(${value}) }`);
+		expect(label(`Name("abc", 1.0)`)).toEqual([]);
+		expect(label(`Name("", 1.0)`)).toHaveLength(1);
+		expect(label(`Name("abc", 0.2)`)).toHaveLength(1);
+	});
+
+	test("what it was made of is known of its fields afterwards", () => {
+		const need = (body: string): string[] =>
+			errors_of(`
+struct Range {
+	var int lo
+	var int hi: hi >= lo
+}
+func small = (int x: x <= 5) { Console.write("\\{x}") }
+func f = (ref Range r, int n) {\n${body}\n}`);
+		expect(need("r = Range(1, 5)\nsmall(r.hi)")).toEqual([]);
+		expect(need("if n >= 1 && n <= 5 { r = Range(1, n)\nsmall(r.hi) }")).toEqual([]);
+		// The argument read the old `lo`.
+		expect(need("if r.lo > 5 { r = Range(5, r.lo)\nsmall(r.hi) }")).toEqual([
+			"Parameter constraint cannot be verified: x",
+		]);
 	});
 });
 

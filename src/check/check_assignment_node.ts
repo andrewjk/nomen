@@ -47,6 +47,7 @@ import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { record_constructed_facts } from "./utils/constructed.ts";
 import copy_borrowed_coalesce from "./utils/copy_borrowed_coalesce.ts";
 import { copy_early_exit_operand, mark_early_exit_transfer } from "./utils/early_exit_operand.ts";
 import {
@@ -1141,6 +1142,7 @@ export default function check_assignment_node(
 		if (!is_compound && assign.left_value.node_type === "access") {
 			record_field_facts(assign.left_value, assign.right_value, status);
 		}
+		if (!is_compound) record_constructed_facts(assign.left_value, assign.right_value, status);
 		// If the RHS is a string literal, record its length on the type so
 		// subsequent constraint checks (e.g. slice bounds) can verify it.
 		if (

@@ -11,6 +11,7 @@ import Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { terms_of } from "./utils/assigned_constraint.ts";
+import { read_constructed } from "./utils/constructed.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
 	declared_returned_field,
@@ -75,7 +76,11 @@ export function contract_note(
 	const names = new Map([["out", value]]);
 	const unproved = terms_of(contract)
 		.filter((term) => proves_contract(term, value, type, status, is_hidden) !== true)
-		.map((term) => (is_hidden(term) ? undefined : substitute_constraint(term, "out", names)));
+		.map((term) =>
+			is_hidden(term)
+				? undefined
+				: read_constructed(substitute_constraint(term, "out", names), status),
+		);
 	return proof_note(unproved, contract, status);
 }
 
@@ -106,8 +111,13 @@ export function proves_contract(
 		const result = evaluate_const_condition(term, status);
 		status.values.length = outer;
 		if (result === undefined || result === "unsafe") {
-			const names = new Map([["out", value]]);
-			if (proves_linearly(substitute_constraint(term, "out", names), status)) return true;
+			const actual = substitute_constraint(term, "out", new Map([["out", value]]));
+			const read = read_constructed(actual, status);
+			if (proves_linearly(read, status)) return true;
+			if (read !== actual) {
+				const known = evaluate_const_condition(read, status);
+				if (known !== undefined) return known === true;
+			}
 		}
 		return result === "unsafe" ? false : result;
 	};

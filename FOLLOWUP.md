@@ -988,8 +988,6 @@ always holds between statements. Not done yet:
 - It isn't used as a fact, so `self.hi += n` with `n >= 0` needs a guard. Only comparisons
   with a number are (`declared_facts.ts`, `range_of_field`). It would have to be left out
   while a write to either field is being proved, as `owner_constraints_in_doubt` does.
-- `r.p = P(k)` and `R(P(3))` aren't looked into: with `var P p: p.i >= 0`, put the `P` in a
-  variable first.
 - `if self.pos < self.xs.length { _ = self.xs.pop() }` is rejected with
   `pos <= xs.length`: the guard isn't carried through the call. Move `pos` first.
 - A `#for` body that calls `field.set` on every field needs `field.accepts` for one that

@@ -132,6 +132,14 @@ export function constraint_on_write(name: string, fields: DeclarationNode[]): Ba
 	return terms.reduce((l, r) => new OperationNode(l.start, "&&", l, r));
 }
 
+/** Whether `node` reads the place at `path`, a part of it, or what it is part of. */
+export function reads_place(node: BaseNode, path: string): boolean {
+	const own = expr_to_string(node);
+	if (own && (own === path || own.startsWith(`${path}.`) || path.startsWith(`${own}.`)))
+		return true;
+	return child_nodes(node).some((child) => reads_place(child, path));
+}
+
 /** Whether `node` reads the variable or field called `name`. */
 function names_value(node: BaseNode, name: string): boolean {
 	if (node.node_type === "value") return (node as ValueNode).value === name;
