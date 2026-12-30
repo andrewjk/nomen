@@ -13,7 +13,7 @@
  * (EACCES), `already_exists` (EEXIST), `not_empty` (removing a directory
  * that still has entries), `other` (anything else).
  **/
-pub enum DirectoryError {
+pub error DirectoryError {
 	/**
 	 * No directory exists at the path (ENOENT).
 	 **/

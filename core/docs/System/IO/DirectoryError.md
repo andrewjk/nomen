@@ -1,6 +1,6 @@
 # DirectoryError
 
-## `enum DirectoryError`
+## `error DirectoryError`
 
 The failure mode of a directory operation.
 

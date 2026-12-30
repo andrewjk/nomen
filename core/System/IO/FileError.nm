@@ -14,7 +14,7 @@
  * whose open failed, that was already closed, or that was opened for something
  * else), `other` (anything else).
  **/
-pub enum FileError {
+pub error FileError {
 	/**
 	 * No file exists at the path (ENOENT).
 	 **/

@@ -1,6 +1,6 @@
 # FileError
 
-## `enum FileError`
+## `error FileError`
 
 The failure mode of a file operation.
 

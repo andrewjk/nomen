@@ -1,6 +1,6 @@
 # HttpError
 
-## `enum HttpError`
+## `error HttpError`
 
 The failure mode of an HTTP request.
 

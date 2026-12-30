@@ -14,7 +14,7 @@
  * refused or timed out), `tls` (the TLS handshake failed, or the server's
  * certificate wasn't trusted), `other` (anything else).
  **/
-pub enum HttpError {
+pub error HttpError {
 	/**
 	 * The host name couldn't be resolved.
 	 **/
