@@ -133,7 +133,10 @@ export default function build_match_node(
 		for (const [match_case_index, match_case] of node.cases.entries()) {
 			status.scoped_declarations = enter_c_scope(status);
 			status.code += "case ";
-			build_node(match_case.match_value, status);
+			// A `const` is a variable in C, which a `case` can't name.
+			const known = (match_case.match_value as ValueNode).const_int;
+			if (known !== undefined) status.code += `${known}L`;
+			else build_node(match_case.match_value, status);
 			status.code += ":\n";
 			status.code += "{\n";
 			build_block_with_cursor(match_case.branch, nir?.arms[match_case_index]?.branch, status);

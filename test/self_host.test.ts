@@ -424,3 +424,45 @@ pub func main = (Init init) {
 	{ raw: true, alone: true },
 );
 
+// A named case became a C `case`, which takes only a constant.
+batch.test(
+	"a match on a number compares it with constants and variables",
+	`import System
+
+const LOW = 5
+const HIGH = LOW + 2
+
+func name = (int n, out string) => match n {
+	case LOW -> "low"
+	case HIGH -> "high"
+	case _ -> "other"
+}
+
+func show = (int n) {
+	match n {
+		case LOW {
+			Console.write_line("low")
+		}
+		case HIGH {
+			Console.write_line("high")
+		}
+		case _ {
+		}
+	}
+}
+
+func vary = (int n, int m, out int) => match n {
+	case m -> 1
+	case _ -> 2
+}
+
+pub func main = () {
+	Console.write_line("\\{name(5)} \\{name(7)} \\{name(1)}")
+	show(7)
+	Console.write_line("\\{vary(1, 1)} \\{vary(1, 2)}")
+}`,
+	"match_named_cases",
+	"low high other\nhigh\n1 2\n",
+	{ raw: true, alone: true },
+);
+
