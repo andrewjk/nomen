@@ -88,6 +88,8 @@ Item 32 paid for itself at once: its first runs found three ways to read out of 
 | 42  | Turn off one optimizer pass by name, to find the one that broke a program                                                                                   | S    | [RUX](RUX.md)                                       |
 | 43  | An author's message on a constraint, shown when it can't be proved                                                                                          | S    | [MOJO](MOJO.md)                                     |
 | 44  | Definitions, uses and docs by symbol name from the command line                                                                                             | S–M  | [MOONBIT](MOONBIT.md)                               |
+| 53  | A cost report per function: copies, allocations, stack and code size                                                                                        | M    | [BLOOD](BLOOD.md)                                   |
+| 54  | List the functions whose signature, effects or constraints a change altered, ignoring formatting and renames. Shares its comparison with item 37            | S–M  | [BLOOD](BLOOD.md)                                   |
 
 `CompileError.quick_fix` already holds a structured edit, and the language server uses it. Items 9 and 10 mostly give the command line the same data. Thera's study is a caution: it found no efficiency gain over Python or Go from a language designed for agents, so measure before claiming one. [Calor](CALOR.md) is a second caution: its early lead over C# in catching planted bugs disappeared when the study was repeated. [Quod](QUOD.md) measured no gain from its main check either.
 
@@ -104,6 +106,9 @@ Item 32 paid for itself at once: its first runs found three ways to read out of 
 | 45  | Line and branch coverage, using clang's own on the C backend's output                                           | S–M  | [MOONBIT](MOONBIT.md)                               |
 | 46  | Run a test once for every combination of outcomes its fakes can give                                            | S    | [JACQUARD](JACQUARD.md)                             |
 | 47  | Skip a test file that passed and whose inputs haven't changed                                                   | M    | [BLAZE](BLAZE.md), [SILK](SILK.md)                  |
+| 51  | Collect known security bugs from other HTTP servers and parsers, and test the library for each kind             | S–M  | [BLOOD](BLOOD.md)                                   |
+| 55  | Shrink a failing concurrency test to the shortest sequence of events that still fails. Needs item 19 †          | M    | [BLOOD](BLOOD.md)                                   |
+| 56  | Run two versions of a function on the same inputs, and shrink the first difference into a test                  | M    | [BLOOD](BLOOD.md)                                   |
 
 ### Fourth: the language
 
@@ -121,8 +126,9 @@ Item 32 paid for itself at once: its first runs found three ways to read out of 
 | 48  | An explicit form for arithmetic that is meant to wrap, ready before the wrap fix starts rejecting code †                                                                                | S–M  | [RUX](RUX.md)                                     |
 | 49  | Iterators written as functions that yield, with the loop body compiled in                                                                                                               | M–L  | [COPPER](COPPER.md)                               |
 | 50  | Reject a failing exit after a function's first write to `self` or a `ref` parameter, as an optional lint                                                                                | S    | [COPPER](COPPER.md), [MILLIPEDE](MILLIPEDE.md)    |
+| 52  | Match the start of a list and keep the rest as a view, `[a, b, .. rest]`. The match proves the length                                                                                   | M    | [BLOOD](BLOOD.md), [MECH](MECH.md)                |
 
-Item 26 is the most promising answer to the effects question. One function makes the promise and the compiler checks everything below it, so callers have nothing to declare. That avoids the function colouring [ASYNC.md](../ASYNC.md) rejects.
+Item 26 is the most promising answer to the effects question. One function makes the promise and the compiler checks everything below it, so callers have nothing to declare. That avoids the function colouring [ASYNC.md](../ASYNC.md) rejects. Blood's users [ask for it too](BLOOD.md#what-bloods-users-ask-for), along with repeatable task order (19) and coverage (45).
 
 ### Small library pieces
 
@@ -248,6 +254,7 @@ Grouped by what they are mainly about. "Take" is the best idea on each page.
 6. Items 21 and 22, once the prover handles wrap.
 7. Item 24, then named constrained types. **Done.**
 8. A design note for item 26 before anything larger on effects.
+9. Item 51, which needs no language change, then item 52.
 
 ## Keeping this current
 

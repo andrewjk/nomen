@@ -41,7 +41,8 @@ What to take, in order:
 
 As of 2026-12-27, items 3 and 4 are done and the others haven't been started. Items 1 to 4 are
 also in the ranking across all languages in [SUMMARY.md](SUMMARY.md). Smaller
-items are listed [further down](#smaller-things-worth-taking).
+items are listed [further down](#smaller-things-worth-taking). So is
+[what Blood's users ask for](#what-bloods-users-ask-for).
 
 ## Status of Blood
 
@@ -421,6 +422,54 @@ that in mind when anyone proposes inferring more.
   prevents.
 - **`--version`.** `nomen --version` still fails with a stack trace _(ran again at
   `213c5d78c`)_.
+
+## What Blood's users ask for
+
+Kit Langton, who works on Blood, asked users for their
+[favourite, least favourite and missing features](https://x.com/kitlangton/status/2137294726701490280).
+I read 291 of the 383 replies on 2026-12-30. They are users' own accounts, many
+written by their agents, and nothing in them was checked. The numbers in brackets
+are items in [SUMMARY.md](SUMMARY.md).
+
+New ideas, in the order I would take them:
+
+- **Learn from known security bugs (51).** Go through published vulnerabilities in
+  other HTTP servers and parsers, and add a test for each kind. It needs no
+  language change, and `HttpServer`, `Json`, `Url` and the decompressors all read
+  untrusted input.
+- **Match the start of a list and keep the rest as a view (52).** With
+  `[0x1f, 0x8b, flags, .. rest]`, the match proves the length, so parsers for files
+  and network messages need fewer guards. [MECH.md](MECH.md) item 1 covers array
+  patterns and suggests leaving `rest` out of a first version. This request is for
+  parsers, where `rest` is the useful part.
+- **A cost report per function (53).** Copies, allocations, stack and code size.
+  Several people were caught out by costs the source doesn't show.
+- **What changed, for review (54).** List only the functions whose signature,
+  effects or constraints changed, ignoring formatting and local renames. It could
+  share its comparison with the public API check (37).
+- **Shrink a failing concurrency test (55).** Cut it down to the shortest sequence
+  of events that still fails. This needs item 2 first.
+- **Compare two versions of a function (56).** Run both on the same inputs and
+  shrink the first difference into a test. It would also suit our own C and
+  aarch64 backends.
+
+They also say which existing ideas people want:
+
+- A checked "never allocates" promise that shows the offending calls (26). At least
+  three people asked for a form of it.
+- Repeatable task order and simulated time (item 2, 19), among the features praised
+  most.
+- Test coverage (45), and limits on what a dependency can do (item 5).
+
+And they bear on choices Nomen has made:
+
+- **Silent copies** were a repeated complaint. Nomen rejects them for types that own
+  memory, but a struct of plain values is still copied without a mark.
+- **Capturing closures that can't be stored** shaped one person's whole app. Nomen's
+  can be stored.
+- **Compiler memory and disk use** hurt at scale. One user reported a 40 GB peak
+  building 929,000 lines, another a 9.6 GB cache after four days. Both are worth
+  measuring in the self-hosted compiler.
 
 ## Later, if at all
 
