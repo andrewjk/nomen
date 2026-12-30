@@ -253,9 +253,11 @@ function end_of_block_comment(text: string, from: number): number {
 // splitting it into pieces, so reformatting never touches its contents.
 function end_of_string(text: string, from: number): number {
 	for (let i = from + 1; i < text.length; i++) {
-		if (text[i] === "\\" && text[i + 1] === "{") {
-			i = end_of_interpolation(text, i + 1) - 1;
-		} else if (text[i] === '"' && text[i - 1] !== "\\") {
+		if (text[i] === "\\") {
+			// (An escaped character is stepped over: the string in `f("\\\\", "g")`
+			// ends at the quote after its backslash.)
+			i = text[i + 1] === "{" ? end_of_interpolation(text, i + 1) - 1 : i + 1;
+		} else if (text[i] === '"') {
 			return i + 1;
 		}
 	}
