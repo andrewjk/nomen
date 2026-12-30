@@ -60,18 +60,15 @@ function extract_case_tag(match_value: BaseNode, enum_name: string): string | nu
 	return null;
 }
 
-/** Emit the case index (tag value) for a match pattern. Enum-with-data
- *  shorthand ValueNodes would otherwise build a full tag+payload temp, but
- *  the comparison only needs the tag. */
+/** Emit the case index (tag value) for a match pattern. An enum-with-data
+ *  case would otherwise build a full tag+payload temp, but the comparison
+ *  only needs the tag. */
 function emit_pattern_tag(match_value: BaseNode, enum_name: string, status: BuildStatus) {
-	if (match_value.node_type === "value") {
-		const v = match_value as ValueNode;
-		const case_tag = extract_case_tag(v, enum_name);
-		if (case_tag) {
-			const idx = get_enum_case_index(enum_name, case_tag, status);
-			emit_asm(status, `mov x0, #${idx}\n`);
-			return;
-		}
+	const case_tag = extract_case_tag(match_value, enum_name);
+	if (case_tag) {
+		const idx = get_enum_case_index(enum_name, case_tag, status);
+		emit_asm(status, `mov x0, #${idx}\n`);
+		return;
 	}
 	build_node(match_value, status);
 }

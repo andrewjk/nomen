@@ -96,6 +96,26 @@ show(p)
 		"7:45/5/n45 ",
 	);
 
+	// (aarch64 and JS never matched a case without data written this way.)
+	run(
+		"cases named in full",
+		`
+func kind = (Pick p, out int) {
+	return match p {
+		case Pick.none -> 1
+		case Pick.pair(id, b) -> id + b.n
+		case Pick.some(b) -> b.n + 100
+	}
+}
+const some = Pick.some(Node())
+const pair = Pick.pair(7, Node())
+const none = Pick.none
+Console.write("\\{kind(some)} \\{kind(pair)} \\{kind(none)}")
+`,
+		"payload_full_names",
+		"100 7 1",
+	);
+
 	run(
 		"replacing the payload whole",
 		`
