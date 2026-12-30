@@ -52,6 +52,9 @@ export default function build_root_node(root: RootNode, status: BuildStatus): vo
 		stmt(statement, status);
 	}
 
+	for (const text of status.local_structs?.values() ?? []) {
+		for (const line of text.split("\n")) emit(status, line);
+	}
 	const args = main && main.params.length > 0 ? "(__init())" : "()";
 	emit(status, `main${args};`);
 }

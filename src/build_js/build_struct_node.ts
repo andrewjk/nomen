@@ -71,6 +71,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 	status.indent -= 1;
 	emit(status, "}");
 
+	const labels = [init_label(node.name), type_label(node.name)];
 	const methods: string[] = [];
 	// The method table is keyed by source name (trait dispatch): an overloaded
 	// name keeps its first overload there; direct calls use the mangled label.
@@ -79,6 +80,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		if (!func.has_body || func.is_generic) continue;
 		if (func.name.startsWith("#")) continue;
 		emit_method(node, func, status);
+		labels.push(user_method_label(node, func));
 		if (table_names.has(func.name)) continue;
 		table_names.add(func.name);
 		methods.push(`${js_name(func.name)}: ${user_method_label(node, func)}`);
@@ -94,7 +96,24 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		.filter((func) => func.name === "#init" && func.has_body && !func.is_generic)
 		.forEach((func, index) => {
 			emit_method(node, func, status, init_body_label(node.name, index));
+			labels.push(init_body_label(node.name, index));
 		});
+	if (status.indent > 0) publish_local_struct(node.name, [...new Set(labels)], status);
+}
+
+/**
+ * A struct declared in a function is out of reach of module-level code, which is where a
+ * generic made for it goes (`json_decode_into<Item>`). The function hands its struct's
+ * functions to module-level variables of the same names.
+ */
+function publish_local_struct(name: string, labels: string[], status: BuildStatus): void {
+	const setter = `__publish_${init_label(name)}`;
+	emit(status, `${setter}(${labels.join(", ")});`);
+	const values = labels.map((_, i) => `v${i}`);
+	(status.local_structs ??= new Map()).set(
+		setter,
+		`var ${labels.join(", ")};\nfunction ${setter}(${values.join(", ")}) { ${labels.map((l, i) => `${l} = v${i};`).join(" ")} }`,
+	);
 }
 
 /** Emit the methods a trait gives a body: every type that has the trait and

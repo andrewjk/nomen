@@ -91,6 +91,9 @@ export default interface BuildStatus {
 	/** The same for a generic STRUCT declared inside a function body: its
 	 *  instantiations (`Runner_int`), by the template's emission name. */
 	nested_struct_specializations?: Map<string, StructNode[]>;
+	/** Module-level code for each struct declared in a function, by the name of the
+	 *  function that fills it in (publish_local_struct). */
+	local_structs?: Map<string, string>;
 	/** On-demand library lowering: emitted code, pending declarations, and the
 	 *  set of declarations already emitted. */
 	library_code: string;
