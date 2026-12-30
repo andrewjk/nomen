@@ -1,0 +1,20 @@
+// Names that count as a "use", for the unused-function lint. The user's own
+// code is scanned first; the whole tree only when a name isn't used there.
+pub func referenced_names = (int root, int user, out int) {
+	const own = dicts.new()
+	const length = ints.length(user)
+	for i of 0..length {
+		const more = collect_referenced_names(ints.at(user, i), own)
+	}
+	return ints.with(ints.with(ints.with(ints.new(), root), own), 0)
+}
+
+pub func names_reference = (int names, string name, out bool) {
+	if dicts.has(ints.at(names, 1), name) {
+		return true
+	}
+	if ints.at(names, 2) == 0 {
+		ints.set(names, 2, collect_referenced_names(ints.at(names, 0), dicts.new()))
+	}
+	return dicts.has(ints.at(names, 2), name)
+}

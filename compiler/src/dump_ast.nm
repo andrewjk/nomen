@@ -1,0 +1,604 @@
+import System
+
+// The AST as text, for comparing with the TypeScript parser's. One node or type
+// per line, fields in declaration order, defaults left out.
+
+func dump_key = (string name, ref StringBuilder sb) {
+	sb.append_char(' ')
+	sb.append_string_view(name)
+	sb.append_char('=')
+}
+
+func dump_string = (string name, string value, ref StringBuilder sb) {
+	if value != "" {
+		dump_key(name, ref sb)
+		sb.append_string_view(escape(value))
+		sb.append_char(';')
+	}
+}
+
+func dump_bool = (string name, bool value, ref StringBuilder sb) {
+	if value {
+		dump_key(name, ref sb)
+		sb.append_char('1')
+	}
+}
+
+func dump_int = (string name, int value, ref StringBuilder sb) {
+	if value != -1 {
+		dump_key(name, ref sb)
+		sb.append_int(value)
+	}
+}
+
+func dump_strings = (string name, List<string> values, ref StringBuilder sb) {
+	if values.length == 0 {
+		return
+	}
+	dump_key(name, ref sb)
+	for i of 0..values.length {
+		sb.append_string_view(escape(values.at_or_panic(i)))
+		sb.append_char(',')
+	}
+}
+
+func dump_ints = (string name, List<int> values, ref StringBuilder sb) {
+	if values.length == 0 {
+		return
+	}
+	dump_key(name, ref sb)
+	for i of 0..values.length {
+		sb.append_int(values.at_or_panic(i))
+		sb.append_char(',')
+	}
+}
+
+func dump_node_field = (string name, int value, ref StringBuilder sb) {
+	if value != 0 {
+		dump_key(name, ref sb)
+		dump_node(value, ref sb)
+	}
+}
+
+func dump_nodes = (string name, List<int> values, ref StringBuilder sb) {
+	if values.length == 0 {
+		return
+	}
+	dump_key(name, ref sb)
+	for i of 0..values.length {
+		dump_node(values.at_or_panic(i), ref sb)
+	}
+}
+
+func dump_type_field = (string name, int value, ref StringBuilder sb) {
+	if value != 0 {
+		dump_key(name, ref sb)
+		dump_type(value, ref sb)
+	}
+}
+
+func dump_types = (string name, List<int> values, ref StringBuilder sb) {
+	if values.length == 0 {
+		return
+	}
+	dump_key(name, ref sb)
+	for i of 0..values.length {
+		dump_type(values.at_or_panic(i), ref sb)
+	}
+}
+
+func dump_pattern_field = (string name, int value, ref StringBuilder sb) {
+	if value != 0 {
+		dump_key(name, ref sb)
+		dump_pattern(value, ref sb)
+	}
+}
+
+func dump_patterns = (string name, List<int> values, ref StringBuilder sb) {
+	if values.length == 0 {
+		return
+	}
+	dump_key(name, ref sb)
+	for i of 0..values.length {
+		dump_pattern(values.at_or_panic(i), ref sb)
+	}
+}
+
+func dump_type_lists = (string name, List<TypeList> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		sb.append_char('/')
+		dump_types(name, values.at_or_panic(i).items, ref sb)
+	}
+}
+
+func dump_string_lists = (string name, List<StringList> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		sb.append_char('/')
+		dump_strings(name, values.at_or_panic(i).items, ref sb)
+	}
+}
+
+func dump_attribute_values = (string name, List<AttributeValue> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_string("kind", values.at_or_panic(i).kind, ref sb)
+		dump_string("text", values.at_or_panic(i).text, ref sb)
+		dump_int("start", values.at_or_panic(i).start, ref sb)
+	}
+}
+
+func dump_attribute_metas = (string name, List<AttributeMeta> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_string("name", values.at_or_panic(i).name, ref sb)
+		dump_attribute_values("values", values.at_or_panic(i).values, ref sb)
+		dump_int("start", values.at_or_panic(i).start, ref sb)
+	}
+}
+
+func dump_match_cases = (string name, List<MatchCase> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_node_field("match_value", values.at_or_panic(i).match_value, ref sb)
+		dump_node_field("branch", values.at_or_panic(i).branch, ref sb)
+		dump_strings("params", values.at_or_panic(i).params, ref sb)
+		dump_ints("param_starts", values.at_or_panic(i).param_starts, ref sb)
+		dump_pattern_field("pattern", values.at_or_panic(i).pattern, ref sb)
+		dump_node_field("guard", values.at_or_panic(i).guard, ref sb)
+	}
+}
+
+func dump_anon_fields = (string name, List<AnonField> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_string("name", values.at_or_panic(i).name, ref sb)
+		dump_node_field("value", values.at_or_panic(i).value, ref sb)
+		dump_type_field("type", values.at_or_panic(i).type, ref sb)
+	}
+}
+
+func dump_enum_cases = (string name, List<EnumCase> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_string("name", values.at_or_panic(i).name, ref sb)
+		dump_nodes("params", values.at_or_panic(i).params, ref sb)
+		dump_int("start", values.at_or_panic(i).start, ref sb)
+		dump_string("doc", values.at_or_panic(i).doc, ref sb)
+	}
+}
+
+func dump_type_cases = (string name, List<TypeCase> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_string("name", values.at_or_panic(i).name, ref sb)
+		dump_types("types", values.at_or_panic(i).types, ref sb)
+	}
+}
+
+func dump_case_infos = (string name, List<CaseInfo> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_int("start", values.at_or_panic(i).start, ref sb)
+		dump_string("doc", values.at_or_panic(i).doc, ref sb)
+	}
+}
+
+func dump_format_specs = (string name, List<FormatSpec> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_string("align", values.at_or_panic(i).align, ref sb)
+		dump_bool("zero", values.at_or_panic(i).zero, ref sb)
+		dump_int("width", values.at_or_panic(i).width, ref sb)
+		dump_int("precision", values.at_or_panic(i).precision, ref sb)
+		dump_string("base", values.at_or_panic(i).base, ref sb)
+		dump_string("pattern", values.at_or_panic(i).pattern, ref sb)
+		dump_string("text", values.at_or_panic(i).text, ref sb)
+		dump_int("start", values.at_or_panic(i).start, ref sb)
+	}
+}
+
+func dump_pragma_branchs = (string name, List<PragmaBranch> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_node_field("condition", values.at_or_panic(i).condition, ref sb)
+		dump_node_field("block", values.at_or_panic(i).block, ref sb)
+	}
+}
+
+func dump_switch_cases = (string name, List<SwitchCase> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_node_field("condition", values.at_or_panic(i).condition, ref sb)
+		dump_node_field("branch", values.at_or_panic(i).branch, ref sb)
+	}
+}
+
+func dump_pattern_fields = (string name, List<PatternField> values, ref StringBuilder sb) {
+	for i of 0..values.length {
+		dump_key(name, ref sb)
+		dump_string("name", values.at_or_panic(i).name, ref sb)
+		dump_pattern_field("pattern", values.at_or_panic(i).pattern, ref sb)
+	}
+}
+
+func dump_type = (int type_, ref StringBuilder sb) {
+	sb.append("\n<")
+	dump_string("name", ast.type(type_).name, ref sb)
+	dump_string("qualifier", ast.type(type_).qualifier, ref sb)
+	dump_bool("is_static", ast.type(type_).is_static, ref sb)
+	dump_int("start", ast.type(type_).start, ref sb)
+	dump_string("storage_kind", storage_kind_name(ast.type(type_).storage_kind), ref sb)
+	dump_bool("is_ref", ast.type(type_).is_ref, ref sb)
+	dump_bool("is_pointer", ast.type(type_).is_pointer, ref sb)
+	dump_bool("is_const_ref", ast.type(type_).is_const_ref, ref sb)
+	dump_bool("is_result_form", ast.type(type_).is_result_form, ref sb)
+	dump_bool("is_composed_error_set", ast.type(type_).is_composed_error_set, ref sb)
+	dump_node_field("length", ast.type(type_).length, ref sb)
+	dump_bool("is_return_type", ast.type(type_).is_return_type, ref sb)
+	dump_bool("is_nullable", ast.type(type_).is_nullable, ref sb)
+	dump_types("type_args", ast.type(type_).type_args, ref sb)
+	dump_nodes("func_params", ast.type(type_).func_params, ref sb)
+	dump_type_field("func_return_type", ast.type(type_).func_return_type, ref sb)
+	dump_types("tuple_types", ast.type(type_).tuple_types, ref sb)
+	dump_type_field("elem", ast.type(type_).elem, ref sb)
+	dump_bool("view_of_elements", ast.type(type_).view_of_elements, ref sb)
+	dump_bool("is_nullable_array", ast.type(type_).is_nullable_array, ref sb)
+	dump_type_cases("enum_cases", ast.type(type_).enum_cases, ref sb)
+	dump_string("case_enum", ast.type(type_).case_enum, ref sb)
+	dump_string("case_name", ast.type(type_).case_name, ref sb)
+	sb.append_char('>')
+}
+
+func dump_pattern = (int pattern, ref StringBuilder sb) {
+	sb.append("\n{")
+	dump_string("kind", ast.pattern(pattern).kind, ref sb)
+	dump_string("name", ast.pattern(pattern).name, ref sb)
+	dump_int("start", ast.pattern(pattern).start, ref sb)
+	dump_node_field("node", ast.pattern(pattern).node, ref sb)
+	dump_node_field("low", ast.pattern(pattern).low, ref sb)
+	dump_node_field("high", ast.pattern(pattern).high, ref sb)
+	dump_bool("inclusive", ast.pattern(pattern).inclusive, ref sb)
+	dump_node_field("case_node", ast.pattern(pattern).case_node, ref sb)
+	dump_patterns("args", ast.pattern(pattern).args, ref sb)
+	dump_pattern_fields("fields", ast.pattern(pattern).fields, ref sb)
+	dump_patterns("alts", ast.pattern(pattern).alts, ref sb)
+	sb.append_char('}')
+}
+
+pub func dump_node = (int node, ref StringBuilder sb) {
+	sb.append("\n(")
+	sb.append_string_view(node_type_name(ast.node(node).node_type))
+	sb.append_char(' ')
+	sb.append_int(ast.node(node).start)
+	dump_string("doc", ast.node(node).doc, ref sb)
+	dump_bool("is_moved", ast.node(node).is_moved, ref sb)
+	dump_attribute_metas("attrs", ast.node(node).attrs, ref sb)
+	match ast.node(node).node_type {
+		case .access_field {
+			dump_string("name", ast.access_field(node).name, ref sb)
+			dump_type_field("type", ast.access_field(node).type, ref sb)
+			dump_bool("is_destructure", ast.access_field(node).is_destructure, ref sb)
+			dump_int("destructure_index", ast.access_field(node).destructure_index, ref sb)
+			dump_bool("is_destructure_rename", ast.access_field(node).is_destructure_rename, ref sb)
+			dump_bool("destructure_move", ast.access_field(node).destructure_move, ref sb)
+		}
+		case .access_func {
+			dump_string("name", ast.access_func(node).name, ref sb)
+			dump_type_field("type", ast.access_func(node).type, ref sb)
+			dump_nodes("params", ast.access_func(node).params, ref sb)
+			dump_types("type_args", ast.access_func(node).type_args, ref sb)
+			dump_bool("is_static", ast.access_func(node).is_static, ref sb)
+			dump_strings("param_names", ast.access_func(node).param_names, ref sb)
+			dump_ints("ref_param_indices", ast.access_func(node).ref_param_indices, ref sb)
+			dump_ints("move_param_indices", ast.access_func(node).move_param_indices, ref sb)
+			dump_ints("swap_indices", ast.access_func(node).swap_indices, ref sb)
+			dump_nodes("swap_values", ast.access_func(node).swap_values, ref sb)
+			dump_bool("synthesized_access", ast.access_func(node).synthesized_access, ref sb)
+			dump_bool("is_with_slot", ast.access_func(node).is_with_slot, ref sb)
+		}
+		case .access {
+			dump_node_field("target", ast.access(node).target, ref sb)
+			dump_node_field("access", ast.access(node).access, ref sb)
+		}
+		case .anon_struct {
+			dump_anon_fields("fields", ast.anon_struct(node).fields, ref sb)
+			dump_node_field("base", ast.anon_struct(node).base, ref sb)
+			dump_type_field("type", ast.anon_struct(node).type, ref sb)
+		}
+		case .array {
+			dump_nodes("values", ast.array(node).values, ref sb)
+			dump_type_field("type", ast.array(node).type, ref sb)
+		}
+		case .assign {
+			dump_node_field("left_value", ast.assign(node).left_value, ref sb)
+			dump_node_field("right_value", ast.assign(node).right_value, ref sb)
+			dump_string("operator", ast.assign(node).operator, ref sb)
+			dump_node_field("swap_value", ast.assign(node).swap_value, ref sb)
+		}
+		case .async_block {
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+			dump_node_field("timeout", ast.async_block(node).timeout, ref sb)
+			dump_string("nursery_name", ast.async_block(node).nursery_name, ref sb)
+			dump_bool("is_expression", ast.async_block(node).is_expression, ref sb)
+		}
+		case .bitset {
+			dump_string("visibility", visibility_name(ast.bitset(node).visibility), ref sb)
+			dump_string("name", ast.bitset(node).name, ref sb)
+			dump_strings("cases", ast.bitset(node).cases, ref sb)
+			dump_case_infos("case_info", ast.bitset(node).case_info, ref sb)
+			dump_bool("checked", ast.bitset(node).checked, ref sb)
+		}
+		case .branch {
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+			dump_bool("is_early_exit", ast.branch(node).is_early_exit, ref sb)
+		}
+		case .cast {
+			dump_node_field("value", ast.cast(node).value, ref sb)
+			dump_type_field("target_type", ast.cast(node).target_type, ref sb)
+			dump_type_field("type", ast.cast(node).type, ref sb)
+		}
+		case .declare {
+			dump_string("visibility", visibility_name(ast.declaration(node).visibility), ref sb)
+			dump_string("declaration", declaration_name(ast.declaration(node).declaration), ref sb)
+			dump_int("keyword_start", ast.declaration(node).keyword_start, ref sb)
+			dump_string("keyword_text", ast.declaration(node).keyword_text, ref sb)
+			dump_bool("is_readonly", ast.declaration(node).is_readonly, ref sb)
+			dump_bool("is_view_keyword", ast.declaration(node).is_view_keyword, ref sb)
+			dump_bool("is_ref_binding", ast.declaration(node).is_ref_binding, ref sb)
+			dump_string("name", ast.declaration(node).name, ref sb)
+			dump_type_field("type", ast.declaration(node).type, ref sb)
+			dump_node_field("value", ast.declaration(node).value, ref sb)
+			dump_node_field("constraint", ast.declaration(node).constraint, ref sb)
+			dump_int("name_start", ast.declaration(node).name_start, ref sb)
+			dump_string("comptime_name", ast.declaration(node).comptime_name, ref sb)
+			dump_int("type_start", ast.declaration(node).type_start, ref sb)
+			dump_nodes("func_params", ast.declaration(node).func_params, ref sb)
+			dump_type_field("func_return_type", ast.declaration(node).func_return_type, ref sb)
+			dump_node_field("swap_value", ast.declaration(node).swap_value, ref sb)
+		}
+		case .enum_case_decl {
+			dump_string("name", ast.enum_case_decl(node).name, ref sb)
+			dump_string("comptime_name", ast.enum_case_decl(node).comptime_name, ref sb)
+			dump_nodes("params", ast.enum_case_decl(node).params, ref sb)
+		}
+		case .enum {
+			dump_string("visibility", visibility_name(ast.enum(node).visibility), ref sb)
+			dump_string("name", ast.enum(node).name, ref sb)
+			dump_enum_cases("cases", ast.enum(node).cases, ref sb)
+			dump_bool("is_owning", ast.enum(node).is_owning, ref sb)
+			dump_strings("type_params", ast.enum(node).type_params, ref sb)
+			dump_bool("checked", ast.enum(node).checked, ref sb)
+			dump_bool("is_error", ast.enum(node).is_error, ref sb)
+			dump_nodes("member_pragmas", ast.enum(node).member_pragmas, ref sb)
+			dump_string("comptime_name", ast.enum(node).comptime_name, ref sb)
+			dump_nodes("functions", ast.enum(node).functions, ref sb)
+			dump_strings("traits", ast.enum(node).traits, ref sb)
+		}
+		case .extend {
+			dump_string("visibility", visibility_name(ast.extend(node).visibility), ref sb)
+			dump_string("name", ast.extend(node).name, ref sb)
+			dump_string("comptime_name", ast.extend(node).comptime_name, ref sb)
+			dump_nodes("functions", ast.extend(node).functions, ref sb)
+			dump_strings("traits", ast.extend(node).traits, ref sb)
+			dump_type_lists("trait_args", ast.extend(node).trait_args, ref sb)
+		}
+		case .for {
+			dump_node_field("item", ast.for_loop(node).item, ref sb)
+			dump_node_field("list", ast.for_loop(node).list, ref sb)
+			dump_node_field("update", ast.for_loop(node).update, ref sb)
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+			dump_bool("item_is_ref", ast.for_loop(node).item_is_ref, ref sb)
+		}
+		case .func_call {
+			dump_string("name", ast.func_call(node).name, ref sb)
+			dump_string("qualifier", ast.func_call(node).qualifier, ref sb)
+			dump_type_field("type", ast.func_call(node).type, ref sb)
+			dump_nodes("params", ast.func_call(node).params, ref sb)
+			dump_bool("is_static", ast.func_call(node).is_static, ref sb)
+			dump_types("type_args", ast.func_call(node).type_args, ref sb)
+			dump_strings("param_names", ast.func_call(node).param_names, ref sb)
+			dump_ints("ref_param_indices", ast.func_call(node).ref_param_indices, ref sb)
+			dump_ints("move_param_indices", ast.func_call(node).move_param_indices, ref sb)
+			dump_ints("swap_indices", ast.func_call(node).swap_indices, ref sb)
+			dump_nodes("swap_values", ast.func_call(node).swap_values, ref sb)
+			dump_format_specs("format_specs", ast.func_call(node).format_specs, ref sb)
+		}
+		case .func {
+			dump_string("visibility", visibility_name(ast.func(node).visibility), ref sb)
+			dump_string("name", ast.func(node).name, ref sb)
+			dump_type_field("return_type", ast.node(node).return_type, ref sb)
+			dump_nodes("params", ast.func(node).params, ref sb)
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+			dump_bool("has_body", ast.func(node).has_body, ref sb)
+			dump_bool("has_return", ast.node(node).has_return, ref sb)
+			dump_bool("is_arrow_body", ast.func(node).is_arrow_body, ref sb)
+			dump_int("return_type_start", ast.func(node).return_type_start, ref sb)
+			dump_int("params_end", ast.func(node).params_end, ref sb)
+			dump_int("out_end", ast.func(node).out_end, ref sb)
+			dump_bool("out_has_contract", ast.func(node).out_has_contract, ref sb)
+			dump_bool("is_static", ast.func(node).is_static, ref sb)
+			dump_bool("is_inline", ast.func(node).is_inline, ref sb)
+			dump_bool("is_foreign", ast.func(node).is_foreign, ref sb)
+			dump_bool("is_unsafe", ast.func(node).is_unsafe, ref sb)
+			dump_bool("is_closure", ast.func(node).is_closure, ref sb)
+			dump_bool("returns_move", ast.func(node).returns_move, ref sb)
+			dump_bool("returns_borrow", ast.func(node).returns_borrow, ref sb)
+			dump_int("out_start", ast.func(node).out_start, ref sb)
+			dump_int("return_slot_start", ast.func(node).return_slot_start, ref sb)
+			dump_bool("foreign_copies_return", ast.func(node).foreign_copies_return, ref sb)
+			dump_strings("type_params", ast.func(node).type_params, ref sb)
+			dump_string("label_name", ast.func(node).label_name, ref sb)
+			dump_string("comptime_name", ast.func(node).comptime_name, ref sb)
+			dump_node_field("return_constraint", ast.func(node).return_constraint, ref sb)
+			dump_nodes("length_effects", ast.func(node).length_effects, ref sb)
+			dump_bool("returns_result", ast.func(node).returns_result, ref sb)
+			dump_bool("unit_result", ast.func(node).unit_result, ref sb)
+			dump_types("result_error_types", ast.func(node).result_error_types, ref sb)
+		}
+		case .grouped {
+			dump_node_field("value", ast.grouped(node).value, ref sb)
+		}
+		case .if {
+			dump_node_field("condition", ast.if_else(node).condition, ref sb)
+			dump_type_field("return_type", ast.node(node).return_type, ref sb)
+			dump_node_field("if_branch", ast.if_else(node).if_branch, ref sb)
+			dump_node_field("else_branch", ast.if_else(node).else_branch, ref sb)
+			dump_bool("has_return", ast.node(node).has_return, ref sb)
+			dump_string("early_exit_binding", ast.if_else(node).early_exit_binding, ref sb)
+			dump_bool("in_statement_position", ast.if_else(node).in_statement_position, ref sb)
+		}
+		case .import {
+			dump_string("name", ast.import(node).name, ref sb)
+		}
+		case .index {
+			dump_node_field("target", ast.index(node).target, ref sb)
+			dump_node_field("index", ast.index(node).index, ref sb)
+			dump_type_field("type", ast.index(node).type, ref sb)
+		}
+		case .let {
+			dump_node_field("value", ast.let(node).value, ref sb)
+			dump_type_field("type", ast.let(node).type, ref sb)
+			dump_bool("async_yield", ast.let(node).async_yield, ref sb)
+		}
+		case .match {
+			dump_node_field("value", ast.match(node).value, ref sb)
+			dump_match_cases("cases", ast.match(node).cases, ref sb)
+			dump_node_field("else_branch", ast.match(node).else_branch, ref sb)
+			dump_type_field("return_type", ast.node(node).return_type, ref sb)
+			dump_bool("has_return", ast.node(node).has_return, ref sb)
+			dump_bool("from_early_exit", ast.match(node).from_early_exit, ref sb)
+			dump_bool("from_try", ast.match(node).from_try, ref sb)
+			dump_bool("is_statement", ast.match(node).is_statement, ref sb)
+			dump_bool("in_statement_position", ast.match(node).in_statement_position, ref sb)
+		}
+		case .block {
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+			dump_string("with_target_text", ast.block(node).with_target_text, ref sb)
+			dump_int("with_target_start", ast.block(node).with_target_start, ref sb)
+			dump_string("with_binding", ast.block(node).with_binding, ref sb)
+			dump_int("with_binding_start", ast.block(node).with_binding_start, ref sb)
+		}
+		case .null_access {
+			dump_node_field("target", ast.null_access(node).target, ref sb)
+			dump_node_field("access", ast.null_access(node).access, ref sb)
+			dump_type_field("type", ast.null_access(node).type, ref sb)
+		}
+		case .op {
+			dump_string("op", ast.op(node).op, ref sb)
+			dump_node_field("left_value", ast.op(node).left_value, ref sb)
+			dump_bool("moves_left", ast.op(node).moves_left, ref sb)
+			dump_node_field("right_value", ast.op(node).right_value, ref sb)
+			dump_type_field("type", ast.op(node).type, ref sb)
+			dump_bool("unchecked_ok", ast.op(node).unchecked_ok, ref sb)
+			dump_bool("unchecked_from_call", ast.op(node).unchecked_from_call, ref sb)
+			dump_string("early_exit_refusal", ast.op(node).early_exit_refusal, ref sb)
+		}
+		case .panic {
+			dump_string("message", ast.panic(node).message, ref sb)
+		}
+		case .param {
+			dump_string("declaration", declaration_name(ast.param(node).declaration), ref sb)
+			dump_string("name", ast.param(node).name, ref sb)
+			dump_type_field("type", ast.param(node).type, ref sb)
+			dump_node_field("default_value", ast.param(node).default_value, ref sb)
+			dump_node_field("constraint", ast.param(node).constraint, ref sb)
+			dump_int("type_start", ast.param(node).type_start, ref sb)
+			dump_int("name_start", ast.param(node).name_start, ref sb)
+			dump_int("default_value_start", ast.param(node).default_value_start, ref sb)
+			dump_bool("is_self_param", ast.param(node).is_self_param, ref sb)
+			dump_bool("is_ref", ast.param(node).is_ref, ref sb)
+			dump_bool("is_comptime_type", ast.param(node).is_comptime_type, ref sb)
+			dump_bool("is_variadic", ast.param(node).is_variadic, ref sb)
+			dump_strings("field_set", ast.param(node).field_set, ref sb)
+			dump_int("field_set_span_start", ast.param(node).field_set_span_start, ref sb)
+			dump_int("field_set_span_end", ast.param(node).field_set_span_end, ref sb)
+			dump_string("comptime_name", ast.param(node).comptime_name, ref sb)
+			dump_string("comptime_type_template", ast.param(node).comptime_type_template, ref sb)
+			dump_nodes("func_params", ast.param(node).func_params, ref sb)
+			dump_type_field("func_return_type", ast.param(node).func_return_type, ref sb)
+		}
+		case .pragma_error {
+			dump_string("message", ast.pragma_error(node).message, ref sb)
+			dump_node_field("message_expr", ast.pragma_error(node).message_expr, ref sb)
+		}
+		case .pragma_for {
+			dump_string("binding", ast.pragma_for(node).binding, ref sb)
+			dump_node_field("iterable", ast.pragma_for(node).iterable, ref sb)
+			dump_node_field("block", ast.pragma_for(node).block, ref sb)
+		}
+		case .pragma_if {
+			dump_pragma_branchs("branches", ast.pragma_if(node).branches, ref sb)
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+		}
+		case .range {
+			dump_node_field("left_value", ast.range(node).left_value, ref sb)
+			dump_node_field("right_value", ast.range(node).right_value, ref sb)
+			dump_type_field("type", ast.range(node).type, ref sb)
+		}
+		case .raw {
+			dump_string("value", ast.raw(node).value, ref sb)
+			dump_bool("is_c", ast.raw(node).is_c, ref sb)
+			dump_string("scope", ast.raw(node).scope, ref sb)
+		}
+		case .return {
+			dump_node_field("value", ast.return(node).value, ref sb)
+			dump_type_field("type", ast.return(node).type, ref sb)
+		}
+		case .root {
+			dump_nodes("imports", ast.root(node).imports, ref sb)
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+		}
+		case .struct {
+			dump_string("visibility", visibility_name(ast.struct(node).visibility), ref sb)
+			dump_string("name", ast.struct(node).name, ref sb)
+			dump_strings("traits", ast.struct(node).traits, ref sb)
+			dump_type_lists("trait_args", ast.struct(node).trait_args, ref sb)
+			dump_nodes("fields", ast.struct(node).fields, ref sb)
+			dump_nodes("functions", ast.struct(node).functions, ref sb)
+			dump_strings("type_params", ast.struct(node).type_params, ref sb)
+			dump_string_lists("type_param_bounds", ast.struct(node).type_param_bounds, ref sb)
+			dump_bool("is_simple_type", ast.struct(node).is_simple_type, ref sb)
+			dump_bool("is_owning", ast.struct(node).is_owning, ref sb)
+			dump_nodes("member_pragmas", ast.struct(node).member_pragmas, ref sb)
+			dump_string("comptime_name", ast.struct(node).comptime_name, ref sb)
+		}
+		case .switch {
+			dump_switch_cases("cases", ast.switch(node).cases, ref sb)
+			dump_node_field("else_branch", ast.switch(node).else_branch, ref sb)
+			dump_type_field("return_type", ast.node(node).return_type, ref sb)
+			dump_bool("has_return", ast.node(node).has_return, ref sb)
+			dump_bool("is_statement", ast.switch(node).is_statement, ref sb)
+		}
+		case .todo {
+			dump_string("message", ast.todo(node).message, ref sb)
+		}
+		case .trait {
+			dump_string("visibility", visibility_name(ast.trait(node).visibility), ref sb)
+			dump_string("name", ast.trait(node).name, ref sb)
+			dump_nodes("fields", ast.trait(node).fields, ref sb)
+			dump_nodes("functions", ast.trait(node).functions, ref sb)
+			dump_strings("type_params", ast.trait(node).type_params, ref sb)
+			dump_nodes("member_pragmas", ast.trait(node).member_pragmas, ref sb)
+			dump_string("comptime_name", ast.trait(node).comptime_name, ref sb)
+		}
+		case .unsafe {
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+		}
+		case .value {
+			dump_bool("early_exit_transfer", ast.value(node).early_exit_transfer, ref sb)
+			dump_bool("takes_temp", ast.value(node).takes_temp, ref sb)
+			dump_bool("early_exit_copy", ast.value(node).early_exit_copy, ref sb)
+			dump_string("value", ast.value(node).value, ref sb)
+			dump_string("qualifier", ast.value(node).qualifier, ref sb)
+			dump_type_field("type", ast.value(node).type, ref sb)
+			dump_types("type_args", ast.value(node).type_args, ref sb)
+		}
+		case .while {
+			dump_node_field("condition", ast.while_loop(node).condition, ref sb)
+			dump_node_field("update", ast.while_loop(node).update, ref sb)
+			dump_nodes("statements", ast.node(node).statements, ref sb)
+		}
+		case _ {}
+	}
+	sb.append_char(')')
+}

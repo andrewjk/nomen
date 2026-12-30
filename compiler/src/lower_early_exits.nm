@@ -1,0 +1,390 @@
+import System
+
+// Port of src/parse/utils/lower_early_exits.ts: `const v = x ?? return` and
+// its kin become a declaration plus a guard.
+
+pub func is_early_exit_op = (int node, out bool) {
+	if !is_op(node, "??") && !is_op(node, "!!") {
+		return false
+	}
+	const right = ast.op(node).right_value
+	return ast.node(right).node_type == .branch && ast.branch(right).is_early_exit
+}
+
+pub func lower_early_exits = (int node, ref ParseStatus status) {
+	if is_block_node(node) {
+		lower_statements(node, ref status)
+	}
+	const children = child_nodes(node)
+	for i of 0..children.length {
+		lower_early_exits(children.at_or_panic(i), ref status)
+	}
+}
+
+func insert_statements = (int block, int at, List<int> nodes) {
+	const old = ast.node(block).statements.copy()
+	var made = List<int>()
+	for i of 0..old.length {
+		if i == at {
+			push_all(ref made, nodes)
+		}
+		made.push(old.at_or_panic(i))
+	}
+	if at >= old.length {
+		push_all(ref made, nodes)
+	}
+	ast.node(block).statements = mv made
+}
+
+func exit_keyword = (int exit, mv out string) {
+	if ast.node(exit).statements.length == 0 {
+		return "return"
+	}
+	return node_type_name(ast.node(ast.node(exit).statements.at_or_panic(0)).node_type).copy()
+}
+
+func report_unnamed = (ref ParseStatus status, string op, int exit, int start) {
+	add_error(
+		ref status,
+		"needs_named_binding",
+		"'\{op} \{exit_keyword(exit)}' needs a named binding",
+		start,
+	)
+}
+
+func new_null_test = (int start, string name, out int) {
+	const left = new_value(start, name)
+	const right = new_value(start, "null")
+	return ast.new_op(start, "==", left, right)
+}
+
+/** `if name == null { exit }` **/
+func new_null_guard = (int start, string name, int exit, out int) {
+	const guard = ast.new_if_else(start, new_null_test(start, name), exit, 0)
+	ast.if_else(guard).early_exit_binding = name.copy()
+	return guard
+}
+
+/** `match name { case .fail { exit } case _ {} }` **/
+func new_fail_match = (int start, string name, int exit, out int) {
+	const node = ast.new_match(start, new_value(start, name))
+	var arm = MatchCase()
+	arm.match_value = new_value(start, ".fail")
+	arm.branch = exit
+	ast.match(node).cases.push(mv arm)
+	const else_branch = ast.new_branch(start)
+	ast.match(node).else_branch = else_branch
+	ast.match(node).from_early_exit = true
+	return node
+}
+
+/** `name !! 0`, whose failure was dealt with already. **/
+func new_unwrap = (int start, string name, int source, out int) {
+	const left = new_value(start, name)
+	const right = new_value(start, "0")
+	const unwrap = ast.new_op(start, "!!", left, right)
+	ast.op(unwrap).unchecked_ok = true
+	ast.op(unwrap).unchecked_from_call = is_call_node(source)
+	return unwrap
+}
+
+func nullable_copy = (int type_, out int) {
+	const made = clone_type(type_)
+	// The original's clone here is the checker's, which drops the position
+	ast.type(made).start = -1
+	if ast.type(made).is_array() {
+		ast.type(made).is_nullable_array = true
+	} else {
+		ast.type(made).is_nullable = true
+	}
+	return made
+}
+
+func lower_statements = (int block, ref ParseStatus status) {
+	var i = 0
+	while i < ast.node(block).statements.length; i += 1 {
+		const stmt = ast.node(block).statements.at_or_panic(i)
+		const value = if ast.node(stmt).node_type == .declare -> ast.declaration(stmt).value else -> 0
+		switch {
+			case is_chain_exit(value) {
+				i += lower_chain_exit(block, i, ref status)
+			}
+			case is_early_exit_op(value) {
+				i += lower_whole_init(block, i, ref status)
+			}
+			case _ {
+				i += hoist_nested_exits(block, i, ref status)
+			}
+		}
+	}
+}
+
+/** A declaration whose whole value is an early exit. Gives how many statements it added. **/
+func lower_whole_init = (int block, int i, ref ParseStatus status, out int) {
+	const decl = ast.node(block).statements.at_or_panic(i)
+	const op = ast.declaration(decl).value
+	const start = ast.node(op).start
+	const exit = ast.op(op).right_value
+	const source = ast.op(op).left_value
+	const name = ast.declaration(decl).name.copy()
+	if name == "" {
+		report_unnamed(ref status, ast.op(op).op, exit, start)
+		return 0
+	}
+	var added = List<int>()
+	if is_op(op, "??") {
+		ast.declaration(decl).value = source
+		if ast.type(ast.declaration(decl).type).name != "" {
+			const type_ = nullable_copy(ast.declaration(decl).type)
+			ast.declaration(decl).type = type_
+		}
+		added.push(new_null_guard(start, name, exit))
+		insert_statements(block, i + 1, added)
+		return 1
+	}
+	const temp = "__r_\{status.exit_counter}"
+	status.exit_counter += 1
+	const visibility = ast.declaration(decl).visibility
+	const no_type = ast.new_type("")
+	const at = ast.node(decl).start
+	added.push(ast.new_declaration(at, visibility, .const, temp.copy(), no_type, source))
+	added.push(new_fail_match(start, temp, exit))
+	const unwrap = new_unwrap(start, temp, source)
+	ast.declaration(decl).value = unwrap
+	insert_statements(block, i, added)
+	return 2
+}
+
+/** `a ?? b ?? return`: the exit sits at the end of a longer `??` chain. **/
+func is_chain_exit = (int value, out bool) {
+	if !is_op(value, "??") || is_early_exit_op(value) {
+		return false
+	}
+	var node = value
+	while is_op(node, "??") && !is_early_exit_op(node) {
+		node = ast.op(node).right_value
+	}
+	return is_early_exit_op(node)
+}
+
+func mark_exit_copy = (int node, out int) {
+	if ast.node(node).node_type == .value {
+		ast.value(node).early_exit_copy = true
+	}
+	return node
+}
+
+func lower_chain_exit = (int block, int i, ref ParseStatus status, out int) {
+	const decl = ast.node(block).statements.at_or_panic(i)
+	var node = ast.declaration(decl).value
+	const start = ast.node(node).start
+	var operands = List<int>()
+	while is_op(node, "??") && !is_early_exit_op(node) {
+		operands.push(ast.op(node).left_value)
+		node = ast.op(node).right_value
+	}
+	operands.push(ast.op(node).left_value)
+	const exit = ast.op(node).right_value
+	if ast.declaration(decl).name == "" {
+		report_unnamed(ref status, "??", exit, start)
+		return 0
+	}
+	const temp = "__c_\{status.exit_counter}"
+	status.exit_counter += 1
+	const decl_type = ast.declaration(decl).type
+	const typed = ast.type(decl_type).name != ""
+	const temp_type = if typed -> nullable_copy(decl_type) else -> ast.new_type("")
+	const first = mark_exit_copy(operands.at_or_panic(0))
+	var added = List<int>()
+	added.push(ast.new_declaration(start, .private, .var, temp.copy(), temp_type, first))
+	for k of 1..operands.length {
+		const operand = mark_exit_copy(operands.at_or_panic(k))
+		const at = ast.node(operand).start
+		const assign = ast.new_assign(at, new_value(start, temp), operand, "")
+		const branch = ast.new_branch(start)
+		add_statement(branch, assign)
+		added.push(ast.new_if_else(start, new_null_test(start, temp), branch, 0))
+	}
+	added.push(new_null_guard(start, temp, exit))
+	const read = new_value(start, temp)
+	ast.value(read).early_exit_transfer = true
+	ast.declaration(decl).value = read
+	insert_statements(block, i, added)
+	return added.length
+}
+
+func is_hoist_root = (int node, out bool) {
+	return match ast.node(node).node_type {
+		case .assign, .declare, .return, .access, .func_call, .if, .switch, .match -> true
+		case _ -> false
+	}
+}
+
+func refuse_loop_header = (int node) {
+	if is_early_exit_op(node) {
+		ast.op(node).early_exit_refusal = "a loop header runs per iteration"
+	}
+	if ast.node(node).node_type == .branch || ast.node(node).node_type == .func {
+		return
+	}
+	const children = child_nodes(node)
+	for i of 0..children.length {
+		refuse_loop_header(children.at_or_panic(i))
+	}
+}
+
+/** Move the early exits inside statement `i` out before it. **/
+func hoist_nested_exits = (int block, int i, ref ParseStatus status, out int) {
+	const stmt = ast.node(block).statements.at_or_panic(i)
+	if !is_hoist_root(stmt) {
+		if ast.node(stmt).node_type == .for || ast.node(stmt).node_type == .while {
+			const children = child_nodes(stmt)
+			for k of 0..children.length {
+				refuse_loop_header(children.at_or_panic(k))
+			}
+		}
+		return 0
+	}
+	var inserted = 0
+	while true {
+		const found = find_hoistable_exit(stmt)
+		if found.op == 0 {
+			return inserted
+		}
+		const op = found.op
+		const start = ast.node(op).start
+		const exit = ast.op(op).right_value
+		const source = ast.op(op).left_value
+		const coalesces = is_op(op, "??")
+		const temp = if coalesces -> "__e_\{status.exit_counter}" else -> "__r_\{status.exit_counter}"
+		status.exit_counter += 1
+		var hoisted = List<int>()
+		const no_type = ast.new_type("")
+		hoisted.push(ast.new_declaration(start, .private, .const, temp.copy(), no_type, source))
+		var replacement = 0
+		if coalesces {
+			hoisted.push(new_null_guard(start, temp, exit))
+			replacement = new_value(start, temp)
+			ast.value(replacement).early_exit_transfer = ast.node(stmt).node_type == .assign &&
+				ast.assign(stmt).right_value == op &&
+				ast.assign(stmt).operator == ""
+		} else {
+			hoisted.push(new_fail_match(start, temp, exit))
+			replacement = new_unwrap(start, temp, source)
+		}
+		ast.node(replacement).is_moved = ast.node(op).is_moved
+		if !replace_child(found.parent, op, replacement) {
+			return inserted
+		}
+		insert_statements(block, i + inserted, hoisted)
+		inserted += hoisted.length
+	}
+	return inserted
+}
+
+/** An early exit inside a statement; `op` is 0 when there is none to hoist. **/
+mv struct FoundExit {
+	var op = 0
+	var parent = 0
+	var refused = false
+	/** The nodes from the statement down to the exit's parent. **/
+	mv path = List<int>()
+}
+
+/** Whether `node` evaluates `child` only sometimes, or more than once. **/
+func is_conditional_edge = (int node, int child, out bool) {
+	return match ast.node(node).node_type {
+		case .op -> (is_op(node, "&&") || is_op(node, "||") || is_op(node, "??") || is_op(node, "!!")) && ast.op(node).right_value == child
+		case .null_access, .for, .while -> true
+		case _ -> false
+	}
+}
+
+func is_lazy_path = (List<int> path, int node, out bool) {
+	for i of 0..path.length {
+		const child = if i + 1 < path.length -> path.at_or_panic(i + 1) else -> node
+		if is_conditional_edge(path.at_or_panic(i), child) {
+			return true
+		}
+	}
+	return false
+}
+
+/** Sort by position, keeping the order of nodes at the same one. **/
+func sort_by_start = (ref List<int> nodes) {
+	for i of 1..nodes.length {
+		const node = nodes.at_or_panic(i)
+		const start = ast.node(node).start
+		var at = i
+		while at > 0 && ast.node(nodes.at_or_panic(at - 1)).start > start; at -= 1 {
+			nodes.set_or_panic(at, nodes.at_or_panic(at - 1))
+		}
+		nodes.set_or_panic(at, node)
+	}
+}
+
+func find_exit = (int node, int stmt, ref List<int> path, ref FoundExit found) {
+	if found.op != 0 || found.refused {
+		return
+	}
+	if is_early_exit_op(node) {
+		const discarded = path.length == 0
+		if discarded || is_lazy_path(path, node) {
+			ast.op(node).early_exit_refusal = if discarded -> "its value is discarded" else -> "it is evaluated only conditionally"
+			found.refused = true
+			return
+		}
+		found.op = node
+		found.parent = path.at_or_panic(path.length - 1)
+		found.path = path.copy()
+		return
+	}
+	if node != stmt {
+		match ast.node(node).node_type {
+			case .branch, .block, .func, .async_block {
+				return
+			}
+			case _ {}
+		}
+	}
+	var children = child_nodes(node)
+	sort_by_start(ref children)
+	path.push(node)
+	for i of 0..children.length {
+		find_exit(children.at_or_panic(i), stmt, ref path, ref found)
+	}
+	path.pop()
+}
+
+/** Whether a call that isn't an ancestor of the exit runs before it. **/
+func has_earlier_call = (int node, int stmt, FoundExit found, out bool) {
+	if node == found.op {
+		return false
+	}
+	const type_ = ast.node(node).node_type
+	const is_call = type_ == .func_call || type_ == .access_func
+	if is_call && ast.node(node).start < ast.node(found.op).start && !found.path.contains(node) {
+		return true
+	}
+	if node != stmt && (type_ == .func || type_ == .branch) {
+		return false
+	}
+	const children = child_nodes(node)
+	for i of 0..children.length {
+		if has_earlier_call(children.at_or_panic(i), stmt, found) {
+			return true
+		}
+	}
+	return false
+}
+
+func find_hoistable_exit = (int stmt, mv out FoundExit) {
+	var found = FoundExit()
+	var path = List<int>()
+	find_exit(stmt, stmt, ref path, ref found)
+	if found.op != 0 && has_earlier_call(stmt, stmt, found) {
+		ast.op(found.op).early_exit_refusal = "another call in the statement runs before it"
+		found.op = 0
+	}
+	return found
+}

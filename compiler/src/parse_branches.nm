@@ -1,0 +1,562 @@
+import System
+
+// Port of src/parse/parse_if_else.ts, parse_match.ts, parse_switch.ts and
+// parse_panic_or_todo.ts. The original repeats the branch parser in all three;
+// here it is `parse_branch`.
+
+/** A branch: `{ ... }` or `-> value`. Gives 0 when there is neither. **/
+func parse_branch = (ref ParseStatus status, out int) {
+	const fat_arrow = current_is(status, "=>")
+	if fat_arrow {
+		report_fat_arrow(ref status)
+	}
+	const let_start = current_is(status, "let")
+	if let_start {
+		add_error(
+			ref status,
+			"let_yields_block",
+			"'let' yields a block branch — use '->' for a one-line branch value",
+			get_index(ref status),
+		)
+		accept("let", ref status)
+	}
+	if fat_arrow || let_start || accept("->", ref status) {
+		const branch_start = get_index(ref status)
+		const value = parse_arm_value(ref status)
+		const branch = ast.new_branch(branch_start)
+		const at = ast.node(value).start
+		const yielded = ast.new_let(at, value)
+		add_statement(branch, yielded)
+		return branch
+	}
+	if !expect("{", ref status) {
+		return 0
+	}
+	const branch = ast.new_branch(get_index(ref status))
+	parse_body(branch, ref status)
+	return branch
+}
+
+func report_fat_arrow = (ref ParseStatus status) {
+	add_error(
+		ref status,
+		"arrow_introduces_lambda",
+		"'=>' introduces a lambda — use '->' for a one-line branch value, or 'return' for a function return",
+		get_index(ref status),
+	)
+	accept("=>", ref status)
+}
+
+/** The statements of `node` and its closing brace. **/
+pub func parse_body = (int node, ref ParseStatus status) {
+	status.stack.push(node)
+	parse_statement(ref status)
+	expect("}", ref status)
+	status.stack.pop()
+}
+
+pub func parse_if_else = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	accept("if", ref status)
+	const condition = parse_expression(ref status, true)
+	const if_else = ast.new_if_else(start, condition, 0, 0)
+	status.stack.push(if_else)
+	const if_branch = parse_branch(ref status)
+	ast.if_else(if_else).if_branch = if_branch
+	var said_else_if = false
+	while accept("else", ref status) {
+		const chained = current_is(status, "if")
+		if chained {
+			if !said_else_if {
+				add_error(
+					ref status,
+					"else_if_not_supported",
+					"'else if' isn't supported — use a 'switch' for chained conditions",
+					get_index(ref status),
+				)
+				said_else_if = true
+			}
+			accept("if", ref status)
+			parse_expression(ref status, true)
+		}
+		const branch = parse_branch(ref status)
+		if ast.if_else(if_else).else_branch == 0 {
+			ast.if_else(if_else).else_branch = branch
+		}
+		if !chained {
+			break
+		}
+	}
+	status.stack.pop()
+	return if_else
+}
+
+/** The branch of a `case _` arm; `existing` is the catch-all there already was. **/
+func parse_catch_all = (ref ParseStatus status, int existing, out int) {
+	const start = get_index(ref status)
+	accept("_", ref status)
+	const branch = parse_branch(ref status)
+	if existing != 0 {
+		add_error(ref status, "duplicate_catch_all_arm", "Only one 'case _' arm is allowed", start)
+	}
+	if current_is(status, "case") {
+		add_error(
+			ref status,
+			"catch_all_not_last",
+			"'case _' must be the last arm",
+			get_index(ref status),
+		)
+	}
+	return if existing != 0 -> existing else -> branch
+}
+
+pub func parse_match = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	accept("match", ref status)
+	const value = parse_expression(ref status, true)
+	expect("{", ref status)
+	const match_node = ast.new_match(start, value)
+	status.stack.push(match_node)
+	while accept("case", ref status) {
+		if current_is(status, "_") && !next_is(status, "&&") {
+			const else_branch = parse_catch_all(ref status, ast.match(match_node).else_branch)
+			ast.match(match_node).else_branch = else_branch
+			continue
+		}
+		var arm = parse_match_arm_pattern(ref status)
+		arm.branch = parse_branch(ref status)
+		if arm.branch != 0 {
+			ast.match(match_node).cases.push(mv arm)
+		}
+	}
+	if current_is(status, "else") {
+		add_error(
+			ref status,
+			"else_in_match",
+			"'else' is not a match arm — the catch-all is 'case _ -> ...'",
+			get_index(ref status),
+		)
+	}
+	expect("}", ref status)
+	status.stack.pop()
+	if current_is(status, "else") {
+		add_error(
+			ref status,
+			"match_else_outside_braces",
+			"match arms live inside the braces — the catch-all is 'case _ -> ...'",
+			get_index(ref status),
+		)
+		accept("else", ref status)
+		parse_branch(ref status)
+	}
+	return match_node
+}
+
+pub func parse_try = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	accept("try", ref status)
+	const value = parse_expression(ref status, true)
+	if !accept("catch", ref status) {
+		add_error(
+			ref status,
+			"try_needs_catch",
+			"'try' needs a 'catch' block after the expression",
+			get_index(ref status),
+		)
+	}
+	expect("{", ref status)
+	const match_node = ast.new_match(start, value)
+	ast.match(match_node).from_try = true
+	status.stack.push(match_node)
+	while accept("case", ref status) {
+		if current_is(status, "_") {
+			const else_branch = parse_catch_all(ref status, ast.match(match_node).else_branch)
+			ast.match(match_node).else_branch = else_branch
+			continue
+		}
+		var arm = parse_match_case_pattern(ref status)
+		arm.branch = parse_branch(ref status)
+		if arm.branch != 0 {
+			ast.match(match_node).cases.push(mv arm)
+		}
+	}
+	expect("}", ref status)
+	status.stack.pop()
+	return match_node
+}
+
+pub func parse_switch = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	accept("switch", ref status)
+	expect("{", ref status)
+	const switch_node = ast.new_switch(start)
+	status.stack.push(switch_node)
+	while accept("case", ref status) {
+		if current_is(status, "_") {
+			const else_branch = parse_catch_all(ref status, ast.switch(switch_node).else_branch)
+			ast.switch(switch_node).else_branch = else_branch
+			continue
+		}
+		var arm = SwitchCase()
+		arm.condition = parse_expression(ref status, true)
+		arm.branch = parse_branch(ref status)
+		if arm.branch != 0 {
+			ast.switch(switch_node).cases.push(mv arm)
+		}
+	}
+	if current_is(status, "else") {
+		add_error(
+			ref status,
+			"else_in_switch",
+			"'else' is not a switch arm — the catch-all is 'case _ -> ...'",
+			get_index(ref status),
+		)
+	}
+	expect("}", ref status)
+	status.stack.pop()
+	if current_is(status, "else") {
+		add_error(
+			ref status,
+			"switch_else_outside_braces",
+			"switch arms live inside the braces — the catch-all is 'case _ -> ...'",
+			get_index(ref status),
+		)
+		accept("else", ref status)
+		parse_branch(ref status)
+	}
+	return switch_node
+}
+
+// Match patterns. An arm is a `MatchCase` whose branch isn't parsed yet.
+
+func new_dot_value = (int start, string name, out int) => new_value(start, ".\{name}")
+
+/** `Enum.case` as an access of `Enum`. **/
+func new_enum_access = (int start, string enum_name, string case_name, out int) {
+	const target = new_value(start, enum_name)
+	const field = ast.new_access_field(start, case_name.copy(), 0)
+	return ast.new_access(start, target, field)
+}
+
+func parse_match_case_pattern = (ref ParseStatus status, mv out MatchCase) {
+	const start = get_index(ref status)
+	var arm = MatchCase()
+	const first = peek_current(status)
+	switch {
+		case first == "." {
+			accept(".", ref status)
+			arm.match_value = new_dot_value(start, consume(ref status))
+		}
+		case starts_uppercase(first) && next_is(status, ".") {
+			const enum_name = consume(ref status)
+			accept(".", ref status)
+			arm.match_value = new_enum_access(start, enum_name, consume(ref status))
+		}
+		case starts_uppercase(first) && next_is(status, "(") {
+			arm.match_value = new_value(start, consume(ref status))
+		}
+		case _ {
+			arm.match_value = parse_expression(ref status, true)
+		}
+	}
+	if accept("(", ref status) {
+		if !current_is(status, ")") {
+			arm.param_starts.push(get_index(ref status))
+			arm.params.push(consume_name(ref status))
+			while accept(",", ref status) {
+				arm.param_starts.push(get_index(ref status))
+				arm.params.push(consume_name(ref status))
+			}
+		}
+		expect(")", ref status)
+	}
+	return arm
+}
+
+/** One alternative of an arm. `legacy` is set when it needs no pattern node. **/
+mv struct TopAlt {
+	var pattern = 0
+	var has_legacy = false
+	mv legacy = MatchCase()
+}
+
+func parse_match_arm_pattern = (ref ParseStatus status, mv out MatchCase) {
+	const start = get_index(ref status)
+	const first = parse_top_alt(ref status)
+	var alts = List<int>()
+	alts.push(first.pattern)
+	while accept(",", ref status) {
+		const alt = parse_top_alt(ref status)
+		alts.push(alt.pattern)
+	}
+	var guard = 0
+	if accept("&&", ref status) {
+		guard = parse_expression(ref status, false)
+	}
+	var arm = MatchCase()
+	if alts.length == 1 && guard == 0 && first.has_legacy {
+		arm.match_value = first.legacy.match_value
+		arm.params = first.legacy.params.copy()
+		arm.param_starts = first.legacy.param_starts.copy()
+		return arm
+	}
+	arm.guard = guard
+	const is_case = ast.pattern(first.pattern).kind == "case"
+	arm.match_value = if is_case -> ast.pattern(first.pattern).case_node else -> new_value(start, "_")
+	arm.pattern = first.pattern
+	if alts.length > 1 {
+		arm.pattern = ast.new_pattern("or", start)
+		ast.pattern(arm.pattern).alts = mv alts
+	}
+	return arm
+}
+
+func pattern_ends = (ParseStatus status, out bool) {
+	return match peek_current(status) {
+		case ",", "&&", "->", "{", "=>", "let", ")", "]" -> true
+		case _ -> false
+	}
+}
+
+func is_literal_token = (string token, out bool) {
+	const first = char_at(token, 0)
+	const digit = if first == '+' || first == '-' -> char_at(token, 1) else -> first
+	return digit.is_digit() ||
+		token == "true" ||
+		token == "false" ||
+		token == "null" ||
+		(token.length > 1 && (is_quoted(token, '"') || is_quoted(token, '\'')))
+}
+
+func new_value_pattern = (int start, int node, out int) {
+	const pattern = ast.new_pattern("value", start)
+	ast.pattern(pattern).node = node
+	return pattern
+}
+
+func new_range_pattern = (int start, int low, int high, bool inclusive, out int) {
+	const pattern = ast.new_pattern("range", start)
+	ast.pattern(pattern).low = low
+	ast.pattern(pattern).high = high
+	ast.pattern(pattern).inclusive = inclusive
+	return pattern
+}
+
+func new_bind_pattern = (int start, string name, out int) {
+	const pattern = ast.new_pattern("bind", start)
+	ast.pattern(pattern).name = name.copy()
+	return pattern
+}
+
+/** The plain form of a case pattern whose arguments are all names or `_`. **/
+func simple_case = (int pattern, ref TopAlt alt) {
+	const args = ast.pattern(pattern).args.copy()
+	for i of 0..args.length {
+		const arg = args.at_or_panic(i)
+		const binds = ast.pattern(arg).kind == "bind"
+		if !binds && ast.pattern(arg).kind != "wild" {
+			return
+		}
+		alt.legacy.params.push(if binds -> ast.pattern(arg).name.copy() else -> "_")
+		alt.legacy.param_starts.push(ast.pattern(arg).start)
+	}
+	alt.legacy.match_value = ast.pattern(pattern).case_node
+	alt.has_legacy = true
+}
+
+func value_alt = (int start, int value, mv out TopAlt) {
+	var alt = TopAlt()
+	alt.pattern = new_value_pattern(start, value)
+	alt.legacy.match_value = value
+	alt.has_legacy = true
+	return alt
+}
+
+func parse_top_alt = (ref ParseStatus status, mv out TopAlt) {
+	const start = get_index(ref status)
+	var alt = TopAlt()
+	const first = peek_current(status)
+	if first == "_" {
+		accept("_", ref status)
+		alt.pattern = ast.new_pattern("wild", start)
+		return alt
+	}
+	if first == "." || (starts_uppercase(first) && next_is(status, ".")) {
+		alt.pattern = parse_case_pattern(ref status)
+		simple_case(alt.pattern, ref alt)
+		return alt
+	}
+	if starts_uppercase(first) && next_is(status, "(") {
+		alt.legacy = parse_match_case_pattern(ref status)
+		alt.has_legacy = true
+		alt.pattern = new_value_pattern(start, alt.legacy.match_value)
+		return alt
+	}
+	if first == "[" {
+		alt.pattern = parse_struct_pattern(ref status)
+		return alt
+	}
+	const saved = status.i
+	const low = parse_literal_or_name(ref status)
+	if low != 0 {
+		const inclusive = current_is(status, "..=")
+		if inclusive || current_is(status, "..") {
+			skip(ref status)
+			const high = parse_literal_or_name(ref status)
+			if high != 0 && pattern_ends(status) {
+				alt.pattern = new_range_pattern(start, low, high, inclusive)
+				return alt
+			}
+		} else {
+			if pattern_ends(status) {
+				return value_alt(start, low)
+			}
+		}
+	}
+	status.i = saved
+	const value = parse_expression(ref status, true)
+	if ast.node(value).node_type == .range {
+		const range_low = ast.range(value).left_value
+		alt.pattern = new_range_pattern(start, range_low, ast.range(value).right_value, false)
+		return alt
+	}
+	return value_alt(start, value)
+}
+
+/** 0 when there is neither here. **/
+func parse_literal_or_name = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	const token = peek_current(status)
+	if token == "-" && char_at(peek_next(status), 0).is_digit() {
+		skip(ref status)
+		return new_value(start, "-\{consume(ref status)}")
+	}
+	if is_literal_token(token) || (is_identifier(token) && token != "_") {
+		if next_is(status, ".") || next_is(status, "(") || next_is(status, "::") {
+			return 0
+		}
+		return new_value(start, consume(ref status))
+	}
+	return 0
+}
+
+func parse_case_pattern = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	const pattern = ast.new_pattern("case", start)
+	var name = ""
+	var case_node = 0
+	if accept(".", ref status) {
+		name = consume(ref status)
+		case_node = new_dot_value(start, name)
+	} else {
+		const enum_name = consume(ref status)
+		accept(".", ref status)
+		name = consume(ref status)
+		case_node = new_enum_access(start, enum_name, name)
+	}
+	ast.pattern(pattern).name = mv name
+	ast.pattern(pattern).case_node = case_node
+	if accept("(", ref status) {
+		ast.pattern(pattern).has_args = true
+		if !current_is(status, ")") {
+			var args = List<int>()
+			args.push(parse_sub_pattern(ref status))
+			while accept(",", ref status) {
+				args.push(parse_sub_pattern(ref status))
+			}
+			ast.pattern(pattern).args = mv args
+		}
+		expect(")", ref status)
+	}
+	return pattern
+}
+
+func parse_struct_pattern = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	expect("[", ref status)
+	var fields = List<PatternField>()
+	var more = !current_is(status, "]")
+	while more {
+		const field_start = get_index(ref status)
+		var field = PatternField()
+		field.name = consume_name(ref status)
+		field.pattern = if accept("=", ref status) -> parse_sub_pattern(ref status) else -> new_bind_pattern(field_start, field.name)
+		fields.push(mv field)
+		more = accept(",", ref status)
+	}
+	expect("]", ref status)
+	const pattern = ast.new_pattern("struct", start)
+	ast.pattern(pattern).fields = mv fields
+	return pattern
+}
+
+func parse_sub_pattern = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	const first = peek_current(status)
+	if first == "_" {
+		accept("_", ref status)
+		return ast.new_pattern("wild", start)
+	}
+	if first == "." || (starts_uppercase(first) && next_is(status, ".")) {
+		return parse_case_pattern(ref status)
+	}
+	if first == "[" {
+		return parse_struct_pattern(ref status)
+	}
+	if is_identifier(first) && !starts_uppercase(first) && !is_literal_token(first) {
+		skip(ref status)
+		return new_bind_pattern(start, first)
+	}
+	const low = parse_literal_or_name(ref status)
+	if low == 0 {
+		add_error(ref status, "expected_pattern", "Expected a pattern", start)
+		skip(ref status)
+		return ast.new_pattern("wild", start)
+	}
+	const inclusive = current_is(status, "..=")
+	if inclusive || current_is(status, "..") {
+		skip(ref status)
+		const high = parse_literal_or_name(ref status)
+		if high != 0 {
+			return new_range_pattern(start, low, high, inclusive)
+		}
+		add_error(
+			ref status,
+			"expected_end_range",
+			"Expected the end of the range pattern",
+			get_index(ref status),
+		)
+	}
+	return new_value_pattern(start, low)
+}
+
+pub func parse_panic_or_todo = (string name, ref ParseStatus status) {
+	const is_panic = name == "panic"
+	const node_start = get_index(ref status)
+	accept(name, ref status)
+	const open_start = get_index(ref status)
+	if !accept("(", ref status) {
+		add_error(ref status, "expected_open_paren", "Expected ( after \{name}", open_start)
+	}
+	const message_start = get_index(ref status)
+	var message = ""
+	if is_quoted(peek_current(status), '"') {
+		const token = consume(ref status)
+		message = token.substring(1, token.length - 1)
+	} else {
+		add_error(ref status, "expected_message", "Expected a \{name} message", message_start)
+	}
+	const close_start = get_index(ref status)
+	if !accept(")", ref status) {
+		add_error(ref status, "expected_close_paren", "Expected ) after \{name} message", close_start)
+	}
+	const node = if is_panic -> ast.new_panic(node_start, mv message) else -> ast.new_todo(node_start, mv message)
+	add_to_parent(node, if is_panic -> "Panic statement" else -> "Todo statement", ref status)
+	for back of 1..status.stack.length + 1 {
+		const returning = status.stack.at_or_panic(status.stack.length - back)
+		if is_returning_node(returning) {
+			ast.node(returning).has_return = true
+			break
+		}
+	}
+}

@@ -1,0 +1,329 @@
+import System
+
+// Port of src/parse/parse_string_interpolation.ts.
+
+/** What reading a format spec one way gave: a spec, or why not. **/
+mv struct SpecResult {
+	mv spec = FormatSpec()
+	var ok = false
+	mv problem = ""
+	/** Whether the text might still be a digit pattern. **/
+	var structural = false
+}
+
+func spec_failure = (string text, string message, bool structural, mv out SpecResult) {
+	var result = SpecResult()
+	result.problem = "invalid format spec ':\{text}': \{message}"
+	result.structural = structural
+	return result
+}
+
+func empty_spec = (bool structural, mv out SpecResult) {
+	var result = SpecResult()
+	result.problem = "empty format spec"
+	result.structural = structural
+	return result
+}
+
+func read_digits = (string text, int from, int to, out int) {
+	var value = 0
+	for i of from..to {
+		value = value * 10 + text.char_code_at_or_panic(i) - 48
+	}
+	return value
+}
+
+/** Parse a spec into `spec`, which gets its text; false when it is reported instead. **/
+func parse_format_spec = (string text, int start, ref ParseStatus status, mv out FormatSpec) {
+	const simple = parse_simple_spec(text, start)
+	if simple.ok {
+		return copy_spec(simple.spec)
+	}
+	if !simple.structural {
+		add_error(ref status, "invalid_format_spec", simple.problem, start)
+		return FormatSpec()
+	}
+	const pattern = parse_pattern_spec(text, start)
+	if pattern.ok {
+		return copy_spec(pattern.spec)
+	}
+	const like_pattern = has_pattern_character(text)
+	add_error(ref status, "invalid_format_spec", if like_pattern -> pattern.problem else -> simple.problem, start)
+	return FormatSpec()
+}
+
+func copy_spec = (FormatSpec spec, mv out FormatSpec) {
+	var made = FormatSpec()
+	made.align = spec.align.copy()
+	made.zero = spec.zero
+	made.width = spec.width
+	made.precision = spec.precision
+	made.base = spec.base.copy()
+	made.pattern = spec.pattern.copy()
+	made.text = spec.text.copy()
+	made.start = spec.start
+	return made
+}
+
+func has_pattern_character = (string text, out bool) {
+	for i of 0..text.length {
+		const found = match char_at(text, i) {
+			case '#', ',', ';', '%', '\'', '"', 'E' -> true
+			case _ -> false
+		}
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+func parse_simple_spec = (string text, int start, mv out SpecResult) {
+	var result = SpecResult()
+	result.spec.text = text.copy()
+	result.spec.start = start
+	var i = 0
+	const first = char_at(text, 0)
+	var filled = false
+	switch {
+		case first == '<' || first == '>' {
+			result.spec.align = if first == '<' -> "left" else -> "right"
+			const end = digits_from(text, 1)
+			if end == 1 {
+				return spec_failure(text, "expected width digits after '\{first}'", false)
+			}
+			result.spec.width = read_digits(text, 1, end)
+			i = end
+			filled = true
+		}
+		case first == '0' {
+			result.spec.zero = true
+			const end = digits_from(text, 1)
+			if end == 1 {
+				return spec_failure(text, "expected width digits after '0'", true)
+			}
+			result.spec.width = read_digits(text, 1, end)
+			i = end
+			filled = true
+		}
+		case first.is_digit() {
+			const end = digits_from(text, 0)
+			result.spec.width = read_digits(text, 0, end)
+			i = end
+			filled = true
+		}
+	}
+	if char_at(text, i) == '.' {
+		i += 1
+		const end = digits_from(text, i)
+		if end == i {
+			return spec_failure(text, "expected digits after '.'", true)
+		}
+		result.spec.precision = read_digits(text, i, end)
+		i = end
+		filled = true
+	}
+	var is_base = false
+	var is_grouping = false
+	if text.length - i == 1 {
+		const letter = char_at(text, i)
+		is_base = letter == 'x' || letter == 'X' || letter == 'b' || letter == 'o'
+		is_grouping = letter == 'n' || letter == 'N'
+		if is_base || is_grouping || letter == 'e' || letter == 'E' {
+			result.spec.base = text.substring(i, i + 1)
+			i += 1
+			filled = true
+		}
+	}
+	if i < text.length {
+		return spec_failure(text, "unexpected character '\{char_at(text, i)}'", true)
+	}
+	if !filled {
+		return empty_spec(true)
+	}
+	if result.spec.precision >= 0 && is_base {
+		return spec_failure(text, "precision and base cannot combine", false)
+	}
+	if result.spec.zero && is_grouping {
+		return spec_failure(text, "zero-padding cannot combine with grouping", false)
+	}
+	if result.spec.width == 0 {
+		return spec_failure(text, "width must be at least 1", false)
+	}
+	result.ok = true
+	return result
+}
+
+/** Why `text` from `from` isn't a digit pattern, or "". **/
+func pattern_problem = (string text, int from, mv out string) {
+	const no_slot = "each section needs at least one digit placeholder ('0' or '#')"
+	const loose_comma = "group commas must sit between digit placeholders"
+	var quoted = false
+	var sections = 1
+	var section_has_slot = false
+	var section_dot = false
+	var slots_since_comma = -1
+	for i of from..text.length {
+		const c = char_at(text, i)
+		if quoted {
+			quoted = c != '\''
+			continue
+		}
+		match c {
+			case '\'' {
+				quoted = true
+			}
+			case ';' {
+				if !section_has_slot {
+					return no_slot
+				}
+				if slots_since_comma == 0 {
+					return loose_comma
+				}
+				sections += 1
+				if sections > 2 {
+					return "at most two ';'-separated sections"
+				}
+				section_has_slot = false
+				section_dot = false
+				slots_since_comma = -1
+			}
+			case 'E', 'e' {
+				return "exponential patterns are not supported — use the ':e' spec"
+			}
+			case '.' {
+				if section_dot {
+					return "at most one '.' per section"
+				}
+				section_dot = true
+				slots_since_comma = -1
+			}
+			case '0', '#' {
+				section_has_slot = true
+				if slots_since_comma >= 0 {
+					slots_since_comma += 1
+				}
+			}
+			case ',' {
+				if !section_has_slot || section_dot || slots_since_comma == 0 {
+					return loose_comma
+				}
+				slots_since_comma = 0
+			}
+			case _ {}
+		}
+	}
+	return switch {
+		case quoted -> "unbalanced pattern quotes"
+		case !section_has_slot -> no_slot
+		case slots_since_comma == 0 -> loose_comma
+		case _ -> ""
+	}
+}
+
+func parse_pattern_spec = (string text, int start, mv out SpecResult) {
+	var result = SpecResult()
+	result.spec.text = text.copy()
+	result.spec.start = start
+	var i = 0
+	const first = char_at(text, 0)
+	if first == '<' || first == '>' {
+		result.spec.align = if first == '<' -> "left" else -> "right"
+		i = digits_from(text, 1)
+		if i == 1 {
+			return spec_failure(text, "expected width digits after '\{first}'", false)
+		}
+		result.spec.width = read_digits(text, 1, i)
+		if result.spec.width == 0 {
+			return spec_failure(text, "width must be at least 1", false)
+		}
+	}
+	if i >= text.length {
+		return empty_spec(false)
+	}
+	const problem = pattern_problem(text, i)
+	if problem != "" {
+		return spec_failure(text, problem, false)
+	}
+	result.spec.pattern = text.substring(i, text.length)
+	result.ok = true
+	return result
+}
+
+func format_spec_ahead = (ParseStatus status, out bool) {
+	return status.i < status.tokens.length &&
+		char_at(status.tokens.at_or_panic(status.i).value, 0) == ':'
+}
+
+func is_to_string_call = (int node, out bool) {
+	if ast.node(node).node_type != .access {
+		return false
+	}
+	const access = ast.access(node).access
+	return ast.node(access).node_type == .access_func && ast.access_func(access).name == "to_string"
+}
+
+pub func parse_string_interpolation = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	var pattern = StringBuilder()
+	pattern.append_string_view(consume(ref status))
+	var values = List<int>()
+	var specs = List<FormatSpec>()
+	var has_spec = false
+	while status.i < status.tokens.length {
+		const value = consume(ref status)
+		if value != "\\{" {
+			pattern.append_string_view(value)
+			if closes_string(value, 0) {
+				break
+			}
+			continue
+		}
+		pattern.append("%s")
+		if format_spec_ahead(status) {
+			add_error(
+				ref status,
+				"format_spec_requires",
+				"format spec '\{peek_current(status)}' requires an expression before ':'",
+				token_start(status, 0),
+			)
+			while status.i < status.tokens.length && !current_is(status, "}") {
+				status.i += 1
+			}
+			accept("}", ref status)
+			values.push(ast.new_value(start, "\"\"", static_type("string")))
+			specs.push(FormatSpec())
+			continue
+		}
+		var param = parse_expression(ref status, true)
+		var spec = FormatSpec()
+		if format_spec_ahead(status) {
+			const spec_start = token_start(status, 0)
+			const token = consume(ref status)
+			spec = parse_format_spec(token.substring(1, token.length), spec_start, ref status)
+			has_spec = has_spec || spec.text != ""
+		}
+		if !is_to_string_call(param) {
+			const to_string = ast.new_access_func(start, "to_string")
+			param = ast.new_access(start, param, to_string)
+		}
+		values.push(param)
+		specs.push(mv spec)
+		accept("}", ref status)
+	}
+	// The original writes `\{}` for each value, then turns every `\{}` in the
+	// text into `%s`, including one the program spelled with no expression.
+	const text = pattern.to_string().replace_all("\\{}", "%s")
+	const call_type = ast.new_type("string")
+	const call = ast.new_func_call(start, "_string_interpolate_\{values.length}", call_type)
+	const pattern_node = ast.new_value(0, mv text, static_type("string"))
+	ast.func_call(call).params.push(pattern_node)
+	for i of 0..values.length {
+		const value = values.at_or_panic(i)
+		ast.func_call(call).params.push(value)
+	}
+	if has_spec {
+		ast.func_call(call).format_specs = mv specs
+	}
+	return call
+}

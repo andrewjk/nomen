@@ -1,0 +1,82 @@
+import System
+
+// Shared scanning for raw blocks (`#raw`, `#raw("c")`, `#raw(…, "file")`).
+// Port of src/raw_block.ts.
+
+/**
+ * The byte at `i`, or NUL past either end: `input[i]` in the TypeScript
+ * version, whose `undefined` equals no character.
+ **/
+pub inline func char_at = (string input, int i, out char) {
+	return input.at_or(i, '\0')
+}
+
+/**
+ * Index of the `}` closing a raw body that starts at `from` (just past the
+ * opening brace), or `input.length` when unterminated. Strings and both
+ * comment forms are stepped over; a string ends at a line break.
+ **/
+pub func scan_raw_body_end = (string input, int from, out int) {
+	var depth = 1
+	var i = from
+	while i < input.length {
+		const c = char_at(input, i)
+		if c == '"' || c == '\'' {
+			i += 1
+			while i < input.length {
+				const d = char_at(input, i)
+				if d == '\\' {
+					i += 2
+					continue
+				}
+				if d == c {
+					i += 1
+					break
+				}
+				if d == '\n' {
+					break
+				}
+				i += 1
+			}
+			continue
+		}
+		if c == '/' && char_at(input, i + 1) == '/' {
+			while i < input.length && char_at(input, i) != '\n'; i += 1 {
+			}
+			continue
+		}
+		if c == '/' && char_at(input, i + 1) == '*' {
+			i += 2
+			while i < input.length && !(char_at(input, i) == '*' && char_at(input, i + 1) == '/'); i += 1 {
+			}
+			i += 2
+			continue
+		}
+		if c == '{' {
+			depth += 1
+		}
+		if c == '}' {
+			depth -= 1
+			if depth == 0 {
+				return i
+			}
+		}
+		i += 1
+	}
+	return input.length
+}
+
+/** Whether `input` at `i` begins a `#raw` directive (word-boundary check). **/
+pub func is_raw_directive_at = (string input, int i, out bool) {
+	if char_at(input, i) != '#' || char_at(input, i + 1) != 'r' {
+		return false
+	}
+	if char_at(input, i + 2) != 'a' || char_at(input, i + 3) != 'w' {
+		return false
+	}
+	if i + 4 >= input.length {
+		return true
+	}
+	const c = char_at(input, i + 4)
+	return c == '(' || c == '{' || is_whitespace_char(c)
+}

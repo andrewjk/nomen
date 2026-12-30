@@ -1,0 +1,97 @@
+// (One pass over places in the text: it can be over 100 MB.)
+pub func finalize_c_lines = (string code_, string generated_file, out string) {
+	const generated = c_string(generated_file)
+	var made = StringBuilder()
+	const length = code_.length
+	// The lines made, where the last starts, and whether it is a directive.
+	var count = 0
+	var last_from = 0
+	var on_directive = false
+	// The directive to repeat.
+	var current_from = -1
+	var current_to = -1
+	var in_comment = false
+	var from = 0
+	while from <= length {
+		const found = code_.index_of_from("\n", from)
+		const to = if found < 0 -> length else -> found
+		const line_from = from
+		from = to + 1
+		var a = line_from
+		while a < to && is_space_code(code_.char_code_at_or(a, 0)); a += 1 { }
+		var b = to
+		while b > a && is_space_code(code_.char_code_at_or(b - 1, 0)); b -= 1 { }
+		if b - a == C_LINE_RESET.length && starts_with_at(code_, C_LINE_RESET, a) {
+			// Skip a reset that would immediately follow another one.
+			if current_from < 0 && on_directive {
+				made.truncate(last_from)
+				made.append_string_view("#line \{count + 1} \{generated}")
+				continue
+			}
+			current_from = -1
+			if count > 0 {
+				made.append_char('\n')
+			}
+			last_from = made.length()
+			made.append_string_view("#line \{count + 2} \{generated}")
+			count += 1
+			on_directive = true
+			continue
+		}
+		if b - a >= 6 && starts_with_at(code_, "#line ", a) {
+			// Consecutive directives: only the last one counts.
+			if on_directive {
+				made.truncate(last_from)
+			} else {
+				if count > 0 {
+					made.append_char('\n')
+				}
+				last_from = made.length()
+				count += 1
+			}
+			current_from = a
+			current_to = b
+			append_span(ref made, code_, a, b)
+			on_directive = true
+			continue
+		}
+		if a < b && current_from >= 0 && !in_comment && !on_directive && !made.ends_with("\\") {
+			if count > 0 {
+				made.append_char('\n')
+			}
+			append_span(ref made, code_, current_from, current_to)
+			count += 1
+		}
+		if count > 0 {
+			made.append_char('\n')
+		}
+		last_from = made.length()
+		append_span(ref made, code_, line_from, to)
+		count += 1
+		on_directive = false
+		// Track multi-line block comments: a directive inside one is inert
+		// but would still be counted, so keep out of them.
+		var i = a
+		while i + 1 < b; i += 1 {
+			const code = code_.char_code_at_or(i, 0)
+			const next = code_.char_code_at_or(i + 1, 0)
+			switch {
+				case code == 47 && next == 42 {
+					in_comment = true
+				}
+				case code == 42 && next == 47 {
+					in_comment = false
+				}
+			}
+		}
+	}
+	return made.to_string()
+}
+
+func is_space_code = (int code, out bool) => code == 32 || (code >= 9 && code <= 13)
+
+func append_span = (ref StringBuilder made, string text, int from, int to) {
+	if from >= 0 && to >= from && to <= text.length {
+		made.append_string_view(text.slice(from, to))
+	}
+}

@@ -1,0 +1,4 @@
+/** Whether `value` is an object of no class, as a `switch`'s cases are. **/
+func is_plain__build_common_wrap_ref_nullables = (int value, out bool) {
+	return mixed.kind(value) == "object" && !mixed.is_array(value) && !mixed.is_dict(value) && !is_ast_node(value)
+}

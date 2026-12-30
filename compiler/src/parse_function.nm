@@ -1,0 +1,632 @@
+import System
+
+// Port of src/parse/parse_function.ts.
+
+/** What `parse_function` is told beyond the visibility. **/
+pub mv struct FunctionForm {
+	/** `#init`, `#destroy` or `#handle`, when the name was read already. **/
+	pub mv name_override = ""
+	pub var is_inline = false
+	pub var is_foreign = false
+	pub var is_unsafe = false
+}
+
+/** The method an operator hook is stored as, or "". **/
+func operator_method = (string name, mv out string) {
+	return match name {
+		case "#op_add" -> "add"
+		case "#op_sub" -> "sub"
+		case "#op_mul" -> "mul"
+		case "#op_div" -> "div"
+		case "#op_mod" -> "mod"
+		case "#op_as" -> "as"
+		case "#op_eq" -> "eq"
+		case "#op_ne" -> "ne"
+		case "#op_cmp" -> "cmp"
+		case _ -> ""
+	}
+}
+
+/** The function's name; a spliced one goes to `comptime_name` instead. **/
+func parse_function_name = (ref string comptime_name, ref ParseStatus status, mv out string) {
+	const next = peek_next(status)
+	if current_is(status, "#") {
+		const lifecycle = next == "init" || next == "destroy" || next == "handle"
+		if lifecycle || next.starts_with("op_") {
+			skip(ref status)
+			return "#\{consume(ref status)}"
+		}
+		if is_identifier(next) && token_start(status, 1) == token_start(status, 0) + 1 {
+			const start = get_index(ref status)
+			skip(ref status)
+			skip(ref status)
+			add_error(
+				ref status,
+				"unknown_hash_member",
+				"'#\{next}' isn't a member the compiler knows — the '#' members are #init, #destroy, #handle and the #op_ operators (a name splice is '#{dotted.path}')",
+				start,
+			)
+			return "#\{next}"
+		}
+	}
+	if comptime_name_ahead(status) {
+		comptime_name = consume_comptime_name(ref status)
+		return ""
+	}
+	return consume(ref status)
+}
+
+/** A type's own name, whichever kind of type node it is. **/
+func type_node_name = (int node, mv out string) {
+	return match ast.node(node).node_type {
+		case .struct -> ast.struct(node).name.copy()
+		case .trait -> ast.trait(node).name.copy()
+		case .extend -> ast.extend(node).name.copy()
+		case .enum -> ast.enum(node).name.copy()
+		case _ -> ""
+	}
+}
+
+pub func parse_function = (Visibility visibility, ref ParseStatus status, FunctionForm form) {
+	const start = get_index(ref status)
+	const overridden = form.name_override != ""
+	var name = form.name_override.copy()
+	var comptime_name = ""
+	if overridden {
+		accept(form.name_override, ref status)
+	} else {
+		accept(visibility_name(visibility), ref status)
+		accept("func", ref status)
+	}
+	const name_start = get_index(ref status)
+	if !overridden {
+		name = parse_function_name(ref comptime_name, ref status)
+	}
+	const method = operator_method(name)
+	if method != "" {
+		name = method.copy()
+	} else {
+		if name.starts_with("#op_") {
+			add_error(
+				ref status,
+				"unknown_operator_function",
+				"'\{name}' isn't an operator the compiler knows — the operators are #op_add, #op_sub, #op_mul, #op_div, #op_mod, #op_as, #op_eq, #op_ne, #op_cmp",
+				name_start,
+			)
+		}
+	}
+	const parent = stack_top(status)
+	const parent_type = ast.node(parent).node_type
+	const makes_type = name == "#init" && (parent_type == .struct || parent_type == .extend)
+	const return_type = ast.new_type(if makes_type -> type_node_name(parent) else -> "")
+	const func_ = ast.new_func(start, visibility, name.copy(), return_type)
+	ast.func(func_).comptime_name = mv comptime_name
+	ast.func(func_).is_static = true
+	const attrs = take_attributes(ref status)
+	ast.node(func_).attrs = mv attrs
+	ast.func(func_).is_inline = form.is_inline
+	ast.func(func_).is_unsafe = form.is_unsafe
+	ast.func(func_).is_foreign = form.is_foreign
+	if form.is_unsafe && (status.unsafe_boundary < 0 || start < status.unsafe_boundary) {
+		report_unsafe(ref status, start)
+	}
+	if form.is_foreign && (parent_type == .root || parent_type == .func) {
+		ast.func(func_).label_name = "foreign_\{name}"
+	}
+	if current_is(status, "<") {
+		const type_params = parse_type_params(ref status)
+		ast.func(func_).type_params = mv type_params
+	}
+	if !expect("=", ref status) || !expect("(", ref status) {
+		return
+	}
+	if !current_is(status, ")") {
+		parse_function_parameter(parent, func_, ref status)
+	}
+	check_receiver(parent, func_, name, ref status)
+	check_variadic(func_, ref status)
+	ast.func(func_).is_static = !has_self_param(func_)
+	if !at_end(status) {
+		ast.func(func_).params_end = get_index(ref status)
+	}
+	if !expect(")", ref status) {
+		return
+	}
+	if !form.is_foreign {
+		parse_function_body(parent, func_, name, ref status)
+	}
+	match parent_type {
+		case .root, .func, .block, .pragma_if {
+			add_statement(parent, func_)
+		}
+		case .struct {
+			ast.struct(parent).functions.push(func_)
+		}
+		case .trait {
+			ast.trait(parent).functions.push(func_)
+		}
+		case .extend {
+			ast.extend(parent).functions.push(func_)
+		}
+		case .enum {
+			ast.enum(parent).functions.push(func_)
+		}
+		case _ {
+			add_error(ref status, "function_cannot_appear", "Function cannot appear here", start)
+		}
+	}
+}
+
+pub func report_unsafe = (ref ParseStatus status, int start) {
+	add_error(
+		ref status,
+		"unsafe_reserved",
+		"'unsafe' is reserved for the System library — raw pointer manipulation is not available to user code",
+		start,
+	)
+}
+
+/** `<A, B>` of a declaration, from its `<`. **/
+pub func parse_type_params = (ref ParseStatus status, mv out List<string>) {
+	accept("<", ref status)
+	var names = List<string>()
+	names.push(consume_name(ref status))
+	while accept(",", ref status) {
+		names.push(consume_name(ref status))
+	}
+	expect_close_angle(ref status)
+	return names
+}
+
+func has_self_param = (int func_, out bool) {
+	if ast.func(func_).params.length == 0 {
+		return false
+	}
+	return ast.param(ast.func(func_).params.at_or_panic(0)).is_self_param
+}
+
+/** Report a struct's `#init` or `#destroy` with no `self`, and add one. **/
+func check_receiver = (int parent, int func_, string name, ref ParseStatus status) {
+	const needs_receiver = name == "#destroy" || name == "#init"
+	if !needs_receiver || ast.node(parent).node_type != .struct {
+		return
+	}
+	const params = ast.func(func_).params.copy()
+	for i of 0..params.length {
+		if ast.param(params.at_or_panic(i)).is_self_param {
+			return
+		}
+	}
+	const start = ast.node(func_).start
+	add_error(
+		ref status,
+		"receiver_not_declared",
+		"'\{name}' must declare its receiver — spell it 'func \{name} = (self)' ('ref self' when it writes fields)",
+		start,
+	)
+	const type_ = ast.new_type(ast.struct(parent).name.copy())
+	const self_param = ast.new_param(start, "self", type_)
+	ast.param(self_param).is_self_param = true
+	var with_self = List<int>()
+	with_self.push(self_param)
+	push_all(ref with_self, params)
+	ast.func(func_).params = mv with_self
+}
+
+func check_variadic = (int func_, ref ParseStatus status) {
+	for i of 0..ast.func(func_).params.length - 1 {
+		const param = ast.func(func_).params.at_or_panic(i)
+		if ast.param(param).is_variadic {
+			add_error(
+				ref status,
+				"variadic_parameter_last",
+				"Variadic parameter must be the last parameter",
+				ast.node(param).start,
+			)
+		}
+	}
+}
+
+func parse_function_body = (int parent, int func_, string name, ref ParseStatus status) {
+	if accept("=>", ref status) {
+		if current_is(status, "{") {
+			parse_arrow_block(func_, ref status)
+		} else {
+			parse_arrow_value(func_, ref status)
+		}
+		return
+	}
+	const is_trait = ast.node(parent).node_type == .trait
+	const has_body = if is_trait -> accept("{", ref status) else -> expect("{", ref status)
+	if !has_body {
+		return
+	}
+	ast.func(func_).has_body = true
+	parse_body(func_, ref status)
+	if name != "#init" && name != "#destroy" && name != "#handle" {
+		check_missing_return(func_, ref status)
+	}
+}
+
+/** `out T: contract`, once past the `out`. **/
+func parse_function_return = (
+	int func_,
+	bool returns_move,
+	bool returns_borrow,
+	ref ParseStatus status,
+) {
+	if !returns_move && !returns_borrow && accept(":", ref status) {
+		parse_out_contract(func_, ref status, true)
+		ast.func(func_).out_end = token_end(status, -1)
+		ast.func(func_).out_has_contract = true
+		return
+	}
+	const start = get_index(ref status)
+	ast.func(func_).return_type_start = start
+	var type_ = 0
+	switch {
+		case at_func_type(status) {
+			skip(ref status)
+			type_ = parse_func_type(ref status)
+		}
+		case accept("!", ref status) {
+			const errors = parse_error_set(ref status, start)
+			type_ = make_result_type(0, errors, start)
+		}
+		case _ {
+			type_ = parse_type(ref status)
+			reject_void_type(type_, ref status, start)
+		}
+	}
+	ast.node(func_).return_type = type_
+	if ast.type(type_).is_result_form {
+		adopt_result_form(func_, type_)
+	}
+	ast.func(func_).returns_move = returns_move
+	ast.func(func_).returns_borrow = returns_borrow
+	if ast.func(func_).is_foreign && ast.type(type_).name == "string" && !returns_move {
+		ast.func(func_).foreign_copies_return = true
+		ast.func(func_).returns_move = true
+	}
+	ast.func(func_).out_end = token_end(status, -1)
+	if accept(":", ref status) {
+		parse_out_contract(func_, ref status, false)
+		ast.func(func_).out_end = token_end(status, -1)
+		ast.func(func_).out_has_contract = true
+	}
+}
+
+/** Move what `T ! E` says from the type onto the function. **/
+func adopt_result_form = (int func_, int type_) {
+	const unit = ast.type(type_).name == "UnitResult"
+	ast.func(func_).returns_result = true
+	ast.func(func_).unit_result = unit
+	const err_slot = ast.type(type_).type_args.at_or_panic(if unit -> 0 else -> 1)
+	if ast.type(err_slot).name == "anon_enum" && ast.type(err_slot).is_composed_error_set {
+		for i of 0..ast.type(err_slot).enum_cases.length {
+			const member = ast.type(err_slot).enum_cases.at_or_panic(i).types.at_or_panic(0)
+			ast.func(func_).result_error_types.push(member)
+		}
+	} else {
+		ast.func(func_).result_error_types.push(err_slot)
+	}
+	ast.type(type_).is_result_form = false
+}
+
+/** The type whose method this is, looking through `#if` and blocks; 0 for none. **/
+func find_self_owner = (ParseStatus status, out int) {
+	for back of 1..status.stack.length + 1 {
+		const entry = status.stack.at_or_panic(status.stack.length - back)
+		match ast.node(entry).node_type {
+			case .pragma_if, .block {}
+			case .struct, .trait, .extend, .enum {
+				return entry
+			}
+			case _ {
+				return 0
+			}
+		}
+	}
+	return 0
+}
+
+/** The rest of a `self` parameter, past its field set. **/
+func finish_self_param = (int param, int self_owner, ref ParseStatus status) {
+	if accept(":", ref status) {
+		const constraint = parse_expression(ref status, true)
+		ast.param(param).constraint = constraint
+	}
+	ast.param(param).type_start = ast.node(param).start
+	const type_ = ast.new_type(type_node_name(self_owner))
+	ast.param(param).type = type_
+	ast.param(param).is_self_param = true
+}
+
+func parse_function_parameter = (int parent, int func_, ref ParseStatus status) {
+	const param_start = get_index(ref status)
+	const returns_move = current_is(status, "mv") && next_is(status, "out")
+	const returns_borrow = current_is(status, "ref") && next_is(status, "out")
+	if returns_move || returns_borrow {
+		skip(ref status)
+	}
+	const out_start = token_start(status, 0)
+	if accept("out", ref status) {
+		ast.func(func_).out_start = out_start
+		ast.func(func_).return_slot_start = param_start
+		parse_function_return(func_, returns_move, returns_borrow, ref status)
+	} else {
+		parse_one_parameter(parent, func_, param_start, ref status)
+	}
+	if accept(",", ref status) && !current_is(status, ")") {
+		parse_function_parameter(parent, func_, ref status)
+	}
+}
+
+func parse_one_parameter = (int parent, int func_, int start, ref ParseStatus status) {
+	const param = ast.new_param(start, "", 0)
+	ast.func(func_).params.push(param)
+	const self_owner = find_self_owner(status)
+	switch {
+		case accept("var", ref status) {
+			ast.param(param).declaration = .var
+		}
+		case accept("mv", ref status) {
+			ast.param(param).declaration = .var
+			ast.node(param).is_moved = true
+		}
+	}
+	if current_is(status, "ref") && next_is(status, "self") {
+		ast.param(param).declaration = .var
+		ast.param(param).is_ref = true
+		status.i += 2
+		ast.param(param).name = "self"
+		parse_field_set(param, ref status)
+		finish_self_param(param, self_owner, ref status)
+		return
+	}
+	if current_is(status, "self") && self_owner != 0 {
+		if ast.param(param).declaration == .var {
+			add_error(
+				ref status,
+				"var_self_not_allowed",
+				"'var self' is not allowed — use 'ref self' to mutate, or bare 'self' for read-only access",
+				start,
+			)
+		}
+		status.i += 1
+		ast.param(param).name = "self"
+		if current_is(status, "{") {
+			add_error(
+				ref status,
+				"field_set_needs_ref_parameter",
+				"a field set is only allowed on a 'ref' parameter — bare 'self' is a read-only receiver",
+				get_index(ref status),
+			)
+			skip_field_set(ref status)
+		}
+		finish_self_param(param, self_owner, ref status)
+		return
+	}
+	const type_param = current_is(status, "type") && is_identifier(peek_next(status))
+	const retired_type_param = next_is(status, ":") &&
+		token_is(status, 2, "type") &&
+		is_identifier(peek_current(status))
+	if type_param || retired_type_param {
+		parse_type_parameter(parent, func_, param, type_param, ref status)
+		return
+	}
+	if accept("...", ref status) {
+		ast.param(param).is_variadic = true
+	}
+	parse_typed_parameter(param, ref status)
+	if current_is(status, "{") {
+		const set_start = get_index(ref status)
+		if ast.type(ast.param(param).type).is_ref {
+			parse_field_set(param, ref status)
+		} else {
+			skip_field_set(ref status)
+			add_error(
+				ref status,
+				"field_set_needs_ref_parameter",
+				"a field set is only allowed on a 'ref' parameter — '\{ast.param(param).name}' is not a ref",
+				set_start,
+			)
+		}
+	}
+	if accept(":", ref status) {
+		const constraint = parse_expression(ref status, true)
+		ast.param(param).constraint = constraint
+	}
+	parse_default_value(param, ref status)
+	const untyped = ast.type(ast.param(param).type).name == ""
+	if untyped && ast.param(param).default_value == 0 {
+		add_error(ref status, "expected_type_default", "Expected type or default value", start)
+	}
+}
+
+/** `type T`, or the retired `T: type`. **/
+func parse_type_parameter = (
+	int parent,
+	int func_,
+	int param,
+	bool prefix_form,
+	ref ParseStatus status,
+) {
+	const start = ast.node(param).start
+	if ast.param(param).declaration != .const {
+		add_error(
+			ref status,
+			"type_parameter_takes_no_declaration",
+			"a 'type' parameter takes no declaration keyword — it names a type, not a runtime value",
+			start,
+		)
+	}
+	match ast.node(parent).node_type {
+		case .struct, .trait, .extend {
+			add_error(
+				ref status,
+				"type_parameters_not_allowed",
+				"'type' parameters are not allowed on methods — declare the function at file scope",
+				start,
+			)
+		}
+		case _ {}
+	}
+	ast.param(param).type_start = get_index(ref status)
+	if prefix_form {
+		skip(ref status)
+	} else {
+		add_error(
+			ref status,
+			"type_colon_retired",
+			"'T: type' has retired — declare it 'type T' (the ordinary 'Type name' order)",
+			start,
+		)
+	}
+	ast.param(param).name_start = get_index(ref status)
+	const name = consume_name(ref status)
+	ast.param(param).name = name.copy()
+	if !prefix_form {
+		accept(":", ref status)
+		skip(ref status)
+	}
+	const type_ = ast.new_type("type")
+	ast.param(param).type = type_
+	ast.param(param).is_comptime_type = true
+	if !ast.func(func_).type_params.contains(name) {
+		ast.func(func_).type_params.push(mv name)
+	}
+	if accept(":", ref status) {
+		add_error(
+			ref status,
+			"type_parameter_takes_no_constraint",
+			"a 'type' parameter takes no constraint — gate on the bound type with the comptime META predicates instead",
+			get_index(ref status),
+		)
+		const constraint = parse_expression(ref status, true)
+		ast.param(param).constraint = constraint
+	}
+	if current_is(status, "=") {
+		add_error(
+			ref status,
+			"type_parameter_takes_no_default",
+			"a 'type' parameter takes no default value",
+			token_start(status, 1),
+		)
+		parse_default_value(param, ref status)
+	}
+}
+
+/** `{ a, b }` after a `ref` parameter: the fields it may change. **/
+func parse_field_set = (int param, ref ParseStatus status) {
+	if !accept("{", ref status) {
+		return
+	}
+	var fields = List<string>()
+	const span_start = get_index(ref status)
+	var span_end = span_start
+	var more = !accept("}", ref status)
+	const closes = more
+	while more {
+		const field_start = get_index(ref status)
+		const field = consume_name(ref status)
+		span_end = field_start + field.length
+		if fields.contains(field) {
+			add_error(
+				ref status,
+				"duplicate_field_set_field",
+				"Duplicate field '\{field}' in the field set",
+				field_start,
+			)
+		} else {
+			fields.push(mv field)
+		}
+		more = accept(",", ref status) && !current_is(status, "}")
+	}
+	if closes {
+		expect("}", ref status)
+	}
+	ast.param(param).field_set_span_start = span_start
+	ast.param(param).field_set_span_end = span_end
+	ast.param(param).field_set = mv fields
+	ast.param(param).has_field_set = true
+}
+
+func skip_field_set = (ref ParseStatus status) {
+	if !accept("{", ref status) {
+		return
+	}
+	while !at_end(status) && !current_is(status, "}") {
+		status.i += 1
+	}
+	accept("}", ref status)
+}
+
+func is_out_effect = (int effect, out bool) {
+	const op = ast.assign(effect).operator.copy()
+	if op != "" && op != "+=" && op != "-=" {
+		return false
+	}
+	return ast.node(ast.assign(effect).left_value).node_type == .access
+}
+
+/** The contract after `out:` or `out T:`; `effects_only` when there is no type. **/
+func parse_out_contract = (int func_, ref ParseStatus status, bool effects_only) {
+	const start = get_index(ref status)
+	var terms = List<int>()
+	split_contract_terms(parse_expression(ref status, true), ref terms)
+	var condition = 0
+	for i of 0..terms.length {
+		const term = terms.at_or_panic(i)
+		switch {
+			case ast.node(term).node_type != .assign {
+				if condition == 0 {
+					condition = term
+				} else {
+					const at = ast.node(condition).start
+					condition = ast.new_op(at, "&&", condition, term)
+				}
+			}
+			case is_out_effect(term) {
+				ast.func(func_).length_effects.push(term)
+			}
+			case _ {
+				add_error(
+					ref status,
+					"invalid_out_effect",
+					"An 'out' effect must change a field: 'x.f += k', 'x.f -= k' or 'x.f = e'",
+					ast.node(term).start,
+				)
+			}
+		}
+	}
+	if condition != 0 && effects_only {
+		add_error(
+			ref status,
+			"out_contract_without_return",
+			"An 'out' contract without a return type can only declare effects",
+			start,
+		)
+		return
+	}
+	ast.func(func_).return_constraint = condition
+}
+
+func split_contract_terms = (int node, ref List<int> terms) {
+	if is_op(node, "&&") {
+		split_contract_terms(ast.op(node).left_value, ref terms)
+		split_contract_terms(ast.op(node).right_value, ref terms)
+		return
+	}
+	if ast.node(node).node_type == .assign && is_op(ast.assign(node).right_value, "&&") {
+		var rest = List<int>()
+		split_contract_terms(ast.assign(node).right_value, ref rest)
+		ast.assign(node).right_value = rest.at_or_panic(0)
+		terms.push(node)
+		for i of 1..rest.length {
+			terms.push(rest.at_or_panic(i))
+		}
+		return
+	}
+	terms.push(node)
+}

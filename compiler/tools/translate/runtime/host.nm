@@ -1,0 +1,371 @@
+import System
+import System::IO
+
+// Files, paths, JSON and the environment, as Node gives them.
+
+/** What went wrong in the last call that could fail, or `NO_STR`. **/
+var last_error = "\t\tundefined"
+
+/** Note a failure for the `try` around the caller to find. **/
+pub func raise = (string message) {
+	last_error = message.copy()
+}
+
+/** An error nothing catches. **/
+pub func fail = (string message) {
+	log_line(message)
+	Process.exit(1)
+}
+
+/** Whether something failed since the last look. **/
+pub func raised = (out bool) {
+	const failed = last_error != NO_STR
+	last_error = NO_STR.copy()
+	return failed
+}
+
+/** Likewise, for callers that only pass it on. **/
+pub func failing = (out bool) => last_error != NO_STR
+
+// `x ?? refuse()`: the failure, as the value that would have been there.
+pub func refused_number = (out int) {
+	raise("refused")
+	return NO_INT
+}
+
+pub func refused_handle = (out int) {
+	raise("refused")
+	return 0
+}
+
+pub func refused_text = (out string) {
+	raise("refused")
+	return NO_STR.copy()
+}
+
+// Console only writes to standard output.
+foreign func write = (int32 fd, string text, int length, out int)
+
+pub func log_line = (string text) {
+	const line = "\{text}\n"
+	const written = write(2, line, line.length)
+}
+
+pub func environment = (string name, out string) {
+	return Env.get(name) ?? NO_STR.copy()
+}
+
+/** `process.platform`. **/
+pub func process_platform = (out string) {
+	#if META.platform == "macos" {
+		return "darwin"
+	}
+	#if META.platform == "windows" {
+		return "win32"
+	}
+	#if META.platform == "linux" {
+		return "linux"
+	}
+	return META.platform
+}
+
+// Given no buffer, it makes one of the right size.
+foreign func getcwd = (uint64 buffer, uint64 size, mv out string)
+
+pub func working_folder = (out string) => getcwd(0, 0)
+
+pub func path_normalize = (string path, out string) {
+	const rooted = path.starts_with("/")
+	const parts = text_split(path, "/")
+	const kept = strs.new()
+	const length = strs.length(parts)
+	for i of 0..length {
+		const part = strs.at(parts, i).copy()
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." && strs.length(kept) > 0 && strs.last(kept) != ".." {
+			const up = strs.pop(kept)
+			continue
+		}
+		if part == ".." && rooted {
+			continue
+		}
+		strs.push(kept, part)
+	}
+	const joined = strs.join(kept, "/")
+	return switch {
+		case rooted -> "/\{joined}"
+		case joined == "" -> "."
+		case _ -> joined.copy()
+	}
+}
+
+pub func path_join = (int parts, out string) {
+	const kept = strs.new()
+	const length = strs.length(parts)
+	for i of 0..length {
+		if strs.at(parts, i) != "" && strs.at(parts, i) != NO_STR {
+			strs.push(kept, strs.at(parts, i))
+		}
+	}
+	return path_normalize(strs.join(kept, "/"))
+}
+
+pub func path_resolve = (int parts, out string) {
+	var made = ""
+	var i = strs.length(parts) - 1
+	while i >= 0 && !made.starts_with("/"); i -= 1 {
+		if strs.at(parts, i) != "" && strs.at(parts, i) != NO_STR {
+			made = if made == "" -> strs.at(parts, i).copy() else -> "\{strs.at(parts, i)}/\{made}"
+		}
+	}
+	if !made.starts_with("/") {
+		made = "\{working_folder()}/\{made}"
+	}
+	return path_normalize(made)
+}
+
+pub func path_is_absolute = (string path, out bool) => path.starts_with("/")
+
+pub func path_dirname = (string path, out string) {
+	const at = path.last_index_of("/")
+	return switch {
+		case at < 0 -> "."
+		case at == 0 -> "/"
+		case _ -> text_slice(path, 0, at)
+	}
+}
+
+pub func path_basename = (string path, string ending = "", out string) {
+	const name = text_slice(path, path.last_index_of("/") + 1)
+	return if ending != "" && name.ends_with(ending) && name != ending -> text_slice(name, 0, name.length - ending.length) else -> name.copy()
+}
+
+pub func path_extname = (string path, out string) {
+	const name = path_basename(path)
+	const at = name.last_index_of(".")
+	return if at <= 0 -> "" else -> text_slice(name, at)
+}
+
+pub func path_relative = (string from, string to, out string) {
+	const a = text_split(path_resolve(strs.with(strs.new(), from)), "/")
+	const b = text_split(path_resolve(strs.with(strs.new(), to)), "/")
+	var same = 0
+	while same < strs.length(a) && same < strs.length(b) && strs.at(a, same) == strs.at(b, same); same += 1 {
+	}
+	const made = strs.new()
+	var i = same
+	while i < strs.length(a); i += 1 {
+		if strs.at(a, i) != "" {
+			strs.push(made, "..")
+		}
+	}
+	i = same
+	while i < strs.length(b); i += 1 {
+		if strs.at(b, i) != "" {
+			strs.push(made, strs.at(b, i))
+		}
+	}
+	return strs.join(made, "/")
+}
+
+pub func fs_is_folder = (string path, out bool) => Directory.exists(path)
+
+pub func fs_exists = (string path, out bool) => File.exists(path) || Directory.exists(path)
+
+pub func fs_read_file = (string path, out string) {
+	return match File.read_all(path) {
+		case .ok(text) -> text.copy()
+		case .fail(_) -> read_failed(path)
+	}
+}
+
+func read_failed = (string path, out string) {
+	raise("cannot read \{path}")
+	return NO_STR.copy()
+}
+
+pub func fs_write_file = (string path, string text) {
+	match File.write_all(path, text) {
+		case .ok(_) -> Console.write("")
+		case .fail(_) -> raise("cannot write \{path}")
+	}
+}
+
+pub func fs_append_file = (string path, string text) {
+	fs_write_file(path, "\{if fs_exists(path) -> fs_read_file(path) else -> ""}\{text}")
+}
+
+pub func fs_readdir = (string path, out int) {
+	const made = strs.new()
+	match Directory.list(path) {
+		case .ok(names) {
+			for name of names {
+				strs.push(made, name)
+			}
+		}
+		case .fail(_) -> raise("cannot list \{path}")
+	}
+	return made
+}
+
+/** `JSON.stringify` without spaces. **/
+pub func json_text = (int value, out string) {
+	switch {
+		case mixed.is_text(value) {
+			return json_quote(mixed.as_text(value))
+		}
+		case mixed.is_array(value) {
+			const items = mixed.items(value)
+			const made = strs.new()
+			const length = ints.length(items)
+			for i of 0..length {
+				strs.push(made, json_text(ints.at(items, i)))
+			}
+			return "[\{strs.join(made, ",")}]"
+		}
+		case mixed.kind(value) == "object" {
+			const keys = object_keys(value)
+			const made = strs.new()
+			const length = strs.length(keys)
+			for i of 0..length {
+				strs.push(made, "\{json_quote(strs.at(keys, i))}:\{json_text(object_get(value, strs.at(keys, i)))}")
+			}
+			return "{\{strs.join(made, ",")}}"
+		}
+		case value == 0 {
+			return "null"
+		}
+		case _ {
+			return mixed.show(value)
+		}
+	}
+}
+
+pub func json_quote = (string text, out string) {
+	var made = StringBuilder()
+	made.append_char('"')
+	const length = text.length
+	for i of 0..length {
+		const code = code_at(text, i)
+		switch {
+			case code == 34 -> made.append_string_view("\\\"")
+			case code == 92 -> made.append_string_view("\\\\")
+			case code == 10 -> made.append_string_view("\\n")
+			case code == 9 -> made.append_string_view("\\t")
+			case code == 13 -> made.append_string_view("\\r")
+			case _ -> made.append_string_view(text_at(text, i))
+		}
+	}
+	made.append_char('"')
+	return made.to_string()
+}
+
+/** `JSON.parse`: objects are maps of untyped values. Raises on bad input. **/
+pub func json_parse = (string text, out int) {
+	var at = 0
+	const value = json_value(text, ref at)
+	json_space(text, ref at)
+	if at < text.length {
+		raise("unexpected text in JSON at \{at}")
+	}
+	return value
+}
+
+func json_space = (string text, ref int at) {
+	while code_at(text, at) == 32 || (code_at(text, at) >= 9 && code_at(text, at) <= 13); at += 1 {
+	}
+}
+
+func json_string = (string text, ref int at, out string) {
+	var made = StringBuilder()
+	at += 1
+	while at < text.length && code_at(text, at) != 34 {
+		if code_at(text, at) == 92 {
+			const next = text_at(text, at + 1)
+			at += 2
+			match next {
+				case "n" -> made.append_string_view("\n")
+				case "t" -> made.append_string_view("\t")
+				case "r" -> made.append_string_view("\r")
+				case "u" {
+					made.append_string_view(text_of_code(parse_int(text_slice(text, at, at + 4), 16)))
+					at += 4
+				}
+				case _ -> made.append_string_view(next)
+			}
+			continue
+		}
+		made.append_string_view(text_at(text, at))
+		at += 1
+	}
+	at += 1
+	return made.to_string()
+}
+
+func json_value = (string text, ref int at, out int) {
+	json_space(text, ref at)
+	const code = code_at(text, at)
+	switch {
+		case code == 34 {
+			return mixed.text(json_string(text, ref at))
+		}
+		case code == 123 {
+			const made = dicts.new()
+			at += 1
+			json_space(text, ref at)
+			while at < text.length && code_at(text, at) != 125 {
+				const key = json_string(text, ref at)
+				json_space(text, ref at)
+				at += 1
+				const kept = dicts.set(made, key, json_value(text, ref at))
+				json_space(text, ref at)
+				if code_at(text, at) == 44 {
+					at += 1
+					json_space(text, ref at)
+				}
+			}
+			at += 1
+			return mixed.dict(made, KIND_MIXED)
+		}
+		case code == 91 {
+			const made = ints.new()
+			at += 1
+			json_space(text, ref at)
+			while at < text.length && code_at(text, at) != 93 {
+				ints.push(made, json_value(text, ref at))
+				json_space(text, ref at)
+				if code_at(text, at) == 44 {
+					at += 1
+					json_space(text, ref at)
+				}
+			}
+			at += 1
+			return mixed.ints(made, KIND_MIXED)
+		}
+		case starts_with_at(text, "true", at) {
+			at += 4
+			return mixed.flag(true)
+		}
+		case starts_with_at(text, "false", at) {
+			at += 5
+			return mixed.flag(false)
+		}
+		case starts_with_at(text, "null", at) {
+			at += 4
+			return 0
+		}
+		case _ {
+			const from = at
+			while code_at(text, at) == 45 || (code_at(text, at) >= 48 && code_at(text, at) <= 57); at += 1 {
+			}
+			if at == from {
+				raise("unexpected character in JSON at \{at}")
+				at = text.length
+				return 0
+			}
+			return mixed.number(text_to_number(text_slice(text, from, at)))
+		}
+	}
+}

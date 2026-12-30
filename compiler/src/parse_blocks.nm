@@ -1,0 +1,690 @@
+import System
+
+// Port of the shorter statement parsers: src/parse/parse_for_loop.ts,
+// parse_while_loop.ts, parse_return.ts, parse_break_or_continue.ts,
+// parse_import.ts, parse_raw.ts, parse_with.ts, parse_async_block.ts and
+// parse_pragma_{if,for,error}.ts.
+
+/** `of`, or a report that `in` isn't it. **/
+func expect_of = (ref ParseStatus status) {
+	if !current_is(status, "in") {
+		expect("of", ref status)
+		return
+	}
+	add_error(
+		ref status,
+		"in_is_not_nomen",
+		"'in' is not Nomen — did you mean 'of'?",
+		get_index(ref status),
+	)
+	accept("in", ref status)
+}
+
+func parse_for_loop = (ref ParseStatus status) {
+	const for_start = get_index(ref status)
+	accept("for", ref status)
+	if foreign_c_for(ref status) {
+		return
+	}
+	const start = get_index(ref status)
+	const item_is_ref = accept("ref", ref status)
+	const name = if current_is(status, "of") -> consume(ref status) else -> consume_name(ref status)
+	const item = new_value(start, name)
+	expect_of(ref status)
+	const list = parse_expression(ref status, true)
+	var update = 0
+	if accept(";", ref status) {
+		update = parse_expression(ref status, true)
+	}
+	if expect("{", ref status) {
+		const loop = ast.new_for_loop(for_start, item, list, update)
+		ast.for_loop(loop).item_is_ref = item_is_ref
+		parse_body(loop, ref status)
+		add_to_parent(loop, "For loop", ref status)
+	}
+}
+
+func parse_while_loop = (ref ParseStatus status) {
+	const start = get_index(ref status)
+	accept("while", ref status)
+	const condition = parse_expression(ref status, true)
+	var update = 0
+	if accept(";", ref status) {
+		if current_is(status, "{") {
+			add_error(
+				ref status,
+				"expected_update_clause",
+				"Expected update clause after ';'",
+				get_index(ref status),
+			)
+		} else {
+			update = parse_expression(ref status, true)
+		}
+	}
+	if expect("{", ref status) {
+		const loop = ast.new_while_loop(start, condition, update)
+		parse_body(loop, ref status)
+		add_to_parent(loop, "While loop", ref status)
+	}
+}
+
+func parse_return = (ref ParseStatus status) {
+	const start = get_index(ref status)
+	accept("return", ref status)
+	const fat_arrow = current_is(status, "=>")
+	if fat_arrow {
+		add_error(
+			ref status,
+			"arrow_introduces_lambda",
+			"'=>' introduces a lambda — write 'return expr'",
+			get_index(ref status),
+		)
+		accept("=>", ref status)
+	}
+	const bare = at_end(status) || current_is(status, "}") || current_is(status, ";")
+	var value = 0
+	if fat_arrow || !bare {
+		value = parse_expression(ref status, true)
+	}
+	add_to_parent(ast.new_return(start, value), "Return statement", ref status)
+	mark_has_return(status)
+}
+
+func parse_break_or_continue = (string name, ref ParseStatus status) {
+	const start = get_index(ref status)
+	accept(name, ref status)
+	if name == "break" {
+		add_to_parent(ast.new_break(start), "Break statement", ref status)
+	} else {
+		add_to_parent(ast.new_continue(start), "Continue statement", ref status)
+	}
+}
+
+func parse_import = (ref ParseStatus status) {
+	const start = get_index(ref status)
+	accept("import", ref status)
+	const first = consume(ref status)
+	const segments = parse_qualified_name(ref status, first, start, false)
+	const name = join(segments, segments.length, "::")
+	if consume_hyphenated_name(name, start, ref status) {
+		return
+	}
+	const node = ast.new_import(start, mv name)
+	// TODO: validate_import_path, once the library is loaded here
+	const parent = stack_top(status)
+	if ast.node(parent).node_type == .root {
+		ast.root(parent).imports.push(node)
+	} else {
+		add_error(ref status, "import_cannot_appear", "Import cannot appear here", start)
+	}
+}
+
+func is_adjacent = (ParseStatus status, int offset, out bool) {
+	return status.i + offset < status.tokens.length &&
+		token_start(status, offset) == token_end(status, offset - 1)
+}
+
+/** Report `import my-folder`, consuming the rest of the name. **/
+func consume_hyphenated_name = (string first, int start, ref ParseStatus status, out bool) {
+	if !current_is(status, "-") || !is_adjacent(status, 0) {
+		return false
+	}
+	var name = first.copy()
+	while current_is(status, "-") &&
+		is_adjacent(status, 0) &&
+		is_adjacent(status, 1) &&
+		is_word(peek_next(status)) {
+		name = "\{name}-\{peek_next(status)}"
+		status.i += 2
+	}
+	const last = name.last_index_of("::")
+	const folder = if last >= 0 -> name.substring(last + 2, name.length) else -> name.copy()
+	add_error(
+		ref status,
+		"namespace_folder_not_identifier",
+		"Can't import '\{name}': namespace folder names must be identifiers --> rename the folder '\{folder}' to '\{folder.replace_all("-", "_")}' and use 'import \{name.replace_all("-", "_")}'",
+		start,
+	)
+	return true
+}
+
+/** The lines of a raw body, each with its leading whitespace (and so blank lines) gone. **/
+func strip_raw_indent = (string body, mv out string) {
+	const text = body.trim()
+	var sb = StringBuilder()
+	var line_start = true
+	for i of 0..text.length {
+		const c = char_at(text, i)
+		if line_start && (c.is_ascii_space() || c == '\n') {
+			continue
+		}
+		line_start = c == '\n'
+		sb.append_char(c)
+	}
+	return sb.to_string()
+}
+
+func parse_raw_arguments = (int raw, int start, ref ParseStatus status) {
+	while !current_is(status, ")") && !at_end(status) {
+		const arg = consume(ref status)
+		match arg {
+			case "," {}
+			case "\"c\"" {
+				ast.raw(raw).is_c = true
+			}
+			case "\"file\"" {
+				ast.raw(raw).scope = "file"
+			}
+			case "\"block\"" {
+				ast.raw(raw).scope = "block"
+			}
+			case _ {
+				add_error(
+					ref status,
+					"unsupported_raw_argument",
+					"Unsupported #raw argument '\{arg}' — expected \"c\" (companion-C source) and/or \"file\" (file scope)",
+					start,
+				)
+			}
+		}
+	}
+	expect(")", ref status)
+}
+
+func parse_raw = (ref ParseStatus status) {
+	const start = get_index(ref status)
+	accept("#", ref status)
+	accept("raw", ref status)
+	const in_library = status.unsafe_boundary >= 0 && start >= status.unsafe_boundary
+	if !status.allow_user_raw && !in_library {
+		add_error(
+			ref status,
+			"raw_reserved",
+			"'raw' blocks are reserved for the System library — inline architecture code is not available to user code",
+			start,
+		)
+	}
+	const raw = ast.new_raw(start, "", false, "block")
+	if accept("(", ref status) {
+		parse_raw_arguments(raw, start, ref status)
+	}
+	expect("{", ref status)
+	accept("raw", ref status)
+	const value = strip_raw_indent(consume(ref status))
+	expect("}", ref status)
+	// Blank lines are gone, so the first line is the first with anything on it
+	const line_end = value.index_of("\n")
+	const line = value.substring(0, if line_end >= 0 -> line_end else -> value.length).trim()
+	switch {
+		case line.starts_with("#arch:") || line.starts_with("#platform:") {
+			add_error(
+				ref status,
+				"raw_target_tags_removed",
+				"raw blocks no longer take '#arch:' / '#platform:' tags — select the target with #if META.arch == \"...\" { #raw { ... } }",
+				start,
+			)
+		}
+		case line == "#c" || line.starts_with("#scope:") {
+			add_error(
+				ref status,
+				"raw_header_lines_removed",
+				"raw block header lines are gone — spell the dialect/scope on the opener: #raw(\"c\", \"file\") { ... }",
+				start,
+			)
+		}
+	}
+	ast.raw(raw).value = mv value
+	add_to_parent(raw, "Raw C", ref status)
+}
+
+func is_place = (int node, out bool) {
+	return match ast.node(node).node_type {
+		case .value -> is_identifier(ast.value(node).value)
+		case .access -> ast.node(ast.access(node).access).node_type == .access_field && is_place(ast.access(node).target)
+		case _ -> false
+	}
+}
+
+/** `target.name()`, made by the parser. **/
+func new_synthesized_call = (int target, string name, out int) {
+	const start = ast.node(target).start
+	const call = ast.new_access_func(start, name.copy())
+	ast.access_func(call).synthesized_access = true
+	return ast.new_access(start, target, call)
+}
+
+func parse_with = (ref ParseStatus status) {
+	const start = get_index(ref status)
+	accept("with", ref status)
+	accept("(", ref status)
+	const target_from = status.i
+	const target = parse_expression(ref status, true)
+	const target_to = status.i
+	expect(")", ref status)
+	if !current_is(status, "{") && !current_is(status, "(") {
+		// Not the statement but a call of something named `with`
+		const call = ast.new_func_call(start, "with", 0)
+		ast.func_call(call).params.push(target)
+		add_to_parent(call, "Function call", ref status)
+		return
+	}
+	var target_text = StringBuilder()
+	for i of target_from..target_to {
+		target_text.append_string_view(status.tokens.at_or_panic(i).value)
+	}
+	const target_start = ast.node(target).start
+	if !is_place(target) {
+		add_error(
+			ref status,
+			"with_needs_variable",
+			"'with' takes a variable or field ('with(jobs)', 'with(self.jobs)'), not an expression",
+			target_start,
+		)
+	}
+	const block = ast.new_block(start)
+	ast.block(block).with_target_text = target_text.to_string()
+	ast.block(block).with_target_start = target_start
+	const hold_call = new_synthesized_call(target, "hold")
+	const no_type = ast.new_type("")
+	const hold = ast.new_declaration(start, .private, .const, "__with_hold_\{start}", no_type, hold_call)
+	ast.declaration(hold).keyword_text = "const"
+	add_statement(block, hold)
+	if accept("(", ref status) {
+		parse_with_binding(block, target, ref status)
+	}
+	if !expect("{", ref status) {
+		return
+	}
+	add_to_parent(block, "With block", ref status)
+	parse_body(block, ref status)
+}
+
+/** `(ref T name)` after `with(target)`, once past the `(`. **/
+func parse_with_binding = (int block, int target, ref ParseStatus status) {
+	const ref_start = get_index(ref status)
+	expect("ref", ref status)
+	const type_start = get_index(ref status)
+	var type_ = parse_type(ref status)
+	const typed = !current_is(status, ")")
+	var name_start = type_start
+	var name = ""
+	if typed {
+		name_start = get_index(ref status)
+		name = consume_name(ref status)
+	} else {
+		name = ast.type(type_).name.copy()
+		type_ = ast.new_type("")
+	}
+	expect(")", ref status)
+	ast.block(block).with_binding = name.copy()
+	ast.block(block).with_binding_start = name_start
+	const slot = new_synthesized_call(clone_node(target), "slot")
+	ast.access_func(ast.access(slot).access).is_with_slot = true
+	const binding = ast.new_declaration(ref_start, .private, .var, mv name, type_, slot)
+	ast.declaration(binding).keyword_start = ref_start
+	ast.declaration(binding).keyword_text = "ref"
+	ast.declaration(binding).is_ref_binding = true
+	ast.declaration(binding).name_start = name_start
+	if typed {
+		ast.declaration(binding).type_start = type_start
+	}
+	add_statement(block, binding)
+}
+
+/** The options of a nursery, once past the `(`: its `timeout`, or 0. **/
+func parse_nursery_opts = (ref ParseStatus status, out int) {
+	var timeout = 0
+	while !current_is(status, ")") && !at_end(status) {
+		const key_start = get_index(ref status)
+		const key = consume(ref status)
+		if accept(":", ref status) {
+			add_error(
+				ref status,
+				"nursery_option_syntax",
+				"Name a nursery option with '=': '\{key} = …'",
+				key_start,
+			)
+		} else {
+			if !accept("=", ref status) {
+				add_error(
+					ref status,
+					"nursery_option_syntax",
+					"Nursery options are named: 'timeout = …'",
+					key_start,
+				)
+				break
+			}
+		}
+		const value = parse_expression(ref status, true)
+		match key {
+			case "timeout" {
+				timeout = value
+			}
+			case "mode" {
+				add_error(
+					ref status,
+					"nursery_no_mode",
+					"A nursery has no 'mode' — race started tasks with 'Task.race(...)' instead: 'const x = async { let Task.race(a.start(), b.start()) }'",
+					key_start,
+				)
+			}
+			case _ {
+				add_error(
+					ref status,
+					"unknown_nursery_option",
+					"Unknown nursery option '\{key}' (the option is 'timeout')",
+					key_start,
+				)
+			}
+		}
+		if !accept(",", ref status) {
+			break
+		}
+	}
+	expect(")", ref status)
+	return timeout
+}
+
+/** The block, which the caller places; 0 when it has no body. **/
+func parse_async_block = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	accept("async", ref status)
+	var timeout = 0
+	var nursery_name = ""
+	switch {
+		case accept("(", ref status) {
+			timeout = parse_nursery_opts(ref status)
+		}
+		case !current_is(status, "{") && !at_end(status) {
+			nursery_name = consume_name(ref status)
+			if accept("=", ref status) {
+				skip(ref status)
+				expect("(", ref status)
+				timeout = parse_nursery_opts(ref status)
+			}
+		}
+	}
+	if !expect("{", ref status) {
+		return 0
+	}
+	const block = ast.new_async_block(start)
+	ast.async_block(block).timeout = timeout
+	ast.async_block(block).nursery_name = mv nursery_name
+	parse_body(block, ref status)
+	return block
+}
+
+/**
+ * `async { ... let x }` as a value: the block goes in an `if true` whose value
+ * a temporary holds, and the expression reads the temporary.
+ **/
+pub func parse_async_expression = (ref ParseStatus status, out int) {
+	const wrapper = parse_async_wrapper(ref status)
+	var block = 0
+	for i of 0..status.stack.length {
+		if is_block_node(status.stack.at_or_panic(i)) {
+			block = status.stack.at_or_panic(i)
+		}
+	}
+	if block == 0 {
+		return wrapper
+	}
+	const start = ast.node(wrapper).start
+	const name = "_async_\{start}"
+	const no_type = ast.new_type("")
+	const decl = ast.new_declaration(start, .private, .const, name.copy(), no_type, wrapper)
+	add_statement(block, decl)
+	const read = new_value(start, name)
+	ast.value(read).takes_temp = true
+	return read
+}
+
+func is_branching = (int node, out bool) {
+	return match ast.node(node).node_type {
+		case .if, .match, .switch -> true
+		case _ -> false
+	}
+}
+
+func clear_statement_position = (int node) {
+	match ast.node(node).node_type {
+		case .if {
+			ast.if_else(node).in_statement_position = false
+		}
+		case .match {
+			ast.match(node).in_statement_position = false
+			ast.match(node).is_statement = false
+		}
+		case .switch {
+			ast.switch(node).is_statement = false
+		}
+		case _ {}
+	}
+}
+
+func parse_async_wrapper = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	const condition = ast.new_value(start, "true", ast.new_type("bool"))
+	const if_branch = ast.new_branch(start)
+	const wrapper = ast.new_if_else(start, condition, if_branch, 0)
+	status.stack.push(wrapper)
+	status.stack.push(if_branch)
+	const block = parse_async_block(ref status)
+	status.stack.pop()
+	status.stack.pop()
+	if block == 0 {
+		return wrapper
+	}
+	ast.async_block(block).is_expression = true
+	add_statement(if_branch, block)
+	const count = ast.node(block).statements.length
+	var ends = false
+	if count > 0 {
+		const last = ast.node(block).statements.at_or_panic(count - 1)
+		if is_branching(last) {
+			clear_statement_position(last)
+			const at = ast.node(last).start
+			const yielded = ast.new_let(at, last)
+			ast.node(block).statements.set_or_panic(count - 1, yielded)
+			ends = true
+		}
+		ends = ends || match ast.node(last).node_type {
+			case .let, .return, .panic, .todo -> true
+			case _ -> false
+		}
+	}
+	if !ends {
+		add_error(
+			ref status,
+			"async_block_value_needs_let",
+			"An 'async' block used as a value yields it with 'let' — end it with 'let', 'return' or 'panic'",
+			ast.node(block).start,
+		)
+	}
+	bind_yields(block)
+	const else_branch = ast.new_branch(start)
+	const unreachable = ast.new_panic(start, "unreachable")
+	add_statement(else_branch, unreachable)
+	ast.if_else(wrapper).else_branch = else_branch
+	return wrapper
+}
+
+/** The branches of an `if`, `match` or `switch`, the `else` last. **/
+func branches_of = (int node, mv out List<int>) {
+	var branches = List<int>()
+	match ast.node(node).node_type {
+		case .if {
+			push_if_node(ref branches, ast.if_else(node).if_branch)
+			push_if_node(ref branches, ast.if_else(node).else_branch)
+		}
+		case .match {
+			for i of 0..ast.match(node).cases.length {
+				branches.push(ast.match(node).cases.at_or_panic(i).branch)
+			}
+			push_if_node(ref branches, ast.match(node).else_branch)
+		}
+		case .switch {
+			for i of 0..ast.switch(node).cases.length {
+				branches.push(ast.switch(node).cases.at_or_panic(i).branch)
+			}
+			push_if_node(ref branches, ast.switch(node).else_branch)
+		}
+		case _ {}
+	}
+	return branches
+}
+
+/** Put each value the block yields in a temporary of its own, before the `let`. **/
+func bind_yields = (int block) {
+	const from = ast.node(block).statements.copy()
+	var made = List<int>()
+	for i of 0..from.length {
+		const stmt = from.at_or_panic(i)
+		if ast.node(stmt).node_type == .let {
+			const value = ast.let(stmt).value
+			if is_branching(value) {
+				const branches = branches_of(value)
+				for b of 0..branches.length {
+					bind_yields(branches.at_or_panic(b))
+				}
+			} else {
+				const start = ast.node(stmt).start
+				const name = "_await_\{start}"
+				const no_type = ast.new_type("")
+				made.push(ast.new_declaration(start, .private, .var, name.copy(), no_type, value))
+				const read = new_value(start, name)
+				ast.let(stmt).value = read
+				ast.let(stmt).async_yield = true
+			}
+		}
+		made.push(stmt)
+	}
+	ast.node(block).statements = mv made
+}
+
+func parse_pragma_error = (ref ParseStatus status) {
+	const start = get_index(ref status)
+	skip(ref status)
+	skip(ref status)
+	const value = peek_current(status)
+	const complete = value.length >= 2 && is_quoted(value, '"')
+	if char_at(value, 0) != '"' {
+		add_error(
+			ref status,
+			"error_takes_string",
+			"#error takes a string literal — #error \"message\"",
+			get_index(ref status),
+		)
+		return
+	}
+	const node = ast.new_pragma_error(start, if complete -> value.substring(1, value.length - 1) else -> "")
+	if complete {
+		skip(ref status)
+	} else {
+		const message_expr = parse_expression(ref status, true)
+		ast.pragma_error(node).message_expr = message_expr
+	}
+	add_to_parent(node, "Compile-time error", ref status)
+}
+
+func parse_pragma_for = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	skip(ref status)
+	skip(ref status)
+	const token = peek_current(status)
+	if !is_identifier(token) {
+		add_error(
+			ref status,
+			"expected_for_binding",
+			"Expected #for binding name",
+			get_index(ref status),
+		)
+	}
+	skip(ref status)
+	expect_of(ref status)
+	const iterable = parse_expression(ref status, true)
+	const block = ast.new_block(get_index(ref status))
+	expect("{", ref status)
+	parse_body(block, ref status)
+	return ast.new_pragma_for(start, if token == "" -> "_" else -> token.copy(), iterable, block)
+}
+
+func add_pragma_branch = (int pragma, int condition, int block) {
+	var branch = PragmaBranch()
+	branch.condition = condition
+	branch.block = block
+	ast.pragma_if(pragma).branches.push(mv branch)
+}
+
+func parse_pragma_if = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	skip(ref status)
+	skip(ref status)
+	const pragma = ast.new_pragma_if(start)
+	status.stack.push(pragma)
+	const condition = parse_expression(ref status, true)
+	add_pragma_branch(pragma, condition, parse_pragma_block(pragma, ref status))
+	if accept("else", ref status) {
+		add_pragma_branch(pragma, 0, parse_pragma_block(pragma, ref status))
+	}
+	status.stack.pop()
+	return pragma
+}
+
+func parse_pragma_switch = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	skip(ref status)
+	skip(ref status)
+	const pragma = ast.new_pragma_if(start)
+	status.stack.push(pragma)
+	expect("{", ref status)
+	while accept("case", ref status) {
+		const condition = parse_expression(ref status, true)
+		add_pragma_branch(pragma, condition, parse_pragma_case_arm(pragma, ref status))
+	}
+	if current_is(status, "else") {
+		add_error(
+			ref status,
+			"switch_else_arms",
+			"#switch else arms sit outside the case braces: '#switch { cases } else { ... }'",
+			get_index(ref status),
+		)
+	}
+	expect("}", ref status)
+	if accept("else", ref status) {
+		add_pragma_branch(pragma, 0, parse_pragma_case_arm(pragma, ref status))
+	}
+	status.stack.pop()
+	return pragma
+}
+
+/** An arm's block. Its statements gather on the pragma, then move to the block. **/
+func parse_pragma_block = (int pragma, ref ParseStatus status, out int) {
+	const block = ast.new_block(get_index(ref status))
+	expect("{", ref status)
+	ast.node(pragma).statements = List<int>()
+	parse_statement(ref status)
+	expect("}", ref status)
+	const statements = ast.node(pragma).statements.copy()
+	ast.node(block).statements = mv statements
+	ast.node(pragma).statements = List<int>()
+	return block
+}
+
+func parse_pragma_case_arm = (int pragma, ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	const fat_arrow = current_is(status, "=>")
+	if fat_arrow {
+		report_fat_arrow(ref status)
+	}
+	if !fat_arrow && !accept("->", ref status) {
+		return parse_pragma_block(pragma, ref status)
+	}
+	const value = parse_arm_value(ref status)
+	ast.node(pragma).statements = List<int>()
+	const block = ast.new_block(start)
+	const at = ast.node(value).start
+	const yielded = ast.new_let(at, value)
+	add_statement(block, yielded)
+	return block
+}

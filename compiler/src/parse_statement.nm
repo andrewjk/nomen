@@ -1,0 +1,661 @@
+import System
+
+// Port of src/parse/parse_statement.ts and parse_visibility.ts.
+
+func parse_plain_function = (ref ParseStatus status) {
+	parse_function(default_visibility(status), ref status, FunctionForm())
+}
+
+func function_form = (bool is_inline, bool is_foreign, bool is_unsafe, mv out FunctionForm) {
+	var form = FunctionForm()
+	form.is_inline = is_inline
+	form.is_foreign = is_foreign
+	form.is_unsafe = is_unsafe
+	return form
+}
+
+func lifecycle_form = (string name, mv out FunctionForm) {
+	var form = FunctionForm()
+	form.name_override = match name {
+		case "init" -> "#init"
+		case "destroy" -> "#destroy"
+		case _ -> "#handle"
+	}
+	return form
+}
+
+/** Parse the `func` that has to follow `keyword`, or report that it doesn't. **/
+func parse_function_after = (
+	string keyword,
+	Visibility visibility,
+	FunctionForm form,
+	ref ParseStatus status,
+) {
+	if current_is(status, "func") {
+		parse_function(visibility, ref status, form)
+		return
+	}
+	add_error(
+		ref status,
+		"expected_func_after_\{keyword}",
+		"Expected func after \{keyword}",
+		get_index(ref status),
+	)
+}
+
+func parse_unsafe = (ref ParseStatus status) {
+	const start = get_index(ref status)
+	skip(ref status)
+	if accept("inline", ref status) {
+		parse_function_after("inline", default_visibility(status), function_form(true, false, true), ref status)
+		return
+	}
+	if current_is(status, "func") {
+		parse_function(default_visibility(status), ref status, function_form(false, false, true))
+		return
+	}
+	if !accept("{", ref status) {
+		add_error(
+			ref status,
+			"expected_func_after_unsafe",
+			"Expected func or { after unsafe",
+			get_index(ref status),
+		)
+		return
+	}
+	if status.unsafe_boundary < 0 || start < status.unsafe_boundary {
+		report_unsafe(ref status, start)
+	}
+	const block = ast.new_unsafe_block(start)
+	add_to_parent(block, "Unsafe block", ref status)
+	status.stack.push(block)
+	// The original spins forever on a stray `else` here
+	while !current_is(status, "}") && !at_end(status) {
+		const before = status.i
+		parse_statement(ref status)
+		if status.i == before {
+			break
+		}
+	}
+	expect("}", ref status)
+	status.stack.pop()
+}
+
+/** Put a `#if` or `#for` in the type body it is in, or in its block. **/
+func add_pragma = (int pragma, string description, ref ParseStatus status) {
+	const parent = stack_top(status)
+	match ast.node(parent).node_type {
+		case .struct {
+			ast.struct(parent).member_pragmas.push(pragma)
+		}
+		case .trait {
+			ast.trait(parent).member_pragmas.push(pragma)
+		}
+		case .enum {
+			ast.enum(parent).member_pragmas.push(pragma)
+		}
+		case _ {
+			add_to_parent(pragma, description, ref status)
+		}
+	}
+}
+
+func parse_hash_statement = (ref ParseStatus status) {
+	const next = peek_next(status)
+	match next {
+		case "if" {
+			add_pragma(parse_pragma_if(ref status), "Compile-time conditional", ref status)
+		}
+		case "switch" {
+			add_pragma(parse_pragma_switch(ref status), "Compile-time conditional", ref status)
+		}
+		case "for" {
+			add_pragma(parse_pragma_for(ref status), "Compile-time for", ref status)
+		}
+		case "error" {
+			parse_pragma_error(ref status)
+		}
+		case "raw" {
+			parse_raw(ref status)
+		}
+		case "init", "destroy", "handle" {
+			skip(ref status)
+			skip(ref status)
+			parse_function(default_visibility(status), ref status, lifecycle_form(next))
+		}
+		case _ {
+			add_error(
+				ref status,
+				"expected_pragma",
+				"Expected #if, #switch, #init, #destroy or #handle",
+				get_index(ref status),
+			)
+			skip(ref status)
+		}
+	}
+}
+
+func parse_attribute_statement = (ref ParseStatus status) {
+	const attrs = parse_attributes(ref status)
+	const allowed = attributes_target_allowed(peek_current(status))
+	if !allowed {
+		add_error(
+			ref status,
+			"expected_struct_field",
+			"Expected a struct, field or function declaration after attributes",
+			get_index(ref status),
+		)
+		take_attributes(ref status)
+		return
+	}
+	status.pending_attributes = mv attrs
+	status.has_pending_attributes = true
+}
+
+func visibility_from = (string word, out Visibility) {
+	return match word {
+		case "pub" -> .pub
+		case "internal" -> .internal
+		case _ -> .private
+	}
+}
+
+func is_visibility = (string word, out bool) {
+	return word == "pub" || word == "private" || word == "internal"
+}
+
+/** `mv struct`, `mv pub enum`, ...: an owning type. False if it isn't one. **/
+func parse_owning_type = (ref ParseStatus status, out bool) {
+	// `mv struct = ...` would be a binding
+	if token_is(status, 2, "=") {
+		return false
+	}
+	const kind = peek_next(status)
+	if kind == "struct" || kind == "enum" || kind == "error" {
+		skip(ref status)
+		parse_type_kind(kind, default_visibility(status), ref status)
+		return true
+	}
+	if !is_visibility(kind) || token_is(status, 3, "=") {
+		return false
+	}
+	const inner = token_text(status, 2)
+	if inner != "struct" && inner != "enum" && inner != "error" {
+		return false
+	}
+	if kind == "private" {
+		private_retired_error(ref status, token_start(status, 1))
+	}
+	skip(ref status)
+	skip(ref status)
+	parse_type_kind(inner, visibility_from(kind), ref status)
+	return true
+}
+
+/** An owning type, once past its `mv`. **/
+func parse_type_kind = (string kind, Visibility visibility, ref ParseStatus status) {
+	if kind == "struct" {
+		parse_struct(visibility, ref status, true)
+	} else {
+		parse_enum(visibility, ref status, true, kind == "error")
+	}
+}
+
+func declaration_from = (string word, out Declaration) {
+	return match word {
+		case "const" -> .const
+		case "var" -> .var
+		case "view" -> .view
+		case "ref" -> .ref
+		case _ -> .mv
+	}
+}
+
+/** `let x` in place of `const x`, or a yield. **/
+func parse_let_statement = (string value, ref ParseStatus status) {
+	const binding = if value == "let" -> foreign_let(ref status) else -> ""
+	if binding != "" {
+		parse_declaration(default_visibility(status), declaration_from(binding), ref status, false)
+		return
+	}
+	if value == "->" {
+		add_error(
+			ref status,
+			"arrow_does_not_yield_block",
+			"'->' doesn't yield a block — use 'let' for a branch value, or 'return' in a function body",
+			get_index(ref status),
+		)
+	}
+	skip(ref status)
+	const expr = parse_expression(ref status, true)
+	const yielded = ast.new_let(get_index(ref status), expr)
+	add_to_parent(yielded, "Let expression", ref status)
+}
+
+func inside_enum = (ParseStatus status, out bool) {
+	for i of 0..status.stack.length {
+		if ast.node(status.stack.at_or_panic(i)).node_type == .enum {
+			return true
+		}
+	}
+	return false
+}
+
+func parse_case_statement = (ref ParseStatus status) {
+	if !inside_enum(status) {
+		add_error(
+			ref status,
+			"case_outside_enum",
+			"case declarations belong inside enum bodies",
+			get_index(ref status),
+		)
+		skip(ref status)
+		return
+	}
+	add_to_parent(parse_enum_case_decl(ref status), "Enum case", ref status)
+}
+
+func parse_checked_statement = (ref ParseStatus status) {
+	const next = peek_next(status)
+	switch {
+		case next == "enum" {
+			parse_enum(default_visibility(status), ref status, false, false)
+		}
+		case next == "bitset" {
+			parse_bitset(default_visibility(status), ref status)
+		}
+		case is_visibility(next) {
+			skip(ref status)
+			parse_visibility(next, ref status)
+		}
+		case _ {
+			parse_statement_start(ref status)
+		}
+	}
+}
+
+pub func parse_statement = (ref ParseStatus status) {
+	while true {
+		const value = peek_current(status)
+		match value {
+			case "", "else", "}" {
+				return
+			}
+			case "file_marker" {
+				skip(ref status)
+			}
+			case "import" {
+				parse_import(ref status)
+			}
+			case "pub", "private", "internal" {
+				parse_visibility(value, ref status)
+			}
+			case "const", "var", "view", "ref" {
+				parse_declaration(default_visibility(status), declaration_from(value), ref status, false)
+			}
+			case "mv" {
+				if !parse_owning_type(ref status) {
+					parse_declaration(default_visibility(status), .mv, ref status, false)
+				}
+			}
+			case "readonly" {
+				parse_declaration(default_visibility(status), .var, ref status, true)
+			}
+			case "struct" {
+				parse_struct(default_visibility(status), ref status, false)
+			}
+			case "class" {
+				class_retired_error(ref status)
+				parse_struct(default_visibility(status), ref status, true)
+			}
+			case "extend" {
+				parse_extend(default_visibility(status), ref status)
+			}
+			case "enum" {
+				parse_enum(default_visibility(status), ref status, false, false)
+			}
+			case "error" {
+				parse_enum(default_visibility(status), ref status, false, true)
+			}
+			case "checked" {
+				parse_checked_statement(ref status)
+			}
+			case "bitset" {
+				parse_bitset(default_visibility(status), ref status)
+			}
+			case "trait" {
+				parse_trait(default_visibility(status), ref status)
+			}
+			case "func" {
+				parse_plain_function(ref status)
+			}
+			case "inline" {
+				skip(ref status)
+				const is_unsafe = accept("unsafe", ref status)
+				const form = function_form(true, false, is_unsafe)
+				const keyword = if is_unsafe -> "unsafe" else -> "inline"
+				parse_function_after(keyword, default_visibility(status), form, ref status)
+			}
+			case "foreign" {
+				skip(ref status)
+				const form = function_form(false, true, false)
+				parse_function_after("foreign", default_visibility(status), form, ref status)
+			}
+			case "unsafe" {
+				parse_unsafe(ref status)
+			}
+			case "#" {
+				parse_hash_statement(ref status)
+			}
+			case "@" {
+				parse_attribute_statement(ref status)
+			}
+			case "case" {
+				parse_case_statement(ref status)
+			}
+			case "if" {
+				const if_else = parse_if_else(ref status)
+				ast.if_else(if_else).in_statement_position = true
+				add_to_parent(if_else, "If expression", ref status)
+			}
+			case "match" {
+				const match_node = parse_match(ref status)
+				ast.match(match_node).in_statement_position = true
+				add_to_parent(match_node, "Match expression", ref status)
+			}
+			case "try" {
+				const try_node = parse_try(ref status)
+				ast.match(try_node).is_statement = true
+				add_to_parent(try_node, "Try expression", ref status)
+			}
+			case "switch" {
+				const switch_node = parse_switch(ref status)
+				ast.switch(switch_node).is_statement = true
+				add_to_parent(switch_node, "Switch expression", ref status)
+			}
+			case "for" {
+				parse_for_loop(ref status)
+			}
+			case "while" {
+				parse_while_loop(ref status)
+			}
+			case "break", "continue" {
+				parse_break_or_continue(value, ref status)
+			}
+			case "panic", "todo" {
+				parse_panic_or_todo(value, ref status)
+			}
+			case "->", "let" {
+				parse_let_statement(value, ref status)
+			}
+			case "=>" {
+				add_error(
+					ref status,
+					"arrow_introduces_lambda",
+					"'=>' introduces a lambda — use 'return' to return a value",
+					get_index(ref status),
+				)
+				accept("=>", ref status)
+				parse_return(ref status)
+			}
+			case "return" {
+				parse_return(ref status)
+			}
+			case "raw_legacy" {
+				const start = get_index(ref status)
+				skip(ref status)
+				skip(ref status)
+				add_error(
+					ref status,
+					"raw_fence_removed",
+					"raw blocks now use '#raw { ... }' — the ``` fence is gone (dialect/scope go on the opener: #raw(\"c\", \"file\"))",
+					start,
+				)
+			}
+			case "async" {
+				const block = parse_async_block(ref status)
+				if block != 0 {
+					add_to_parent(block, "Async block", ref status)
+				}
+			}
+			case "with" {
+				if next_is(status, "(") {
+					parse_with(ref status)
+				} else {
+					parse_statement_start(ref status)
+				}
+			}
+			case "{" {
+				const block = ast.new_block(get_index(ref status))
+				skip(ref status)
+				add_to_parent(block, "Block", ref status)
+				parse_body(block, ref status)
+			}
+			case _ {
+				if !foreign_function_keyword(ref status) {
+					parse_statement_start(ref status)
+				}
+			}
+		}
+	}
+}
+
+/** A statement that starts with a value: a call, an assignment, ... **/
+func parse_statement_start = (ref ParseStatus status) {
+	if current_is(status, "?") {
+		foreign_ternary(ref status, true)
+		return
+	}
+	const start = get_index(ref status)
+	const value = consume(ref status)
+	var node = 0
+	if value == "(" {
+		const inner = parse_expression(ref status, true)
+		node = ast.new_grouped(start, inner)
+		expect(")", ref status)
+	} else {
+		node = new_value(start, value)
+	}
+	while true {
+		const op = peek_current(status)
+		const node_start = ast.node(node).start
+		match op {
+			case "." {
+				skip(ref status)
+				const member = parse_access(ref status)
+				node = continue_access(node, member)
+			}
+			case "?." {
+				node = parse_null_access(ref status, node)
+			}
+			case "[" {
+				node = parse_index(ref status, node)
+			}
+			case "(" {
+				if paren_after_call(node, ref status) {
+					break
+				}
+				skip(ref status)
+				node = parse_call_of(node, node_start, value, ref status)
+			}
+			case "!" {
+				skip(ref status)
+				node = ast.new_op(node_start, "p!", node, node)
+			}
+			case "=" {
+				node = parse_assignment(node, node_start, ref status)
+			}
+			case "+=", "-=", "*=", "/=", "%=" {
+				skip(ref status)
+				const rhs = parse_expression(ref status, true)
+				node = ast.new_assign(node_start, node, rhs, op.copy())
+			}
+			case "+", "-" {
+				const compound = foreign_increment(ref status)
+				if compound == "" {
+					break
+				}
+				const one = new_value(node_start, "1")
+				node = ast.new_assign(node_start, node, one, mv compound)
+			}
+			case ":" {
+				if !foreign_short_declaration(ref status) {
+					break
+				}
+				const rhs = parse_expression(ref status, true)
+				node = ast.new_assign(node_start, node, rhs, "")
+			}
+			case _ {
+				break
+			}
+		}
+	}
+	add_to_parent(node, statement_name(node), ref status)
+}
+
+func statement_name = (int node, mv out string) {
+	return match ast.node(node).node_type {
+		case .declare -> "Declaration"
+		case .assign -> "Assignment"
+		case _ -> node_type_name(ast.node(node).node_type).copy()
+	}
+}
+
+/** Report a member a trait can't mark `internal`; false when it can. **/
+func refuse_trait_member = (
+	Visibility visibility,
+	string code,
+	string what,
+	ref ParseStatus status,
+	out bool,
+) {
+	if visibility != .internal || top_type(status) != .trait {
+		return false
+	}
+	add_error(ref status, code, "Trait \{what} cannot be internal", get_index(ref status))
+	skip(ref status)
+	return true
+}
+
+func parse_visible_declaration = (Visibility visibility, Declaration declaration, ref ParseStatus status) {
+	if !refuse_trait_member(visibility, "trait_field_modifier", "fields", ref status) {
+		parse_declaration(visibility, declaration, ref status, false)
+	}
+}
+
+func parse_visibility = (string word, ref ParseStatus status) {
+	const visibility = visibility_from(word)
+	if visibility == .private {
+		private_retired_error(ref status, get_index(ref status))
+	}
+	const next = peek_next(status)
+	match next {
+		case "const", "var", "view", "ref" {
+			parse_visible_declaration(visibility, declaration_from(next), ref status)
+		}
+		case "mv" {
+			const kind = if token_is(status, 3, "=") -> "" else -> token_text(status, 2)
+			if kind == "struct" || kind == "enum" || kind == "error" {
+				skip(ref status)
+				skip(ref status)
+				parse_type_kind(kind, visibility, ref status)
+			} else {
+				parse_visible_declaration(visibility, .mv, ref status)
+			}
+		}
+		case "readonly" {
+			parse_declaration(visibility, .var, ref status, true)
+		}
+		case "struct" {
+			parse_struct(visibility, ref status, false)
+		}
+		case "class" {
+			skip(ref status)
+			class_retired_error(ref status)
+			parse_struct(visibility, ref status, true)
+		}
+		case "extend" {
+			parse_extend(visibility, ref status)
+		}
+		case "enum" {
+			parse_enum(visibility, ref status, false, false)
+		}
+		case "error" {
+			parse_enum(visibility, ref status, false, true)
+		}
+		case "checked" {
+			switch {
+				case token_is(status, 2, "enum") {
+					parse_enum(visibility, ref status, false, false)
+				}
+				case token_is(status, 2, "bitset") {
+					parse_bitset(visibility, ref status)
+				}
+				case _ {
+					add_error(
+						ref status,
+						"expected_enum_bitset",
+						"Expected enum or bitset after checked",
+						get_index(ref status),
+					)
+					skip(ref status)
+				}
+			}
+		}
+		case "bitset" {
+			parse_bitset(visibility, ref status)
+		}
+		case "trait" {
+			parse_trait(visibility, ref status)
+		}
+		case "func" {
+			if !refuse_trait_member(visibility, "trait_function_modifier", "functions", ref status) {
+				parse_function(visibility, ref status, FunctionForm())
+			}
+		}
+		case "inline" {
+			skip(ref status)
+			accept("inline", ref status)
+			const is_unsafe = accept("unsafe", ref status)
+			parse_function_after("inline", visibility, function_form(true, false, is_unsafe), ref status)
+		}
+		case "foreign" {
+			skip(ref status)
+			// The original leaves `foreign` in place, so this always reports
+			parse_function_after("foreign", visibility, function_form(false, true, false), ref status)
+		}
+		case "unsafe" {
+			skip(ref status)
+			accept("unsafe", ref status)
+			const is_inline = accept("inline", ref status)
+			const keyword = if is_inline -> "inline" else -> "unsafe"
+			parse_function_after(keyword, visibility, function_form(is_inline, false, true), ref status)
+		}
+		case "#" {
+			const name = token_text(status, 2)
+			if name == "init" || name == "destroy" || name == "handle" {
+				skip(ref status)
+				skip(ref status)
+				skip(ref status)
+				parse_function(visibility, ref status, lifecycle_form(name))
+			} else {
+				add_error(
+					ref status,
+					"expected_member_after_pub",
+					"Expected #init, #destroy or #handle after pub",
+					get_index(ref status),
+				)
+				skip(ref status)
+			}
+		}
+		case _ {
+			add_error(
+				ref status,
+				"visibility_not_allowed",
+				"Visibility can only be set for const, var, mv, readonly, struct, trait or func",
+				get_index(ref status),
+			)
+			skip(ref status)
+		}
+	}
+}

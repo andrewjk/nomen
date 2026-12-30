@@ -1,0 +1,717 @@
+import System
+
+// Port of src/parse/parse_expression.ts, parse_access.ts, parse_array_value.ts
+// and parse_function_call_parameter.ts.
+
+func new_op = (int start, string op, int left, int right, out int) {
+	return ast.new_op(start, op.copy(), left, right)
+}
+
+func restructure_op = (int start, string op, int prec, int node, int expression, out int) {
+	const expression_op = ast.op(expression).op.copy()
+	const left = ast.op(expression).left_value
+	const right = ast.op(expression).right_value
+	const right_assoc = op == "??" && expression_op == "??"
+	if prec > operator_precedence(expression_op) || right_assoc {
+		return new_op(start, op, node, expression)
+	}
+	if ast.node(left).node_type == .op {
+		const left_op = ast.op(left).op.copy()
+		if prec <= operator_precedence(left_op) && !(op == "??" && left_op == "??") {
+			const restructured = restructure_op(start, op, prec, node, left)
+			return new_op(start, expression_op, restructured, right)
+		}
+	}
+	const inner = new_op(start, op, node, left)
+	return new_op(start, expression_op, inner, right)
+}
+
+/** `node op expression`, regrouped by precedence. **/
+func combine_op = (int start, string op, int node, int expression, out int) {
+	if ast.node(expression).node_type == .op {
+		return restructure_op(start, op, operator_precedence(op), node, expression)
+	}
+	return new_op(start, op, node, expression)
+}
+
+func restore_parse = (ref ParseStatus status, int saved_i, int saved_errors) {
+	status.i = saved_i
+	while status.value_journal.length > 0 {
+		const entry = status.value_journal.pop()
+		set_token_value(ref status, entry.idx, entry.value)
+	}
+	truncate_errors(ref status, saved_errors)
+	status.journaling = false
+}
+
+/**
+ * `<A, B>` after a name, if that is what it is: otherwise the parse backs out
+ * and this returns an empty list, for `<` to be read as an operator.
+ **/
+pub func try_parse_generic_args = (
+	ref ParseStatus status,
+	string base_name,
+	bool require_call,
+	mv out List<int>,
+) {
+	const saved_i = status.i
+	const saved_errors = status.errors.length
+	status.journaling = true
+	status.ran_out = false
+	accept("<", ref status)
+	const comptime_type = current_is(status, "#") && (next_is(status, "{") || next_is(status, "self"))
+	const type_ahead = current_is(status, "[") || comptime_type || is_identifier(peek_current(status))
+	if !type_ahead {
+		restore_parse(ref status, saved_i, saved_errors)
+		return List<int>()
+	}
+	var type_args = List<int>()
+	type_args.push(parse_type_argument(ref status))
+	while !status.ran_out && accept(",", ref status) {
+		type_args.push(parse_type_argument(ref status))
+	}
+	if status.ran_out || !expect_close_angle(ref status) {
+		restore_parse(ref status, saved_i, saved_errors)
+		return List<int>()
+	}
+	const called = current_is(status, "(")
+	const is_type = current_is(status, ")") || current_is(status, ",")
+	const taken = switch {
+		case require_call -> called
+		case called || current_is(status, ".") -> true
+		case _ -> is_type && starts_uppercase(base_name)
+	}
+	if !taken {
+		restore_parse(ref status, saved_i, saved_errors)
+		return List<int>()
+	}
+	status.value_journal = List<JournalEntry>()
+	status.journaling = false
+	return type_args
+}
+
+/** Whether the parenthesis here is a lambda's: its match is followed by `=>`. **/
+pub func anonymous_function_ahead = (ParseStatus status, out bool) {
+	var depth = 0
+	for i of status.i..status.tokens.length {
+		const offset = i - status.i
+		if token_is(status, offset, "(") {
+			depth += 1
+		}
+		if token_is(status, offset, ")") {
+			depth -= 1
+			if depth == 0 {
+				return token_is(status, offset + 1, "=>")
+			}
+		}
+	}
+	return false
+}
+
+func parse_spliced_type_name = (ref ParseStatus status, int start, out int) {
+	const template = consume_comptime_name(ref status)
+	const used = current_is(status, "(") || current_is(status, "<") || current_is(status, ".")
+	if template != "" && !used {
+		add_error(
+			ref status,
+			"invalid_name_splice",
+			"'\{template}' names a type here, so it needs a call or a member after it — a binding's value is '#i' or 'field.name'",
+			start,
+		)
+	}
+	return new_value(start, template)
+}
+
+/** `base` is 0 without a `..base`. **/
+func parse_anon_struct = (int start, ref ParseStatus status, int base, out int) {
+	var fields = List<AnonField>()
+	while !current_is(status, "]") {
+		var field = AnonField()
+		field.name = consume_name(ref status)
+		expect("=", ref status)
+		field.value = parse_expression(ref status, true)
+		fields.push(mv field)
+		if !accept(",", ref status) {
+			break
+		}
+	}
+	expect("]", ref status)
+	const node = ast.new_anon_struct(start)
+	ast.anon_struct(node).fields = mv fields
+	ast.anon_struct(node).base = base
+	return node
+}
+
+/** Whether the line breaks between these two source offsets. **/
+pub func breaks_line = (string source, int from, int to, out bool) {
+	for i of from..to {
+		if char_at(source, i) == '\n' {
+			return true
+		}
+	}
+	return false
+}
+
+pub func is_call_node = (int node, out bool) {
+	return match ast.node(node).node_type {
+		case .func_call -> true
+		case .access -> ast.node(ast.access(node).access).node_type == .access_func
+		case _ -> false
+	}
+}
+
+/** Whether `(` after a call starts a new statement; on the same line it's an error. **/
+pub func paren_after_call = (int node, ref ParseStatus status, out bool) {
+	if !is_call_node(node) {
+		return false
+	}
+	if breaks_line(status.source, token_start(status, -1), token_start(status, 0)) {
+		return true
+	}
+	add_error(
+		ref status,
+		"cannot_call_result",
+		"Cannot call the result of a call directly; bind it to a name first",
+		get_index(ref status),
+	)
+	return false
+}
+
+pub func parse_access = (ref ParseStatus status, out int) {
+	const start = get_index(ref status)
+	const name = consume(ref status)
+	var type_args = List<int>()
+	if current_is(status, "<") {
+		type_args = try_parse_generic_args(ref status, name, true)
+	}
+	if !accept("(", ref status) {
+		return ast.new_access_field(start, name.copy(), 0)
+	}
+	const func_ = ast.new_access_func(start, name.copy())
+	ast.access_func(func_).type_args = mv type_args
+	parse_call_parameters(func_, ref status)
+	return func_
+}
+
+pub func parse_null_access = (ref ParseStatus status, int node, out int) {
+	accept("?.", ref status)
+	const field_start = get_index(ref status)
+	const field_name = consume(ref status)
+	const start = ast.node(node).start
+	if !accept("(", ref status) {
+		const field = ast.new_access_field(field_start, field_name.copy(), 0)
+		return ast.new_null_access(start, node, field)
+	}
+	const func_ = ast.new_access_func(field_start, field_name.copy())
+	parse_call_parameters(func_, ref status)
+	return ast.new_null_access(start, node, func_)
+}
+
+/** A call's parameters and its `)`, once past the `(`. **/
+pub func parse_call_parameters = (int call, ref ParseStatus status) {
+	if !current_is(status, ")") {
+		parse_function_call_parameter(call, ref status)
+	}
+	expect(")", ref status)
+}
+
+/** A call of `node`, once past the `(`; `leading` names it when it isn't a value. **/
+pub func parse_call_of = (int node, int start, string leading, ref ParseStatus status, out int) {
+	const is_value = ast.node(node).node_type == .value
+	const name = if is_value -> ast.value(node).value.copy() else -> leading.copy()
+	const call = ast.new_func_call(start, mv name, 0)
+	if is_value {
+		const qualifier = ast.value(node).qualifier.copy()
+		ast.func_call(call).qualifier = mv qualifier
+	}
+	parse_call_parameters(call, ref status)
+	return call
+}
+
+pub func parse_index = (ref ParseStatus status, int node, out int) {
+	accept("[", ref status)
+	const index = parse_expression(ref status, false)
+	expect("]", ref status)
+	const at = ast.node(node).start
+	return ast.new_index(at, node, index)
+}
+
+func parse_postfix_chain = (ref ParseStatus status, int operand, string leading, out int) {
+	var node = operand
+	while true {
+		switch {
+			case accept(".", ref status) {
+				const member = parse_access(ref status)
+				node = continue_access(node, member)
+			}
+			case current_is(status, "?.") {
+				node = parse_null_access(ref status, node)
+			}
+			case accept("(", ref status) {
+				node = parse_call_of(node, ast.node(node).start, leading, ref status)
+			}
+			case _ {
+				return node
+			}
+		}
+	}
+	return node
+}
+
+/** `!x` or `-x`; both operands of the node are `x`. **/
+func parse_prefix_op = (ref ParseStatus status, int start, string op, out int) {
+	skip(ref status)
+	const next = peek_operand(status)
+	const primary = parse_primary(ref status, next)
+	const inner = parse_postfix_chain(ref status, primary, next)
+	return new_op(start, op, inner, inner)
+}
+
+func peek_operand = (ParseStatus status, mv out string) {
+	const next = peek_current(status)
+	return if next == "" -> "??" else -> next.copy()
+}
+
+func parse_bracket_value = (ref ParseStatus status, int start, out int) {
+	if peek_next(status) != "" && token_is(status, 2, "=") {
+		skip(ref status)
+		return parse_anon_struct(start, ref status, 0)
+	}
+	if next_is(status, "..") {
+		skip(ref status)
+		skip(ref status)
+		const base = parse_expression(ref status, true)
+		accept(",", ref status)
+		return parse_anon_struct(start, ref status, base)
+	}
+	skip(ref status)
+	const node = ast.new_array(start)
+	if !current_is(status, "]") {
+		parse_array_value(node, ref status)
+	}
+	expect("]", ref status)
+	return node
+}
+
+func parse_array_value = (int array, ref ParseStatus status) {
+	while true {
+		const value = parse_expression(ref status, true)
+		ast.array(array).values.push(value)
+		if !accept(",", ref status) || current_is(status, "]") {
+			return
+		}
+	}
+}
+
+/** A `{` where a value belongs: report it and step over the braces. **/
+func parse_unexpected_brace = (ref ParseStatus status, int start, out int) {
+	const headed = token_is(status, -1, "if") ||
+		token_is(status, -1, "while") ||
+		token_is(status, -1, "match") ||
+		token_is(status, -1, "switch")
+	if headed {
+		return new_value(start, consume(ref status))
+	}
+	add_error(
+		ref status,
+		"unexpected_brace",
+		"Unexpected '{' — a value was expected here; construct a struct with its name, e.g. Point(1, 2)",
+		start,
+	)
+	var depth = 0
+	while status.i < status.tokens.length {
+		if current_is(status, "{") {
+			depth += 1
+		}
+		const closes = current_is(status, "}")
+		status.i += 1
+		if closes {
+			depth -= 1
+			if depth == 0 {
+				break
+			}
+		}
+	}
+	return new_value(start, "0")
+}
+
+func parse_primary = (ref ParseStatus status, string value, out int) {
+	const start = get_index(ref status)
+	match value {
+		case "!" {
+			return parse_prefix_op(ref status, start, "!")
+		}
+		case "-" {
+			return parse_prefix_op(ref status, start, "u-")
+		}
+		case "." {
+			skip(ref status)
+			return new_value(start, ".\{consume(ref status)}")
+		}
+		case "[" {
+			return parse_bracket_value(ref status, start)
+		}
+		case "(" {
+			if anonymous_function_ahead(status) {
+				const func_ = parse_anonymous_function("", ref status)
+				if func_ != 0 {
+					return func_
+				}
+			}
+			skip(ref status)
+			const inner = parse_expression(ref status, true)
+			expect(")", ref status)
+			return ast.new_grouped(start, inner)
+		}
+		case "#" {
+			if comptime_splice_ahead(status) {
+				return parse_spliced_type_name(ref status, start)
+			}
+			if next_is(status, "embed_file") {
+				return parse_embed_file(ref status)
+			}
+			skip(ref status)
+			return new_value(start, "#\{consume(ref status)}")
+		}
+		case "if" {
+			return parse_if_else(ref status)
+		}
+		case "async" {
+			return parse_async_expression(ref status)
+		}
+		case "match" {
+			return parse_match(ref status)
+		}
+		case "try" {
+			return parse_try(ref status)
+		}
+		case "switch" {
+			return parse_switch(ref status)
+		}
+		case "{" {
+			return parse_unexpected_brace(ref status, start)
+		}
+		case _ {}
+	}
+	if value == "func" && next_is(status, "(") {
+		skip(ref status)
+		const func_ = parse_anonymous_function("", ref status)
+		if func_ != 0 {
+			return func_
+		}
+	}
+	if comptime_splice_ahead(status) {
+		return parse_spliced_type_name(ref status, start)
+	}
+	if char_at(value, 0) == '"' && !closes_string(value, 1) {
+		return parse_string_interpolation(ref status)
+	}
+	const first = consume(ref status)
+	const segments = parse_qualified_name(ref status, first, start, true)
+	const node = new_value(start, segments.at_or_panic(segments.length - 1))
+	if segments.length > 1 {
+		const qualifier = join(segments, segments.length - 1, "::")
+		ast.value(node).qualifier = mv qualifier
+	}
+	return node
+}
+
+/** `Array(...)`, once past the `(`. **/
+func parse_array_call = (int start, ref ParseStatus status, out int) {
+	const array = ast.new_array(start)
+	if !current_is(status, ")") {
+		parse_array_value(array, ref status)
+	}
+	expect(")", ref status)
+	return array
+}
+
+/** `Name<A, B>` with its arguments parsed, and the call after it if there is one. **/
+func parse_generic_value = (
+	int node,
+	int start,
+	mv List<int> type_args,
+	ref ParseStatus status,
+	out int,
+) {
+	ast.value(node).type_args = type_args.copy()
+	if !accept("(", ref status) {
+		return node
+	}
+	const name = ast.value(node).value.copy()
+	if name != "Array" {
+		const call = ast.new_func_call(start, mv name, 0)
+		ast.func_call(call).type_args = mv type_args
+		parse_call_parameters(call, ref status)
+		return call
+	}
+	const array = parse_array_call(start, ref status)
+	const elem = if type_args.length == 1 -> type_args.at_or_panic(0) else -> 0
+	if elem != 0 && ast.type(elem).is_nullable && !ast.type(elem).is_array() {
+		const type_ = ast.new_type(ast.type(elem).name.copy())
+		const elem_args = ast.type(elem).type_args.copy()
+		ast.type(type_).type_args = mv elem_args
+		ast.type(type_).is_nullable = true
+		ast.type(type_).storage_kind = .heap_array
+		ast.array(array).type = type_
+	}
+	return array
+}
+
+/** `node = value`, or with `op` a compound assignment, and any `swap`. **/
+func parse_assignment = (int node, int start, ref ParseStatus status, out int) {
+	const op = consume(ref status)
+	const rhs = parse_expression(ref status, true)
+	const assign = ast.new_assign(start, node, rhs, if op == "=" -> "" else -> op.copy())
+	if accept("swap", ref status) {
+		const swap_value = parse_expression(ref status, true)
+		ast.assign(assign).swap_value = swap_value
+	}
+	return assign
+}
+
+func is_exit_word = (string word, out bool) {
+	return match word {
+		case "return", "break", "continue", "panic", "todo" -> true
+		case _ -> false
+	}
+}
+
+pub func parse_expression = (ref ParseStatus status, bool allow_assignment, out int) {
+	const start = get_index(ref status)
+	const is_move = accept("mv", ref status)
+	const node = parse_expression_from(ref status, start, allow_assignment)
+	if is_move {
+		mark_moved(node)
+	}
+	return node
+}
+
+func parse_expression_from = (ref ParseStatus status, int start, bool allow_assignment, out int) {
+	const value = peek_operand(status)
+	var node = parse_primary(ref status, value)
+	while true {
+		const op = peek_current(status)
+		match op {
+			case "." {
+				skip(ref status)
+				const member = parse_access(ref status)
+				node = continue_access(node, member)
+			}
+			case "?." {
+				node = parse_null_access(ref status, node)
+			}
+			case "[" {
+				node = parse_index(ref status, node)
+			}
+			case "!" {
+				skip(ref status)
+				node = new_op(ast.node(node).start, "p!", node, node)
+			}
+			case "(" {
+				if paren_after_call(node, ref status) {
+					return node
+				}
+				skip(ref status)
+				const is_array = ast.node(node).node_type == .value && ast.value(node).value == "Array"
+				node = if is_array -> parse_array_call(start, ref status) else -> parse_call_of(node, start, value, ref status)
+			}
+			case "+", "-", "*", "/", "%", "==", "!=", ">", ">=" {
+				skip(ref status)
+				const expression = parse_expression(ref status, allow_assignment)
+				node = combine_op(start, op, node, expression)
+			}
+			case "<" {
+				var type_args = List<int>()
+				if ast.node(node).node_type == .value {
+					const name = ast.value(node).value.copy()
+					type_args = try_parse_generic_args(ref status, name, false)
+				}
+				if type_args.length > 0 {
+					node = parse_generic_value(node, start, mv type_args, ref status)
+				} else {
+					skip(ref status)
+					const expression = parse_expression(ref status, allow_assignment)
+					node = combine_op(start, op, node, expression)
+				}
+			}
+			case "<=", "&&", "||", "<<", ">>", "&", "|", "^", "??", "!!" {
+				skip(ref status)
+				if is_exit_word(peek_current(status)) {
+					const exit = parse_early_exit(ref status)
+					node = new_op(start, op, node, exit)
+				} else {
+					const expression = parse_expression(ref status, allow_assignment)
+					node = combine_op(start, op, node, expression)
+				}
+			}
+			case "?" {
+				foreign_ternary(ref status, false)
+			}
+			case "as" {
+				skip(ref status)
+				const target_type = parse_type(ref status)
+				node = ast.new_cast(start, node, target_type)
+			}
+			case ".." {
+				skip(ref status)
+				const end = parse_expression(ref status, true)
+				node = ast.new_range(start, node, end)
+			}
+			case "=", "+=", "-=", "*=", "/=", "%=" {
+				if !allow_assignment {
+					return node
+				}
+				node = parse_assignment(node, start, ref status)
+			}
+			case _ {
+				return node
+			}
+		}
+	}
+	return node
+}
+
+func operator_precedence = (string op, out int) {
+	return match op {
+		case "!", "u-" -> 2
+		case "*", "/", "%" -> 3
+		case "+", "-" -> 4
+		case "<<", ">>" -> 5
+		case "&" -> 6
+		case "^" -> 7
+		case "|" -> 8
+		case ">", ">=", "<", "<=" -> 9
+		case "==", "!=" -> 10
+		case "&&" -> 11
+		case "||" -> 12
+		case "??", "!!" -> 13
+		case "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|=" -> 14
+		case _ -> 100
+	}
+}
+
+/** `return x`, `break`, ... as the right side of `??` or `!!`. **/
+func parse_early_exit = (ref ParseStatus status, out int) {
+	status.saw_early_exit = true
+	const start = get_index(ref status)
+	const branch = ast.new_branch(start)
+	ast.branch(branch).is_early_exit = true
+	const word = peek_current(status)
+	match word {
+		case "return" {
+			accept("return", ref status)
+			const ends = at_end(status) ||
+				current_is(status, "}") ||
+				current_is(status, ";") ||
+				current_is(status, ")") ||
+				breaks_line(status.source, start, token_start(status, 0))
+			var value = 0
+			if !ends {
+				value = parse_expression(ref status, true)
+			}
+			const ret = ast.new_return(start, value)
+			add_statement(branch, ret)
+			mark_has_return(status)
+		}
+		case "break" {
+			accept("break", ref status)
+			const exit = ast.new_break(start)
+			add_statement(branch, exit)
+		}
+		case "panic", "todo" {
+			status.stack.push(branch)
+			parse_panic_or_todo(word, ref status)
+			status.stack.pop()
+		}
+		case _ {
+			accept("continue", ref status)
+			const exit = ast.new_continue(start)
+			add_statement(branch, exit)
+		}
+	}
+	return branch
+}
+
+// A call's parameters are the same fields on the two call nodes, `func_call`
+// and `access_func`; the original types `node` as either.
+
+func add_param_index = (int call, string list, int index) {
+	const is_method = ast.node(call).node_type == .access_func
+	match list {
+		case "ref" {
+			if is_method {
+				ast.access_func(call).ref_param_indices.push(index)
+			} else {
+				ast.func_call(call).ref_param_indices.push(index)
+			}
+		}
+		case "mv" {
+			if is_method {
+				ast.access_func(call).move_param_indices.push(index)
+			} else {
+				ast.func_call(call).move_param_indices.push(index)
+			}
+		}
+		case _ {}
+	}
+}
+
+/** Name parameter `index`; unnamed ones before it are "". **/
+func set_param_name = (int call, int index, string name) {
+	const is_method = ast.node(call).node_type == .access_func
+	var names = if is_method -> ast.access_func(call).param_names.copy() else -> ast.func_call(call).param_names.copy()
+	while names.length < index {
+		names.push("")
+	}
+	names.push(name.copy())
+	if is_method {
+		ast.access_func(call).param_names = mv names
+	} else {
+		ast.func_call(call).param_names = mv names
+	}
+}
+
+/** Add a parameter and give its index. **/
+func add_param = (int call, int param, out int) {
+	if ast.node(call).node_type == .access_func {
+		ast.access_func(call).params.push(param)
+		return ast.access_func(call).params.length - 1
+	}
+	ast.func_call(call).params.push(param)
+	return ast.func_call(call).params.length - 1
+}
+
+func parse_function_call_parameter = (int call, ref ParseStatus status) {
+	var name = ""
+	if next_is(status, "=") && is_identifier(peek_current(status)) {
+		name = peek_current(status)
+		status.i += 2
+	}
+	const is_ref = accept("ref", ref status)
+	const is_move = accept("mv", ref status)
+	const param = parse_expression(ref status, true)
+	const index = add_param(call, param)
+	if name != "" {
+		set_param_name(call, index, name)
+	}
+	if is_ref {
+		add_param_index(call, "ref", index)
+	}
+	if is_move && !mark_moved_unwrap(param) {
+		add_param_index(call, "mv", index)
+	}
+	if accept("swap", ref status) {
+		const swap_value = parse_expression(ref status, true)
+		if ast.node(call).node_type == .access_func {
+			ast.access_func(call).swap_indices.push(index)
+			ast.access_func(call).swap_values.push(swap_value)
+		} else {
+			ast.func_call(call).swap_indices.push(index)
+			ast.func_call(call).swap_values.push(swap_value)
+		}
+	}
+	if accept(",", ref status) && !current_is(status, ")") {
+		parse_function_call_parameter(call, ref status)
+	}
+}

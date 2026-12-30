@@ -1,0 +1,47 @@
+pub func child_nodes = (int node, int skip = 0, out int) {
+	const out_ = ints.new()
+	node_children(node, skip, out_)
+	return out_
+}
+
+pub func add_child = (int node, int out_) {
+	if node_pool.at(node).node_type == NO_STR {
+		unwrap_wrapper(mixed.node(node), out_)
+	} else {
+		ints.push(out_, node)
+	}
+}
+
+pub func add_children = (int list, int out_) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const item = ints.at(list, i)
+		if item != 0 {
+			add_child(item, out_)
+		}
+	}
+}
+
+pub func add_children_of = (int value, int out_) {
+	switch {
+		case mixed.is_array(value) {
+			const list = mixed.items(value)
+			const lent_list = LentInts(id = list)
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const item = ints.at(list, i)
+				if is_ast_node(item) {
+					ints.push(out_, mixed.as_node(item))
+				} else {
+					unwrap_wrapper(item, out_)
+				}
+			}
+		}
+		case is_ast_node(value) {
+			ints.push(out_, mixed.as_node(value))
+		}
+		case _ {
+			unwrap_wrapper(value, out_)
+		}
+	}
+}
