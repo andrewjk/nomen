@@ -1,4 +1,5 @@
 import fs from "node:fs";
+
 import { c_line_directive, c_line_reset } from "../build_common/debug_info.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
@@ -54,7 +55,7 @@ import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import { begin_ref_string_entries } from "./utils/ref_string_args.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
 import { emit_string_global_frees } from "./utils/string_global.ts";
-
+import { global_moved_flags } from "./utils/struct_global.ts";
 
 /**
  * True when control cannot reach the end of `statements` — the last statement
@@ -117,7 +118,7 @@ function emit_function_node(node: FunctionNode, status: BuildStatus) {
 	const old_alias_owns_flags = status.c_alias_owns_flags;
 	status.c_alias_owns_flags = new Map();
 	const old_mv_owns_flags = status.c_mv_owns_flags;
-	status.c_mv_owns_flags = new Map();
+	status.c_mv_owns_flags = global_moved_flags(status, node.is_library);
 	const old_alias_decl_frames = status.alias_decl_frames;
 	status.alias_decl_frames = new Map();
 	const old_class_alias_vars = status.class_alias_vars;

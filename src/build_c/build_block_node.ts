@@ -16,7 +16,8 @@ import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import build_bitset_node from "./build_bitset_node.ts";
 import build_function_node from "./build_function_node.ts";
-import build_struct_body, {
+import build_struct_body from "./build_struct_body.ts";
+import {
 	build_struct_body_to_header,
 	emit_by_value_return_type_headers,
 } from "./build_struct_body.ts";
@@ -30,6 +31,7 @@ import emit_allocations from "./utils/emit_allocations.ts";
 import emit_enum_in_order, { emit_enum_deps_for_struct } from "./utils/emit_enum_in_order.ts";
 import { should_emit_definition } from "./utils/is_system_definition.ts";
 import { declare_string_global, is_string_global_decl } from "./utils/string_global.ts";
+import { declare_struct_global } from "./utils/struct_global.ts";
 
 export default function build_block_node(
 	node: BlockNode,
@@ -164,6 +166,7 @@ export default function build_block_node(
 					decl.is_module_init = true;
 				} else if (owning_global) {
 					status.headers += `struct ${owning_global.name} ${c_function_name(decl.name)};\n`;
+					declare_struct_global(decl, status);
 					decl.is_module_init = true;
 				} else if (trait_global) {
 					status.headers += `void *${c_function_name(decl.name)} = (void *)0;\n`;
