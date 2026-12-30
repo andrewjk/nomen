@@ -360,6 +360,7 @@ export const ERROR_CODES = {
 	namespace_folder_not_identifier: "error",
 	namespace_moved: "error",
 	namespace_not_imported: "error",
+	needless_copy: "warning",
 	needs_named_binding: "error",
 	nested_arrays_deeper: "error",
 	nested_arrays_tuples: "error",

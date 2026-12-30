@@ -20,6 +20,7 @@ import find_uncancellable_loops, {
 } from "./utils/cancel_loops.ts";
 import { drop_ref_self_quick_fix, field_set_quick_fix } from "./utils/field_effects.ts";
 import find_parking_under_lock from "./utils/lock_parking.ts";
+import { find_needless_copies } from "./utils/needless_copies.ts";
 import { find_plain_parameters } from "./utils/plain_parameters.ts";
 import type QuickFix from "./utils/QuickFix.ts";
 import find_task_races from "./utils/task_races.ts";
@@ -34,6 +35,7 @@ import value_from_value_node from "./utils/value_from_value_node.ts";
  *  - an unused value/parameter (declared but never read)
  *  - a `var` that is never reassigned (it could be a `const`)
  *  - a function or method that is never called
+ *  - a `.copy()` that is only read (utils/needless_copies.ts)
  *  - a type annotation that repeats what the initializer already infers
  *
  * The analysis is deliberately conservative: it biases towards not warning
@@ -85,7 +87,10 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 
 	// Per-function: unused params/locals and `var`-never-changed. Analyse every
 	// FunctionNode in the tree (top-level, methods, and lambdas).
-	for (const stmt of user) for_each_function(stmt, (func) => analyse_function(func, status));
+	const source = (root as RootNode).source;
+	for (const stmt of user) {
+		for_each_function(stmt, (func) => analyse_function(func, status, source));
+	}
 
 	// An accessor forwarding a `ref out` borrow through a plain `out T`
 	// hands its caller a copy — usually a forgotten `ref`.
@@ -257,7 +262,7 @@ interface Locals {
 	assigned: Set<string>;
 }
 
-function analyse_function(func: FunctionNode, status: CheckStatus): void {
+function analyse_function(func: FunctionNode, status: CheckStatus, source?: string): void {
 	// Bodyless declarations have no body-level intent to judge: trait method
 	// signatures, foreign declarations, and the compiler-synthesized `#init`
 	// shapes (whose parameters are consumed by the generated construction,
@@ -283,6 +288,10 @@ function analyse_function(func: FunctionNode, status: CheckStatus): void {
 	for (const decl of locals.decls) {
 		warn_unused_value(decl, locals, status);
 		warn_var_not_changed(decl, locals, status);
+	}
+	if (func.is_derived) return;
+	for (const { start, message, quick_fix } of find_needless_copies(func, source)) {
+		add_warning(status, "needless_copy", message, start, quick_fix);
 	}
 }
 

@@ -178,6 +178,10 @@ On a local binding, these keywords say how it relates to its initializer:
 - `ref Box q = p` is an alias of a mv struct. A plain `var Box q = p` copy of
   a mv value, including a `string`, is an error: write `ref`, `mv` or
   `.copy()`.
+- `.copy()` is the last resort, not the first fix: a deep copy allocates. Pass `xs`
+  to a plain parameter as it is, bind a list or map element with `ref e = xs.at(i)`,
+  or hand the value over with `mv`. `nomen check` warns about a copy that is only
+  read, and `--fix` drops the ones in arguments and loops.
 - `mv` transfers ownership.
 - `view` is a slice.
 
