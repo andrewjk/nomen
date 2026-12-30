@@ -471,6 +471,37 @@ And they bear on choices Nomen has made:
   building 929,000 lines, another a 9.6 GB cache after four days. Both are worth
   measuring in the self-hosted compiler.
 
+### Libraries they ask for
+
+Blood's account also asked
+[which first-party libraries to build first](https://x.com/blood_lang/status/2138027972590444895).
+I read a little over 100 of the 183 replies on 2026-12-30; most only name a library. The
+Nomen column comes from searching the library and docs, not from running anything.
+
+| Often asked for                                              | Nomen                                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------ |
+| GPU and graphics                                             | None                                                   |
+| Networking: WebSocket, HTTP/2 and 3, TLS client certificates | HTTP, TCP and TLS, with an HTTPS server; none of those |
+| Crypto and sign-in                                           | Ed25519, P-256, HMAC and scrypt; no JWT or OAuth       |
+| Audio, video and FFmpeg                                      | None                                                   |
+| Postgres or other database access                            | None                                                   |
+| JSON, TOML and YAML read into types                          | JSON only                                              |
+
+Worth taking:
+
+- **Report every wrong value when decoding JSON,** each with its path, such as
+  `user.age`. `json_decode_into` reports nothing today: a value the field can't hold
+  is skipped and the field keeps its default, so bad input looks like good input.
+- **WebSocket,** client and server, on top of the HTTP and TLS code.
+- **A Postgres or SQLite package,** outside the standard library. It would also try
+  out packages and `foreign func` on something real.
+- **A panic that ends one task, not the process.** Several people want this for
+  servers. In Nomen `panic` ends the program, so one bad request can stop an
+  `HttpServer`. It needs a design first: what happens to the task's locks and
+  owned values, and what its parent sees.
+
+Leave GPU, audio and video to separate packages.
+
 ## Later, if at all
 
 - **Model checking.** `pkg/verify` explores every state of a small model and

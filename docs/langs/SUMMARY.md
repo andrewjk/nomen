@@ -132,7 +132,9 @@ Item 26 is the most promising answer to the effects question. One function makes
 
 ### Small library pieces
 
-A `Secret` type that prints as `***` ([KUJO](KUJO.md)) and wipes itself ([JANUS](JANUS.md)). A choice of what a full channel does ([MARCH](MARCH.md)). Shutdown signals as cancellation ([KOVA](KOVA.md)). An `Html` text type that can't be built from raw strings ([U](U.md)). JSON decoding errors that give the path ([THERA](THERA.md)).
+A `Secret` type that prints as `***` ([KUJO](KUJO.md)) and wipes itself ([JANUS](JANUS.md)). A choice of what a full channel does ([MARCH](MARCH.md)). Shutdown signals as cancellation ([KOVA](KOVA.md)). An `Html` text type that can't be built from raw strings ([U](U.md)). JSON decoding that reports every wrong value with its path ([THERA](THERA.md), [BLOOD](BLOOD.md#libraries-they-ask-for)); today a wrong value is skipped silently. WebSocket, client and server ([BLOOD](BLOOD.md#libraries-they-ask-for)).
+
+Two larger requests are on the same page: a database package outside the standard library, and a panic that ends one task instead of the process.
 
 ## What the languages agree on
 
