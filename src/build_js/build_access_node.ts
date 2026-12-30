@@ -8,7 +8,7 @@ import type FunctionNode from "../nodes/FunctionNode.ts";
 import type RootNode from "../nodes/RootNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
-import { expr } from "./build_node.ts";
+import { expr, place_argument } from "./build_node.ts";
 import { default_methods, zeroed_value } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import call_with_refs from "./call_with_refs.ts";
@@ -255,8 +255,9 @@ function build_method_call(
 			case "length":
 				return `BigInt(${text}.length)`;
 			case "at":
-			case "at_or_panic":
 				return `__string_at(${text}, ${args[0]})`;
+			case "at_or_panic":
+				return `__string_at(${text}, ${args[0]}${place_argument(access.start, status)})`;
 			case "at_or":
 				return `__string_at_or(${text}, ${args[0]}, ${args[1]})`;
 			case "at_or_null":
@@ -313,7 +314,7 @@ function build_method_call(
 			case "char_code_at_or":
 				return `__char_code_at_or(${text}, ${args[0]}, ${args[1]})`;
 			case "char_code_at_or_panic":
-				return `__char_code_at_or_panic(${text}, ${args[0]})`;
+				return `__char_code_at_or_panic(${text}, ${args[0]}${place_argument(access.start, status)})`;
 			case "hash":
 				return `__string_hash(${text})`;
 			case "is_digit":
@@ -340,7 +341,7 @@ function build_method_call(
 			case "at_or":
 				return `__array_at_or(${list}, ${args[0]}, ${args[1]})`;
 			case "at_or_panic":
-				return `__array_at_or_panic(${list}, ${args[0]})`;
+				return `__array_at_or_panic(${list}, ${args[0]}${place_argument(access.start, status)})`;
 			case "first":
 				return `${list}[0]`;
 			case "at_end":

@@ -395,7 +395,7 @@ function build_plain_array_checked_read(
 		status.code += `; (${in_range}) ? ${plain.recv}[${index}] : _atf_${id}; })`;
 		return true;
 	}
-	status.code += `; if (!(${in_range})) { ${panic_code("index out of range")}} `;
+	status.code += `; if (!(${in_range})) { ${panic_code("index out of range", node.start, status)}} `;
 	status.code += `${plain.recv}[${index}]; })`;
 	return true;
 }

@@ -181,6 +181,7 @@ import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
 import { create_debug_state, finalize_c_lines } from "./build_common/debug_info.ts";
 import emission_label from "./build_common/emission_label.ts";
+import { add_a64_call_places, add_c_call_places } from "./build_common/library_call_places.ts";
 import { localize_moved_params } from "./build_common/localize_moved_params.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
 import { rename_hidden_functions } from "./build_common/rename_hidden_functions.ts";
@@ -1878,9 +1879,16 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	}
 	if (status.debug) {
 		if (options.arch === "aarch64") {
+			status.code = add_a64_call_places(status.code, status.debug, root);
 			status.code = add_aarch64_debug_info(status.code, status.debug, debug_generated_file, status);
 		} else {
-			status.code = finalize_c_lines(status.code, debug_generated_file);
+			const placed = add_c_call_places(
+				finalize_c_lines(status.code, debug_generated_file),
+				status.headers,
+				root,
+			);
+			status.code = placed.code;
+			status.headers = placed.headers;
 		}
 	}
 	if (options.arch === "aarch64") {

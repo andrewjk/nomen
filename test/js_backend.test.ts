@@ -1499,7 +1499,7 @@ Console.write("\\n")
 		const out: string[] = [];
 		const context = { __nomen_write: (text: string) => out.push(String(text)) };
 		expect(() => vm.runInNewContext(result.code, context)).toThrow("__nomen_exit:2");
-		expect(out.join("")).toBe("beforepanic: boom\n");
+		expect(out.join("")).toBe("beforepanic: boom\n  at main.nm:5\n");
 	});
 
 	test("linking Controls does not crash at module load (library enum defaults)", async () => {

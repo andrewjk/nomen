@@ -121,6 +121,18 @@ line, and each call inside it to its own column, so column breakpoints and
 `chrome://inspect`, or attach VS Code, and the `.nm` files show up as
 sources. Variables keep their Nomen names in the JS output.
 
+## Where a panic happened
+
+A panic prints its file and line after the message, in every build. For a panic
+inside the System library the useful line is the caller's, which a debug build
+works out (`src/build_common/library_call_places.ts`):
+
+- **C** notes the place of each library call in a thread-local variable, and each
+  user function puts the old one back as it returns.
+- **AArch64** keeps a table of the return addresses of the user's calls. A panic
+  walks the stack with the unwind records and prints the first it finds there.
+- **JavaScript** notes the place around each library call.
+
 ## VS Code
 
 The Nomen extension lets you set breakpoints in `.nm` files and adds launch

@@ -3223,7 +3223,7 @@ pub func main = () {
 			)();
 			expect(run.status, arch).toBe(1);
 			expect(run.stdout, arch).toBe("before\n");
-			expect(run.stderr, arch).toBe("index out of range\n");
+			expect(run.stderr.replace(/ {2}at main\.nm:\d+\n$/, ""), arch).toBe("index out of range\n");
 		}
 	});
 
@@ -3272,7 +3272,7 @@ pub func main = (Init init) {
 				const label = `${arch}: ${message}`;
 				expect(run.status, label).toBe(1);
 				expect(run.stdout, label).toBe("before\n");
-				expect(run.stderr, label).toBe(`${message}\n`);
+				expect(run.stderr.replace(/ {2}at main\.nm:\d+\n$/, ""), label).toBe(`${message}\n`);
 			});
 		}
 	});
@@ -3310,7 +3310,7 @@ pub func main = (Init init) {
 				const run = run_program(...Array<string>(i).fill("x"));
 				const label = `${arch}: ${message}`;
 				expect(run.status, label).toBe(1);
-				expect(run.stderr, label).toBe(`${message}\n`);
+				expect(run.stderr.replace(/ {2}at main\.nm:\d+\n$/, ""), label).toBe(`${message}\n`);
 			});
 		}
 	});

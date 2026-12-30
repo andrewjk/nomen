@@ -62,7 +62,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 				// typedef-mangled); the mono value's tag equals it (tag_index).
 				const tag_constant = `${parent}_${mono.cases[0]?.name ?? ""}`;
 				const tag_expr = parent_enum.has_associated_data ? `${temp}.tag` : temp;
-				status.code += `if (${tag_expr} != ${tag_constant}) { ${panic_code(CASE_CAST_PANIC_MESSAGE)}}\n`;
+				status.code += `if (${tag_expr} != ${tag_constant}) { ${panic_code(CASE_CAST_PANIC_MESSAGE, node.start, status)}}\n`;
 				if (parent_enum.has_associated_data) {
 					status.code += `${dst_c}_copy(*(${dst_c} *)&${temp}); })\n`;
 				} else {

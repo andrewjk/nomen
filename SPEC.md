@@ -5045,7 +5045,16 @@ func size = (string text, out int) {
 panic("something went wrong")
 ```
 
-`panic` ends the program with your message.
+`panic` ends the program with your message, and says where it was:
+
+```text
+something went wrong
+  at src/main.nm:12
+```
+
+When a method of the System library panics (`map.get_or_panic(key)` for a key
+that isn't there), the line is the one that called it. Finding it takes a debug
+build, which is the default: a `--release` build may print the message alone.
 
 ### Todo
 
@@ -7055,7 +7064,7 @@ pub func main = (Init init) {
 ```
 
 A normal return exits with status 0. `panic("message")` prints the message to
-stderr and ends the program with a non-zero status, and `todo("...")` does the same. A test
+stderr with its file and line, and ends the program with a non-zero status, and `todo("...")` does the same. A test
 file (below) needs no `main`, because the test harness supplies one.
 
 ## Testing

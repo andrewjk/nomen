@@ -14,5 +14,12 @@
  */
 export const C_SEMANTICS_FLAGS: readonly string[] = ["-fwrapv"];
 
+/**
+ * For a debug build's Objective-C sources. The cleanup that restores a caller's
+ * place (library_call_places.ts) would otherwise allow for an exception, which
+ * makes every program load libobjc. Generated code throws none.
+ */
+export const NO_OBJC_EXCEPTIONS = "-fno-objc-exceptions";
+
 /** C_SEMANTICS_FLAGS joined for a shell command line (leading space). */
 export const C_SEMANTICS_FLAGS_STR = C_SEMANTICS_FLAGS.map((f) => ` ${f}`).join("");

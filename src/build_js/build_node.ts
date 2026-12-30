@@ -1,4 +1,5 @@
 import { has_null_chain } from "../build_common/null_chain.ts";
+import panic_place from "../build_common/panic_place.ts";
 import { lazy_scope_value } from "../build_common/string_return_analysis.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type AnonStructNode from "../nodes/AnonStructNode.ts";
@@ -21,7 +22,7 @@ import type SpawnNode from "../nodes/SpawnNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type TodoNode from "../nodes/TodoNode.ts";
 import type TraitNode from "../nodes/TraitNode.ts";
-import type ValueNode from "../nodes/ValueNode.ts";
+import ValueNode from "../nodes/ValueNode.ts";
 import type WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import build_access_node from "./build_access_node.ts";
 import build_array_values_node from "./build_array_values_node.ts";
@@ -60,6 +61,27 @@ import { stamped_type } from "./types.ts";
  *  (column breakpoints), not only the statement's first. */
 function call_marker(node: BaseNode, status: BuildStatus): string {
 	return status.debug_map && node.start > 0 ? source_map_marker(node.start) : "";
+}
+
+/** A method call; in a debug build, a library panic inside it says it was called
+ *  from there. */
+function library_call(node: AccessNode, status: BuildStatus): string {
+	const text = build_access_node(node, status);
+	const receiver = stamped_type(node.target)?.name;
+	if (status.structs.some((s) => s.name === receiver)) return text;
+	const place = status.debug_map && panic_place(status.root, node.start);
+	return place ? `__end_call(__begin_call(${JSON.stringify(place)}), ${text})` : text;
+}
+
+/** A statement that ends the program with `message` (its source text, escapes and all). */
+export function panic_call(message: string, start: number, status: BuildStatus): string {
+	return `__panic(${expr(new ValueNode(0, `"${message}"`), status)}${place_argument(start, status)});`;
+}
+
+/** A last argument naming the place of `start`, for a function that may panic. */
+export function place_argument(start: number, status: BuildStatus): string {
+	const place = panic_place(status.root, start);
+	return place ? `, ${JSON.stringify(place)}` : "";
 }
 
 /** Append a statement line at the current indentation. */
@@ -278,10 +300,10 @@ function expr_text(node: BaseNode, status: BuildStatus): string {
 		case "access":
 			// A plain member after a `?.` step (`a?.b.c`) continues the chain.
 			if (has_null_chain((node as AccessNode).target)) return build_null_chain(node, status);
-			return (
-				((node as AccessNode).access.node_type === "access_func" ? call_marker(node, status) : "") +
-				build_access_node(node as AccessNode, status)
-			);
+			if ((node as AccessNode).access.node_type !== "access_func") {
+				return build_access_node(node as AccessNode, status);
+			}
+			return call_marker(node, status) + library_call(node as AccessNode, status);
 		case "null_access":
 			return build_null_chain(node, status);
 		case "func_call":

@@ -144,9 +144,9 @@ function __replace_all(text, needle, replacement) {
 	return needle === "" ? text : text.replaceAll(needle, () => replacement);
 }
 
-function __string_at(text, i) {
+function __string_at(text, i, place) {
 	const index = Number(i);
-	if (index < 0 || index >= text.length) __panic("index out of range");
+	if (index < 0 || index >= text.length) __panic("index out of range", place);
 	return text.at(index);
 }
 
@@ -185,9 +185,9 @@ function __char_code_at_or(text, i, fallback) {
 	return BigInt(text.charCodeAt(index));
 }
 
-function __char_code_at_or_panic(text, i) {
+function __char_code_at_or_panic(text, i, place) {
 	const index = Number(i);
-	if (index < 0 || index >= text.length) __panic("index out of range");
+	if (index < 0 || index >= text.length) __panic("index out of range", place);
 	return BigInt(text.charCodeAt(index));
 }
 
@@ -730,9 +730,9 @@ function __array_at_or(list, i, fallback) {
 	return list[index];
 }
 
-function __array_at_or_panic(list, i) {
+function __array_at_or_panic(list, i, place) {
 	const index = Number(i);
-	if (index < 0 || index >= list.length) __panic("index out of range");
+	if (index < 0 || index >= list.length) __panic("index out of range", place);
 	return list[index];
 }
 
@@ -784,9 +784,9 @@ function __copy_value(value) {
 	return value;
 }
 
-function __enum_to_case(value, tag) {
+function __enum_to_case(value, tag, place) {
 	if (!value || value.$tag !== tag) {
-		__panic("base to case conversion: the value carries a different variant");
+		__panic("base to case conversion: the value carries a different variant", place);
 	}
 	return value;
 }
@@ -907,8 +907,20 @@ function __enum_eq(a, b) {
 	return true;
 }
 
-function __panic(message) {
-	__stderr("panic: " + __to_string(message) + "\\n");
+// Where the call being made is, in a debug build (library_call).
+let __call_place;
+function __begin_call(place) {
+	const outer = __call_place;
+	__call_place = place;
+	return outer;
+}
+function __end_call(outer, value) {
+	__call_place = outer;
+	return value;
+}
+
+function __panic(message, place = __call_place) {
+	__stderr("panic: " + __to_string(message) + (place ? "\\n  at " + place : "") + "\\n");
 	__exit(2);
 }
 

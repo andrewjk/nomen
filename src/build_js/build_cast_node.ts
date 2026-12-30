@@ -1,7 +1,7 @@
 import { get_built_in_type } from "../built_in_types.ts";
 import type CastNode from "../nodes/CastNode.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
-import { expr } from "./build_node.ts";
+import { expr, place_argument } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { user_call_label } from "./names.ts";
 import { kind_of } from "./types.ts";
@@ -37,7 +37,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus): st
 		const enum_node = status.enums.find((e) => e.name === mono?.parent_enum);
 		const case_index = enum_node?.cases.findIndex((c) => c.name === mono?.cases[0].name) ?? -1;
 		if (enum_node && case_index !== -1) {
-			return `__enum_to_case(${value}, ${case_index})`;
+			return `__enum_to_case(${value}, ${case_index}${place_argument(node.start, status)})`;
 		}
 		return value;
 	}

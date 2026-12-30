@@ -7,7 +7,7 @@ import path from "node:path";
 import chokidar from "chokidar";
 
 import { default_platform } from "../../src/build.ts";
-import { C_SEMANTICS_FLAGS_STR } from "../../src/c_flags.ts";
+import { C_SEMANTICS_FLAGS_STR, NO_OBJC_EXCEPTIONS } from "../../src/c_flags.ts";
 import { build_program, parse_program } from "../../src/compile_program.ts";
 import { format_source, type FormatOptions } from "../../src/format.ts";
 import { apply_ownership_spellings } from "../../src/format_ownership.ts";
@@ -707,7 +707,9 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		.map((flag) => ` ${flag}`)
 		.join("");
 	// Linux keeps the math functions, and older glibc `openpty`, outside libc.
-	const lib_flags = platform === "linux" ? " -lm -lutil" : "";
+	let lib_flags = platform === "linux" ? " -lm -lutil" : "";
+	// A panic in the library unwinds to its caller. Clang links the unwinder by itself.
+	if (platform === "linux" && /\bzig\b/.test(cc)) lib_flags += " -lunwind";
 	// Release mode compiles the C (and aarch64 companion C) with -O3,
 	// matching the optimized builds other toolchains produce by default
 	// (cargo --release is opt-level 3).
@@ -735,7 +737,10 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 				const object = source.replace(/\.[^./]+$/, ".o");
 				const dwarf =
 					source !== codefile ? "" : arch === "aarch64" ? " -gdwarf-4" : " -gno-column-info";
-				execSync(`${cc}${C_SEMANTICS_FLAGS_STR}${opt_flags} -g${dwarf} -c ${source} -o ${object}`);
+				const objc = source.endsWith(".m") ? ` ${NO_OBJC_EXCEPTIONS}` : "";
+				execSync(
+					`${cc}${C_SEMANTICS_FLAGS_STR}${opt_flags}${objc} -g${dwarf} -c ${source} -o ${object}`,
+				);
 				objects.push(object);
 			}
 			if (audit_obj) objects.push(audit_obj);

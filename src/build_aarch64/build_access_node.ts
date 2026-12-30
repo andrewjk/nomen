@@ -7,6 +7,7 @@ import { mono_struct_name, mono_type_name, resolve_mono_type } from "../build_co
 import { move_enum_payload_arg, moved_enum } from "../build_common/moved_enum.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
+import panic_place from "../build_common/panic_place.ts";
 import {
 	drop_self_written_string_field_records,
 	scan_self_string_field_writes,
@@ -32,7 +33,6 @@ import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
-import PanicNode from "../nodes/PanicNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -61,7 +61,6 @@ import build_inline_method, {
 import build_node from "./build_node.ts";
 import build_nursery_spawn from "./build_nursery_spawn.ts";
 import { build_operand, tree_is_call_free } from "./build_operation_node.ts";
-import build_panic_node from "./build_panic_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_free, emit_malloc, emit_strdup } from "./utils/audit.ts";
 import {
@@ -82,6 +81,7 @@ import {
 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_deep_array_copy } from "./utils/deep_array_copy.ts";
+import emit_panic from "./utils/emit_panic.ts";
 import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_arg.ts";
 import { array_length_key, array_pin_key } from "./utils/nir_regalloc.ts";
 import { owns_specialized_primitive } from "./utils/owning_buffer_specialize.ts";
@@ -250,7 +250,11 @@ function is_frame_table(target: BaseNode, type: Type, status: BuildStatus): bool
 }
 
 /** Panic unless the index in x1 is inside the array whose elements start at x9. */
-function emit_array_index_check(length: BaseNode | undefined, status: BuildStatus): void {
+function emit_array_index_check(
+	length: BaseNode | undefined,
+	start: number,
+	status: BuildStatus,
+): void {
 	const fixed = fixed_length(length);
 	if (fixed !== undefined) {
 		emit_asm(status, `cmp x1, #${fixed}\n`);
@@ -258,14 +262,27 @@ function emit_array_index_check(length: BaseNode | undefined, status: BuildStatu
 		emit_asm(status, `ldur x10, [x9, #-8]\n`);
 		emit_asm(status, `cmp x1, x10\n`);
 	}
-	emit_index_panic(status);
+	emit_index_panic(start, status);
+}
+
+/** Build `func` in place of the call `node`, where any panic in it is said to be. */
+function build_inlined_at(
+	node: AccessNode,
+	struct: StructNode,
+	func: FunctionNode,
+	status: BuildStatus,
+): void {
+	const outer = status.inlined_at;
+	status.inlined_at = panic_place(status.root, node.start) ?? outer;
+	build_inline_method(struct, func, status);
+	status.inlined_at = outer;
 }
 
 /** After an unsigned compare of an index with a length: panic unless it is lower. */
-function emit_index_panic(status: BuildStatus): void {
+function emit_index_panic(start: number, status: BuildStatus): void {
 	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 	emit_asm(status, `b.lo .Lin_range_${id}\n`);
-	build_panic_node(new PanicNode(0, "index out of range"), status);
+	emit_panic(status, "index out of range", start);
 	emit_asm(status, `.Lin_range_${id}:\n`);
 }
 
@@ -287,7 +304,7 @@ function build_string_at_inline(
 	if (access_func.name === "char_code_at_or_panic") {
 		emit_asm(status, `ldp x0, x2, [x29, #${base}]\n`);
 		emit_asm(status, `cmp x1, x2\n`);
-		emit_index_panic(status);
+		emit_index_panic(node.start, status);
 	} else {
 		emit_asm(status, `ldr x0, [x29, #${base}]\n`);
 	}
@@ -3116,7 +3133,11 @@ function build_access_method(
 				if (checked_at) {
 					const inline_storage =
 						is_fixed_size_field || is_frame_table(node.target, target_type, status);
-					emit_array_index_check(inline_storage ? target_type.length : undefined, status);
+					emit_array_index_check(
+						inline_storage ? target_type.length : undefined,
+						node.start,
+						status,
+					);
 				}
 				// Load element
 				if (chained_receiver) {
@@ -4740,7 +4761,7 @@ function build_access_method(
 			) {
 				reload_sret_x8();
 				begin_inline_splice(devirt_struct.name, access_func.name);
-				build_inline_method(devirt_struct, devirt_inline_func, status);
+				build_inlined_at(node, devirt_struct, devirt_inline_func, status);
 				end_inline_splice(devirt_struct.name, access_func.name);
 			} else {
 				reload_sret_x8();
@@ -4823,7 +4844,7 @@ function build_access_method(
 		// contract needs. The bl lands in the specialization.
 		reload_sret_x8();
 		begin_inline_splice(mono_struct_name, access_func.name);
-		build_inline_method(target_struct!, inline_func, status);
+		build_inlined_at(node, target_struct!, inline_func, status);
 		end_inline_splice(mono_struct_name, access_func.name);
 	} else {
 		reload_sret_x8();

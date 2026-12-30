@@ -91,6 +91,8 @@ function find_functions(lines: string[], local: string): FunctionRange[] {
 		if (!m || !in_text) continue;
 		const name = m[1];
 		if (name.startsWith(".") || name.startsWith(local) || name.startsWith("l_")) continue;
+		// A call's return address (library_call_places.ts), not a function.
+		if (name.startsWith("Lnomen_")) continue;
 		// Walk back over the label's symbol directives (`.globl f`,
 		// `.private_extern f`, `.weak_definition f`) to its alignment.
 		let marker = false;

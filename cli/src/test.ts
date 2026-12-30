@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 
 import { default_platform } from "../../src/build.ts";
-import { C_SEMANTICS_FLAGS } from "../../src/c_flags.ts";
+import { C_SEMANTICS_FLAGS, NO_OBJC_EXCEPTIONS } from "../../src/c_flags.ts";
 import join from "../../src/join.ts";
 import { get_library } from "../../src/lib.ts";
 import { strip_jsonc_comments } from "../../src/packages.ts";
@@ -427,6 +427,7 @@ export async function run_test_file(
 				const opt = release ? ["-O3"] : [];
 				await execFile_async("clang", [
 					...C_SEMANTICS_FLAGS,
+					...(source.endsWith(".m") ? [NO_OBJC_EXCEPTIONS] : []),
 					...opt,
 					"-g",
 					...dwarf,

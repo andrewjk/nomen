@@ -56,7 +56,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 					const skip = `.Lecast_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 					emit_asm(status, `cmp x0, #${tag}\n`);
 					emit_asm(status, `b.eq ${skip}\n`);
-					emit_panic(status, CASE_CAST_PANIC_MESSAGE);
+					emit_panic(status, CASE_CAST_PANIC_MESSAGE, node.start);
 					emit_asm(status, `${skip}:\n`);
 				}
 				return;
@@ -77,7 +77,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 				emit_asm(status, `mov x10, #${tag}\n`);
 				emit_asm(status, `cmp x9, x10\n`);
 				emit_asm(status, `b.eq ${skip}\n`);
-				emit_panic(status, CASE_CAST_PANIC_MESSAGE);
+				emit_panic(status, CASE_CAST_PANIC_MESSAGE, node.start);
 				emit_asm(status, `${skip}:\n`);
 				// Copy the case-size prefix (the mono's whole layout) into the
 				// scratch, then deep-copy the payloads in place: the result is

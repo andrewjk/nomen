@@ -28,6 +28,9 @@ export default interface BuildStatus {
 	/** Source-level debug info state (docs/DEBUGGING.md); set when the
 	 *  build's `debug` option is on. */
 	debug?: import("../build_common/debug_info.ts").DebugState;
+	/** aarch64: where the user called the library method being built in place, for
+	 *  its panics (utils/emit_panic.ts). */
+	inlined_at?: string;
 	/**
 	 * aarch64-only. Chunked-buffer internals for `code` (see
 	 * build_aarch64/utils/code_buffer.ts): the emitter appends through
