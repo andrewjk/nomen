@@ -161,6 +161,36 @@ export function discard_string_field_records(status: BuildStatus, decls: Declara
 	}
 }
 
+/**
+ * Whether a declaration's value aliases storage something else owns (a field
+ * read, an element a container lends), so the declaration frees nothing.
+ */
+export function is_unowned_alias(dec: DeclarationNode, status: BuildStatus): boolean {
+	return (
+		(dec.value?.node_type === "access" &&
+			(dec.value as AccessNode).access.node_type === "access_field" &&
+			!dec.value.is_moved &&
+			// A hoisted field-override temp with `force_owned_string` strdups
+			// the field's bytes into an OWNED copy (the source field may be
+			// displaced/freed by the base copy before the override runs) — it
+			// is not a view and must be freed.
+			dec.force_owned_string !== true) ||
+		// `<_unwrap_N>?.value` aliases the temp like the plain field read.
+		(is_generic_unwrap_chain(dec.value) && dec.type.name !== "string") ||
+		// STRUCT_PLAN_3 B1 cutover: the checker-hoisted `_recv_N` carrier of
+		// a container borrow accessor keeps the slot's alias — no strdup, no
+		// destroy (the aliased strings belong to the slot's owner; a `return
+		// _recv.field` view would point at bytes this cleanup frees).
+		is_borrow_accessor_carrier(dec) ||
+		// The `List<Own>.at()` pure borrow (FOLLOWUP.md): a container
+		// borrow-accessor binding whose element aliases destroy-worthy
+		// state — the load cannot privatize it, so the binding owns
+		// nothing and the slot keeps sole ownership (destroying the
+		// borrowed copy double-released the slot's resource).
+		is_pure_borrow_element_load(dec, status)
+	);
+}
+
 export default function build_auto_free(status: BuildStatus) {
 	free_scoped_declarations(status, status.scoped_declarations);
 
@@ -429,28 +459,7 @@ export function free_scoped_declarations(
 		// A `mv` field access (`var Buffer b = mv self.slots swap ...`)
 		// transfers OWNERSHIP of the field's data to `b`, so `b` must be
 		// destroyed at scope exit — it is NOT a non-mv view.
-		const is_destructured_field_access =
-			(dec.value?.node_type === "access" &&
-				(dec.value as AccessNode).access.node_type === "access_field" &&
-				!dec.value.is_moved &&
-				// A hoisted field-override temp with `force_owned_string` strdups
-				// the field's bytes into an OWNED copy (the source field may be
-				// displaced/freed by the base copy before the override runs) — it
-				// is not a view and must be freed.
-				dec.force_owned_string !== true) ||
-			// `<_unwrap_N>?.value` aliases the temp like the plain field read.
-			(is_generic_unwrap_chain(dec.value) && dec.type.name !== "string") ||
-			// STRUCT_PLAN_3 B1 cutover: the checker-hoisted `_recv_N` carrier of
-			// a container borrow accessor keeps the slot's alias — no strdup, no
-			// destroy (the aliased strings belong to the slot's owner; a `return
-			// _recv.field` view would point at bytes this cleanup frees).
-			is_borrow_accessor_carrier(dec) ||
-			// The `List<Own>.at()` pure borrow (FOLLOWUP.md): a container
-			// borrow-accessor binding whose element aliases destroy-worthy
-			// state — the load cannot privatize it, so the binding owns
-			// nothing and the slot keeps sole ownership (destroying the
-			// borrowed copy double-released the slot's resource).
-			is_pure_borrow_element_load(dec, status);
+		const is_destructured_field_access = is_unowned_alias(dec, status);
 		// A string declaration initialized from an array element access
 		// (`args.at(n)`, `list.first()`) is a BORROW into the container's
 		// storage — including the hoisted `_param_N` temp for a call like

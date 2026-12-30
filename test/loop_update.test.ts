@@ -161,3 +161,46 @@ pub func main = () {
 `,
 	options,
 );
+
+// A condition's argument temp that reads a field or an element owns nothing:
+// the C backend freed it before reading it again.
+batch.test(
+	"a condition reads a field on every pass",
+	`import System
+
+mv struct Tag {
+	mv string name
+}
+
+mv struct Holder {
+	mv string name
+	mv Tag link
+	var int n = 0
+}
+
+func has_text = (string s, out bool) => s.length > 0
+func has_name = (Tag l, out bool) => l.name.length > 0
+
+pub func main = () {
+	var h = Holder("abc".copy(), Tag("one".copy()))
+	while has_text(h.name) && h.n < 3 {
+		h.n += 1
+	}
+	while has_name(h.link) && h.n < 6 {
+		h.n += 1
+	}
+	while h.n < 9 && has_text(h.link.name); h.n += 1 {
+	}
+	var list = List<Holder>()
+	list.push(Holder("x".copy(), Tag("two".copy())))
+	var i = 0
+	while has_text(list.at_or_panic(0).name) && has_name(list.at_or_panic(0).link) && i < 4 {
+		i += 1
+	}
+	Console.write_line("\\{h.name} \\{h.link.name} \\{h.n} \\{i} \\{list.at_or_panic(0).name}")
+}
+`,
+	"loop_condition_fields",
+	"abc one 9 4 x\n",
+	options,
+);
