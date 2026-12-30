@@ -8,6 +8,7 @@ import { report_invalidated_borrow } from "./utils/borrow.ts";
 import { edges_of } from "./utils/borrow_edges.ts";
 import { reject_constrained_function_value } from "./utils/constrained_function.ts";
 import { find_mono_enum, monomorphize_enum } from "./utils/enum_mono.ts";
+import { functions_named } from "./utils/functions_named.ts";
 import { const_literal, enclosing_const_declaration } from "./utils/literal_const.ts";
 import { note_borrow_read } from "./utils/loop_borrows.ts";
 import { is_moved } from "./utils/moved_variables.ts";
@@ -99,13 +100,12 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	// resolves through this node in the build's value paths. Stamp the
 	// concrete FunctionNode so emitters can use its emission label (nested
 	// funcs emit under `<parent>_<name>`, not the bare source name).
-	if (node.type.name === "func") {
-		const fn = status.functions.findLast((f) => f.name === node.value);
+	// A parameter or variable of that name holds its own.
+	if (node.type.name === "func" && !status.values.some((v) => v.name === node.value)) {
+		const fn = functions_named(status, node.value).at(-1);
 		if (fn?.label_name) set_resolved_function(node, fn);
 		else demand_body(fn);
-		if (fn && !status.values.some((v) => v.name === node.value)) {
-			reject_constrained_function_value(fn, node.start, status);
-		}
+		if (fn) reject_constrained_function_value(fn, node.start, status);
 	}
 
 	if (is_moved(node.value, status)) {

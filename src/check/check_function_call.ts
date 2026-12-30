@@ -1912,13 +1912,15 @@ export default function check_function_call(
 
 		// A bare function name passed to a func-typed parameter: stamp the
 		// resolution so the build materializes the closure descriptor at
-		// this value site (CLOSURE.md). A func-typed LOCAL of the same name
-		// shadows the function table — the arg must read the local's own
-		// (heap) descriptor, so no static materialization is stamped.
+		// this value site (CLOSURE.md). A func-typed LOCAL or PARAMETER of
+		// the same name shadows the function table (methods are in it too) —
+		// the arg must read its own descriptor, so no static materialization
+		// is stamped.
 		if (
 			expected_type.name === "func" &&
 			param.node_type === "value" &&
 			!arg_is_func_binding &&
+			!status.values.some((v) => v.name === param_value) &&
 			!(param as unknown as { resolved_function?: unknown }).resolved_function
 		) {
 			const named = functions_named(status, param_value).at(-1);

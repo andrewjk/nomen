@@ -423,3 +423,52 @@ func show = (int n) {
 	"gx\ngx\n4 -9\ngx\ngx\n-4 -9\n",
 	{ audit: true, js: true },
 );
+
+// The parameter is nearer than the function or the method: C passed on the
+// function (which it called), or a method no one had built.
+batch.test(
+	"a func parameter named like a function or a method",
+	`
+mv struct Units {
+	mv words = List<string>()
+
+	pub func add = (ref self { words }, string label) {
+		self.words.push(label.copy())
+	}
+}
+
+func report = (int n) {
+	Console.write_line("function \\{n}")
+}
+
+func walk = (int depth, func (int) report) {
+	report(depth)
+	if depth > 0 {
+		walk(depth - 1, report)
+	}
+}
+
+func fold = (int depth, func (int) add) {
+	var func (int) next = report
+	next(depth)
+	next = add
+	next(depth)
+	if depth > 0 {
+		fold(depth - 1, add)
+	}
+}
+
+func apply = (int n, func (int) f) {
+	f(n)
+}
+
+var units = Units()
+units.add("a")
+walk(1, (int n) => Console.write_line("parameter \\{n}"))
+fold(1, (int n) => Console.write_line("added \\{n}"))
+apply(5, report)
+`,
+	"func_value_params_shadow",
+	"parameter 1\nparameter 0\nfunction 1\nadded 1\nfunction 0\nadded 0\nfunction 5\n",
+	{ audit: true, js: true },
+);
