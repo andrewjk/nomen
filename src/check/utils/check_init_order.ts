@@ -10,30 +10,15 @@ import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type IfElseNode from "../../nodes/IfElseNode.ts";
 import type MatchNode from "../../nodes/MatchNode.ts";
+import type StructNode from "../../nodes/StructNode.ts";
 import type SwitchNode from "../../nodes/SwitchNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { names_value, terms_of } from "./assigned_constraint.ts";
+import { followed_call } from "./check_init_fields.ts";
 
 /** Whether the field has its first value: `exits` where the code doesn't go on. */
 type State = "unset" | "set" | "exits";
-
-/** Finds the function a call runs, and which of its parameters is the instance. */
-type Follow = (
-	call: BaseNode,
-	root: string,
-) => { callee: FunctionNode; at: number; is_alias: boolean } | undefined;
-
-/** The field may be read here, before it has a value. */
-class EarlyRead extends Error {
-	constructor(
-		readonly at: number,
-		/** The field that was used, if it isn't the one without a value. */
-		readonly used?: string,
-	) {
-		super();
-	}
-}
 
 /**
  * A new struct's memory holds whatever was there before, until `#init` sets it.
@@ -44,43 +29,35 @@ export default function check_init_order(
 	init: FunctionNode,
 	self_index: number,
 	declared: DeclarationNode,
-	fields: DeclarationNode[],
-	follow: Follow,
+	struct: StructNode,
 	status: CheckStatus,
 ): void {
 	const field = declared.name;
 	const has = declared.constraint ? "has a constraint" : "has no default";
-	try {
-		const ends = new InitWalk(field, follow, [], tied_fields(field, fields)).run_function(
-			init,
-			self_index,
+	const walk = new InitWalk(field, struct, status, [], tied_fields(field, struct.fields));
+	const ends = walk.run_function(init, self_index);
+	if (walk.read_at !== undefined && walk.used) {
+		add_error(
+			status,
+			"field_not_assigned",
+			walk.used === field
+				? `This sets '${field}' in another function, when a field that it is compared with already has its value --> assign '${field}' in '#init' itself`
+				: `This uses '${walk.used}' before '#init' assigns '${field}', so the constraint between them might not hold yet --> assign '${field}' first`,
+			walk.read_at,
 		);
-		if (ends === "unset") {
-			add_error(
-				status,
-				"field_not_assigned",
-				`Field '${field}' ${has}, but some path through '#init' doesn't assign it --> assign it on every path, or give it a default`,
-				init.start,
-			);
-		}
-	} catch (e) {
-		if (!(e instanceof EarlyRead)) throw e;
-		if (e.used) {
-			add_error(
-				status,
-				"field_not_assigned",
-				e.used === field
-					? `This sets '${field}' in another function, when a field that it is compared with already has its value --> assign '${field}' in '#init' itself`
-					: `This uses '${e.used}' before '#init' assigns '${field}', so the constraint between them might not hold yet --> assign '${field}' first`,
-				e.at,
-			);
-			return;
-		}
+	} else if (walk.read_at !== undefined) {
 		add_error(
 			status,
 			"field_not_assigned",
 			`Field '${field}' may be read before '#init' assigns it${declared.constraint ? ", so its constraint might not hold yet" : ""} --> assign it first, or give it a default`,
-			e.at,
+			walk.read_at,
+		);
+	} else if (ends === "unset") {
+		add_error(
+			status,
+			"field_not_assigned",
+			`Field '${field}' ${has}, but some path through '#init' doesn't assign it --> assign it on every path, or give it a default`,
+			init.start,
 		);
 	}
 }
@@ -101,6 +78,10 @@ function tied_fields(field: string, fields: DeclarationNode[]): Set<string> {
 }
 
 class InitWalk {
+	/** Where the field may first be read before it has a value. Nothing after that matters. */
+	read_at: number | undefined = undefined;
+	/** The field that was used there, if it isn't the one without a value. */
+	used: string | undefined = undefined;
 	private root = "";
 	/** The state at each `return`. */
 	private returned: State[] = [];
@@ -109,7 +90,8 @@ class InitWalk {
 
 	constructor(
 		private field: string,
-		private follow: Follow,
+		private struct: StructNode,
+		private status: CheckStatus,
 		private running: FunctionNode[],
 		private tied: Set<string>,
 		/**
@@ -149,7 +131,7 @@ class InitWalk {
 				const is_first = !operator && !swap && this.is_field(left_value);
 				const state = this.step(right_value);
 				if (state !== "unset") return state;
-				if (is_first && this.is_half_set) throw new EarlyRead(left_value.start, this.field);
+				if (is_first && this.is_half_set) return this.read_early(left_value, this.field);
 				if (this.use_tied(left_value)) return "unset";
 				return is_first ? "set" : this.steps(child_nodes(node).filter((n) => n !== right_value));
 			}
@@ -224,8 +206,7 @@ class InitWalk {
 			case "access":
 				return this.expression(node);
 			case "value":
-				if ((node as ValueNode).value === this.root) throw new EarlyRead(node.start);
-				return "unset";
+				return (node as ValueNode).value === this.root ? this.read_early(node) : "unset";
 			default:
 				return this.steps(child_nodes(node));
 		}
@@ -244,7 +225,7 @@ class InitWalk {
 	}
 
 	private expression(node: BaseNode): State {
-		if (this.is_field(node)) throw new EarlyRead(node.start);
+		if (this.is_field(node)) return this.read_early(node);
 		this.use_tied(node);
 		if (node.node_type === "access") {
 			const { target, access } = node as AccessNode;
@@ -264,17 +245,29 @@ class InitWalk {
 		if (!is_call || !args.some((arg) => this.is_root(arg))) return this.steps(args);
 		const state = this.steps(args.filter((arg) => !this.is_root(arg)));
 		if (state !== "unset") return state;
-		const followed = this.follow(node, this.root);
-		if (!followed || this.running.includes(followed.callee)) throw new EarlyRead(node.start);
+		const followed = followed_call(node, this.root, this.struct, this.status);
+		if (!followed || this.running.includes(followed.callee)) return this.read_early(node);
 		const { callee, at, is_alias } = followed;
-		try {
-			const is_half_set = this.is_half_set || this.set_first.size > 0;
-			const walk = new InitWalk(this.field, this.follow, this.running, this.tied, is_half_set);
-			const after = walk.run_function(callee, at);
-			return is_alias ? after : "unset";
-		} catch (e) {
-			throw e instanceof EarlyRead ? new EarlyRead(node.start, e.used) : e;
+		const is_half_set = this.is_half_set || this.set_first.size > 0;
+		const inner = new InitWalk(
+			this.field,
+			this.struct,
+			this.status,
+			this.running,
+			this.tied,
+			is_half_set,
+		);
+		const after = inner.run_function(callee, at);
+		if (inner.read_at !== undefined) return this.read_early(node, inner.used);
+		return is_alias ? after : "unset";
+	}
+
+	private read_early(node: BaseNode, used?: string): State {
+		if (this.read_at === undefined) {
+			this.read_at = node.start;
+			this.used = used;
 		}
+		return "unset";
 	}
 
 	private is_root(node: BaseNode): boolean {
@@ -289,7 +282,7 @@ class InitWalk {
 	private use_tied(node: BaseNode): boolean {
 		const name = this.field_name(node);
 		if (!name || name === this.field || !this.tied.has(name)) return false;
-		if (this.is_half_set) throw new EarlyRead(node.start, name);
+		if (this.is_half_set) this.read_early(node, name);
 		this.set_first.add(name);
 		return true;
 	}

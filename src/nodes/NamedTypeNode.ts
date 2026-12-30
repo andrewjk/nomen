@@ -11,7 +11,7 @@ export default class NamedTypeNode extends BaseNode {
 	visibility: "pub" | "private" | "internal";
 	name: string;
 	name_start: number;
-	base: Type;
+	base_type: Type;
 	constraint?: BaseNode;
 	/** True when declared in the appended System library source. */
 	is_library?: boolean;
@@ -21,14 +21,14 @@ export default class NamedTypeNode extends BaseNode {
 		visibility: "pub" | "private" | "internal",
 		name: string,
 		name_start: number,
-		base: Type,
+		base_type: Type,
 		constraint?: BaseNode,
 	) {
 		super("named_type", start);
 		this.visibility = visibility;
 		this.name = name;
 		this.name_start = name_start;
-		this.base = base;
+		this.base_type = base_type;
 		this.constraint = constraint;
 	}
 }

@@ -1125,3 +1125,96 @@ a mistake in either way of fixing it corrupts memory.
   type at check time (`substitute_raw_in_node`), then rewrite the checked tree: the
   wrapper's type becomes the base, its constructor call its argument, `.value` its target,
   and `cmp`/`hash`/`==` the base's own. No assembly changes, so try this first.
+
+## Two parameters with one name
+
+`func g = (int a, int a, out int) => a` passes the checker. On aarch64 it runs, and in C it doesn't
+build (`redefinition of parameter 'a'`). `check_function_parameter_node.ts` reports a repeated name
+(`parameter_already_declared`), but skips values declared `const`, and a plain parameter is one.
+
+## Redundant-annotation warning on globals used before their declaration
+
+`pub var Pool<Item> pool = Pool<Item>()` warns that the annotation is
+redundant. A global that a file earlier in the module reads needs it: without
+one, `infer_const_decl_types` doesn't type a constructor call and the read is
+"Unknown value".
+
+## A borrowed function parameter can be stored in a field
+
+`func add = (func (int, out int) make) { h.make = make }` is accepted. The C
+backend stores a function of the same name when there is one (`Holder`'s own
+default for `make`), and an inline capturing lambda's captures live in the
+caller's frame, so the field dangles once the call returns. The checker should
+refuse it, as it refuses capturing such a parameter.
+
+## Where `Regex` still differs from JavaScript
+
+Found by running random patterns through both (none matters to the compiler):
+
+- `replace_all` and `count` leave out an empty match at the very end of the
+  input: `Regex.replace_all("$", "abc", "#")` is `abc`.
+- A backreference to a group that took no part fails; in JavaScript it matches
+  nothing and goes on.
+- A repeated group keeps its last capture in rounds that don't set it;
+  JavaScript clears it at the start of each round.
+- The engine `rx_compile` replaced (`match_here` and what it calls, about 1,500
+  lines of `Regex.nm`) only runs if `rx_compile` fails, which it never does for a
+  pattern of any length. It doesn't have the fixes the compiled one has since had.
+
+## A group repeated thousands of times overflows the stack in `Regex`
+
+`rx_group_iteration` calls itself for each round of a repeated group, about
+1.6 KB of stack a round. `Regex.match("\"(?:[^\"\\\\]|\\\\.)*\"", text)` on a string
+literal of 5,000 characters crashes the program on the main thread's 8 MB. The
+rounds only need to be kept (on the heap) to go back to; a group that can match
+one way at a position needn't be kept at all. Until then, write the pattern so
+a round takes many characters: `"[^"\\]*(?:\\.[^"\\]*)*"`.
+
+## Assigning a global that a later file declares
+
+`later = "b".copy()` in `main.nm`, where `zed.nm` holds `pub var later = "a".copy()`, fails with
+`Unknown value: later`. Reading the global from there works, and so does assigning it from a file
+that is joined after its declaration. Found while porting the compiler to Nomen, which calls a
+function in the declaring file instead.
+
+## Moving one global into another frees it twice (aarch64)
+
+`shared = mv other` inside a function other than `main`, where both are file-scope `List<int>`
+variables, copies the list's fields and leaves `other` holding them. Giving `other` a new value then
+frees the list `shared` now owns, and the program crashes. The C backend records the move in a
+file-scope flag (`src/build_c/utils/struct_global.ts`); aarch64 has only the flags of a function's
+own locals (`mv_owns_flag`). `take(mv shared)` is fine, since the function that's called empties it. When `main` itself moves
+a global out and gives it a new value, that last value isn't freed at exit.
+
+## Storing a `Box` through a reference (C and aarch64)
+
+Found while fixing `at = if …` through a `ref`. JS is right in all of these.
+
+- `func f = (ref Box<Node> b) { var other = Box<Node>(mv Node(2)) b = mv other }`:
+  C destroys `other` at the end of `f` though it was moved, so the caller reads
+  freed memory (`AUDIT-STALE-FREE`). aarch64 never stores it: the caller keeps
+  the old box and the new one leaks. `b = Box<Node>(…)` works on both.
+- `b = if yes -> Box<Node>(…) else -> Box<Node>(…)` for the same `ref Box`
+  parameter works in C, but on aarch64 isn't stored either, as it goes through
+  the store above (`build_branch_into_ref`, then the `struct_type` arm under
+  `function_ref_params` in `src/build_aarch64/build_assignment_node.ts`, which
+  only writes the parameter's own slot).
+- `for ref x of boxes { x = Box<Node>(…) }` on a `List<Box<Node>>` doesn't build
+  in C (`*x = …` where `x` is already the handle), and on aarch64 stores nothing.
+
+## `mv ...string` leaks a string built at the call
+
+`func texts = (mv ...string items, out int) => items.length`, called as
+`texts("a", "b\{s}")` or `texts("a", s.copy())`: one allocation leaks for each
+built string, in C and on aarch64 (`--audit`). The callee frees the structs of a
+`mv ...Named` pack, but not strings, and the caller doesn't hold them in a
+`_param_N` since the pack isn't borrowed (`hoist_variadic_values` in
+`src/check/check_function_call.ts`).
+
+## A call on the right of an operator, to a function further on with no `out`
+
+With `func add = (int a, int b) => a + b` below it, `add(2, 2) == 4` is accepted and
+`4 == add(2, 2)` is "Type mismatch in operation: unknown value ? (expected int)". The function's
+return type isn't inferred until it is checked. The left operand lets that pass
+(`gives_nothing` in `check_operation_node.ts`) and the right one doesn't: better would be to
+infer the return type at the first call, as `infer_return_type` in `check_access_node.ts` does.

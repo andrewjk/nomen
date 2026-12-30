@@ -840,8 +840,8 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 		// The pass runs several times per build; a function no pass touched
 		// since its last run gets the same answer (memo.ts).
 		const key = (function_dead_moves_on ? "1" : "0") + chunk_text;
-		const hit = memo.get(key);
-		if (hit !== undefined) {
+		if (memo.has(key)) {
+			const hit = memo.get(key) ?? null;
 			if (hit === null) {
 				if (start === end) chunks.push("");
 				else for (let k = start; k < end; k++) chunks.push(lines[k]);

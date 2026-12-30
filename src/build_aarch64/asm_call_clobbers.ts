@@ -127,15 +127,15 @@ export function call_clobbers_lines(input: string[]): string[] {
 		}
 		const push = push_after.get(start);
 		if (push !== undefined && push < end) {
+			const callees: CalleeClobbers = {
+				of: (callee_name) => visit(callee_name).mask,
+				rely: (callee_name, reg) => rely(visit(callee_name), reg),
+			};
 			if (free_saved_registers(lines, push, end, callees)) changed = true;
 		}
 		const callee = describe(lines, start, end, visit);
 		known.set(name, callee);
 		return callee;
-	};
-	const callees: CalleeClobbers = {
-		of: (name) => visit(name).mask,
-		rely: (name, reg) => rely(visit(name), reg),
 	};
 	for (const name of labels.keys()) visit(name);
 	if (!changed) return input;

@@ -257,7 +257,8 @@ export class FunctionExtents {
 		private readonly lines: string[],
 		private readonly names: Set<string>,
 	) {
-		for (let i = 0; i < lines.length; i++) if (is_entry_label(lines, i)) this.entries.push(i);
+		for (let i = 0; i < this.lines.length; i++)
+			if (is_entry_label(this.lines, i)) this.entries.push(i);
 	}
 
 	/** function_end(lines, start, names). */

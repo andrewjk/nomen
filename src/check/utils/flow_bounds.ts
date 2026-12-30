@@ -785,7 +785,9 @@ export function apply_bounds(
 	// inside the body, so `arr.at(order_len - 1)` verifies.
 	// (A struct's own range says nothing of which field it is about.)
 	const is_path = bound.var_name !== var_decl.name;
-	apply_inverse_numeric_bound(bound, is_path ? path_entry : var_decl, status);
+	const lower = is_path ? path_entry?.range_lower : var_decl.range_lower;
+	const upper = is_path ? path_entry?.range_upper : var_decl.range_upper;
+	apply_inverse_numeric_bound(bound, lower, upper, status);
 }
 
 /**
@@ -813,10 +815,11 @@ function raise_floor_past_zero(path: string, decl: StackValue, start: number, st
  */
 function apply_inverse_numeric_bound(
 	bound: { var_name: string; op: string; expr: string } | undefined,
-	var_decl: StackValueLike | undefined,
+	range_lower: number | undefined,
+	range_upper: number | undefined,
 	status: CheckStatus,
 ) {
-	if (!bound || !var_decl) return;
+	if (!bound) return;
 	// Other side must be a bare variable name (e.g. "order_len", not "arr.length").
 	const m = /^(\w+)$/.exec(bound.expr);
 	if (!m) return;
@@ -827,8 +830,8 @@ function apply_inverse_numeric_bound(
 	if (bound.op === "<" || bound.op === "<=") {
 		// `X < Y` ⟹ `Y > X` ⟹ `Y >= X.range_lower + 1` (strict)
 		// `X <= Y` ⟹ `Y >= X` ⟹ `Y >= X.range_lower` (inclusive)
-		if (var_decl.range_lower !== undefined) {
-			const new_lo = bound.op === "<" ? var_decl.range_lower + 1 : var_decl.range_lower;
+		if (range_lower !== undefined) {
+			const new_lo = bound.op === "<" ? range_lower + 1 : range_lower;
 			if (other_decl.range_lower === undefined || new_lo > other_decl.range_lower) {
 				other_decl.range_lower = new_lo;
 			}
@@ -836,19 +839,14 @@ function apply_inverse_numeric_bound(
 	} else if (bound.op === ">" || bound.op === ">=") {
 		// `X > Y` ⟹ `Y < X` ⟹ `Y < X.range_upper` (strict, exclusive)
 		// `X >= Y` ⟹ `Y <= X` ⟹ `Y <= X.range_upper - 1` ⟹ `Y.range_upper = X.range_upper` (exclusive)
-		if (var_decl.range_upper !== undefined) {
-			const new_hi = bound.op === ">" ? var_decl.range_upper : var_decl.range_upper + 1;
+		if (range_upper !== undefined) {
+			const new_hi = bound.op === ">" ? range_upper : range_upper + 1;
 			if (other_decl.range_upper === undefined || new_hi < other_decl.range_upper) {
 				other_decl.range_upper = new_hi;
 			}
 		}
 	}
 }
-
-type StackValueLike = {
-	range_lower?: number;
-	range_upper?: number;
-};
 
 /**
  * Reconstruct a node from a canonical bound string (e.g. "list.length",
@@ -1801,22 +1799,20 @@ function track_value_bounds(
 						const plain = (exprs ?? []).filter((e) => !e.includes(" "));
 						return [...new Set([...shift(exprs), ...plain])];
 					};
+					const shift_lower = (exprs?: string[]) => (offset > 0 ? shift_away(exprs) : shift(exprs));
+					const shift_upper = (exprs?: string[]) => (offset < 0 ? shift_away(exprs) : shift(exprs));
 					const sign = op.op;
 					const fits_up = stays_in_range("up", sign, left, right, status, before);
 					const fits_down = stays_in_range("down", sign, left, right, status, before);
 					if (fits_up) {
-						decl.lower_bound_exprs = (offset > 0 ? shift_away : shift)(base_decl.lower_bound_exprs);
-						decl.lower_bound_inclusive_exprs = (offset > 0 ? shift_away : shift)(
-							base_decl.lower_bound_inclusive_exprs,
-						);
+						decl.lower_bound_exprs = shift_lower(base_decl.lower_bound_exprs);
+						decl.lower_bound_inclusive_exprs = shift_lower(base_decl.lower_bound_inclusive_exprs);
 						if (base_decl.range_lower !== undefined)
 							decl.range_lower = base_decl.range_lower + offset;
 					}
 					if (fits_down) {
-						decl.upper_bound_exprs = (offset < 0 ? shift_away : shift)(base_decl.upper_bound_exprs);
-						decl.upper_bound_inclusive_exprs = (offset < 0 ? shift_away : shift)(
-							base_decl.upper_bound_inclusive_exprs,
-						);
+						decl.upper_bound_exprs = shift_upper(base_decl.upper_bound_exprs);
+						decl.upper_bound_inclusive_exprs = shift_upper(base_decl.upper_bound_inclusive_exprs);
 						if (base_decl.range_upper !== undefined)
 							decl.range_upper = base_decl.range_upper + offset;
 					}

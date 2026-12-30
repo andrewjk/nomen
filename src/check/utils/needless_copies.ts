@@ -40,7 +40,7 @@ export function find_needless_copies(func: FunctionNode, source?: string): Needl
 	});
 	if (!candidates || opaque) return [];
 
-	const body = new Body(func);
+	const body = new FunctionBody(func);
 	const found: NeedlessCopy[] = [];
 	for (const entry of body.entries) {
 		if (entry.node.node_type !== "declare") continue;
@@ -58,7 +58,7 @@ interface Entry {
 	parent?: Entry;
 }
 
-class Body {
+class FunctionBody {
 	entries: Entry[] = [];
 	mentions = new Map<string, Entry[]>();
 	declares = new Map<string, Entry[]>();
@@ -105,7 +105,11 @@ class Body {
 	}
 }
 
-function needless_copy(entry: Entry, body: Body, source?: string): NeedlessCopy | undefined {
+function needless_copy(
+	entry: Entry,
+	body: FunctionBody,
+	source?: string,
+): NeedlessCopy | undefined {
 	const decl = entry.node as DeclarationNode;
 	const copy = copied_value(decl);
 	if (!copy || decl.start < 0 || copy.start < 0) return undefined;
@@ -204,7 +208,7 @@ interface CopySource {
 	element: boolean;
 }
 
-function source_of(target: BaseNode, body: Body): CopySource | undefined {
+function source_of(target: BaseNode, body: FunctionBody): CopySource | undefined {
 	let path = false;
 	let element = false;
 	let node = target;
@@ -416,7 +420,7 @@ function starts_task(call: FunctionCallNode | AccessFunctionCallNode): boolean {
 }
 
 /** Whether a name bound from a copy is itself only a reader. */
-function is_reader(name: string, body: Body): boolean {
+function is_reader(name: string, body: FunctionBody): boolean {
 	return (body.declares.get(name) ?? []).every(({ node }) => {
 		const { declaration } = node as DeclarationNode;
 		return declaration === "const" || declaration === "var";

@@ -89,7 +89,7 @@ export function format_source(
 	options?: Partial<FormatOptions>,
 	force = false,
 ): FormatResult {
-	const config = { ...default_format_options, ...options };
+	const config = complete_options(options);
 	const current = strip_parameter_field_sets(source);
 	const lines = scan(current);
 
@@ -102,6 +102,10 @@ export function format_source(
 	if (config.sort_imports) sort_imports(lines);
 	const code = config.sort_imports || config.strip_redundant_types ? render(lines, config) : layout;
 	return { code, changed: code !== source };
+}
+
+function complete_options(options?: Partial<FormatOptions>): FormatOptions {
+	return { ...default_format_options, ...options };
 }
 
 function render(lines: Line[], options: FormatOptions): string {

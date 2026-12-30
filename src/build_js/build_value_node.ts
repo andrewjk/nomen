@@ -56,7 +56,7 @@ export default function build_value_node(node: ValueNode, status: BuildStatus): 
 		if (hit) return enum_case_value(hit.enum_node, hit.case_index, [], status);
 	}
 	// A checker-hoisted temp: inline its initializer here (see BuildStatus).
-	const allocation = status.allocations?.get(value);
+	const allocation = status.hoisted?.get(value);
 	if (allocation) {
 		if (!status.inlining) status.inlining = new Set();
 		if (status.inlining.has(value)) return "undefined";

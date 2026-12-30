@@ -14,6 +14,7 @@ import NullAccessNode from "../../nodes/NullAccessNode.ts";
 import ParameterNode from "../../nodes/ParameterNode.ts";
 import ReturnNode from "../../nodes/ReturnNode.ts";
 import type RootNode from "../../nodes/RootNode.ts";
+import { set_resolved_function } from "../../nodes/set_resolved_function.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
@@ -624,9 +625,9 @@ export function unwrap_generic_call(node: FunctionCallNode, status: CheckStatus)
 	if (!type?.name || type.is_array || type.is_nullable_array) return;
 	const inner = wrapped_type_arg(type.name);
 	if (!inner || node.name === type.name) return;
-	// (Every own property: `resolved_function` isn't enumerable.)
-	const own = Object.getOwnPropertyDescriptors(node);
-	const call = Object.create(Object.getPrototypeOf(node), own) as FunctionCallNode;
+	const call = Object.assign(Object.create(Object.getPrototypeOf(node)), node) as FunctionCallNode;
+	// (Not enumerable, so not copied.)
+	if (node.resolved_function) set_resolved_function(call, node.resolved_function);
 	const decl = new DeclarationNode(
 		node.start,
 		"private",

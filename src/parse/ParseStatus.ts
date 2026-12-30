@@ -84,4 +84,6 @@ export default interface ParseStatus {
 	 * take_attributes at the struct/field/function attach sites.
 	 */
 	pending_attributes?: import("../types/AttributeMeta.ts").default[];
+	/** How many `_tuple_dst_N` temporaries destructurings have made. */
+	tuple_destructure_counter?: number;
 }

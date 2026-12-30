@@ -145,8 +145,8 @@ export function elf_spellings_lines(lines: string[]): string[] {
 			continue;
 		}
 		// One pass, so a displaced label's new name isn't renamed again.
-		if (displaced.size > 0) next = next.replace(SYMBOL, place);
-		else if (next.includes("_")) next = next.replace(C_SYMBOL, place);
+		if (displaced.size > 0) next = next.replace(SYMBOL, (name) => place(name));
+		else if (next.includes("_")) next = next.replace(C_SYMBOL, (name) => place(name));
 		out.push(elf_relocations(next) + line.slice(end));
 	}
 

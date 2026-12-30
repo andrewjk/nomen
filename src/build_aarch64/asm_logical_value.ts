@@ -217,7 +217,7 @@ function test_before(
 		from = previous(at - 1);
 		const c = b && from >= 0 ? CMP_RE.exec(code(lines[from])) : null;
 		if (!b || !c) return undefined;
-		const right = c[3] ?? Number(c[4]);
+		const right: string | number = c[3] ?? Number(c[4]);
 		found = { left: `${c[1]}${c[2]}`, right, leaves: b[1], target: b[2] };
 	}
 	const before: string[] = [];

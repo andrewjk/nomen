@@ -49,9 +49,12 @@ export function copyable_bindings(
 	generic: { type_params: string[]; type_param_bounds: string[][] },
 	substitution: Map<string, string>,
 ): string[] {
-	return generic.type_params
-		.filter((_, i) => generic.type_param_bounds[i]?.includes("Copyable"))
-		.flatMap((param) => substitution.get(param) ?? []);
+	const bound: string[] = [];
+	generic.type_params.forEach((param, i) => {
+		const type = substitution.get(param);
+		if (type && generic.type_param_bounds[i]?.includes("Copyable")) bound.push(type);
+	});
+	return bound;
 }
 
 /**

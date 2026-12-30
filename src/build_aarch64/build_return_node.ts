@@ -5,8 +5,9 @@ import emit_field_overrides, {
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { is_normalized_struct_call } from "../build_common/call_init_string_fields.ts";
-import { override_return_string_fields } from "../build_common/ctor_return_owned.ts";
-import ctor_return_owned_string_fields from "../build_common/ctor_return_owned.ts";
+import ctor_return_owned_string_fields, {
+	override_return_string_fields,
+} from "../build_common/ctor_return_owned.ts";
 import {
 	is_pure_borrow_element_load,
 	struct_needs_auto_destroy,
@@ -20,8 +21,8 @@ import {
 	is_nullable_struct_type,
 } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
-import { is_call_expression } from "../build_common/string_return_analysis.ts";
 import {
+	is_call_expression,
 	collect_expression_branch_values,
 	current_function_returns_borrow,
 	is_container_borrow_access,
@@ -46,8 +47,12 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { resolve_static_value } from "./build_array_values_node.ts";
 import { get_source_address, recorded_tuple_fields } from "./build_assignment_node.ts";
 import { emit_nursery_joins_on_return_a64 } from "./build_async_block_node.ts";
-import { emit_string_array_labels, resolve_array_element } from "./build_declaration_node.ts";
-import { build_constructor_params, builds_as_call } from "./build_declaration_node.ts";
+import {
+	emit_string_array_labels,
+	resolve_array_element,
+	build_constructor_params,
+	builds_as_call,
+} from "./build_declaration_node.ts";
 import { emit_struct_address } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
@@ -74,15 +79,13 @@ import {
 } from "./utils/auto_destroy.ts";
 import { build_swap_params } from "./utils/build_swap.ts";
 import { emit_descriptor_address, materialize_func_value_a64 } from "./utils/closure_a64.ts";
+import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import {
 	allocate_stack_space,
 	emit_var_address,
 	emit_var_load,
 	emit_var_store,
 } from "./utils/stack_var.ts";
-
-let temp_counter = 0;
-import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import {
 	emit_pair_store_x29,
 	emit_strdup_literal,
@@ -96,6 +99,8 @@ import {
 	get_struct_size,
 } from "./utils/struct_layout.ts";
 import { emit_view_materialize_owned, is_view_value } from "./utils/view_value.ts";
+
+let temp_counter = 0;
 
 let return_val_counter = 0;
 // Labels of returned literals (Lnomen_rlit_N): assembler-local, so a

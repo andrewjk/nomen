@@ -92,31 +92,28 @@ function inverted(line: string, from: string, to: string): string | undefined {
 /** Takes the panics out before the other passes run, so they see code that
  *  only branches away: each becomes a branch to a stub at the function's end,
  *  one stub for each message. `restore` puts the panics back in the stubs. */
-export function cold_panics(): {
-	park: (input: string[]) => string[];
-	park_labelled: (input: string[]) => string[];
-	park_rest: (input: string[]) => string[];
-	restore: (input: string[]) => string[];
-} {
-	const parked = new Map<string, string[]>();
-	return {
-		park: function park_panics_lines(input: string[]): string[] {
-			return cold_panics_on ? park(input, parked, () => false) : input;
-		},
-		park_labelled: function park_labelled_panics_lines(input: string[]): string[] {
-			return cold_panics_on ? park(input, parked, (t) => !pushes(t)) : input;
-		},
-		park_rest: function park_rest_panics_lines(input: string[]): string[] {
-			return cold_panics_on ? park(input, parked, () => true) : input;
-		},
-		restore: function restore_panics_lines(input: string[]): string[] {
-			if (!parked.size) return input;
-			return input.flatMap((l) => {
-				const b = /^b ([\w.$]+)$/.exec(code(l));
-				return (b && parked.get(b[1])) || [l];
-			});
-		},
-	};
+export class ColdPanics {
+	parked = new Map<string, string[]>();
+
+	park(input: string[]): string[] {
+		return cold_panics_on ? park_panics(input, this.parked, () => false) : input;
+	}
+
+	park_labelled(input: string[]): string[] {
+		return cold_panics_on ? park_panics(input, this.parked, (t) => !pushes(t)) : input;
+	}
+
+	park_rest(input: string[]): string[] {
+		return cold_panics_on ? park_panics(input, this.parked, () => true) : input;
+	}
+
+	restore(input: string[]): string[] {
+		if (!this.parked.size) return input;
+		return input.flatMap((l) => {
+			const b = /^b ([\w.$]+)$/.exec(code(l));
+			return (b && this.parked.get(b[1])) || [l];
+		});
+	}
 }
 
 /** Whether a function's body (after its frame is set up) pushes a register. */
@@ -125,7 +122,7 @@ function pushes(t: string[]): boolean {
 }
 
 /** `labelled`: whether a function's labelled panics move too. */
-function park(
+function park_panics(
 	input: string[],
 	parked: Map<string, string[]>,
 	labelled: (t: string[]) => boolean,

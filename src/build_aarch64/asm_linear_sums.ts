@@ -212,7 +212,7 @@ class Writer {
 			}
 			// One register the loop leaves alone needs no early sum.
 			if (fixed.of.size === 1 && fixed.add === 0) {
-				const [[name, n]] = fixed.of;
+				const [name, n] = [...fixed.of][0];
 				if (shift_of(n) !== null) {
 					steps.push([name, n]);
 					fixed.of.clear();
@@ -237,9 +237,9 @@ class Writer {
 			else if (c !== 0) lines.push(`${c > 0 ? "add" : "sub"} ${to}, ${at}, #${Math.abs(c)}`);
 			else if (lines.length === 0) lines.push(`mov ${to}, ${at}`);
 			// A new early sum breaks ties against it; the register's own old
-			// value breaks them in its favour.
+			// value breaks them in its favour (in quarters of a line).
 			const known = plain || this.early.has(key_of(fixed));
-			const cost = lines.length + (known ? 0 : 0.5) - (from === to ? 0.25 : 0);
+			const cost = lines.length * 4 + (known ? 0 : 2) - (from === to ? 1 : 0);
 			if (!best || cost < best.cost) best = { cost, lines, fixed: plain ? null : fixed };
 		};
 		for (const [r, s] of this.holds) consider(r, s);

@@ -60,7 +60,9 @@ export function wrap_ref_nullables(root: BaseNode): () => void {
 	for (const param of params) {
 		const type = param.type;
 		param.type = wrapper_type(param.null_wrapper!, true);
-		undo.push(() => (param.type = type));
+		undo.push(() => {
+			param.type = type;
+		});
 	}
 	return () => undo.reverse().forEach((restore) => restore());
 }
@@ -114,7 +116,9 @@ export function wrap_uses(nodes: BaseNode[], variable: WrappedVariable, undo: Un
 					if (capture.name !== name) continue;
 					const type = capture.type;
 					capture.type = wrapper_type(wrapper.name!, !!type.is_ref);
-					undo.push(() => (capture.type = type));
+					undo.push(() => {
+						capture.type = type;
+					});
 				}
 			}
 			const call = holder as BaseNode as Call;
@@ -139,11 +143,15 @@ export function wrap_uses(nodes: BaseNode[], variable: WrappedVariable, undo: Un
 					key === "left_value" && (holder as unknown as AssignmentNode).node_type === "assign";
 				const slot = holder as Record<string, unknown>;
 				slot[key] = read(value, stored);
-				undo.push(() => (slot[key] = value));
+				undo.push(() => {
+					slot[key] = value;
+				});
 				if (stored && slot.heap_array_local_store) {
 					// It is a field's store now.
 					slot.heap_array_local_store = undefined;
-					undo.push(() => (slot.heap_array_local_store = true));
+					undo.push(() => {
+						slot.heap_array_local_store = true;
+					});
 				}
 			} else if (Array.isArray(value) || is_ast_node(value) || is_plain(value)) {
 				visit(value as Record<string, unknown>);

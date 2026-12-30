@@ -64,11 +64,12 @@ export function reset_passthrough_foreign(): void {
 /** Record that the adapter at `label` is a bare forward to `symbol`, with an
  *  optional result-extension instruction to run at each direct call site. */
 export function register_passthrough_foreign(label: string, symbol: string, extend?: string): void {
-	const prev = passthrough.get(label);
-	if (prev === undefined) passthrough.set(label, { symbol, extend });
-	else if (prev === null || prev.symbol !== symbol || prev.extend !== extend) {
-		passthrough.set(label, null);
+	if (!passthrough.has(label)) {
+		passthrough.set(label, { symbol, extend });
+		return;
 	}
+	const prev = passthrough.get(label);
+	if (!prev || prev.symbol !== symbol || prev.extend !== extend) passthrough.set(label, null);
 }
 
 const BL_RE = /^(\s*)bl ([\w.$]+)(\s*(?:\/\/.*)?)$/;

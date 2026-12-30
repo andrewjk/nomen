@@ -1,5 +1,3 @@
-import os from "node:os";
-
 import { fold_address_arithmetic_lines } from "./build_aarch64/asm_addr_fold.ts";
 import { arith_fuse_lines } from "./build_aarch64/asm_arith_fuse.ts";
 import { branch_cinc_lines } from "./build_aarch64/asm_branch_cinc.ts";
@@ -9,7 +7,7 @@ import { call_frame_lines } from "./build_aarch64/asm_call_frame.ts";
 import { keep_call_slots_in_registers_lines } from "./build_aarch64/asm_call_slot_regs.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
 import { cold_blocks_lines } from "./build_aarch64/asm_cold_blocks.ts";
-import { cold_panics } from "./build_aarch64/asm_cold_panics.ts";
+import { ColdPanics } from "./build_aarch64/asm_cold_panics.ts";
 import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts";
 import { copy_fold_lines } from "./build_aarch64/asm_copy_fold.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
@@ -133,23 +131,44 @@ import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
 import { reset_assign_join_counter } from "./build_aarch64/build_assignment_node.ts";
 import { reset_decl_const_counters } from "./build_aarch64/build_declaration_node.ts";
-import { reset_label_counter as reset_for_label_counter } from "./build_aarch64/build_for_loop_node.ts";
-import { reset_temp_counter as reset_func_call_temp_counter } from "./build_aarch64/build_function_call_node.ts";
-import { reset_label_counter as reset_func_label_counter } from "./build_aarch64/build_function_node.ts";
-import { reset_label_counter as reset_if_label_counter } from "./build_aarch64/build_if_else_node.ts";
+import {
+	reset_label_counter as reset_for_label_counter,
+} from "./build_aarch64/build_for_loop_node.ts";
+import {
+	reset_temp_counter as reset_func_call_temp_counter,
+} from "./build_aarch64/build_function_call_node.ts";
+import {
+	reset_label_counter as reset_func_label_counter,
+} from "./build_aarch64/build_function_node.ts";
+import {
+	reset_label_counter as reset_if_label_counter,
+} from "./build_aarch64/build_if_else_node.ts";
 import { reset_inline_counter } from "./build_aarch64/build_inline_method.ts";
-import { reset_label_counter as reset_match_label_counter } from "./build_aarch64/build_match_node.ts";
+import {
+	reset_label_counter as reset_match_label_counter,
+} from "./build_aarch64/build_match_node.ts";
 import build_aarch64_node from "./build_aarch64/build_node.ts";
-import { reset_string_counter as reset_op_string_counter } from "./build_aarch64/build_operation_node.ts";
+import {
+	reset_string_counter as reset_op_string_counter,
+} from "./build_aarch64/build_operation_node.ts";
 import { reset_static_literal_counter } from "./build_aarch64/build_return_node.ts";
-import { ensure_concurrency_runtime_a64 } from "./build_aarch64/build_spawn_node.ts";
-import { ensure_weak_runtime_a64 } from "./build_aarch64/build_spawn_node.ts";
-import { reset_label_counter as reset_switch_label_counter } from "./build_aarch64/build_switch_node.ts";
-import { reset_string_counter as reset_value_string_counter } from "./build_aarch64/build_value_node.ts";
-import { reset_label_counter as reset_while_label_counter } from "./build_aarch64/build_while_loop_node.ts";
+import {
+	ensure_concurrency_runtime_a64,
+	ensure_weak_runtime_a64,
+} from "./build_aarch64/build_spawn_node.ts";
+import {
+	reset_label_counter as reset_switch_label_counter,
+} from "./build_aarch64/build_switch_node.ts";
+import {
+	reset_string_counter as reset_value_string_counter,
+} from "./build_aarch64/build_value_node.ts";
+import {
+	reset_label_counter as reset_while_label_counter,
+} from "./build_aarch64/build_while_loop_node.ts";
 import { add_aarch64_debug_info } from "./build_aarch64/debug_dwarf.ts";
 import { lift_functions_lines, stack_balance_errors_from_lift } from "./build_aarch64/lift_asm.ts";
 import { reset_neon_counter } from "./build_aarch64/neon_emit.ts";
+import { end_scratch, free_scratch, start_scratch } from "./build_aarch64/scratch.ts";
 import type_buffer_accesses from "./build_aarch64/typed_buffer_access.ts";
 import { emit_string_malloc, HEAP_FREE_SYMBOL } from "./build_aarch64/utils/audit.ts";
 import {
@@ -198,6 +217,7 @@ import { parse_interp_name } from "./check/utils/interp_arg_kinds.ts";
 import { stamp_known_null_field_writes } from "./check/utils/known_null_fields.ts";
 import { stamp_last_use_moves } from "./check/utils/last_use.ts";
 import default_platform from "./default_platform.ts";
+import { darwin_version } from "./host_info.ts";
 import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
 import type FunctionNode from "./nodes/FunctionNode.ts";
@@ -205,6 +225,7 @@ import type MatchNode from "./nodes/MatchNode.ts";
 import RawNode from "./nodes/RawNode.ts";
 import type RootNode from "./nodes/RootNode.ts";
 import type BuildResult from "./types/BuildResult.ts";
+
 
 /** Labels of the program's own (non-library) top-level functions, and the
  *  label prefixes of its structs' methods (`Point_` for `Point.len`). */
@@ -337,17 +358,16 @@ const REQUIRED_ASM_PASSES = new Set([
  * or `all` for every pass that isn't required (REQUIRED_ASM_PASSES).
  * test/differential compares a program's output with and without them.
  */
-function asm_pass_skips(debug_unoptimized = false): ((name: string) => boolean) | undefined {
-	const spec = process.env.NOMEN_ASM_SKIP;
+function skips_pass(name: string, debug_unoptimized = false): boolean {
+	if (REQUIRED_ASM_PASSES.has(name)) return false;
 	// A debug build that isn't also --release keeps the emitted code as is
 	// (the -O0 of the aarch64 backend): the debug info's variable locations
 	// are recorded at emission, and the slot/register passes would move the
 	// variables out from under them (docs/DEBUGGING.md).
-	if (debug_unoptimized) return (name) => !REQUIRED_ASM_PASSES.has(name);
-	if (!spec) return undefined;
-	if (spec === "all") return (name) => !REQUIRED_ASM_PASSES.has(name);
-	const names = new Set(spec.split(",").map((s) => s.trim()));
-	return (name) => names.has(name) && !REQUIRED_ASM_PASSES.has(name);
+	if (debug_unoptimized) return true;
+	const spec = process.env.NOMEN_ASM_SKIP;
+	if (!spec) return false;
+	return spec === "all" || spec.split(",").some((s) => s.trim() === name);
 }
 
 /** The names NOMEN_ASM_SKIP accepts: every pass in the build's pipeline. */
@@ -1017,18 +1037,19 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// result is flattened (a pass may splice several lines into one
 		// entry, which the old text hand-off split apart).
 		let asm = split_lines(status.code);
-		const skip = asm_pass_skips(!!status.debug && !options.optimize);
-		const step = (pass: (lines: string[]) => string[]): void => {
-			ASM_PASS_NAMES.add(pass.name);
-			if (skip && skip(pass.name)) return;
+		const unoptimized = !!status.debug && !options.optimize;
+		const step = (name: string, pass: (lines: string[]) => string[]): void => {
+			ASM_PASS_NAMES.add(name);
+			if (skips_pass(name, unoptimized)) return;
 			const next = pass(asm);
 			if (next !== asm) asm = flat_lines(next);
+			asm = free_scratch(asm);
 		};
 		set_tail_targets(new Set());
 		// Calls to pass-through foreign adapters call the C symbol directly
 		// (asm_foreign_direct.ts) — first, so the prune below drops the
 		// adapters nothing else references.
-		step(foreign_direct_calls_lines);
+		step("foreign_direct_calls_lines", foreign_direct_calls_lines);
 		// Drop the functions `main` can't reach before anything analyzes
 		// them (asm_prune_functions.ts). Whole programs only: a split build's
 		// halves call each other. The companion's C (a GUI program's ObjC
@@ -1047,7 +1068,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			const user = user_symbols(root);
 			const is_user = (label: string): boolean =>
 				user.names.has(label) || user.prefixes.some((p) => label.startsWith(p));
-			step(function prune_unreachable(lines: string[]): string[] {
+			step("prune_unreachable", (lines: string[]): string[] => {
 				return prune_unreachable_functions_lines(lines, roots, is_user);
 			});
 		}
@@ -1058,7 +1079,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				(status.file_scope_c ?? "") +
 				status.headers +
 				(status.c_companion_functions ?? []).map((f) => f.raw_code).join("\n");
-			step(function drop_weak_guards(lines: string[]): string[] {
+			step("drop_weak_guards", (lines: string[]): string[] => {
 				if (registers_weak_handles(c_text) || lines.some(registers_weak_handles)) return lines;
 				return drop_weak_guards_lines(lines);
 			});
@@ -1066,11 +1087,13 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Mach-O drops `L`-prefixed symbols (`struct LRU`'s methods): give
 		// those functions `_`-prefixed labels (asm_macho_labels.ts). After the
 		// prune, which keys the program's own functions on their source names.
-		if (is_macho_platform(status.platform)) step(rename_macho_local_functions_lines);
+		if (is_macho_platform(status.platform))
+			step("rename_macho_local_functions_lines", rename_macho_local_functions_lines);
 		// Panics wait at the end of their function (see asm_cold_panics.ts).
-		const panics = cold_panics();
-		step(panics.park);
-		step(rewrite_large_frame_offsets_lines);
+		const panics = new ColdPanics();
+		step("park_panics_lines", (lines) => panics.park(lines));
+		start_scratch(panics);
+		step("rewrite_large_frame_offsets_lines", rewrite_large_frame_offsets_lines);
 		// Release mode: run the optimization pipeline over the whole
 		// aarch64 program (constant folding/propagation, dead-branch folding,
 		// strength reduction, dead-code elimination, peepholes). This is the
@@ -1079,33 +1102,33 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// done in-codegen. Runs before audit wrapping so the `bl _malloc`
 		// rewrites below see unmodified call sites.
 		if (options.optimize) {
-			step(optimize_asm_lines);
+			step("optimize_asm_lines", optimize_asm_lines);
 		}
 		// Phase-2 IR pass: frame-slot forwarding + dead-store elimination on
 		// the lifted assembly. Runs unconditionally so every build (and every
 		// test binary) exercises it; the validator below then re-checks the
 		// rewritten text.
-		step(optimize_frame_slots_lines);
+		step("optimize_frame_slots_lines", optimize_frame_slots_lines);
 		// Widen-mask elimination — `and xN, xN, #0xFF` after a zero-
 		// extending `ldrb wN` (the char→int comparison promotion) is an
 		// identity; tracked via per-register zero-extension facts.
-		step(eliminate_redundant_widen_masks_lines);
+		step("eliminate_redundant_widen_masks_lines", eliminate_redundant_widen_masks_lines);
 		// Phase-2 sibling: float-bits forwarding — collapses the d0 call
 		// protocol's `fmov xN, dM … fmov dK, xN` crossings into direct
 		// d↔d moves (see asm_opt.ts). Same unconditional/validated contract.
-		step(run_float_forwarding_lines);
+		step("run_float_forwarding_lines", run_float_forwarding_lines);
 		// Duplicate-FPR-load elimination + single-arm float conditional-select
 		// conversion (see asm_load_cse.ts) — the scalar min-reduction idiom's
 		// duplicated `buf.load_float(l)` operands had no CSE off the peel
 		// path, and its `if s < acc` select was a branchy fcmp+branch+fmov.
 		// Straight-line, label- and store-invalidated, validated below.
-		step(eliminate_duplicate_fpr_loads_lines);
-		step(convert_float_selects_lines);
+		step("eliminate_duplicate_fpr_loads_lines", eliminate_duplicate_fpr_loads_lines);
+		step("convert_float_selects_lines", convert_float_selects_lines);
 		// Dead copy-mv elimination — prunes `mov xD, xS` whose
 		// destination is never read (the x0 value protocol's staging
 		// leftovers, e.g. the `.at()` contract marker when the following
 		// field hop reads the pinned register directly).
-		step(eliminate_dead_copy_moves_lines);
+		step("eliminate_dead_copy_moves_lines", eliminate_dead_copy_moves_lines);
 		// Loop-carried slot promotion — renames an innermost call-free
 		// loop's read+write frame slots (the carry slots the allocator
 		// cannot hold: live into the header, low raw reads, function-wide
@@ -1124,22 +1147,22 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Tiny leaf calls — a `bl` to a straight-line, register-only leaf
 		// (default constructors) becomes its body (asm_leaf_call_inline.ts).
 		// First, so the splice and leaf-slot passes see the call-free hosts.
-		step(logical_value_lines);
-		if (!options.trace) step(inline_tiny_leaf_calls_lines);
+		step("logical_value_lines", logical_value_lines);
+		if (!options.trace) step("inline_tiny_leaf_calls_lines", inline_tiny_leaf_calls_lines);
 		// Splice frame slots — a free-function splice's frame-homed string /
 		// ref params ride spare caller-saved registers through a call-free
 		// region (asm_splice_slots.ts).
-		step(rehome_splice_slots_lines);
-		step(rehome_splice_registers_lines);
+		step("rehome_splice_slots_lines", rehome_splice_slots_lines);
+		step("rehome_splice_registers_lines", rehome_splice_registers_lines);
 		// Leaf read-only slots — a call-free function's prologue-spilled,
 		// never-rewritten slot rides a spare caller-saved register for the
 		// whole body (asm_leaf_param_regs.ts).
-		step(keep_leaf_slots_in_registers_lines);
-		step(keep_call_slots_in_registers_lines);
-		step(promote_loop_slots_lines);
+		step("keep_leaf_slots_in_registers_lines", keep_leaf_slots_in_registers_lines);
+		step("keep_call_slots_in_registers_lines", keep_call_slots_in_registers_lines);
+		step("promote_loop_slots_lines", promote_loop_slots_lines);
 		// Remaining whole-word slots ride a scratch register over their
 		// call-free live ranges (asm_slot_scratch.ts).
-		step(keep_slots_in_scratch_lines);
+		step("keep_slots_in_scratch_lines", keep_slots_in_scratch_lines);
 		// Copy coalescing + derivation memoization — substitutes read
 		// operands through register copies (the x0 staging protocol's
 		// writeback moves) and deletes redundant receiver-path
@@ -1148,8 +1171,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// the statement-level pins cannot span).
 		// A pair moved right after its load is loaded there (see
 		// asm_pair_load_rename.ts).
-		step(pair_load_rename_lines);
-		step(coalesce_copies_lines);
+		step("pair_load_rename_lines", pair_load_rename_lines);
+		step("coalesce_copies_lines", coalesce_copies_lines);
 		// Loop-invariant branch if-conversion (ASM_PLAN_7 tranche 1) — a
 		// two-arm if-diamond inside a validated cycle whose arms differ by
 		// ONE operand, with the predicate and both operands never defined
@@ -1161,7 +1184,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// merge also turns the cycle label-clean, so the dead-cycle-mv
 		// pass below can price the staging moves the diamond used to
 		// shield.
-		step(convert_loop_invariant_branches_lines);
+		step("convert_loop_invariant_branches_lines", convert_loop_invariant_branches_lines);
 		// Constant rematerialization (ASM_PLAN_7 tranche 4) — float
 		// literal-pool loads (`adr xN, _float_op_K` + `ldr dM, [xN]`)
 		// become `fmov dM, #imm` (in place when the address staging register
@@ -1171,7 +1194,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// movz/movn range become mov immediates. Kills the per-iteration
 		// memory-materialized constant tax (the spectral-norm `1.0`
 		// receipt).
-		step(rematerialize_constants_lines);
+		step("rematerialize_constants_lines", rematerialize_constants_lines);
 		// Stack-staging elision (ASM_PLAN_7 tranche 5) — the emitter's
 		// push/pop staging pairs around computed indexes (`mov x1, x25` +
 		// `str x1, [sp, #-16]!` … `ldr x1, [sp], #16` + read) elide to a
@@ -1180,7 +1203,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// xV, and exact liveness proves xS dead after the consumer. Kills
 		// the 3-instruction staging tax per index computation (the
 		// spectral-norm receipt, ×2 paths).
-		step(elide_stack_staging_lines);
+		step("elide_stack_staging_lines", elide_stack_staging_lines);
 		// Pointer-walk strength reduction (ASM_PLAN_7 tranche 6) — inside a
 		// validated cycle, a loop-invariant base indexed by the induction
 		// at a fixed scale (`[base, j, lsl #3]`) rewrites to a walked
@@ -1188,26 +1211,26 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// become unscaled `[w]`, and the latch adds a `w += stride` bump
 		// tracking the induction (clang's exact walked form — the index
 		// arithmetic leaves the loop body's memory ops entirely).
-		step(reduce_pointer_walks_lines);
+		step("reduce_pointer_walks_lines", reduce_pointer_walks_lines);
 		// Carry-chain fold (PERFORMANCE §7 item 12) — `cset xT, cc` … `add xD,
 		// xA, xT` with no flag write, label or branch between becomes `cinc
 		// xD, xA, cc`; the cset goes when exact liveness proves xT dead.
 		// Multi-limb adds/subs read the carry straight from the flags.
-		step(fold_cset_cinc_lines);
+		step("fold_cset_cinc_lines", fold_cset_cinc_lines);
 		// Logical-immediate fold — `mov xK, #imm` + `and|orr|eor xD, xN, xK`
 		// becomes the immediate form when imm is an encodable bitmask (a
 		// staged 0x80000000 would otherwise cost movz+movk+orr after the
 		// large-immediate expansion below); the mov goes when xK is dead.
-		step(fold_logical_immediates_lines);
+		step("fold_logical_immediates_lines", fold_logical_immediates_lines);
 		// Address arithmetic into addressing modes (asm_addr_fold.ts).
-		step(fold_address_arithmetic_lines);
+		step("fold_address_arithmetic_lines", fold_address_arithmetic_lines);
 		// ×2 loop unrolling (ASM_PLAN_7 tranche 8) — validated straight-line
 		// cycles duplicate [body, guard] with the header label hoisted below
 		// a pre-guard copy: identical guard evaluations at identical
 		// sequential points, both copies keeping their own induction
 		// increment, for every trip count. Amortizes the guard overhead
 		// across the two copies of the body.
-		step(unroll_loops_x2_lines);
+		step("unroll_loops_x2_lines", unroll_loops_x2_lines);
 		// Dead staging-mv elimination inside validated loop cycles —
 		// prunes `mov xD, xS` whose destination exact-CFG liveness proves
 		// dead (the per-statement emission's protocol staging whose
@@ -1225,55 +1248,55 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Jump threading (a branch to a lone `b X` goes to X; unreachable
 		// code and jumps to the next line go) around the label drop, whose
 		// removals open more unreachable runs (see asm_jump_thread.ts).
-		step(thread_jumps_lines);
-		step(drop_dead_labels_lines);
-		step(thread_jumps_lines);
-		step(fold_constant_indexes_lines);
+		step("thread_jumps_lines", thread_jumps_lines);
+		step("drop_dead_labels_lines", drop_dead_labels_lines);
+		step("thread_jumps_lines", thread_jumps_lines);
+		step("fold_constant_indexes_lines", fold_constant_indexes_lines);
 		// Store-to-load forwarding — a load from the exact address the
 		// last store wrote (no memory write, label or branch between)
 		// takes the stored register instead (see asm_store_forward.ts).
 		// After the index fold so `[x9, x1, lsl #3]` pairs share one
 		// spelling, before the dead-move pass that drops the new movs.
-		step(forward_stores_to_loads_lines);
-		step(eliminate_dead_cycle_moves_lines);
+		step("forward_stores_to_loads_lines", forward_stores_to_loads_lines);
+		step("eliminate_dead_cycle_moves_lines", eliminate_dead_cycle_moves_lines);
 		// Dead FP values + dead frame stores (PERFORMANCE §7 item 16) —
 		// pinned-float home-slot syncs, never-read SLP lane syncs, and the
 		// d0 staging copies, priced by a whole-function liveness over FP
 		// registers and the (provably private) frame's slots.
-		step(eliminate_dead_fp_values_lines);
+		step("eliminate_dead_fp_values_lines", eliminate_dead_fp_values_lines);
 		// Branch-over-branch inversion — `b.cc L1; b L2; L1:` becomes
 		// `b.!cc L2; L1:` (see asm_branch_invert.ts). Late, so the loop and
 		// cycle matchers above still see the emitted guard shapes.
-		step(invert_branch_over_branch_lines);
+		step("invert_branch_over_branch_lines", invert_branch_over_branch_lines);
 		// Late read-only slot promotion — the address fold above turned the
 		// inlined accessors' frame-receiver derivations into plain slot
 		// reads, so a local struct's fields read in a call-free loop hoist
 		// (asm_loop_promote.ts). Before rotation, which reshapes the
 		// cycles it matches.
-		step(promote_loop_slots_late_lines);
+		step("promote_loop_slots_late_lines", promote_loop_slots_late_lines);
 		// Loop rotation — a top-tested loop's header is copied to the
 		// bottom so each iteration runs one inverted test instead of the
 		// test plus the back-edge `b` (see asm_loop_rotate.ts). After the
 		// inversion, which simplifies the exit tests it keys on.
-		step(merge_value_tests_lines);
-		step(rotate_loops_lines);
-		step(duplicate_loop_headers_lines);
+		step("merge_value_tests_lines", merge_value_tests_lines);
+		step("rotate_loops_lines", rotate_loops_lines);
+		step("duplicate_loop_headers_lines", duplicate_loop_headers_lines);
 		// Push/pop forwarding — a value pushed and popped on a straight line
 		// becomes a register move (see asm_push_pop.ts). After rotation,
 		// which copies the range loop's stack-staged test into the body.
-		step(push_pop_forward_lines);
+		step("push_pop_forward_lines", push_pop_forward_lines);
 		// Pushes that only borrow a register for a few lines borrow a scratch
 		// one instead (see asm_push_scratch.ts).
-		step(push_scratch_lines);
+		step("push_scratch_lines", push_scratch_lines);
 		// So does a value pushed across an inlined loop (see
 		// asm_push_loops.ts).
-		step(push_loops_lines);
+		step("push_loops_lines", push_loops_lines);
 		// Panics with a label can move now, where no pushes around them are left.
-		step(panics.park_labelled);
+		step("park_labelled_panics_lines", (lines) => panics.park_labelled(lines));
 		// A second forwarding round: the dead-move, FP-DCE and rotation
 		// passes above leave store/reload pairs adjacent that were not when
 		// the first round ran.
-		step(forward_stores_to_loads_lines);
+		step("forward_stores_to_loads_lines", forward_stores_to_loads_lines);
 		// A second slot-to-register round: the first ran before the dead
 		// frame addresses (`add xK, x29, #k` left by an inlined `ref`) were
 		// dropped, which it has to treat as the frame escaping. The
@@ -1282,57 +1305,57 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// epilogue and a jump, so its function is call-free for the leaf
 		// round after it (asm_tail_calls.ts). Here, once the dead frame
 		// addresses that would read as the frame escaping are gone.
-		step(remove_inline_rebinds_lines);
-		step(global_copy_prop_lines);
-		step(eliminate_dead_cycle_moves_lines);
+		step("remove_inline_rebinds_lines", remove_inline_rebinds_lines);
+		step("global_copy_prop_lines", global_copy_prop_lines);
+		step("eliminate_dead_cycle_moves_lines", eliminate_dead_cycle_moves_lines);
 		// Not in a trace, where the callee's time belongs to its caller.
-		if (!options.trace) step(tail_calls_lines);
-		step(keep_leaf_slots_in_registers_lines);
-		step(keep_call_slots_in_registers_lines);
-		step(keep_slots_in_scratch_lines);
-		step(coalesce_copies_lines);
-		step(eliminate_dead_cycle_moves_lines);
-		step(fold_address_arithmetic_lines);
-		step(eliminate_dead_cycle_moves_lines);
+		if (!options.trace) step("tail_calls_lines", tail_calls_lines);
+		step("keep_leaf_slots_in_registers_lines", keep_leaf_slots_in_registers_lines);
+		step("keep_call_slots_in_registers_lines", keep_call_slots_in_registers_lines);
+		step("keep_slots_in_scratch_lines", keep_slots_in_scratch_lines);
+		step("coalesce_copies_lines", coalesce_copies_lines);
+		step("eliminate_dead_cycle_moves_lines", eliminate_dead_cycle_moves_lines);
+		step("fold_address_arithmetic_lines", fold_address_arithmetic_lines);
+		step("eliminate_dead_cycle_moves_lines", eliminate_dead_cycle_moves_lines);
 		// Float values staged through x0 or the stack stay in d registers
 		// (see asm_float_staging.ts).
-		step(float_staging_lines);
+		step("float_staging_lines", float_staging_lines);
 		// A float parked around those (`fmov x1, d8` + push … pop + `fmov d1,
 		// x1`) now has a straight line with no other stack traffic, so the
 		// forwarding below sees the plain register round trip.
-		step(push_pop_forward_lines);
+		step("push_pop_forward_lines", push_pop_forward_lines);
 		// Float results the late passes stage through x0 for a store.
-		step(run_float_forwarding_lines);
-		step(eliminate_dead_cycle_moves_lines);
+		step("run_float_forwarding_lines", run_float_forwarding_lines);
+		step("eliminate_dead_cycle_moves_lines", eliminate_dead_cycle_moves_lines);
 		// The forwarding and register rounds above leave stores nothing reads.
-		step(eliminate_dead_fp_values_lines);
+		step("eliminate_dead_fp_values_lines", eliminate_dead_fp_values_lines);
 		// Loop-invariant loads — list lengths and data pointers read through a
 		// parameter, and float literals, load once before the loop (see
 		// asm_field_licm.ts). Then the rounds that fold the moves it leaves and
 		// forward the element stores its fixed base registers expose.
-		step(field_licm_lines);
-		step(global_copy_prop_lines);
-		step(coalesce_copies_lines);
-		step(forward_stores_to_loads_lines);
-		step(eliminate_dead_cycle_moves_lines);
+		step("field_licm_lines", field_licm_lines);
+		step("global_copy_prop_lines", global_copy_prop_lines);
+		step("coalesce_copies_lines", coalesce_copies_lines);
+		step("forward_stores_to_loads_lines", forward_stores_to_loads_lines);
+		step("eliminate_dead_cycle_moves_lines", eliminate_dead_cycle_moves_lines);
 		// With the lengths in registers, a chain of bounds tests becomes one
 		// (see asm_loop_bounds.ts), and with the data pointers in registers,
 		// elements indexed again in the same iteration stay in registers (see
 		// asm_element_forward.ts).
-		step(loop_bounds_lines);
-		step(element_forward_lines);
-		step(eliminate_dead_cycle_moves_lines);
+		step("loop_bounds_lines", loop_bounds_lines);
+		step("element_forward_lines", element_forward_lines);
+		step("eliminate_dead_cycle_moves_lines", eliminate_dead_cycle_moves_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the
 		// plain `mov` form) and before the validators (which accept movz/
 		// movk but not the unencodable form).
-		step(expand_large_mov_immediates_lines);
+		step("expand_large_mov_immediates_lines", expand_large_mov_immediates_lines);
 		// Far-address expansion — `adr xN, SYM` cannot reach a `.data` label
 		// more than 1 MB away (the huge generated allmark tests), so rewrite
 		// non-local targets to the `adrp`/`add` page pair. Runs last so the
 		// optimizer passes still see the canonical `adr` form.
-		step(expand_far_adr_addresses_lines);
+		step("expand_far_adr_addresses_lines", expand_far_adr_addresses_lines);
 		// 64-bit arithmetic folds (PERF_PLAN item 15) — the FOLLOWUP.md trio
 		// for pure-Nomen 64-bit math (the Random.next receipt: ~40 emitted
 		// instructions vs ~14 raw): immediate shift counts (`mov xR, #N` +
@@ -1344,11 +1367,11 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// ±1 MB literal reach can never overflow). Runs after
 		// expand_large_mov_immediates (the chunk chains exist only after it)
 		// and before the validators (which accept the literal ldr form).
-		step(fold_64bit_arithmetic_lines);
+		step("fold_64bit_arithmetic_lines", fold_64bit_arithmetic_lines);
 		// Shift + low mask → `ubfx`; `mul` + `add`/`sub` → `madd`/`msub`
 		// (see asm_arith_fuse.ts). After fold64, which gives the shifts
 		// their immediate counts.
-		step(arith_fuse_lines);
+		step("arith_fuse_lines", arith_fuse_lines);
 		// Unused callee-saved elision — a prologue save of x23–x28 whose
 		// register the passes above left with no use (loop-promotion claims
 		// that coalescing and dead-move removal emptied) drops with its
@@ -1364,153 +1387,154 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// that still holds the value (see asm_slot_copies.ts).
 		// A pushed value that is a fresh frame-slot reload pops as a reload
 		// of the slot instead (asm_slot_push.ts).
-		step(rewrite_slot_pushes_lines);
-		step(slot_copies_lines);
-		step(forward_stores_to_loads_lines);
-		step(copy_fold_lines);
+		step("rewrite_slot_pushes_lines", rewrite_slot_pushes_lines);
+		step("slot_copies_lines", slot_copies_lines);
+		step("forward_stores_to_loads_lines", forward_stores_to_loads_lines);
+		step("copy_fold_lines", copy_fold_lines);
 		// With its copies folded, a value staged through the stack no longer
 		// shares its register with what is read in between.
-		step(push_pop_forward_lines);
-		step(panics.park_rest);
+		step("push_pop_forward_lines", push_pop_forward_lines);
+		step("park_rest_panics_lines", (lines) => panics.park_rest(lines));
 		// The slot passes above leave frame stores nothing reads: drop them
 		// before the frame drop looks at the function.
-		step(eliminate_dead_fp_values_lines);
+		step("eliminate_dead_fp_values_lines", eliminate_dead_fp_values_lines);
 		// Loops over 8-byte elements run two at a time, `if`s and all (see
 		// asm_vectorize.ts). Once lengths and buffers sit in registers and
 		// before the passes below give the scalar loop its final form.
-		step(vectorize_lines);
+		step("vectorize_lines", vectorize_lines);
 		// Adjacent 64-bit stores to consecutive words of one base become one
 		// `stp` (see asm_pair_stores.ts). Before the remaining peepholes,
 		// which already support `stp` as a plain store.
-		step(pair_stores_lines);
+		step("pair_stores_lines", pair_stores_lines);
 		// Halving and `% 2` of a value that can't be negative, or only tested
 		// against zero, lose their sign handling (see asm_sign_fixups.ts).
-		step(sign_fixups_lines);
+		step("sign_fixups_lines", sign_fixups_lines);
 		// Loads and range checks repeated along a path go (see
 		// asm_value_reuse.ts).
-		step(value_reuse_lines);
-		step(zero_branch_lines);
+		step("value_reuse_lines", value_reuse_lines);
+		step("zero_branch_lines", zero_branch_lines);
 		// Its `tbz xN, #0` proves a value even.
-		step(last_sign_fixups_lines);
+		step("last_sign_fixups_lines", last_sign_fixups_lines);
 		// A value stored through a pointer and read back soon after stays in a
 		// register (see asm_store_carry.ts).
-		step(store_carry_lines);
+		step("store_carry_lines", store_carry_lines);
 		// A scan that compares each element with the one before keeps that
 		// one in a register (see asm_previous_element.ts).
-		step(previous_element_lines);
-		step(copy_fold_lines);
+		step("previous_element_lines", previous_element_lines);
+		step("copy_fold_lines", copy_fold_lines);
 		// zero_branch leaves jumps to jumps, which would hide an `if` from
 		// the selects below, and what they jumped over.
-		step(thread_jumps_lines);
-		step(drop_dead_if_labels_lines);
-		step(thread_jumps_lines);
+		step("thread_jumps_lines", thread_jumps_lines);
+		step("drop_dead_if_labels_lines", drop_dead_if_labels_lines);
+		step("thread_jumps_lines", thread_jumps_lines);
 		// A branch around one `add xN, xN, #1` becomes `cinc` (see
 		// asm_branch_cinc.ts): a counting `if` no longer mispredicts. After
 		// zero_branch, whose cbz/tbz forms it also takes.
-		step(branch_cinc_lines);
+		step("branch_cinc_lines", branch_cinc_lines);
 		// Its selects join blocks: what a check above them proved now holds
 		// below.
-		step(value_reuse_lines);
+		step("value_reuse_lines", value_reuse_lines);
 		// Range checks a loop's own bounds decide are tested once, before a
 		// copy of the loop without them (see asm_loop_checks.ts).
-		step(loop_checks_lines);
+		step("loop_checks_lines", loop_checks_lines);
 		// Loops that add something up over a string's bytes run sixteen at a
 		// time (see asm_vectorize_bytes.ts). After branch_cinc, whose selects
 		// leave their bodies straight-line.
-		step(vectorize_bytes_lines);
+		step("vectorize_bytes_lines", vectorize_bytes_lines);
 		// Loop-carried store forwarding — a load of the element the previous
 		// iteration stored reads a register instead (see asm_loop_carry.ts).
 		// After branch_cinc, whose selects leave loop bodies straight-line.
-		step(loop_carry_lines);
+		step("loop_carry_lines", loop_carry_lines);
 		// Loop-invariant element promotion — an element the loop reads and
 		// writes at one fixed address lives in a register for the loop,
 		// loaded before it and stored after it (see asm_element_promote.ts).
-		step(element_promote_lines);
+		step("element_promote_lines", element_promote_lines);
 		// Array addresses and constants a loop works out again each time round
 		// are computed before it (see asm_loop_address.ts). After the two
 		// passes above, which match the unhoisted addresses.
-		step(loop_address_lines);
+		step("loop_address_lines", loop_address_lines);
 		// Integer sums in a tight loop are regrouped: what doesn't change is
 		// added up before it, and each value comes from the nearest one held
 		// (see asm_linear_sums.ts).
-		step(linear_sums_lines);
+		step("linear_sums_lines", linear_sums_lines);
 		// A list a loop pushes to keeps its length, capacity and buffer in
 		// registers, with the call left for when it has to grow (see
 		// asm_list_push.ts).
-		step(list_push_lines);
-		step(narrow_dead_upper_lines);
+		step("list_push_lines", list_push_lines);
+		step("narrow_dead_upper_lines", narrow_dead_upper_lines);
 		// Vector store-to-load forwarding and dead vector stores on straight
 		// lines (see asm_vector_forward.ts): unrolled vector loops keep their
 		// state in registers between copies.
-		step(vector_forward_lines);
+		step("vector_forward_lines", vector_forward_lines);
 		// The forwarded reloads are copies, read once: read the source
 		// instead and drop the copy (see asm_vector_copies.ts).
-		step(propagate_vector_copies_lines);
+		step("propagate_vector_copies_lines", propagate_vector_copies_lines);
 		// Vector frame slots a loop carries stay in registers across it (see
 		// asm_vector_slot_promote.ts); its copies then fold as above.
-		step(vector_slot_promote_lines);
-		step(propagate_vector_copies_lines);
+		step("vector_slot_promote_lines", vector_slot_promote_lines);
+		step("propagate_vector_copies_lines", propagate_vector_copies_lines);
 		// A float stored through an integer register is stored from its own
 		// (see asm_float_slot_store.ts), and the elements whose index is only
 		// now a constant load once (see asm_load_cse.ts).
-		step(float_slot_store_lines);
-		step(eliminate_duplicate_fpr_loads_lines);
-		step(forward_fp_reloads_lines);
+		step("float_slot_store_lines", float_slot_store_lines);
+		step("eliminate_duplicate_fpr_loads_lines", eliminate_duplicate_fpr_loads_lines);
+		step("forward_fp_reloads_lines", forward_fp_reloads_lines);
 		// Copies of one float constant share a register, which leaves more for
 		// the passes below (see asm_shared_constants.ts).
-		step(shared_constants_lines);
-		step(eliminate_dead_fp_values_lines);
+		step("shared_constants_lines", shared_constants_lines);
+		step("eliminate_dead_fp_values_lines", eliminate_dead_fp_values_lines);
 		// Floats in a loop body stay in registers instead of going through
 		// frame slots and copies (see asm_fp_values.ts). After the vector
 		// passes, which match the shapes it rewrites.
-		step(fp_values_early_lines);
+		step("fp_values_early_lines", fp_values_early_lines);
 		// Stores to frame slots nothing reads (see asm_unread_stores.ts).
-		step(unread_stores_lines);
+		step("unread_stores_lines", unread_stores_lines);
 		// What all the folds above left computed and unread (see
 		// asm_late_dce.ts).
-		step(late_dce_lines);
+		step("late_dce_lines", late_dce_lines);
 		// By now a register may be free around a loop's back edge for a vector
 		// slot that didn't get one.
-		step(vector_slot_promote_lines);
-		step(propagate_vector_copies_lines);
+		step("vector_slot_promote_lines", vector_slot_promote_lines);
+		step("propagate_vector_copies_lines", propagate_vector_copies_lines);
 		// Matching float work in a loop body goes two lanes at a time (see
 		// asm_fp_pairs.ts). Once the passes above have cleared its copies.
-		step(fp_pairs_lines);
+		step("fp_pairs_lines", fp_pairs_lines);
 		// The loops it left alone use every register that is free, which can
 		// take the last read of a slot.
-		step(fp_values_lines);
-		step(unread_stores_lines);
+		step("fp_values_lines", fp_values_lines);
+		step("unread_stores_lines", unread_stores_lines);
 		// Small structs are copied and cleared in place, not by calls (see
 		// asm_inline_copies.ts).
-		step(inline_copies_lines);
+		step("inline_copies_lines", inline_copies_lines);
 		// Values parked in callee-saved registers that no call crosses move
 		// to scratch ones, saves and all (see asm_save_free_regs.ts).
-		step(save_free_regs_lines);
-		step(drop_leaf_frames_lines);
+		step("save_free_regs_lines", save_free_regs_lines);
+		step("drop_leaf_frames_lines", drop_leaf_frames_lines);
 		// A calling function's local area that the slot passes emptied (no
 		// x29- or sp-relative access left) drops its `sub`/`add sp` (see
 		// asm_dead_frame.ts).
-		step(drop_dead_frames_lines);
-		step(elide_unused_saves_lines);
+		step("drop_dead_frames_lines", drop_dead_frames_lines);
+		step("elide_unused_saves_lines", elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one
 		// `stp`, their pops one `ldp` (see asm_pair_saves.ts). Last, so
 		// every pass above still sees one push per line.
-		step(pair_saves_lines);
-		step(drop_self_moves_lines);
+		step("pair_saves_lines", pair_saves_lines);
+		step("drop_self_moves_lines", drop_self_moves_lines);
 		// Shrink-wrapping — frameless early returns (a recursive function's
 		// base cases) run before the prologue and return directly (see
 		// asm_shrink_wrap.ts). After the save pairing, once the prologue is
 		// final.
-		step(shrink_wrap_lines);
+		step("shrink_wrap_lines", shrink_wrap_lines);
 		// A frame only calls off the usual path need goes around those calls
 		// (see asm_call_frame.ts).
-		step(call_frame_lines);
-		step(duplicate_epilogues_lines);
+		step("call_frame_lines", call_frame_lines);
+		step("duplicate_epilogues_lines", duplicate_epilogues_lines);
 		// Rare updates of a running minimum or maximum move out of their loop
 		// (see asm_cold_blocks.ts). Last: every pass above reads blocks in
 		// place.
-		step(cold_blocks_lines);
-		step(panics.restore);
+		step("cold_blocks_lines", cold_blocks_lines);
+		step("restore_panics_lines", (lines) => panics.restore(lines));
+		asm = end_scratch(asm);
 		// After every pass, so the optimizer sees the code of an ordinary build.
 		if (status.trace_functions) asm = trace_functions_lines(asm, status.trace_functions);
 		if (options.audit) {
@@ -1854,7 +1878,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				// (see asm_call_clobbers.ts). Every pass above takes a call to
 				// overwrite all of them, so none may run after this one; and
 				// only a whole program has every callee's final body.
-				if ((options.emit_mode ?? "all") === "all" && !asm_pass_skips()?.("call_clobbers_lines")) {
+				if ((options.emit_mode ?? "all") === "all" && !skips_pass("call_clobbers_lines")) {
 					a64_lines = flat_lines(call_clobbers_lines(a64_lines));
 				}
 				// Small loops stay clear of 4 KB boundaries (see
@@ -2121,9 +2145,7 @@ const STRING_BYTES_TYPE_ID = "0x0100004077774924";
  *  the typed entry point (macOS 14 is Darwin 23). */
 function a64_string_malloc(platform: string | undefined): string {
 	const typed =
-		is_macho_platform(platform) &&
-		process.platform === "darwin" &&
-		parseInt(os.release(), 10) >= 23;
+		is_macho_platform(platform) && process.platform === "darwin" && darwin_version() >= 23;
 	if (!typed) return "b _malloc\n";
 	const id = BigInt(STRING_BYTES_TYPE_ID);
 	const parts = [0n, 16n, 32n, 48n].map(

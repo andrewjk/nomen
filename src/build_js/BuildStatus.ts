@@ -12,7 +12,7 @@ import type CompileError from "../types/CompileError.ts";
  *  does not need — JS values are garbage-collected, so `mv`/auto-free/audit
  *  concerns vanish; only the emitted text and the collected type table
  *  matter. */
-export default interface BuildStatus {
+export default interface JsBuildStatus {
 	root: BaseNode;
 	/** Emitted JavaScript. */
 	code: string;
@@ -77,8 +77,8 @@ export default interface BuildStatus {
 	 *  backend INLINES these at each reference instead of hoisting a `const`
 	 *  to the statement boundary: evaluation order and loop-fresh values then
 	 *  match the native backends (which assign the temp at the use site). */
-	allocations?: Map<string, BaseNode>;
-	/** The temps among `allocations` that are copies of their initializer
+	hoisted?: Map<string, BaseNode>;
+	/** The temps among `hoisted` that are copies of their initializer
 	 *  (`is_heap_array_copy`: a stack-array variable copied into a nested
 	 *  literal's row slot) — inlined as `__copy(...)`. */
 	copy_allocations?: Set<string>;
@@ -108,7 +108,7 @@ export default interface BuildStatus {
 	errors: CompileError[];
 }
 
-export function create_status(root: BaseNode): BuildStatus {
+export function create_status(root: BaseNode): JsBuildStatus {
 	return {
 		root,
 		code: "",

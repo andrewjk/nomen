@@ -103,7 +103,7 @@ const REDUCTION_REGS = ["v2", "v3"];
 const TEMP_REGS = ["v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19"];
 /** The register each of v8–v15 stands for in the loop being emitted. */
 let scratch_regs: string[] = [];
-const scratch = (n: number): string => scratch_regs[n - 8] ?? `v${n}`;
+const scratch_reg = (n: number): string => scratch_regs[n - 8] ?? `v${n}`;
 
 /**
  * Choose the loop's v8–v15 scratch. A float the function keeps in d8–d15 can
@@ -139,7 +139,7 @@ function claim_scratch(plan: NeonPlan, status: BuildStatus): boolean {
 
 /** Nested binary spill registers by depth (depth 1 → v14 … depth 4 → v11). */
 function spill_reg(depth: number): string {
-	return scratch(15 - depth);
+	return scratch_reg(15 - depth);
 }
 
 function lane_reg_of(name: string, plan: NeonPlan): string {
@@ -207,7 +207,7 @@ function peel_cells(plan: NeonPlan, acc_regs: Map<string, string>): Map<string, 
 
 /** Operand slot for lane-op depth `depth` (0 → v15 … 4 → v11). */
 function peel_slot(depth: number): string {
-	return scratch(15 - depth);
+	return scratch_reg(15 - depth);
 }
 
 /**
@@ -219,7 +219,7 @@ function peel_slot(depth: number): string {
  * move) plus a dup per reference per group.
  */
 const MAX_SPLATS = 2;
-const splat_reg = (n: number): string => scratch(9 + n);
+const splat_reg = (n: number): string => scratch_reg(9 + n);
 
 function scalar_splat_reg(
 	e: Extract<NeonLaneExpr, { k: "scalar" }>,
@@ -316,7 +316,7 @@ function emit_lane_expr(
 						"v0",
 						splats,
 					);
-					emit_asm(status, `mov ${scratch(8)}.16b, v0.16b\n`);
+					emit_asm(status, `mov ${scratch_reg(8)}.16b, v0.16b\n`);
 					emit_lane_expr(
 						mul.left,
 						status,
@@ -342,8 +342,11 @@ function emit_lane_expr(
 					);
 					emit_asm(status, `mov v1.16b, v0.16b\n`);
 					emit_asm(status, `mov v0.16b, ${spill_reg(depth + 1)}.16b\n`);
-					emit_asm(status, `${e.op === "+" ? "fmla" : "fmls"} ${scratch(8)}.2d, v0.2d, v1.2d\n`);
-					emit_asm(status, `mov ${target}.16b, ${scratch(8)}.16b\n`);
+					emit_asm(
+						status,
+						`${e.op === "+" ? "fmla" : "fmls"} ${scratch_reg(8)}.2d, v0.2d, v1.2d\n`,
+					);
+					emit_asm(status, `mov ${target}.16b, ${scratch_reg(8)}.16b\n`);
 					return;
 				}
 			}

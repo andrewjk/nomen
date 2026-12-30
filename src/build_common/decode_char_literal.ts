@@ -1,3 +1,5 @@
+import { only_char_code } from "../source_text.ts";
+
 /**
  * Decode a Nomen char literal token (raw value INCLUDING its surrounding
  * quotes, as carried by ValueNode) to its numeric code. The tokenizer
@@ -10,9 +12,8 @@ export default function decode_char_literal(raw: string): number | undefined {
 		return undefined;
 	}
 	const inner = raw.slice(1, -1);
-	if (inner.length === 1) {
-		return inner.charCodeAt(0);
-	}
+	const code = only_char_code(inner);
+	if (code !== undefined) return code;
 	if (inner[0] !== "\\") {
 		return undefined;
 	}

@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import { cold_panics } from "../src/build_aarch64/asm_cold_panics";
+import { ColdPanics } from "../src/build_aarch64/asm_cold_panics";
 import { keep_leaf_slots_in_registers } from "../src/build_aarch64/asm_leaf_param_regs";
 import { value_reuse_lines } from "../src/build_aarch64/asm_value_reuse";
 import build_and_check_output from "./build_and_check_output";
@@ -148,14 +148,16 @@ test("panics wait past the end of their function, one for each message", () => {
 		"mov x0, x1",
 		"ret",
 	];
-	const { park, restore } = cold_panics();
+	const panics = new ColdPanics();
+	const park = (lines: string[]) => panics.park(lines);
+	const restore = (lines: string[]) => panics.restore(lines);
 	const parked = park(input);
 	expect(parked.slice(0, parked.indexOf("ret")).filter((l) => /^b\.|svc/.test(l))).toEqual([
 		"b.hs .Lpanic_0",
 		"b.hs .Lpanic_0",
 		"b.hs .Lpanic_1",
 	]);
-	const out = restore(parked);
+	const out = panics.restore(parked);
 	expect(out.filter((l) => l === "svc #0x80")).toHaveLength(4);
 	expect(out.indexOf("ret")).toBeLessThan(out.indexOf("svc #0x80"));
 });
@@ -180,14 +182,14 @@ test("a panic both sides of a check reach moves in the second round", () => {
 		"mov x0, x1",
 		"ret",
 	];
-	const { park, park_labelled, restore } = cold_panics();
-	expect(park(input)).toEqual(input);
-	const parked = park_labelled(input);
+	const panics = new ColdPanics();
+	expect(panics.park(input)).toEqual(input);
+	const parked = panics.park_labelled(input);
 	expect(parked.slice(0, parked.indexOf("ret")).filter((l) => /^b\.|svc/.test(l))).toEqual([
 		"b.lt .Lpanic_0",
 		"b.ge .Lpanic_0",
 	]);
-	const out = restore(parked);
+	const out = panics.restore(parked);
 	expect(out.filter((l) => l === "svc #0x80")).toHaveLength(2);
 	expect(out.indexOf("ret")).toBeLessThan(out.indexOf("svc #0x80"));
 });

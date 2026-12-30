@@ -123,8 +123,8 @@ const CALLER_SAVED = [
 ];
 /** Bigger bodies cost more to order than they are likely to give back. */
 const MAX_BODY = 1500;
-/** The new body must be at most this share of the old one. */
-const WORTH = 0.85;
+/** The new body must be at most this percentage of the old one. */
+const WORTH = 85;
 
 /** The body as values, or null when it does something this pass can't follow.
  */
@@ -287,7 +287,8 @@ function find_pairs(body: Body): Pair[] {
 }
 
 /** Unpaired frame words whose next values are paired, in lane order. */
-function* state_pairs(body: Body): Generator<[Value, Value]> {
+function state_pairs(body: Body): [Value, Value][] {
+	const pairs: [Value, Value][] = [];
 	const by_next = new Map<Value, Value>();
 	for (const v of body.slots_in.values()) {
 		const next = next_of(body, v);
@@ -296,8 +297,9 @@ function* state_pairs(body: Body): Generator<[Value, Value]> {
 	for (const [next, v] of by_next) {
 		if (!next.pair || next.pair.lanes[0] !== next) continue;
 		const other = by_next.get(next.pair.lanes[1]);
-		if (other) yield [v, other];
+		if (other) pairs.push([v, other]);
 	}
+	return pairs;
 }
 
 /** Whether an operand pair is ready-made: one pair in lane order, or one value. */
@@ -527,7 +529,7 @@ function parallel_moves(
 	while (left.length > 0) {
 		const free = left.find(([to]) => !left.some((x) => x[1] === to && x[0] !== to));
 		if (free) {
-			copy(...free);
+			copy(free[0], free[1], free[2]);
 			left = left.filter((x) => x !== free);
 			continue;
 		}
@@ -691,7 +693,7 @@ function rewrite_loop(
 	for (const constants of ["loop", "iteration", "use"] as const) {
 		const plan = plan_body(body, sequence, live, constants);
 		const r = assign(body, plan, live);
-		if (r && r.body.length <= WORTH * body.size) return r;
+		if (r && r.body.length * 100 <= WORTH * body.size) return r;
 	}
 	return null;
 }

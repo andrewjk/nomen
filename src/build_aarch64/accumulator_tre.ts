@@ -350,7 +350,7 @@ function find_op(list: BaseNode[], func: FunctionNode, ret_type: string): string
 	return null;
 }
 
-function shallow<T extends object>(n: T): T {
+function shallow<T extends BaseNode>(n: T): T {
 	return Object.assign(Object.create(Object.getPrototypeOf(n)), n) as T;
 }
 

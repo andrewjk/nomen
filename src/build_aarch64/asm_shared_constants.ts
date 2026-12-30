@@ -3,6 +3,7 @@ import { closed_chunk_bounds } from "./asm_cycle_dead_moves.ts";
 import { type FpModel, fp_model } from "./asm_fp_dce.ts";
 import { code } from "./asm_fp_values.ts";
 import { collect_double_labels } from "./asm_remat.ts";
+import { double_text } from "./double_text.ts";
 import { chunk_memo, new_chunk_memo } from "./memo.ts";
 
 /**
@@ -71,15 +72,11 @@ const READ_RE = /\b(?:d(\d+)\b|v(\d+)(\.d\[0\]))/g;
 /** What each register holds: a constant's name, or null. */
 type State = (string | null)[];
 
-function name_of(value: number): string {
-	return Object.is(value, -0) ? "-0" : String(value);
-}
-
 /** The constant a line loads, as [register, name]. */
-function constant_at(m: FpModel, i: number, doubles: Map<string, number>): [number, string] | null {
+function constant_at(m: FpModel, i: number, doubles: Map<string, string>): [number, string] | null {
 	const t = code(m.lines[i]);
 	const immediate = /^fmov d(\d+), (?:#(-?[\d.]+(?:e[-+]?\d+)?)|xzr)$/.exec(t);
-	if (immediate) return [Number(immediate[1]), name_of(Number(immediate[2] ?? 0))];
+	if (immediate) return [Number(immediate[1]), double_text(immediate[2] ?? "0") ?? "NaN"];
 	const load = /^ldr d(\d+), \[(x\d+)\]$/.exec(t);
 	if (!load) return null;
 	const before = (k: number): [string, number] => {
@@ -96,7 +93,7 @@ function constant_at(m: FpModel, i: number, doubles: Map<string, number>): [numb
 		if (before(at)[0] === `adrp ${load[2]}, ${low[2]}@PAGE`) label = low[2];
 	}
 	const value = doubles.get(label);
-	return value === undefined || Number.isNaN(value) ? null : [Number(load[1]), name_of(value)];
+	return value === undefined || value === "NaN" ? null : [Number(load[1]), value];
 }
 
 /** Moves `state` past line i. */
@@ -119,7 +116,7 @@ function step(m: FpModel, i: number, state: State, constant: [number, string] | 
 	}
 }
 
-function rewrite_chunk(chunk: string, doubles: Map<string, number>): string | null {
+function rewrite_chunk(chunk: string, doubles: Map<string, string>): string | null {
 	const m = fp_model(chunk);
 	if (!m || m.blocks.length === 0) return null;
 	const constants = m.lines.map((_, i) =>

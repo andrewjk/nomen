@@ -5,10 +5,10 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import {
 	const_remat_enabled,
-	fmov_encodable,
 	rematerialize_constants,
 	set_const_remat_enabled,
 } from "../src/build_aarch64/asm_remat";
+import { fmov_immediate } from "../src/build_aarch64/double_text";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
@@ -320,15 +320,15 @@ describe("const_remat", () => {
 	});
 
 	test("the FP immediate set gates exactly", () => {
-		expect(fmov_encodable(1.0)).toBe(true);
-		expect(fmov_encodable(0.0)).toBe(true);
-		expect(fmov_encodable(-0.5)).toBe(true);
-		expect(fmov_encodable(10.0)).toBe(true);
-		expect(fmov_encodable(1.0625)).toBe(true);
-		expect(fmov_encodable(256.0)).toBe(false);
-		expect(fmov_encodable(3.14)).toBe(false);
-		expect(fmov_encodable(-0.0)).toBe(false);
-		expect(fmov_encodable(Number.NaN)).toBe(false);
+		expect(fmov_immediate("1.0")).not.toBeNull();
+		expect(fmov_immediate("0.0")).not.toBeNull();
+		expect(fmov_immediate("-0.5")).not.toBeNull();
+		expect(fmov_immediate("10.0")).not.toBeNull();
+		expect(fmov_immediate("1.0625")).not.toBeNull();
+		expect(fmov_immediate("256.0")).toBeNull();
+		expect(fmov_immediate("3.14")).toBeNull();
+		expect(fmov_immediate("-0.0")).toBeNull();
+		expect(fmov_immediate("NaN")).toBeNull();
 	});
 
 	test("an in-cycle fmov whose consumer is split by a label refuses the hoist", () => {

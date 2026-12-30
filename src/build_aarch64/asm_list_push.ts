@@ -160,7 +160,8 @@ export function push_shape(t: string[], start: number): PushShape | null {
 			continue;
 		}
 		if (/^b\.ge [\w.$]+$/.test(line)) {
-			const [a, b] = compared ?? [];
+			const a = compared?.[0];
+			const b = compared?.[1];
 			if (tested || a?.is !== "word" || b?.is !== "word") return null;
 			tested = { length: a.at, capacity: b.at };
 			continue;

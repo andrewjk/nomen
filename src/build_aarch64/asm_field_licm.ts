@@ -300,7 +300,7 @@ function hoist(lines: string[], loop: Range, facts: Map<string, ParamFields>): s
 	for (let i = loop.head + 1; i < loop.back; i++) {
 		const f = FIELD_LOAD_RE.exec(t[i]);
 		if (f && bases.get(f[2])?.words.has(Number(f[3] ?? 0))) {
-			const key = `${f[2]},${f[3] ?? 0}`;
+			const key = `${f[2]},${f[3] ?? "0"}`;
 			const hit = fields.get(key);
 			if (hit) hit.at.push(i);
 			else fields.set(key, { reg: f[2], off: Number(f[3] ?? 0), at: [i] });

@@ -8,6 +8,20 @@ import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
 
+/** The name-keyed ownership trackers as they were when a frame was entered,
+ *  by tracker. */
+export interface OwnershipFrame {
+	sets: Map<string, Set<string>>;
+	maps: Map<string, Map<string, unknown>>;
+}
+
+/** The array sets of a scope, set aside while a scope inside it is built. */
+export interface ScopeArrays {
+	heap_array_vars: BuildStatus["heap_array_vars"];
+	stack_array_vars: BuildStatus["stack_array_vars"];
+	stack_array_lengths: BuildStatus["stack_array_lengths"];
+}
+
 export default interface BuildStatus {
 	root: BaseNode;
 	structs: StructNode[];
@@ -417,10 +431,7 @@ export default interface BuildStatus {
 	 */
 	class_vars_frames?: Set<string>[];
 	/** C only. The array sets of each enclosing scope (enter_c_scope). */
-	array_vars_frames?: Pick<
-		BuildStatus,
-		"heap_array_vars" | "stack_array_vars" | "stack_array_lengths"
-	>[];
+	array_vars_frames?: ScopeArrays[];
 	/**
 	 * AARCH64-BACKEND ONLY. Scope frames for trait-typed LOCAL variables
 	 * whose concrete storage matters to dispatch:
@@ -692,7 +703,7 @@ export default interface BuildStatus {
 	 * earlier block's `string m`). Outer names the block only used keep any
 	 * update the block made (a move inside the block stays a move).
 	 */
-	ownership_frames?: Map<string, Set<string> | Map<string, unknown> | undefined>[];
+	ownership_frames?: OwnershipFrame[];
 	/**
 	 * C only. Post-statement frees for VALUE-struct string fields released at
 	 * a `mv` call site (the callee's store_T deep-copied them and the decl
@@ -865,6 +876,8 @@ export default interface BuildStatus {
 	 * heap-allocated too, so reassignment can always free the old value.
 	 */
 	force_heap_strings?: Set<string>;
+	/** Numbers the temps that field overrides are staged in. */
+	fov_counter?: number;
 	/**
 	 * `for ref x of string_array` items currently in scope (live exactly while
 	 * the loop body builds). The item slot aliases the array row until a body

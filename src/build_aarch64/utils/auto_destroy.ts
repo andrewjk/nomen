@@ -1,7 +1,11 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
+import type { OwnershipFrame } from "../../build_c/BuildStatus.ts";
 import type_from_value_node from "../../build_c/utils/type_from_value_node.ts";
-import { enum_payload_enum } from "../../build_common/box_clone.ts";
-import { box_field_mono, enum_copy_is_deep } from "../../build_common/box_clone.ts";
+import {
+	enum_payload_enum,
+	box_field_mono,
+	enum_copy_is_deep,
+} from "../../build_common/box_clone.ts";
 import {
 	enum_payload_deep_copy_struct,
 	enum_payload_destroy_struct,
@@ -35,8 +39,13 @@ import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import { emit_free, emit_heap_free, emit_strdup } from "./audit.ts";
 import { emit_asm } from "./code_buffer.ts";
-import { allocate_stack_space, share_scalar_reserve } from "./stack_var.ts";
-import { emit_var_address, emit_var_load, emit_var_store } from "./stack_var.ts";
+import {
+	allocate_stack_space,
+	share_scalar_reserve,
+	emit_var_address,
+	emit_var_load,
+	emit_var_store,
+} from "./stack_var.ts";
 import { emit_string_pair_load_at, emit_strdup_string, emit_pair_store_to } from "./string_pair.ts";
 import {
 	get_enum_payload_offset,
@@ -283,13 +292,14 @@ export function enter_scope_frame(status: BuildStatus): DeclarationNode[] {
 		new Map(status.trait_class_frames[status.trait_class_frames.length - 1]),
 	);
 	if (!status.ownership_frames) status.ownership_frames = [];
-	const snapshot = new Map<string, Set<string> | Map<string, unknown> | undefined>();
-	for (const key of OWNERSHIP_TRACKERS) {
-		const current = status[key] as Set<string> | Map<string, unknown> | undefined;
-		snapshot.set(
-			key,
-			current instanceof Set ? new Set(current) : current ? new Map(current) : undefined,
-		);
+	const snapshot: OwnershipFrame = { sets: new Map(), maps: new Map() };
+	for (const key of SET_TRACKERS) {
+		const current = status[key];
+		if (current) snapshot.sets.set(key, new Set(current));
+	}
+	for (const key of MAP_TRACKERS) {
+		const current = status[key] as Map<string, unknown> | undefined;
+		if (current) snapshot.maps.set(key, new Map(current));
 	}
 	status.ownership_frames.push(snapshot);
 	return old;
@@ -299,14 +309,16 @@ export function enter_scope_frame(status: BuildStatus): DeclarationNode[] {
  * The name-keyed ownership trackers the scope-exit destroy reads by
  * `decl.name` — snapshotted per frame (see `BuildStatus.ownership_frames`).
  */
-const OWNERSHIP_TRACKERS = [
+const SET_TRACKERS = [
 	"moved",
 	"heap_strings",
 	"heap_array_vars",
 	"stack_buffer_arrays",
+	"heap_owned_string_arrays",
+] as const satisfies readonly (keyof BuildStatus)[];
+const MAP_TRACKERS = [
 	"heap_class_arrays",
 	"heap_nested_array_types",
-	"heap_owned_string_arrays",
 	"heap_string_arrays",
 	"heap_string_tuple_fields",
 	"heap_struct_arrays",
@@ -321,19 +333,23 @@ const OWNERSHIP_TRACKERS = [
 function restore_frame_ownership(status: BuildStatus, declared: DeclarationNode[]) {
 	const snapshot = status.ownership_frames?.pop();
 	if (!snapshot || declared.length === 0) return;
-	for (const key of OWNERSHIP_TRACKERS) {
-		const current = status[key] as Set<string> | Map<string, unknown> | undefined;
+	for (const key of SET_TRACKERS) {
+		const current = status[key];
 		if (!current) continue;
-		const before = snapshot.get(key);
+		const before = snapshot.sets.get(key);
 		for (const decl of declared) {
-			if (current instanceof Set) {
-				if ((before as Set<string> | undefined)?.has(decl.name)) current.add(decl.name);
-				else current.delete(decl.name);
-			} else {
-				const prior = (before as Map<string, unknown> | undefined)?.get(decl.name);
-				if (prior !== undefined) current.set(decl.name, prior);
-				else current.delete(decl.name);
-			}
+			if (before?.has(decl.name)) current.add(decl.name);
+			else current.delete(decl.name);
+		}
+	}
+	for (const key of MAP_TRACKERS) {
+		const current = status[key] as Map<string, unknown> | undefined;
+		if (!current) continue;
+		const before = snapshot.maps.get(key);
+		for (const decl of declared) {
+			const prior = before?.get(decl.name);
+			if (prior !== undefined) current.set(decl.name, prior);
+			else current.delete(decl.name);
 		}
 	}
 }
@@ -349,8 +365,9 @@ export function forget_shadowed_ownership(status: BuildStatus, name: string) {
 		frame.some((decl) => decl.name === name),
 	);
 	if (!shadows) return;
-	for (const key of OWNERSHIP_TRACKERS) {
-		(status[key] as Set<string> | Map<string, unknown> | undefined)?.delete(name);
+	for (const key of SET_TRACKERS) status[key]?.delete(name);
+	for (const key of MAP_TRACKERS) {
+		(status[key] as Map<string, unknown> | undefined)?.delete(name);
 	}
 }
 

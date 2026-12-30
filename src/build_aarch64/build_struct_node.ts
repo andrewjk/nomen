@@ -55,8 +55,8 @@ import {
 	emit_enum_payload_strdups_at,
 	emit_field_destroys,
 	release_heap_string_fields,
+	param_partial_moves,
 } from "./utils/auto_destroy.ts";
-import { param_partial_moves } from "./utils/auto_destroy.ts";
 import { ensure_box_clone_aarch64 } from "./utils/box_clone.ts";
 import {
 	emit_descriptor_address,
@@ -67,8 +67,8 @@ import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import { emit_enum_payload_helpers_for } from "./utils/enum_payload_helpers.ts";
 import { nir_regalloc_enabled, seed_function_allocations } from "./utils/nir_regalloc.ts";
-import { owns_specialized_primitive_for } from "./utils/owning_buffer_specialize.ts";
 import {
+	owns_specialized_primitive_for,
 	emit_owning_buffer_destroy_aarch64,
 	emit_owning_buffer_standalone_aarch64,
 } from "./utils/owning_buffer_specialize.ts";
@@ -297,9 +297,9 @@ function init_fixed_array_field_default(
 	base_reg: string,
 	status: BuildStatus,
 ): boolean {
-	const t = field.type;
+	const t: Type = field.type;
 	if (t.storage_kind !== "stack_array" || !t.length || t.elem) return false;
-	const length = parseInt((t.length as { value?: string }).value ?? "", 10);
+	const length = parseInt((t.length as ValueNode).value ?? "", 10);
 	if (!(length > 0)) return false;
 	const is_string = t.name === "string";
 	if (!is_string && status.structs.find((s) => s.name === t.name && !s.is_simple_type)) {

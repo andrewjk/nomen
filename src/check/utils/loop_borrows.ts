@@ -72,10 +72,10 @@ function stale_fields(status: BorrowState): string[] {
 }
 
 /** The loops around this point that `value` hasn't been given a new value in. */
-function* frames_holding(value: StackValue, index: number, status: CheckStatus) {
-	for (const [depth, frame] of (status.loop_borrows ?? []).entries()) {
-		if (index < frame.base && (value.retaken_depth ?? 0) <= depth) yield frame;
-	}
+function frames_holding(value: StackValue, index: number, status: CheckStatus): LoopBorrows[] {
+	return (status.loop_borrows ?? []).filter(
+		(frame, depth) => index < frame.base && (value.retaken_depth ?? 0) <= depth,
+	);
 }
 
 export function note_borrow_read(index: number, start: number, status: CheckStatus): void {
@@ -140,7 +140,8 @@ function held_by_field(value: StackValue, field: string): StackValue {
 	});
 	const type = clone_type(value.type);
 	type.is_view = true;
-	return { ...value, type, has_view_borrows: undefined, ...edge_fields(edges) };
+	const held: StackValue = { ...value, type, has_view_borrows: undefined };
+	return Object.assign(held, edge_fields(edges));
 }
 
 /** A `break` or `continue` leaves the body with the values as they are here. */

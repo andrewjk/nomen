@@ -1,5 +1,4 @@
 import fs from "node:fs";
-
 import { c_line_directive, c_line_reset } from "../build_common/debug_info.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
@@ -54,6 +53,7 @@ import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import { begin_ref_string_entries } from "./utils/ref_string_args.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
 import { emit_string_global_frees } from "./utils/string_global.ts";
+
 
 /**
  * True when control cannot reach the end of `statements` — the last statement
@@ -367,7 +367,7 @@ function emit_function_node(node: FunctionNode, status: BuildStatus) {
 	status.headers += `${signature};\n\n`;
 
 	status.code += `\n{\n`;
-	const body_start = status.code.length;
+	const before_body = begin_code_scratch(status);
 	emit_c_trace(status, emission_label(node), node.name, node.is_library);
 
 	// D3 transfer: a `mv string` parameter OWNS its buffer — declare its
@@ -880,7 +880,9 @@ function emit_function_node(node: FunctionNode, status: BuildStatus) {
 		status.code += `return 0;\n`;
 	}
 
-	mark_unused_params(signature, body_start, status);
+	const body = end_code_scratch(status, before_body);
+	status.code += mark_unused_params(signature, body);
+	status.code += body;
 	status.code += `}\n\n`;
 	status.code += c_line_reset(status.debug);
 

@@ -859,6 +859,8 @@ function hoist_loop_invariants(
 	// Unified chain entries: each knows its terms and how to apply a
 	// replacement (AST side + NIR spine side).
 	const entries: ChainEntry[] = [];
+	const reps_map = new Map<NirExpr, NirExpr>();
+	const vn_param_map = new Map<BaseNode, Map<string, BaseNode>>();
 
 	const occurrences: Occurrence[] = [];
 	collect_stmt_occurrences(while_stmt.body, occurrences);
@@ -923,8 +925,6 @@ function hoist_loop_invariants(
 		return null;
 	}
 
-	const reps_map = new Map<NirExpr, NirExpr>();
-	const vn_param_map = new Map<BaseNode, Map<string, BaseNode>>();
 	let while_out: NirStmt & { kind: "while" } = while_stmt;
 
 	// One temp per distinct invariant multiset, in first-touch order.

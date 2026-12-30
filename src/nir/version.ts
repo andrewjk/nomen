@@ -62,6 +62,27 @@ class Scope {
 	}
 }
 
+/** True when any of the nodes carries checker-hoisted allocation computes,
+ *  itself or in its expressions: a loop's or `switch` case's temps hang off
+ *  its condition, and a lazy operand's off that operand. Only those
+ *  statements need a scope snapshot attached. */
+function has_hoisted(nodes: readonly unknown[]): boolean {
+	const seen = new Set<unknown>();
+	const walk = (node: unknown): boolean => {
+		if (!node || typeof node !== "object" || seen.has(node)) return false;
+		seen.add(node);
+		if (Array.isArray(node)) return node.some(walk);
+		if (!("node_type" in node)) return false;
+		const allocs = (node as { allocations?: unknown[] }).allocations;
+		if (allocs && allocs.length > 0) return true;
+		for (const [key, value] of Object.entries(node)) {
+			if (key !== "parent" && key !== "scope" && walk(value)) return true;
+		}
+		return false;
+	};
+	return nodes.some(walk);
+}
+
 class Versioner {
 	private scope: Scope;
 	private nested_depth = 0;
@@ -77,27 +98,6 @@ class Versioner {
 		for (const p of params) this.scope.vars.set(p.name, p.name);
 	}
 
-	/** True when any of the nodes carries checker-hoisted allocation computes,
-	 *  itself or in its expressions: a loop's or `switch` case's temps hang off
-	 *  its condition, and a lazy operand's off that operand. Only those
-	 *  statements need a scope snapshot attached. */
-	private static has_hoisted(nodes: readonly unknown[]): boolean {
-		const seen = new Set<unknown>();
-		const walk = (node: unknown): boolean => {
-			if (!node || typeof node !== "object" || seen.has(node)) return false;
-			seen.add(node);
-			if (Array.isArray(node)) return node.some(walk);
-			if (!("node_type" in node)) return false;
-			const allocs = (node as { allocations?: unknown[] }).allocations;
-			if (allocs && allocs.length > 0) return true;
-			for (const [key, value] of Object.entries(node)) {
-				if (key !== "parent" && key !== "scope" && walk(value)) return true;
-			}
-			return false;
-		};
-		return nodes.some(walk);
-	}
-
 	/** `node`'s own computes, and those inside `exprs` (a control statement
 	 *  passes its conditions: its bodies' statements have their own). */
 	private hoist_scope(
@@ -107,7 +107,7 @@ class Versioner {
 		// With no ambiguous name every key is the source name.
 		if (this.multi.size === 0) return undefined;
 		const own = (node as { allocations?: unknown[] } | null | undefined)?.allocations;
-		const found = (own && own.length > 0) || Versioner.has_hoisted(exprs ?? [node]);
+		const found = (own && own.length > 0) || has_hoisted(exprs ?? [node]);
 		return found ? this.scope.flatten() : undefined;
 	}
 

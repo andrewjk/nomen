@@ -1,3 +1,5 @@
+import { units_of, utf8_bytes_at } from "../source_text.ts";
+
 /**
  * The runtime byte length of a Nomen string literal token (the raw value
  * INCLUDING its surrounding quotes, as carried by ValueNode).
@@ -46,20 +48,9 @@ export default function string_literal_length(raw: string): number {
 			}
 			len += 1;
 		} else {
-			// Raw source character: its UTF-8 encoding width. Astral
-			// characters arrive as UTF-16 surrogate pairs — consume both.
-			const cp = raw.codePointAt(i) ?? 0;
-			if (cp < 0x80) {
-				len += 1;
-			} else if (cp < 0x800) {
-				len += 2;
-			} else if (cp < 0x10000) {
-				len += 3;
-			} else {
-				len += 4;
-				i += 1;
-			}
-			i += 1;
+			const encoded = utf8_bytes_at(raw, i);
+			len += encoded.length;
+			i += units_of(encoded);
 		}
 	}
 	return len;

@@ -75,12 +75,12 @@ export default function build_js(root: BaseNode, options?: JsBuildOptions): Buil
 /** Index every checker-hoisted temp by name so `build_value_node` can inline
  *  its initializer at the reference site. */
 function index_allocations(root: BaseNode, status: BuildStatus): void {
-	status.allocations = new Map();
+	status.hoisted = new Map();
 	const visit = (node: BaseNode): void => {
 		for (const allocation of (node as unknown as { allocations?: BaseNode[] }).allocations ?? []) {
 			const name = (allocation as unknown as { name?: string }).name;
 			const value = (allocation as unknown as { value?: BaseNode }).value;
-			if (name && value) status.allocations?.set(name, value);
+			if (name && value) status.hoisted?.set(name, value);
 			if (name && (allocation as unknown as { is_heap_array_copy?: boolean }).is_heap_array_copy) {
 				(status.copy_allocations ??= new Set()).add(name);
 			}

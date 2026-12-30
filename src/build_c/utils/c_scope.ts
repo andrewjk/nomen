@@ -3,6 +3,7 @@ import { has_flag_name } from "../../build_common/nullable_struct.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import { free_scoped_declarations } from "../build_auto_free.ts";
 import type BuildStatus from "../BuildStatus.ts";
+import type { ScopeArrays } from "../BuildStatus.ts";
 import c_function_name from "./c_function_name.ts";
 
 /**
@@ -29,11 +30,12 @@ export function enter_c_scope(status: BuildStatus): DeclarationNode[] {
 	status.class_vars = new Set(status.class_vars ?? []);
 	// The array sets are keyed by name too (a `List a` after a block's
 	// `Array a` was passed by value).
-	(status.array_vars_frames ??= []).push({
+	const array_vars: ScopeArrays = {
 		heap_array_vars: status.heap_array_vars,
 		stack_array_vars: status.stack_array_vars,
 		stack_array_lengths: status.stack_array_lengths,
-	});
+	};
+	(status.array_vars_frames ??= []).push(array_vars);
 	status.heap_array_vars = new Set(status.heap_array_vars ?? []);
 	status.stack_array_vars = new Set(status.stack_array_vars ?? []);
 	status.stack_array_lengths = new Map(status.stack_array_lengths ?? []);
@@ -46,7 +48,11 @@ export function leave_c_scope(status: BuildStatus) {
 	const saved_class_vars = status.class_vars_frames?.pop();
 	if (saved_class_vars) status.class_vars = saved_class_vars;
 	const saved_array_vars = status.array_vars_frames?.pop();
-	if (saved_array_vars) Object.assign(status, saved_array_vars);
+	if (saved_array_vars) {
+		status.heap_array_vars = saved_array_vars.heap_array_vars;
+		status.stack_array_vars = saved_array_vars.stack_array_vars;
+		status.stack_array_lengths = saved_array_vars.stack_array_lengths;
+	}
 }
 
 /**

@@ -204,8 +204,11 @@ export function fold_address_arithmetic_lines(input: string[]): string[] {
 			continue;
 		}
 		// Form A: add #k1 … ldr xA, [xA, #k2].
-		const mv = ADD_IMM_RE.exec(t) ? undefined : MOV_REG_RE.exec(t);
-		const m = ADD_IMM_RE.exec(t) ?? (mv ? [mv[0], mv[1], mv[2], mv[3], "0"] : null);
+		let m: string[] | null = ADD_IMM_RE.exec(t);
+		if (!m) {
+			const mv = MOV_REG_RE.exec(t);
+			if (mv) m = [mv[0], mv[1], mv[2], mv[3], "0"];
+		}
 		if (!m) continue;
 		const [, , xA, xB, k1s] = m;
 		// An address the next instruction overwrites without reading

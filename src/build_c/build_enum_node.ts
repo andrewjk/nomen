@@ -11,11 +11,11 @@ import type BuildStatus from "./BuildStatus.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { c_member_name } from "./utils/c_member_name.ts";
 import c_type, { c_typedef_name } from "./utils/c_type.ts";
+import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 
 /** The case constructor's result local. Payload parameters keep their Nomen
  *  names, so the local takes a name no Nomen identifier can spell. */
 const ENUM_CTOR_RESULT = "_nm_enum_result";
-import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 
 export default function build_enum_node(node: EnumNode, status: BuildStatus) {
 	// Generic enums are templates — only their monomorphized forms (created

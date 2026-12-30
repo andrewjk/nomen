@@ -39,7 +39,10 @@ const MAX = (1n << 63n) - 1n;
 const FULL: Range = [MIN, MAX];
 
 /** Ranges by declaration token (DeclarationNode.decl_key). */
-type Ranges = Map<object, Range | undefined>;
+type Ranges = Map<object, Range>;
+
+/** A local's range before any of its writes has one. */
+const UNSETTLED: Range = [1n, 0n];
 
 const cache = new WeakMap<BaseNode, Ranges>();
 
@@ -59,8 +62,8 @@ function tdiv(a: bigint, b: bigint): bigint {
 }
 
 /** The range of int expression `node`, or null when nothing is known
- *  (empty while a local's range is still unknown: `undefined`). */
-function eval_range(node: BaseNode, ranges: Ranges): Range | undefined | null {
+ *  (`UNSETTLED` while a local's range is still unknown). */
+function eval_range(node: BaseNode, ranges: Ranges): Range | null {
 	if (node.node_type === "value") {
 		const v = node as ValueNode;
 		if (v.const_int !== undefined) return fits(v.const_int, v.const_int);
@@ -69,26 +72,25 @@ function eval_range(node: BaseNode, ranges: Ranges): Range | undefined | null {
 			return n === null || n === undefined ? null : fits(n, n);
 		}
 		const d = v.decl_key;
-		if (d && ranges.has(d)) return ranges.get(d);
-		return null;
+		return (d && ranges.get(d)) || null;
 	}
 	if (node.node_type === "grouped") return eval_range((node as any).value, ranges);
 	// A range loop's item: from its start upwards.
 	if ((node.node_type as string) === "range_item") {
 		const a = eval_range((node as any).value, ranges);
-		return a ? [a[0], MAX] : a;
+		return a && a !== UNSETTLED ? [a[0], MAX] : a;
 	}
 	if (node.node_type !== "op" || !is_int(node)) return null;
 	const op = node as OperationNode;
 	if (op.op === "u-") {
 		const a = eval_range(op.left_value ?? op.right_value, ranges);
-		if (!a) return a;
+		if (!a || a === UNSETTLED) return a;
 		return fits(-a[1], -a[0]);
 	}
 	if (!op.left_value || !op.right_value) return null;
 	const a = eval_range(op.left_value, ranges);
 	const b = eval_range(op.right_value, ranges);
-	if (a === undefined || b === undefined) return a === null || b === null ? null : undefined;
+	if (a === UNSETTLED || b === UNSETTLED) return a && b ? UNSETTLED : null;
 	if (!a || !b) {
 		// A non-negative mask bounds the result whatever the other side.
 		if (op.op === "&") {
@@ -241,14 +243,14 @@ function analyse(func: BaseNode): Ranges {
 	};
 	for (const it of items) {
 		if (!takes_part(it.name, it.key)) continue;
-		ranges.set(it.key, undefined);
+		ranges.set(it.key, UNSETTLED);
 		const from = { node_type: "range_item", value: it.from } as unknown as BaseNode;
 		sources.set(it.key, [from, ...(writes.get(it.key) ?? [])]);
 	}
 	for (const d of decls) {
 		const k = d.decl_key!;
 		if (!takes_part(d.name, k)) continue;
-		ranges.set(k, undefined);
+		ranges.set(k, UNSETTLED);
 		// No initializer starts it at zero.
 		const init: BaseNode[] = d.value
 			? [d.value]
@@ -262,17 +264,17 @@ function analyse(func: BaseNode): Ranges {
 			let unknown = false;
 			for (const s of list) {
 				const x = eval_range(s, ranges);
-				if (x === null) {
+				if (!x) {
 					unknown = true;
 					break;
 				}
-				if (x === undefined) continue;
+				if (x === UNSETTLED) continue;
 				r = r ? [x[0] < r[0] ? x[0] : r[0], x[1] > r[1] ? x[1] : r[1]] : x;
 			}
 			if (unknown) r = FULL;
 			if (!r) continue;
 			const old = ranges.get(k);
-			if (old) {
+			if (old && old !== UNSETTLED) {
 				// Widen a bound still moving after a few rounds.
 				if (round >= 4) {
 					if (r[0] < old[0]) r = [MIN, r[1]];
@@ -289,7 +291,7 @@ function analyse(func: BaseNode): Ranges {
 		// could hold anything.
 		let open = false;
 		for (const [k, r] of ranges) {
-			if (r) continue;
+			if (r !== UNSETTLED) continue;
 			ranges.set(k, FULL);
 			open = true;
 		}
@@ -306,7 +308,8 @@ export function int_range(node: BaseNode, func: FunctionNode | undefined): Range
 		ranges = analyse(func);
 		cache.set(func, ranges);
 	}
-	return eval_range(node, ranges) ?? null;
+	const range = eval_range(node, ranges);
+	return range === UNSETTLED ? null : range;
 }
 
 /** Whether int expression `node` is known non-negative in `func`. */

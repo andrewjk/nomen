@@ -55,7 +55,7 @@ export default function in_written_order(
 
 /** A literal or a variable: building it runs nothing. */
 function is_plain_value(node: BaseNode, status: BuildStatus): boolean {
-	return node.node_type === "value" && !status.allocations?.has((node as ValueNode).value);
+	return node.node_type === "value" && !status.hoisted?.has((node as ValueNode).value);
 }
 
 function is_variable(node: BaseNode): boolean {

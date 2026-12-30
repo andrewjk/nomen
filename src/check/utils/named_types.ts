@@ -184,7 +184,7 @@ class Expander {
 	}
 
 	private expand_declaration(node: NamedTypeNode): NamedType | undefined {
-		const { base } = node;
+		const base = node.base_type;
 		const context = this.context_of(node, { is_library: false, shadowed: new Set() });
 		const start = base.start ?? node.start;
 		let name = base.name;
@@ -480,7 +480,7 @@ class Expander {
 				if (!found) break;
 				this.record_use(found, value.start);
 				this.report(
-					`A named type can't be used as a value or a type argument: ${value.value}\n  Nothing would check its constraint there --> use its base type, '${found.base.name}'`,
+					`A named type can't be used as a value or a type argument: ${value.value}\n  Nothing would check its constraint there --> use its base type, '${found.base_type.name}'`,
 					value.start,
 				);
 				value.value = "0";
@@ -552,7 +552,7 @@ class Expander {
 		return (
 			this.resolve(node) ?? {
 				node,
-				base: node.base.name,
+				base: node.base_type.name,
 				terms: [],
 				checks: new Map(),
 				slots: new Map(),
