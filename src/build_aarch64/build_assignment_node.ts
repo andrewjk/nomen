@@ -3387,7 +3387,10 @@ function build_assignment_inner(
 				// variable read of an UNRECORDED source is the same borrow —
 				// the stale flag must not mark the target here.
 				status.last_result_is_heap = false;
-			} else if (status.last_result_is_heap) {
+			} else if (status.last_result_is_heap && size === 16) {
+				// (Only a string-sized target: a call returning an `int` leaves
+				// the flag its string arguments set, and marking the `int` would
+				// free it at scope exit.)
 				if (!status.heap_strings) status.heap_strings = new Set();
 				status.heap_strings.add(name);
 			} else if (

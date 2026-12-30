@@ -67,3 +67,55 @@ pub func main = () {
 	{ raw: true, alone: true },
 );
 
+// An `int` assigned from a call that took a string: aarch64 recorded the int
+// as a heap string and freed it at the end of the scope.
+batch.test(
+	"an int from a call that takes a string is not freed",
+	`import System
+
+mv struct Holder {
+	pub mv name = ""
+	pub var node = 0
+}
+
+var total = 0
+
+func word = (int n, mv out string) => "w\\{n}"
+
+func keep = (int start, mv string text, out int) {
+	total += start + text.length
+	return total
+}
+
+func note = (int start, string a, string b, out int) {
+	const first = keep(start, a.copy())
+	const second = keep(start, b.copy())
+	return keep(first + second, "")
+}
+
+func pick = (bool dot, ref Holder holder) {
+	var name = ""
+	var node = 0
+	if dot {
+		name = word(1)
+		node = keep(7, ".\\{name}")
+	} else {
+		const other = word(22)
+		name = word(3)
+		node = note(9, other, name)
+	}
+	holder.name = mv name
+	holder.node = node
+}
+
+pub func main = () {
+	var holder = Holder()
+	pick(true, ref holder)
+	pick(false, ref holder)
+	Console.write_line("\\{holder.name} \\{holder.node}")
+}`,
+	"int_from_string_call",
+	"w3 88\n",
+	{ raw: true, alone: true },
+);
+
