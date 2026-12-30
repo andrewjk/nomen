@@ -1,0 +1,69 @@
+import { expect, test } from "vite-plus/test";
+
+import build from "../src/build";
+import { output_batch } from "./output_batch.ts";
+import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("self_host");
+
+// Miscompiles found by building the Nomen port of the compiler (compiler/).
+// The programs have file-scope globals, so they each need a program of their own.
+
+// The receiver is a field of a borrowed record, and the argument is a call:
+// the receiver was saved to a temporary by value, so the push was lost.
+batch.test(
+	"a method on a field of a borrow, given a call, changes the owner",
+	`import System
+
+mv struct Holder {
+	pub mv items = List<int>()
+	pub mv name = ""
+	pub var node = 0
+}
+
+mv struct Arena {
+	mv holders = List<Box<Holder>>()
+
+	pub func add = (ref self, out int) {
+		self.holders.push(Box<Holder>(Holder()))
+		return self.holders.length - 1
+	}
+
+	pub func holder = (self, int id, ref out Box<Holder>) {
+		return self.holders.at_or_panic(id)
+	}
+}
+
+var arena = Arena()
+
+func make = (int start, string name, out int) => start + name.length
+
+func pick = (bool dot, out int) {
+	const id = arena.add()
+	var name = ""
+	var node = 0
+	if dot {
+		name = "abc".copy()
+		node = make(7, name)
+	} else {
+		const other = "def".copy()
+		name = "ghi".copy()
+		node = make(9, name) + other.length
+	}
+	arena.holder(id).name = mv name
+	arena.holder(id).node = node
+	return id
+}
+
+pub func main = () {
+	var values = List<int>()
+	values.push(4)
+	const id = pick(true)
+	arena.holder(id).items.push(values.at_or_panic(0))
+	Console.write_line("\\{arena.holder(id).items.length} \\{arena.holder(id).node} \\{pick(false)}")
+}`,
+	"borrowed_field_receiver",
+	"1 10 1\n",
+	{ raw: true, alone: true },
+);
+
