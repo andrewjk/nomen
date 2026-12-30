@@ -2304,6 +2304,8 @@ export function substitute_type(type: Type, substitution: Map<string, string>): 
 	// every array a stack one, so a generic `Array<T> other` param lowered
 	// to a raw `T*`).
 	if (type.storage_kind === "heap_array") new_type.storage_kind = "heap_array";
+	// The rows of an `Array<Array<T>>`.
+	if (type.is_array && type.elem) new_type.elem = substitute_type(type.elem, substitution);
 	new_type.is_ref = type.is_ref;
 	new_type.is_view = type.is_view;
 	new_type.is_const_ref = type.is_const_ref;
@@ -3524,6 +3526,10 @@ function specialize_function(
 				// (`first(xs, 0)` for `const xs = [7, 8]`), not to the array.
 				if (param.type.is_array && arg_type.is_array) {
 					arg_type = array_element_type(arg_type);
+					// (`T[][]` binds it to an element of a row.)
+					for (let row = param.type.elem; row?.is_array && arg_type.is_array; row = row.elem) {
+						arg_type = array_element_type(arg_type);
+					}
 				} else if (param.type.is_nullable && arg_type.is_nullable && !arg_type.is_array) {
 					// The `?` is the slot's: `T?` given an `int?` is a `T` of `int`.
 					arg_type = clone_type(arg_type);
@@ -4507,7 +4513,19 @@ function unify_type_params(
 			? actual.type_args
 			: status.structs.findLast((s) => s.name === actual.name)?.source_type_args;
 		declared.type_args.forEach((t, i) =>
-			unify_type_params(t, args?.[i], type_params, substitution, status),
+			unify_type_params(
+				t,
+				// `List<E>` given a `List<Array<int>>`: the list is built on the struct that
+				// holds the array, so that is what `E` is.
+				args?.[i] &&
+					type_params.includes(t.name) &&
+					!type_contains_unresolved_param(args[i], status)
+					? wrap_type_arg(declared.name, args[i], status)
+					: args?.[i],
+				type_params,
+				substitution,
+				status,
+			),
 		);
 	}
 }

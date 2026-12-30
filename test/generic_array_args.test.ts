@@ -125,6 +125,39 @@ run(
 	"4\n",
 );
 
+batch.test(
+	"an array nested in the parameter's type binds its element",
+	`import System
+func total<E> = (List<E> xs, out int) {
+	return xs.length
+}
+func rows<E> = (Array<Array<E>> xs, out int) {
+	var n = 0
+	for i of 0..xs.length {
+		n += xs.at(i).length
+	}
+	return n
+}
+func same<E> = (mv Array<Array<E>> xs, out Array<Array<E>>) {
+	return xs
+}
+pub func main = () {
+	var l = List<Array<int>>()
+	l.push([1, 2])
+	var m = List<int?>()
+	m.push(null)
+	const Array<Array<string>> g = [["a"], ["b", "c"]]
+	Console.write_line("\\{total(l)} \\{total(m)} \\{rows(g)}")
+	const Array<Array<string>> h = [["a".copy()], ["b", "c"]]
+	const k = same(mv h)
+	Console.write_line("\\{rows(k)} \\{k.at_or_panic(1).at_or_panic(1)}")
+}
+`,
+	"generic_array_args_nested",
+	"1 1 3\n3 c\n",
+	options,
+);
+
 // Returning a bare (borrowed) parameter bound to an array hands out the
 // caller's buffer: rejected, as it is for a `string[]` or an owning struct.
 test("returning a bare array parameter is rejected", () => {
