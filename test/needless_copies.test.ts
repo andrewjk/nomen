@@ -27,6 +27,19 @@ func take = (mv List<int> xs, out int) {
 	return xs.length
 }
 
+mv struct Inner {
+	var m = 0
+}
+
+mv struct Tally {
+	mv inner = Inner()
+	var k = 0
+}
+
+func bump = (ref int k) {
+	k += 1
+}
+
 func work = (List<int> xs) {
 	Console.write_line("\\{xs.length}")
 }
@@ -130,6 +143,26 @@ describe("needless copies", () => {
 		[
 			"the receiver is changed",
 			"	if people.length > 0 {\n		ref p = people.at(0)\n		p.rename(p.name.copy())\n	}",
+		],
+		[
+			"a number in the source is set",
+			"	var t = Tally()\n	const u = t.copy()\n	t.k = 6\n	n += u.k + t.k",
+		],
+		[
+			"a number in the source is added to",
+			"	var t = Tally()\n	const u = t.copy()\n	t.k += 6\n	n += u.k + t.k",
+		],
+		[
+			"a number deep in the source is set",
+			"	var t = Tally()\n	const u = t.copy()\n	t.inner.m = 6\n	n += u.inner.m + t.k",
+		],
+		[
+			"a number in the source is lent with ref",
+			"	var t = Tally()\n	const u = t.copy()\n	bump(ref t.k)\n	n += u.k + t.k",
+		],
+		[
+			"a number in the copy is set",
+			"	const t = Tally()\n	var u = t.copy()\n	u.k = 6\n	n += u.k + t.k",
 		],
 		["the copy is given away", "	n += take(xs.copy()) + xs.length"],
 		["the copy is moved", "	const ys = xs.copy()\n	n += take(mv ys) + xs.length"],

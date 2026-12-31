@@ -317,7 +317,7 @@ function only_reads(use: Entry, kept: boolean): boolean {
 					if (!reads_receiver(call) || starts_task(call)) return false;
 					if (!may_borrow(call.resolved_function!.return_type, call)) return true;
 				} else if (access.access.node_type !== "access_field") return false;
-				if (is_scalar((access.access as AccessFieldNode).type)) return true;
+				if (is_scalar((access.access as AccessFieldNode).type)) return !changes_place(parent);
 				break;
 			}
 			case "func_call":
@@ -363,6 +363,29 @@ function only_reads(use: Entry, kept: boolean): boolean {
 				return false;
 		}
 		entry = parent;
+	}
+}
+
+/** Whether a number or flag inside a value (`p.k`) is set there, or lent with `ref`. */
+function changes_place(entry: Entry): boolean {
+	const { node, parent } = entry;
+	if ((node as ValueNode).is_moved) return true;
+	if (!parent) return false;
+	const outer = parent.node;
+	switch (outer.node_type) {
+		case "grouped":
+			return changes_place(parent);
+		case "assign":
+			return (outer as AssignmentNode).left_value === node;
+		case "func_call":
+		case "access_func": {
+			const call = outer as FunctionCallNode | AccessFunctionCallNode;
+			const index = call.params.indexOf(node);
+			const params = call.resolved_function?.params.filter((p) => !p.is_self_param);
+			return !!call.ref_param_indices?.includes(index) || !!params?.[index]?.type.is_ref;
+		}
+		default:
+			return false;
 	}
 }
 
