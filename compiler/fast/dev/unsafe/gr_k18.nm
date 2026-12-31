@@ -1,0 +1,7 @@
+import System
+var names = List<string>()
+func pick = (int i, ref List<string> l, ref out string) => l.at_or_panic(i)
+pub func main = () { names.push("abc\{1}")
+ const view v = names.at_or_panic(0)
+ pick(0, ref names) = "zz"
+ Console.write("\{v}") }

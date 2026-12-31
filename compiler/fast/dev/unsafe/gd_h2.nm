@@ -1,0 +1,10 @@
+import System
+mv struct Handle { int n
+ func #destroy = (self) { pool.back(self.n) } }
+mv struct Pool { mv held = List<Handle>()
+ var int count = 0
+ func back = (ref self { held }, int n) { self.held.push(Handle(n)) } }
+var pool = Pool()
+pub func main = () { pool.held.push(Handle(2))
+ pool.held.clear()
+ Console.write("\{pool.count}") }

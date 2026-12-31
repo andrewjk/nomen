@@ -1,0 +1,10 @@
+import System
+var names = List<string>()
+struct P : Equatable { int n
+ func eq = (self, P other, out bool) { names.clear()
+ return true } }
+pub func main = () { names.push("abc\{1}")
+ var ps = List<P>()
+ ps.push(P(1))
+ const view v = names.at_or_panic(0)
+ if ps.contains(P(3)) { Console.write("\{v}") } }

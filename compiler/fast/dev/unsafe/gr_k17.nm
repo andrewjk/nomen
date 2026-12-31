@@ -1,0 +1,7 @@
+import System
+var names = List<string>()
+func k = (string a, func () f, out int) { f()
+ return a.length }
+pub func main = () { names.push("abc\{1}")
+ const g = func (out int) { return k(names.at_or_panic(0), func () { names.clear() }) }
+ Console.write("\{g()}") }

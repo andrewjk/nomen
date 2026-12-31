@@ -33,7 +33,7 @@ var last_caller = Vec()
 
 /** Functions of the library that let other tasks run, and whether there are any tasks. **/
 var wait_names = Vec()
-var has_tasks = false
+pub var has_tasks = false
 
 /** Whether other tasks can run while this function of the library does. **/
 pub func is_waiting = (int decl, out bool) {
@@ -49,6 +49,8 @@ func index_names = () {
 	const first_asked = is_waiting(0)
 	named_next.fill_to(d_kind.length)
 	first_place.fill_to(d_kind.length)
+	place_next.push(0)
+	place_field.push(0)
 	place_next.push(0)
 	place_field.push(0)
 	var decl = 1
@@ -99,17 +101,156 @@ func place_of = (int global, int field, out int) {
 	return add_place(global, field)
 }
 
+/** For each name: 1 if it is a type's that can have a `#destroy` of the program run when its value ends, or that of
+ * something that has a value of one. **/
+var is_end_name = Vec()
+/** The place that says that a function may end such a value. **/
+const ENDS = 1
+
+func set_end_name = (int name, out bool) {
+	is_end_name.fill_to(name + 1)
+	if is_end_name.at(name) == 1 {
+		return false
+	}
+	is_end_name.set(name, 1)
+	return true
+}
+
+func is_ending = (int from, int end, out bool) {
+	var i = from
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) < is_end_name.length && is_end_name.at(value_of(i)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func is_ending_name = (int name, out bool) => name < is_end_name.length && is_end_name.at(name) == 1
+
+/** Whether a field or a global has, or starts with, a value that such a type is named in. **/
+func is_ending_slot = (int field, int file, out bool) {
+	const type_at = fd_type.at(field)
+	if type_at >= 0 {
+		const end = if kind_of(type_at) == T_LPAREN -> value_of(type_at) else -> skip_to_decl(type_at)
+		if is_ending(type_at, end) {
+			return true
+		}
+	}
+	const value = fd_value.at(field)
+	if value < 0 {
+		return false
+	}
+	const end = skip_to_decl(value)
+	var i = value
+	while i < end && type_at < 0; i += 1 {
+		// (What a function gives isn't looked up.)
+		if kind_of(i) == T_NAME && kind_of(i + 1) == T_LPAREN && value_of(i) < named_first.length && named_first.at(value_of(i)) != 0 {
+			const what = find_name(file, value_of(i))
+			if what == 0 || d_kind.at(what) != D_STRUCT {
+				return true
+			}
+		}
+	}
+	return is_ending(value, end)
+}
+
+func find_end_names = () {
+	var decl = 1
+	var is_any = false
+	while decl < d_kind.length; decl += 1 {
+		const kind = d_kind.at(decl)
+		if (kind == D_STRUCT || kind == D_TRAIT) && (d_flags.at(decl) & DF_LIBRARY) == 0 && find_in(TYPE_SCOPE + decl, K_destroy) != 0 {
+			is_any = set_end_name(d_name.at(decl)) || is_any
+		}
+	}
+	if !is_any {
+		return
+	}
+	// (What a function has with it isn't said by its type.)
+	var is_more = set_end_name(K_func)
+	while is_more {
+		is_more = false
+		decl = 1
+		while decl < d_kind.length; decl += 1 {
+			const kind = d_kind.at(decl)
+			const name = d_name.at(decl)
+			if kind == D_FUNC || (d_flags.at(decl) & DF_LIBRARY) != 0 {
+				continue
+			}
+			var is_one = name < is_end_name.length && is_end_name.at(name) == 1
+			const traits_ = d_traits.at(decl)
+			var i = 0
+			while i < d_trait_count.at(decl) && !is_one; i += 1 {
+				const trait_ = find_name(d_file.at(decl), value_of(trait_toks.at(traits_ + i)))
+				is_one = trait_ != 0 && find_in(TYPE_SCOPE + trait_, K_destroy) != 0
+			}
+			if !is_one {
+				if kind == D_TYPE {
+					is_one = is_ending(d_tok.at(decl), skip_to_decl(d_tok.at(decl)))
+				} else {
+					const from = d_first.at(decl)
+					const end = from + (if kind == D_GLOBAL -> 1 else -> d_count.at(decl))
+					var field = from
+					while field < end && !is_one; field += 1 {
+						is_one = is_ending_slot(field, d_file.at(decl))
+					}
+				}
+			}
+			if !is_one {
+				continue
+			}
+			is_more = set_end_name(name) || is_more
+			i = 0
+			while i < d_trait_count.at(decl); i += 1 {
+				// (A value of a trait can be one of these.)
+				is_more = set_end_name(value_of(trait_toks.at(traits_ + i))) || is_more
+			}
+		}
+	}
+}
+
 func find_changes = () {
 	index_names()
-	const functions = d_kind.length
+	find_end_names()
+	closure_node = d_kind.length
+	find_func_names()
+	const functions = d_kind.length + 1
 	callers_first.fill_to(functions)
 	last_caller.fill_to(functions)
 	caller_next.push(0)
 	caller_of.push(0)
 	var decl = 1
-	while decl < functions; decl += 1 {
-		if d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0 && has_body(decl) {
+	while decl < closure_node; decl += 1 {
+		if d_kind.at(decl) == D_FUNC && d_parent.at(decl) != 0 && d_kind.at(d_parent.at(decl)) == D_TRAIT && d_name.at(decl) < named_first.length {
+			// (Calling it calls that of any type.)
+			var other = named_first.at(d_name.at(decl))
+			while other != 0; other = named_next.at(other) {
+				if d_parent.at(other) != 0 && other != decl {
+					note_call(other, decl)
+				}
+			}
+		}
+		if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) != 0 {
+			continue
+		}
+		if d_kind.at(decl) == D_FUNC && has_body(decl) {
 			scan_function(decl)
+		}
+		if d_kind.at(decl) == D_STRUCT || d_kind.at(decl) == D_GLOBAL {
+			// (What fields start with is worked out where one is made; a global may keep a closure.)
+			const from = d_first.at(decl)
+			const end = from + (if d_kind.at(decl) == D_GLOBAL -> 1 else -> d_count.at(decl))
+			var field = from
+			while field < end; field += 1 {
+				if fd_value.at(field) >= 0 {
+					scan_tokens(fd_value.at(field), skip_to_decl(fd_value.at(field)), if d_kind.at(decl) == D_GLOBAL -> closure_node else -> decl, d_file.at(decl))
+				}
+			}
+			var start = find_in(TYPE_SCOPE + decl, K_init)
+			while start != 0 && d_kind.at(decl) == D_STRUCT; start = d_next.at(start) {
+				note_call(start, decl)
+			}
 		}
 	}
 	row_size = place_next.length / 31 + 1
@@ -146,7 +287,114 @@ func find_changes = () {
 			}
 		}
 	}
-	note_ends(functions)
+	note_ends(closure_node)
+	note_quiet()
+}
+
+/** The one that stands for every closure that is kept somewhere: calling it changes what any of them does. **/
+pub var closure_node = 0
+/** For each name: 1 if a field or a global called that may have a function in it. **/
+var is_func_name = Vec()
+
+func find_func_names = () {
+	var decl = 1
+	while decl < closure_node; decl += 1 {
+		const kind = d_kind.at(decl)
+		if (d_flags.at(decl) & DF_LIBRARY) != 0 || kind == D_FUNC || kind == D_TYPE {
+			continue
+		}
+		const from = d_first.at(decl)
+		const end = from + (if kind == D_GLOBAL -> 1 else -> d_count.at(decl))
+		var field = from
+		while field < end; field += 1 {
+			if has_func_in(field, d_file.at(decl)) {
+				is_func_name.fill_to(fd_name.at(field) + 1)
+				is_func_name.set(fd_name.at(field), 1)
+			}
+		}
+	}
+}
+
+func has_func_in = (int field, int file, out bool) {
+	const type_at = fd_type.at(field)
+	const value = fd_value.at(field)
+	if type_at >= 0 {
+		var end = type_at + 1
+		if kind_of(type_at) == T_LPAREN {
+			end = value_of(type_at)
+		} else {
+			// (Up to its name: that can be a function's too.)
+			const last = skip_to_decl(type_at)
+			while end < last && (value_of(end) != fd_name.at(field) || kind_of(end) != T_NAME || kind_of(end + 1) == T_NAME && !begins(end + 1)); end += 1 {}
+		}
+		return says_func(type_at, end, file, 0)
+	}
+	return value >= 0 && says_func(value, skip_to_decl(value), file, 0)
+}
+
+/** Whether some tokens have a closure or a type of functions in them, or name what has. **/
+func says_func = (int from, int end, int file, int deep, out bool) {
+	var i = from
+	while i < end; i += 1 {
+		if kind_of(i) == T_FAT || kind_of(i) == T_NAME && value_of(i) == K_func {
+			return true
+		}
+		if kind_of(i) != T_NAME || value_of(i) <= K_LAST {
+			continue
+		}
+		if kind_of(i - 1) == T_DOT {
+			// (Whichever type has it.)
+			var other = if value_of(i) < named_first.length -> named_first.at(value_of(i)) else -> 0
+			while other != 0; other = named_next.at(other) {
+				if d_parent.at(other) != 0 && (deep > 3 || says_func(d_tok.at(other) + 1, value_of(d_tok.at(other)), d_file.at(other), deep + 1)) {
+					return true
+				}
+			}
+			continue
+		}
+		const what = find_name(file, value_of(i))
+		if what == 0 || (d_flags.at(what) & DF_LIBRARY) != 0 {
+			continue
+		}
+		const at = d_tok.at(what)
+		if d_kind.at(what) == D_FUNC && (kind_of(i + 1) != T_LPAREN || deep > 3 || says_func(at + 1, value_of(at), d_file.at(what), deep + 1)) {
+			return true
+		}
+		if d_kind.at(what) == D_TYPE && (deep > 3 || says_func(at, skip_to_decl(at), d_file.at(what), deep + 1)) {
+			return true
+		}
+	}
+	return false
+}
+
+/** What functions that the language calls by itself change: `"\{x}"`, `x == y`, and what the library does with an `x`. **/
+var quiet_bits = Vec()
+var no_quiet = true
+/** For a call that isn't one: something of that kind. **/
+pub const QUIETLY = -2
+
+func note_quiet = () {
+	quiet_bits.fill_to(row_size)
+	var decl = 1
+	while decl < closure_node; decl += 1 {
+		if d_kind.at(decl) != D_FUNC || d_parent.at(decl) == 0 || (d_flags.at(decl) & DF_LIBRARY) != 0 {
+			continue
+		}
+		const name = name_text(d_name.at(decl))
+		const is_one = match name {
+			case "eq", "equals", "compare", "hash", "to_string", "copy" -> true
+			case _ -> name.starts_with("op_")
+		}
+		if !is_one {
+			continue
+		}
+		var k = 0
+		while k < row_size; k += 1 {
+			const more = change_bits.at(row_of.at(decl) * row_size + k)
+			no_quiet = no_quiet && more == 0
+			quiet_bits.set(k, quiet_bits.at(k) | more)
+		}
+	}
 }
 
 /** What `#destroy` functions change: that can happen wherever a value ends. **/
@@ -260,13 +508,96 @@ func scan_function = (int decl) {
 	// (What `main` does while no task runs can't be in the way of one.)
 	const is_main = d_parent.at(decl) == 0 && d_name.at(decl) == K_main
 	const free_to = if is_main -> before_tasks(from, end) else -> from
+	const parent = d_parent.at(decl)
+	if is_end_name.length > 0 && (d_param_count.at(decl) != 0 || (parent != 0 && (d_param_count.at(parent) != 0 || is_ending_name(d_name.at(parent)))) || is_ending(d_tok.at(decl), end)) {
+		found_in.push(decl)
+		found_place.push(ENDS)
+	}
+	if is_main {
+		scan_main(from, end, free_to, decl, file)
+		return
+	}
+	// (What a parameter is when it isn't given is worked out here too.)
+	scan_tokens(d_tok.at(decl) + 1, end, decl, file)
+}
+
+/** What `main` changes is only in the way of the tasks that run then: nothing else calls it. **/
+func scan_main = (int from, int end, int free_to, int decl, int file) {
+	main_from = from
+	main_to = free_to
+	scan_tokens(from, end, decl, file)
+	main_to = 0
+}
+
+var main_from = 0
+var main_to = 0
+
+/** For each function: 1 if it uses what may be a kept closure. **/
+var keeps_call = Vec()
+
+pub func calls_kept = (int decl, out bool) => decl < keeps_call.length && keeps_call.at(decl) == 1
+
+/** What functions that lend out something name, and closures that globals start with: for `asked.nm`, which doesn't go
+ * over those. **/
+pub var sure_in = Vec()
+var sure_place = Vec()
+
+pub func is_sure = (int i, int global, int field, out bool) {
+	const place = sure_place.at(i)
+	var at = first_place.at(global)
+	while at != 0 && at != place; at = place_next.at(at) {}
+	return at != 0 && (field == 0 || place_field.at(place) == 0 || place_field.at(place) == field)
+}
+
+func note_place = (int by, int place) {
+	found_in.push(by)
+	found_place.push(place)
+}
+
+/** Note what is called and changed from one token to another, by the function `decl` (or what stands for one). **/
+func scan_tokens = (int from, int end, int decl, int file) {
+	const params_at = if decl < closure_node && d_kind.at(decl) == D_FUNC -> d_tok.at(decl) else -> 0
+	const lends = params_at != 0 && says_ref_out(params_at)
+	var inside_to = 0
+	var ref_to = 0
+	var closure_to = if decl == closure_node -> end else -> 0
 	var async_to = 0
 	var i = from
 	while i < end; i += 1 {
+		if kind_of(i) == T_FAT && i > from {
+			// (What a closure does counts for the function that makes it, and wherever a kept one is called.)
+			const last = end_of_closure(i + 1, end)
+			closure_to = if last > closure_to -> last else -> closure_to
+		}
+		if kind_of(i) == T_NAME && value_of(i) == K_func && kind_of(i + 1) == T_LPAREN && kind_of(value_of(i + 1) + 1) == T_LBRACE {
+			const last = value_of(value_of(i + 1) + 1)
+			closure_to = if last > closure_to -> last else -> closure_to
+		}
+		if lends && (kind_of(i) == T_LPAREN || kind_of(i) == T_LBRACK) && kind_of(i - 1) == T_NAME && value_of(i - 1) > K_LAST && value_of(i) > inside_to && !may_lend_on(value_of(i - 1)) {
+			// (What a call is given isn't what is lent out.)
+			inside_to = value_of(i)
+		}
 		if kind_of(i) != T_NAME {
 			continue
 		}
 		const name = value_of(i)
+		if name == K_ref && !begins(i + 1) {
+			// (`ref x = names`: from there on `x` is another name for it.)
+			var k = i + 1
+			while (kind_of(k) == T_NAME || kind_of(k) == T_LT || kind_of(k) == T_GT || kind_of(k) == T_LBRACK || kind_of(k) == T_RBRACK) && !begins(k); k += 1 {}
+			if kind_of(k) == T_SET {
+				ref_to = end_of_closure(k + 1, end)
+			}
+		}
+		if name < is_func_name.length && is_func_name.at(name) == 1 && (kind_of(i - 1) == T_DOT || kind_of(i - 1) == T_QDOT || params_at == 0 || !is_param_name(params_at, name)) {
+			note_call(closure_node, decl)
+			keeps_call.fill_to(decl + 1)
+			keeps_call.set(decl, 1)
+		}
+		if name == K_of {
+			// (A loop calls some of what it goes over.)
+			note_loop(decl)
+		}
 		if name == detach_name {
 			has_tasks = true
 		}
@@ -280,8 +611,7 @@ func scan_function = (int decl) {
 		}
 		if kind_of(i + 1) == T_LPAREN && kind_of(i - 1) == T_DOT && wait_names.has(name) {
 			// (Place 0 says that it may wait.)
-			found_in.push(decl)
-			found_place.push(0)
+			note_place(decl, 0)
 		}
 		const is_global = name < is_global_name.length && is_global_name.at(name) == 1
 		const first = if name < named_first.length -> named_first.at(name) else -> 0
@@ -291,11 +621,20 @@ func scan_function = (int decl) {
 		const before = kind_of(i - 1)
 		if before == T_DOT || before == T_QDOT {
 			if kind_of(i + 1) == T_LPAREN {
-				// (Whichever type has it.)
+				const owner = receiver_of(i, decl, file)
+				var is_found = owner != 0 && (d_flags.at(owner) & DF_LIBRARY) != 0
 				var other = first
-				while other != 0; other = named_next.at(other) {
+				while other != 0 && owner != 0; other = named_next.at(other) {
+					if d_parent.at(other) == owner {
+						note_by(other, decl, i < closure_to)
+						is_found = true
+					}
+				}
+				// (If its type isn't known here: whichever has it.)
+				other = first
+				while other != 0 && !is_found; other = named_next.at(other) {
 					if d_parent.at(other) != 0 {
-						note_call(other, decl)
+						note_by(other, decl, i < closure_to)
 					}
 				}
 			}
@@ -308,21 +647,162 @@ func scan_function = (int decl) {
 		const kind = d_kind.at(what)
 		switch {
 			case kind == D_FUNC {
-				note_call(what, decl)
-			}
-			case kind == D_STRUCT {
-				const start = find_in(TYPE_SCOPE + what, K_init)
-				if start != 0 {
-					note_call(start, decl)
+				var each = what
+				while each != 0; each = d_next.at(each) {
+					note_by(each, decl, i < closure_to || kind_of(i + 1) != T_LPAREN)
 				}
 			}
-			case first_place.at(what) != 0 && (!is_main || i < async_to || i >= free_to) && is_change(i) && !is_param_name(d_tok.at(decl), name) {
+			case kind == D_STRUCT {
+				note_by(what, decl, i < closure_to)
+			}
+			case first_place.at(what) != 0 && (lends && i > inside_to || i < ref_to || is_change(i)) && (params_at == 0 || !is_param_name(params_at, name)) {
 				const has_field = kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME && kind_of(i + 3) != T_LPAREN
-				found_in.push(decl)
-				found_place.push(place_of(what, if has_field -> value_of(i + 2) else -> 0))
+				const place = place_of(what, if has_field && !(lends && i > inside_to) -> value_of(i + 2) else -> 0)
+				if lends && i > inside_to || decl == closure_node {
+					sure_in.push(decl)
+					sure_place.push(place)
+				}
+				if i < async_to || i >= main_to {
+					note_place(decl, place)
+				}
+				if i < closure_to {
+					note_place(closure_node, place)
+				}
 			}
 		}
 	}
+}
+
+var loop_names = Vec()
+
+func note_loop = (int by) {
+	if loop_names.length == 0 {
+		for name of ["next", "has_next", "next_slot", "key_at", "value_at", "at", "count", "length"] {
+			loop_names.push(name_of(name))
+		}
+	}
+	var i = 0
+	while i < loop_names.length; i += 1 {
+		var other = if loop_names.at(i) < named_first.length -> named_first.at(loop_names.at(i)) else -> 0
+		while other != 0; other = named_next.at(other) {
+			if d_parent.at(other) != 0 {
+				note_by(other, by, by == closure_node)
+			}
+		}
+	}
+}
+
+func note_by = (int callee, int by, bool is_kept_) {
+	note_call(callee, by)
+	if is_kept_ && by != closure_node {
+		last_caller.set(callee, 0)
+		note_call(callee, closure_node)
+	}
+}
+
+/** Whether a function of the program called that lends out what it is given. **/
+func may_lend_on = (int name, out bool) {
+	var other = if name < named_first.length -> named_first.at(name) else -> 0
+	while other != 0; other = named_next.at(other) {
+		if d_kind.at(other) == D_FUNC && says_ref_out(d_tok.at(other)) {
+			return true
+		}
+	}
+	return false
+}
+
+/** Whether a function lends out what it has: whoever called it may change that. **/
+func says_ref_out = (int at, out bool) {
+	var i = at + 1
+	while i < value_of(at); i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == K_ref && kind_of(i + 1) == T_NAME && value_of(i + 1) == K_out {
+			return true
+		}
+	}
+	return false
+}
+
+/** Where the body of a closure ends that starts at token `i`. **/
+func end_of_closure = (int i, int end, out int) {
+	if kind_of(i) == T_LBRACE {
+		return value_of(i)
+	}
+	var at = i
+	while at < end {
+		const kind = kind_of(at)
+		if kind == T_COMMA || kind == T_RPAREN || kind == T_RBRACE || kind == T_RBRACK || at > i && begins(at) && kind_of(at) != T_DOT {
+			break
+		}
+		at = skip_one(at)
+	}
+	return at
+}
+
+/** The struct that a type or a value `Name(…)` says from token `from`, which ends at `end` if that isn't 0, or 0. **/
+func said_struct = (int from, int file, bool is_made, out int) {
+	var i = from
+	while kind_of(i) == T_NAME && value_of(i) == K_mv; i += 1 {}
+	if kind_of(i) != T_NAME {
+		return 0
+	}
+	const what = find_name(file, value_of(i))
+	if what == 0 || d_kind.at(what) != D_STRUCT {
+		return 0
+	}
+	i += 1
+	if kind_of(i) == T_LT {
+		var depth = 0
+		while true; i += 1 {
+			const kind = kind_of(i)
+			depth += switch {
+				case kind == T_LT -> 1
+				case kind == T_GT -> -1
+				case kind == T_SHR -> -2
+				case _ -> 0
+			}
+			if depth <= 0 {
+				break
+			}
+			if kind != T_NAME && kind != T_LT && kind != T_GT && kind != T_SHR && kind != T_COMMA {
+				return 0
+			}
+		}
+		i += 1
+	}
+	if !is_made {
+		return if kind_of(i) == T_NAME -> what else -> 0
+	}
+	if kind_of(i) != T_LPAREN {
+		return 0
+	}
+	const after = skip_one(i)
+	return if begins(after) || kind_of(after) == T_RBRACE -> what else -> 0
+}
+
+/** The struct whose method is called at token `i` in a method of a struct, if that starts at `self`: or 0. **/
+func receiver_of = (int i, int decl, int file, out int) {
+	var at = i - 2
+	while kind_of(at) == T_NAME && kind_of(at - 1) == T_DOT; at -= 2 {}
+	var type_ = if decl == closure_node -> 0 else -> d_parent.at(decl)
+	if type_ == 0 || kind_of(at) != T_NAME || value_of(at) != K_self || kind_of(at - 1) == T_QDOT || d_kind.at(type_) != D_STRUCT {
+		return 0
+	}
+	at += 2
+	while at < i && type_ != 0; at += 2 {
+		// (`T` could be a name of something else here.)
+		if d_param_count.at(type_) != 0 || (d_flags.at(type_) & DF_LIBRARY) != 0 {
+			return 0
+		}
+		var field = d_first.at(type_)
+		const end = field + d_count.at(type_)
+		while field < end && fd_name.at(field) != value_of(at); field += 1 {}
+		if field == end {
+			return 0
+		}
+		const where = d_file.at(type_)
+		type_ = if fd_type.at(field) >= 0 -> said_struct(fd_type.at(field), where, false) else -> (if fd_value.at(field) >= 0 -> said_struct(fd_value.at(field), where, true) else -> 0)
+	}
+	return type_
 }
 
 /** Whether a name is a parameter's in a function whose parameters start at `from`. **/
@@ -383,6 +863,14 @@ func note_call = (int callee, int by) {
 
 /** Whether what is done to the global at token `i` can change it. **/
 func is_change = (int i, out bool) {
+	if kind_of(i - 1) == T_NAME && value_of(i - 1) == K_of {
+		// (`for ref x of names`)
+		var k = i - 2
+		while (kind_of(k) == T_NAME || kind_of(k) == T_COMMA) && value_of(k) != K_for && value_of(k) != K_ref; k -= 1 {}
+		if kind_of(k) == T_NAME && value_of(k) == K_ref {
+			return true
+		}
+	}
 	if kind_of(i - 1) == T_NAME && (value_of(i - 1) == K_ref || value_of(i - 1) == K_mv) {
 		return true
 	}
@@ -401,7 +889,7 @@ func is_change = (int i, out bool) {
 				j = skip_one(j)
 			}
 			case _ {
-				return next >= T_ADD_SET && next <= T_MOD_SET || next == T_SET
+				return next >= T_ADD_SET && next <= T_MOD_SET || next == T_SET || next == T_NAME && value_of(j) == K_swap
 			}
 		}
 	}
@@ -417,16 +905,84 @@ pub func changes_global = (int callee, int global, int field, out bool) {
 	if global >= first_place.length || (callee + 1) * row_size > change_bits.length {
 		return false
 	}
+	if callee == QUIETLY && no_quiet {
+		return false
+	}
 	const from = (if callee >= 0 && callee < row_of.length -> row_of.at(callee) else -> 0) * row_size
+	const is_end = callee == AT_END || callee >= 0 && ((change_bits.at(from) >> ENDS) & 1) == 1
 	const all = callee == 0 || callee > 0 && has_tasks && (is_waiting(callee) || (change_bits.at(from) & 1) == 1)
 	var i = first_place.at(global)
 	while i != 0; i = place_next.at(i) {
 		if field == 0 || place_field.at(i) == 0 || place_field.at(i) == field {
-			const bits = end_bits.at(i / 31) | (if all -> any_bits.at(i / 31) else -> (if callee < 0 -> 0 else -> change_bits.at(from + i / 31)))
+			const bits = (if callee == AT_END -> 0 else -> quiet_bits.at(i / 31)) | (if is_end || all -> end_bits.at(i / 31) else -> 0) | (if all -> any_bits.at(i / 31) else -> (if callee < 0 -> 0 else -> change_bits.at(from + i / 31)))
 			if ((bits >> (i % 31)) & 1) == 1 {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+/** Whether a value of a type is a function, or has some: not those in fields, which are found by their names. **/
+func has_functions = (int type_, int deep, out bool) {
+	const kind = ty_kind.at(type_)
+	if type_ < FIRST_MADE || deep > 6 {
+		return false
+	}
+	if kind == TK_FUNC {
+		return true
+	}
+	if kind == TK_NULLABLE {
+		return has_functions(ty_a.at(type_), deep + 1)
+	}
+	if kind == TK_STRUCT && ty_b.at(type_) != 0 || kind == TK_ENUM && ty_b.at(type_) != 0 || kind == TK_TUPLE {
+		const list = ty_b.at(type_)
+		var i = 0
+		while i < lists.at(list); i += 1 {
+			if has_functions(lists.at(list + 1 + i), deep + 1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+/** The function that an argument is the name of, or 0. **/
+pub func given_name = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV {
+		i = n_a.at(i)
+	}
+	return if n_kind.at(i) == N_NAME && n_x.at(i) == R_FUNC -> n_d.at(i) else -> 0
+}
+
+/** What stands for the functions in an argument, for `changes_global`: AT_NONE if there are none, or if it is a closure
+ * made right there, which is gone over itself. **/
+pub func given_function = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV {
+		i = n_a.at(i)
+	}
+	if n_kind.at(i) == N_LAMBDA || !has_functions(n_type.at(i), 0) {
+		return AT_NONE
+	}
+	if n_kind.at(i) == N_NAME && n_x.at(i) == R_FUNC {
+		return fi_decl.at(n_d.at(i))
+	}
+	return any_closure()
+}
+
+/** What stands for calling a closure that may be any. **/
+pub func any_closure = (out int) {
+	if row_size == 0 {
+		find_changes()
+	}
+	return closure_node
+}
+pub const AT_NONE = -3
+
+/** Whether nothing that the language calls by itself changes a global: then all calls that do are nodes. **/
+pub func calls_are_said = (out bool) {
+	const nothing = any_closure()
+	return no_quiet
 }

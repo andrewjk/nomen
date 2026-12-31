@@ -1,0 +1,12 @@
+import System
+func some_ps = (mv out List<P>) { var ps = List<P>()
+ ps.push(P(1))
+ return ps }
+var int g = 3
+struct P : Equatable { int n
+ func eq = (self, P other, out bool) { g = 100
+ return true } }
+func f = (int[] xs, P p, List<P> ps, out int) { if g >= 0 && g < xs.length { const s = ps.contains(p)
+ return xs.at(g) }
+ return 0 }
+pub func main = () { Console.write("\{f([1, 2, 3, 4], P(1), some_ps())}") }

@@ -11,6 +11,7 @@ func note_uses = (int inst, int from) {
 	uses_to.fill_to(inst + 1)
 	uses_from.set(inst, from)
 	uses_to.set(inst, use_what.length)
+	end_dispatch(inst)
 }
 
 /** The function that gives each global its value. **/
@@ -251,8 +252,11 @@ func runtime = (string name, out int) {
 
 func only_check = (int inst) {
 	const had = error_count
+	const from = use_what.length
 	const body = check_body(inst)
 	if error_count == had {
+		note_checked(inst)
+		note_uses(inst, from)
 		check_flow(inst, body)
 		if error_count == had && proves {
 			check_proofs(inst, body)
@@ -416,6 +420,9 @@ func compile = (string path) {
 		}
 	}
 	check_unused(i)
+	if error_count == 0 {
+		answer_asked(ref uses_from, ref uses_to)
+	}
 	if error_count > 0 {
 		return
 	}

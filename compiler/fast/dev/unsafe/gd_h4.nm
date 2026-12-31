@@ -1,0 +1,8 @@
+import System
+mv struct Handle { int n
+ func #destroy = (self) { names.push("x\{self.n}") } }
+var names = List<string>()
+func size = (string a, mv Handle h, out int) { { const x = mv h }
+ return a.length }
+pub func main = () { names.push("abc\{1}")
+ Console.write("\{size(names.at_or_panic(0), Handle(1))}") }

@@ -197,6 +197,9 @@ pub func write_thunk = (int inst) {
 
 /** Go to what entry `slot` of the table at x16 says, unless it is empty. **/
 func call_entry = (int slot, int none) {
+	if slot == TABLE_DROP || slot == TABLE_COPY {
+		note_dispatch(if slot == TABLE_DROP -> K_destroy else -> K_copy)
+	}
 	two(0xB9800000 | (slot << 10), X17, X16)
 	if none >= 0 {
 		jump_if_zero(X17, none)

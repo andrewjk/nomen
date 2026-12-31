@@ -1997,7 +1997,7 @@ func check_given_back = (int n, int inst, int i, int first) {
 	check_around(place, n_tok.at(arg))
 }
 
-func forget_globals = (int callee, bool is_user) {
+func forget_globals = (int callee) {
 	var i = 0
 	while i < global_places.length; i += 1 {
 		const place = global_places.at(i)
@@ -2031,21 +2031,26 @@ func go_call = (int n, out int) {
 		const arg = args.at(first + i)
 		if arg >= 0 {
 			const given = value_of_node(arg)
+			const function = given_function(arg)
+			if function != AT_NONE {
+				forget_globals(function)
+			}
 		}
 	}
 	if !is_going {
 		return 0
 	}
 	n_place.set(n, 0)
+	forget_globals(QUIETLY)
 	if inst != 0 {
 		check_given(n, inst, first, from)
 		if raw_self != 0 && from == 0 && gives_self(first, count) && returns_rule {
-			check_whole_self(n_tok.at(n))
+			check_whole_self(n)
 		}
 		const decl = fi_decl.at(inst)
 		const is_ours = decl == 0 || (d_flags.at(decl) & DF_LIBRARY) == 0
 		if is_ours || is_waiting(decl) {
-			forget_globals(if how == C_TRAIT -> 0 else -> decl, is_ours)
+			forget_globals(decl)
 		}
 		const sum = after_call(n, inst, first, from)
 		if how == C_INIT && is_ruled(n_type.at(n)) {
@@ -2054,7 +2059,7 @@ func go_call = (int n, out int) {
 		return sum
 	}
 	if how == C_VALUE {
-		forget_globals(0, true)
+		forget_globals(any_closure())
 		const list = ty_a.at(not_null(n_type.at(n_a.at(n))))
 		i = 0
 		while i < count; i += 1 {
@@ -2111,6 +2116,43 @@ func check_whole_self = (int n) {
 		}
 		is_doubted = was
 	}
+}
+
+// A rule on fields that have no value at all yet says nothing of those that do. So a function that sets them, and
+// doesn't read them before that (as `flow` sees to), can go by it.
+const ALL_SET = 0
+const ALL_UNSET = 1
+const SOME_SET = 2
+
+/** Which of the fields in a rule have a value when `self` is given to call `n`. **/
+func set_before = (int n, int type_, int own, int rule, out int) {
+	var some_set = false
+	var some_unset = false
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const field = ty_first.at(type_) + i
+		if field != own && !rule_names(rule, f_name.at(field)) {
+			continue
+		}
+		if unset_in(n, f_name.at(field)) >= 0 {
+			some_unset = true
+		} else {
+			some_set = true
+		}
+	}
+	return if !some_unset -> ALL_SET else -> (if some_set -> SOME_SET else -> ALL_UNSET)
+}
+
+/** Whether a rule on a field holds after `self` was given to call `n`: it did before, or all of its fields were set there. **/
+func holds_after = (int n, int type_, int own, int rule, out bool) {
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const field = ty_first.at(type_) + i
+		if (field == own || rule_names(rule, f_name.at(field))) && unset_in(n, f_name.at(field)) == DOES_NOTHING {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- Loops
@@ -2236,6 +2278,9 @@ func look = (int n) {
 				return
 			}
 			look(n_b.at(n))
+			if n_type.at(n_a.at(n)) >= FIRST_MADE {
+				calls_in.push(QUIETLY)
+			}
 			if is_compare(n_x.at(n)) && is_counted(n_type.at(n_a.at(n))) && !is_float(not_null(n_type.at(n_a.at(n)))) && ch_compare.length - ch_compare_base < 12 {
 				ch_compare.push(n)
 			}
@@ -2371,7 +2416,12 @@ func look_call = (int n) {
 	const from = i
 	while i < n_c.at(n); i += 1 {
 		look(args.at(first + i))
+		const function = if args.at(first + i) >= 0 -> given_function(args.at(first + i)) else -> AT_NONE
+		if function != AT_NONE {
+			calls_in.push(function)
+		}
 	}
+	calls_in.push(QUIETLY)
 	i = from
 	while i < n_c.at(n); i += 1 {
 		const arg = args.at(first + i)
@@ -2395,7 +2445,7 @@ func look_call = (int n) {
 	}
 	const decl = if inst == 0 -> 0 else -> fi_decl.at(inst)
 	if how == C_VALUE || how == C_TRAIT || (inst != 0 && (decl == 0 || (d_flags.at(decl) & DF_LIBRARY) == 0 || is_waiting(decl))) {
-		calls_in.push(if how == C_FUNC || how == C_INIT -> decl else -> 0)
+		calls_in.push(if how == C_VALUE -> any_closure() else -> decl)
 	}
 }
 
@@ -3619,7 +3669,7 @@ func go_node = (int n, out int) {
 			}
 			if !is_trusted() {
 				// (The tasks it waited for may have changed any of them.)
-				forget_globals(0, true)
+				forget_globals(0)
 			}
 			return if is_counted(type_) -> number_of(type_) else -> 0
 		}
@@ -3646,6 +3696,10 @@ func go_node = (int n, out int) {
 			const b = value_of_node(n_b.at(n))
 			if !is_going {
 				return 0
+			}
+			if n_type.at(n_a.at(n)) >= FIRST_MADE {
+				// (`==` may be one of the program's own.)
+				forget_globals(QUIETLY)
 			}
 			const op = n_x.at(n)
 			if is_compare(op) || type_ == TY_BOOL {

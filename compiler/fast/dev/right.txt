@@ -650,7 +650,7 @@ pub func main = () { with(jobs) (ref n) { Thread(work(jobs)).detach()
  n += 1 }
  Time.sleep_ms(20)
  with(jobs) (ref n) { Console.write("\{n}") } }
-== q_argok: 2~
+== q_argok: 2
 var names = List<string>()
 func wipe = () { names.clear() }
 func show = (string first) { wipe()
@@ -676,3 +676,224 @@ func run = (Pet p) { p.say(names) }
 pub func main = () { names.push("a\{1}")
  run(Dog())
  names.clear() }
+== setup1: 11
+struct R { var int other
+ var int pos: pos > 0
+ func setup = (ref self) { self.pos = 1 }
+ func #init = (ref self, int n) { self.other = n
+ self.setup()
+ self.other = self.pos } }
+pub func main = () { const r = R(3)
+ Console.write("\{r.other}\{r.pos}") }
+== setup2: 11
+struct R { var int other
+ var int pos: pos > 0
+ func show = (self, out int) => self.pos
+ func setup = (ref self) { self.pos = 1 }
+ func #init = (ref self, int n) { self.other = n
+ self.setup()
+ self.other = self.show() } }
+pub func main = () { const r = R(3)
+ Console.write("\{r.other}\{r.pos}") }
+== setup3: 5
+struct R { var int lo: lo >= 0
+ var int hi: hi >= lo
+ func reset = (ref self) { self.lo = 0
+ self.hi = 5 }
+ func #init = (ref self, bool b, int n) { self.reset() } }
+pub func main = () { const r = R(true, 3)
+ Console.write("\{r.hi}") }
+== divf: 4
+struct R { var int n: n != 0
+ var int m }
+func f = (R r, int k, out int) => k / r.n
+pub func main = () { Console.write("\{f(R(2, 1), 9)}") }
+== divf2: 8
+struct R { var int n: n != 0
+ var int m }
+func f = (R r, int k, out int) { var t = 0
+ if k > 2 { t = k / r.n } else { t = 1 }
+ return t + k / r.n }
+pub func main = () { Console.write("\{f(R(2, 1), 9)}") }
+== divf4: 12
+func f = (int n: n != 0, int k, out int) { var s = 0
+ for i of 0..3 { s += k / n }
+ return s }
+pub func main = () { Console.write("\{f(2, 9)}") }
+== viewt: abc
+mv struct N { mv string tag
+ mv string? info = null }
+func f = (N n) { view string t = n.tag
+ Console.write(t)
+ view string? i = n.info
+ if i != null { Console.write(i) } }
+pub func main = () { f(N("a", info = "b"))
+ f(N("c")) }
+== viewt1: abca
+mv struct N { mv string tag }
+func f = (N n) { view string t = n.tag
+ var view string u = n.tag
+ Console.write(t)
+ if t.length > 0 { u = t.slice(0, 1) }
+ Console.write("\{u}") }
+pub func main = () { f(N("abc")) }
+== viewn: b
+mv struct N { mv string tag
+ mv string? info = null }
+func f = (N n) { view i = n.info
+ if i != null { Console.write(i) } }
+pub func main = () { f(N("a", info = "b"))
+ f(N("c")) }
+== nullc: 7
+pub func main = () { var int? x: x > 5 = null
+ x = 7
+ Console.write("\{x ?? 1}") }
+== nullc3: 08
+func f = (int? n: n > 5) { Console.write("\{n ?? 0}") }
+pub func main = () { f(null)
+ f(8) }
+== nullc5: 1
+struct P { var int? a: a > 0 = null }
+pub func main = () { var p = P()
+ p.a = 3
+ p.a = null
+ Console.write("\{p.a ?? 1}") }
+== nullc6: 4
+struct P { var int? a: a > 0 = null }
+func f = (P p, int k, out int) { const a = p.a
+ if a != null { return k / a }
+ return 0 }
+pub func main = () { Console.write("\{f(P(a = 2), 9)}") }
+== nullc9: 1
+struct P { var int? a: a > 0 = null
+ var int b = 0 }
+func g = (ref P p) { p.b = 1 }
+pub func main = () { var p = P()
+ p.b = 2
+ g(ref p)
+ p.b = 3
+ var q = p
+ q.b = 4
+ Console.write("\{p.a ?? 1}") }
+== nullc11: 1
+struct P { var int? a: a > 0 = null
+ var int b = 0 }
+pub func main = () { var p = P()
+ p.b = 2
+ if p.b > 1 { p.a = 4 }
+ p.b = 5
+ p.a = null
+ p.b = 6
+ Console.write("\{p.a ?? 1}") }
+== bsearch: 13
+func find = (List<int> xs, int v, out int) { var lo = 0
+ var hi = xs.length
+ while lo < hi { const mid = lo + (hi - lo) / 2
+ if xs.at(mid) < v { lo = mid + 1 } else { hi = mid } }
+ return lo }
+pub func main = () { var xs = List<int>()
+ xs.push(1)
+ xs.push(4)
+ xs.push(9)
+ Console.write("\{find(xs, 4)}\{find(xs, 10)}") }
+== bsearch2: 1-1
+func find = (int[] xs, int v, out int) { var lo = 0
+ var hi = xs.length - 1
+ while lo <= hi { const mid = (lo + hi) / 2
+ if xs.at(mid) == v { return mid }
+ if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 } }
+ return -1 }
+pub func main = () { Console.write("\{find([1, 4, 9], 4)}\{find([1, 4, 9], 10)}") }
+== cell: 4
+func cell = (int[] px, int w, int h, int x, int y, out int) { if w <= 10000 && h <= 10000 && x >= 0 && x < w && y >= 0 && y < h && px.length == w * h { return px.at(y * w + x) }
+ return -1 }
+pub func main = () { Console.write("\{cell([1, 2, 3, 4], 2, 2, 1, 1)}") }
+== d1: 0
+func find = (int[] xs, int v, out int) { var lo = 0
+ var hi = xs.length
+ while lo < hi { const mid = (lo + hi) / 2
+ if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 } }
+ return lo }
+pub func main = () { Console.write("\{find([1, 4, 9], 4)}") }
+== d2: 3
+func find = (int[] xs, int v, out int) { var lo = 0
+ var hi = xs.length
+ while lo < hi { const mid = (lo + hi) / 2
+ if xs.at(mid) < v { return 3 } else { hi = mid } }
+ return lo }
+pub func main = () { Console.write("\{find([1, 4, 9], 4)}") }
+== d3: 3
+func find = (int[] xs, int v, out int) { var lo = 0
+ var hi = xs.length
+ while lo < hi { const mid = (lo + hi) / 2
+ if xs.at(mid) < v { lo = mid + 1 } else { return 3 } }
+ return lo }
+pub func main = () { Console.write("\{find([1, 4, 9], 4)}") }
+== d4: 1
+func find = (int[] xs, int v, out int) { var lo = 0
+ var hi = xs.length
+ while lo + 1 <= hi { const mid = (lo + hi) / 2
+ if xs.at(mid) < v { lo = mid + 1 } else { hi = mid } }
+ return lo }
+pub func main = () { Console.write("\{find([1, 4, 9], 4)}") }
+== d5: 4
+func find = (int[] xs, int v, out int) { var lo = 0
+ var hi = xs.length
+ if lo < hi { const mid = (lo + hi) / 2
+ return xs.at(mid) }
+ return lo }
+pub func main = () { Console.write("\{find([1, 4, 9], 4)}") }
+== h1: 2
+mv struct Handle { int n
+ func #destroy = (self) { pool.back(self.n) } }
+mv struct Pool { mv held = List<Handle>()
+ var int count = 0
+ func back = (ref self { count }, int n) { self.count += n } }
+var pool = Pool()
+pub func main = () { pool.held.push(Handle(2))
+ pool.held.clear()
+ Console.write("\{pool.count}") }
+== h9: 4
+mv struct Handle { int n
+ func #destroy = (self) { names.push("x\{self.n}") } }
+var names = List<string>()
+func size = (string a, out int) => a.length
+pub func main = () { names.push("abc\{1}")
+ const h = Handle(4)
+ Console.write("\{size(names.at_or_panic(0))}") }
+== k3: 4
+var names = List<string>()
+struct P : Equatable { int n
+ func equals = (self, P other, out bool) { names.clear()
+ return true } }
+func k = (string a, P p, out int) { if p == P(2) { return a.length }
+ return 9 }
+pub func main = () { names.push("abc\{1}")
+ Console.write("\{k(names.at_or_panic(0), P(2))}") }
+== s4: 2
+mv struct P { var int x
+ mv string name
+ var int z }
+var g = P(1, "a\{1}", 3)
+func f = (string s, out int) { g.x = 5
+ return s.length }
+pub func main = () { Console.write("\{f(g.name)}") }
+== s5: 1
+struct P { var int x
+ var int y
+ var int z }
+var g = P(1, 2, 3)
+var n = 0
+func f = (P p, out int) { n += 5
+ return p.x }
+pub func main = () { Console.write("\{f(g)}") }
+== s9: 1
+struct P { var int x
+ var int y
+ var int z }
+struct Q { var P p
+ var int k }
+var g = Q(P(1, 2, 3), 4)
+func f = (P p, out int) { g.k = 5
+ return p.x }
+pub func main = () { Console.write("\{f(g.p)}") }

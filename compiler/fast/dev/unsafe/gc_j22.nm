@@ -1,0 +1,9 @@
+import System
+var int g = 3
+struct P { int n
+ func to_string = (self, out string) { g = 100
+ return "p" } }
+func f = (int[] xs, P p, out int) { if g >= 0 && g < xs.length { const s = "\{p}"
+ return xs.at(g) }
+ return 0 }
+pub func main = () { Console.write("\{f([1, 2, 3, 4], P(1))}") }

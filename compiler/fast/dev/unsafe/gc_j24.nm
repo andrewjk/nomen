@@ -1,0 +1,8 @@
+import System
+var int g = 3
+struct P : Equatable { int n
+ func eq = (self, P other, out bool) { g = 100
+ return true } }
+func f = (int[] xs, P p, P q, out int) { if g >= 0 && g < xs.length && p == q { return xs.at(g) }
+ return 0 }
+pub func main = () { Console.write("\{f([1, 2, 3, 4], P(1), P(1))}") }

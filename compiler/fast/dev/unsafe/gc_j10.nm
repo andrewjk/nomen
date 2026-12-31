@@ -1,0 +1,7 @@
+import System
+var names = List<string>()
+func wipe = (ref List<string> l) { l.clear() }
+func k = (string a, out int) { wipe(ref names)
+ return a.length }
+pub func main = () { names.push("abc\{1}")
+ Console.write("\{k(names.at_or_panic(0))}") }

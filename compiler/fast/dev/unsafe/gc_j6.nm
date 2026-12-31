@@ -1,0 +1,9 @@
+import System
+var names = List<string>()
+struct P { int n
+ func to_string = (self, out string) { names.clear()
+ return "p" } }
+func k = (string a, P p, out int) { const s = "\{p}"
+ return a.length }
+pub func main = () { names.push("abc\{1}")
+ Console.write("\{k(names.at_or_panic(0), P(1))}") }

@@ -1,0 +1,5 @@
+import System
+pub func main = () { var s = "ab\{1}"
+ const view v = s.slice(0, 2)
+ s += "zz\{2}"
+ Console.write("\{v}") }

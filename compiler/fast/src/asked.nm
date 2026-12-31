@@ -1,0 +1,256 @@
+import System
+
+// What a call is lent of a global has to stay as it is. `globals.nm` tells from the tokens whether that can change,
+// for which every method of a name counts. Where that isn't sure, the question waits until all is compiled: then the
+// calls that each function really makes are known.
+
+/** For each question: what is called, the global and the field of it (or 0) that is lent, and where and in which call. **/
+var as_inst = Vec()
+var as_global = Vec()
+var as_field = Vec()
+var as_tok = Vec()
+var as_decl = Vec()
+
+/** What functions change of globals: the function, the global, and the field of it, or 0. **/
+var di_inst = Vec()
+var di_global = Vec()
+var di_field = Vec()
+/** 1 if that is in a closure. **/
+var di_closed = Vec()
+
+/** Functions that call a method of a trait: it can be that of any type. **/
+var tr_inst = Vec()
+var tr_name = Vec()
+
+/** Note that the function in hand changes a global, or a field of one. **/
+pub func note_direct = (int inst, int global, int field, bool is_closed) {
+	const last = di_inst.length - 1
+	if last >= 0 && di_inst.at(last) == inst && di_global.at(last) == global && di_field.at(last) == field && di_closed.at(last) == (if is_closed -> 1 else -> 0) {
+		return
+	}
+	di_inst.push(inst)
+	di_global.push(global)
+	di_field.push(field)
+	di_closed.push(if is_closed -> 1 else -> 0)
+}
+
+pub func note_dispatch = (int name) {
+	tr_name.push(name)
+}
+
+/** The function that was in hand is done: what was noted since the last is of that one. **/
+pub func end_dispatch = (int inst) {
+	while tr_inst.length < tr_name.length {
+		tr_inst.push(inst)
+	}
+}
+
+/** Whether a call of `inst` surely changes a part of a global. If that isn't known yet, it is asked later. **/
+pub func ask_change = (int inst, int decl, int global, int field, int tok, int called, out bool) {
+	if !changes_global(decl, global, field) {
+		return false
+	}
+	if !can_ask(inst, decl) {
+		return true
+	}
+	ask_later(inst, global, field, tok, called)
+	return false
+}
+
+/** Whether it can be told later what a call does: it is of a function, or of a closure that may be any. **/
+pub func can_ask = (int inst, int decl, out bool) => !has_tasks && decl > 0 && (inst != 0 || decl == closure_node)
+
+/** Ask later whether a call changes a part of a global: of `inst`, or of any closure if that is 0. `called` is what to
+ * name in the report; below 0 it is the name of what shows the part, or -1 for a loop. **/
+pub func ask_later = (int inst, int global, int field, int tok, int called) {
+	as_inst.push(inst)
+	as_global.push(global)
+	as_field.push(field)
+	as_tok.push(tok)
+	as_decl.push(called)
+}
+
+pub func tell_lent = (int tok, int global, int called) {
+	if called < 0 {
+		error_tok(tok, if called == -1 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(0 - called)}' was invalidated: what it borrows from has changed since")
+		return
+	}
+	error_tok(tok, "This is a part of '\{name_text(d_name.at(global))}', which can change while \{if called == 0 || called == closure_node -> "this call" else -> "'\{name_text(d_name.at(called))}'"} has it: give it a copy, or use only one of the two there")
+}
+
+/** For each function: 1 if no code was made for it, but its calls were noted. **/
+var only_checked = Vec()
+
+/** Note what a function calls that nothing uses, from its nodes. **/
+pub func note_checked = (int inst) {
+	if !calls_are_said() {
+		return
+	}
+	only_checked.fill_to(inst + 1)
+	only_checked.set(inst, 1)
+	var is_ending_ = false
+	var n = 0
+	while n < n_kind.length; n += 1 {
+		is_ending_ = is_ending_ || is_loud(n_type.at(n)) || ty_kind.at(not_null(n_type.at(n))) == TK_FUNC
+		const how = n_x.at(n)
+		if n_kind.at(n) == N_NAME && how == R_FUNC && n_d.at(n) > 0 && n_d.at(n) < fi_decl.length {
+			use_what.push(n_d.at(n))
+			use_calls.push(0)
+		}
+		if n_kind.at(n) == N_CALL && (how == C_FUNC || how == C_INIT || how == C_TRAIT) && n_d.at(n) > 0 {
+			use_what.push(n_d.at(n))
+			use_calls.push(1)
+			if how == C_TRAIT {
+				note_dispatch(d_name.at(fi_decl.at(n_d.at(n))))
+			}
+		}
+	}
+	if is_ending_ {
+		note_dispatch(K_destroy)
+	}
+}
+
+/** For each function: the calls of it. **/
+var users_first = Vec()
+var user_next = Vec()
+var user_of = Vec()
+/** The functions that change what is asked about, and the question that they were found for. **/
+var changers = Vec()
+var changer_for = Vec()
+
+func note_changer = (int inst, int which) {
+	if changer_for.at(inst) != which {
+		changer_for.set(inst, which)
+		changers.push(inst)
+	}
+}
+
+func note_users = (ref Vec from, ref Vec to) {
+	const count = fi_decl.length
+	users_first.fill_to(count)
+	changer_for.fill_to(count)
+	user_next.push(0)
+	user_of.push(0)
+	var inst = 1
+	while inst < count && inst < from.length; inst += 1 {
+		var i = from.at(inst)
+		while i < to.at(inst); i += 1 {
+			if use_what.at(i) > 0 {
+				note_user(use_what.at(i), inst)
+			}
+		}
+	}
+	// (By name: whichever type has it.)
+	var k = 0
+	while k < tr_inst.length; k += 1 {
+		inst = 1
+		while inst < count; inst += 1 {
+			if fi_decl.at(inst) > 0 && d_name.at(fi_decl.at(inst)) == tr_name.at(k) && d_parent.at(fi_decl.at(inst)) != 0 {
+				note_user(inst, tr_inst.at(k))
+			}
+		}
+	}
+}
+
+func note_user = (int inst, int by) {
+	user_next.push(users_first.at(inst))
+	user_of.push(by)
+	users_first.set(inst, user_of.length - 1)
+}
+
+/** Whether a function is used other than by calling it: a closure, or a method in a table. **/
+var is_taken = Vec()
+
+/** Answer what was asked. `from` and `to` say where the uses of each function are in `use_what`. **/
+pub func answer_asked = (ref Vec from, ref Vec to) {
+	if as_inst.length == 0 {
+		return
+	}
+	note_users(ref from, ref to)
+	is_taken.fill_to(fi_decl.length)
+	var use = 0
+	while use < use_what.length; use += 1 {
+		if use_what.at(use) > 0 && (use_calls.at(use) & 1) == 0 {
+			is_taken.set(use_what.at(use), 1)
+		}
+	}
+	var done = Vec()
+	done.fill_to(as_inst.length)
+	var told = Vec()
+	var at = 0
+	while at < as_inst.length; at += 1 {
+		if done.at(at) != 0 {
+			continue
+		}
+		const global = as_global.at(at)
+		const field = as_field.at(at)
+		const by_closure = find_changers(global, field, at + 1, ref from)
+		// (Others may ask about the same.)
+		var i = at
+		while i < as_inst.length; i += 1 {
+			if done.at(i) != 0 || as_global.at(i) != global || as_field.at(i) != field {
+				continue
+			}
+			done.set(i, 1)
+			const inst = as_inst.at(i)
+			if (if inst == 0 -> by_closure else -> changer_for.at(inst) == at + 1) && !told.has(as_tok.at(i)) {
+				told.push(as_tok.at(i))
+				tell_lent(as_tok.at(i), global, as_decl.at(i))
+			}
+		}
+	}
+}
+
+/** Find all functions that change a part of a global, or call what does. Gives whether a closure can be one. **/
+func find_changers = (int global, int field, int which, ref Vec from, out bool) {
+	changers.cut(0)
+	var by_closure = false
+	var i = 0
+	while i < di_inst.length; i += 1 {
+		if di_global.at(i) == global && (field == 0 || di_field.at(i) == 0 || di_field.at(i) == field) {
+			note_changer(di_inst.at(i), which)
+			by_closure = by_closure || di_closed.at(i) == 1
+		}
+	}
+	var sure = Vec()
+	i = 0
+	while i < sure_in.length; i += 1 {
+		if is_sure(i, global, field) {
+			sure.push(sure_in.at(i))
+			by_closure = by_closure || sure_in.at(i) == closure_node
+		}
+	}
+	var inst = 1
+	while inst < fi_decl.length; inst += 1 {
+		const decl = fi_decl.at(inst)
+		if decl <= 0 || (d_flags.at(decl) & DF_LIBRARY) != 0 {
+			continue
+		}
+		// (No code was made for some: what is said by their tokens stands.)
+		const is_known = inst < from.length && (fi_code.at(inst) >= 0 || state_of(inst) != 0 || inst < only_checked.length && only_checked.at(inst) == 1)
+		if sure.has(decl) || !is_known && changes_global(decl, global, field) {
+			note_changer(inst, which)
+		}
+	}
+	i = 0
+	var is_noted = false
+	while i < changers.length || by_closure && !is_noted {
+		if by_closure && !is_noted {
+			is_noted = true
+			inst = 1
+			while inst < fi_decl.length; inst += 1 {
+				if fi_decl.at(inst) > 0 && calls_kept(fi_decl.at(inst)) {
+					note_changer(inst, which)
+				}
+			}
+			continue
+		}
+		by_closure = by_closure || is_taken.at(changers.at(i)) == 1
+		var k = users_first.at(changers.at(i))
+		while k != 0; k = user_next.at(k) {
+			note_changer(user_of.at(k), which)
+		}
+		i += 1
+	}
+	return by_closure
+}

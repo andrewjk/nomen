@@ -1,0 +1,7 @@
+import System
+func apply = (func (int y) f) { f(1) }
+var int g = 3
+func f = (int[] xs, func (int y) p, int[] ys, out int) { if g >= 0 && g < xs.length { apply(p)
+ return xs.at(g) }
+ return 0 }
+pub func main = () { Console.write("\{f([1, 2, 3, 4], func (int y) { g = 100 }, [1])}") }

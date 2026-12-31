@@ -10,6 +10,8 @@ const V_UNSET = 2
 /** What it borrows may have changed since. **/
 const V_STALE = 4
 /** It may be null. (For what isn't a variable this is so until something says otherwise.) **/
+/** It may show what has changed: that is asked when it is used. **/
+const V_DOUBT = 32
 const V_NULL = 8
 /** It has something that has to be finished (`finish.nm`). **/
 const V_OPEN = 16
@@ -58,7 +60,15 @@ var result_lends = false
 
 var caught = 0
 
+/** The function in hand. **/
+var flow_inst = 0
+
 pub func check_flow = (int inst, int body) {
+	flow_inst = inst
+	doubt_inst.cut(0)
+	doubt_callee.cut(0)
+	doubt_global.cut(0)
+	doubt_field.cut(0)
 	caught = name_of("caught value")
 	now_.cut(0)
 	arm_null.cut(0)
@@ -99,6 +109,9 @@ pub func check_flow = (int inst, int body) {
 	const name = d_name.at(fi_decl.at(inst))
 	const owner = fi_owner.at(inst)
 	fills_self = false
+	unset_call.cut(0)
+	unset_field.cut(0)
+	unset_does.cut(0)
 	in_closure = 0
 	takes_from_ref = false
 	held.cut(0)
@@ -619,6 +632,7 @@ func copy_lenders = (int from, int to) {
 
 /** What borrows from a variable (or from one of its fields) doesn't hold any more. **/
 var only_small = false
+var stale_bit = V_STALE
 
 func change = (int local, int field, bool is_inside) {
 	var i = first_loan.at(local)
@@ -628,7 +642,7 @@ func change = (int local, int field, bool is_inside) {
 			if only_small && (by >= l_type.length || l_word.at(by) == K_ref || (l_flags.at(by) & LF_READ) == 0 && !is_box(not_null(l_type.at(by)))) {
 				continue
 			}
-			set_bits(by, now_.at(by) | V_STALE)
+			set_bits(by, now_.at(by) | stale_bit)
 			if by == task_mark {
 				stale_name = if local < l_name.length -> l_name.at(local) else -> d_name.at(0 - (1 << 28) - mf_local.at(local - l_name.length))
 			}
@@ -721,11 +735,37 @@ func global_mark = (int decl, out int) {
 var lambda_level = 0
 var closure_changes = Vec()
 var closure_calls = Vec()
+/** The same functions as they are made for certain types, or 0 if that isn't known. **/
+var closure_insts = Vec()
+/** How deep in closures each of those is: what a call is given is deeper than the call. **/
+var closure_level = Vec()
+var changes_level = Vec()
+
+/** Calls that may have changed a part of a global that something shows, in the function in hand. **/
+var doubt_inst = Vec()
+var doubt_callee = Vec()
+var doubt_global = Vec()
+var doubt_field = Vec()
+
+func note_doubt = (int inst, int callee, int global, int field) {
+	var i = 0
+	while i < doubt_inst.length; i += 1 {
+		if doubt_inst.at(i) == inst && doubt_callee.at(i) == callee && doubt_global.at(i) == global && doubt_field.at(i) == field {
+			return
+		}
+	}
+	doubt_inst.push(inst)
+	doubt_callee.push(callee)
+	doubt_global.push(global)
+	doubt_field.push(field)
+}
 
 /** What is borrowed from globals that a call can change doesn't hold any more. **/
-func change_globals = (int callee) {
+func change_globals = (int callee, int inst = 0) {
 	if lambda_level > 0 {
 		closure_calls.push(callee)
+		closure_insts.push(inst)
+		closure_level.push(lambda_level)
 	}
 	var i = 0
 	while i < mf_local.length; i += 1 {
@@ -739,8 +779,14 @@ func change_globals = (int callee) {
 		}
 		var loan = first_loan.at(mark_)
 		while loan != 0; loan = e_other.at(loan) {
-			if (now_.at(e_from.at(loan)) & V_STALE) == 0 && changes_global(callee, decl, e_field.at(loan)) {
+			const had = now_.at(e_from.at(loan))
+			if (had & V_STALE) == 0 && changes_global(callee, decl, e_field.at(loan)) {
+				if can_ask(inst, callee) {
+					note_doubt(inst, callee, decl, e_field.at(loan))
+					stale_bit = V_DOUBT
+				}
 				change(mark_, e_field.at(loan), false)
+				stale_bit = V_STALE
 			}
 		}
 	}
@@ -974,6 +1020,25 @@ func leaves_places = (int inst, out bool) {
 }
 
 /** Change what an expression names: the variable, or what is in it. **/
+/** Something that owns nothing is set: names for what it is in stay good, but a call that has that would see it. **/
+func note_plain_set = (int n) {
+	var i = n
+	var field = 0
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_IN || n_kind.at(i) == N_AS || n_kind.at(i) == N_CAST {
+		if n_kind.at(i) == N_FIELD {
+			field = n_b.at(i)
+		}
+		i = n_a.at(i)
+	}
+	if n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL && (d_flags.at(n_d.at(i)) & (DF_CONST | DF_LIBRARY)) == 0 {
+		note_direct(flow_inst, n_d.at(i), field, lambda_level > 0)
+		if lambda_level > 0 {
+			closure_changes.push(n_d.at(i))
+			changes_level.push(lambda_level)
+		}
+	}
+}
+
 func change_place = (int n, int effects) {
 	var i = n
 	var field = 0
@@ -982,8 +1047,10 @@ func change_place = (int n, int effects) {
 		const kind = n_kind.at(i)
 		if kind == N_NAME {
 			if n_x.at(i) == R_GLOBAL && (d_flags.at(n_d.at(i)) & (DF_CONST | DF_LIBRARY)) == 0 {
+				note_direct(flow_inst, n_d.at(i), if effects > 0 -> 0 else -> field, lambda_level > 0)
 				if lambda_level > 0 {
 					closure_changes.push(n_d.at(i))
+					changes_level.push(lambda_level)
 				}
 				change(global_mark(n_d.at(i)), if effects > 0 -> 0 else -> field, inside)
 				return
@@ -1162,7 +1229,7 @@ func set_null = (int n, bool may) {
 	const at = null_place(n)
 	if at >= 0 {
 		const had = now_.at(at)
-		set_bits(at, if may -> had | V_NULL else -> had & (V_MOVED | V_UNSET | V_STALE))
+		set_bits(at, if may -> had | V_NULL else -> had & (V_MOVED | V_UNSET | V_STALE | V_DOUBT))
 	}
 }
 
@@ -1233,14 +1300,22 @@ func use_local = (int n, int field) {
 			}
 		}
 	}
-	if (bits & (V_MOVED | V_UNSET | V_STALE)) != 0 {
-		if (bits & V_STALE) != 0 && (l_flags.at(local) & LF_READ) != 0 {
+	if (bits & (V_MOVED | V_UNSET | V_STALE | V_DOUBT)) != 0 {
+		if (bits & (V_STALE | V_DOUBT)) != 0 && (l_flags.at(local) & LF_READ) != 0 {
 			l_flags.set(local, l_flags.at(local) | LF_COPY)
 			set_bits(local, bits & V_NULL)
 			return
 		}
-		if (bits & (V_MOVED | V_UNSET | V_STALE)) == V_STALE && field != 0 && (l_flags.at(local) & LF_OWN) != 0 && !shows_field(l_type.at(local), field) {
+		if (bits & (V_MOVED | V_UNSET)) == 0 && field != 0 && (l_flags.at(local) & LF_OWN) != 0 && !shows_field(l_type.at(local), field) {
 			// (Only its views don't hold any more.)
+			return
+		}
+		if (bits & (V_MOVED | V_UNSET | V_STALE)) == 0 {
+			var i = 0
+			while i < doubt_inst.length; i += 1 {
+				ask_later(doubt_inst.at(i), doubt_global.at(i), doubt_field.at(i), n_tok.at(n), if name == 0 -> -1 else -> 0 - name)
+			}
+			set_bits(local, bits & V_NULL)
 			return
 		}
 		if (bits & V_STALE) != 0 {
@@ -1410,7 +1485,7 @@ func leave = (int from) {
 
 /** A value can end here, and its `#destroy` change globals. **/
 func end_value = (int type_) {
-	if mf_local.length > 0 && type_ > 0 && type_ != TY_STRING && owns(type_) && !is_trusted() {
+	if mf_local.length > 0 && type_ > 0 && is_loud(type_) && !is_trusted() {
 		change_globals(AT_END)
 	}
 }
@@ -1459,6 +1534,19 @@ func walk_decl = (int n) {
 		set_bits(local, 0)
 	}
 	note_made(local, value)
+	if word == K_ref {
+		// (From there on, that is another name for it.)
+		const base = lender.length
+		find_lenders(value)
+		while lender.length > base {
+			const at = lender.pop() - l_name.length
+			const field = lender_field.pop()
+			if at >= 0 && mf_field.at(at) == GLOBAL_LOAN && mf_local.at(at) <= 0 - (1 << 28) {
+				note_direct(flow_inst, 0 - (1 << 28) - mf_local.at(at), field, lambda_level > 0)
+			}
+		}
+		shows_new = false
+	}
 	if word == K_ref && is_locked_global(value) {
 		locked_names.push(local)
 	}
@@ -1556,6 +1644,11 @@ func walk_assign = (int n) {
 	if n_x.at(n) != 0 {
 		walk(left)
 		walk(right)
+		if owns(n_type.at(left)) {
+			change_place(left, 0)
+		} else {
+			note_plain_set(left)
+		}
 		walk_guard(n)
 		return
 	}
@@ -1609,14 +1702,14 @@ func walk_assign = (int n) {
 			}
 		}
 		var had = now_.at(local)
-		if (had & V_STALE) != 0 && has_view(type_) && view_fields(n_type.at(n_a.at(left))) == 1 {
+		if (had & (V_STALE | V_DOUBT)) != 0 && has_view(type_) && view_fields(n_type.at(n_a.at(left))) == 1 {
 			// (The only thing it borrowed goes.)
 			had = had & (V_MOVED | V_UNSET)
 			set_bits(local, had)
 		}
 		if (had & V_UNSET) != 0 {
 			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' has no value yet, and setting one field leaves the others without: make it with '\{type_text(l_type.at(local))}(…)'")
-			set_bits(local, had & (V_MOVED | V_STALE))
+			set_bits(local, had & (V_MOVED | V_STALE | V_DOUBT))
 		}
 	}
 	walk(left)
@@ -1625,6 +1718,8 @@ func walk_assign = (int n) {
 	}
 	if owns(type_) {
 		change_place(left, 0)
+	} else {
+		note_plain_set(left)
 	}
 	const may = may_be_null(right)
 	forget_place(left, 0)
@@ -1743,7 +1838,7 @@ func walk_async = (int n) {
 }
 
 func end_tasks = (int tok) {
-	if task_mark >= 0 && (now_.at(task_mark) & V_STALE) != 0 {
+	if task_mark >= 0 && (now_.at(task_mark) & (V_STALE | V_DOUBT)) != 0 {
 		report(tok, "'\{name_text(stale_name)}' is changed, or goes away, while a task of this 'async' block can still use it")
 		set_bits(task_mark, 0)
 	}
@@ -1864,21 +1959,21 @@ func global_behind = (int n, out int) {
 }
 
 /** Whether what a call runs can change a global: the function itself, or a closure that it is given. **/
-func call_changes = (int n, int decl, bool is_library, int calls_from, int changes_from, int global, int field, out bool) {
+func call_changes = (int n, int decl, bool is_library, int calls_from, int changes_from, int global, int field, int tok, out bool) {
 	if !is_library || is_waiting(decl) {
-		if changes_global(decl, global, field) {
+		if ask_change(if n_x.at(n) == C_VALUE -> 0 else -> n_d.at(n), decl, global, field, tok, decl) {
 			return true
 		}
 	}
 	var i = changes_from
 	while i < closure_changes.length; i += 1 {
-		if closure_changes.at(i) == global {
+		if closure_changes.at(i) == global && changes_level.at(i) > lambda_level {
 			return true
 		}
 	}
 	i = calls_from
 	while i < closure_calls.length; i += 1 {
-		if changes_global(closure_calls.at(i), global, field) {
+		if closure_level.at(i) > lambda_level && ask_change(closure_insts.at(i), closure_calls.at(i), global, field, tok, decl) {
 			return true
 		}
 	}
@@ -1887,7 +1982,7 @@ func call_changes = (int n, int decl, bool is_library, int calls_from, int chang
 
 /** What a call is lent of a global has to stay as it is while it runs. **/
 func check_lent_globals = (int n, int decl, int params, int from, int calls_from, int changes_from) {
-	const is_library = decl != 0 && (d_flags.at(decl) & DF_LIBRARY) != 0
+	const is_library = decl != closure_node && n_x.at(n) != C_TRAIT && (d_flags.at(decl) & DF_LIBRARY) != 0
 	if is_library && closure_calls.length == calls_from && closure_changes.length == changes_from && !is_waiting(decl) {
 		return
 	}
@@ -1903,7 +1998,7 @@ func check_lent_globals = (int n, int decl, int params, int from, int calls_from
 			continue
 		}
 		var global = global_behind(arg)
-		var is_bad = global != 0 && !is_shared(g_type.at(global)) && call_changes(n, decl, is_library, calls_from, changes_from, global, part_of(arg))
+		var is_bad = global != 0 && !is_shared(g_type.at(global)) && call_changes(n, decl, is_library, calls_from, changes_from, global, part_of(arg), n_tok.at(arg))
 		if global == 0 && can_borrow(type_) {
 			const base = lender.length
 			find_lenders(arg)
@@ -1914,12 +2009,15 @@ func check_lent_globals = (int n, int decl, int params, int from, int calls_from
 					continue
 				}
 				global = 0 - (1 << 28) - mf_local.at(mark_)
-				is_bad = !is_shared(g_type.at(global)) && call_changes(n, decl, is_library, calls_from, changes_from, global, field)
+				is_bad = !is_shared(g_type.at(global)) && call_changes(n, decl, is_library, calls_from, changes_from, global, field, n_tok.at(arg))
 			}
 			shows_new = false
 		}
 		if is_bad {
-			report(n_tok.at(arg), "This is a part of '\{name_text(d_name.at(global))}', which can change while \{if decl == 0 -> "this call" else -> "'\{name_text(d_name.at(decl))}'"} has it: give it a copy, or use only one of the two there")
+			if !reported.has(n_tok.at(arg)) {
+				reported.push(n_tok.at(arg))
+				tell_lent(n_tok.at(arg), global, decl)
+			}
 		}
 	}
 }
@@ -1968,10 +2066,17 @@ func walk_call = (int n) {
 		const gives_self = fills_self && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && n_d.at(arg) == 0
 		self_is_given = gives_self
 		walk(arg)
+		const function = given_function(arg)
+		if function != AT_NONE {
+			closure_calls.push(function)
+			closure_insts.push(given_name(arg))
+			closure_level.push(lambda_level + 1)
+			change_globals(function, given_name(arg))
+		}
 		self_is_given = false
 		is_lent_closure = false
 		if gives_self {
-			fill_all(n_tok.at(n), if inst == 0 || n_x.at(n) == C_TRAIT -> 0 else -> fi_decl.at(inst), if inst == 0 -> 0 else -> p_name.at(params + i))
+			fill_all(n, if inst == 0 || n_x.at(n) == C_TRAIT -> 0 else -> fi_decl.at(inst), if inst == 0 -> 0 else -> p_name.at(params + i))
 		}
 		if opens && is_new(arg) && (n_x.at(n) == C_COPY || (if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_MOVE)) != BY_MOVE) {
 			check_dropped(arg)
@@ -1981,21 +2086,27 @@ func walk_call = (int n) {
 		report(n_tok.at(n), "'\{name_text(d_name.at(fi_decl.at(inst)))}' could drop a \{type_text(arg_of(n_type.at(args.at(first)), 0))} that isn't finished: take them out with 'pop', 'remove_at' or a 'for mv' loop")
 	}
 	if count > 0 && !is_trusted() && n_x.at(n) != C_COPY && (n_x.at(n) == C_VALUE || inst != 0 && fi_decl.at(inst) != 0) {
-		check_lent_globals(n, if n_x.at(n) == C_FUNC || n_x.at(n) == C_INIT -> fi_decl.at(inst) else -> 0, if inst != 0 -> params else -> -1, from, calls_from, changes_from)
+		check_lent_globals(n, if n_x.at(n) == C_VALUE -> any_closure() else -> fi_decl.at(inst), if inst != 0 -> params else -> -1, from, calls_from, changes_from)
 	}
 	if lambda_level == 0 {
 		closure_calls.cut(calls_from)
+		closure_insts.cut(calls_from)
+		closure_level.cut(calls_from)
+		changes_level.cut(changes_from)
 		closure_changes.cut(changes_from)
 	}
 	if n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT || (inst != 0 && count > 0 && args.at(first) >= 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 && p_how.at(params) == BY_REF) {
 		end_value(if n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT -> n_type.at(n) else -> n_type.at(args.at(first)))
 	}
 	if inst != 0 && fi_decl.at(inst) != 0 && mf_local.length > 0 && is_waiting(fi_decl.at(inst)) {
-		change_globals(fi_decl.at(inst))
+		change_globals(fi_decl.at(inst), inst)
+	}
+	if mf_local.length > 0 {
+		change_globals(QUIETLY)
 	}
 	if n_x.at(n) == C_VALUE || (inst != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0) {
 		// (It may set any global.)
-		change_globals(if n_x.at(n) == C_FUNC || n_x.at(n) == C_INIT -> fi_decl.at(inst) else -> 0)
+		change_globals(if n_x.at(n) == C_VALUE -> any_closure() else -> fi_decl.at(inst), inst)
 		var k = 0
 		while k < mf_local.length; k += 1 {
 			if mf_local.at(k) <= 0 - (1 << 28) && mf_field.at(k) != GLOBAL_LOAN {
@@ -2312,6 +2423,9 @@ func walk_for = (int n) {
 		declare(n_d.at(name))
 	} else {
 		walk(over)
+		if n_x.at(n) == 2 && global_behind(over) != 0 {
+			note_direct(flow_inst, global_behind(over), 0, lambda_level > 0)
+		}
 		const base = lender.length
 		if n_kind.at(over) != N_MV {
 			find_lenders(over)
@@ -2627,6 +2741,8 @@ func walk = (int n) {
 			walk(n_a.at(n))
 			if owns(n_type.at(n_a.at(n))) {
 				change_place(n_a.at(n), 0)
+			} else {
+				note_plain_set(n_a.at(n))
 			}
 			if has_view(n_type.at(n_a.at(n))) {
 				const base = lender.length
@@ -2669,6 +2785,9 @@ func walk = (int n) {
 			walk(n_a.at(n))
 			if n_d.at(n) != 1 || kind == N_INDEX {
 				walk(n_b.at(n))
+			}
+			if mf_local.length > 0 && n_type.at(n_a.at(n)) >= FIRST_MADE {
+				change_globals(QUIETLY)
 			}
 		}
 		case N_AND, N_OR, N_ELSE, N_ELSE_ERR {

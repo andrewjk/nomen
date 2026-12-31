@@ -1,0 +1,9 @@
+import System
+var names = List<string>()
+mv struct Boxed { mv List<string> l
+ func wipe = (ref self { l }) { self.l.clear() } }
+var b = Boxed(List<string>())
+func k = (string a, out int) { b.wipe()
+ return a.length }
+pub func main = () { b.l.push("abc\{1}")
+ Console.write("\{k(b.l.at_or_panic(0))}") }

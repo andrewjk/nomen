@@ -1342,6 +1342,7 @@ func gen_call = (int n, int dest, int off) {
 	if n_x.at(n) == C_TRAIT {
 		load_word(X16, 0, 8)
 		load_word(0, 0, 0)
+		note_dispatch(d_name.at(fi_decl.at(inst)))
 		call_entry(TABLE_METHODS + n_a.at(n), -1)
 		return
 	}
@@ -2568,6 +2569,7 @@ func put_spawn = (int n, int dest, int off) {
 			pop_value()
 			store_word(X17, reg_of(to), word)
 			if i == 0 && what == C_TRAIT {
+				note_dispatch(d_name.at(fi_decl.at(n_d.at(inner))))
 				// (What it is, and its table.)
 				const table = take_temp()
 				const code_at = take_temp()
@@ -4788,6 +4790,8 @@ func drop_value = (int type_, int a) {
 			drop_trait(a)
 		}
 		case kind == TK_FUNC {
+			// (What it took with it can be anything.)
+			note_dispatch(K_destroy)
 			drop_env(a)
 		}
 		case is_box(type_) {
@@ -4916,6 +4920,7 @@ func copy_value = (int type_, int a, int b) {
 			copy_trait(a, b)
 		}
 		case kind == TK_FUNC {
+			note_dispatch(K_copy)
 			copy_env(a, b)
 		}
 		case is_box(type_) {
