@@ -3523,6 +3523,9 @@ func gen_decl = (int n) {
 		return
 	}
 	if !owns(type_) || new_ || word == K_var || (l_flags.at(local) & LF_COPY) != 0 || word == K_mv || ty_kind.at(type_) == TK_FUNC || n_kind.at(value) == N_STR || n_kind.at(value) == N_NULL {
+		if put_near(value, local, type_) {
+			return
+		}
 		const slot = take_slot(size_of(type_))
 		const after = frame_top
 		put_frame(value, slot, owns(type_))
@@ -3546,6 +3549,116 @@ func gen_decl = (int n) {
 	}
 	gen_place(value)
 	settle_top(local, true)
+}
+
+// ---- Small lists that stay in their function: what is in them can be in the frame
+
+const MOST_NEAR = 512
+/** For each node: 1 for a name that is only looked at, or changed item by item. **/
+var near_use = Vec()
+/** For each variable: 1 if it is used in another way. **/
+var near_not = Vec()
+var near_known = false
+
+func find_near = () {
+	near_known = true
+	near_use.cut(0)
+	near_use.fill_to(n_kind.length)
+	near_not.cut(0)
+	near_not.fill_to(l_name.length)
+	var i = 0
+	while i < n_kind.length; i += 1 {
+		switch {
+			case n_kind.at(i) == N_FIELD && n_d.at(i) < 0 && n_a.at(i) >= 0 {
+				near_use.set(n_a.at(i), 1)
+			}
+			case n_kind.at(i) == N_INDEX && n_a.at(i) >= 0 {
+				near_use.set(n_a.at(i), 1)
+			}
+			case n_kind.at(i) == N_CALL && n_x.at(i) == C_FUNC {
+				const inst = n_d.at(i)
+				const first = fi_params.at(inst)
+				const owner = fi_owner.at(inst)
+				const is_set_ = owner > 0 && is_array(owner) && f_is_set(inst)
+				var k = 0
+				while k < n_c.at(i) && k < fi_count.at(inst); k += 1 {
+					const value = args.at(n_b.at(i) + k)
+					if value >= 0 && (p_how.at(first + k) == 0 || (k == 0 && is_set_)) {
+						near_use.set(value, 1)
+					}
+				}
+			}
+			case n_kind.at(i) == N_LAMBDA || n_kind.at(i) == N_ASYNC {
+				near_not.fill_to(l_name.length + 1)
+				near_not.set(l_name.length, 1)
+			}
+			case _ {}
+		}
+	}
+	i = 0
+	while i < n_kind.length; i += 1 {
+		if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL && near_use.at(i) == 0 && n_d.at(i) >= 0 && n_d.at(i) < near_not.length {
+			near_not.set(n_d.at(i), 1)
+		}
+	}
+}
+
+func f_is_set = (int inst, out bool) => fi_decl.at(inst) != 0 && d_name.at(fi_decl.at(inst)) == K_set
+
+/** Put a small list in the frame with all that is in it, if it stays there. **/
+func put_near = (int value, int local, int type_, out bool) {
+	if (n_kind.at(value) != N_ARRAY && n_kind.at(value) != N_ZEROS) || !is_array(type_) || (l_flags.at(local) & LF_SET) != 0 || fn_depth > 0 {
+		return false
+	}
+	const elem = arg_of(type_, 0)
+	const size = size_of(elem)
+	var count = 0
+	if n_kind.at(value) == N_ZEROS {
+		if n_kind.at(n_a.at(value)) != N_INT {
+			return false
+		}
+		count = n_v.at(n_a.at(value))
+	} else {
+		var i = n_a.at(value)
+		while i >= 0; i = n_next.at(i) {
+			count += 1
+		}
+	}
+	if owns(elem) || has_view(elem) || count <= 0 || size <= 0 || count > MOST_NEAR || count * size > MOST_NEAR {
+		return false
+	}
+	if !near_known {
+		find_near()
+	}
+	if near_not.at(local) != 0 || near_not.length > l_name.length {
+		return false
+	}
+	const slot = take_slot(16)
+	const items = take_slot(count * size)
+	const after = frame_top
+	const had = cl_slot.length
+	if n_kind.at(value) == N_ZEROS {
+		zero_bytes(SP, items, count * size)
+	} else {
+		var i = n_a.at(value)
+		var at = items
+		push_frame(0)
+		while i >= 0; i = n_next.at(i) {
+			put(n_a.at(i), top(), at, true)
+			at += size
+		}
+		pop_value()
+	}
+	end_cleanups(had)
+	frame_top = after
+	const reg = take_temp()
+	add_int(reg, SP, items)
+	store_word(reg, SP, slot)
+	push_frame(0)
+	put_word(count, top(), slot + 8)
+	pop_value()
+	set_home(local, H_FRAME, slot)
+	return true
 }
 
 func gen_unpack = (int n) {
@@ -4185,6 +4298,7 @@ pub func write_body = (int inst, int body) {
 	h_kind.fill_to(l_name.length)
 	h_at.fill_to(l_name.length)
 	waiting.cut(0)
+	near_known = false
 	begin_function()
 	take_result_place()
 	take_params(0, fi_count.at(inst))
@@ -4894,6 +5008,7 @@ pub func write_global = (int inst, int decl, int value) {
 	h_kind.fill_to(l_name.length)
 	h_at.fill_to(l_name.length)
 	waiting.cut(0)
+	near_known = false
 	begin_function()
 	const reg = take_temp()
 	address_of(reg, REF_ZERO, global_place(decl))
