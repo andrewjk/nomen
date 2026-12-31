@@ -2289,6 +2289,10 @@ pub func check_can_change = (int n) {
 	const local = n_d.at(i)
 	const flags = l_flags.at(local)
 	const name = name_text(l_name.at(local)).copy()
+	if l_depth.at(local) != depth && owns(l_type.at(local)) && !is_box(not_null(l_type.at(local))) {
+		error_node(i, "A closure has its own '\{name}', so changing it here is lost: give it to the closure with 'ref'")
+		return
+	}
 	if l_word.at(local) == K_const && (flags & LF_CONST) != 0 {
 		error_node(i, "'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}")
 	}

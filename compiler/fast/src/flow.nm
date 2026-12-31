@@ -1146,6 +1146,14 @@ func is_global_part = (int n, out bool) {
 	return n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL
 }
 
+func is_closure = (int n, out bool) {
+	var i = n
+	while n_kind.at(i) == N_AS {
+		i = n_a.at(i)
+	}
+	return n_kind.at(i) == N_LAMBDA
+}
+
 func walk_call = (int n) {
 	if n_x.at(n) == C_SPAWN {
 		walk_spawn(n)
@@ -1177,7 +1185,12 @@ func walk_call = (int n) {
 			// (It gets its value there.)
 			set_bits(n_d.at(arg), 0)
 		}
+		if is_closure(arg) {
+			const how = if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_MOVE)
+			is_lent_closure = how == BY_LOAN
+		}
 		walk(arg)
+		is_lent_closure = false
 	}
 	if inst != 0 && fi_decl.at(inst) != 0 && mf_local.length > 0 && is_waiting(fi_decl.at(inst)) {
 		change_globals(fi_decl.at(inst))
@@ -1607,7 +1620,27 @@ func walk_return = (int n) {
 	is_alive = false
 }
 
+/** The closure that is walked next is only used by the function it is given to. **/
+var is_lent_closure = false
+
+/** A closure that is kept takes what it uses, if that can be taken: then nothing else can use it. **/
+func take_captured = (int list) {
+	var i = 0
+	while i < lists.at(list); i += 1 {
+		const local = lists.at(list + 1 + i)
+		const flags = l_flags.at(local)
+		const type_ = l_type.at(local)
+		const is_lent_ = l_word.at(local) == K_ref || ((flags & LF_PARAM) != 0 && (flags & LF_TAKEN) == 0) || (first_edge.at(local) != 0 && !has_view(type_))
+		if owns(type_) && !is_lent_ && l_name.at(local) != 0 {
+			change(local, 0, false)
+			set_bits(local, now_.at(local) | V_MOVED)
+		}
+	}
+}
+
 func walk_lambda = (int n) {
+	const is_kept_ = !is_lent_closure
+	is_lent_closure = false
 	const list = n_v.at(n)
 	var i = 0
 	while i < lists.at(list); i += 1 {
@@ -1631,6 +1664,9 @@ func walk_lambda = (int n) {
 	task_level = was_level
 	fills_self = was_init
 	is_alive = was_alive
+	if is_kept_ {
+		take_captured(list)
+	}
 }
 
 func walk = (int n) {
