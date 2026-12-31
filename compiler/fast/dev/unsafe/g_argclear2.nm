@@ -1,0 +1,8 @@
+import System
+var names = List<string>()
+func wipe = () { names.clear() }
+func show = (view string first) { wipe()
+ const z = "b\{2}"
+ Console.write_line("\{first} \{z}") }
+pub func main = () { names.push("a\{1}")
+ if names.length > 0 { show(names.at(0)) } }

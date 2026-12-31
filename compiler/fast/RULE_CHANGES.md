@@ -57,6 +57,10 @@ changed back on its own; the ones that need a decision come first.
 - A closure that is kept can't take a view, or a struct with one: give it a copy. What a task shows has to stay until its
   `async` block ends.
 - A view of a value that nothing keeps (`line = Line("a\{n}")`) can only start a new variable.
+- What a call is lent of a global can't be changed while it runs: by the function, what it calls, a closure it is given,
+  another task while it waits, or a `#destroy` (the current compiler doesn't look at those). A local with the same name as
+  that global counts as it.
+- A struct is made as a whole: setting one field of a variable without a value is an error.
 - A nullable result has to be checked before it is used, also where the current compiler lets it go.
 - Taking a lock that this task already holds is an error.
 - A task can't leave the `async` block that waits for it.

@@ -1,0 +1,7 @@
+import System
+var names = List<string>()
+func show = (List<string> items) { if items.length > 0 { view first = items.at(0)
+ names.clear()
+ Console.write_line(first) } }
+pub func main = () { names.push("a\{1}")
+ show(names) }

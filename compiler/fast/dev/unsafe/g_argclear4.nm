@@ -1,0 +1,9 @@
+import System
+mv struct S { mv names = List<string>()
+ func show = (self) { for n of self.names { wipe()
+ Console.write_line("\{n}") } } }
+var s = S()
+func wipe = () { s.names.clear() }
+pub func main = () { s.names.push("a\{1}")
+ s.names.push("a\{2}")
+ s.show() }

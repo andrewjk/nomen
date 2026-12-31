@@ -146,6 +146,25 @@ func find_changes = () {
 			}
 		}
 	}
+	note_ends(functions)
+}
+
+/** What `#destroy` functions change: that can happen wherever a value ends. **/
+var end_bits = Vec()
+/** For a call that isn't one: a value ends. **/
+pub const AT_END = -1
+
+func note_ends = (int functions) {
+	end_bits.fill_to(row_size)
+	var decl = 1
+	while decl < functions; decl += 1 {
+		if d_kind.at(decl) == D_FUNC && d_name.at(decl) == K_destroy && (d_flags.at(decl) & DF_LIBRARY) == 0 {
+			var k = 0
+			while k < row_size; k += 1 {
+				end_bits.set(k, end_bits.at(k) | change_bits.at(row_of.at(decl) * row_size + k))
+			}
+		}
+	}
 }
 
 func join_changes = (int from, int to) {
@@ -229,12 +248,18 @@ func find_groups = (int functions) {
 	}
 }
 
+var detach_name = -1
+
 func scan_function = (int decl) {
+	if detach_name < 0 {
+		detach_name = name_of("detach")
+	}
 	const from = value_of(d_tok.at(decl)) + 1
 	const end = if kind_of(from) == T_FAT -> skip_to_decl(from + 1) else -> value_of(from)
 	const file = d_file.at(decl)
 	// (What `main` does while no task runs can't be in the way of one.)
-	const is_main = d_parent.at(decl) == 0 && d_name.at(decl) == K_main && !detaches(from, end)
+	const is_main = d_parent.at(decl) == 0 && d_name.at(decl) == K_main
+	const free_to = if is_main -> before_tasks(from, end) else -> from
 	var async_to = 0
 	var i = from
 	while i < end; i += 1 {
@@ -242,6 +267,9 @@ func scan_function = (int decl) {
 			continue
 		}
 		const name = value_of(i)
+		if name == detach_name {
+			has_tasks = true
+		}
 		if name == K_async {
 			has_tasks = true
 			var open_at = i + 1
@@ -288,7 +316,7 @@ func scan_function = (int decl) {
 					note_call(start, decl)
 				}
 			}
-			case first_place.at(what) != 0 && (!is_main || i < async_to) && is_change(i) {
+			case first_place.at(what) != 0 && (!is_main || i < async_to || i >= free_to) && is_change(i) && !is_param_name(d_tok.at(decl), name) {
 				const has_field = kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME && kind_of(i + 3) != T_LPAREN
 				found_in.push(decl)
 				found_place.push(place_of(what, if has_field -> value_of(i + 2) else -> 0))
@@ -297,15 +325,50 @@ func scan_function = (int decl) {
 	}
 }
 
-func detaches = (int from, int end, out bool) {
-	const name = name_of("detach")
-	var i = from
+/** Whether a name is a parameter's in a function whose parameters start at `from`. **/
+func is_param_name = (int from, int name, out bool) {
+	var i = from + 1
+	const end = value_of(from)
+	// (Not in what follows its name: a rule or a value.)
+	var is_after = false
 	while i < end; i += 1 {
-		if kind_of(i) == T_NAME && value_of(i) == name {
-			return true
+		switch {
+			case kind_of(i) == T_LPAREN || kind_of(i) == T_LBRACE {
+				i = skip_one(i) - 1
+			}
+			case kind_of(i) == T_COLON || kind_of(i) == T_SET {
+				is_after = true
+			}
+			case kind_of(i) == T_COMMA {
+				is_after = false
+			}
+			case _ {
+				const next = kind_of(i + 1)
+				if !is_after && kind_of(i) == T_NAME && value_of(i) == name && (next == T_COMMA || next == T_RPAREN || next == T_SET || next == T_COLON || next == T_LBRACE) {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+/** Up to where no task that is detached here can be running: to the first of them, or the loop that it is in. **/
+func before_tasks = (int from, int end, out int) {
+	var loop_at = end
+	var i = from
+	while i < end; i += 1 {
+		if kind_of(i) != T_NAME {
+			continue
+		}
+		if loop_at == end && (value_of(i) == K_while || value_of(i) == K_for) {
+			loop_at = i
+		}
+		if value_of(i) == detach_name {
+			return if loop_at < i -> loop_at else -> i
+		}
+	}
+	return end
 }
 
 func note_call = (int callee, int by) {
@@ -354,12 +417,12 @@ pub func changes_global = (int callee, int global, int field, out bool) {
 	if global >= first_place.length || (callee + 1) * row_size > change_bits.length {
 		return false
 	}
-	const from = (if callee < row_of.length -> row_of.at(callee) else -> callee) * row_size
-	const all = callee == 0 || has_tasks && (is_waiting(callee) || (change_bits.at(from) & 1) == 1)
+	const from = (if callee >= 0 && callee < row_of.length -> row_of.at(callee) else -> 0) * row_size
+	const all = callee == 0 || callee > 0 && has_tasks && (is_waiting(callee) || (change_bits.at(from) & 1) == 1)
 	var i = first_place.at(global)
 	while i != 0; i = place_next.at(i) {
 		if field == 0 || place_field.at(i) == 0 || place_field.at(i) == field {
-			const bits = if all -> any_bits.at(i / 31) else -> change_bits.at(from + i / 31)
+			const bits = end_bits.at(i / 31) | (if all -> any_bits.at(i / 31) else -> (if callee < 0 -> 0 else -> change_bits.at(from + i / 31)))
 			if ((bits >> (i % 31)) & 1) == 1 {
 				return true
 			}

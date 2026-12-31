@@ -1,0 +1,8 @@
+import System
+struct P { var int m
+ var int n }
+func g = (P p, out int) => p.n
+func f = (out int) { var P p
+ p.m = 4
+ return g(p) }
+pub func main = () { Console.write("\{f()}") }

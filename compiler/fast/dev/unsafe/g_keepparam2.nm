@@ -1,0 +1,8 @@
+import System
+struct Line { var view string text }
+var kept = Line("lit")
+func f = (view string l) { kept.text = l }
+pub func main = () { if true { const s = "text\{1}"
+ f(s) }
+ const z = "text\{2}"
+ Console.write("\{kept.text}") }

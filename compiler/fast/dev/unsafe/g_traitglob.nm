@@ -1,0 +1,8 @@
+import System
+trait Pet { func say = (self, List<string> x) }
+mv struct Dog: Pet { pub func say = (self, List<string> x) { for n of x { names.clear()
+ Console.write("\{n}") } } }
+var names = List<string>()
+func run = (Pet p) { p.say(names) }
+pub func main = () { names.push("a\{1}")
+ run(Dog()) }

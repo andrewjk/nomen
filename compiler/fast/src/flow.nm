@@ -456,7 +456,7 @@ func keep_lenders = (int base, string to) {
 	while lender.length > base {
 		const from = lender.pop()
 		const field = lender_field.pop()
-		if from < l_name.length && first_edge.at(from) == 0 && l_name.at(from) != 0 && owns(l_type.at(from)) {
+		if from < l_name.length && first_edge.at(from) == 0 && l_name.at(from) != 0 && (owns(l_type.at(from)) || (l_flags.at(from) & LF_PARAM) != 0 && has_view(l_type.at(from))) {
 			report(borrow_tok, "\{to} would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it")
 		}
 	}
@@ -677,8 +677,16 @@ func global_mark = (int decl, out int) {
 	return mark_
 }
 
+/** What a closure that is given to a call changes: globals, and what it calls. **/
+var lambda_level = 0
+var closure_changes = Vec()
+var closure_calls = Vec()
+
 /** What is borrowed from globals that a call can change doesn't hold any more. **/
 func change_globals = (int callee) {
+	if lambda_level > 0 {
+		closure_calls.push(callee)
+	}
 	var i = 0
 	while i < mf_local.length; i += 1 {
 		if mf_field.at(i) != GLOBAL_LOAN || mf_local.at(i) > 0 - (1 << 28) {
@@ -925,6 +933,9 @@ func change_place = (int n, int effects) {
 		const kind = n_kind.at(i)
 		if kind == N_NAME {
 			if n_x.at(i) == R_GLOBAL && (d_flags.at(n_d.at(i)) & (DF_CONST | DF_LIBRARY)) == 0 {
+				if lambda_level > 0 {
+					closure_changes.push(n_d.at(i))
+				}
 				change(global_mark(n_d.at(i)), if effects > 0 -> 0 else -> field, inside)
 				return
 			}
@@ -1338,7 +1349,16 @@ func leave = (int from) {
 		check_unended(from, -1, "it goes out of scope")
 	}
 	while declared_here.length > from {
-		change(declared_here.pop(), 0, false)
+		const local = declared_here.pop()
+		change(local, 0, false)
+		end_value(if local < l_type.length -> l_type.at(local) else -> 0)
+	}
+}
+
+/** A value can end here, and its `#destroy` change globals. **/
+func end_value = (int type_) {
+	if mf_local.length > 0 && type_ > 0 && type_ != TY_STRING && owns(type_) && !is_trusted() {
+		change_globals(AT_END)
 	}
 }
 
@@ -1468,6 +1488,9 @@ func check_stays = (int value, int to) {
 }
 
 func walk_assign = (int n) {
+	if n_a.at(n) >= 0 {
+		end_value(n_type.at(n_a.at(n)))
+	}
 	const left = n_a.at(n)
 	const right = n_b.at(n)
 	if n_d.at(n) != -1 && n_x.at(n) == 0 {
@@ -1539,7 +1562,7 @@ func walk_assign = (int n) {
 			set_bits(local, had)
 		}
 		if (had & V_UNSET) != 0 {
-			// (Its fields can be set one by one.)
+			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' has no value yet, and setting one field leaves the others without: make it with '\{type_text(l_type.at(local))}(…)'")
 			set_bits(local, had & (V_MOVED | V_STALE))
 		}
 	}
@@ -1755,11 +1778,94 @@ func check_ends = (int n) {
 	}
 }
 
+/** The global that a value is in, when a call is given that place and not a copy, or 0. **/
+func global_behind = (int n, out int) {
+	var i = n
+	while true {
+		const kind = n_kind.at(i)
+		switch {
+			case kind == N_FIELD || kind == N_INDEX || kind == N_AS || kind == N_IN {
+				i = n_a.at(i)
+			}
+			case kind == N_CALL && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && fi_lends.at(n_d.at(i)) != 0 && n_c.at(i) > 0 && args.at(n_b.at(i)) >= 0 {
+				i = args.at(n_b.at(i))
+			}
+			case _ {
+				break
+			}
+		}
+	}
+	return if n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL && (d_flags.at(n_d.at(i)) & (DF_CONST | DF_LIBRARY)) == 0 -> n_d.at(i) else -> 0
+}
+
+/** Whether what a call runs can change a global: the function itself, or a closure that it is given. **/
+func call_changes = (int n, int decl, bool is_library, int calls_from, int changes_from, int global, int field, out bool) {
+	if !is_library || is_waiting(decl) {
+		if changes_global(decl, global, field) {
+			return true
+		}
+	}
+	var i = changes_from
+	while i < closure_changes.length; i += 1 {
+		if closure_changes.at(i) == global {
+			return true
+		}
+	}
+	i = calls_from
+	while i < closure_calls.length; i += 1 {
+		if changes_global(closure_calls.at(i), global, field) {
+			return true
+		}
+	}
+	return false
+}
+
+/** What a call is lent of a global has to stay as it is while it runs. **/
+func check_lent_globals = (int n, int decl, int params, int from, int calls_from, int changes_from) {
+	const is_library = decl != 0 && (d_flags.at(decl) & DF_LIBRARY) != 0
+	if is_library && closure_calls.length == calls_from && closure_changes.length == changes_from && !is_waiting(decl) {
+		return
+	}
+	var i = from
+	while i < n_c.at(n); i += 1 {
+		const arg = args.at(n_b.at(n) + i)
+		if arg < 0 {
+			continue
+		}
+		const how = if params >= 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_LOAN)
+		const type_ = n_type.at(arg)
+		if how == BY_MOVE || is_shared(type_) || (how != BY_REF && is_scalar(type_) && !can_borrow(type_)) {
+			continue
+		}
+		var global = global_behind(arg)
+		var is_bad = global != 0 && !is_shared(g_type.at(global)) && call_changes(n, decl, is_library, calls_from, changes_from, global, part_of(arg))
+		if global == 0 && can_borrow(type_) {
+			const base = lender.length
+			find_lenders(arg)
+			while lender.length > base {
+				const mark_ = lender.pop() - l_name.length
+				const field = lender_field.pop()
+				if mark_ < 0 || is_bad || mf_field.at(mark_) != GLOBAL_LOAN || mf_local.at(mark_) > 0 - (1 << 28) {
+					continue
+				}
+				global = 0 - (1 << 28) - mf_local.at(mark_)
+				is_bad = !is_shared(g_type.at(global)) && call_changes(n, decl, is_library, calls_from, changes_from, global, field)
+			}
+			shows_new = false
+		}
+		if is_bad {
+			report(n_tok.at(arg), "This is a part of '\{name_text(d_name.at(global))}', which can change while \{if decl == 0 -> "this call" else -> "'\{name_text(d_name.at(decl))}'"} has it: give it a copy, or use only one of the two there")
+		}
+	}
+}
+
 func walk_call = (int n) {
 	if n_x.at(n) == C_SPAWN {
 		walk_spawn(n)
 		return
 	}
+	const calls_from = closure_calls.length
+	const changes_from = closure_changes.length
 	check_locks(n)
 	if ends_self {
 		check_ends(n)
@@ -1802,6 +1908,16 @@ func walk_call = (int n) {
 	}
 	if opens && inst != 0 && count > 0 && args.at(first) >= 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 && is_list_of(n_type.at(args.at(first)), K_List) && must_end(n_type.at(args.at(first))) && !keeps_all(d_name.at(fi_decl.at(inst))) {
 		report(n_tok.at(n), "'\{name_text(d_name.at(fi_decl.at(inst)))}' could drop a \{type_text(arg_of(n_type.at(args.at(first)), 0))} that isn't finished: take them out with 'pop', 'remove_at' or a 'for mv' loop")
+	}
+	if count > 0 && !is_trusted() && n_x.at(n) != C_COPY && (n_x.at(n) == C_VALUE || inst != 0 && fi_decl.at(inst) != 0) {
+		check_lent_globals(n, if n_x.at(n) == C_FUNC || n_x.at(n) == C_INIT -> fi_decl.at(inst) else -> 0, if inst != 0 -> params else -> -1, from, calls_from, changes_from)
+	}
+	if lambda_level == 0 {
+		closure_calls.cut(calls_from)
+		closure_changes.cut(changes_from)
+	}
+	if n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT || (inst != 0 && count > 0 && args.at(first) >= 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 && p_how.at(params) == BY_REF) {
+		end_value(if n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT -> n_type.at(n) else -> n_type.at(args.at(first)))
 	}
 	if inst != 0 && fi_decl.at(inst) != 0 && mf_local.length > 0 && is_waiting(fi_decl.at(inst)) {
 		change_globals(fi_decl.at(inst))
@@ -2364,7 +2480,9 @@ func walk_lambda = (int n) {
 			}
 		}
 	}
+	lambda_level += 1
 	walk_body(n_b.at(n), n_c.at(n), n_x.at(n) != 0)
+	lambda_level -= 1
 	open_own.cut(own_from)
 	own_from = was_own
 	in_closure = was_closure

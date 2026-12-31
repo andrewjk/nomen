@@ -1,0 +1,11 @@
+import System
+mv struct Tab { var int visits = 0 }
+mv enum Pane { case tab(Tab tab)
+ case count(int n) }
+pub func main = () { var panes = [Pane.tab(Tab()), Pane.count(1)]
+ match panes.at(0) { case .tab(tab) { tab.visits += 1 }
+ case .count(n) { n += 1 } }
+ match panes.at(1) { case .tab(tab) { tab.visits += 1 }
+ case .count(n) { n += 1 } }
+ match panes.at(0) { case .tab(tab) { Console.write("\{tab.visits}") }
+ case .count(n) { Console.write("\{n}") } } }

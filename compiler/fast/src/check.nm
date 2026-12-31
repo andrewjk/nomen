@@ -625,7 +625,7 @@ func check_decl = (int n) {
 	n_type.set(n, type_)
 	check_name_of(n_tok.at(n), n_b.at(n))
 	check_not_here(n_tok.at(n), n_b.at(n))
-	const local = add_local(n_b.at(n), if ruled(declared_full) != 0 -> declared_full else -> type_, word, 0)
+	const local = add_local(n_b.at(n), if ruled(declared_full) != 0 -> declared_full else -> type_, word, if word == K_view && !says_var(n_tok.at(n)) -> LF_CONST else -> 0)
 	n_d.set(n, local)
 	if is_whole_ {
 		l_flags.set(local, l_flags.at(local) | LF_WHOLE)
@@ -880,6 +880,13 @@ func check_for_items = (int n, int type_, int word) {
 
 /** A name of a loop or pattern: it has its value, so without `ref` or `var` it can't get another. **/
 func add_bound = (int name, int type_, int word, out int) => add_local(name, type_, word, if word == K_const -> LF_CONST else -> 0)
+
+/** Whether a view that is declared at a token (its name) is a `var view`: another can be put in it. **/
+func says_var = (int tok, out bool) {
+	var i = tok - 1
+	while i > 0 && !(kind_of(i) == T_NAME && value_of(i) == K_view); i -= 1 {}
+	return kind_of(i - 1) == T_NAME && value_of(i - 1) == K_var
+}
 
 func bind_item = (int n, int type_, int word) {
 	const name = n_a.at(n)
@@ -1191,11 +1198,20 @@ func check_inner_pattern = (int n, int type_) {
 		if n_kind.at(value) == N_NAME && n_b.at(value) == -1 {
 			n_x.set(n, 1)
 			n_type.set(n, bare(type_))
-			n_d.set(n, add_local(n_a.at(value), type_, K_const, if match_is_fixed -> LF_CONST else -> 0))
+			n_d.set(n, add_local(n_a.at(value), type_, K_const, if match_is_fixed && !(is_scalar(bare(type_)) && !owns(bare(type_))) -> LF_CONST else -> 0))
 			return
 		}
 	}
 	check_pattern(n, bare(type_))
+}
+
+/** Whether a value is what a call lends, like `xs.at(0)`. **/
+func is_lent_element = (int n, out bool) {
+	var i = n
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	return n_kind.at(i) == N_CALL && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && fi_lends.at(n_d.at(i)) != 0
 }
 
 /** Whether what is matched can't be changed: then its parts can't be either. **/
@@ -1227,7 +1243,8 @@ func check_match = (int n, int want, bool is_value) {
 	}
 	n_a.set(n, subject)
 	const type_ = n_type.at(subject)
-	const is_lent = is_fixed_place(subject)
+	// (An element is matched as a copy.)
+	const is_lent = is_fixed_place(subject) || !is_trusted() && is_lent_element(subject)
 	var made = want
 	var i = n_b.at(n)
 	while i >= 0; i = n_next.at(i) {
@@ -2703,6 +2720,9 @@ func change_fault = (int n, out string) {
 	const name = name_text(l_name.at(local)).copy()
 	if l_depth.at(local) != depth && owns(l_type.at(local)) && !is_box(not_null(l_type.at(local))) {
 		return "A closure has its own '\{name}', so changing it here is lost: give it to the closure with 'ref'"
+	}
+	if l_word.at(local) == K_view && (flags & LF_CONST) != 0 && i == n && is_assigned {
+		return "'\{name}' is a const: it can't be assigned to, unless it is declared with 'var view'"
 	}
 	if (flags & LF_FIXED) != 0 {
 		return "'\{name}' is a part of something that can't be changed here: a const, or a parameter without 'ref'"
