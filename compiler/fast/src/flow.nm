@@ -260,6 +260,17 @@ func add_edge = (int from, int field, int to, int is_loop) {
 }
 
 /** Note that a variable borrows from what is on `lender` above `base`, and take that off. **/
+/** What a global or a channel is given has to stay: not borrow from a variable here. **/
+func keep_lenders = (int base, string to) {
+	while lender.length > base {
+		const from = lender.pop()
+		const field = lender_field.pop()
+		if from < l_name.length && first_edge.at(from) == 0 && l_name.at(from) != 0 && owns(l_type.at(from)) {
+			report(borrow_tok, "\{to} would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it")
+		}
+	}
+}
+
 /** The statement or call that is walked now, for errors. **/
 var borrow_tok = 0
 
@@ -1004,6 +1015,10 @@ func walk_assign = (int n) {
 		borrow_tok = n_tok.at(n)
 		borrow_from(at, base, 0)
 	} else {
+		borrow_tok = n_tok.at(n)
+		if global_of(left) != 0 {
+			keep_lenders(base, "'\{name_text(d_name.at(global_of(left)))}'")
+		}
 		cut_lenders(base)
 	}
 	walk_guard(n)
@@ -1205,6 +1220,18 @@ func walk_call = (int n) {
 			}
 		}
 	}
+	if inst != 0 && count > 1 && args.at(first) >= 0 && is_shared(n_type.at(args.at(first))) && has_view(n_type.at(args.at(first))) {
+		// (Another task may have it for longer.)
+		const base = lender.length
+		i = 1
+		while i < count; i += 1 {
+			if args.at(first + i) >= 0 && has_view(n_type.at(args.at(first + i))) {
+				find_lenders(args.at(first + i))
+			}
+		}
+		borrow_tok = n_tok.at(n)
+		keep_lenders(base, "This")
+	}
 	i = from
 	while i < count; i += 1 {
 		const arg = args.at(first + i)
@@ -1250,6 +1277,10 @@ func walk_call = (int n) {
 				borrow_tok = n_tok.at(n)
 				borrow_from(at, base, 0)
 			} else {
+				borrow_tok = n_tok.at(n)
+				if global_of(arg) != 0 {
+					keep_lenders(base, "'\{name_text(d_name.at(global_of(arg)))}'")
+				}
 				cut_lenders(base)
 			}
 		}
