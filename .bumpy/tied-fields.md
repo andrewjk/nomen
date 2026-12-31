@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Fix: writing a field checks the constraints of the fields that name it (`hi: hi >= lo`)

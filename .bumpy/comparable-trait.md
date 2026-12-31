@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Feat: `Comparable`, a bound met by every type that `<` orders
