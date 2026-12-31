@@ -567,7 +567,7 @@ func check_decl = (int n) {
 	var type_ = declared
 	var is_whole_ = false
 	if n_a.at(n) >= 0 {
-		const want = if word == K_view && declared != 0 && declared != TY_TEXT && ty_kind.at(declared) != TK_VIEW -> view_of(declared) else -> declared
+		const want = if word == K_view && declared != 0 -> as_view(declared) else -> declared
 		const was_own = own_name
 		if word == K_const && n_kind.at(n_a.at(n)) == N_LAMBDA {
 			own_name = n_b.at(n)
@@ -576,7 +576,7 @@ func check_decl = (int n) {
 		}
 		var value = check(n_a.at(n), want)
 		own_name = was_own
-		if word == K_view && want == 0 {
+		if word == K_view && (want == 0 || want == TY_TEXT && n_type.at(value) == TY_STRING) {
 			// `view s = name`: a string as text, an array as a view.
 			const has = n_type.at(value)
 			if has == TY_STRING {
@@ -880,6 +880,15 @@ func check_for_items = (int n, int type_, int word) {
 
 /** A name of a loop or pattern: it has its value, so without `ref` or `var` it can't get another. **/
 func add_bound = (int name, int type_, int word, out int) => add_local(name, type_, word, if word == K_const -> LF_CONST else -> 0)
+
+/** The type of a `view string s`, whose type says only `string`. **/
+func as_view = (int type_, out int) {
+	return switch {
+		case type_ == TY_TEXT || ty_kind.at(type_) == TK_VIEW -> type_
+		case is_nullable(type_) -> nullable(as_view(ty_a.at(type_)))
+		case _ -> view_of(type_)
+	}
+}
 
 /** Whether a view that is declared at a token (its name) is a `var view`: another can be put in it. **/
 func says_var = (int tok, out bool) {

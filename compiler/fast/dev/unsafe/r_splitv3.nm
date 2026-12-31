@@ -1,0 +1,8 @@
+import System
+struct Split { var view string rest
+ func next = (ref self, out view string) => self.rest.slice(0, 0) }
+pub func main = () { var csv = "ann\{3}"
+ var f = Split(csv)
+ const last = f.next()
+ csv = "b\{1}"
+ Console.write("\{last}") }

@@ -805,6 +805,15 @@ func find_lenders = (int n) {
 					if viewing && owns(n_type.at(arg)) && is_new(arg) && n_kind.at(arg) != N_MV && p_keeps(n, i) {
 						shows_new = true
 					}
+					const local = if type_ == TY_TEXT && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && !owns(n_type.at(arg)) && (n_x.at(n) != C_FUNC && n_x.at(n) != C_TRAIT || fi_lends.at(n_d.at(n)) == 0) -> n_d.at(arg) else -> -1
+					if local >= 0 && first_edge.at(local) != 0 {
+						// (It has no text of its own: this shows what that shows.)
+						var k = first_edge.at(local)
+						while k != 0; k = e_next.at(k) {
+							push_lender(e_to.at(k), e_field.at(k))
+						}
+						continue
+					}
 					find_lenders(arg)
 				}
 			}
