@@ -387,10 +387,25 @@ pub func check_make = (int n, int type_, int first, out int) {
 	if init != 0 && ty_kind.at(type_) == TK_STRUCT {
 		const object = node(N_NULL, n_tok.at(n), 0, 0, 0)
 		n_type.set(object, type_)
-		const was_kind = n_kind.at(n)
 		n_kind.set(n, N_CALL)
 		const made = call_decl(n, init, type_, 0, object, first)
-		n_x.set(n, C_INIT)
+		n_x.set(made, C_INIT)
+		// The fields start with their own values.
+		lay_out(type_)
+		const base = bound.length
+		const context = type_context(type_)
+		var i = 0
+		while i < ty_count.at(type_); i += 1 {
+			const field = ty_first.at(type_) + i
+			const value = fd_value.at(f_decl.at(field))
+			bound.push(if value >= 0 -> default_node(value, context, f_type.at(field)) else -> -1)
+		}
+		n_a.set(n, args.length)
+		i = base
+		while i < bound.length; i += 1 {
+			args.push(bound.at(i))
+		}
+		bound.cut(base)
 		n_type.set(n, type_)
 		return n
 	}
@@ -593,6 +608,35 @@ func check_slot_call = (int n, int name, int first, out int) {
 	return n
 }
 
+func in_library = (out bool) => is_library_ns(file_ns.at(cx_file.at(cx)))
+
+/** A single instruction, or a value from its parts. **/
+func check_asm_call = (int n, int name, int first, out int) {
+	const one = check(n_a.at(first), 0)
+	const second = n_next.at(first)
+	const two = if second >= 0 -> check(n_a.at(second), 0) else -> -1
+	const elem = if ty_kind.at(n_type.at(one)) == TK_PTR -> ty_a.at(n_type.at(one)) else -> 0
+	n_x.set(n, C_ASM)
+	n_d.set(n, name)
+	n_b.set(n, args.length)
+	n_c.set(n, if two >= 0 -> 2 else -> 1)
+	args.push(one)
+	if two >= 0 {
+		args.push(two)
+	}
+	n_type.set(n, match name {
+		case K_slot_place -> n_type.at(one)
+		case K_asm_clz, K_asm_ctz -> TY_INT
+		case K_asm_umulh, K_asm_bits -> TY_UINT
+		case K_asm_sqrt, K_asm_float -> TY_FLOAT
+		case K_asm_text -> TY_STRING
+		case K_asm_view -> view_of(elem)
+		case K_asm_array -> array_of(elem)
+		case _ -> TY_BOOL
+	})
+	return n
+}
+
 /** Call a function value. **/
 func call_value = (int n, int callee, int first, out int) {
 	const list = ty_a.at(n_type.at(callee))
@@ -648,7 +692,10 @@ pub func check_call = (int n, int want, out int) {
 		}
 		case kind == N_NAME {
 			const name = n_a.at(callee)
-			if name >= K_slot_take && name <= K_slot_ref && (d_flags.at(cx_decl.at(cx)) & DF_LIBRARY) != 0 {
+			if name >= K_slot_place && name <= K_asm_static && in_library() {
+				return check_asm_call(n, name, first)
+			}
+			if name >= K_slot_take && name <= K_slot_ref && in_library() {
 				return check_slot_call(n, name, first)
 			}
 			if name == K_Array && n_b.at(callee) == -1 {
@@ -734,12 +781,15 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		}
 		return call_decl(n, decl, method_owner(type_), list, -1, first)
 	}
-	object = open_up(object, name)
+	object = open_up(object, name, true)
 	const type_ = n_type.at(object)
 	if type_ == 0 {
 		return n
 	}
-	const decl = find_method(type_, name)
+	var decl = find_method(type_, name)
+	if decl == 0 && name >= K_eq && name <= K_cmp || (decl == 0 && name >= K_add && name <= K_ne) {
+		decl = find_method(type_, name_of("op_\{name_text(name)}"))
+	}
 	if name == K_copy && first < 0 && (decl == 0 || type_ == TY_STRING || type_ == TY_TEXT) {
 		n_x.set(n, C_COPY)
 		n_b.set(n, args.length)

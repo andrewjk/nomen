@@ -1,0 +1,218 @@
+// What the compiler in `compiler/fast` calls for things that the language itself does.
+
+foreign func memchr = (uint64 address, int value, int bytes, out uint64)
+foreign func strlen = (uint64 address, out int)
+foreign func malloc_size = (uint64 address, out int)
+foreign func fwrite = (uint64 data, int size, int count, uint64 stream, out int)
+foreign func fflush = (uint64 stream, out int)
+foreign func exit = (int code)
+foreign func isatty = (int fd, out int)
+foreign func __stdoutp = (out uint64)
+foreign func __stderrp = (out uint64)
+foreign func __udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out uint64)
+foreign func posix_spawn_file_actions_addinherit_np = (uint64 actions, int32 fd, out int)
+foreign func posix_spawn_file_actions_addchdir_np = (uint64 actions, string path, out int)
+
+internal func fast_malloc = (int bytes, out uint64) => malloc(bytes)
+internal func fast_realloc = (uint64 address, int bytes, out uint64) => realloc(address, bytes)
+internal func fast_memcpy = (uint64 dst, uint64 src, int bytes, out uint64) => memcpy(dst, src, bytes)
+internal func fast_memcmp = (uint64 a, uint64 b, int bytes, out int32) => memcmp(a, b, bytes)
+internal func fast_memchr = (uint64 a, int value, int bytes, out uint64) => memchr(a, value, bytes)
+internal func fast_udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out uint64) => __udivti3(low, high, by, by_high)
+internal func fast_inherit = (uint64 actions, int32 fd, out int) => posix_spawn_file_actions_addinherit_np(actions, fd)
+internal func fast_chdir = (uint64 actions, string path, out int) => posix_spawn_file_actions_addchdir_np(actions, path)
+
+/** How many characters a number is as text. **/
+internal func fast_digits = (int n, out int) {
+	var count = if n < 0 -> 2 else -> 1
+	var left = if n < 0 -> (0 - n) as uint64 else -> n as uint64
+	while left >= 10 {
+		left = left / 10
+		count += 1
+	}
+	return count
+}
+
+internal func fast_put_int = (uint64 to, int n, int count) {
+	const chars = to as ptr uint8
+	var left = if n < 0 -> (0 - n) as uint64 else -> n as uint64
+	var at = count - 1
+	while true {
+		const rest = left / 10
+		chars[at] = (48 + (left - rest * 10)) as uint8
+		left = rest
+		at -= 1
+		if left == 0 {
+			break
+		}
+	}
+	if n < 0 {
+		chars[0] = 45
+	}
+}
+
+internal func fast_int_text = (int n, out string) {
+	const count = fast_digits(n)
+	const to = malloc(count + 1)
+	fast_put_int(to, n, count)
+	(to as ptr uint8)[count] = 0
+	return asm_text(to, count)
+}
+
+/** How long the parts of a string will be: each is where its text is and its length, or a number and -1,
+or a character and -2. **/
+func parts_length = (ptr int parts, int count, out int) {
+	var total = 0
+	var i = 0
+	while i < count; i += 1 {
+		const length = parts[i * 2 + 1]
+		switch {
+			case length >= 0 {
+				total += length
+			}
+			case length == -1 {
+				total += fast_digits(parts[i * 2])
+			}
+			case _ {
+				total += 1
+			}
+		}
+	}
+	return total
+}
+
+func put_parts = (uint64 start, ptr int parts, int count) {
+	var to = start
+	var i = 0
+	while i < count; i += 1 {
+		const length = parts[i * 2 + 1]
+		switch {
+			case length >= 0 {
+				memcpy(to, parts[i * 2] as uint64, length)
+				to += length as uint64
+			}
+			case length == -1 {
+				const digits = fast_digits(parts[i * 2])
+				fast_put_int(to, parts[i * 2], digits)
+				to += digits as uint64
+			}
+			case _ {
+				(to as ptr uint8)[0] = parts[i * 2] as uint8
+				to += 1
+			}
+		}
+	}
+	(to as ptr uint8)[0] = 0
+}
+
+internal func fast_join = (ptr int parts, int count, out string) {
+	const total = parts_length(parts, count)
+	const to = malloc(total + 1)
+	put_parts(to, parts, count)
+	return asm_text(to, total)
+}
+
+/** Add parts to the end of the string at `target`. **/
+internal func fast_append = (ptr int target, ptr int parts, int count) {
+	const old = target[0] as uint64
+	const had = target[1]
+	const more = parts_length(parts, count)
+	if more == 0 {
+		return
+	}
+	const total = had + more
+	if old == 0 || asm_static(old) {
+		const to = malloc(if had == 0 -> total + 1 else -> total * 2 + 1)
+		memcpy(to, old, had)
+		put_parts(to + had as uint64, parts, count)
+		target[0] = to as int
+		target[1] = total
+		return
+	}
+	var is_inside = false
+	var i = 0
+	while i < count; i += 1 {
+		const at = parts[i * 2] as uint64
+		if parts[i * 2 + 1] > 0 && at >= old && at <= old + had as uint64 {
+			is_inside = true
+		}
+	}
+	if is_inside {
+		const to = malloc(total + 1)
+		memcpy(to, old, had)
+		put_parts(to + had as uint64, parts, count)
+		free(old)
+		target[0] = to as int
+		target[1] = total
+		return
+	}
+	var at = old
+	if total + 1 > malloc_size(old) {
+		at = realloc(old, total + total / 2 + 1)
+		target[0] = at as int
+	}
+	put_parts(at + had as uint64, parts, count)
+	target[1] = total
+}
+
+internal func fast_join_two = (string a, string b, out string) {
+	const total = a.length + b.length
+	const to = malloc(total + 1)
+	memcpy(to, (a as ptr uint8) as uint64, a.length)
+	memcpy(to + a.length as uint64, (b as ptr uint8) as uint64, b.length)
+	(to as ptr uint8)[total] = 0
+	return asm_text(to, total)
+}
+
+internal func fast_copy_text = (string a, out string) {
+	const from = (a as ptr uint8) as uint64
+	if a.length == 0 {
+		return ""
+	}
+	const to = malloc(a.length + 1)
+	memcpy(to, from, a.length)
+	(to as ptr uint8)[a.length] = 0
+	return asm_text(to, a.length)
+}
+
+internal func fast_same = (string a, string b, out bool) {
+	if a.length != b.length {
+		return false
+	}
+	return memcmp((a as ptr uint8) as uint64, (b as ptr uint8) as uint64, a.length) == 0
+}
+
+internal func fast_write = (string text) {
+	fwrite((text as ptr uint8) as uint64, 1, text.length, __stdoutp())
+}
+
+internal func fast_panic = (string message, string file, int line) {
+	fflush(0)
+	const all = "\{message}\n  at \{file}:\{line}\n"
+	fwrite((all as ptr uint8) as uint64, 1, all.length, __stderrp())
+	exit(1)
+}
+
+func text_at = (uint64 address, out string) {
+	const count = if address == 0 -> 0 else -> strlen(address)
+	const to = malloc(count + 1)
+	memcpy(to, address, count)
+	(to as ptr uint8)[count] = 0
+	return asm_text(to, count)
+}
+
+/** What `main` is given. **/
+internal func fast_init = (int count, uint64 values, out Init) {
+	const from = values as ptr uint64
+	const all = malloc(count * 16)
+	const few = malloc(16 * 16)
+	var i = 0
+	while i < count; i += 1 {
+		slot_put(all as ptr string, i, text_at(from[i]))
+	}
+	i = 0
+	while i < 16; i += 1 {
+		slot_put(few as ptr string, i, if i < count -> text_at(from[i]) else -> "")
+	}
+	return Init(argc = count, args = asm_array(few as ptr string, 16), argv = asm_array(all as ptr string, count), is_tty = isatty(1) != 0)
+}

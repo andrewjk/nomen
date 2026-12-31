@@ -1,32 +1,217 @@
 import System
 
+// nomenf <core folder> <main.nm> [-o <program>] [--times] [--names] [--copies]
+
+/** Where each function's uses start and end in `use_what`. **/
+var uses_from = Vec()
+var uses_to = Vec()
+
+func note_uses = (int inst, int from) {
+	uses_from.fill_to(inst + 1)
+	uses_to.fill_to(inst + 1)
+	uses_from.set(inst, from)
+	uses_to.set(inst, use_what.length)
+}
+
+/** The function that gives each global its value. **/
+var g_inst = Vec()
+var is_seen = Vec()
+var g_seen = Vec()
+/** Globals whose values are worked out when the program starts, in order. **/
+var in_order = Vec()
+
+func compile_function = (int inst) {
+	clear_nodes()
+	clear_locals()
+	mark += 1
+	const body = check_body(inst)
+	if error_count == 0 {
+		write_body(inst, body)
+	}
+}
+
+func compile_global = (int decl) {
+	clear_nodes()
+	clear_locals()
+	mark += 1
+	const field = d_first.at(decl)
+	cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+	p = fd_value.at(field)
+	const value = check_as(parse_expression(), g_type.at(decl))
+	const inst = push_inst(0, decl, G_GLOBAL)
+	g_inst.set(decl, inst)
+	const from = use_what.length
+	if error_count == 0 {
+		write_global(inst, decl, value)
+	}
+	note_uses(inst, from)
+}
+
+func visit = (int inst) {
+	is_seen.fill_to(inst + 1)
+	if is_seen.at(inst) != 0 || inst >= uses_from.length {
+		return
+	}
+	is_seen.set(inst, 1)
+	var i = uses_from.at(inst)
+	while i < uses_to.at(inst); i += 1 {
+		const what = use_what.at(i)
+		if what > 0 {
+			visit(what)
+		} else {
+			visit_global(0 - what)
+		}
+	}
+}
+
+func visit_global = (int decl) {
+	if g_seen.at(decl) != 0 {
+		return
+	}
+	g_seen.set(decl, 1)
+	if g_inst.at(decl) != 0 {
+		visit(g_inst.at(decl))
+		in_order.push(decl)
+	}
+}
+
+func runtime = (string name, out int) {
+	const decl = find_in(NS_SYSTEM, name_of(name))
+	if decl == 0 {
+		error_plain("The library has no \{name}")
+		return 0
+	}
+	return inst_of(decl, 0, 0)
+}
+
+func compile = (string path) {
+	rt_join = runtime("fast_join")
+	rt_append = runtime("fast_append")
+	rt_same = runtime("fast_same")
+	rt_copy_text = runtime("fast_copy_text")
+	rt_panic = runtime("fast_panic")
+	rt_malloc = runtime("malloc")
+	rt_free = runtime("free")
+	rt_memcpy = runtime("memcpy")
+	rt_memset = runtime("memset")
+	rt_memcmp = runtime("memcmp")
+	const init = runtime("fast_init")
+	glue_slots.fill_to(1 << 16)
+	g_inst.fill_to(d_kind.length)
+	g_seen.fill_to(d_kind.length)
+	const main_ = inst_of(main_decl, 0, 0)
+	need(main_)
+	need(init)
+	var i = 0
+	var g = 0
+	while i < queue.length || g < g_used.length {
+		if i < queue.length {
+			const inst = queue.at(i)
+			i += 1
+			const from = use_what.length
+			const decl = fi_decl.at(inst)
+			switch {
+				case decl == 0 {
+					if error_count == 0 {
+						write_glue(inst)
+					}
+				}
+				case (d_flags.at(decl) & DF_FOREIGN) != 0 {
+					bind_foreign(inst)
+				}
+				case _ {
+					compile_function(inst)
+				}
+			}
+			note_uses(inst, from)
+			continue
+		}
+		const decl = g_used.at(g)
+		g += 1
+		if g_state.at(decl) == 3 {
+			compile_global(decl)
+		}
+	}
+	if error_count > 0 {
+		return
+	}
+	g = 0
+	while g < g_used.length; g += 1 {
+		visit_global(g_used.at(g))
+	}
+	const start = push_inst(0, 0, G_START)
+	write_start(start, main_, init, in_order, g_inst)
+	const checked = now()
+	if error_count == 0 {
+		write_program(path, fi_code.at(start))
+	}
+	link_time = now() - checked
+}
+
+var link_time = 0
+
+func bind_foreign = (int inst) {
+	const name = name_text(d_name.at(fi_decl.at(inst))).copy()
+	var place = 0
+	while place < bound_names.length && bound_names.at_or_panic(place) != name; place += 1 {}
+	if place == bound_names.length {
+		bound_names.push(name.copy())
+	}
+	write_stub(inst, place)
+	if name == "__stdoutp" || name == "__stderrp" || name == "environ" {
+		// Not a function, but a pointer.
+		code.cut(code.length - 1)
+		emit(0xF9400000 | (X16 << 5))
+		emit(0xD65F03C0)
+	}
+}
+
+func now = (out int) => Time.now_ns() as int
+
 pub func main = (Init init) {
-	const from = Time.now_ns()
+	const from = now()
 	library_folder = init.argv.at_or_panic(1).copy()
+	const source = init.argv.at_or_panic(2).copy()
+	var path = "a.out"
+	var times = false
+	var i = 3
+	while i < init.argc; i += 1 {
+		match init.argv.at_or_panic(i) {
+			case "-o" {
+				i += 1
+				path = init.argv.at_or_panic(i).copy()
+			}
+			case "--times" {
+				times = true
+			}
+			case "--names" {
+				shows_names = true
+			}
+			case "--copies" {
+				shows_copies = true
+			}
+			case _ {}
+		}
+	}
 	init_names()
 	init_decls()
 	init_types()
 	init_funcs()
-	load_program(init.argv.at_or_panic(2))
+	load_program(source)
 	find_known()
 	init_check()
-	const loaded = Time.now_ns()
-	const main_ = inst_of(main_decl, 0, 0)
-	need(main_)
-	var i = 0
-	var nodes = 0
-	while i < queue.length; i += 1 {
-		const inst = queue.at(i)
-		if (d_flags.at(fi_decl.at(inst)) & DF_FOREIGN) != 0 {
-			continue
-		}
-		clear_nodes()
-		clear_locals()
-		mark += 1
-		const body = check_body(inst)
-		nodes += n_kind.length
+	const loaded = now()
+	if main_decl == 0 {
+		error_plain("There is no main")
+	} else {
+		compile(path)
 	}
-	const checked = Time.now_ns()
-	Console.write_line("\{toks.length} tokens, \{d_kind.length} declarations; \{queue.length} functions, \{nodes} nodes, \{ty_kind.length} types")
-	Console.write_line("read \{(loaded - from) / 1000} us, check \{(checked - loaded) / 1000} us, \{error_count} errors")
+	const done = now()
+	if times {
+		Console.write_line("\{toks.length} tokens, \{d_kind.length} declarations, \{queue.length} functions, \{ty_kind.length} types, \{code.length * 4} bytes of code")
+		Console.write_line("read \{(loaded - from) / 1000} us, compile \{(done - loaded - link_time) / 1000} us, link \{link_time / 1000} us, all \{(done - from) / 1000} us")
+	}
+	if error_count > 0 {
+		Process.exit(1)
+	}
 }

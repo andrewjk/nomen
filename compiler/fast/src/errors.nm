@@ -11,6 +11,18 @@ pub func error_plain = (string message) {
 	Console.write_line("Error: \{message}")
 }
 
+/** The line of a place in the text. **/
+pub func line_of = (int at, out int) {
+	var line = 1
+	var i = file_starts.at(file_of(at))
+	while i < at; i += 1 {
+		if byte_at(i) == 10 {
+			line += 1
+		}
+	}
+	return line
+}
+
 /** Report what is wrong at a place in the text. **/
 pub func error_at = (int at, string message) {
 	if at == last_at {

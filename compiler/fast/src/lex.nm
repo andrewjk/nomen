@@ -197,8 +197,19 @@ pub const K_is_scalar = 123
 pub const K_has_attr = 124
 pub const K_attr = 125
 pub const K_cases = 126
+pub const K_slot_place = 127
+pub const K_asm_clz = 128
+pub const K_asm_ctz = 129
+pub const K_asm_umulh = 130
+pub const K_asm_sqrt = 131
+pub const K_asm_bits = 132
+pub const K_asm_float = 133
+pub const K_asm_text = 134
+pub const K_asm_view = 135
+pub const K_asm_array = 136
+pub const K_asm_static = 137
 
-const NAMES = "pub internal readonly struct trait enum error bitset extend func var const mv ref out view import return if else switch match try catch case for of while break continue async panic todo let as swap foreign unsafe true false null self inline final checked type with _ ptr void bool char int8 int16 int32 int uint8 uint16 uint32 uint float32 float int64 uint64 float64 string length copy init destroy main System Array Box Result UnitResult ok fail META arch platform to_string eq cmp hash at op_eq op_cmp op_add op_sub op_mul op_div op_mod slot_take slot_put slot_drop slot_ref Range List Map Set info name fields error_dir raw Init some none add sub mul div mod ne op_ne data embed_file handle get set is_nullable is_scalar has_attr attr cases"
+const NAMES = "pub internal readonly struct trait enum error bitset extend func var const mv ref out view import return if else switch match try catch case for of while break continue async panic todo let as swap foreign unsafe true false null self inline final checked type with _ ptr void bool char int8 int16 int32 int uint8 uint16 uint32 uint float32 float int64 uint64 float64 string length copy init destroy main System Array Box Result UnitResult ok fail META arch platform to_string eq cmp hash at op_eq op_cmp op_add op_sub op_mul op_div op_mod slot_take slot_put slot_drop slot_ref Range List Map Set info name fields error_dir raw Init some none add sub mul div mod ne op_ne data embed_file handle get set is_nullable is_scalar has_attr attr cases slot_place asm_clz asm_ctz asm_umulh asm_sqrt asm_bits asm_float asm_text asm_view asm_array asm_static"
 
 /** All of the source text. **/
 pub var text = Bytes()
@@ -323,14 +334,14 @@ pub func init_names = () {
 	for word of NAMES.split(" ") {
 		const id = name_of(word.to_string())
 	}
-	if name_start.length != K_cases + 1 {
+	if name_start.length != K_asm_static + 1 {
 		panic("the names and their numbers differ")
 	}
 	toks.push(T_EOF)
 	tok_pos.push(0)
 }
 
-inline func emit = (int kind, int value, int at) {
+inline func add_token = (int kind, int value, int at) {
 	toks.push(kind | (value << 6))
 	tok_pos.push(at * 2 + begins_line)
 	begins_line = 0
@@ -342,18 +353,18 @@ inline func is_word = (int c, out bool) {
 
 func open_bracket = (int kind, int at) {
 	open.push(toks.length)
-	emit(kind, 0, at)
+	add_token(kind, 0, at)
 }
 
 func close_bracket = (int kind, int at) {
 	if open.length > 0 && open.top() != OPEN_PART {
 		const from = open.pop()
 		toks.set(from, kind_of(from) | (toks.length << 6))
-		emit(kind, from, at)
+		add_token(kind, from, at)
 		return
 	}
 	error_at(at, "This bracket has no match")
-	emit(kind, 0, at)
+	add_token(kind, 0, at)
 }
 
 /** From after a quote or an interpolation, to after the next one. **/
@@ -363,11 +374,11 @@ func lex_string = (int from, int at, bool is_first, out int) {
 		const c = byte_at(i)
 		switch {
 			case c == 34 {
-				emit(if is_first -> T_STR else -> T_TAIL, 0, at)
+				add_token(if is_first -> T_STR else -> T_TAIL, 0, at)
 				return i + 1
 			}
 			case c == 92 && byte_at(i + 1) == 123 {
-				emit(if is_first -> T_HEAD else -> T_MID, 0, at)
+				add_token(if is_first -> T_HEAD else -> T_MID, 0, at)
 				open.push(OPEN_PART)
 				return i + 2
 			}
@@ -379,14 +390,14 @@ func lex_string = (int from, int at, bool is_first, out int) {
 				var next = i + 1
 				while byte_at(next) == 32 || byte_at(next) == 9; next += 1 {}
 				if byte_at(next) != 34 {
-					emit(if is_first -> T_STR else -> T_TAIL, 0, at)
+					add_token(if is_first -> T_STR else -> T_TAIL, 0, at)
 					return i
 				}
 				i = next
 			}
 			case c == 0 {
 				error_at(at, "This string doesn't end")
-				emit(if is_first -> T_STR else -> T_TAIL, 0, at)
+				add_token(if is_first -> T_STR else -> T_TAIL, 0, at)
 				return i
 			}
 		}
@@ -503,7 +514,7 @@ func lex_char = (int at, out int) {
 	if byte_at(i) != 39 {
 		error_at(at, "This character doesn't end")
 	}
-	emit(T_CHAR, value, at)
+	add_token(T_CHAR, value, at)
 	return i + 1
 }
 
@@ -532,7 +543,7 @@ func lex_number = (int at, out int) {
 			}
 		}
 		consts.push(value)
-		emit(T_INT, consts.length - 1, at)
+		add_token(T_INT, consts.length - 1, at)
 		return i
 	}
 	while is_digit(byte_at(i)); i += 1 {
@@ -554,11 +565,11 @@ func lex_number = (int at, out int) {
 	}
 	if is_float {
 		consts.push(Memory.float_bits(float.parse(text_between(at, i))))
-		emit(T_FLOAT, consts.length - 1, at)
+		add_token(T_FLOAT, consts.length - 1, at)
 		return i
 	}
 	consts.push(value)
-	emit(T_INT, consts.length - 1, at)
+	add_token(T_INT, consts.length - 1, at)
 	return i
 }
 
@@ -610,12 +621,12 @@ func lex_hash = (int at, out int) {
 	}
 	const name = name_at(at + 1, i - at - 1, hash)
 	if name != K_raw {
-		emit(T_HASH, name, at)
+		add_token(T_HASH, name, at)
 		return i
 	}
 	// The whole of a raw block is one token: nothing here compiles it.
 	while byte_at(i) != 123 && byte_at(i) != 0; i += 1 {}
-	emit(T_RAW, 0, at)
+	add_token(T_RAW, 0, at)
 	return skip_raw(i + 1) + 1
 }
 
@@ -639,10 +650,10 @@ func skip_comment = (int from, out int) {
 /** A symbol: one of two bytes if `second` follows, else one of one. **/
 inline func pick = (int at, int second, int both, int single, out int) {
 	if byte_at(at + 1) == second {
-		emit(both, 0, at)
+		add_token(both, 0, at)
 		return at + 2
 	}
-	emit(single, 0, at)
+	add_token(single, 0, at)
 	return at + 1
 }
 
@@ -672,30 +683,30 @@ func lex_symbol = (int c, int i, out int) {
 			close_bracket(T_RBRACK, i)
 		}
 		case c == 44 {
-			emit(T_COMMA, 0, i)
+			add_token(T_COMMA, 0, i)
 		}
 		case c == 46 {
 			if next == 46 {
 				const third = byte_at(i + 2)
 				if third == 46 || third == 61 {
-					emit(if third == 46 -> T_DOTS else -> T_RANGE_TO, 0, i)
+					add_token(if third == 46 -> T_DOTS else -> T_RANGE_TO, 0, i)
 					return i + 3
 				}
-				emit(T_RANGE, 0, i)
+				add_token(T_RANGE, 0, i)
 				return i + 2
 			}
-			emit(T_DOT, 0, i)
+			add_token(T_DOT, 0, i)
 		}
 		case c == 61 {
 			if next == 62 {
-				emit(T_FAT, 0, i)
+				add_token(T_FAT, 0, i)
 				return i + 2
 			}
 			return pick(i, 61, T_EQ, T_SET)
 		}
 		case c == 58 {
 			if next != 58 && open.length > 0 && open.top() == OPEN_PART {
-				emit(T_SPEC, 0, i)
+				add_token(T_SPEC, 0, i)
 				var to = i
 				while byte_at(to) != 125 && byte_at(to) != 0; to += 1 {}
 				return to
@@ -707,7 +718,7 @@ func lex_symbol = (int c, int i, out int) {
 		}
 		case c == 45 {
 			if next == 62 {
-				emit(T_ARROW, 0, i)
+				add_token(T_ARROW, 0, i)
 				return i + 2
 			}
 			return pick(i, 61, T_SUB_SET, T_MINUS)
@@ -723,7 +734,7 @@ func lex_symbol = (int c, int i, out int) {
 		}
 		case c == 60 {
 			if next == 60 {
-				emit(T_SHL, 0, i)
+				add_token(T_SHL, 0, i)
 				return i + 2
 			}
 			return pick(i, 61, T_LE, T_LT)
@@ -739,26 +750,26 @@ func lex_symbol = (int c, int i, out int) {
 		}
 		case c == 33 {
 			if next == 33 {
-				emit(T_BANGS, 0, i)
+				add_token(T_BANGS, 0, i)
 				return i + 2
 			}
 			return pick(i, 61, T_NE, T_BANG)
 		}
 		case c == 63 {
 			if next == 46 {
-				emit(T_QDOT, 0, i)
+				add_token(T_QDOT, 0, i)
 				return i + 2
 			}
 			return pick(i, 63, T_ELSE_NULL, T_QUEST)
 		}
 		case c == 94 {
-			emit(T_XOR, 0, i)
+			add_token(T_XOR, 0, i)
 		}
 		case c == 64 {
-			emit(T_AT, 0, i)
+			add_token(T_AT, 0, i)
 		}
 		case c == 59 {
-			emit(T_SEMI, 0, i)
+			add_token(T_SEMI, 0, i)
 		}
 		case _ {
 			error_at(i, "Unexpected character")
@@ -792,7 +803,7 @@ pub func lex = (int from) {
 					i += 1
 					b = byte_at(i)
 				}
-				emit(T_NAME, name_at(at, i - at, hash), at)
+				add_token(T_NAME, name_at(at, i - at, hash), at)
 			}
 			case c >= 48 && c <= 57 {
 				i = lex_number(i)
@@ -824,7 +835,7 @@ pub func lex = (int from) {
 		error_at(start_of(open.top()), "This bracket has no match")
 	}
 	begins_line = 1
-	emit(T_EOF, 0, i)
+	add_token(T_EOF, 0, i)
 }
 
 /** Read a file and add its text and tokens. Gives its first token. **/

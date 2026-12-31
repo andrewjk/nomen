@@ -41,6 +41,12 @@ pub struct Memory {
 		}
 	}
 
+	pub func block = (int size, out uint64) {
+		unsafe {
+			return malloc(size)
+		}
+	}
+
 	/** Where a string's bytes are. **/
 	pub func text_address = (string text, out uint64) {
 		unsafe {

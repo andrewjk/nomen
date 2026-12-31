@@ -1,0 +1,4122 @@
+import System
+
+// Writes a function's code from its checked nodes, in one walk.
+//
+// Values in use are on a stack that only exists here: each is a number, a register, or an address in memory.
+// Registers x9 to x15 hold them; they go to the frame before anything that may change those. Variables have
+// a home: a register from x19 on, or a place in the frame.
+
+const S_INT = 1
+const S_REG = 2
+/** The memory at a register plus an offset. **/
+const S_MEM = 3
+
+var s_kind = Vec()
+var s_reg = Vec()
+var s_off = Vec()
+/** 1 if its register is its own, 2 if that is in the frame now, at s_slot. **/
+var s_own = Vec()
+var s_slot = Vec()
+var s_val = Wide()
+/** For each register, 1 if it is in use. **/
+var reg_used = Vec()
+
+var frame_top = 0
+var frame_most = 0
+
+// Homes of variables.
+const H_REG = 1
+const H_FRAME = 2
+/** The home holds its address. **/
+const H_PTR_REG = 3
+const H_PTR_FRAME = 4
+var h_kind = Vec()
+var h_at = Vec()
+/** Registers given to variables, to take back at the end of their scope. **/
+var home_regs = Vec()
+var homes_most = 0
+const FIRST_HOME = 19
+const MOST_HOMES = 10
+
+// What is to be freed at the end of a scope: a place in the frame, or where a variable's home points.
+var cl_slot = Vec()
+var cl_local = Vec()
+var cl_type = Vec()
+/** The variable that a `return` moves out, which so isn't freed. **/
+var skip_local = -1
+
+var lp_break = Vec()
+var lp_next = Vec()
+var lp_clean = Vec()
+
+var fn_result = 0
+var fn_lends = false
+var fn_exit = 0
+var fn_start = 0
+/** The variable with where the result goes, or -1. **/
+var fn_result_home = -1
+var fn_depth = 0
+var fn_calls = false
+
+const PROLOGUE = 8
+
+// Where `let` puts its value.
+const M_NONE = 0
+/** In x9. **/
+const M_REG = 1
+/** In memory. **/
+const M_DEST = 2
+var let_mode = 0
+var let_dest = 0
+var let_off = 0
+var let_own = false
+var let_end = 0
+var let_clean = 0
+
+/** Lambdas to write after this function: the node, then its function. **/
+var waiting = Vec()
+
+// ---- Registers and values in use
+
+func take_temp = (out int) {
+	var r = FIRST_TEMP
+	while r <= LAST_TEMP; r += 1 {
+		if reg_used.at(r) == 0 {
+			reg_used.set(r, 1)
+			return r
+		}
+	}
+	var i = 0
+	while i < s_kind.length; i += 1 {
+		if s_own.at(i) == 1 {
+			const reg = s_reg.at(i)
+			spill(i)
+			reg_used.set(reg, 1)
+			return reg
+		}
+	}
+	panic("no register is left")
+}
+
+func free_temp = (int reg) {
+	if reg >= FIRST_TEMP && reg <= LAST_TEMP {
+		reg_used.set(reg, 0)
+	}
+}
+
+func take_slot = (int size, out int) {
+	const at = frame_top
+	frame_top += round_up(size, 8)
+	if frame_top > frame_most {
+		frame_most = frame_top
+	}
+	return at
+}
+
+func spill = (int i) {
+	if s_slot.at(i) < 0 {
+		s_slot.set(i, take_slot(8))
+	}
+	store_word(s_reg.at(i), SP, s_slot.at(i))
+	reg_used.set(s_reg.at(i), 0)
+	s_own.set(i, 2)
+}
+
+/** Put the values in use where calls and branches can't change them. **/
+func spill_all = () {
+	var i = 0
+	while i < s_kind.length; i += 1 {
+		if s_own.at(i) == 1 {
+			spill(i)
+		}
+	}
+}
+
+func push_value = (int kind, int reg, int off, int own, out int) {
+	s_kind.push(kind)
+	s_reg.push(reg)
+	s_off.push(off)
+	s_own.push(own)
+	s_slot.push(-1)
+	s_val.push(0)
+	return s_kind.length - 1
+}
+
+func push_int = (int value) {
+	const made = push_value(S_INT, 0, 0, 0)
+	s_val.set(made, value)
+}
+
+/** A value in a register from `take_temp`. **/
+func push_temp = (int reg) {
+	const made = push_value(S_REG, reg, 0, 1)
+}
+
+func top = (out int) => s_kind.length - 1
+
+func pop_value = () {
+	const i = s_kind.length - 1
+	if s_own.at(i) == 1 {
+		reg_used.set(s_reg.at(i), 0)
+	}
+	s_kind.cut(i)
+	s_reg.cut(i)
+	s_off.cut(i)
+	s_own.cut(i)
+	s_slot.cut(i)
+	s_val.cut(i)
+}
+
+/** The register of a value, or of the base of an address. **/
+func reg_of = (int i, out int) {
+	if s_own.at(i) == 2 {
+		const reg = take_temp()
+		load_word(reg, SP, s_slot.at(i))
+		s_reg.set(i, reg)
+		s_own.set(i, 1)
+		return reg
+	}
+	if s_kind.at(i) == S_INT {
+		const reg = take_temp()
+		move_int(reg, s_val.at(i))
+		s_kind.set(i, S_REG)
+		s_reg.set(i, reg)
+		s_own.set(i, 1)
+		return reg
+	}
+	return s_reg.at(i)
+}
+
+/** The same, but a zero needs none. **/
+func reg_or_zero = (int i, out int) => if s_kind.at(i) == S_INT && s_val.at(i) == 0 -> ZR else -> reg_of(i)
+
+/** Put a value, or an address, in a certain register. **/
+func move_to = (int i, int reg) {
+	const kind = s_kind.at(i)
+	if kind == S_INT {
+		move_int(reg, s_val.at(i))
+		return
+	}
+	if s_own.at(i) == 2 {
+		load_word(reg, SP, s_slot.at(i))
+		if kind == S_MEM {
+			add_int(reg, reg, s_off.at(i))
+		}
+		return
+	}
+	if kind == S_MEM {
+		add_int(reg, s_reg.at(i), s_off.at(i))
+	} else {
+		move_reg(reg, s_reg.at(i))
+	}
+}
+
+/** Take the address on top, and give the value there. **/
+func load_top = (int type_) {
+	const i = top()
+	const base = reg_of(i)
+	const off = s_off.at(i)
+	if s_own.at(i) == 1 {
+		load_as(base, base, off, type_)
+		s_kind.set(i, S_REG)
+		s_off.set(i, 0)
+		s_slot.set(i, -1)
+		return
+	}
+	pop_value()
+	const reg = take_temp()
+	load_as(reg, base, off, type_)
+	push_temp(reg)
+}
+
+/** Turn the value on top into an address: what it holds. **/
+func point_top = () {
+	const i = top()
+	const reg = reg_of(i)
+	s_kind.set(i, S_MEM)
+	s_off.set(i, 0)
+}
+
+func push_frame = (int slot) {
+	const made = push_value(S_MEM, SP, slot, 0)
+}
+
+// ---- Homes
+
+func take_home = (out int) {
+	if home_regs.length >= MOST_HOMES {
+		return -1
+	}
+	const reg = FIRST_HOME + home_regs.length
+	home_regs.push(reg)
+	if home_regs.length > homes_most {
+		homes_most = home_regs.length
+	}
+	return reg
+}
+
+func set_home = (int local, int kind, int at) {
+	if h_kind.length <= local {
+		h_kind.fill_to(l_name.length)
+		h_at.fill_to(l_name.length)
+	}
+	h_kind.set(local, kind)
+	h_at.set(local, at)
+}
+
+/** Give a variable that is one register its home, with the value in `reg`. **/
+func settle_reg = (int local, int reg, bool is_pointer) {
+	const home = if (l_flags.at(local) & LF_MEMORY) != 0 -> -1 else -> take_home()
+	if home >= 0 {
+		move_reg(home, reg)
+		set_home(local, if is_pointer -> H_PTR_REG else -> H_REG, home)
+		return
+	}
+	const slot = take_slot(8)
+	if is_pointer {
+		store_word(reg, SP, slot)
+	} else {
+		store_as(reg, SP, slot, l_type.at(local))
+	}
+	set_home(local, if is_pointer -> H_PTR_FRAME else -> H_FRAME, slot)
+}
+
+/** Give a variable the value on top of the stack, or the address there. **/
+func settle_top = (int local, bool is_pointer) {
+	const i = top()
+	const home = if (l_flags.at(local) & LF_MEMORY) != 0 -> -1 else -> take_home()
+	if home >= 0 {
+		move_to(i, home)
+		pop_value()
+		set_home(local, if is_pointer -> H_PTR_REG else -> H_REG, home)
+		return
+	}
+	const slot = take_slot(8)
+	if is_pointer {
+		move_to(i, X17)
+		store_word(X17, SP, slot)
+	} else {
+		store_as(reg_or_zero(i), SP, slot, l_type.at(local))
+	}
+	pop_value()
+	set_home(local, if is_pointer -> H_PTR_FRAME else -> H_FRAME, slot)
+}
+
+/** The address of a variable. **/
+func push_local = (int local) {
+	const kind = h_kind.at(local)
+	const at = h_at.at(local)
+	var levels = fn_depth - l_depth.at(local)
+	if levels > 0 {
+		// In a function around this one, whose frame this one was given.
+		const reg = take_temp()
+		load_word(reg, SP, 0)
+		while levels > 1; levels -= 1 {
+			load_word(reg, reg, 0)
+		}
+		if kind == H_PTR_FRAME {
+			load_word(reg, reg, at)
+			const made = push_value(S_MEM, reg, 0, 1)
+			return
+		}
+		if kind != H_FRAME {
+			error_plain("internal: \{name_text(l_name.at(local))} isn't in memory")
+		}
+		const made = push_value(S_MEM, reg, at, 1)
+		return
+	}
+	match kind {
+		case H_FRAME {
+			push_frame(at)
+		}
+		case H_PTR_REG {
+			const made = push_value(S_MEM, at, 0, 0)
+		}
+		case H_PTR_FRAME {
+			const reg = take_temp()
+			load_word(reg, SP, at)
+			const made = push_value(S_MEM, reg, 0, 1)
+		}
+		case _ {
+			error_plain("internal: '\{name_text(l_name.at(local))}' isn't in memory")
+			push_frame(0)
+		}
+	}
+}
+
+// ---- Scopes
+
+func add_cleanup = (int slot, int local, int type_) {
+	cl_slot.push(slot)
+	cl_local.push(local)
+	cl_type.push(type_)
+}
+
+/** Free what was made since `from`, last first; it stays noted. **/
+func write_drops = (int from) {
+	var i = cl_slot.length - 1
+	while i >= from; i -= 1 {
+		if cl_local.at(i) >= 0 && cl_local.at(i) == skip_local {
+			continue
+		}
+		spill_all()
+		if cl_slot.at(i) >= 0 {
+			add_int(0, SP, cl_slot.at(i))
+		} else {
+			push_local(cl_local.at(i))
+			move_to(top(), 0)
+			pop_value()
+		}
+		call_drop(cl_type.at(i))
+	}
+}
+
+func cut_cleanups = (int to) {
+	cl_slot.cut(to)
+	cl_local.cut(to)
+	cl_type.cut(to)
+}
+
+func end_cleanups = (int from) {
+	if !is_dead {
+		write_drops(from)
+	}
+	cut_cleanups(from)
+}
+
+// ---- Calls of what the compiler makes itself
+
+pub const G_DROP = 1
+pub const G_COPY = 2
+pub const G_EQ = 3
+pub const G_LAMBDA = 4
+pub const G_START = 5
+pub const G_GLOBAL = 6
+
+/** The function that frees, copies or compares values of a type. **/
+pub func glue_of = (int kind, int type_, out int) {
+	const key = kind * 4000000 + type_
+	var slot = (key * 40503) & (glue_slots.length - 1)
+	while glue_slots.at(slot) != 0 {
+		const inst = glue_slots.at(slot)
+		if fi_owner.at(inst) == type_ && fi_list.at(inst) == kind {
+			return inst
+		}
+		slot = (slot + 1) & (glue_slots.length - 1)
+	}
+	const made = push_inst(0, type_, kind)
+	glue_slots.set(slot, made)
+	queue.push(made)
+	return made
+}
+
+pub var glue_slots = Vec()
+/** Library functions the compiler calls. **/
+pub var rt_join = 0
+pub var rt_append = 0
+pub var rt_same = 0
+pub var rt_copy_text = 0
+pub var rt_panic = 0
+pub var rt_malloc = 0
+pub var rt_calloc = 0
+pub var rt_free = 0
+pub var rt_memcpy = 0
+pub var rt_memset = 0
+pub var rt_memcmp = 0
+
+func write_call = (int inst) {
+	fn_calls = true
+	need(inst)
+	call(inst)
+}
+
+/** Free the value whose address is in x0. **/
+func call_drop = (int type_) {
+	fn_calls = true
+	call(glue_of(G_DROP, type_))
+}
+
+func copy_bytes = (int to, int to_off, int from, int from_off, int size) {
+	if size <= MOST_INLINE {
+		copy_block(to, to_off, from, from_off, size)
+		return
+	}
+	add_int(0, to, to_off)
+	add_int(1, from, from_off)
+	move_int(2, size)
+	spill_all()
+	write_call(rt_memcpy)
+}
+
+func zero_bytes = (int to, int off, int size) {
+	if size <= MOST_INLINE {
+		zero_block(to, off, size)
+		return
+	}
+	add_int(0, to, off)
+	move_int(1, 0)
+	move_int(2, size)
+	spill_all()
+	write_call(rt_memset)
+}
+
+// ---- Values
+
+/** Whether a value is new: whoever gets it has to free it. **/
+func is_new = (int n, out bool) {
+	match n_kind.at(n) {
+		case N_CALL {
+			match n_x.at(n) {
+				case C_FUNC {
+					return fi_lends.at(n_d.at(n)) == 0
+				}
+				case C_VALUE {
+					return lists.at(ty_a.at(n_type.at(n_a.at(n))) + 2) == 0
+				}
+				case C_SLOT {
+					return n_d.at(n) == K_slot_take
+				}
+				case C_ASM {
+					return n_d.at(n) == K_asm_text || n_d.at(n) == K_asm_array
+				}
+				case _ {
+					return true
+				}
+			}
+		}
+		case N_INTERP, N_ARRAY, N_MV, N_SWAP, N_BINARY {
+			return true
+		}
+		case N_AS, N_IN, N_TRY {
+			return is_new(n_a.at(n))
+		}
+		case N_IF {
+			return arm_is_new(n_b.at(n)) || arm_is_new(n_c.at(n))
+		}
+		case N_ELSE, N_ELSE_ERR {
+			return is_new(n_a.at(n)) || arm_is_new(n_b.at(n))
+		}
+		case N_SWITCH, N_MATCH {
+			var i = if n_kind.at(n) == N_MATCH -> n_b.at(n) else -> n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				if arm_is_new(n_b.at(i)) {
+					return true
+				}
+			}
+			return false
+		}
+		case N_BLOCK {
+			return true
+		}
+		case N_NULL_FIELD {
+			return is_new(n_b.at(n))
+		}
+		case _ {
+			return false
+		}
+	}
+}
+
+func arm_is_new = (int n, out bool) => n_type.at(n) != TY_NEVER && is_new(n)
+
+/** Whether a value is somewhere already, so that it has an address. **/
+func is_place = (int n, out bool) {
+	match n_kind.at(n) {
+		case N_NAME {
+			return n_x.at(n) == R_LOCAL && !(h_kind.at(n_d.at(n)) == H_REG) || n_x.at(n) == R_GLOBAL
+		}
+		case N_FIELD, N_INDEX {
+			return true
+		}
+		case N_IN {
+			return is_place(n_a.at(n))
+		}
+		case N_MV {
+			return is_place(n_a.at(n))
+		}
+		case N_AS {
+			const how = n_x.at(n)
+			return how == AS_KNOWN || how == AS_INSIDE || (how == AS_SAME && is_place(n_a.at(n)))
+		}
+		case N_CALL {
+			if n_x.at(n) == C_SLOT {
+				return n_d.at(n) == K_slot_ref
+			}
+			if n_x.at(n) == C_FUNC {
+				return fi_lends.at(n_d.at(n)) != 0 && !is_nullable(n_type.at(n))
+			}
+			return n_x.at(n) == C_VALUE && lists.at(ty_a.at(n_type.at(n_a.at(n))) + 2) != 0 && !is_nullable(n_type.at(n))
+		}
+		case _ {
+			return false
+		}
+	}
+}
+
+func push_global = (int decl) {
+	use_what.push(0 - decl)
+	const reg = take_temp()
+	address_of(reg, REF_ZERO, global_place(decl))
+	const made = push_value(S_MEM, reg, 0, 1)
+}
+
+/** The address of a value that has one. **/
+func gen_place = (int n) {
+	match n_kind.at(n) {
+		case N_NAME {
+			if n_x.at(n) == R_LOCAL {
+				push_local(n_d.at(n))
+			} else {
+				push_global(n_d.at(n))
+			}
+		}
+		case N_FIELD {
+			gen_addr(n_a.at(n))
+			const i = top()
+			const field = n_d.at(n)
+			s_off.set(i, s_off.at(i) + (if field < 0 -> 8 else -> f_offset.at(field)))
+		}
+		case N_INDEX {
+			const object = n_a.at(n)
+			if ty_kind.at(n_type.at(object)) == TK_PTR {
+				gen(object)
+			} else {
+				gen_addr(object)
+				load_top(TY_UINT)
+			}
+			gen_index(n_b.at(n), n_type.at(n))
+		}
+		case N_IN, N_MV {
+			gen_place(n_a.at(n))
+		}
+		case N_AS {
+			match n_x.at(n) {
+				case AS_KNOWN {
+					gen_addr(n_a.at(n))
+					const i = top()
+					s_off.set(i, s_off.at(i) + 8)
+				}
+				case AS_INSIDE {
+					gen_kept(n_a.at(n))
+					point_top()
+				}
+				case _ {
+					gen_addr(n_a.at(n))
+				}
+			}
+		}
+		case N_CALL {
+			if n_x.at(n) == C_SLOT {
+				gen(args.at(n_b.at(n)))
+				gen_index(args.at(n_b.at(n) + 1), n_type.at(n))
+				return
+			}
+			gen_call(n, -1, 0)
+			const reg = take_temp()
+			move_reg(reg, if is_scalar(n_type.at(n)) -> 1 else -> 0)
+			const made = push_value(S_MEM, reg, 0, 1)
+		}
+		case _ {
+			error_tok(n_tok.at(n), "internal: this has no address")
+			push_frame(0)
+		}
+	}
+}
+
+/** With a pointer on top: the address of item `n` of those there. **/
+func gen_index = (int n, int type_) {
+	const size = size_of(type_)
+	const i = top()
+	if n_kind.at(n) == N_INT {
+		point_top()
+		s_off.set(i, n_v.at(n) * size)
+		return
+	}
+	gen(n)
+	const index = reg_of(top())
+	const base = reg_of(i)
+	pop_value()
+	pop_value()
+	const reg = take_temp()
+	add_scaled(reg, base, index, size)
+	const made = push_value(S_MEM, reg, 0, 1)
+}
+
+/** `to = base + index * size`. **/
+func add_scaled = (int to, int base, int index, int size) {
+	const shift = match size {
+		case 1 -> 0
+		case 2 -> 1
+		case 4 -> 2
+		case 8 -> 3
+		case 16 -> 4
+		case 32 -> 5
+		case 64 -> 6
+		case _ -> -1
+	}
+	if shift >= 0 {
+		emit(ADD | (index << 16) | (shift << 10) | (base << 5) | to)
+		return
+	}
+	move_int(X17, size)
+	emit(0x9B000000 | (X17 << 16) | (base << 10) | (index << 5) | to)
+}
+
+/** The address of a value, which is put in the frame if it has none. **/
+func gen_addr = (int n) {
+	if is_place(n) {
+		gen_place(n)
+		return
+	}
+	const type_ = n_type.at(n)
+	const slot = take_slot(size_of(type_))
+	const own = is_new(n)
+	put_frame(n, slot, own)
+	if own && owns(type_) {
+		add_cleanup(slot, -1, type_)
+	}
+	push_frame(slot)
+}
+
+func put_frame = (int n, int slot, bool own) {
+	push_frame(slot)
+	put(n, top(), 0, own)
+	pop_value()
+}
+
+/** A value in a register that stays valid: if it is new and has to be freed, that is seen to. **/
+func gen_kept = (int n) {
+	const type_ = n_type.at(n)
+	if owns(type_) && is_new(n) {
+		const slot = take_slot(8)
+		put_frame(n, slot, true)
+		add_cleanup(slot, -1, type_)
+		push_frame(slot)
+		load_top(type_)
+		return
+	}
+	gen(n)
+}
+
+/** Put a value in memory, at an offset from the address `dest` on the stack. With `own`, that place is
+then the one that has it: a value that is elsewhere too is copied. **/
+func put = (int n, int dest, int off, bool own) {
+	const type_ = n_type.at(n)
+	if type_ == TY_NEVER {
+		gen_drop(n)
+		return
+	}
+	if is_scalar(type_) {
+		gen(n)
+		if own && owns(type_) && !is_new(n) {
+			copy_box(type_)
+		}
+		const value = reg_or_zero(top())
+		const base = reg_of(dest)
+		store_as(value, base, s_off.at(dest) + off, type_)
+		pop_value()
+		return
+	}
+	if is_place(n) {
+		put_from_place(n, dest, off, own)
+		return
+	}
+	match n_kind.at(n) {
+		case N_NULL {
+			store_word(ZR, reg_of(dest), s_off.at(dest) + off)
+		}
+		case N_STR {
+			put_text(string_place(n_tok.at(n)), dest, off)
+		}
+		case N_NAME {
+			// A function as a value.
+			const reg = take_temp()
+			const base = reg_of(dest)
+			address_of(reg, REF_CODE, n_d.at(n))
+			store_word(reg, base, s_off.at(dest) + off)
+			store_word(ZR, base, s_off.at(dest) + off + 8)
+			free_temp(reg)
+		}
+		case N_INTERP, N_BINARY {
+			put_join(n, dest, off)
+		}
+		case N_ARRAY {
+			put_array(n, dest, off)
+		}
+		case N_LAMBDA {
+			const inst = push_inst(0, n, G_LAMBDA)
+			waiting.push(n)
+			waiting.push(inst)
+			const reg = take_temp()
+			const base = reg_of(dest)
+			address_of(reg, REF_CODE, inst)
+			store_word(reg, base, s_off.at(dest) + off)
+			add_int(reg, SP, 0)
+			store_word(reg, base, s_off.at(dest) + off + 8)
+			free_temp(reg)
+		}
+		case N_AS {
+			put_as(n, dest, off, own)
+		}
+		case N_CALL {
+			put_call(n, dest, off, own)
+		}
+		case N_SWAP {
+			// b, then what a was, then b into a.
+			const slot = take_slot(size_of(type_))
+			put_frame(n_b.at(n), slot, true)
+			gen_place(n_a.at(n))
+			const size = size_of(type_)
+			copy_bytes(reg_of(dest), s_off.at(dest) + off, reg_of(top()), s_off.at(top()), size)
+			copy_bytes(reg_of(top()), s_off.at(top()), SP, slot, size)
+			pop_value()
+		}
+		case N_IN {
+			put(n_a.at(n), dest, off, own)
+		}
+		case N_IF, N_SWITCH, N_MATCH, N_ELSE, N_ELSE_ERR, N_TRY, N_NULL_FIELD, N_BLOCK {
+			gen_choice(n, M_DEST, dest, off, own)
+		}
+		case N_MV {
+			put(n_a.at(n), dest, off, own)
+		}
+		case _ {
+			error_tok(n_tok.at(n), "This isn't supported yet (\{n_kind.at(n)})")
+		}
+	}
+}
+
+func put_from_place = (int n, int dest, int off, bool own) {
+	const type_ = n_type.at(n)
+	const size = size_of(type_)
+	gen_place(n)
+	const from = top()
+	if own && owns(type_) && !is_new(n) {
+		move_to(from, 1)
+		add_int(0, reg_of(dest), s_off.at(dest) + off)
+		pop_value()
+		spill_all()
+		check_copy(n, type_)
+		fn_calls = true
+		call(glue_of(G_COPY, type_))
+		return
+	}
+	copy_bytes(reg_of(dest), s_off.at(dest) + off, reg_of(from), s_off.at(from), size)
+	if own && owns(type_) && !(skip_local >= 0 && is_local(n, skip_local)) {
+		zero_bytes(reg_of(from), s_off.at(from), size)
+	}
+	pop_value()
+}
+
+/** Whether a node is a variable, maybe with something around it. **/
+func is_local = (int n, int local, out bool) {
+	var i = n
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_MV || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	return n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL && n_d.at(i) == local
+}
+
+pub var shows_copies = false
+
+func check_copy = (int n, int type_) {
+	if shows_copies {
+		error_tok(n_tok.at(n), "copy of \{type_text(type_)}")
+	}
+}
+
+/** Copy the Box on top of the stack. **/
+func copy_box = (int type_) {
+	const slot = take_slot(16)
+	store_word(reg_of(top()), SP, slot)
+	pop_value()
+	spill_all()
+	add_int(0, SP, slot + 8)
+	add_int(1, SP, slot)
+	fn_calls = true
+	call(glue_of(G_COPY, type_))
+	push_frame(slot + 8)
+	load_top(type_)
+}
+
+/** Literals: where each string is among them. **/
+pub var literals = Bytes()
+
+func string_place = (int tok, out int) {
+	const from = literals.length
+	decode_string(tok, ref literals)
+	const length = literals.length - from
+	literals.push(0)
+	last_length = length
+	return from
+}
+
+var last_length = 0
+
+/** Text among the literals, whose length is in last_length, as a string. **/
+func put_text = (int place, int dest, int off) {
+	const length = last_length
+	const reg = take_temp()
+	const base = reg_of(dest)
+	address_of(reg, REF_TEXT, place)
+	store_word(reg, base, s_off.at(dest) + off)
+	if length == 0 {
+		store_word(ZR, base, s_off.at(dest) + off + 8)
+	} else {
+		move_int(reg, length)
+		store_word(reg, base, s_off.at(dest) + off + 8)
+	}
+	free_temp(reg)
+}
+
+func put_as = (int n, int dest, int off, bool own) {
+	const inner = n_a.at(n)
+	const type_ = n_type.at(n)
+	match n_x.at(n) {
+		case AS_SOME {
+			put(inner, dest, off + 8, own)
+			put_word(1, dest, off)
+		}
+		case AS_OK, AS_FAIL {
+			const found = find_case(type_, if n_x.at(n) == AS_OK -> K_ok else -> K_fail)
+			put(inner, dest, off + f_offset.at(c_first.at(found)), own)
+			put_word(c_value.at(found), dest, off)
+		}
+		case _ {
+			put(inner, dest, off, own)
+		}
+	}
+}
+
+/** The path of a file, among the literals. **/
+func path_place = (int file, out int) {
+	path_places.fill_to(file + 1)
+	const path = file_paths.at_or_panic(file).copy()
+	last_length = path.length
+	if path_places.at(file) == 0 {
+		path_places.set(file, literals.length)
+		literals.push_text(path)
+		literals.push(0)
+	}
+	return path_places.at(file)
+}
+
+var path_places = Vec()
+
+func put_word = (int value, int dest, int off) {
+	if is_dead {
+		return
+	}
+	push_int(value)
+	const reg = reg_or_zero(top())
+	store_word(reg, reg_of(dest), s_off.at(dest) + off)
+	pop_value()
+}
+
+/** Count the parts of `a + b + c`. **/
+func count_parts = (int n, out int) {
+	if n_kind.at(n) == N_BINARY && n_x.at(n) == T_PLUS && !is_scalar(n_type.at(n)) {
+		return count_parts(n_a.at(n)) + count_parts(n_b.at(n))
+	}
+	if n_kind.at(n) == N_INTERP {
+		var count = 0
+		var i = n_a.at(n)
+		while i >= 0; i = n_next.at(i) {
+			count += 1
+		}
+		return count
+	}
+	return 1
+}
+
+/** Write the parts of a string to come into the frame: gives where the next goes. **/
+func put_parts = (int n, int from, out int) {
+	if n_kind.at(n) == N_BINARY && n_x.at(n) == T_PLUS && !is_scalar(n_type.at(n)) {
+		return put_parts(n_b.at(n), put_parts(n_a.at(n), from))
+	}
+	if n_kind.at(n) == N_INTERP {
+		var at = from
+		var i = n_a.at(n)
+		while i >= 0; i = n_next.at(i) {
+			if n_a.at(i) < 0 {
+				push_frame(at)
+				put_text(string_place(n_tok.at(i)), top(), 0)
+				pop_value()
+			} else {
+				put_part(n_a.at(i), at)
+			}
+			at += 16
+		}
+		return at
+	}
+	put_part(n, from)
+	return from + 16
+}
+
+func put_part = (int n, int at) {
+	const type_ = n_type.at(n)
+	if type_ == TY_INT || type_ == TY_CHAR {
+		// (A length below zero says what the number is.)
+		put_frame(n, at, false)
+		if type_ == TY_CHAR {
+			push_frame(at)
+			load_top(TY_CHAR)
+			store_word(reg_of(top()), SP, at)
+			pop_value()
+		}
+		const reg = take_temp()
+		move_int(reg, if type_ == TY_INT -> -1 else -> -2)
+		store_word(reg, SP, at + 8)
+		free_temp(reg)
+		return
+	}
+	if is_new(n) {
+		gen_addr(n)
+		copy_bytes(SP, at, reg_of(top()), s_off.at(top()), 16)
+		pop_value()
+		return
+	}
+	put_frame(n, at, false)
+}
+
+func put_join = (int n, int dest, int off) {
+	const count = count_parts(n)
+	const slot = take_slot(count * 16)
+	const end = put_parts(n, slot)
+	add_int(X8, reg_of(dest), s_off.at(dest) + off)
+	spill_all()
+	add_int(0, SP, slot)
+	move_int(1, count)
+	write_call(rt_join)
+}
+
+func put_array = (int n, int dest, int off) {
+	const elem = arg_of(n_type.at(n), 0)
+	const size = size_of(elem)
+	var count = 0
+	var i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		count += 1
+	}
+	if count == 0 {
+		zero_bytes(reg_of(dest), s_off.at(dest) + off, 16)
+		return
+	}
+	spill_all()
+	move_int(0, count * size)
+	write_call(rt_malloc)
+	const reg = take_temp()
+	move_reg(reg, 0)
+	const items = push_value(S_MEM, reg, 0, 1)
+	i = n_a.at(n)
+	var at = 0
+	while i >= 0; i = n_next.at(i) {
+		put(n_a.at(i), items, at, true)
+		at += size
+	}
+	store_word(reg_of(items), reg_of(dest), s_off.at(dest) + off)
+	pop_value()
+	put_word(count, dest, off + 8)
+}
+
+func put_call = (int n, int dest, int off, bool own) {
+	const type_ = n_type.at(n)
+	const first = n_b.at(n)
+	const count = n_c.at(n)
+	match n_x.at(n) {
+		case C_FUNC, C_VALUE {
+			gen_call(n, dest, off)
+		}
+		case C_MAKE {
+			lay_out(type_)
+			const field = ty_first.at(type_)
+			var i = 0
+			while i < count; i += 1 {
+				const value = args.at(first + i)
+				const at = off + f_offset.at(field + i)
+				if value < 0 {
+					zero_bytes(reg_of(dest), s_off.at(dest) + at, size_of(f_type.at(field + i)))
+					continue
+				}
+				put_field(value, dest, at, f_type.at(field + i))
+			}
+			put_mark(type_, dest, off)
+		}
+		case C_INIT {
+			put_fields(n, type_, dest, off)
+			put_mark(type_, dest, off)
+			gen_init(n, dest, off)
+		}
+		case C_CASE {
+			const found = n_d.at(n)
+			var i = 0
+			while i < count; i += 1 {
+				put(args.at(first + i), dest, off + f_offset.at(c_first.at(found) + i), true)
+			}
+			put_word(c_value.at(found), dest, off)
+		}
+		case C_COPY {
+			const from = args.at(first)
+			gen_addr(from)
+			move_to(top(), 1)
+			add_int(0, reg_of(dest), s_off.at(dest) + off)
+			pop_value()
+			spill_all()
+			if owns(type_) {
+				fn_calls = true
+				call(glue_of(G_COPY, type_))
+			} else {
+				copy_bytes(0, 0, 1, 0, size_of(type_))
+			}
+		}
+		case C_ASM {
+			gen(args.at(first))
+			gen(args.at(first + 1))
+			const length = reg_or_zero(top())
+			const start = reg_or_zero(top() - 1)
+			const base = reg_of(dest)
+			store_word(start, base, s_off.at(dest) + off)
+			store_word(length, base, s_off.at(dest) + off + 8)
+			pop_value()
+			pop_value()
+		}
+		case C_SLOT {
+			// slot_take
+			gen(args.at(first))
+			gen_index(args.at(first + 1), type_)
+			const size = size_of(type_)
+			copy_bytes(reg_of(dest), s_off.at(dest) + off, reg_of(top()), s_off.at(top()), size)
+			zero_bytes(reg_of(top()), s_off.at(top()), size)
+			pop_value()
+		}
+		case _ {
+			error_tok(n_tok.at(n), "This call isn't supported yet")
+		}
+	}
+}
+
+/** A field that is a `ref` gets an address. **/
+func put_field = (int value, int dest, int at, int type_) {
+	if ty_kind.at(type_) == TK_PTR && ty_kind.at(n_type.at(value)) != TK_PTR {
+		gen_addr(value)
+		const reg = take_temp()
+		move_to(top(), reg)
+		store_word(reg, reg_of(dest), s_off.at(dest) + at)
+		free_temp(reg)
+		pop_value()
+		return
+	}
+	put(value, dest, at, true)
+}
+
+/** Note that there is a value to destroy here, for a type with a `#destroy`. **/
+func put_mark = (int type_, int dest, int off) {
+	const at = mark_of(type_)
+	if at >= 0 {
+		const reg = take_temp()
+		move_int(reg, 1)
+		store_as(reg, reg_of(dest), s_off.at(dest) + off + at, TY_BOOL)
+		free_temp(reg)
+	}
+}
+
+/** The fields' own values, before an `#init`. **/
+func put_fields = (int n, int type_, int dest, int off) {
+	const field = ty_first.at(type_)
+	const count = ty_count.at(type_)
+	const values = n_a.at(n)
+	var i = 0
+	while i < count; i += 1 {
+		const value = args.at(values + i)
+		const at = off + f_offset.at(field + i)
+		if value < 0 {
+			zero_bytes(reg_of(dest), s_off.at(dest) + at, size_of(f_type.at(field + i)))
+		} else {
+			put(value, dest, at, true)
+		}
+	}
+}
+
+// ---- Calls
+
+/** Evaluate an argument, and leave its value or address on the stack. **/
+func gen_arg = (int value, int type_, int how) {
+	if how == BY_REF {
+		gen_addr(value)
+		return
+	}
+	if is_scalar(type_) {
+		if how == BY_MOVE {
+			gen(value)
+			if owns(type_) && !is_new(value) {
+				copy_box(type_)
+			}
+		} else {
+			gen_kept(value)
+		}
+		return
+	}
+	if how == BY_MOVE {
+		const slot = take_slot(size_of(type_))
+		put_frame(value, slot, true)
+		push_frame(slot)
+		return
+	}
+	gen_addr(value)
+}
+
+/** With `count` arguments on top of the stack: put them where the function finds them. **/
+func pass_args = (int base, int count) {
+	if count > 8 {
+		const block = take_slot((count - 8) * 8)
+		var i = 8
+		while i < count; i += 1 {
+			move_to(base + i, X17)
+			store_word(X17, SP, block + (i - 8) * 8)
+		}
+		pass_block = block
+	}
+	var i = 0
+	while i < count && i < 8; i += 1 {
+		move_to(base + i, i)
+	}
+	i = 0
+	while i < count; i += 1 {
+		pop_value()
+	}
+}
+
+var pass_block = 0
+
+/** Call a function: an aggregate goes to `dest`, and the rest is in x0 (and x1). **/
+func gen_call = (int n, int dest, int off) {
+	const first = n_b.at(n)
+	const count = n_c.at(n)
+	const base = s_kind.length
+	if n_x.at(n) == C_VALUE {
+		gen_addr(n_a.at(n))
+		const list = ty_a.at(n_type.at(n_a.at(n)))
+		var i = 0
+		while i < count; i += 1 {
+			gen_arg(args.at(first + i), lists.at(list + 3 + i * 2), lists.at(list + 4 + i * 2))
+		}
+		pass_args(base + 1, count)
+		if dest >= 0 {
+			add_int(X8, reg_of(dest), s_off.at(dest) + off)
+		}
+		spill_all()
+		var from = s_reg.at(base)
+		if s_own.at(base) == 2 {
+			load_word(X17, SP, s_slot.at(base))
+			from = X17
+		}
+		add_int(X17, from, s_off.at(base))
+		load_word(X15, X17, 8)
+		load_word(X16, X17, 0)
+		if count > 8 {
+			add_int(9, SP, pass_block)
+		}
+		pop_value()
+		emit(0xD63F0000 | (X16 << 5))
+		fn_calls = true
+		return
+	}
+	const inst = n_d.at(n)
+	const params = fi_params.at(inst)
+	var i = 0
+	while i < count; i += 1 {
+		gen_arg(args.at(first + i), p_type.at(params + i), p_how.at(params + i))
+	}
+	if (d_flags.at(fi_decl.at(inst)) & DF_FOREIGN) != 0 {
+		pass_foreign(inst, base, count)
+		return
+	}
+	pass_args(base, count)
+	if dest >= 0 {
+		add_int(X8, reg_of(dest), s_off.at(dest) + off)
+	}
+	spill_all()
+	if count > 8 {
+		add_int(9, SP, pass_block)
+	}
+	write_call(inst)
+}
+
+/** An `#init`, on a value whose fields are set. **/
+func gen_init = (int n, int dest, int off) {
+	const inst = n_d.at(n)
+	const params = fi_params.at(inst)
+	const first = n_b.at(n)
+	const count = n_c.at(n)
+	const base = s_kind.length
+	var i = 1
+	while i < count; i += 1 {
+		gen_arg(args.at(first + i), p_type.at(params + i), p_how.at(params + i))
+	}
+	i = 1
+	while i < count; i += 1 {
+		if i > 7 {
+			error_tok(n_tok.at(n), "An '#init' with this many parameters isn't supported yet")
+		}
+		move_to(base + i - 1, i)
+	}
+	i = 1
+	while i < count; i += 1 {
+		pop_value()
+	}
+	add_int(0, reg_of(dest), s_off.at(dest) + off)
+	spill_all()
+	write_call(inst)
+}
+
+/** Functions whose C `int` really is 64 bits wide. **/
+func is_wide_foreign = (int name, out bool) {
+	const word = name_text(name)
+	return " read write pread pwrite fread fwrite ftell time atoll strtoll syscall lseek strlen recv send recvfrom sendto readlink clock sysconf ".contains(" \{word} ")
+}
+
+/** How many arguments a C function takes before its `...`, or -1. **/
+func fixed_args = (int name, out int) {
+	return match name_text(name) {
+		case "fcntl", "ioctl", "open", "printf", "sem_open" -> 2
+		case "syscall" -> 1
+		case "openat", "snprintf" -> 3
+		case _ -> -1
+	}
+}
+
+func pass_foreign = (int inst, int base, int count) {
+	const params = fi_params.at(inst)
+	const name = d_name.at(fi_decl.at(inst))
+	const fixed = fixed_args(name)
+	var loose = 0
+	if fixed >= 0 && count > fixed {
+		loose = round_up((count - fixed) * 8, 16)
+	}
+	var whole = 0
+	var floats = 0
+	var i = 0
+	while i < count; i += 1 {
+		const type_ = p_type.at(params + i)
+		if fixed >= 0 && i >= fixed {
+			move_to(base + i, X17)
+			store_word(X17, SP, 0 - loose + (i - fixed) * 8)
+			continue
+		}
+		if is_float(type_) {
+			move_to(base + i, X17)
+			to_float_reg(floats, X17, type_ == TY_FLOAT32)
+			floats += 1
+			continue
+		}
+		if whole > 7 {
+			error_plain("\{name_text(name)}: a C function with more than 8 arguments isn't supported yet")
+			whole = 0
+		}
+		move_to(base + i, whole)
+		if !is_scalar(type_) {
+			// (C gets where the text is.)
+			load_word(whole, whole, 0)
+		}
+		whole += 1
+	}
+	i = 0
+	while i < count; i += 1 {
+		pop_value()
+	}
+	spill_all()
+	if loose > 0 {
+		add_int(SP, SP, 0 - loose)
+	}
+	write_call(inst)
+	if loose > 0 {
+		add_int(SP, SP, loose)
+	}
+	const result = fi_result.at(inst)
+	if is_float(result) {
+		from_float_reg(0, 0, result == TY_FLOAT32)
+		return
+	}
+	if result == TY_INT && !is_wide_foreign(name) {
+		fit_reg(0, 0, TY_INT32)
+		return
+	}
+	if result != TY_VOID && is_scalar(result) {
+		fit_reg(0, 0, result)
+	}
+}
+
+// ---- Numbers
+
+func gen_number = (int n) {
+	const type_ = n_type.at(n)
+	if type_ == TY_FLOAT32 && n_kind.at(n) == N_FLOAT {
+		const reg = take_temp()
+		move_int(reg, n_v.at(n))
+		to_float_reg(0, reg, false)
+		emit(0x1E624000)
+		from_float_reg(reg, 0, true)
+		push_temp(reg)
+		return
+	}
+	push_int(n_v.at(n))
+}
+
+/** Change the number on top from one type to another. **/
+func convert_top = (int from, int to) {
+	if from == to {
+		return
+	}
+	const i = top()
+	if s_kind.at(i) == S_INT && !is_float(from) && !is_float(to) {
+		s_val.set(i, narrow(s_val.at(i), to))
+		return
+	}
+	if !is_float(from) && !is_float(to) && (to == TY_INT || to == TY_UINT || !is_whole(to)) && to != TY_BOOL {
+		return
+	}
+	const had = reg_of(i)
+	pop_value()
+	const reg = take_temp()
+	switch {
+		case is_float(from) && is_float(to) {
+			to_float_reg(0, had, from == TY_FLOAT32)
+			emit(if to == TY_FLOAT32 -> 0x1E624000 else -> 0x1E22C000)
+			from_float_reg(reg, 0, to == TY_FLOAT32)
+		}
+		case is_float(to) {
+			const signed = is_signed(from)
+			if to == TY_FLOAT32 {
+				emit((if signed -> 0x9E220000 else -> 0x9E230000) | (had << 5))
+			} else {
+				emit((if signed -> 0x9E620000 else -> 0x9E630000) | (had << 5))
+			}
+			from_float_reg(reg, 0, to == TY_FLOAT32)
+		}
+		case is_float(from) {
+			to_float_reg(0, had, from == TY_FLOAT32)
+			const op = if from == TY_FLOAT32 -> 0x9E380000 else -> 0x9E780000
+			emit((if to == TY_UINT -> op | 0x10000 else -> op) | reg)
+			fit_reg(reg, reg, to)
+		}
+		case to == TY_BOOL {
+			compare_int(had, 0)
+			set_if(reg, NE)
+		}
+		case _ {
+			fit_reg(reg, had, to)
+		}
+	}
+	push_temp(reg)
+}
+
+func float_op = (int op, out int) {
+	return match op {
+		case T_PLUS -> 0x1E602800
+		case T_MINUS -> 0x1E603800
+		case T_STAR -> 0x1E600800
+		case _ -> 0x1E601800
+	}
+}
+
+/** With two numbers on top: what an operator makes of them. **/
+func operate = (int op, int type_) {
+	const b = top()
+	const a = b - 1
+	if is_float(type_) {
+		const single = type_ == TY_FLOAT32
+		const right = reg_of(b)
+		const left = reg_of(a)
+		to_float_reg(0, left, single)
+		to_float_reg(1, right, single)
+		pop_value()
+		pop_value()
+		const reg = take_temp()
+		if op == T_PERCENT {
+			// a - trunc(a / b) * b
+			emit((if single -> 0x1E211802 else -> 0x1E611802))
+			emit((if single -> 0x1E25C042 else -> 0x1E65C042))
+			emit((if single -> 0x1F018040 else -> 0x1F418040))
+		} else {
+			emit((float_op(op) - (if single -> 0x400000 else -> 0)) | (1 << 16))
+		}
+		from_float_reg(reg, 0, single)
+		push_temp(reg)
+		return
+	}
+	const is_fixed_ = s_kind.at(b) == S_INT
+	const value = s_val.at(b)
+	const right = if is_fixed_ -> 0 else -> reg_of(b)
+	const left = reg_of(a)
+	const signed = is_signed(type_)
+	if is_fixed_ && value >= 0 && value < 4096 && (op == T_PLUS || op == T_MINUS || ((op == T_SHL || op == T_SHR) && value < 64)) {
+		pop_value()
+		pop_value()
+		const reg = take_temp()
+		match op {
+			case T_PLUS -> add_int(reg, left, value)
+			case T_MINUS -> add_int(reg, left, 0 - value)
+			case T_SHL -> shift_left(reg, left, value)
+			case _ -> shift_right(reg, left, value, signed)
+		}
+		fit_reg(reg, reg, type_)
+		push_temp(reg)
+		return
+	}
+	const other = if is_fixed_ -> reg_of(b) else -> right
+	const at_a = reg_of(a)
+	pop_value()
+	pop_value()
+	const reg = take_temp()
+	match op {
+		case T_PLUS -> three(ADD, reg, at_a, other)
+		case T_MINUS -> three(SUB, reg, at_a, other)
+		case T_STAR -> three(MUL, reg, at_a, other)
+		case T_SLASH -> three(if signed -> SDIV else -> UDIV, reg, at_a, other)
+		case T_PERCENT {
+			three(if signed -> SDIV else -> UDIV, X17, at_a, other)
+			emit(0x9B008000 | (other << 16) | (at_a << 10) | (X17 << 5) | reg)
+		}
+		case T_AND -> three(AND, reg, at_a, other)
+		case T_OR -> three(ORR, reg, at_a, other)
+		case T_XOR -> three(EOR, reg, at_a, other)
+		case T_SHL -> three(LSLV, reg, at_a, other)
+		case T_SHR -> three(if signed -> ASRV else -> LSRV, reg, at_a, other)
+		case _ -> error_plain("internal: unknown operator")
+	}
+	fit_reg(reg, reg, type_)
+	push_temp(reg)
+}
+
+/** The condition for a comparison of whole numbers. **/
+func condition_of = (int op, bool signed, out int) {
+	return match op {
+		case T_EQ -> EQ
+		case T_NE -> NE
+		case T_LT -> if signed -> LT else -> LO
+		case T_LE -> if signed -> LE else -> LS
+		case T_GT -> if signed -> GT else -> HI
+		case _ -> if signed -> GE else -> HS
+	}
+}
+
+/** Compare two values: the flags then say, by the condition this gives. **/
+func gen_compare = (int n, out int) {
+	const op = n_x.at(n)
+	const left = n_a.at(n)
+	const right = n_b.at(n)
+	if n_d.at(n) == 1 {
+		// Against null.
+		gen_addr(left)
+		load_top(TY_UINT)
+		compare_int(reg_of(top()), 0)
+		pop_value()
+		return if op == T_EQ -> EQ else -> NE
+	}
+	const type_ = n_type.at(left)
+	if !is_scalar(type_) || is_box(type_) {
+		gen_addr(left)
+		gen_addr(right)
+		compare_values(type_)
+		return if op == T_EQ -> NE else -> EQ
+	}
+	gen(left)
+	gen(right)
+	const b = top()
+	const a = b - 1
+	if is_float(type_) {
+		const y = reg_of(b)
+		const x = reg_of(a)
+		const single = type_ == TY_FLOAT32
+		to_float_reg(0, x, single)
+		to_float_reg(1, y, single)
+		emit(if single -> 0x1E212000 else -> 0x1E612000)
+		pop_value()
+		pop_value()
+		return match op {
+			case T_EQ -> EQ
+			case T_NE -> NE
+			case T_LT -> MI
+			case T_LE -> LS
+			case T_GT -> GT
+			case _ -> GE
+		}
+	}
+	if n_d.at(n) == 2 {
+		// One can be below zero, which the other can't.
+		const y = reg_of(b)
+		const x = reg_of(a)
+		const left_signed = is_signed(type_)
+		compare_int(if left_signed -> x else -> y, 0)
+		emit(0xFA400000 | (y << 16) | (GE << 12) | (x << 5) | (if left_signed -> 0 else -> 2))
+		pop_value()
+		pop_value()
+		return condition_of(op, false)
+	}
+	if s_kind.at(b) == S_INT {
+		const value = s_val.at(b)
+		compare_int(reg_of(a), value)
+	} else {
+		const y = reg_of(b)
+		compare(reg_of(a), y)
+	}
+	pop_value()
+	pop_value()
+	return condition_of(op, is_signed(type_))
+}
+
+/** With two addresses on top: sets the flags to NE if what is there is equal. **/
+func compare_values = (int type_) {
+	const b = top()
+	move_to(b - 1, 0)
+	move_to(b, 1)
+	pop_value()
+	pop_value()
+	spill_all()
+	if type_ == TY_STRING || type_ == TY_TEXT {
+		write_call(rt_same)
+	} else {
+		fn_calls = true
+		call(glue_of(G_EQ, type_))
+	}
+	compare_int(0, 0)
+}
+
+/** Go to a label if a condition is `want`. **/
+func gen_branch = (int n, int label, bool want) {
+	const kind = n_kind.at(n)
+	if kind == N_BOOL {
+		if (n_v.at(n) == 1) == want {
+			jump(label)
+		}
+		return
+	}
+	if kind == N_NOT {
+		gen_branch(n_a.at(n), label, !want)
+		return
+	}
+	if kind == N_AND || kind == N_OR {
+		spill_all()
+		if (kind == N_AND) == want {
+			// Both have to be so.
+			const skip = new_label()
+			gen_branch(n_a.at(n), skip, !want)
+			gen_branch(n_b.at(n), label, want)
+			meet(skip)
+		} else {
+			gen_branch(n_a.at(n), label, want)
+			gen_branch(n_b.at(n), label, want)
+		}
+		return
+	}
+	const had = cl_slot.length
+	const had_top = frame_top
+	if kind == N_BINARY && is_compare(n_x.at(n)) {
+		const condition = gen_compare(n)
+		if cl_slot.length == had {
+			jump_if(if want -> condition else -> condition ^ 1, label)
+			frame_top = had_top
+			return
+		}
+		const reg = take_temp()
+		set_if(reg, condition)
+		push_temp(reg)
+	} else {
+		gen(n)
+	}
+	if is_dead {
+		cut_cleanups(had)
+		pop_value()
+		return
+	}
+	end_cleanups(had)
+	const reg = reg_of(top())
+	if want {
+		jump_if_not_zero(reg, label)
+	} else {
+		jump_if_zero(reg, label)
+	}
+	pop_value()
+	frame_top = had_top
+}
+
+/** A value of one register, on the stack. **/
+func gen = (int n) {
+	const type_ = n_type.at(n)
+	match n_kind.at(n) {
+		case N_INT, N_BOOL, N_CHAR, N_FLOAT {
+			gen_number(n)
+		}
+		case N_NULL {
+			push_int(0)
+		}
+		case N_NAME {
+			const what = n_x.at(n)
+			switch {
+				case what == R_CONST || what == R_CASE {
+					gen_number(n)
+				}
+				case what == R_LOCAL && h_kind.at(n_d.at(n)) == H_REG && l_depth.at(n_d.at(n)) == fn_depth {
+					const made = push_value(S_REG, h_at.at(n_d.at(n)), 0, 0)
+				}
+				case what == R_LOCAL || what == R_GLOBAL {
+					gen_place(n)
+					load_top(type_)
+				}
+				case _ {
+					error_tok(n_tok.at(n), "This isn't a value")
+					push_int(0)
+				}
+			}
+		}
+		case N_FIELD, N_INDEX {
+			gen_place(n)
+			load_top(type_)
+		}
+		case N_NOT {
+			gen(n_a.at(n))
+			const had = reg_of(top())
+			pop_value()
+			const reg = take_temp()
+			// (A bool is 0 or 1.)
+			emit(0xD2400000 | (had << 5) | reg)
+			push_temp(reg)
+		}
+		case N_NEG {
+			if is_float(type_) {
+				gen(n_a.at(n))
+				push_int(if type_ == TY_FLOAT32 -> 0x80000000 else -> 1 << 63)
+				operate(T_XOR, TY_UINT)
+				return
+			}
+			gen(n_a.at(n))
+			const had = reg_of(top())
+			pop_value()
+			const reg = take_temp()
+			three(SUB, reg, ZR, had)
+			fit_reg(reg, reg, type_)
+			push_temp(reg)
+		}
+		case N_AND, N_OR {
+			gen_choice(n, M_REG, 0, 0, false)
+		}
+		case N_BINARY {
+			const op = n_x.at(n)
+			if is_compare(op) {
+				const condition = gen_compare(n)
+				const reg = take_temp()
+				set_if(reg, condition)
+				push_temp(reg)
+				return
+			}
+			gen(n_a.at(n))
+			gen(n_b.at(n))
+			operate(op, type_)
+		}
+		case N_CAST {
+			const from = n_type.at(n_a.at(n))
+			if n_d.at(n) == 1 {
+				gen_addr(n_a.at(n))
+				load_top(TY_UINT)
+				return
+			}
+			gen(n_a.at(n))
+			convert_top(from, type_)
+		}
+		case N_AS {
+			match n_x.at(n) {
+				case AS_NUMBER {
+					gen(n_a.at(n))
+					convert_top(n_type.at(n_a.at(n)), type_)
+				}
+				case AS_SAME {
+					if is_scalar(n_type.at(n_a.at(n))) {
+						gen(n_a.at(n))
+					} else {
+						gen_addr(n_a.at(n))
+						load_top(type_)
+					}
+				}
+				case _ {
+					gen_place(n)
+					load_top(type_)
+					if owns(type_) && is_new(n) {
+						// (Out of something that is freed later.)
+						take_inner(n)
+					}
+				}
+			}
+		}
+		case N_CALL {
+			gen_scalar_call(n)
+		}
+		case N_MV {
+			const inner = n_a.at(n)
+			if owns(type_) && is_place(inner) && !is_new(inner) && !(skip_local >= 0 && is_local(inner, skip_local)) {
+				gen_place(inner)
+				const at = top()
+				const base = reg_of(at)
+				const reg = take_temp()
+				load_word(reg, base, s_off.at(at))
+				store_word(ZR, base, s_off.at(at))
+				pop_value()
+				push_temp(reg)
+				return
+			}
+			gen(inner)
+		}
+		case N_IN {
+			gen(n_a.at(n))
+		}
+		case N_SWAP {
+			gen(n_b.at(n))
+			if owns(type_) && !is_new(n_b.at(n)) {
+				copy_box(type_)
+			}
+			if n_kind.at(n_a.at(n)) == N_NAME && !is_place(n_a.at(n)) {
+				const home = h_at.at(n_d.at(n_a.at(n)))
+				const reg = take_temp()
+				move_reg(reg, home)
+				move_reg(home, reg_of(top()))
+				pop_value()
+				push_temp(reg)
+				return
+			}
+			gen_place(n_a.at(n))
+			const at = top()
+			const base = reg_of(at)
+			const reg = take_temp()
+			load_as(reg, base, s_off.at(at), type_)
+			const value = reg_or_zero(at - 1)
+			store_as(value, reg_of(at), s_off.at(at), type_)
+			pop_value()
+			pop_value()
+			push_temp(reg)
+		}
+		case N_IF, N_SWITCH, N_MATCH, N_ELSE, N_ELSE_ERR, N_TRY, N_NULL_FIELD, N_BLOCK {
+			gen_choice(n, M_REG, 0, 0, owns(type_) && is_new(n))
+		}
+		case N_ASSIGN {
+			gen_assign(n)
+			push_int(0)
+		}
+		case N_RETURN, N_BREAK, N_CONTINUE, N_PANIC {
+			gen_exit(n)
+			push_int(0)
+		}
+		case _ {
+			error_tok(n_tok.at(n), "This isn't supported yet (\{n_kind.at(n)})")
+			push_int(0)
+		}
+	}
+}
+
+/** A Box out of a new value: that one no longer has it. **/
+func take_inner = (int n) {
+	// (The place was in the frame, and is still the last thing freed there.)
+	const last = cl_slot.length - 1
+	if n_kind.at(n) == N_AS && n_x.at(n) == AS_KNOWN && last >= 0 && cl_slot.at(last) >= 0 {
+		store_word(ZR, SP, cl_slot.at(last))
+	}
+}
+
+func gen_scalar_call = (int n) {
+	const type_ = n_type.at(n)
+	const first = n_b.at(n)
+	match n_x.at(n) {
+		case C_FUNC, C_VALUE {
+			gen_call(n, -1, 0)
+			if type_ == TY_VOID {
+				push_int(0)
+				return
+			}
+			const reg = take_temp()
+			move_reg(reg, 0)
+			push_temp(reg)
+		}
+		case C_MAKE {
+			// A Box.
+			const inner = arg_of(type_, 0)
+			spill_all()
+			move_int(0, size_of(inner))
+			write_call(rt_malloc)
+			const reg = take_temp()
+			move_reg(reg, 0)
+			const at = push_value(S_MEM, reg, 0, 1)
+			put(args.at(first), at, 0, true)
+			const kept = reg_of(at)
+			s_kind.set(at, S_REG)
+		}
+		case C_COPY {
+			gen_kept(args.at(first))
+			if owns(type_) {
+				copy_box(type_)
+			}
+		}
+		case C_ASM {
+			gen_asm(n)
+		}
+		case C_SLOT {
+			gen(args.at(first))
+			const name = n_d.at(n)
+			const inner = if type_ == TY_VOID -> ty_a.at(n_type.at(args.at(first))) else -> type_
+			gen_index(args.at(first + 1), inner)
+			match name {
+				case K_slot_put {
+					put(args.at(first + 2), top(), 0, true)
+					pop_value()
+					push_int(0)
+				}
+				case K_slot_drop {
+					if owns(inner) {
+						move_to(top(), 0)
+						spill_all()
+						call_drop(inner)
+						zero_bytes(reg_of(top()), s_off.at(top()), size_of(inner))
+					}
+					pop_value()
+					push_int(0)
+				}
+				case K_slot_take {
+					const at = top()
+					const base = reg_of(at)
+					const reg = take_temp()
+					load_as(reg, base, s_off.at(at), type_)
+					store_as(ZR, base, s_off.at(at), type_)
+					pop_value()
+					push_temp(reg)
+				}
+				case _ {
+					load_top(type_)
+				}
+			}
+		}
+		case _ {
+			error_tok(n_tok.at(n), "This call isn't supported yet")
+			push_int(0)
+		}
+	}
+}
+
+func gen_asm = (int n) {
+	const first = n_b.at(n)
+	gen(args.at(first))
+	const name = n_d.at(n)
+	if name == K_slot_place {
+		gen_index(args.at(first + 1), ty_a.at(n_type.at(n)))
+		const at = top()
+		const reg = take_temp()
+		move_to(at, reg)
+		pop_value()
+		push_temp(reg)
+		return
+	}
+	if name == K_asm_umulh {
+		gen(args.at(first + 1))
+		const b = reg_of(top())
+		const a = reg_of(top() - 1)
+		pop_value()
+		pop_value()
+		const reg = take_temp()
+		three(0x9BC07C00, reg, a, b)
+		push_temp(reg)
+		return
+	}
+	const had = reg_of(top())
+	pop_value()
+	const reg = take_temp()
+	match name {
+		case K_asm_clz -> emit(0xDAC01000 | (had << 5) | reg)
+		case K_asm_ctz {
+			emit(0xDAC00000 | (had << 5) | reg)
+			emit(0xDAC01000 | (reg << 5) | reg)
+		}
+		case K_asm_sqrt {
+			to_float_reg(0, had, false)
+			emit(0x1E61C000)
+			from_float_reg(reg, 0, false)
+		}
+		case K_asm_static {
+			address_of(X17, REF_TEXT, 0)
+			three(SUB, X17, had, X17)
+			literal_length(X16)
+			compare(X17, X16)
+			set_if(reg, LO)
+		}
+		case _ -> move_reg(reg, had)
+	}
+	push_temp(reg)
+}
+
+/** How long all the literals are, which is only known at the end. **/
+func literal_length = (int reg) {
+	ref_at.push(code.length)
+	ref_kind.push(REF_LENGTH)
+	ref_value.push(0)
+	emit(0xD2A00000 | reg)
+	emit(0xF2800000 | reg)
+}
+
+// ---- Choices: values that are one of several
+
+/** Evaluate one arm into where the choice's value goes. **/
+func gen_arm = (int n, int mode, int dest, int off, bool own) {
+	const had = cl_slot.length
+	const had_top = frame_top
+	const had_homes = home_regs.length
+	if n_kind.at(n) == N_BLOCK {
+		const was_mode = let_mode
+		const was_dest = let_dest
+		const was_off = let_off
+		const was_own = let_own
+		const was_end = let_end
+		const was_clean = let_clean
+		let_mode = mode
+		let_dest = dest
+		let_off = off
+		let_own = own
+		let_end = new_label()
+		let_clean = had
+		gen_statement(n)
+		const end = let_end
+		let_mode = was_mode
+		let_dest = was_dest
+		let_off = was_off
+		let_own = was_own
+		let_end = was_end
+		let_clean = was_clean
+		meet(end)
+	} else {
+		gen_value(n, mode, dest, off, own, had, true)
+	}
+	cut_cleanups(had)
+	frame_top = had_top
+	home_regs.cut(had_homes)
+}
+
+func gen_value = (int n, int mode, int dest, int off, bool own, int clean, bool is_last) {
+	if mode == M_NONE || n_type.at(n) == TY_NEVER || n_type.at(n) == TY_VOID {
+		gen_drop(n)
+		if !is_dead {
+			write_drops(clean)
+		}
+		return
+	}
+	if mode == M_DEST {
+		put(n, dest, off, own)
+		if !is_dead {
+			write_drops(clean)
+		}
+		return
+	}
+	const type_ = n_type.at(n)
+	if own && owns(type_) {
+		gen(n)
+		if !is_new(n) {
+			copy_box(type_)
+		}
+	} else {
+		gen_kept(n)
+	}
+	if !is_dead {
+		write_drops(clean)
+		move_to(top(), FIRST_TEMP)
+	}
+	pop_value()
+}
+
+/** Gives a value from one of several arms: in x9 (then on the stack), or in memory at `dest`. **/
+func gen_choice = (int n, int mode, int dest, int off, bool own) {
+	spill_all()
+	const end = new_label()
+	const had_homes = home_regs.length
+	match n_kind.at(n) {
+		case N_AND, N_OR {
+			const no = new_label()
+			gen_branch(n, no, false)
+			move_int(FIRST_TEMP, 1)
+			jump(end)
+			meet(no)
+			move_int(FIRST_TEMP, 0)
+		}
+		case N_IF {
+			const no = new_label()
+			gen_branch(n_a.at(n), no, false)
+			gen_arm(n_b.at(n), mode, dest, off, own)
+			jump(end)
+			meet(no)
+			if n_c.at(n) >= 0 && !is_dead {
+				gen_arm(n_c.at(n), mode, dest, off, own)
+			}
+		}
+		case N_SWITCH {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				if is_dead {
+					break
+				}
+				const next = new_label()
+				if n_a.at(i) >= 0 {
+					gen_branch(n_a.at(i), next, false)
+				}
+				if !is_dead {
+					gen_arm(n_b.at(i), mode, dest, off, own)
+				}
+				jump(end)
+				meet(next)
+			}
+		}
+		case N_MATCH {
+			gen_match(n, mode, dest, off, own, end)
+		}
+		case N_BLOCK {
+			gen_arm(n, mode, dest, off, own)
+		}
+		case N_ELSE {
+			gen_else(n, mode, dest, off, own, end)
+		}
+		case N_ELSE_ERR, N_TRY {
+			gen_checked(n, mode, dest, off, own, end)
+		}
+		case N_NULL_FIELD {
+			// a?.b: the object in a variable of its own.
+			const had = cl_slot.length
+			const local = n_d.at(n)
+			gen_addr(n_a.at(n))
+			settle_top(local, true)
+			const no = new_label()
+			push_local(local)
+			load_top(TY_UINT)
+			jump_if_zero(reg_of(top()), no)
+			pop_value()
+			gen_arm(n_b.at(n), mode, dest, off, own)
+			jump(end)
+			meet(no)
+			put_word(0, dest, off)
+			meet(end)
+			end_cleanups(had)
+			home_regs.cut(had_homes)
+			return
+		}
+	}
+	meet(end)
+	home_regs.cut(had_homes)
+	if mode == M_REG {
+		if is_dead {
+			push_int(0)
+			return
+		}
+		reg_used.set(FIRST_TEMP, 1)
+		push_temp(FIRST_TEMP)
+	}
+}
+
+/** Give the payload at an address on top, of type `type_`, as the choice's value. **/
+func give_payload = (int type_, int mode, int dest, int off, bool own, bool was_new) {
+	const from = top()
+	if mode == M_REG {
+		load_top(type_)
+		if own && owns(type_) && !was_new {
+			copy_box(type_)
+		}
+		move_to(top(), FIRST_TEMP)
+		pop_value()
+		return
+	}
+	if mode == M_DEST {
+		if own && owns(type_) && !was_new {
+			move_to(from, 1)
+			add_int(0, reg_of(dest), s_off.at(dest) + off)
+			pop_value()
+			spill_all()
+			fn_calls = true
+			call(glue_of(G_COPY, type_))
+			return
+		}
+		if is_scalar(type_) {
+			load_top(type_)
+			store_as(reg_of(top()), reg_of(dest), s_off.at(dest) + off, type_)
+		} else {
+			copy_bytes(reg_of(dest), s_off.at(dest) + off, reg_of(from), s_off.at(from), size_of(type_))
+		}
+	}
+	pop_value()
+}
+
+/** `a ?? b`. **/
+func gen_else = (int n, int mode, int dest, int off, bool own, int end) {
+	const left = n_a.at(n)
+	const left_type = n_type.at(left)
+	const had_top = frame_top
+	const was_new = is_new(left) && !is_place(left)
+	if was_new {
+		// Only one of the two is ever freed, by whoever gets it.
+		const slot = take_slot(size_of(left_type))
+		put_frame(left, slot, true)
+		push_frame(slot)
+	} else {
+		gen_addr(left)
+	}
+	const no = new_label()
+	spill_all()
+	const at = top()
+	const reg = take_temp()
+	load_word(reg, reg_of(at), s_off.at(at))
+	jump_if_zero(reg, no)
+	free_temp(reg)
+	const type_ = n_type.at(n)
+	if is_nullable(type_) {
+		give_payload(type_, mode, dest, off, own, was_new)
+	} else {
+		s_off.set(at, s_off.at(at) + 8)
+		give_payload(type_, mode, dest, off, own, was_new)
+	}
+	jump(end)
+	meet(no)
+	gen_arm(n_b.at(n), mode, dest, off, own)
+	frame_top = had_top
+}
+
+/** `a !! b` and `a!`. **/
+func gen_checked = (int n, int mode, int dest, int off, bool own, int end) {
+	const left = n_a.at(n)
+	const left_type = n_type.at(left)
+	const had = cl_slot.length
+	const had_top = frame_top
+	const was_new = is_new(left)
+	const slot = take_slot(size_of(left_type))
+	put_frame(left, slot, was_new)
+	const ok = find_case(left_type, K_ok)
+	const fail = find_case(left_type, K_fail)
+	const bad = new_label()
+	const reg = take_temp()
+	load_word(reg, SP, slot)
+	compare_int(reg, c_value.at(ok))
+	free_temp(reg)
+	jump_if(NE, bad)
+	const type_ = n_type.at(n)
+	if type_ != TY_VOID && mode != M_NONE {
+		push_frame(slot + f_offset.at(c_first.at(ok)))
+		give_payload(type_, mode, dest, off, own, was_new)
+	} else {
+		if was_new && owns(left_type) {
+			add_int(0, SP, slot)
+			call_drop(left_type)
+		}
+	}
+	jump(end)
+	meet(bad)
+	if n_kind.at(n) == N_TRY {
+		// Hand the error to the caller.
+		const result = n_d.at(n)
+		const to = find_case(result, K_fail)
+		const err = f_type.at(c_first.at(fail))
+		push_local_result()
+		const at = top()
+		copy_bytes(reg_of(at), s_off.at(at) + f_offset.at(c_first.at(to)), SP, slot + f_offset.at(c_first.at(fail)), size_of(err))
+		put_word(c_value.at(to), at, 0)
+		pop_value()
+		write_drops(0)
+		jump(fn_exit)
+	} else {
+		if was_new && owns(left_type) {
+			add_int(0, SP, slot)
+			call_drop(left_type)
+		}
+		gen_arm(n_b.at(n), mode, dest, off, own)
+	}
+	cut_cleanups(had)
+	frame_top = had_top
+}
+
+func push_local_result = () {
+	if fn_result_home < 0 {
+		const reg = take_temp()
+		load_word(reg, SP, 0 - fn_result_home - 1)
+		const made = push_value(S_MEM, reg, 0, 1)
+	} else {
+		const made = push_value(S_MEM, fn_result_home, 0, 0)
+	}
+}
+
+// ---- match
+
+/** Jump to `no` unless the value (on the stack at `at`) is what a pattern says. **/
+func gen_pattern = (int n, int at, int type_, int no) {
+	match n_kind.at(n) {
+		case N_P_ANY {}
+		case N_P_CASE {
+			const inner = not_null(type_)
+			var off = s_off.at(at)
+			if is_nullable(type_) {
+				const reg = take_temp()
+				load_word(reg, reg_of(at), off)
+				jump_if_zero(reg, no)
+				free_temp(reg)
+				off += 8
+			}
+			const found = n_d.at(n)
+			if s_kind.at(at) == S_MEM {
+				const reg = take_temp()
+				if is_scalar(inner) {
+					load_as(reg, reg_of(at), off, inner)
+				} else {
+					load_word(reg, reg_of(at), off)
+				}
+				compare_int(reg, c_value.at(found))
+				free_temp(reg)
+			} else {
+				compare_int(reg_of(at), c_value.at(found))
+			}
+			jump_if(NE, no)
+			var i = n_b.at(n)
+			while i >= 0; i = n_next.at(i) {
+				gen_field_pattern(i, at, off + f_offset.at(n_v.at(i)), n_type.at(i), no)
+			}
+		}
+		case N_P_VALUE {
+			if n_x.at(n) == 1 {
+				bind_value(n_d.at(n), at, s_off.at(at), type_)
+				return
+			}
+			gen_value_pattern(n_a.at(n), at, type_, no)
+		}
+		case N_P_RANGE {
+			const signed = is_signed(type_)
+			gen_pattern_value(at, type_)
+			gen(n_a.at(n))
+			compare(reg_of(top() - 1), reg_of(top()))
+			pop_value()
+			pop_value()
+			jump_if(if signed -> LT else -> LO, no)
+			gen_pattern_value(at, type_)
+			gen(n_b.at(n))
+			compare(reg_of(top() - 1), reg_of(top()))
+			pop_value()
+			pop_value()
+			jump_if(if n_x.at(n) == 1 -> (if signed -> GT else -> HI) else -> (if signed -> GE else -> HS), no)
+		}
+		case N_P_STRUCT {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				const field = n_v.at(i)
+				const off = s_off.at(at) + f_offset.at(field)
+				if n_b.at(i) >= 0 {
+					gen_field_pattern(n_b.at(i), at, off, f_type.at(field), no)
+				} else {
+					bind_value(n_d.at(i), at, off, f_type.at(field))
+				}
+			}
+		}
+	}
+}
+
+func gen_pattern_value = (int at, int type_) {
+	if s_kind.at(at) == S_MEM {
+		const base = reg_of(at)
+		const reg = take_temp()
+		load_as(reg, base, s_off.at(at), type_)
+		push_temp(reg)
+	} else {
+		const made = push_value(S_REG, reg_of(at), 0, 0)
+	}
+}
+
+func gen_field_pattern = (int n, int at, int off, int type_, int no) {
+	const was = s_off.at(at)
+	s_off.set(at, off)
+	gen_pattern(n, at, type_, no)
+	s_off.set(at, was)
+}
+
+func gen_value_pattern = (int value, int at, int type_, int no) {
+	if n_kind.at(value) == N_NULL {
+		const reg = take_temp()
+		load_word(reg, reg_of(at), s_off.at(at))
+		jump_if_not_zero(reg, no)
+		free_temp(reg)
+		return
+	}
+	var off = s_off.at(at)
+	const inner = not_null(type_)
+	if is_nullable(type_) {
+		const reg = take_temp()
+		load_word(reg, reg_of(at), off)
+		jump_if_zero(reg, no)
+		free_temp(reg)
+		off += 8
+	}
+	if is_scalar(inner) {
+		if s_kind.at(at) == S_MEM {
+			const reg = take_temp()
+			load_as(reg, reg_of(at), off, inner)
+			push_temp(reg)
+		} else {
+			const made = push_value(S_REG, reg_of(at), 0, 0)
+		}
+		gen(value)
+		const b = top()
+		if is_float(inner) {
+			const y = reg_of(b)
+			to_float_reg(0, reg_of(b - 1), inner == TY_FLOAT32)
+			to_float_reg(1, y, inner == TY_FLOAT32)
+			emit(if inner == TY_FLOAT32 -> 0x1E212000 else -> 0x1E612000)
+		} else {
+			if s_kind.at(b) == S_INT {
+				compare_int(reg_of(b - 1), s_val.at(b))
+			} else {
+				compare(reg_of(b - 1), reg_of(b))
+			}
+		}
+		pop_value()
+		pop_value()
+		jump_if(NE, no)
+		return
+	}
+	if n_kind.at(value) == N_STR {
+		// Its length first: that is mostly enough.
+		const place = string_place(n_tok.at(value))
+		const length = last_length
+		const reg = take_temp()
+		load_word(reg, reg_of(at), off + 8)
+		compare_int(reg, length)
+		free_temp(reg)
+		jump_if(NE, no)
+		if length == 0 {
+			return
+		}
+		load_word(0, reg_of(at), off)
+		address_of(1, REF_TEXT, place)
+		move_int(2, length)
+		spill_all()
+		write_call(rt_memcmp)
+		fit_reg(0, 0, TY_INT32)
+		jump_if_not_zero(0, no)
+		return
+	}
+	const made = push_value(S_MEM, reg_of(at), off, 0)
+	const had_top = frame_top
+	gen_addr(value)
+	compare_values(inner)
+	jump_if(EQ, no)
+	frame_top = had_top
+}
+
+/** Give a name in a pattern the value at an offset. **/
+func bind_value = (int local, int at, int off, int type_) {
+	if s_kind.at(at) != S_MEM {
+		const made = push_value(S_REG, reg_of(at), 0, 0)
+		settle_top(local, false)
+		return
+	}
+	const made = push_value(S_MEM, reg_of(at), off, 0)
+	if is_scalar(type_) && !owns(type_) {
+		load_top(type_)
+		settle_top(local, false)
+	} else {
+		// (Not a copy of its bits: it can be moved out.)
+		settle_top(local, true)
+	}
+}
+
+func gen_match = (int n, int mode, int dest, int off, bool own, int end) {
+	const subject = n_a.at(n)
+	const type_ = n_type.at(subject)
+	const had = cl_slot.length
+	const had_top = frame_top
+	const had_homes = home_regs.length
+	if is_scalar(type_) && !owns(type_) {
+		gen(subject)
+	} else {
+		gen_addr(subject)
+	}
+	// It has to stay put for every arm.
+	const at = top()
+	if s_kind.at(at) == S_INT {
+		const reg = reg_of(at)
+	}
+	if s_own.at(at) == 1 {
+		const home = take_home()
+		if home >= 0 {
+			const kind = s_kind.at(at)
+			const from = s_off.at(at)
+			move_reg(home, s_reg.at(at))
+			free_temp(s_reg.at(at))
+			s_reg.set(at, home)
+			s_own.set(at, 0)
+		} else {
+			spill(at)
+		}
+	}
+	const arm_top = frame_top
+	const arm_homes = home_regs.length
+	const done = new_label()
+	const taken = is_new(subject) && owns(type_)
+	var i = n_b.at(n)
+	while i >= 0; i = n_next.at(i) {
+		if is_dead {
+			break
+		}
+		const next = new_label()
+		const first = n_a.at(i)
+		if n_next.at(first) < 0 {
+			steady(at)
+			gen_pattern(first, at, type_, next)
+			if taken {
+				note_taken(first)
+			}
+		} else {
+			const yes = new_label()
+			var pattern = first
+			while pattern >= 0; pattern = n_next.at(pattern) {
+				const other = new_label()
+				steady(at)
+				gen_pattern(pattern, at, type_, other)
+				jump(yes)
+				meet(other)
+			}
+			jump(next)
+			meet(yes)
+		}
+		steady(at)
+		if n_c.at(i) >= 0 && !is_dead {
+			gen_branch(n_c.at(i), next, false)
+		}
+		if !is_dead {
+			gen_arm(n_b.at(i), mode, dest, off, own)
+		}
+		jump(done)
+		meet(next)
+		steady_dead(at)
+		frame_top = arm_top
+		home_regs.cut(arm_homes)
+	}
+	meet(done)
+	pop_value()
+	if cl_slot.length > had && !is_dead {
+		if mode == M_REG {
+			reg_used.set(FIRST_TEMP, 1)
+			push_temp(FIRST_TEMP)
+			write_drops(had)
+			move_to(top(), FIRST_TEMP)
+			pop_value()
+		} else {
+			write_drops(had)
+		}
+	}
+	cut_cleanups(had)
+	frame_top = had_top
+	home_regs.cut(had_homes)
+}
+
+/** Between branches, what `match` looks at is in the frame if it has no home. **/
+func steady = (int at) {
+	if s_own.at(at) == 1 {
+		reg_used.set(s_reg.at(at), 0)
+		s_own.set(at, 2)
+	}
+}
+
+func steady_dead = (int at) {
+	steady(at)
+}
+
+/** Names bound inside a new value may take what they name out of it. **/
+func note_taken = (int n) {
+	var i = n
+	if n_kind.at(n) == N_P_CASE {
+		i = n_b.at(n)
+		while i >= 0; i = n_next.at(i) {
+			note_taken(i)
+		}
+		return
+	}
+	if n_kind.at(n) == N_P_VALUE && n_x.at(n) == 1 && owns(n_type.at(n)) {
+		l_flags.set(n_d.at(n), l_flags.at(n_d.at(n)) | LF_TAKEN)
+	}
+}
+
+// ---- Statements
+
+/** Evaluate something for what it does, and free what it gives. **/
+func gen_drop = (int n) {
+	const type_ = n_type.at(n)
+	match n_kind.at(n) {
+		case N_ASSIGN {
+			gen_assign(n)
+			return
+		}
+		case N_RETURN, N_BREAK, N_CONTINUE, N_PANIC {
+			gen_exit(n)
+			return
+		}
+		case N_IF, N_SWITCH, N_MATCH, N_BLOCK, N_ELSE_ERR, N_TRY, N_ELSE {
+			if n_kind.at(n) == N_ELSE && type_ != TY_VOID || (type_ != TY_VOID && type_ != 0 && type_ != TY_NEVER && owns(type_)) {
+				gen_addr(n)
+				pop_value()
+				return
+			}
+			gen_choice(n, M_NONE, 0, 0, false)
+			return
+		}
+	}
+	if is_scalar(type_) && !(owns(type_) && is_new(n)) {
+		gen(n)
+	} else {
+		gen_addr(n)
+	}
+	pop_value()
+}
+
+/** The variable a returned value is, if it can be moved out. **/
+func moved_local = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_AS && (n_x.at(i) == AS_SOME || n_x.at(i) == AS_OK || n_x.at(i) == AS_FAIL || n_x.at(i) == AS_SAME) {
+		i = n_a.at(i)
+	}
+	if n_kind.at(i) != N_NAME || n_x.at(i) != R_LOCAL || !owns(n_type.at(i)) {
+		return -1
+	}
+	const local = n_d.at(i)
+	if l_depth.at(local) != fn_depth {
+		return -1
+	}
+	var k = cl_slot.length - 1
+	while k >= 0; k -= 1 {
+		if cl_local.at(k) == local {
+			return local
+		}
+	}
+	return if (l_flags.at(local) & LF_TAKEN) != 0 -> local else -> -1
+}
+
+func has_cleanup = (int local, out bool) {
+	var k = cl_slot.length - 1
+	while k >= 0; k -= 1 {
+		if cl_local.at(k) == local {
+			return true
+		}
+	}
+	return false
+}
+
+/** Treat a returned variable as moved. **/
+func mark_moved = (int n) {
+	var i = n
+	while n_kind.at(n_a.at(i)) == N_AS && n_kind.at(i) == N_AS {
+		i = n_a.at(i)
+	}
+	if n_kind.at(i) == N_AS {
+		const inner = n_a.at(i)
+		const made = node(N_MV, n_tok.at(inner), inner, 0, 0)
+		n_type.set(made, n_type.at(inner))
+		n_a.set(i, made)
+	}
+}
+
+func gen_exit = (int n) {
+	match n_kind.at(n) {
+		case N_BREAK, N_CONTINUE {
+			const i = lp_break.length - 1
+			if i < 0 {
+				error_tok(n_tok.at(n), "This isn't in a loop")
+				return
+			}
+			write_drops(lp_clean.at(i))
+			jump(if n_kind.at(n) == N_BREAK -> lp_break.at(i) else -> lp_next.at(i))
+		}
+		case N_PANIC {
+			const slot = take_slot(32)
+			if n_a.at(n) >= 0 {
+				put_frame(n_a.at(n), slot, is_new(n_a.at(n)))
+			} else {
+				zero_block(SP, slot, 16)
+			}
+			push_frame(slot + 16)
+			put_text(path_place(file_of(start_of(n_tok.at(n)))), top(), 0)
+			pop_value()
+			spill_all()
+			add_int(0, SP, slot)
+			add_int(1, SP, slot + 16)
+			move_int(2, line_of(start_of(n_tok.at(n))))
+			write_call(rt_panic)
+			is_dead = true
+		}
+		case _ {
+			gen_return(n)
+		}
+	}
+}
+
+func gen_return = (int n) {
+	var value = n_a.at(n)
+	if value < 0 || fn_result == TY_VOID {
+		if value >= 0 {
+			gen_drop(value)
+		}
+		if fn_result != TY_VOID {
+			finish_result()
+		}
+		write_drops(0)
+		jump(fn_exit)
+		return
+	}
+	if n_type.at(value) == TY_NEVER {
+		gen_drop(value)
+		return
+	}
+	if fn_lends && !is_nullable(fn_result) {
+		// Where it is, and for a single register what it is too.
+		if is_place(value) {
+			gen_place(value)
+		} else {
+			const reg = take_temp()
+			address_of(reg, REF_ZERO, take_zeros(size_of(fn_result)))
+			const at = push_value(S_MEM, reg, 0, 1)
+			put(value, at, 0, is_new(value))
+		}
+		write_drops(0)
+		if is_scalar(fn_result) {
+			move_to(top(), 1)
+			load_as(0, 1, 0, fn_result)
+		} else {
+			move_to(top(), 0)
+		}
+		pop_value()
+		jump(fn_exit)
+		return
+	}
+	const was_skip = skip_local
+	const moved = if fn_lends -> -1 else -> moved_local(value)
+	if moved >= 0 {
+		skip_local = if has_cleanup(moved) -> moved else -> -1
+		if n_kind.at(value) == N_AS {
+			mark_moved(value)
+		} else {
+			const made = node(N_MV, n_tok.at(value), value, 0, 0)
+			n_type.set(made, n_type.at(value))
+			value = made
+		}
+	}
+	if is_scalar(fn_result) {
+		gen(value)
+		if owns(fn_result) && !is_new(value) {
+			copy_box(fn_result)
+		}
+		write_drops(0)
+		move_to(top(), 0)
+		pop_value()
+	} else {
+		push_local_result()
+		put(value, top(), 0, !fn_lends)
+		pop_value()
+		if !is_dead {
+			write_drops(0)
+		}
+	}
+	skip_local = was_skip
+	jump(fn_exit)
+}
+
+/** At the end of a function that can fail: it didn't. **/
+func finish_result = () {
+	if is_scalar(fn_result) || !is_result(fn_result) {
+		return
+	}
+	push_local_result()
+	put_word(c_value.at(find_case(fn_result, K_ok)), top(), 0)
+	pop_value()
+}
+
+func gen_assign = (int n) {
+	const left = n_a.at(n)
+	const right = n_b.at(n)
+	const op = n_x.at(n)
+	if n_d.at(n) == -1 {
+		gen_drop(right)
+		return
+	}
+	const type_ = n_type.at(left)
+	const in_reg = n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL && !is_place(left)
+	if op != 0 {
+		if in_reg {
+			const home = h_at.at(n_d.at(left))
+			const made = push_value(S_REG, home, 0, 0)
+			gen(right)
+			operate(op, type_)
+			move_reg(home, reg_of(top()))
+			pop_value()
+			return
+		}
+		gen_place(left)
+		const at = top()
+		const base = reg_of(at)
+		const reg = take_temp()
+		load_as(reg, base, s_off.at(at), type_)
+		push_temp(reg)
+		gen(right)
+		operate(op, type_)
+		const value = reg_of(top())
+		store_as(value, reg_of(at), s_off.at(at), type_)
+		pop_value()
+		pop_value()
+		return
+	}
+	if is_scalar(type_) {
+		gen(right)
+		if is_dead {
+			pop_value()
+			return
+		}
+		if in_reg {
+			move_to(top(), h_at.at(n_d.at(left)))
+			pop_value()
+			return
+		}
+		if owns(type_) && !is_new(right) {
+			copy_box(type_)
+		}
+		gen_place(left)
+		const at = top()
+		if owns(type_) {
+			move_to(at, 0)
+			spill_all()
+			call_drop(type_)
+		}
+		const value = reg_or_zero(at - 1)
+		store_as(value, reg_of(at), s_off.at(at), type_)
+		pop_value()
+		pop_value()
+		return
+	}
+	if type_ == TY_STRING && n_kind.at(right) == N_BINARY && is_same_start(left, right) {
+		// `s += …`: put the rest after it.
+		const count = count_parts(right) - 1
+		const slot = take_slot(count * 16)
+		const end = put_rest(right, left, slot)
+		gen_place(left)
+		move_to(top(), 0)
+		pop_value()
+		spill_all()
+		add_int(1, SP, slot)
+		move_int(2, count)
+		write_call(rt_append)
+		return
+	}
+	const size = size_of(type_)
+	const slot = take_slot(size)
+	put_frame(right, slot, true)
+	if is_dead {
+		return
+	}
+	gen_place(left)
+	const at = top()
+	if owns(type_) {
+		move_to(at, 0)
+		spill_all()
+		call_drop(type_)
+	}
+	copy_bytes(reg_of(at), s_off.at(at), SP, slot, size)
+	pop_value()
+}
+
+/** Whether `a + b + c` begins with this very node. **/
+func is_same_start = (int left, int right, out bool) {
+	var i = right
+	while n_kind.at(i) == N_BINARY && n_x.at(i) == T_PLUS {
+		i = n_a.at(i)
+	}
+	return i == left
+}
+
+/** The parts of `a + b + c` after its first. **/
+func put_rest = (int n, int first, int from, out int) {
+	if n_a.at(n) == first {
+		return put_parts(n_b.at(n), from)
+	}
+	return put_parts(n_b.at(n), put_rest(n_a.at(n), first, from))
+}
+
+func gen_decl = (int n) {
+	const local = n_d.at(n)
+	const value = n_a.at(n)
+	const type_ = n_type.at(n)
+	const word = n_x.at(n)
+	const had = cl_slot.length
+	const had_top = frame_top
+	if value < 0 {
+		const slot = take_slot(size_of(type_))
+		zero_bytes(SP, slot, size_of(type_))
+		set_home(local, H_FRAME, slot)
+		if owns(type_) {
+			add_cleanup(slot, local, type_)
+		}
+		return
+	}
+	if n_type.at(value) == TY_NEVER {
+		gen_drop(value)
+		set_home(local, H_FRAME, 0)
+		return
+	}
+	if word == K_ref {
+		gen_addr(value)
+		settle_top(local, true)
+		return
+	}
+	const new_ = is_new(value)
+	if is_scalar(type_) && !(owns(type_) && (new_ || word == K_var)) {
+		// (Its temporary values can go once it is in its home.)
+		gen(value)
+		if cl_slot.length > had && !owns(type_) {
+			write_drops(had)
+			cut_cleanups(had)
+		}
+		if cl_slot.length == had {
+			const i = top()
+			if s_own.at(i) != 2 {
+				frame_top = had_top
+			}
+		}
+		settle_top(local, false)
+		return
+	}
+	if !owns(type_) || new_ || word == K_var || word == K_mv || n_kind.at(value) == N_STR || n_kind.at(value) == N_NULL {
+		const slot = take_slot(size_of(type_))
+		const after = frame_top
+		put_frame(value, slot, owns(type_))
+		end_cleanups(had)
+		frame_top = after
+		set_home(local, H_FRAME, slot)
+		if owns(type_) && n_kind.at(value) != N_NULL || (owns(type_) && word == K_var) {
+			add_cleanup(slot, local, type_)
+		}
+		return
+	}
+	// Another name for something that is elsewhere: what that is in stays until the end of the block.
+	if size_of(type_) <= 16 || !is_place(value) {
+		const slot = take_slot(size_of(type_))
+		put_frame(value, slot, false)
+		set_home(local, H_FRAME, slot)
+		return
+	}
+	gen_place(value)
+	settle_top(local, true)
+}
+
+func gen_unpack = (int n) {
+	const value = n_b.at(n)
+	const type_ = n_type.at(value)
+	const new_ = is_new(value)
+	if new_ {
+		const slot = take_slot(size_of(type_))
+		const had = cl_slot.length
+		const after = frame_top
+		put_frame(value, slot, true)
+		end_cleanups(had)
+		frame_top = after
+		push_frame(slot)
+	} else {
+		gen_addr(value)
+	}
+	bind_names(n_a.at(n), top(), new_)
+	pop_value()
+}
+
+/** Give each name its part of a tuple. **/
+func bind_names = (int first, int at, bool new_) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		const local = n_d.at(i)
+		const type_ = l_type.at(local)
+		const off = s_off.at(at) + f_offset.at(n_b.at(i))
+		if new_ {
+			set_home(local, H_FRAME, off)
+			if owns(type_) {
+				add_cleanup(off, local, type_)
+			}
+			continue
+		}
+		const made = push_value(S_MEM, reg_of(at), off, 0)
+		if is_scalar(type_) {
+			load_top(type_)
+			settle_top(local, false)
+		} else {
+			settle_top(local, true)
+		}
+	}
+}
+
+/** A place where paths meet: what is in the frame has to be read from there. **/
+func meet = (int label) {
+	put_label(label)
+	var i = 0
+	while i < s_kind.length; i += 1 {
+		if s_own.at(i) == 1 && s_slot.at(i) >= 0 {
+			reg_used.set(s_reg.at(i), 0)
+			s_own.set(i, 2)
+		}
+	}
+}
+
+pub func gen_statement = (int n) {
+	if is_dead {
+		return
+	}
+	const kind = n_kind.at(n)
+	if kind == N_DECL {
+		gen_decl(n)
+		return
+	}
+	if kind == N_UNPACK {
+		gen_unpack(n)
+		return
+	}
+	const had = cl_slot.length
+	const had_top = frame_top
+	const had_homes = home_regs.length
+	match kind {
+		case N_BLOCK {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				gen_statement(i)
+			}
+			if n_x.at(n) == 1 {
+				return
+			}
+		}
+		case N_WHILE {
+			gen_while(n)
+		}
+		case N_FOR {
+			gen_for(n)
+		}
+		case N_LET {
+			gen_value(n_a.at(n), let_mode, let_dest, let_off, let_own, let_clean, false)
+			jump(let_end)
+		}
+		case _ {
+			gen_drop(n)
+		}
+	}
+	end_cleanups(had)
+	frame_top = had_top
+	home_regs.cut(had_homes)
+}
+
+func start_loop = (int end, int next) {
+	lp_break.push(end)
+	lp_next.push(next)
+	lp_clean.push(cl_slot.length)
+}
+
+func end_loop = () {
+	const i = lp_break.length - 1
+	lp_break.cut(i)
+	lp_next.cut(i)
+	lp_clean.cut(i)
+}
+
+func gen_while = (int n) {
+	const start = new_label()
+	const end = new_label()
+	const next = new_label()
+	meet(start)
+	gen_branch(n_a.at(n), end, false)
+	start_loop(end, next)
+	gen_statement(n_b.at(n))
+	end_loop()
+	meet(next)
+	if n_c.at(n) >= 0 && !is_dead {
+		gen_statement(n_c.at(n))
+	}
+	jump(start)
+	meet(end)
+}
+
+/** Keep the value on top in a register or place that lasts, as a variable without a name would. **/
+func keep_top = () {
+	const at = top()
+	if s_own.at(at) == 0 && s_kind.at(at) != S_REG {
+		return
+	}
+	const reg = reg_of(at)
+	const home = take_home()
+	if home >= 0 {
+		move_reg(home, reg)
+		if s_own.at(at) == 1 {
+			free_temp(reg)
+		}
+		s_reg.set(at, home)
+		s_own.set(at, 0)
+		return
+	}
+	if s_own.at(at) == 0 {
+		const copy = take_temp()
+		move_reg(copy, reg)
+		s_reg.set(at, copy)
+		s_own.set(at, 1)
+	}
+	spill(at)
+}
+
+/** After a use: what `keep_top` put in the frame is there still. **/
+func rest = (int at) {
+	if s_own.at(at) == 1 {
+		reg_used.set(s_reg.at(at), 0)
+		s_own.set(at, 2)
+	}
+}
+
+func save_kept = (int at) {
+	if s_own.at(at) == 1 {
+		store_word(s_reg.at(at), SP, s_slot.at(at))
+	}
+	rest(at)
+}
+
+func gen_for = (int n) {
+	const start = new_label()
+	const end = new_label()
+	const next = new_label()
+	const name = n_a.at(n)
+	const over = n_b.at(n)
+	const local = n_d.at(name)
+	match n_v.at(n) {
+		case OVER_RANGE {
+			const type_ = n_type.at(name)
+			const signed = is_signed(type_)
+			gen(n_b.at(over))
+			keep_top()
+			const last = top()
+			gen(n_a.at(over))
+			settle_top(local, false)
+			meet(start)
+			gen_local(local)
+			if s_kind.at(last) == S_INT {
+				compare_int(reg_of(top()), s_val.at(last))
+			} else {
+				compare(reg_of(top()), reg_of(last))
+			}
+			pop_value()
+			rest(last)
+			jump_if(if signed -> GE else -> HS, end)
+			start_loop(end, next)
+			gen_statement(n_c.at(n))
+			end_loop()
+			meet(next)
+			if !is_dead {
+				if h_kind.at(local) == H_REG {
+					add_int(h_at.at(local), h_at.at(local), 1)
+				} else {
+					gen_local(local)
+					const reg = reg_of(top())
+					add_int(reg, reg, 1)
+					store_as(reg, SP, h_at.at(local), type_)
+					pop_value()
+				}
+			}
+			jump(start)
+			meet(end)
+			pop_value()
+		}
+		case OVER_SPAN {
+			gen_span(n, start, end, next)
+		}
+		case _ {
+			gen_items(n, start, end, next)
+		}
+	}
+}
+
+func gen_local = (int local) {
+	if h_kind.at(local) == H_REG {
+		const made = push_value(S_REG, h_at.at(local), 0, 0)
+		return
+	}
+	push_local(local)
+	load_top(l_type.at(local))
+}
+
+/** Go over the items at a pointer. **/
+func gen_span = (int n, int start, int end, int next) {
+	const name = n_a.at(n)
+	const over = n_b.at(n)
+	const whole = n_c.at(name) - 1
+	const local = if whole >= 0 -> whole else -> n_d.at(name)
+	const type_ = l_type.at(local)
+	const size = size_of(type_)
+	// Where the next one is, and where they end.
+	gen_addr(over)
+	const at = top()
+	const base = reg_of(at)
+	const from = take_temp()
+	const count = take_temp()
+	load_word(from, base, s_off.at(at))
+	load_word(count, base, s_off.at(at) + 8)
+	pop_value()
+	add_scaled(count, from, count, size)
+	push_temp(count)
+	keep_top()
+	const last = top()
+	push_temp(from)
+	keep_top()
+	const now = top()
+	meet(start)
+	compare(reg_of(now), reg_of(last))
+	rest(now)
+	rest(last)
+	jump_if(EQ, end)
+	const had = cl_slot.length
+	const had_top = frame_top
+	const had_homes = home_regs.length
+	const pointer = reg_of(now)
+	const made = push_value(S_MEM, pointer, 0, 0)
+	const word = l_word.at(local)
+	switch {
+		case word == K_mv && owns(type_) {
+			const slot = take_slot(size)
+			copy_bytes(SP, slot, pointer, 0, size)
+			zero_bytes(reg_of(now), 0, size)
+			pop_value()
+			set_home(local, H_FRAME, slot)
+			add_cleanup(slot, local, type_)
+		}
+		case is_scalar(type_) && word != K_ref {
+			load_top(type_)
+			settle_top(local, false)
+		}
+		case _ {
+			settle_top(local, true)
+		}
+	}
+	rest(now)
+	if whole >= 0 {
+		push_local(whole)
+		bind_names(name, top(), false)
+		pop_value()
+	}
+	lp_break.push(end)
+	lp_next.push(next)
+	lp_clean.push(had)
+	gen_statement(n_c.at(n))
+	end_loop()
+	if !is_dead {
+		write_drops(had)
+	}
+	cut_cleanups(had)
+	frame_top = had_top
+	home_regs.cut(had_homes)
+	meet(next)
+	if !is_dead {
+		const reg = reg_of(now)
+		add_int(reg, reg, size)
+		save_kept(now)
+	}
+	jump(start)
+	meet(end)
+	pop_value()
+	pop_value()
+}
+
+/** Go over something by its own methods. **/
+func gen_items = (int n, int start, int end, int next) {
+	const over = n_b.at(n)
+	const holder = n_d.at(n)
+	const type_ = n_type.at(over)
+	const kind = n_v.at(n)
+	const name = n_a.at(n)
+	if is_new(over) && !is_place(over) {
+		const slot = take_slot(size_of(type_))
+		put_frame(over, slot, true)
+		set_home(holder, H_FRAME, slot)
+		if owns(type_) {
+			add_cleanup(slot, holder, type_)
+		}
+	} else {
+		gen_addr(over)
+		settle_top(holder, true)
+	}
+	const first = n_next.at(over)
+	if kind == OVER_NEXT {
+		meet(start)
+		const had = cl_slot.length
+		const had_top = frame_top
+		const had_homes = home_regs.length
+		const item_type = n_type.at(first)
+		const slot = take_slot(size_of(item_type))
+		const own = is_new(first)
+		put_frame(first, slot, own)
+		const reg = take_temp()
+		load_word(reg, SP, slot)
+		jump_if_zero(reg, end)
+		free_temp(reg)
+		if own && owns(item_type) {
+			add_cleanup(slot, -1, item_type)
+		}
+		bind_item_at(n, slot + 8)
+		loop_body(n, end, next, had)
+		meet(next)
+		if !is_dead {
+			frame_top = had_top
+		}
+		cut_cleanups(had)
+		frame_top = had_top
+		home_regs.cut(had_homes)
+		jump(start)
+		meet(end)
+		return
+	}
+	// The place in it is in a variable made just after the holder.
+	const at = holder + 1
+	push_int(if kind == OVER_ITEMS -> 0 else -> -1)
+	settle_top(at, false)
+	if kind == OVER_ITEMS {
+		const length = n_next.at(first)
+		meet(start)
+		gen_local(at)
+		gen(length)
+		compare(reg_of(top() - 1), reg_of(top()))
+		pop_value()
+		pop_value()
+		jump_if(GE, end)
+		const had = cl_slot.length
+		const had_top = frame_top
+		const had_homes = home_regs.length
+		bind_node(n_a.at(n), first)
+		loop_body(n, end, next, had)
+		cut_cleanups(had)
+		frame_top = had_top
+		home_regs.cut(had_homes)
+		meet(next)
+		step_local(at)
+		jump(start)
+		meet(end)
+		return
+	}
+	// Slots: the next one in use, as many times as there are any.
+	const count = n_next.at(first)
+	const key = n_next.at(count)
+	const seen = at + 1
+	push_int(0)
+	settle_top(seen, false)
+	meet(start)
+	gen_local(seen)
+	gen(count)
+	compare(reg_of(top() - 1), reg_of(top()))
+	pop_value()
+	pop_value()
+	jump_if(GE, end)
+	const had = cl_slot.length
+	const had_top = frame_top
+	const had_homes = home_regs.length
+	gen(first)
+	const reg = reg_of(top())
+	if h_kind.at(at) == H_REG {
+		move_reg(h_at.at(at), reg)
+	} else {
+		store_word(reg, SP, h_at.at(at))
+	}
+	pop_value()
+	bind_node(name, key)
+	if n_next.at(name) >= 0 {
+		bind_node(n_next.at(name), n_next.at(key))
+	}
+	loop_body(n, end, next, had)
+	cut_cleanups(had)
+	frame_top = had_top
+	home_regs.cut(had_homes)
+	meet(next)
+	step_local(seen)
+	jump(start)
+	meet(end)
+}
+
+func step_local = (int at) {
+	if is_dead {
+		return
+	}
+	if h_kind.at(at) == H_REG {
+		add_int(h_at.at(at), h_at.at(at), 1)
+		return
+	}
+	const reg = take_temp()
+	load_word(reg, SP, h_at.at(at))
+	add_int(reg, reg, 1)
+	store_word(reg, SP, h_at.at(at))
+	free_temp(reg)
+}
+
+func loop_body = (int n, int end, int next, int had) {
+	lp_break.push(end)
+	lp_next.push(next)
+	lp_clean.push(had)
+	gen_statement(n_c.at(n))
+	end_loop()
+	if !is_dead {
+		write_drops(had)
+	}
+}
+
+/** Give a loop's name the item in the frame. **/
+func bind_item_at = (int n, int slot) {
+	const name = n_a.at(n)
+	const whole = n_c.at(name) - 1
+	if whole >= 0 {
+		set_home(whole, H_FRAME, slot)
+		push_frame(slot)
+		bind_names(name, top(), false)
+		pop_value()
+		return
+	}
+	set_home(n_d.at(name), H_FRAME, slot)
+}
+
+/** Give a loop's name the value of a node. **/
+func bind_node = (int name, int value) {
+	const whole = n_c.at(name) - 1
+	const local = if whole >= 0 -> whole else -> n_d.at(name)
+	const type_ = l_type.at(local)
+	switch {
+		case is_new(value) && owns(type_) {
+			const slot = take_slot(size_of(type_))
+			put_frame(value, slot, true)
+			set_home(local, H_FRAME, slot)
+			add_cleanup(slot, local, type_)
+		}
+		case is_scalar(type_) && l_word.at(local) != K_ref {
+			gen(value)
+			settle_top(local, false)
+		}
+		case _ {
+			gen_addr(value)
+			settle_top(local, true)
+		}
+	}
+	if whole >= 0 {
+		push_local(whole)
+		bind_names(name, top(), false)
+		pop_value()
+	}
+}
+
+// ---- Functions
+
+func begin_function = () {
+	s_kind.cut(0)
+	s_reg.cut(0)
+	s_off.cut(0)
+	s_own.cut(0)
+	s_slot.cut(0)
+	s_val.cut(0)
+	reg_used.fill_to(32)
+	var r = FIRST_TEMP
+	while r <= LAST_TEMP; r += 1 {
+		reg_used.set(r, 0)
+	}
+	frame_top = 0
+	frame_most = 0
+	home_regs.cut(0)
+	homes_most = 0
+	cut_cleanups(0)
+	skip_local = -1
+	lp_break.cut(0)
+	lp_next.cut(0)
+	lp_clean.cut(0)
+	is_dead = false
+	fn_calls = false
+	fn_start = code.length
+	r = 0
+	while r < PROLOGUE; r += 1 {
+		emit(0xD503201F)
+	}
+	fn_exit = new_label()
+}
+
+/** Write the way out, and the way in before the body: gives where the function starts. **/
+func end_function = (out int) {
+	meet(fn_exit)
+	const saved = round_up((if fn_calls -> 2 else -> 0) * 8, 16)
+	const pairs = (homes_most + 1) / 2
+	const save = saved + pairs * 16
+	const frame = round_up(frame_most, 16)
+	if frame > 0 {
+		add_int(SP, SP, frame)
+	}
+	var i = pairs - 1
+	while i >= 0; i -= 1 {
+		// ldp
+		const at = saved + i * 16
+		const reg = FIRST_HOME + i * 2
+		emit(0xA9400000 | ((at / 8) << 15) | ((reg + 1) << 10) | (SP << 5) | reg)
+	}
+	if fn_calls {
+		emit(0xA8C00000 | ((save / 8) << 15) | (30 << 10) | (SP << 5) | 29)
+	} else {
+		if save > 0 {
+			add_int(SP, SP, save)
+		}
+	}
+	emit(0xD65F03C0)
+	// The way in goes right before the body.
+	const end = code.length
+	if fn_calls {
+		emit(0xA9800000 | (((0 - save / 8) & 127) << 15) | (30 << 10) | (SP << 5) | 29)
+	} else {
+		if save > 0 {
+			add_int(SP, SP, 0 - save)
+		}
+	}
+	i = 0
+	while i < pairs; i += 1 {
+		const reg = FIRST_HOME + i * 2
+		emit(0xA9000000 | (((saved + i * 16) / 8) << 15) | ((reg + 1) << 10) | (SP << 5) | reg)
+	}
+	if frame > 0 {
+		add_int(SP, SP, 0 - frame)
+	}
+	const count = code.length - end
+	const start = fn_start + PROLOGUE - count
+	i = 0
+	while i < count; i += 1 {
+		code.set(start + i, code.at(end + i))
+	}
+	code.cut(end)
+	settle_labels()
+	return start
+}
+
+/** Give the parameters their homes. **/
+func take_params = (int first_local, int count) {
+	var i = 0
+	while i < count; i += 1 {
+		const local = first_local + i
+		const type_ = l_type.at(local)
+		const flags = l_flags.at(local)
+		const is_pointer = (flags & LF_REF) != 0 || !is_scalar(type_)
+		var reg = i
+		if i > 7 {
+			load_word(X17, 9, (i - 8) * 8)
+			reg = X17
+		}
+		if (flags & LF_TAKEN) != 0 && owns(type_) {
+			if !is_pointer {
+				const slot = take_slot(8)
+				store_word(reg, SP, slot)
+				set_home(local, H_FRAME, slot)
+				add_cleanup(slot, local, type_)
+				continue
+			}
+			settle_reg(local, reg, true)
+			add_cleanup(-1, local, type_)
+			continue
+		}
+		settle_reg(local, reg, is_pointer)
+	}
+}
+
+func take_result_place = () {
+	fn_result_home = -1
+	if is_scalar(fn_result) || (fn_lends && !is_nullable(fn_result)) {
+		return
+	}
+	const home = take_home()
+	if home >= 0 {
+		move_reg(home, X8)
+		fn_result_home = home
+		return
+	}
+	const slot = take_slot(8)
+	store_word(X8, SP, slot)
+	fn_result_home = 0 - slot - 1
+}
+
+/** Write a function whose body is checked. **/
+pub func write_body = (int inst, int body) {
+	fn_result = fi_result.at(inst)
+	fn_lends = fi_lends.at(inst) != 0
+	fn_depth = 0
+	h_kind.cut(0)
+	h_at.cut(0)
+	h_kind.fill_to(l_name.length)
+	h_at.fill_to(l_name.length)
+	waiting.cut(0)
+	begin_function()
+	take_result_place()
+	take_params(0, fi_count.at(inst))
+	finish_function(inst, body)
+	var i = 0
+	while i < waiting.length; i += 2 {
+		write_lambda(waiting.at(i), waiting.at(i + 1))
+	}
+}
+
+func finish_function = (int inst, int body) {
+	if n_kind.at(body) == N_BLOCK {
+		gen_statement_open(body)
+	} else {
+		gen_statement(body)
+	}
+	if !is_dead {
+		if fn_result != TY_VOID {
+			finish_result()
+		}
+		write_drops(0)
+	}
+	fi_code.set(inst, end_function())
+}
+
+/** The statements of a body: its variables are freed with the parameters. **/
+func gen_statement_open = (int body) {
+	const had = cl_slot.length
+	var i = n_a.at(body)
+	while i >= 0; i = n_next.at(i) {
+		gen_statement(i)
+	}
+	if !is_dead {
+		write_drops(had)
+	}
+	cut_cleanups(had)
+}
+
+func write_lambda = (int n, int inst) {
+	fn_result = n_c.at(n)
+	fn_lends = n_x.at(n) != 0
+	fn_depth = n_d.at(n)
+	begin_function()
+	// Where the function around it has its variables.
+	const slot = take_slot(8)
+	store_word(X15, SP, slot)
+	take_result_place()
+	const first = n_a.at(n)
+	var count = 0
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		count += 1
+	}
+	if count > 0 {
+		take_params(n_d.at(first), count)
+	}
+	const body = n_b.at(n)
+	if n_kind.at(body) == N_BLOCK {
+		finish_function(inst, body)
+		return
+	}
+	if fn_result == TY_VOID {
+		finish_function(inst, body)
+		return
+	}
+	const made = node(N_RETURN, n_tok.at(body), body, 0, 0)
+	n_type.set(made, TY_NEVER)
+	finish_function(inst, made)
+}
+
+// ---- What each type needs: freeing, copying and comparing
+
+/** Where the mark of a type with a `#destroy` is, or -1. **/
+func mark_of = (int type_, out int) {
+	if ty_kind.at(type_) != TK_STRUCT || is_box(type_) || is_array(type_) || destroyer(type_) == 0 || is_plain_destroy(type_) {
+		return -1
+	}
+	const size = size_of(type_)
+	return ty_b_live.at(type_)
+}
+
+pub func write_glue = (int inst) {
+	const type_ = fi_owner.at(inst)
+	const kind = fi_list.at(inst)
+	fn_result = TY_VOID
+	fn_lends = false
+	fn_depth = 0
+	begin_function()
+	const a = take_home()
+	move_reg(a, 0)
+	var b = 0
+	if kind != G_DROP {
+		b = take_home()
+		move_reg(b, 1)
+	}
+	match kind {
+		case G_DROP {
+			drop_value(type_, a)
+		}
+		case G_COPY {
+			copy_value(type_, a, b)
+		}
+		case _ {
+			const no = new_label()
+			compare_parts(type_, a, 0, b, 0, no)
+			if !is_dead {
+				move_int(0, 1)
+				jump(fn_exit)
+			}
+			meet(no)
+			move_int(0, 0)
+		}
+	}
+	is_dead = false
+	fi_code.set(inst, end_function())
+}
+
+func drop_part = (int type_, int base, int off) {
+	if !owns(type_) {
+		return
+	}
+	add_int(0, base, off)
+	call_drop(type_)
+}
+
+/** For each field of a type or case. **/
+func drop_fields = (int first, int count, int base) {
+	var i = first
+	while i < first + count; i += 1 {
+		drop_part(f_type.at(i), base, f_offset.at(i))
+	}
+}
+
+func drop_value = (int type_, int a) {
+	const kind = ty_kind.at(type_)
+	switch {
+		case type_ == TY_STRING {
+			// Text that is part of the program isn't freed.
+			load_word(0, a, 0)
+			address_of(1, REF_TEXT, 0)
+			three(SUB, 1, 0, 1)
+			literal_length(2)
+			compare(1, 2)
+			jump_if(LO, fn_exit)
+			write_call(rt_free)
+		}
+		case is_box(type_) {
+			const inner = arg_of(type_, 0)
+			load_word(0, a, 0)
+			jump_if_zero(0, fn_exit)
+			if owns(inner) {
+				call_drop(inner)
+			}
+			load_word(0, a, 0)
+			write_call(rt_free)
+		}
+		case is_array(type_) {
+			const inner = arg_of(type_, 0)
+			if owns(inner) {
+				each_item(a, size_of(inner))
+				const item = home_regs.top()
+				move_reg(0, item)
+				call_drop(inner)
+				end_items(size_of(inner))
+			}
+			load_word(0, a, 0)
+			write_call(rt_free)
+		}
+		case kind == TK_NULLABLE {
+			load_word(0, a, 0)
+			jump_if_zero(0, fn_exit)
+			drop_part(ty_a.at(type_), a, 8)
+		}
+		case kind == TK_ENUM || kind == TK_NAMED {
+			lay_out(type_)
+			const tag = take_home()
+			load_word(tag, a, 0)
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end; i += 1 {
+				var any = false
+				var k = c_first.at(i)
+				while k < c_first.at(i) + c_count.at(i); k += 1 {
+					any = any || owns(f_type.at(k))
+				}
+				if any {
+					const next = new_label()
+					compare_int(tag, c_value.at(i))
+					jump_if(NE, next)
+					drop_fields(c_first.at(i), c_count.at(i), a)
+					jump(fn_exit)
+					meet(next)
+				}
+			}
+		}
+		case _ {
+			lay_out(type_)
+			const mark_ = mark_of(type_)
+			if mark_ >= 0 {
+				load_as(1, a, mark_, TY_BOOL)
+				jump_if_zero(1, fn_exit)
+				store_as(ZR, a, mark_, TY_BOOL)
+			}
+			const own = destroyer(type_)
+			if own != 0 {
+				move_reg(0, a)
+				write_call(inst_of(own, type_, 0))
+			}
+			drop_fields(ty_first.at(type_), ty_count.at(type_), a)
+		}
+	}
+}
+
+// A loop over the items of the array at `a`: two homes, for the item and the end.
+var items_start = 0
+var items_end = 0
+
+func each_item = (int a, int size) {
+	const last = take_home()
+	const item = take_home()
+	load_word(item, a, 0)
+	load_word(X16, a, 8)
+	add_scaled(last, item, X16, size)
+	items_start = new_label()
+	items_end = new_label()
+	meet(items_start)
+	compare(item, last)
+	jump_if(EQ, items_end)
+}
+
+func end_items = (int size) {
+	const item = home_regs.top()
+	add_int(item, item, size)
+	jump(items_start)
+	meet(items_end)
+}
+
+/** Copy a part of a value. **/
+func copy_part = (int type_, int a, int b, int off) {
+	if !owns(type_) {
+		copy_bytes(a, off, b, off, size_of(type_))
+		return
+	}
+	add_int(0, a, off)
+	add_int(1, b, off)
+	fn_calls = true
+	call(glue_of(G_COPY, type_))
+}
+
+func copy_fields = (int first, int count, int a, int b) {
+	var i = first
+	while i < first + count; i += 1 {
+		copy_part(f_type.at(i), a, b, f_offset.at(i))
+	}
+}
+
+func copy_value = (int type_, int a, int b) {
+	const kind = ty_kind.at(type_)
+	switch {
+		case type_ == TY_STRING {
+			move_reg(0, b)
+			move_reg(X8, a)
+			write_call(rt_copy_text)
+		}
+		case is_box(type_) {
+			const inner = arg_of(type_, 0)
+			load_word(X16, b, 0)
+			store_word(X16, a, 0)
+			jump_if_zero(X16, fn_exit)
+			move_int(0, size_of(inner))
+			write_call(rt_malloc)
+			store_word(0, a, 0)
+			const to = take_home()
+			move_reg(to, 0)
+			load_word(b, b, 0)
+			copy_part(inner, to, b, 0)
+		}
+		case is_array(type_) {
+			const inner = arg_of(type_, 0)
+			const size = size_of(inner)
+			copy_block(a, 0, b, 0, 16)
+			load_word(X16, b, 8)
+			move_int(X17, size)
+			three(MUL, 0, X16, X17)
+			jump_if_zero(0, fn_exit)
+			write_call(rt_malloc)
+			store_word(0, a, 0)
+			if owns(inner) {
+				const to = take_home()
+				move_reg(to, 0)
+				each_item(b, size)
+				move_reg(0, to)
+				move_reg(1, home_regs.top())
+				fn_calls = true
+				call(glue_of(G_COPY, inner))
+				add_int(to, to, size)
+				end_items(size)
+			} else {
+				load_word(1, b, 0)
+				load_word(X16, b, 8)
+				move_int(X17, size)
+				three(MUL, 2, X16, X17)
+				write_call(rt_memcpy)
+			}
+		}
+		case kind == TK_NULLABLE {
+			load_word(X16, b, 0)
+			store_word(X16, a, 0)
+			jump_if_zero(X16, fn_exit)
+			copy_part(ty_a.at(type_), a, b, 8)
+		}
+		case kind == TK_ENUM || kind == TK_NAMED {
+			lay_out(type_)
+			copy_bytes(a, 0, b, 0, size_of(type_))
+			const tag = take_home()
+			load_word(tag, b, 0)
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end; i += 1 {
+				var any = false
+				var k = c_first.at(i)
+				while k < c_first.at(i) + c_count.at(i); k += 1 {
+					any = any || owns(f_type.at(k))
+				}
+				if any {
+					const next = new_label()
+					compare_int(tag, c_value.at(i))
+					jump_if(NE, next)
+					copy_fields(c_first.at(i), c_count.at(i), a, b)
+					jump(fn_exit)
+					meet(next)
+				}
+			}
+		}
+		case _ {
+			lay_out(type_)
+			const own = if kind == TK_STRUCT -> find_method(type_, K_copy) else -> 0
+			if own != 0 {
+				move_reg(0, b)
+				move_reg(X8, a)
+				write_call(inst_of(own, type_, 0))
+				return
+			}
+			if destroyer(type_) != 0 {
+				error_plain("\{type_text(type_)} would be copied here, which its '#destroy' doesn't allow")
+			}
+			copy_fields(ty_first.at(type_), ty_count.at(type_), a, b)
+		}
+	}
+}
+
+/** Go to `no` unless two values are equal. **/
+func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
+	const kind = ty_kind.at(type_)
+	switch {
+		case is_scalar(type_) && !is_box(type_) {
+			load_as(0, a, a_off, type_)
+			load_as(1, b, b_off, type_)
+			if is_float(type_) {
+				to_float_reg(0, 0, type_ == TY_FLOAT32)
+				to_float_reg(1, 1, type_ == TY_FLOAT32)
+				emit(if type_ == TY_FLOAT32 -> 0x1E212000 else -> 0x1E612000)
+			} else {
+				compare(0, 1)
+			}
+			jump_if(NE, no)
+		}
+		case type_ == TY_STRING || type_ == TY_TEXT {
+			add_int(0, a, a_off)
+			add_int(1, b, b_off)
+			write_call(rt_same)
+			jump_if_zero(0, no)
+		}
+		case a_off != 0 || b_off != 0 {
+			// (A function of its own.)
+			add_int(0, a, a_off)
+			add_int(1, b, b_off)
+			fn_calls = true
+			call(glue_of(G_EQ, type_))
+			jump_if_zero(0, no)
+		}
+		case kind == TK_NULLABLE {
+			load_word(0, a, 0)
+			load_word(1, b, 0)
+			compare(0, 1)
+			jump_if(NE, no)
+			const both = new_label()
+			jump_if_not_zero(0, both)
+			move_int(0, 1)
+			jump(fn_exit)
+			meet(both)
+			compare_parts(ty_a.at(type_), a, 8, b, 8, no)
+		}
+		case is_box(type_) {
+			load_word(a, a, 0)
+			load_word(b, b, 0)
+			compare_inner(arg_of(type_, 0), a, b, no)
+		}
+		case kind == TK_ENUM || kind == TK_NAMED {
+			lay_out(type_)
+			const tag = take_home()
+			load_word(tag, a, 0)
+			load_word(1, b, 0)
+			compare(tag, 1)
+			jump_if(NE, no)
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end; i += 1 {
+				if c_count.at(i) > 0 {
+					const next = new_label()
+					compare_int(tag, c_value.at(i))
+					jump_if(NE, next)
+					var k = c_first.at(i)
+					while k < c_first.at(i) + c_count.at(i); k += 1 {
+						compare_parts(f_type.at(k), a, f_offset.at(k), b, f_offset.at(k), no)
+					}
+					meet(next)
+				}
+			}
+		}
+		case _ {
+			lay_out(type_)
+			var own = find_method(type_, K_op_eq)
+			if own == 0 {
+				own = find_in(TYPE_SCOPE + ty_a.at(type_), K_eq)
+			}
+			if kind == TK_STRUCT && own != 0 && d_kind.at(d_parent.at(own)) != D_TRAIT {
+				move_reg(0, a)
+				move_reg(1, b)
+				write_call(inst_of(own, type_, 0))
+				jump_if_zero(0, no)
+				return
+			}
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end; i += 1 {
+				const has = f_type.at(i)
+				if f_offset.at(i) == 0 && !is_scalar(has) && has != TY_STRING {
+					move_reg(0, a)
+					move_reg(1, b)
+					fn_calls = true
+					call(glue_of(G_EQ, has))
+					jump_if_zero(0, no)
+				} else {
+					compare_parts(has, a, f_offset.at(i), b, f_offset.at(i), no)
+				}
+			}
+		}
+	}
+}
+
+func compare_inner = (int type_, int a, int b, int no) {
+	move_reg(0, a)
+	move_reg(1, b)
+	fn_calls = true
+	call(glue_of(G_EQ, type_))
+	jump_if_zero(0, no)
+}
+
+/** A library function's code: go to where the system put it. **/
+pub func write_stub = (int inst, int place) {
+	fi_code.set(inst, code.length)
+	ref_at.push(code.length)
+	ref_kind.push(REF_BOUND)
+	ref_value.push(place)
+	emit(0x90000000 | X16)
+	emit(0xF9400000 | (X16 << 5) | X16)
+	emit(0xD61F0000 | (X16 << 5))
+}
+
+pub const REF_LENGTH = 5
+
+// ---- Globals
+
+/** Where each global is among the zeros, + 1. **/
+pub var g_place = Vec()
+/** Globals in use, in the order they were met. **/
+pub var g_used = Vec()
+pub var zeros_length = 16
+
+func take_zeros = (int size, out int) {
+	const at = zeros_length
+	zeros_length += round_up(size, 8)
+	return at
+}
+
+/** Which globals and functions each function uses, to put the globals' values in order. **/
+pub var use_what = Vec()
+
+func global_place = (int decl, out int) {
+	if g_place.length <= decl {
+		g_place.fill_to(d_kind.length)
+	}
+	if g_place.at(decl) == 0 {
+		g_place.set(decl, take_zeros(size_of(g_type.at(decl))) + 1)
+		g_used.push(decl)
+	}
+	return g_place.at(decl) - 1
+}
+
+/** A function that gives a global its value. **/
+pub func write_global = (int inst, int decl, int value) {
+	fn_result = TY_VOID
+	fn_lends = false
+	fn_depth = 0
+	h_kind.cut(0)
+	h_at.cut(0)
+	h_kind.fill_to(l_name.length)
+	h_at.fill_to(l_name.length)
+	waiting.cut(0)
+	begin_function()
+	const reg = take_temp()
+	address_of(reg, REF_ZERO, global_place(decl))
+	const at = push_value(S_MEM, reg, 0, 1)
+	put(value, at, 0, true)
+	pop_value()
+	write_drops(0)
+	fi_code.set(inst, end_function())
+	var i = 0
+	while i < waiting.length; i += 2 {
+		write_lambda(waiting.at(i), waiting.at(i + 1))
+	}
+}
+
+/** The first code to run: give globals their values, then call `main`. **/
+pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst) {
+	fn_result = TY_VOID
+	fn_lends = false
+	fn_depth = 0
+	begin_function()
+	const count = take_home()
+	const values = take_home()
+	move_reg(count, 0)
+	move_reg(values, 1)
+	// Plain ones first.
+	var i = 0
+	while i < g_used.length; i += 1 {
+		const decl = g_used.at(i)
+		const type_ = g_type.at(decl)
+		if g_state.at(decl) == 2 {
+			const place = string_place(g_value.at(decl))
+			const length = last_length
+			address_of(9, REF_ZERO, global_place(decl))
+			address_of(10, REF_TEXT, place)
+			move_int(11, length)
+			store_word(10, 9, 0)
+			store_word(11, 9, 8)
+		}
+		if g_state.at(decl) == 1 && g_value.at(decl) != 0 {
+			address_of(9, REF_ZERO, global_place(decl))
+			move_int(10, g_value.at(decl))
+			store_as(10, 9, 0, type_)
+		}
+	}
+	i = 0
+	while i < in_order.length; i += 1 {
+		write_call(g_inst.at(in_order.at(i)))
+	}
+	if fi_count.at(main_) > 0 {
+		const slot = take_slot(size_of(p_type.at(fi_params.at(main_))))
+		move_reg(0, count)
+		move_reg(1, values)
+		add_int(X8, SP, slot)
+		write_call(init)
+		add_int(0, SP, slot)
+	}
+	const result = fi_result.at(main_)
+	if !is_scalar(result) {
+		const slot = take_slot(size_of(result))
+		add_int(X8, SP, slot)
+		write_call(main_)
+		load_word(0, SP, slot)
+	} else {
+		write_call(main_)
+		if result == TY_VOID {
+			move_int(0, 0)
+		}
+	}
+	fi_code.set(inst, end_function())
+}

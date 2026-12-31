@@ -1,0 +1,385 @@
+import System
+
+// Writes arm64 instructions.
+
+pub const SP = 31
+pub const ZR = 31
+pub const X8 = 8
+/** The first of the registers for values in use, up to LAST_TEMP. **/
+pub const FIRST_TEMP = 9
+pub const LAST_TEMP = 15
+/** What a function value points at besides its code. **/
+pub const X15 = 15
+pub const X16 = 16
+pub const X17 = 17
+
+pub var code = Vec()
+
+pub inline func emit = (int word) {
+	code.push(word)
+}
+
+// Labels of the function being written.
+var lab_pos = Vec()
+var lab_uses = Vec()
+var fix_at = Vec()
+var fix_label = Vec()
+/** Whether nothing gets here: the last instruction went elsewhere. **/
+pub var is_dead = false
+
+// What is only known once everything is written.
+pub var call_at = Vec()
+pub var call_to = Vec()
+/** Pairs of adrp and add: which section (REF_…), and where in it. **/
+pub var ref_at = Vec()
+pub var ref_kind = Vec()
+pub var ref_value = Vec()
+pub const REF_TEXT = 1
+pub const REF_ZERO = 2
+pub const REF_CODE = 3
+/** The address of a library function, which the system fills in. **/
+pub const REF_BOUND = 4
+
+pub func new_label = (out int) {
+	lab_pos.push(-1)
+	lab_uses.push(0)
+	return lab_pos.length - 1
+}
+
+pub func put_label = (int label) {
+	lab_pos.set(label, code.length)
+	if lab_uses.at(label) > 0 {
+		is_dead = false
+	}
+}
+
+func use_label = (int label) {
+	fix_at.push(code.length)
+	fix_label.push(label)
+	lab_uses.set(label, lab_uses.at(label) + 1)
+}
+
+pub func jump = (int label) {
+	if is_dead {
+		return
+	}
+	use_label(label)
+	emit(0x14000000)
+	is_dead = true
+}
+
+pub const EQ = 0
+pub const NE = 1
+pub const HS = 2
+pub const LO = 3
+pub const MI = 4
+pub const PL = 5
+pub const HI = 8
+pub const LS = 9
+pub const GE = 10
+pub const LT = 11
+pub const GT = 12
+pub const LE = 13
+
+pub func jump_if = (int condition, int label) {
+	use_label(label)
+	emit(0x54000000 | condition)
+}
+
+pub func jump_if_zero = (int reg, int label) {
+	use_label(label)
+	emit(0xB4000000 | reg)
+}
+
+pub func jump_if_not_zero = (int reg, int label) {
+	use_label(label)
+	emit(0xB5000000 | reg)
+}
+
+pub func settle_labels = () {
+	var i = 0
+	while i < fix_at.length; i += 1 {
+		const at = fix_at.at(i)
+		const by = lab_pos.at(fix_label.at(i)) - at
+		const word = code.at(at)
+		if (word & 0x7C000000) == 0x14000000 {
+			code.set(at, word | (by & 0x3FFFFFF))
+		} else {
+			code.set(at, word | ((by & 0x7FFFF) << 5))
+		}
+	}
+	fix_at.cut(0)
+	fix_label.cut(0)
+	lab_pos.cut(0)
+	lab_uses.cut(0)
+}
+
+pub func call = (int inst) {
+	call_at.push(code.length)
+	call_to.push(inst)
+	use_what.push(inst)
+	emit(0x94000000)
+}
+
+/** The address of a place in a section, in `reg`. **/
+pub func address_of = (int reg, int kind, int value) {
+	if kind == REF_CODE {
+		use_what.push(value)
+	}
+	ref_at.push(code.length)
+	ref_kind.push(kind)
+	ref_value.push(value)
+	emit(0x90000000 | reg)
+	emit(0x91000000 | (reg << 5) | reg)
+}
+
+pub func move_reg = (int to, int from) {
+	if to != from {
+		emit(0xAA0003E0 | (from << 16) | to)
+	}
+}
+
+pub func move_int = (int to, int value) {
+	if value >= 0 && value < 65536 {
+		emit(0xD2800000 | (value << 5) | to)
+		return
+	}
+	if value < 0 && value >= -65536 {
+		emit(0x92800000 | (((value ^ -1) & 0xFFFF) << 5) | to)
+		return
+	}
+	var zeros = 0
+	var ones = 0
+	var i = 0
+	while i < 4; i += 1 {
+		const part = (value >> (i * 16)) & 0xFFFF
+		zeros += if part == 0 -> 1 else -> 0
+		ones += if part == 0xFFFF -> 1 else -> 0
+	}
+	const fill = if ones > zeros -> 0xFFFF else -> 0
+	var is_first = true
+	i = 0
+	while i < 4; i += 1 {
+		const part = (value >> (i * 16)) & 0xFFFF
+		if part == fill {
+			continue
+		}
+		if is_first {
+			emit((if fill == 0 -> 0xD2800000 | (part << 5) else -> 0x92800000 | ((part ^ 0xFFFF) << 5)) | (i << 21) | to)
+			is_first = false
+		} else {
+			emit(0xF2800000 | (i << 21) | (part << 5) | to)
+		}
+	}
+}
+
+/** `to = from + value`; either can be SP. **/
+pub func add_int = (int to, int from, int value) {
+	if value == 0 {
+		if to != from {
+			if to == SP || from == SP {
+				emit(0x91000000 | (from << 5) | to)
+			} else {
+				move_reg(to, from)
+			}
+		}
+		return
+	}
+	const size = if value < 0 -> 0 - value else -> value
+	const op = if value < 0 -> 0xD1000000 else -> 0x91000000
+	if size < 4096 {
+		emit(op | (size << 10) | (from << 5) | to)
+		return
+	}
+	if size < 16777216 {
+		emit(op | 0x400000 | ((size >> 12) << 10) | (from << 5) | to)
+		if (size & 4095) != 0 {
+			emit(op | ((size & 4095) << 10) | (to << 5) | to)
+		}
+		return
+	}
+	move_int(X16, value)
+	emit(0x8B206000 | (X16 << 16) | (from << 5) | to)
+}
+
+/** `op to, a, b`. **/
+pub inline func three = (int op, int to, int a, int b) {
+	emit(op | (b << 16) | (a << 5) | to)
+}
+
+pub const ADD = 0x8B000000
+pub const SUB = 0xCB000000
+pub const MUL = 0x9B007C00
+pub const SDIV = 0x9AC00C00
+pub const UDIV = 0x9AC00800
+pub const AND = 0x8A000000
+pub const ORR = 0xAA000000
+pub const EOR = 0xCA000000
+pub const LSLV = 0x9AC02000
+pub const LSRV = 0x9AC02400
+pub const ASRV = 0x9AC02800
+
+pub func shift_left = (int to, int from, int by) {
+	emit(0xD3400000 | (((0 - by) & 63) << 16) | ((63 - by) << 10) | (from << 5) | to)
+}
+
+pub func shift_right = (int to, int from, int by, bool is_signed_) {
+	emit((if is_signed_ -> 0x9340FC00 else -> 0xD340FC00) | (by << 16) | (from << 5) | to)
+}
+
+pub func compare = (int a, int b) {
+	emit(0xEB00001F | (b << 16) | (a << 5))
+}
+
+pub func compare_int = (int a, int value) {
+	if value >= 0 && value < 4096 {
+		emit(0xF100001F | (value << 10) | (a << 5))
+		return
+	}
+	if value < 0 && value > -4096 {
+		emit(0xB100001F | ((0 - value) << 10) | (a << 5))
+		return
+	}
+	move_int(X17, value)
+	compare(a, X17)
+}
+
+/** 1 if the condition holds, else 0. **/
+pub func set_if = (int to, int condition) {
+	emit(0x9A9F07E0 | ((condition ^ 1) << 12) | to)
+}
+
+/** Cut a value to what its type holds. **/
+pub func fit_reg = (int to, int from, int type_) {
+	const op = match type_ {
+		case TY_INT8 -> 0x93401C00
+		case TY_INT16 -> 0x93403C00
+		case TY_INT32 -> 0x93407C00
+		case TY_UINT8, TY_CHAR -> 0xD3401C00
+		case TY_UINT16 -> 0xD3403C00
+		case TY_UINT32 -> 0xD3407C00
+		case _ -> 0
+	}
+	if op == 0 {
+		move_reg(to, from)
+	} else {
+		emit(op | (from << 5) | to)
+	}
+}
+
+/** A load or store: `op` is the form with a scaled offset. **/
+func reach = (int op, int reg, int base, int off, int size: size > 0) {
+	if off >= 0 && off % size == 0 && off / size < 4096 {
+		emit(op | ((off / size) << 10) | (base << 5) | reg)
+		return
+	}
+	if off >= -256 && off < 256 {
+		emit((op - 0x01000000) | ((off & 511) << 12) | (base << 5) | reg)
+		return
+	}
+	add_int(X16, base, off)
+	emit(op | (X16 << 5) | reg)
+}
+
+pub func load_word = (int reg, int base, int off) {
+	reach(0xF9400000, reg, base, off, 8)
+}
+
+pub func store_word = (int reg, int base, int off) {
+	reach(0xF9000000, reg, base, off, 8)
+}
+
+pub func load_as = (int reg, int base, int off, int type_) {
+	const size = size_of(type_)
+	switch {
+		case size == 8 {
+			reach(0xF9400000, reg, base, off, 8)
+		}
+		case size == 4 {
+			reach(if type_ == TY_INT32 -> 0xB9800000 else -> 0xB9400000, reg, base, off, 4)
+		}
+		case size == 2 {
+			reach(if type_ == TY_INT16 -> 0x79800000 else -> 0x79400000, reg, base, off, 2)
+		}
+		case size == 1 {
+			reach(if type_ == TY_INT8 -> 0x39800000 else -> 0x39400000, reg, base, off, 1)
+		}
+	}
+}
+
+pub func store_as = (int reg, int base, int off, int type_) {
+	const size = size_of(type_)
+	switch {
+		case size == 8 {
+			reach(0xF9000000, reg, base, off, 8)
+		}
+		case size == 4 {
+			reach(0xB9000000, reg, base, off, 4)
+		}
+		case size == 2 {
+			reach(0x79000000, reg, base, off, 2)
+		}
+		case size == 1 {
+			reach(0x39000000, reg, base, off, 1)
+		}
+	}
+}
+
+/** Copy up to MOST_INLINE bytes. **/
+pub const MOST_INLINE = 160
+
+pub func copy_block = (int to, int to_off, int from, int from_off, int size) {
+	var at = 0
+	while size - at >= 16 {
+		reach(0x3DC00000, 16, from, from_off + at, 16)
+		reach(0x3D800000, 16, to, to_off + at, 16)
+		at += 16
+	}
+	if size - at >= 8 {
+		reach(0xFD400000, 16, from, from_off + at, 8)
+		reach(0xFD000000, 16, to, to_off + at, 8)
+		at += 8
+	}
+	if size - at >= 4 {
+		reach(0xBD400000, 16, from, from_off + at, 4)
+		reach(0xBD000000, 16, to, to_off + at, 4)
+		at += 4
+	}
+	while size - at >= 1 {
+		reach(0x3D400000, 16, from, from_off + at, 1)
+		reach(0x3D000000, 16, to, to_off + at, 1)
+		at += 1
+	}
+}
+
+pub func zero_block = (int to, int off, int size) {
+	var at = 0
+	if size >= 16 {
+		emit(0x6F00E410)
+	}
+	while size - at >= 16 {
+		reach(0x3D800000, 16, to, off + at, 16)
+		at += 16
+	}
+	if size - at >= 8 {
+		store_word(ZR, to, off + at)
+		at += 8
+	}
+	if size - at >= 4 {
+		reach(0xB9000000, ZR, to, off + at, 4)
+		at += 4
+	}
+	while size - at >= 1 {
+		reach(0x39000000, ZR, to, off + at, 1)
+		at += 1
+	}
+}
+
+/** Move the bits of a number to a floating point register, and back. **/
+pub func to_float_reg = (int to, int from, bool is_single) {
+	emit((if is_single -> 0x1E270000 else -> 0x9E670000) | (from << 5) | to)
+}
+
+pub func from_float_reg = (int to, int from, bool is_single) {
+	emit((if is_single -> 0x1E260000 else -> 0x9E660000) | (from << 5) | to)
+}

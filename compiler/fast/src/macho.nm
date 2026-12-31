@@ -1,0 +1,374 @@
+import System
+
+// Writes the program as a Mach-O file, signed as the linker would.
+
+foreign func open = (string path, int32 flags, out int32)
+foreign func CC_SHA256 = (uint64 data, int length, uint64 to, out uint64)
+foreign func chmod = (string path, int32 mode, out int32)
+foreign func write = (int fd, uint64 from, int count, out int)
+foreign func close = (int fd, out int)
+foreign func creat = (string path, int32 mode, out int32)
+foreign func unlink = (string path, out int32)
+
+const PAGE = 16384
+const TEXT_AT = 0x100000000
+
+/** Names of the library functions in use: each has a place for its address. **/
+pub var bound_names = List<string>()
+
+func push_name = (ref Bytes to, string name, int size) {
+	const from = to.length
+	to.push_text(name)
+	to.zeros(size - (to.length - from))
+}
+
+func up = (int n, int to: to > 0, out int) => (n + to - 1) / to * to
+
+func segment = (ref Bytes to, string name, int address, int size, int from, int length, int prot, int sections) {
+	to.push32(0x19)
+	to.push32(72 + sections * 80)
+	push_name(ref to, name, 16)
+	to.push64(address)
+	to.push64(size)
+	to.push64(from)
+	to.push64(length)
+	to.push32(prot)
+	to.push32(prot)
+	to.push32(sections)
+	to.push32(0)
+}
+
+func section = (ref Bytes to, string name, string in_, int address, int size, int from, int align, int flags) {
+	push_name(ref to, name, 16)
+	push_name(ref to, in_, 16)
+	to.push64(address)
+	to.push64(size)
+	to.push32(from)
+	to.push32(align)
+	to.push32(0)
+	to.push32(0)
+	to.push32(flags)
+	to.push32(0)
+	to.push32(0)
+	to.push32(0)
+}
+
+func uleb = (ref Bytes to, int value) {
+	var left = value
+	while left >= 128 {
+		to.push(left & 127 | 128)
+		left = left >> 7
+	}
+	to.push(left)
+}
+
+func big32 = (ref Bytes to, int value) {
+	to.push((value >> 24) & 255)
+	to.push((value >> 16) & 255)
+	to.push((value >> 8) & 255)
+	to.push(value & 255)
+}
+
+func big64 = (ref Bytes to, int value) {
+	big32(ref to, (value >> 32) & 0xFFFFFFFF)
+	big32(ref to, value & 0xFFFFFFFF)
+}
+
+const HEADER_ROOM = 2048
+
+/** Fill in the addresses that weren't known when the code was written. **/
+func settle_refs = (int text_from, int zero_from, int bound_from) {
+	const code_from = TEXT_AT + HEADER_ROOM
+	var i = 0
+	while i < call_at.length; i += 1 {
+		const at = call_at.at(i)
+		const to = fi_code.at(call_to.at(i))
+		if to < 0 {
+			error_plain("internal: no code for \{inst_name(call_to.at(i))}")
+			return
+		}
+		code.set(at, 0x94000000 | ((to - at) & 0x3FFFFFF))
+	}
+	i = 0
+	while i < ref_at.length; i += 1 {
+		const at = ref_at.at(i)
+		const kind = ref_kind.at(i)
+		const value = ref_value.at(i)
+		if kind == REF_LENGTH {
+			const size = literals.length
+			code.set(at, code.at(at) | (((size >> 16) & 0xFFFF) << 5))
+			code.set(at + 1, code.at(at + 1) | ((size & 0xFFFF) << 5))
+			continue
+		}
+		const to = switch {
+			case kind == REF_TEXT -> text_from + value
+			case kind == REF_ZERO -> zero_from + value
+			case kind == REF_BOUND -> bound_from + value * 8
+			case _ -> code_from + fi_code.at(value) * 4
+		}
+		const here = code_from + at * 4
+		const pages = (to >> 12) - (here >> 12)
+		code.set(at, code.at(at) | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5))
+		const low = to & 4095
+		if kind == REF_BOUND {
+			code.set(at + 1, code.at(at + 1) | ((low / 8) << 10))
+		} else {
+			code.set(at + 1, code.at(at + 1) | (low << 10))
+		}
+	}
+}
+
+pub var shows_names = false
+
+/** Write everything to a file. `entry` is the word at which to start. **/
+pub func write_program = (string path, int entry) {
+	const code_size = code.length * 4
+	const text_from = HEADER_ROOM + code_size
+	const text_end = up(text_from + literals.length, PAGE)
+	const bound_size = bound_names.length * 8
+	const data_at = TEXT_AT + text_end
+	const data_file = up(bound_size, PAGE)
+	const zero_at = data_at + up(bound_size, 16)
+	const data_size = up(up(bound_size, 16) + zeros_length, PAGE)
+	const link_from = text_end + data_file
+	const link_at = data_at + (if data_size > data_file -> data_size else -> data_file)
+	settle_refs(TEXT_AT + text_from, zero_at, data_at)
+
+	// What the system has to fill in.
+	var link = Bytes()
+	var i = 0
+	link.push(0x11)
+	link.push(0x51)
+	link.push(0x72)
+	uleb(ref link, 0)
+	for name of bound_names {
+		link.push(0x40)
+		link.push(95)
+		link.push_text(name)
+		link.push(0)
+		link.push(0x90)
+	}
+	link.push(0)
+	link.align(8)
+	const bind_size = link.length
+	// Names of functions, for debuggers and profilers.
+	const symbols_from = link.length
+	var names = Bytes()
+	names.push(32)
+	names.push(0)
+	var symbols = 0
+	if shows_names {
+		i = 1
+		while i < fi_code.length; i += 1 {
+			if fi_code.at(i) >= 0 {
+				link.push32(names.length)
+				link.push(0x0E)
+				link.push(1)
+				link.push32(0)
+				link.cut(link.length - 2)
+				link.push64(TEXT_AT + HEADER_ROOM + fi_code.at(i) * 4)
+				names.push_text(shown_name(i))
+				names.push(0)
+				symbols += 1
+			}
+		}
+	}
+	const names_from = link.length
+	link.push_block(names.address(), names.length)
+	const names_size = names.length
+	link.align(16)
+	const sign_from = link_from + link.length
+
+	const pages = up(sign_from, 4096) / 4096
+	const ident = "nomen"
+	const hashes_at = 88 + ident.length + 1
+	const directory = hashes_at + pages * 32
+	const sign_size = up(20 + directory, 16)
+
+	var head = Bytes()
+	head.push32(0xFEEDFACF)
+	head.push32(0x0100000C)
+	head.push32(0)
+	head.push32(2)
+	head.push32(0)
+	head.push32(0)
+	head.push32(0x00200085)
+	head.push32(0)
+	var count = 0
+	segment(ref head, "__PAGEZERO", 0, TEXT_AT, 0, 0, 0, 0)
+	segment(ref head, "__TEXT", TEXT_AT, text_end, 0, text_end, 5, 2)
+	section(ref head, "__text", "__TEXT", TEXT_AT + HEADER_ROOM, code_size, HEADER_ROOM, 2, 0x80000400)
+	section(ref head, "__cstring", "__TEXT", TEXT_AT + text_from, literals.length, text_from, 0, 0)
+	segment(ref head, "__DATA", data_at, link_at - data_at, text_end, data_file, 3, 2)
+	section(ref head, "__got", "__DATA", data_at, bound_size, text_end, 3, 0)
+	section(ref head, "__bss", "__DATA", zero_at, zeros_length, 0, 4, 1)
+	segment(ref head, "__LINKEDIT", link_at, up(link.length + sign_size, PAGE), link_from, link.length + sign_size, 1, 0)
+	count += 4
+	// LC_DYLD_INFO_ONLY
+	head.push32(0x80000022)
+	head.push32(48)
+	head.push64(0)
+	head.push32(link_from)
+	head.push32(bind_size)
+	head.push64(0)
+	head.push64(0)
+	head.push64(0)
+	count += 1
+	// LC_SYMTAB
+	head.push32(2)
+	head.push32(24)
+	head.push32(link_from + symbols_from)
+	head.push32(symbols)
+	head.push32(link_from + names_from)
+	head.push32(names_size)
+	count += 1
+	// LC_DYSYMTAB
+	head.push32(11)
+	head.push32(80)
+	head.push32(0)
+	head.push32(symbols)
+	head.push32(symbols)
+	head.push32(0)
+	head.push32(symbols)
+	head.push32(0)
+	head.zeros(48)
+	count += 1
+	// LC_LOAD_DYLINKER
+	head.push32(14)
+	head.push32(32)
+	head.push32(12)
+	push_name(ref head, "/usr/lib/dyld", 20)
+	count += 1
+	// LC_UUID
+	head.push32(27)
+	head.push32(24)
+	const uuid_at = head.length
+	head.zeros(16)
+	count += 1
+	// LC_BUILD_VERSION
+	head.push32(50)
+	head.push32(24)
+	head.push32(1)
+	head.push32(0x000D0000)
+	head.push32(0x000E0000)
+	head.push32(0)
+	count += 1
+	// LC_MAIN
+	head.push32(0x80000028)
+	head.push32(24)
+	head.push64(HEADER_ROOM + entry * 4)
+	head.push64(0x20000000)
+	count += 1
+	// LC_LOAD_DYLIB
+	head.push32(12)
+	head.push32(56)
+	head.push32(24)
+	head.push32(2)
+	head.push32(0x05000000)
+	head.push32(0x00010000)
+	push_name(ref head, "/usr/lib/libSystem.B.dylib", 32)
+	count += 1
+	// LC_CODE_SIGNATURE
+	head.push32(29)
+	head.push32(16)
+	head.push32(sign_from)
+	head.push32(sign_size)
+	count += 1
+	head.set32(16, count)
+	head.set32(20, head.length - 32)
+	if head.length > HEADER_ROOM {
+		error_plain("internal: the header is too long")
+		return
+	}
+
+	var file = Bytes()
+	file.room(sign_from + sign_size)
+	file.push_block(head.address(), head.length)
+	file.zeros(HEADER_ROOM - file.length)
+	file.push_block(code.address(), code_size)
+	file.push_block(literals.address(), literals.length)
+	file.zeros(text_end - file.length)
+	file.zeros(data_file)
+	file.push_block(link.address(), link.length)
+	// Which program this is: a hash of its code.
+	const hash = Memory.block(32)
+	const done = CC_SHA256(code.address(), code_size, hash)
+	i = 0
+	while i < 16; i += 1 {
+		file.set(uuid_at + i, Memory.load8(hash, i))
+	}
+
+	// The signature.
+	big32(ref file, 0xFADE0CC0)
+	big32(ref file, 20 + directory)
+	big32(ref file, 1)
+	big32(ref file, 0)
+	big32(ref file, 20)
+	big32(ref file, 0xFADE0C02)
+	big32(ref file, directory)
+	big32(ref file, 0x20400)
+	big32(ref file, 0x20002)
+	big32(ref file, hashes_at)
+	big32(ref file, 88)
+	big32(ref file, 0)
+	big32(ref file, pages)
+	big32(ref file, sign_from)
+	file.push(32)
+	file.push(2)
+	file.push(0)
+	file.push(12)
+	big32(ref file, 0)
+	big32(ref file, 0)
+	big32(ref file, 0)
+	big32(ref file, 0)
+	big64(ref file, 0)
+	big64(ref file, 0)
+	big64(ref file, text_end)
+	big64(ref file, 1)
+	file.push_text(ident)
+	file.push(0)
+	i = 0
+	while i < pages; i += 1 {
+		const from = i * 4096
+		const size = if from + 4096 > sign_from -> sign_from - from else -> 4096
+		const made = CC_SHA256(file.address() + from as uint64, size, hash)
+		file.push_block(hash, 32)
+	}
+	file.zeros(sign_from + sign_size - file.length)
+
+	// (A new file: the system remembers the signature of one it has run.)
+	const gone = unlink(path)
+	const fd = creat(path, 493)
+	if fd < 0 {
+		error_plain("Can't write \{path}")
+		return
+	}
+	var at = 0
+	while at < file.length {
+		const wrote = write(fd as int, file.address() + at as uint64, file.length - at)
+		if wrote <= 0 {
+			error_plain("Can't write \{path}")
+			break
+		}
+		at += wrote
+	}
+	const closed = close(fd as int)
+}
+
+func shown_name = (int inst, out string) {
+	if fi_decl.at(inst) == 0 {
+		const what = match fi_list.at(inst) {
+			case G_DROP -> "drop"
+			case G_COPY -> "copy"
+			case G_EQ -> "equal"
+			case G_LAMBDA -> "lambda"
+			case G_START -> "start"
+			case _ -> "global"
+		}
+		if fi_list.at(inst) > G_EQ {
+			return what.copy()
+		}
+		return "\{what} \{type_text(fi_owner.at(inst))}"
+	}
+	return inst_name(inst)
+}

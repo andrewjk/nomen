@@ -261,7 +261,7 @@ pub func is_scalar = (int type_, out bool) {
 		return type_ != TY_STRING && type_ != TY_TEXT
 	}
 	const kind = ty_kind.at(type_)
-	if kind == TK_PTR {
+	if kind == TK_PTR || is_box(type_) {
 		return true
 	}
 	if kind == TK_ENUM || kind == TK_NAMED {
@@ -308,6 +308,10 @@ pub func size_of = (int type_, out int) {
 			ty_size.set(type_, 8)
 			ty_align.set(type_, 8)
 		}
+		case is_array(type_) {
+			ty_size.set(type_, 16)
+			ty_align.set(type_, 8)
+		}
 		case _ {
 			lay_out(type_)
 		}
@@ -332,6 +336,18 @@ pub func destroyer = (int type_, out int) {
 	return find_in(TYPE_SCOPE + ty_a.at(type_), K_destroy)
 }
 
+/** Whether a type's `#destroy` does nothing to zeros, as it is in the library's containers. **/
+pub func is_plain_destroy = (int type_, out bool) {
+	const decl = ty_a.at(type_)
+	if (d_flags.at(decl) & DF_LIBRARY) == 0 {
+		return false
+	}
+	return match name_text(d_name.at(decl)) {
+		case "Buffer", "List", "Map", "Set", "StringBuilder", "BigInt", "Queue", "StableList" -> true
+		case _ -> false
+	}
+}
+
 /** Whether a value has something to free. **/
 pub func owns = (int type_, out bool) {
 	const had = ty_owns.at(type_)
@@ -346,7 +362,7 @@ pub func owns = (int type_, out bool) {
 		case kind == TK_NULLABLE {
 			does = owns(ty_a.at(type_))
 		}
-		case kind == TK_STRUCT && (is_box(type_) || destroyer(type_) != 0) {
+		case kind == TK_STRUCT && (is_box(type_) || is_array(type_) || destroyer(type_) != 0) {
 			does = true
 		}
 		case kind == TK_STRUCT || kind == TK_TUPLE {
@@ -437,7 +453,7 @@ func place_fields = (int type_, int from) {
 			align = needs
 		}
 	}
-	if destroyer(type_) != 0 {
+	if destroyer(type_) != 0 && !is_plain_destroy(type_) {
 		// Whether there is a value here still to destroy.
 		ty_b_live.fill_to(type_ + 1)
 		ty_b_live.set(type_, at)

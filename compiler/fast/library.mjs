@@ -1,0 +1,84 @@
+// library.mjs: make the library for the fast compiler: a copy of `core`, with the bodies in library/bodies.nm
+// in place of assembly and C. Usage: node library.mjs <core> <to>
+import fs from "node:fs";
+import path from "node:path";
+const [from, to] = process.argv.slice(2);
+const here = path.dirname(new URL(import.meta.url).pathname);
+fs.rmSync(to, { recursive: true, force: true });
+fs.cpSync(from, to, { recursive: true });
+fs.copyFileSync(path.join(here, "library/Fast.nm"), path.join(to, "System/Fast.nm"));
+fs.copyFileSync(path.join(here, "core/System/Memory.nm"), path.join(to, "System/Memory.nm"));
+
+/** The index after the bracket that closes the one before `at`. */
+function close(text, at, open, shut) {
+	let depth = 1;
+	while (depth) {
+		const c = text[at];
+		if (c === '"') {
+			at++;
+			while (text[at] !== '"') at += text[at] === "\\" ? 2 : 1;
+		} else if (c === "'") {
+			at += text[at + 1] === "\\" ? 3 : text[at + 2] === "'" ? 2 : 0;
+		} else if (c === "/" && text[at + 1] === "/") {
+			at = text.indexOf("\n", at);
+		} else if (c === open) depth++;
+		else if (c === shut) depth--;
+		at++;
+	}
+	return at;
+}
+
+const files = new Map();
+const read = (name) => {
+	if (!files.has(name))
+		files.set(name, fs.readFileSync(path.join(to, `System/${name}.nm`), "utf8"));
+	return files.get(name);
+};
+const parts = fs.readFileSync(path.join(here, "library/bodies.nm"), "utf8").split(/^== /m).slice(1);
+const added = {
+	"Buffer drop_all": "\tinternal func drop_all = (ref self {}) {",
+	"Buffer malloc": "",
+	"StringBuilder reserve_bytes": "\tinternal func reserve_bytes = (ref self {}, int needed) {",
+};
+for (const part of parts) {
+	const [head, ...lines] = part.split("\n");
+	const [file, name] = head.split(" ");
+	const text = read(file);
+	const body = lines.join("\n").trimEnd();
+	const start = new RegExp(
+		`^\\t?(?:pub |internal |inline |final )*(?:func )?${name.replace("#", "\\#")} = \\(`,
+		"m",
+	).exec(text);
+	if (!start) {
+		const opener = added[`${file} ${name}`];
+		if (!opener) throw new Error(`${file} has no ${name}`);
+		const at = /^pub (?:mv )?struct .*\{\n/m.exec(text);
+		const end = at.index + at[0].length;
+		files.set(file, `${text.slice(0, end)}${opener}\n${body}\n\t}\n${text.slice(end)}`);
+		continue;
+	}
+	const params = close(text, start.index + start[0].length, "(", ")");
+	const open = text.indexOf("{", params);
+	const end = close(text, open + 1, "{", "}");
+	files.set(file, `${text.slice(0, open + 1)}\n${body}\n\t}${text.slice(end)}`);
+}
+files.set(
+	"Buffer",
+	read("Buffer").replace(
+		/(inline func (?:store|store_take|replace) = \([^)]*?), T val\)/g,
+		"$1, mv T val)",
+	),
+);
+for (const [name, text] of files) fs.writeFileSync(path.join(to, `System/${name}.nm`), text);
+// A value that a container was given goes into its place: it needn't be copied.
+for (const name of fs.readdirSync(path.join(to, "System"))) {
+	if (!name.endsWith(".nm")) continue;
+	const at = path.join(to, "System", name);
+	const text = fs.readFileSync(at, "utf8");
+	const next = text.replace(
+		/\.(store_take|replace|set)\(([^()]*|[^()]*\([^()]*\)), (value|key|priority|copied)\)/g,
+		(all, call, place, value) =>
+			name === "Buffer.nm" && call === "set" ? all : `.${call}(${place}, mv ${value})`,
+	);
+	if (next !== text) fs.writeFileSync(at, next);
+}
