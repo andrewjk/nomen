@@ -260,12 +260,19 @@ func add_edge = (int from, int field, int to, int is_loop) {
 }
 
 /** Note that a variable borrows from what is on `lender` above `base`, and take that off. **/
+/** The statement or call that is walked now, for errors. **/
+var borrow_tok = 0
+
 func borrow_from = (int local, int base, int is_loop) {
+	const outlives = local < l_name.length && (l_flags.at(local) & LF_REF) != 0
 	while lender.length > base {
 		const from = lender.pop()
 		const field = lender_field.pop()
 		if from == local {
 			continue
+		}
+		if outlives && from < l_name.length && first_edge.at(from) == 0 && l_word.at(from) != K_ref && (l_flags.at(from) & LF_REF) == 0 && owns(l_type.at(from)) {
+			report(borrow_tok, "'\{name_text(l_name.at(local))}' would keep a borrow of '\{name_text(l_name.at(from))}', which can be gone before it")
 		}
 		var i = first_edge.at(local)
 		while i != 0 && !(e_to.at(i) == from && e_field.at(i) == field); i = e_next.at(i) {}
@@ -961,6 +968,7 @@ func walk_assign = (int n) {
 		}
 		set_null(left, may)
 		note_made(local, right)
+		borrow_tok = n_tok.at(n)
 		borrow_from(local, base, 0)
 		walk_guard(n)
 		return
@@ -993,6 +1001,7 @@ func walk_assign = (int n) {
 	set_null(left, may)
 	const at = base_of(left)
 	if at >= 0 {
+		borrow_tok = n_tok.at(n)
 		borrow_from(at, base, 0)
 	} else {
 		cut_lenders(base)
@@ -1225,6 +1234,7 @@ func walk_call = (int n) {
 			}
 			const at = base_of(arg)
 			if at >= 0 {
+				borrow_tok = n_tok.at(n)
 				borrow_from(at, base, 0)
 			} else {
 				cut_lenders(base)
@@ -1582,6 +1592,10 @@ func walk_return = (int n) {
 			while lender.length > base {
 				const local = lender.pop()
 				const field = lender_field.pop()
+				if local >= l_name.length {
+					// (A global: it stays.)
+					continue
+				}
 				const flags = l_flags.at(local)
 				if first_edge.at(local) == 0 && l_name.at(local) != 0 && ((flags & LF_PARAM) == 0 || (flags & LF_TAKEN) != 0) && l_word.at(local) != K_ref && (owns(l_type.at(local)) || result_lends) {
 					report(n_tok.at(n), "This would return a borrow of '\{name_text(l_name.at(local))}', which is gone after it")
