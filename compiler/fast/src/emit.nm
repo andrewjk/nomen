@@ -58,7 +58,7 @@ var fn_result_home = -1
 var fn_depth = 0
 var fn_calls = false
 
-const PROLOGUE = 8
+const PROLOGUE = 10
 
 // Where `let` puts its value.
 const M_NONE = 0
@@ -487,7 +487,11 @@ func is_new = (int n, out bool) {
 		case N_INTERP, N_ARRAY, N_ZEROS, N_MV, N_SWAP, N_BINARY {
 			return true
 		}
-		case N_AS, N_IN, N_TRY {
+		case N_AS {
+			// (What a view shows isn't its own.)
+			return is_new(n_a.at(n)) && !(owns(n_type.at(n)) && !owns(n_type.at(n_a.at(n))) && n_x.at(n) == AS_SAME)
+		}
+		case N_IN, N_TRY {
 			return is_new(n_a.at(n))
 		}
 		case N_IF {
@@ -3255,17 +3259,26 @@ func gen_items = (int n, int start, int end, int next) {
 		const had_top = frame_top
 		const had_homes = home_regs.length
 		const item_type = n_type.at(first)
+		const more = n_next.at(first)
+		if more >= 0 {
+			gen(more)
+			const reg = reg_of(top())
+			pop_value()
+			jump_if_zero(reg, end)
+		}
 		const slot = take_slot(size_of(item_type))
 		const own = is_new(first)
 		put_frame(first, slot, own)
-		const reg = take_temp()
-		load_word(reg, SP, slot)
-		jump_if_zero(reg, end)
-		free_temp(reg)
+		if more < 0 {
+			const reg = take_temp()
+			load_word(reg, SP, slot)
+			jump_if_zero(reg, end)
+			free_temp(reg)
+		}
 		if own && owns(item_type) {
 			add_cleanup(slot, -1, item_type)
 		}
-		bind_item_at(n, slot + 8)
+		bind_item_at(n, if more < 0 -> slot + after_null(item_type) else -> slot)
 		loop_body(n, end, next, had)
 		meet(next)
 		if !is_dead {
@@ -3473,6 +3486,8 @@ func end_function = (out int) {
 	const end = code.length
 	if fn_calls {
 		emit(0xA9800000 | (((0 - save / 8) & 127) << 15) | (30 << 10) | (SP << 5) | 29)
+		// mov x29, sp
+		emit(0x910003FD)
 	} else {
 		if save > 0 {
 			add_int(SP, SP, 0 - save)

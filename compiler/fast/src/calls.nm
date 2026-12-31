@@ -610,7 +610,13 @@ func check_slot_call = (int n, int name, int first, out int) {
 	}
 	var value = -1
 	if name == K_slot_put {
-		value = check_as(n_a.at(n_next.at(second)), elem)
+		const third = n_next.at(second)
+		value = check_as(n_a.at(third), elem)
+		if n_c.at(third) == BY_MOVE && n_kind.at(value) != N_MV {
+			const moved = node(N_MV, n_tok.at(third), value, 0, 0)
+			n_type.set(moved, elem)
+			value = moved
+		}
 	}
 	n_x.set(n, C_SLOT)
 	n_d.set(n, name)
@@ -624,6 +630,8 @@ func check_slot_call = (int n, int name, int first, out int) {
 	n_type.set(n, if name == K_slot_take || name == K_slot_ref -> elem else -> TY_VOID)
 	return n
 }
+
+func is_map = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Map && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
 
 func in_library = (out bool) => is_library_ns(file_ns.at(cx_file.at(cx)))
 
@@ -826,6 +834,14 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 	if is_static(decl) {
 		error_tok(n_tok.at(callee), "'\{name_text(name)}' is called on the type, not on a value")
 		return n
+	}
+	if name == K_add && first >= 0 && n_c.at(first) != BY_MOVE && is_map(type_) && arg_of(type_, 0) == TY_STRING {
+		// A key that isn't the map's to keep is only copied when it is a new one.
+		const key = check(n_a.at(first), 0)
+		n_a.set(first, key)
+		if !is_new(key) || n_type.at(key) == TY_TEXT {
+			decl = find_method(type_, name_of("add_lent"))
+		}
 	}
 	const owner = method_owner(type_)
 	if owner != type_ {

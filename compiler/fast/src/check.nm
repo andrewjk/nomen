@@ -548,6 +548,11 @@ func check_for_items = (int n, int type_, int word) {
 		n_v.set(n, OVER_NEXT)
 		const item = check(method_call(tok, local_node(tok, holder), name_of("next"), -1), 0)
 		n_next.set(n_b.at(n), item)
+		if find_method(type_, name_of("has_next")) != 0 {
+			n_next.set(item, check(method_call(tok, local_node(tok, holder), name_of("has_next"), -1), 0))
+			bind_item(n, n_type.at(item), K_const)
+			return
+		}
 		bind_item(n, not_null(n_type.at(item)), K_const)
 		return
 	}
@@ -1219,7 +1224,8 @@ func check_type_fact = (int n, int name, out bool) {
 		case "HAS_EQ" -> value = has_equals(bound)
 		case "HAS_ORDER" -> value = is_number(bound) || bound == TY_STRING || find_method(bound, K_op_cmp) != 0
 		case "IS_NUMBER" -> value = is_number(bound) && bound != TY_CHAR
-		case "NEEDS_STRDUP", "HAS_COPY", "BOX_OWNS", "ENUM_OWNS", "COPY_SHARES", "FAT", "IS_VALUE_STRUCT", "TUPLE_OWNS" -> value = false
+		case "NEEDS_STRDUP" -> value = bound == TY_STRING
+		case "HAS_COPY", "BOX_OWNS", "ENUM_OWNS", "COPY_SHARES", "FAT", "IS_VALUE_STRUCT", "TUPLE_OWNS" -> value = false
 		case _ {
 			return false
 		}
