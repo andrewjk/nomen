@@ -5567,6 +5567,114 @@ pub mv struct NirFunction {
 
 pub var nir_function_pool = Pool<NirFunction>()
 
+pub mv struct EntriesWrittenRec {
+	pub var int32 entries = 0
+	pub var int32 written = 0
+}
+
+pub var entries_written_rec_pool = Pool<EntriesWrittenRec>()
+
+pub mv struct AdjPinnedSourceKeysRec {
+	pub var int32 adj = 0
+	pub var int32 pinned = 0
+	pub var int32 source_keys = 0
+}
+
+pub var adj_pinned_source_keys_rec_pool = Pool<AdjPinnedSourceKeysRec>()
+
+pub mv struct NirEmitCtx {
+	pub var int32 stmts = 0
+	pub var int32 ast = 0
+	pub var int32 write_only = 0
+	pub var int32 use_sites = 0
+	pub var int32 forward_defs = 0
+	pub var int32 vn_temp_defs = 0
+}
+
+pub var nir_emit_ctx_pool = Pool<NirEmitCtx>()
+
+pub mv struct RawParamReloadPlan {
+	pub var entry_marker = NO_INT
+	pub var int32 lines = 0
+}
+
+pub var raw_param_reload_plan_pool = Pool<RawParamReloadPlan>()
+
+pub mv struct NodeEntriesVarsRec {
+	pub var int32 node = 0
+	pub var int32 entries = 0
+	pub var int32 vars = 0
+	pub var int32 inds = 0
+}
+
+pub var node_entries_vars_rec_pool = Pool<NodeEntriesVarsRec>()
+
+pub mv struct FunctionFields {
+	pub var int32 access_pins = 0
+	pub var int32 array_ptr_cache = 0
+	pub var int32 buffer_data_cache = 0
+	pub var int32 callee_saved_regs_used = 0
+	pub var int32 closure_env_offsets = 0
+	pub var int32 exit_reclaims = 0
+	pub var int32 loop_writebacks = 0
+	pub var int32 vn_param_inits = 0
+	pub var int32 emitted_allocations = 0
+	pub var int32 force_heap_strings = 0
+	pub var int32 forwarded_param_inits = 0
+	pub var int32 function_array_params = 0
+	pub var int32 function_local_types = 0
+	pub var int32 function_param_regs = 0
+	pub var int32 function_param_types = 0
+	pub var int32 function_param_vars = 0
+	pub var int32 function_ref_params = 0
+	pub var int32 function_struct_param_slots = 0
+	pub var int32 function_variadic_params = 0
+	pub var int32 function_view_params = 0
+	pub var int32 heap_array_vars = 0
+	pub var int32 heap_class_arrays = 0
+	pub var int32 heap_cleanup_stack = 0
+	pub var int32 heap_nested_array_types = 0
+	pub var int32 heap_owned_string_arrays = 0
+	pub var int32 heap_string_arrays = 0
+	pub var int32 heap_string_fields = 0
+	pub var int32 heap_string_tuple_fields = 0
+	pub var int32 heap_strings = 0
+	pub var int32 heap_struct_arrays = 0
+	pub var int32 local_data_labels = 0
+	pub var int32 moved = 0
+	pub var int32 moved_class_params = 0
+	pub var int32 mv_owns_flag = 0
+	pub var int32 nir_alloc_shared = 0
+	pub var int32 nir_caller_saved_claimed = 0
+	pub var int32 nir_emit_ctx = 0
+	pub var int32 nir_loop_carry_regs = 0
+	pub var int32 nir_region_free = 0
+	pub var int32 nir_site_allocs = 0
+	pub var int32 outer_scope_declarations = 0
+	pub var int32 owned_array_params = 0
+	pub var int32 ownership_frames = 0
+	pub var int32 partial_param_moves = 0
+	pub var int32 raw_param_reloads = 0
+	pub var int32 reassigned_vars = 0
+	pub var int32 ref_class_slots = 0
+	pub var int32 ref_slot_vars = 0
+	pub var int32 ref_trait_param_traits = 0
+	pub var int32 ref_trait_slots = 0
+	pub var int32 region_preseed = 0
+	pub var int32 register_allocations = 0
+	pub var int32 scoped_declarations = 0
+	pub var int32 stack_buffer_arrays = 0
+	pub var int32 stack_offsets = 0
+	pub var int32 string_literal_labels = 0
+	pub var int32 string_owns_flags = 0
+	pub var int32 trait_class_frames = 0
+	pub var int32 tuple_pending_field_strdups = 0
+	pub var int32 variable_types = 0
+	pub var int32 vector_scratch_loops = 0
+}
+
+pub var function_fields_pool = Pool<FunctionFields>()
+
 pub mv struct ScopeArrays {
 	pub var int32 heap_array_vars = 0
 	pub var int32 stack_array_vars = 0
@@ -5620,17 +5728,6 @@ pub mv struct TempLvalueEntryRec {
 }
 
 pub var temp_lvalue_entry_rec_pool = Pool<TempLvalueEntryRec>()
-
-pub mv struct NirEmitCtx {
-	pub var int32 stmts = 0
-	pub var int32 ast = 0
-	pub var int32 write_only = 0
-	pub var int32 use_sites = 0
-	pub var int32 forward_defs = 0
-	pub var int32 vn_temp_defs = 0
-}
-
-pub var nir_emit_ctx_pool = Pool<NirEmitCtx>()
 
 pub mv struct IsLoopRec {
 	pub var is_loop = false
@@ -5817,13 +5914,6 @@ pub mv struct RawParamReloadLine {
 
 pub var raw_param_reload_line_pool = Pool<RawParamReloadLine>()
 
-pub mv struct RawParamReloadPlan {
-	pub var entry_marker = NO_INT
-	pub var int32 lines = 0
-}
-
-pub var raw_param_reload_plan_pool = Pool<RawParamReloadPlan>()
-
 pub mv struct VariableTraffic {
 	pub var reads = NO_INT
 	pub var weighted_reads = NO_INT
@@ -5973,21 +6063,6 @@ pub mv struct StructSkipRec {
 
 pub var struct_skip_rec_pool = Pool<StructSkipRec>()
 
-pub mv struct AdjPinnedSourceKeysRec {
-	pub var int32 adj = 0
-	pub var int32 pinned = 0
-	pub var int32 source_keys = 0
-}
-
-pub var adj_pinned_source_keys_rec_pool = Pool<AdjPinnedSourceKeysRec>()
-
-pub mv struct EntriesWrittenRec {
-	pub var int32 entries = 0
-	pub var int32 written = 0
-}
-
-pub var entries_written_rec_pool = Pool<EntriesWrittenRec>()
-
 pub mv struct PinEntry {
 	pub var int32 key = 0
 	pub var int32 reg = 0
@@ -6019,15 +6094,6 @@ pub mv struct RegDisplacedDeadRec {
 }
 
 pub var reg_displaced_dead_rec_pool = Pool<RegDisplacedDeadRec>()
-
-pub mv struct NodeEntriesVarsRec {
-	pub var int32 node = 0
-	pub var int32 entries = 0
-	pub var int32 vars = 0
-	pub var int32 inds = 0
-}
-
-pub var node_entries_vars_rec_pool = Pool<NodeEntriesVarsRec>()
 
 pub mv struct KeyRegFoldsRec {
 	pub var int32 key = 0
@@ -15052,6 +15118,135 @@ pub func make_nir_function = (
 	nir_function_pool.edit(made).params = params as int32
 	nir_function_pool.edit(made).body = body as int32
 	nir_function_pool.edit(made).unknown_kinds = unknown_kinds as int32
+	return made
+}
+
+pub func make_function_fields = (
+	int access_pins = 0,
+	int array_ptr_cache = 0,
+	int buffer_data_cache = 0,
+	int callee_saved_regs_used = 0,
+	int closure_env_offsets = 0,
+	int exit_reclaims = 0,
+	int loop_writebacks = 0,
+	int vn_param_inits = 0,
+	int emitted_allocations = 0,
+	int force_heap_strings = 0,
+	int forwarded_param_inits = 0,
+	int function_array_params = 0,
+	int function_local_types = 0,
+	int function_param_regs = 0,
+	int function_param_types = 0,
+	int function_param_vars = 0,
+	int function_ref_params = 0,
+	int function_struct_param_slots = 0,
+	int function_variadic_params = 0,
+	int function_view_params = 0,
+	int heap_array_vars = 0,
+	int heap_class_arrays = 0,
+	int heap_cleanup_stack = 0,
+	int heap_nested_array_types = 0,
+	int heap_owned_string_arrays = 0,
+	int heap_string_arrays = 0,
+	int heap_string_fields = 0,
+	int heap_string_tuple_fields = 0,
+	int heap_strings = 0,
+	int heap_struct_arrays = 0,
+	int local_data_labels = 0,
+	int moved = 0,
+	int moved_class_params = 0,
+	int mv_owns_flag = 0,
+	int nir_alloc_shared = 0,
+	int nir_caller_saved_claimed = 0,
+	int nir_emit_ctx = 0,
+	int nir_loop_carry_regs = 0,
+	int nir_region_free = 0,
+	int nir_site_allocs = 0,
+	int outer_scope_declarations = 0,
+	int owned_array_params = 0,
+	int ownership_frames = 0,
+	int partial_param_moves = 0,
+	int raw_param_reloads = 0,
+	int reassigned_vars = 0,
+	int ref_class_slots = 0,
+	int ref_slot_vars = 0,
+	int ref_trait_param_traits = 0,
+	int ref_trait_slots = 0,
+	int region_preseed = 0,
+	int register_allocations = 0,
+	int scoped_declarations = 0,
+	int stack_buffer_arrays = 0,
+	int stack_offsets = 0,
+	int string_literal_labels = 0,
+	int string_owns_flags = 0,
+	int trait_class_frames = 0,
+	int tuple_pending_field_strdups = 0,
+	int variable_types = 0,
+	int vector_scratch_loops = 0,
+	out int
+) {
+	const made = function_fields_pool.add(FunctionFields())
+	function_fields_pool.edit(made).access_pins = access_pins as int32
+	function_fields_pool.edit(made).array_ptr_cache = array_ptr_cache as int32
+	function_fields_pool.edit(made).buffer_data_cache = buffer_data_cache as int32
+	function_fields_pool.edit(made).callee_saved_regs_used = callee_saved_regs_used as int32
+	function_fields_pool.edit(made).closure_env_offsets = closure_env_offsets as int32
+	function_fields_pool.edit(made).exit_reclaims = exit_reclaims as int32
+	function_fields_pool.edit(made).loop_writebacks = loop_writebacks as int32
+	function_fields_pool.edit(made).vn_param_inits = vn_param_inits as int32
+	function_fields_pool.edit(made).emitted_allocations = emitted_allocations as int32
+	function_fields_pool.edit(made).force_heap_strings = force_heap_strings as int32
+	function_fields_pool.edit(made).forwarded_param_inits = forwarded_param_inits as int32
+	function_fields_pool.edit(made).function_array_params = function_array_params as int32
+	function_fields_pool.edit(made).function_local_types = function_local_types as int32
+	function_fields_pool.edit(made).function_param_regs = function_param_regs as int32
+	function_fields_pool.edit(made).function_param_types = function_param_types as int32
+	function_fields_pool.edit(made).function_param_vars = function_param_vars as int32
+	function_fields_pool.edit(made).function_ref_params = function_ref_params as int32
+	function_fields_pool.edit(made).function_struct_param_slots = function_struct_param_slots as int32
+	function_fields_pool.edit(made).function_variadic_params = function_variadic_params as int32
+	function_fields_pool.edit(made).function_view_params = function_view_params as int32
+	function_fields_pool.edit(made).heap_array_vars = heap_array_vars as int32
+	function_fields_pool.edit(made).heap_class_arrays = heap_class_arrays as int32
+	function_fields_pool.edit(made).heap_cleanup_stack = heap_cleanup_stack as int32
+	function_fields_pool.edit(made).heap_nested_array_types = heap_nested_array_types as int32
+	function_fields_pool.edit(made).heap_owned_string_arrays = heap_owned_string_arrays as int32
+	function_fields_pool.edit(made).heap_string_arrays = heap_string_arrays as int32
+	function_fields_pool.edit(made).heap_string_fields = heap_string_fields as int32
+	function_fields_pool.edit(made).heap_string_tuple_fields = heap_string_tuple_fields as int32
+	function_fields_pool.edit(made).heap_strings = heap_strings as int32
+	function_fields_pool.edit(made).heap_struct_arrays = heap_struct_arrays as int32
+	function_fields_pool.edit(made).local_data_labels = local_data_labels as int32
+	function_fields_pool.edit(made).moved = moved as int32
+	function_fields_pool.edit(made).moved_class_params = moved_class_params as int32
+	function_fields_pool.edit(made).mv_owns_flag = mv_owns_flag as int32
+	function_fields_pool.edit(made).nir_alloc_shared = nir_alloc_shared as int32
+	function_fields_pool.edit(made).nir_caller_saved_claimed = nir_caller_saved_claimed as int32
+	function_fields_pool.edit(made).nir_emit_ctx = nir_emit_ctx as int32
+	function_fields_pool.edit(made).nir_loop_carry_regs = nir_loop_carry_regs as int32
+	function_fields_pool.edit(made).nir_region_free = nir_region_free as int32
+	function_fields_pool.edit(made).nir_site_allocs = nir_site_allocs as int32
+	function_fields_pool.edit(made).outer_scope_declarations = outer_scope_declarations as int32
+	function_fields_pool.edit(made).owned_array_params = owned_array_params as int32
+	function_fields_pool.edit(made).ownership_frames = ownership_frames as int32
+	function_fields_pool.edit(made).partial_param_moves = partial_param_moves as int32
+	function_fields_pool.edit(made).raw_param_reloads = raw_param_reloads as int32
+	function_fields_pool.edit(made).reassigned_vars = reassigned_vars as int32
+	function_fields_pool.edit(made).ref_class_slots = ref_class_slots as int32
+	function_fields_pool.edit(made).ref_slot_vars = ref_slot_vars as int32
+	function_fields_pool.edit(made).ref_trait_param_traits = ref_trait_param_traits as int32
+	function_fields_pool.edit(made).ref_trait_slots = ref_trait_slots as int32
+	function_fields_pool.edit(made).region_preseed = region_preseed as int32
+	function_fields_pool.edit(made).register_allocations = register_allocations as int32
+	function_fields_pool.edit(made).scoped_declarations = scoped_declarations as int32
+	function_fields_pool.edit(made).stack_buffer_arrays = stack_buffer_arrays as int32
+	function_fields_pool.edit(made).stack_offsets = stack_offsets as int32
+	function_fields_pool.edit(made).string_literal_labels = string_literal_labels as int32
+	function_fields_pool.edit(made).string_owns_flags = string_owns_flags as int32
+	function_fields_pool.edit(made).trait_class_frames = trait_class_frames as int32
+	function_fields_pool.edit(made).tuple_pending_field_strdups = tuple_pending_field_strdups as int32
+	function_fields_pool.edit(made).variable_types = variable_types as int32
+	function_fields_pool.edit(made).vector_scratch_loops = vector_scratch_loops as int32
 	return made
 }
 
@@ -50040,6 +50235,12 @@ pub func note_records = (ref List<int> counts) {
 	counts.push(lower_ctx_pool.count())
 	counts.push(args_facts_rec_pool.count())
 	counts.push(nir_function_pool.count())
+	counts.push(entries_written_rec_pool.count())
+	counts.push(adj_pinned_source_keys_rec_pool.count())
+	counts.push(nir_emit_ctx_pool.count())
+	counts.push(raw_param_reload_plan_pool.count())
+	counts.push(node_entries_vars_rec_pool.count())
+	counts.push(function_fields_pool.count())
 	counts.push(scope_arrays_pool.count())
 	counts.push(frame_index_rec_pool.count())
 	counts.push(struct_global_pool.count())
@@ -50047,7 +50248,6 @@ pub func note_records = (ref List<int> counts) {
 	counts.push(kind_name_access_rec_pool.count())
 	counts.push(frame_closure_pool.count())
 	counts.push(temp_lvalue_entry_rec_pool.count())
-	counts.push(nir_emit_ctx_pool.count())
 	counts.push(is_loop_rec_pool.count())
 	counts.push(emit_loop_depth_owner_rec_pool.count())
 	counts.push(has_deadline_rec_pool.count())
@@ -50072,7 +50272,6 @@ pub func note_records = (ref List<int> counts) {
 	counts.push(struct_name_desc_name_arg_c_types_rec_pool.count())
 	counts.push(owned_arg_pool.count())
 	counts.push(raw_param_reload_line_pool.count())
-	counts.push(raw_param_reload_plan_pool.count())
 	counts.push(variable_traffic_pool.count())
 	counts.push(decl_entry_pool.count())
 	counts.push(traffic_report_pool.count())
@@ -50091,12 +50290,9 @@ pub func note_records = (ref List<int> counts) {
 	counts.push(call_offset_used_rec_pool.count())
 	counts.push(ownership_frame_pool.count())
 	counts.push(struct_skip_rec_pool.count())
-	counts.push(adj_pinned_source_keys_rec_pool.count())
-	counts.push(entries_written_rec_pool.count())
 	counts.push(pin_entry_pool.count())
 	counts.push(pins_vars_inds_rec_pool.count())
 	counts.push(reg_displaced_dead_rec_pool.count())
-	counts.push(node_entries_vars_rec_pool.count())
 	counts.push(key_reg_folds_rec_pool.count())
 	counts.push(name_reg_key_rec_pool.count())
 	counts.push(name_reg_rec2_pool.count())
@@ -50827,459 +51023,460 @@ pub func free_records = (List<int> counts) {
 	lower_ctx_pool.free_after(counts.at_or(337, 0))
 	args_facts_rec_pool.free_after(counts.at_or(338, 0))
 	nir_function_pool.free_after(counts.at_or(339, 0))
-	scope_arrays_pool.free_after(counts.at_or(340, 0))
-	frame_index_rec_pool.free_after(counts.at_or(341, 0))
-	struct_global_pool.free_after(counts.at_or(342, 0))
-	switch_base_nursery_depth_label_rec_pool.free_after(counts.at_or(343, 0))
-	kind_name_access_rec_pool.free_after(counts.at_or(344, 0))
-	frame_closure_pool.free_after(counts.at_or(345, 0))
-	temp_lvalue_entry_rec_pool.free_after(counts.at_or(346, 0))
-	nir_emit_ctx_pool.free_after(counts.at_or(347, 0))
-	is_loop_rec_pool.free_after(counts.at_or(348, 0))
-	emit_loop_depth_owner_rec_pool.free_after(counts.at_or(349, 0))
-	has_deadline_rec_pool.free_after(counts.at_or(350, 0))
-	trait_field_target_rec_pool.free_after(counts.at_or(351, 0))
-	value_has_rec_pool.free_after(counts.at_or(352, 0))
-	frame_index_decl_rec_pool.free_after(counts.at_or(353, 0))
-	target_fields_struct_rec_pool.free_after(counts.at_or(354, 0))
-	frame_decl_rec_pool.free_after(counts.at_or(355, 0))
-	hop_parent_rec_pool.free_after(counts.at_or(356, 0))
-	temp_struct_name_is_nullable_rec_pool.free_after(counts.at_or(357, 0))
-	enum_node_case_name_rec_pool.free_after(counts.at_or(358, 0))
-	prefix_args_rec_pool.free_after(counts.at_or(359, 0))
-	temp_value_has_rec_pool.free_after(counts.at_or(360, 0))
-	places_pool.free_after(counts.at_or(361, 0))
-	file_line_rec_pool.free_after(counts.at_or(362, 0))
-	code_headers_rec_pool.free_after(counts.at_or(363, 0))
-	c_line_pool.free_after(counts.at_or(364, 0))
-	recv_length_rec_pool.free_after(counts.at_or(365, 0))
-	prefix_self_expr_suffix_rec_pool.free_after(counts.at_or(366, 0))
-	mono_name_has_started_traits_rec_pool.free_after(counts.at_or(367, 0))
-	spawn_task_c_pool.free_after(counts.at_or(368, 0))
-	struct_name_desc_name_arg_c_types_rec_pool.free_after(counts.at_or(369, 0))
-	owned_arg_pool.free_after(counts.at_or(370, 0))
-	raw_param_reload_line_pool.free_after(counts.at_or(371, 0))
-	raw_param_reload_plan_pool.free_after(counts.at_or(372, 0))
-	variable_traffic_pool.free_after(counts.at_or(373, 0))
-	decl_entry_pool.free_after(counts.at_or(374, 0))
-	traffic_report_pool.free_after(counts.at_or(375, 0))
-	pure_int_expr_pool.free_after(counts.at_or(376, 0))
-	forward_splice_pool.free_after(counts.at_or(377, 0))
-	forward_use_pool.free_after(counts.at_or(378, 0))
-	parent_step_original_rec_pool.free_after(counts.at_or(379, 0))
-	name_scan_rec_pool.free_after(counts.at_or(380, 0))
-	stmts_write_only_use_sites_rec_pool.free_after(counts.at_or(381, 0))
-	name_reg_rec_pool.free_after(counts.at_or(382, 0))
-	companion_function_pool.free_after(counts.at_or(383, 0))
-	start_end_cleanup_depth_rec_pool.free_after(counts.at_or(384, 0))
-	heap_strings_heap_slots_struct_decls_rec_pool.free_after(counts.at_or(385, 0))
-	offset_var_name_destroy_type_rec_pool.free_after(counts.at_or(386, 0))
-	name_type_name_type_args_rec_pool.free_after(counts.at_or(387, 0))
-	call_offset_used_rec_pool.free_after(counts.at_or(388, 0))
-	ownership_frame_pool.free_after(counts.at_or(389, 0))
-	struct_skip_rec_pool.free_after(counts.at_or(390, 0))
-	adj_pinned_source_keys_rec_pool.free_after(counts.at_or(391, 0))
-	entries_written_rec_pool.free_after(counts.at_or(392, 0))
-	pin_entry_pool.free_after(counts.at_or(393, 0))
-	pins_vars_inds_rec_pool.free_after(counts.at_or(394, 0))
-	reg_displaced_dead_rec_pool.free_after(counts.at_or(395, 0))
-	node_entries_vars_rec_pool.free_after(counts.at_or(396, 0))
-	key_reg_folds_rec_pool.free_after(counts.at_or(397, 0))
-	name_reg_key_rec_pool.free_after(counts.at_or(398, 0))
-	name_reg_rec2_pool.free_after(counts.at_or(399, 0))
-	futures_off_count_off_cap_off_rec_pool.free_after(counts.at_or(400, 0))
-	scalar_reserve_pool.free_after(counts.at_or(401, 0))
-	param_fields_pool.free_after(counts.at_or(402, 0))
-	head_end_rec_pool.free_after(counts.at_or(403, 0))
-	a_offset_rec_pool.free_after(counts.at_or(404, 0))
-	from_token_cond_rec_pool.free_after(counts.at_or(405, 0))
-	from_target_cond_rec_pool.free_after(counts.at_or(406, 0))
-	text_lines_ok_rec_pool.free_after(counts.at_or(407, 0))
-	d_other_end_rec_pool.free_after(counts.at_or(408, 0))
-	d_side_end_rec_pool.free_after(counts.at_or(409, 0))
-	ops_next_rec_pool.free_after(counts.at_or(410, 0))
-	ops_to_rec_pool.free_after(counts.at_or(411, 0))
-	save_pool.free_after(counts.at_or(412, 0))
-	callee_pool.free_after(counts.at_or(413, 0))
-	callee_clobbers_pool.free_after(counts.at_or(414, 0))
-	call_frame_plan_pool.free_after(counts.at_or(415, 0))
-	at_to_rec_pool.free_after(counts.at_or(416, 0))
-	local2_pool.free_after(counts.at_or(417, 0))
-	line_off_size_rec_pool.free_after(counts.at_or(418, 0))
-	line_off_a_rec_pool.free_after(counts.at_or(419, 0))
-	cand_pool.free_after(counts.at_or(420, 0))
-	total_looped_rec_pool.free_after(counts.at_or(421, 0))
-	dst_src_rec_pool.free_after(counts.at_or(422, 0))
-	reg_read_pool.free_after(counts.at_or(423, 0))
-	off1_off2_rec_pool.free_after(counts.at_or(424, 0))
-	copy_entry_pool.free_after(counts.at_or(425, 0))
-	memo_pool.free_after(counts.at_or(426, 0))
-	pending_pool.free_after(counts.at_or(427, 0))
-	base_off1_off2_rec_pool.free_after(counts.at_or(428, 0))
-	loop_pool.free_after(counts.at_or(429, 0))
-	plan_pool.free_after(counts.at_or(430, 0))
-	sym_pool.free_after(counts.at_or(431, 0))
-	line_base_index_rec_pool.free_after(counts.at_or(432, 0))
-	k_line_rec_pool.free_after(counts.at_or(433, 0))
-	off_line_rec_pool.free_after(counts.at_or(434, 0))
-	base_off_line_rec_pool.free_after(counts.at_or(435, 0))
-	from_target_cond_rec2_pool.free_after(counts.at_or(436, 0))
-	he_rec_pool.free_after(counts.at_or(437, 0))
-	from_target_rec_pool.free_after(counts.at_or(438, 0))
-	he_rec2_pool.free_after(counts.at_or(439, 0))
-	he_rec3_pool.free_after(counts.at_or(440, 0))
-	cinc_candidate_pool.free_after(counts.at_or(441, 0))
-	range_pool.free_after(counts.at_or(442, 0))
-	reg_off_at_rec_pool.free_after(counts.at_or(443, 0))
-	value_pool.free_after(counts.at_or(444, 0))
-	param_offset_rec_pool.free_after(counts.at_or(445, 0))
-	addr_pool.free_after(counts.at_or(446, 0))
-	access_pool.free_after(counts.at_or(447, 0))
-	plan2_pool.free_after(counts.at_or(448, 0))
-	sym2_pool.free_after(counts.at_or(449, 0))
-	cell_pool.free_after(counts.at_or(450, 0))
-	load_move_x_rec_pool.free_after(counts.at_or(451, 0))
-	parsed_kind_rec_pool.free_after(counts.at_or(452, 0))
-	chain_pool.free_after(counts.at_or(453, 0))
-	symbol_extend_rec_pool.free_after(counts.at_or(454, 0))
-	effect_pool.free_after(counts.at_or(455, 0))
-	chunk_model_pool.free_after(counts.at_or(456, 0))
-	indent_args_rec_pool.free_after(counts.at_or(457, 0))
-	i_st_reg_rec_pool.free_after(counts.at_or(458, 0))
-	mem_access_pool.free_after(counts.at_or(459, 0))
-	id_off_rec_pool.free_after(counts.at_or(460, 0))
-	id_off_rec2_pool.free_after(counts.at_or(461, 0))
-	line_a_id_rec_pool.free_after(counts.at_or(462, 0))
-	value2_pool.free_after(counts.at_or(463, 0))
-	rewrite_pool.free_after(counts.at_or(464, 0))
-	item_pool.free_after(counts.at_or(465, 0))
-	carried_pool.free_after(counts.at_or(466, 0))
-	end_lines_rec_pool.free_after(counts.at_or(467, 0))
-	line_reg_rec_pool.free_after(counts.at_or(468, 0))
-	body_list_rec_pool.free_after(counts.at_or(469, 0))
-	access2_pool.free_after(counts.at_or(470, 0))
-	value3_pool.free_after(counts.at_or(471, 0))
-	by_index_rec_pool.free_after(counts.at_or(472, 0))
-	pair_pool.free_after(counts.at_or(473, 0))
-	body3_pool.free_after(counts.at_or(474, 0))
-	held_pool.free_after(counts.at_or(475, 0))
-	step_pool.free_after(counts.at_or(476, 0))
-	state2_pool.free_after(counts.at_or(477, 0))
-	place2_pool.free_after(counts.at_or(478, 0))
-	plan3_pool.free_after(counts.at_or(479, 0))
-	rewrite2_pool.free_after(counts.at_or(480, 0))
-	frame_shape_pool.free_after(counts.at_or(481, 0))
-	name_a_rec_pool.free_after(counts.at_or(482, 0))
-	access3_pool.free_after(counts.at_or(483, 0))
-	loads_stores_rec_pool.free_after(counts.at_or(484, 0))
-	sum_pool.free_after(counts.at_or(485, 0))
-	to_sum_rec_pool.free_after(counts.at_or(486, 0))
-	sum_name_rec_pool.free_after(counts.at_or(487, 0))
-	cost_lines_fixed_rec_pool.free_after(counts.at_or(488, 0))
-	is_bits_at_rec_pool.free_after(counts.at_or(489, 0))
-	push_shape_pool.free_after(counts.at_or(490, 0))
-	length_capacity_rec_pool.free_after(counts.at_or(491, 0))
-	buffer_shift_rec_pool.free_after(counts.at_or(492, 0))
-	place3_pool.free_after(counts.at_or(493, 0))
-	from_to_store_rec_pool.free_after(counts.at_or(494, 0))
-	slots_regs_rec_pool.free_after(counts.at_or(495, 0))
-	site_pool.free_after(counts.at_or(496, 0))
-	length_capacity_buffer_rec_pool.free_after(counts.at_or(497, 0))
-	loads_stores_plain_rec_pool.free_after(counts.at_or(498, 0))
-	key_addrs_rec_pool.free_after(counts.at_or(499, 0))
-	base_off_width_rec_pool.free_after(counts.at_or(500, 0))
-	load_record_pool.free_after(counts.at_or(501, 0))
-	test_pool.free_after(counts.at_or(502, 0))
-	reg_by_rec_pool.free_after(counts.at_or(503, 0))
-	reg_bound_cond_rec_pool.free_after(counts.at_or(504, 0))
-	at_branch_bound_rec_pool.free_after(counts.at_or(505, 0))
-	head_written_spare_rec_pool.free_after(counts.at_or(506, 0))
-	reg_sign_rec_pool.free_after(counts.at_or(507, 0))
-	sum2_pool.free_after(counts.at_or(508, 0))
-	shape_pool.free_after(counts.at_or(509, 0))
-	check_pool.free_after(counts.at_or(510, 0))
-	base_off_form_rec_pool.free_after(counts.at_or(511, 0))
-	from_target_cond_rec3_pool.free_after(counts.at_or(512, 0))
-	off_read_line_rec_pool.free_after(counts.at_or(513, 0))
-	frame_access_pool.free_after(counts.at_or(514, 0))
-	head_head_idx_end_rec_pool.free_after(counts.at_or(515, 0))
-	from_at_rec_pool.free_after(counts.at_or(516, 0))
-	deriv_pool.free_after(counts.at_or(517, 0))
-	off_reg_sync_rec_pool.free_after(counts.at_or(518, 0))
-	members_reg_rec_pool.free_after(counts.at_or(519, 0))
-	any_wide_rec_pool.free_after(counts.at_or(520, 0))
-	ctx3_pool.free_after(counts.at_or(521, 0))
-	op_line_width_rec_pool.free_after(counts.at_or(522, 0))
-	slot_state2_pool.free_after(counts.at_or(523, 0))
-	line_count_label_rec_pool.free_after(counts.at_or(524, 0))
-	line_reg_rec2_pool.free_after(counts.at_or(525, 0))
-	pair_candidate_pool.free_after(counts.at_or(526, 0))
-	parsed_labels_jumps_rec_pool.free_after(counts.at_or(527, 0))
-	reg_end_rec_pool.free_after(counts.at_or(528, 0))
-	base_jk_rec_pool.free_after(counts.at_or(529, 0))
-	walk_candidate_pool.free_after(counts.at_or(530, 0))
-	plan4_pool.free_after(counts.at_or(531, 0))
-	pops_lines_named_rec_pool.free_after(counts.at_or(532, 0))
-	region_pool.free_after(counts.at_or(533, 0))
-	label_cond_rec_pool.free_after(counts.at_or(534, 0))
-	program_index_pool.free_after(counts.at_or(535, 0))
-	line_reg_src_rec_pool.free_after(counts.at_or(536, 0))
-	spill_pool.free_after(counts.at_or(537, 0))
-	spill_into_rec_pool.free_after(counts.at_or(538, 0))
-	shrink_wrap_plan_pool.free_after(counts.at_or(539, 0))
-	cut_exits_rec_pool.free_after(counts.at_or(540, 0))
-	facts_pool.free_after(counts.at_or(541, 0))
-	line_range_rec_pool.free_after(counts.at_or(542, 0))
-	access4_pool.free_after(counts.at_or(543, 0))
-	store_reads_rec_pool.free_after(counts.at_or(544, 0))
-	stop_clean_rec_pool.free_after(counts.at_or(545, 0))
-	pair_candidate2_pool.free_after(counts.at_or(546, 0))
-	recompute_candidate_pool.free_after(counts.at_or(547, 0))
-	elide_candidate_pool.free_after(counts.at_or(548, 0))
-	instr_xsxv_rec_pool.free_after(counts.at_or(549, 0))
-	line_kept_rec_pool.free_after(counts.at_or(550, 0))
-	he_guard_len_rec_pool.free_after(counts.at_or(551, 0))
-	known_pool.free_after(counts.at_or(552, 0))
-	to_fact_otherwise_rec_pool.free_after(counts.at_or(553, 0))
-	at_left_right_rec_pool.free_after(counts.at_or(554, 0))
-	arm_pool.free_after(counts.at_or(555, 0))
-	kind_op_def_ops_rec_pool.free_after(counts.at_or(556, 0))
-	frame_facts_pool.free_after(counts.at_or(557, 0))
-	access5_pool.free_after(counts.at_or(558, 0))
-	key_off_rec_pool.free_after(counts.at_or(559, 0))
-	acc_ver_rec_pool.free_after(counts.at_or(560, 0))
-	cell2_pool.free_after(counts.at_or(561, 0))
-	reg_at_from_rec_pool.free_after(counts.at_or(562, 0))
-	lines_added_rec_pool.free_after(counts.at_or(563, 0))
-	lines_added_rec2_pool.free_after(counts.at_or(564, 0))
-	slot_pool.free_after(counts.at_or(565, 0))
-	mask_pool.free_after(counts.at_or(566, 0))
-	float_ab_rec_pool.free_after(counts.at_or(567, 0))
-	loop_buffer_pool.free_after(counts.at_or(568, 0))
-	state_pool.free_after(counts.at_or(569, 0))
-	path_state_rec_pool.free_after(counts.at_or(570, 0))
-	shape2_pool.free_after(counts.at_or(571, 0))
-	total_pool.free_after(counts.at_or(572, 0))
-	node2_pool.free_after(counts.at_or(573, 0))
-	is_total_node_rec_pool.free_after(counts.at_or(574, 0))
-	reg_node_rec_pool.free_after(counts.at_or(575, 0))
-	bounds_test_pool.free_after(counts.at_or(576, 0))
-	scan_pool.free_after(counts.at_or(577, 0))
-	tail_shape_pool.free_after(counts.at_or(578, 0))
-	rewrite3_pool.free_after(counts.at_or(579, 0))
-	param_arg_rec_pool.free_after(counts.at_or(580, 0))
-	out_in_narrow_rec_pool.free_after(counts.at_or(581, 0))
-	out_in_rec_pool.free_after(counts.at_or(582, 0))
-	out_in_rec2_pool.free_after(counts.at_or(583, 0))
-	kind_name_value_rec_pool.free_after(counts.at_or(584, 0))
-	k_buffer_node_rec_pool.free_after(counts.at_or(585, 0))
-	elem_desc_pool.free_after(counts.at_or(586, 0))
-	neon_receiver_pool.free_after(counts.at_or(587, 0))
-	neon_reduction_pool.free_after(counts.at_or(588, 0))
-	neon_plan_pool.free_after(counts.at_or(589, 0))
-	buffer_node_shift_rec_pool.free_after(counts.at_or(590, 0))
-	plan_walk_pool.free_after(counts.at_or(591, 0))
-	alloc_temp_pool.free_after(counts.at_or(592, 0))
-	init_scan_pool.free_after(counts.at_or(593, 0))
-	name_op_operand_rec_pool.free_after(counts.at_or(594, 0))
-	node_name_rec_pool.free_after(counts.at_or(595, 0))
-	name_op_operand_rec2_pool.free_after(counts.at_or(596, 0))
-	op_operand_cls_rec_pool.free_after(counts.at_or(597, 0))
-	groups_inline_rec_pool.free_after(counts.at_or(598, 0))
-	kab_rec_pool.free_after(counts.at_or(599, 0))
-	field_load_pool.free_after(counts.at_or(600, 0))
-	n_rec_pool.free_after(counts.at_or(601, 0))
-	hints_pairs_rec_pool.free_after(counts.at_or(602, 0))
-	candidate_pool.free_after(counts.at_or(603, 0))
-	slp_pair_pool.free_after(counts.at_or(604, 0))
-	struct_type_type_name_type_args_rec_pool.free_after(counts.at_or(605, 0))
-	for_return_rec_pool.free_after(counts.at_or(606, 0))
-	offsets_size_rec_pool.free_after(counts.at_or(607, 0))
-	candidate2_pool.free_after(counts.at_or(608, 0))
-	flat_stmt_base_pool.free_after(counts.at_or(609, 0))
-	t_target_cond_rec_pool.free_after(counts.at_or(610, 0))
-	cfg_block_pool.free_after(counts.at_or(611, 0))
-	function_cfg_pool.free_after(counts.at_or(612, 0))
-	fact_walk_pool.free_after(counts.at_or(613, 0))
-	id_succ_rec_pool.free_after(counts.at_or(614, 0))
-	use_def_rec_pool.free_after(counts.at_or(615, 0))
-	liveness_result_pool.free_after(counts.at_or(616, 0))
-	dominance_result_pool.free_after(counts.at_or(617, 0))
-	natural_loop_pool.free_after(counts.at_or(618, 0))
-	loop_analysis_pool.free_after(counts.at_or(619, 0))
-	liveness_dominance_loops_rec_pool.free_after(counts.at_or(620, 0))
-	versioned_site_pool.free_after(counts.at_or(621, 0))
-	versioned_function_pool.free_after(counts.at_or(622, 0))
-	chain_term_pool.free_after(counts.at_or(623, 0))
-	ast_nir_rec_pool.free_after(counts.at_or(624, 0))
-	chain_entry_pool.free_after(counts.at_or(625, 0))
-	arr_nodes_rec_pool.free_after(counts.at_or(626, 0))
-	occurrence_pool.free_after(counts.at_or(627, 0))
-	left_rec_pool.free_after(counts.at_or(628, 0))
-	alloc_occurrence_pool.free_after(counts.at_or(629, 0))
-	expr_field_rec_pool.free_after(counts.at_or(630, 0))
-	vn_walk_pool.free_after(counts.at_or(631, 0))
-	index_nodes_rec_pool.free_after(counts.at_or(632, 0))
-	hoisted_loop_pool.free_after(counts.at_or(633, 0))
-	temp_group_pool.free_after(counts.at_or(634, 0))
-	vn_plan_pool.free_after(counts.at_or(635, 0))
-	offset_rec_pool.free_after(counts.at_or(636, 0))
-	offset_size_rec_pool.free_after(counts.at_or(637, 0))
-	displaced_leaf_a64_pool.free_after(counts.at_or(638, 0))
-	node_pins_vars_rec_pool.free_after(counts.at_or(639, 0))
-	range_facts_pool.free_after(counts.at_or(640, 0))
-	header_blocks_exits_rec_pool.free_after(counts.at_or(641, 0))
-	range_analysis_pool.free_after(counts.at_or(642, 0))
-	candidate3_pool.free_after(counts.at_or(643, 0))
-	nir_register_plan_options_pool.free_after(counts.at_or(644, 0))
-	nir_register_plan_pool.free_after(counts.at_or(645, 0))
-	reg_name_type_name_rec_pool.free_after(counts.at_or(646, 0))
-	key_node_call_rec_pool.free_after(counts.at_or(647, 0))
-	node_region_blocks_receiver_count_rec_pool.free_after(counts.at_or(648, 0))
-	base_reg_rec_pool.free_after(counts.at_or(649, 0))
-	name_key_type_name_rec_pool.free_after(counts.at_or(650, 0))
-	node_call_rec_pool.free_after(counts.at_or(651, 0))
-	node_key_rec_pool.free_after(counts.at_or(652, 0))
-	key_source_reads_rec_pool.free_after(counts.at_or(653, 0))
-	key_source_reads_rec2_pool.free_after(counts.at_or(654, 0))
-	exclude_params_rec_pool.free_after(counts.at_or(655, 0))
-	arg_offset_entry_rec_pool.free_after(counts.at_or(656, 0))
-	moved_variadic_slot_pool.free_after(counts.at_or(657, 0))
-	offset_type_name_type_args_rec_pool.free_after(counts.at_or(658, 0))
-	mnemonic_arr_rec_pool.free_after(counts.at_or(659, 0))
-	var_ref_info_pool.free_after(counts.at_or(660, 0))
-	condition_statements_update_rec_pool.free_after(counts.at_or(661, 0))
-	call_free_int_ext_exclude_rec_pool.free_after(counts.at_or(662, 0))
-	promoted_var_pool.free_after(counts.at_or(663, 0))
-	reads_address_taken_rec_pool.free_after(counts.at_or(664, 0))
-	name_reads_offset_rec_pool.free_after(counts.at_or(665, 0))
-	kind_name_rec_pool.free_after(counts.at_or(666, 0))
-	type_definition_rec_pool.free_after(counts.at_or(667, 0))
-	helper_params_field_stores_arg_count_rec_pool.free_after(counts.at_or(668, 0))
-	nested_while_pool.free_after(counts.at_or(669, 0))
-	unroll_plan_pool.free_after(counts.at_or(670, 0))
-	decl_anchor_rec_pool.free_after(counts.at_or(671, 0))
-	condition_temps_pool.free_after(counts.at_or(672, 0))
-	reg_displaced_had_claim_rec_pool.free_after(counts.at_or(673, 0))
-	name_slot_key_rec_pool.free_after(counts.at_or(674, 0))
-	reg_name_offset_rec_pool.free_after(counts.at_or(675, 0))
-	region_lease_pool.free_after(counts.at_or(676, 0))
-	ast_n_rec_pool.free_after(counts.at_or(677, 0))
-	ast_n_rec2_pool.free_after(counts.at_or(678, 0))
-	reg_push_index_rec_pool.free_after(counts.at_or(679, 0))
-	reg_push_index_rec2_pool.free_after(counts.at_or(680, 0))
-	arg_wrapper_offset_rec_pool.free_after(counts.at_or(681, 0))
-	offset_arg_rec_pool.free_after(counts.at_or(682, 0))
-	offset_flag_set_on_call_rec_pool.free_after(counts.at_or(683, 0))
-	node_is_struct_is_ref_rec_pool.free_after(counts.at_or(684, 0))
-	param_slot_rec_pool.free_after(counts.at_or(685, 0))
-	length_data_cap_rec_pool.free_after(counts.at_or(686, 0))
-	slot_kind_rec_pool.free_after(counts.at_or(687, 0))
-	node_by_address_rec_pool.free_after(counts.at_or(688, 0))
-	n_rec2_pool.free_after(counts.at_or(689, 0))
-	v_rec_pool.free_after(counts.at_or(690, 0))
-	name_target_is_class_target_is_owning_rec_pool.free_after(counts.at_or(691, 0))
-	v_rec2_pool.free_after(counts.at_or(692, 0))
-	divide_magic_pool.free_after(counts.at_or(693, 0))
-	name_key_from_rec_pool.free_after(counts.at_or(694, 0))
-	name_node_op_rec_pool.free_after(counts.at_or(695, 0))
-	hint_used_rec_pool.free_after(counts.at_or(696, 0))
-	node_name_imm_rec_pool.free_after(counts.at_or(697, 0))
-	name_imm_rec_pool.free_after(counts.at_or(698, 0))
-	index_chain_pool.free_after(counts.at_or(699, 0))
-	reg_var_reg_rec_pool.free_after(counts.at_or(700, 0))
-	param_slot_rec2_pool.free_after(counts.at_or(701, 0))
-	slot_src_slot_bytes_rec_pool.free_after(counts.at_or(702, 0))
-	function_range_pool.free_after(counts.at_or(703, 0))
-	label_start_rec_pool.free_after(counts.at_or(704, 0))
-	frame_state_pool.free_after(counts.at_or(705, 0))
-	function_cfi_pool.free_after(counts.at_or(706, 0))
-	kind_n_rec_pool.free_after(counts.at_or(707, 0))
-	kind_name_encoding_rec_pool.free_after(counts.at_or(708, 0))
-	dwarf_member_pool.free_after(counts.at_or(709, 0))
-	name_value_rec3_pool.free_after(counts.at_or(710, 0))
-	id_elem_count_loclist_rec_pool.free_after(counts.at_or(711, 0))
-	dwarf_variable_pool.free_after(counts.at_or(712, 0))
-	dwarf_block_pool.free_after(counts.at_or(713, 0))
-	name_rec_pool.free_after(counts.at_or(714, 0))
-	update_pool.free_after(counts.at_or(715, 0))
-	iife_base_used_rec_pool.free_after(counts.at_or(716, 0))
-	read_write_rec_pool.free_after(counts.at_or(717, 0))
-	struct_func_rec_pool.free_after(counts.at_or(718, 0))
-	name_value_rec4_pool.free_after(counts.at_or(719, 0))
-	buffer_options_pool.free_after(counts.at_or(720, 0))
-	enum_node_case_index_rec_pool.free_after(counts.at_or(721, 0))
-	code_map_rec_pool.free_after(counts.at_or(722, 0))
-	file_rec_pool.free_after(counts.at_or(723, 0))
-	js_build_options_pool.free_after(counts.at_or(724, 0))
-	build_result_pool.free_after(counts.at_or(725, 0))
-	names_prefixes_rec_pool.free_after(counts.at_or(726, 0))
-	build_options_pool.free_after(counts.at_or(727, 0))
-	parsed_result_rec_pool.free_after(counts.at_or(728, 0))
-	join_options_pool.free_after(counts.at_or(729, 0))
-	piece3_pool.free_after(counts.at_or(730, 0))
-	line_pool.free_after(counts.at_or(731, 0))
-	scan_state2_pool.free_after(counts.at_or(732, 0))
-	format_options_pool.free_after(counts.at_or(733, 0))
-	format_result_pool.free_after(counts.at_or(734, 0))
-	text_is_list_rec_pool.free_after(counts.at_or(735, 0))
-	open_close_is_list_rec_pool.free_after(counts.at_or(736, 0))
-	lib_file_arches_rec_pool.free_after(counts.at_or(737, 0))
-	code_changed_rounds_rec_pool.free_after(counts.at_or(738, 0))
-	fix_at_rec_pool.free_after(counts.at_or(739, 0))
-	args_pool.free_after(counts.at_or(740, 0))
-	file_marker2_pool.free_after(counts.at_or(741, 0))
-	source_location_pool.free_after(counts.at_or(742, 0))
-	rel_path_file_line_rec_pool.free_after(counts.at_or(743, 0))
-	version_packages_rec_pool.free_after(counts.at_or(744, 0))
+	entries_written_rec_pool.free_after(counts.at_or(340, 0))
+	adj_pinned_source_keys_rec_pool.free_after(counts.at_or(341, 0))
+	nir_emit_ctx_pool.free_after(counts.at_or(342, 0))
+	raw_param_reload_plan_pool.free_after(counts.at_or(343, 0))
+	node_entries_vars_rec_pool.free_after(counts.at_or(344, 0))
+	function_fields_pool.free_after(counts.at_or(345, 0))
+	scope_arrays_pool.free_after(counts.at_or(346, 0))
+	frame_index_rec_pool.free_after(counts.at_or(347, 0))
+	struct_global_pool.free_after(counts.at_or(348, 0))
+	switch_base_nursery_depth_label_rec_pool.free_after(counts.at_or(349, 0))
+	kind_name_access_rec_pool.free_after(counts.at_or(350, 0))
+	frame_closure_pool.free_after(counts.at_or(351, 0))
+	temp_lvalue_entry_rec_pool.free_after(counts.at_or(352, 0))
+	is_loop_rec_pool.free_after(counts.at_or(353, 0))
+	emit_loop_depth_owner_rec_pool.free_after(counts.at_or(354, 0))
+	has_deadline_rec_pool.free_after(counts.at_or(355, 0))
+	trait_field_target_rec_pool.free_after(counts.at_or(356, 0))
+	value_has_rec_pool.free_after(counts.at_or(357, 0))
+	frame_index_decl_rec_pool.free_after(counts.at_or(358, 0))
+	target_fields_struct_rec_pool.free_after(counts.at_or(359, 0))
+	frame_decl_rec_pool.free_after(counts.at_or(360, 0))
+	hop_parent_rec_pool.free_after(counts.at_or(361, 0))
+	temp_struct_name_is_nullable_rec_pool.free_after(counts.at_or(362, 0))
+	enum_node_case_name_rec_pool.free_after(counts.at_or(363, 0))
+	prefix_args_rec_pool.free_after(counts.at_or(364, 0))
+	temp_value_has_rec_pool.free_after(counts.at_or(365, 0))
+	places_pool.free_after(counts.at_or(366, 0))
+	file_line_rec_pool.free_after(counts.at_or(367, 0))
+	code_headers_rec_pool.free_after(counts.at_or(368, 0))
+	c_line_pool.free_after(counts.at_or(369, 0))
+	recv_length_rec_pool.free_after(counts.at_or(370, 0))
+	prefix_self_expr_suffix_rec_pool.free_after(counts.at_or(371, 0))
+	mono_name_has_started_traits_rec_pool.free_after(counts.at_or(372, 0))
+	spawn_task_c_pool.free_after(counts.at_or(373, 0))
+	struct_name_desc_name_arg_c_types_rec_pool.free_after(counts.at_or(374, 0))
+	owned_arg_pool.free_after(counts.at_or(375, 0))
+	raw_param_reload_line_pool.free_after(counts.at_or(376, 0))
+	variable_traffic_pool.free_after(counts.at_or(377, 0))
+	decl_entry_pool.free_after(counts.at_or(378, 0))
+	traffic_report_pool.free_after(counts.at_or(379, 0))
+	pure_int_expr_pool.free_after(counts.at_or(380, 0))
+	forward_splice_pool.free_after(counts.at_or(381, 0))
+	forward_use_pool.free_after(counts.at_or(382, 0))
+	parent_step_original_rec_pool.free_after(counts.at_or(383, 0))
+	name_scan_rec_pool.free_after(counts.at_or(384, 0))
+	stmts_write_only_use_sites_rec_pool.free_after(counts.at_or(385, 0))
+	name_reg_rec_pool.free_after(counts.at_or(386, 0))
+	companion_function_pool.free_after(counts.at_or(387, 0))
+	start_end_cleanup_depth_rec_pool.free_after(counts.at_or(388, 0))
+	heap_strings_heap_slots_struct_decls_rec_pool.free_after(counts.at_or(389, 0))
+	offset_var_name_destroy_type_rec_pool.free_after(counts.at_or(390, 0))
+	name_type_name_type_args_rec_pool.free_after(counts.at_or(391, 0))
+	call_offset_used_rec_pool.free_after(counts.at_or(392, 0))
+	ownership_frame_pool.free_after(counts.at_or(393, 0))
+	struct_skip_rec_pool.free_after(counts.at_or(394, 0))
+	pin_entry_pool.free_after(counts.at_or(395, 0))
+	pins_vars_inds_rec_pool.free_after(counts.at_or(396, 0))
+	reg_displaced_dead_rec_pool.free_after(counts.at_or(397, 0))
+	key_reg_folds_rec_pool.free_after(counts.at_or(398, 0))
+	name_reg_key_rec_pool.free_after(counts.at_or(399, 0))
+	name_reg_rec2_pool.free_after(counts.at_or(400, 0))
+	futures_off_count_off_cap_off_rec_pool.free_after(counts.at_or(401, 0))
+	scalar_reserve_pool.free_after(counts.at_or(402, 0))
+	param_fields_pool.free_after(counts.at_or(403, 0))
+	head_end_rec_pool.free_after(counts.at_or(404, 0))
+	a_offset_rec_pool.free_after(counts.at_or(405, 0))
+	from_token_cond_rec_pool.free_after(counts.at_or(406, 0))
+	from_target_cond_rec_pool.free_after(counts.at_or(407, 0))
+	text_lines_ok_rec_pool.free_after(counts.at_or(408, 0))
+	d_other_end_rec_pool.free_after(counts.at_or(409, 0))
+	d_side_end_rec_pool.free_after(counts.at_or(410, 0))
+	ops_next_rec_pool.free_after(counts.at_or(411, 0))
+	ops_to_rec_pool.free_after(counts.at_or(412, 0))
+	save_pool.free_after(counts.at_or(413, 0))
+	callee_pool.free_after(counts.at_or(414, 0))
+	callee_clobbers_pool.free_after(counts.at_or(415, 0))
+	call_frame_plan_pool.free_after(counts.at_or(416, 0))
+	at_to_rec_pool.free_after(counts.at_or(417, 0))
+	local2_pool.free_after(counts.at_or(418, 0))
+	line_off_size_rec_pool.free_after(counts.at_or(419, 0))
+	line_off_a_rec_pool.free_after(counts.at_or(420, 0))
+	cand_pool.free_after(counts.at_or(421, 0))
+	total_looped_rec_pool.free_after(counts.at_or(422, 0))
+	dst_src_rec_pool.free_after(counts.at_or(423, 0))
+	reg_read_pool.free_after(counts.at_or(424, 0))
+	off1_off2_rec_pool.free_after(counts.at_or(425, 0))
+	copy_entry_pool.free_after(counts.at_or(426, 0))
+	memo_pool.free_after(counts.at_or(427, 0))
+	pending_pool.free_after(counts.at_or(428, 0))
+	base_off1_off2_rec_pool.free_after(counts.at_or(429, 0))
+	loop_pool.free_after(counts.at_or(430, 0))
+	plan_pool.free_after(counts.at_or(431, 0))
+	sym_pool.free_after(counts.at_or(432, 0))
+	line_base_index_rec_pool.free_after(counts.at_or(433, 0))
+	k_line_rec_pool.free_after(counts.at_or(434, 0))
+	off_line_rec_pool.free_after(counts.at_or(435, 0))
+	base_off_line_rec_pool.free_after(counts.at_or(436, 0))
+	from_target_cond_rec2_pool.free_after(counts.at_or(437, 0))
+	he_rec_pool.free_after(counts.at_or(438, 0))
+	from_target_rec_pool.free_after(counts.at_or(439, 0))
+	he_rec2_pool.free_after(counts.at_or(440, 0))
+	he_rec3_pool.free_after(counts.at_or(441, 0))
+	cinc_candidate_pool.free_after(counts.at_or(442, 0))
+	range_pool.free_after(counts.at_or(443, 0))
+	reg_off_at_rec_pool.free_after(counts.at_or(444, 0))
+	value_pool.free_after(counts.at_or(445, 0))
+	param_offset_rec_pool.free_after(counts.at_or(446, 0))
+	addr_pool.free_after(counts.at_or(447, 0))
+	access_pool.free_after(counts.at_or(448, 0))
+	plan2_pool.free_after(counts.at_or(449, 0))
+	sym2_pool.free_after(counts.at_or(450, 0))
+	cell_pool.free_after(counts.at_or(451, 0))
+	load_move_x_rec_pool.free_after(counts.at_or(452, 0))
+	parsed_kind_rec_pool.free_after(counts.at_or(453, 0))
+	chain_pool.free_after(counts.at_or(454, 0))
+	symbol_extend_rec_pool.free_after(counts.at_or(455, 0))
+	effect_pool.free_after(counts.at_or(456, 0))
+	chunk_model_pool.free_after(counts.at_or(457, 0))
+	indent_args_rec_pool.free_after(counts.at_or(458, 0))
+	i_st_reg_rec_pool.free_after(counts.at_or(459, 0))
+	mem_access_pool.free_after(counts.at_or(460, 0))
+	id_off_rec_pool.free_after(counts.at_or(461, 0))
+	id_off_rec2_pool.free_after(counts.at_or(462, 0))
+	line_a_id_rec_pool.free_after(counts.at_or(463, 0))
+	value2_pool.free_after(counts.at_or(464, 0))
+	rewrite_pool.free_after(counts.at_or(465, 0))
+	item_pool.free_after(counts.at_or(466, 0))
+	carried_pool.free_after(counts.at_or(467, 0))
+	end_lines_rec_pool.free_after(counts.at_or(468, 0))
+	line_reg_rec_pool.free_after(counts.at_or(469, 0))
+	body_list_rec_pool.free_after(counts.at_or(470, 0))
+	access2_pool.free_after(counts.at_or(471, 0))
+	value3_pool.free_after(counts.at_or(472, 0))
+	by_index_rec_pool.free_after(counts.at_or(473, 0))
+	pair_pool.free_after(counts.at_or(474, 0))
+	body3_pool.free_after(counts.at_or(475, 0))
+	held_pool.free_after(counts.at_or(476, 0))
+	step_pool.free_after(counts.at_or(477, 0))
+	state2_pool.free_after(counts.at_or(478, 0))
+	place2_pool.free_after(counts.at_or(479, 0))
+	plan3_pool.free_after(counts.at_or(480, 0))
+	rewrite2_pool.free_after(counts.at_or(481, 0))
+	frame_shape_pool.free_after(counts.at_or(482, 0))
+	name_a_rec_pool.free_after(counts.at_or(483, 0))
+	access3_pool.free_after(counts.at_or(484, 0))
+	loads_stores_rec_pool.free_after(counts.at_or(485, 0))
+	sum_pool.free_after(counts.at_or(486, 0))
+	to_sum_rec_pool.free_after(counts.at_or(487, 0))
+	sum_name_rec_pool.free_after(counts.at_or(488, 0))
+	cost_lines_fixed_rec_pool.free_after(counts.at_or(489, 0))
+	is_bits_at_rec_pool.free_after(counts.at_or(490, 0))
+	push_shape_pool.free_after(counts.at_or(491, 0))
+	length_capacity_rec_pool.free_after(counts.at_or(492, 0))
+	buffer_shift_rec_pool.free_after(counts.at_or(493, 0))
+	place3_pool.free_after(counts.at_or(494, 0))
+	from_to_store_rec_pool.free_after(counts.at_or(495, 0))
+	slots_regs_rec_pool.free_after(counts.at_or(496, 0))
+	site_pool.free_after(counts.at_or(497, 0))
+	length_capacity_buffer_rec_pool.free_after(counts.at_or(498, 0))
+	loads_stores_plain_rec_pool.free_after(counts.at_or(499, 0))
+	key_addrs_rec_pool.free_after(counts.at_or(500, 0))
+	base_off_width_rec_pool.free_after(counts.at_or(501, 0))
+	load_record_pool.free_after(counts.at_or(502, 0))
+	test_pool.free_after(counts.at_or(503, 0))
+	reg_by_rec_pool.free_after(counts.at_or(504, 0))
+	reg_bound_cond_rec_pool.free_after(counts.at_or(505, 0))
+	at_branch_bound_rec_pool.free_after(counts.at_or(506, 0))
+	head_written_spare_rec_pool.free_after(counts.at_or(507, 0))
+	reg_sign_rec_pool.free_after(counts.at_or(508, 0))
+	sum2_pool.free_after(counts.at_or(509, 0))
+	shape_pool.free_after(counts.at_or(510, 0))
+	check_pool.free_after(counts.at_or(511, 0))
+	base_off_form_rec_pool.free_after(counts.at_or(512, 0))
+	from_target_cond_rec3_pool.free_after(counts.at_or(513, 0))
+	off_read_line_rec_pool.free_after(counts.at_or(514, 0))
+	frame_access_pool.free_after(counts.at_or(515, 0))
+	head_head_idx_end_rec_pool.free_after(counts.at_or(516, 0))
+	from_at_rec_pool.free_after(counts.at_or(517, 0))
+	deriv_pool.free_after(counts.at_or(518, 0))
+	off_reg_sync_rec_pool.free_after(counts.at_or(519, 0))
+	members_reg_rec_pool.free_after(counts.at_or(520, 0))
+	any_wide_rec_pool.free_after(counts.at_or(521, 0))
+	ctx3_pool.free_after(counts.at_or(522, 0))
+	op_line_width_rec_pool.free_after(counts.at_or(523, 0))
+	slot_state2_pool.free_after(counts.at_or(524, 0))
+	line_count_label_rec_pool.free_after(counts.at_or(525, 0))
+	line_reg_rec2_pool.free_after(counts.at_or(526, 0))
+	pair_candidate_pool.free_after(counts.at_or(527, 0))
+	parsed_labels_jumps_rec_pool.free_after(counts.at_or(528, 0))
+	reg_end_rec_pool.free_after(counts.at_or(529, 0))
+	base_jk_rec_pool.free_after(counts.at_or(530, 0))
+	walk_candidate_pool.free_after(counts.at_or(531, 0))
+	plan4_pool.free_after(counts.at_or(532, 0))
+	pops_lines_named_rec_pool.free_after(counts.at_or(533, 0))
+	region_pool.free_after(counts.at_or(534, 0))
+	label_cond_rec_pool.free_after(counts.at_or(535, 0))
+	program_index_pool.free_after(counts.at_or(536, 0))
+	line_reg_src_rec_pool.free_after(counts.at_or(537, 0))
+	spill_pool.free_after(counts.at_or(538, 0))
+	spill_into_rec_pool.free_after(counts.at_or(539, 0))
+	shrink_wrap_plan_pool.free_after(counts.at_or(540, 0))
+	cut_exits_rec_pool.free_after(counts.at_or(541, 0))
+	facts_pool.free_after(counts.at_or(542, 0))
+	line_range_rec_pool.free_after(counts.at_or(543, 0))
+	access4_pool.free_after(counts.at_or(544, 0))
+	store_reads_rec_pool.free_after(counts.at_or(545, 0))
+	stop_clean_rec_pool.free_after(counts.at_or(546, 0))
+	pair_candidate2_pool.free_after(counts.at_or(547, 0))
+	recompute_candidate_pool.free_after(counts.at_or(548, 0))
+	elide_candidate_pool.free_after(counts.at_or(549, 0))
+	instr_xsxv_rec_pool.free_after(counts.at_or(550, 0))
+	line_kept_rec_pool.free_after(counts.at_or(551, 0))
+	he_guard_len_rec_pool.free_after(counts.at_or(552, 0))
+	known_pool.free_after(counts.at_or(553, 0))
+	to_fact_otherwise_rec_pool.free_after(counts.at_or(554, 0))
+	at_left_right_rec_pool.free_after(counts.at_or(555, 0))
+	arm_pool.free_after(counts.at_or(556, 0))
+	kind_op_def_ops_rec_pool.free_after(counts.at_or(557, 0))
+	frame_facts_pool.free_after(counts.at_or(558, 0))
+	access5_pool.free_after(counts.at_or(559, 0))
+	key_off_rec_pool.free_after(counts.at_or(560, 0))
+	acc_ver_rec_pool.free_after(counts.at_or(561, 0))
+	cell2_pool.free_after(counts.at_or(562, 0))
+	reg_at_from_rec_pool.free_after(counts.at_or(563, 0))
+	lines_added_rec_pool.free_after(counts.at_or(564, 0))
+	lines_added_rec2_pool.free_after(counts.at_or(565, 0))
+	slot_pool.free_after(counts.at_or(566, 0))
+	mask_pool.free_after(counts.at_or(567, 0))
+	float_ab_rec_pool.free_after(counts.at_or(568, 0))
+	loop_buffer_pool.free_after(counts.at_or(569, 0))
+	state_pool.free_after(counts.at_or(570, 0))
+	path_state_rec_pool.free_after(counts.at_or(571, 0))
+	shape2_pool.free_after(counts.at_or(572, 0))
+	total_pool.free_after(counts.at_or(573, 0))
+	node2_pool.free_after(counts.at_or(574, 0))
+	is_total_node_rec_pool.free_after(counts.at_or(575, 0))
+	reg_node_rec_pool.free_after(counts.at_or(576, 0))
+	bounds_test_pool.free_after(counts.at_or(577, 0))
+	scan_pool.free_after(counts.at_or(578, 0))
+	tail_shape_pool.free_after(counts.at_or(579, 0))
+	rewrite3_pool.free_after(counts.at_or(580, 0))
+	param_arg_rec_pool.free_after(counts.at_or(581, 0))
+	out_in_narrow_rec_pool.free_after(counts.at_or(582, 0))
+	out_in_rec_pool.free_after(counts.at_or(583, 0))
+	out_in_rec2_pool.free_after(counts.at_or(584, 0))
+	kind_name_value_rec_pool.free_after(counts.at_or(585, 0))
+	k_buffer_node_rec_pool.free_after(counts.at_or(586, 0))
+	elem_desc_pool.free_after(counts.at_or(587, 0))
+	neon_receiver_pool.free_after(counts.at_or(588, 0))
+	neon_reduction_pool.free_after(counts.at_or(589, 0))
+	neon_plan_pool.free_after(counts.at_or(590, 0))
+	buffer_node_shift_rec_pool.free_after(counts.at_or(591, 0))
+	plan_walk_pool.free_after(counts.at_or(592, 0))
+	alloc_temp_pool.free_after(counts.at_or(593, 0))
+	init_scan_pool.free_after(counts.at_or(594, 0))
+	name_op_operand_rec_pool.free_after(counts.at_or(595, 0))
+	node_name_rec_pool.free_after(counts.at_or(596, 0))
+	name_op_operand_rec2_pool.free_after(counts.at_or(597, 0))
+	op_operand_cls_rec_pool.free_after(counts.at_or(598, 0))
+	groups_inline_rec_pool.free_after(counts.at_or(599, 0))
+	kab_rec_pool.free_after(counts.at_or(600, 0))
+	field_load_pool.free_after(counts.at_or(601, 0))
+	n_rec_pool.free_after(counts.at_or(602, 0))
+	hints_pairs_rec_pool.free_after(counts.at_or(603, 0))
+	candidate_pool.free_after(counts.at_or(604, 0))
+	slp_pair_pool.free_after(counts.at_or(605, 0))
+	struct_type_type_name_type_args_rec_pool.free_after(counts.at_or(606, 0))
+	for_return_rec_pool.free_after(counts.at_or(607, 0))
+	offsets_size_rec_pool.free_after(counts.at_or(608, 0))
+	candidate2_pool.free_after(counts.at_or(609, 0))
+	flat_stmt_base_pool.free_after(counts.at_or(610, 0))
+	t_target_cond_rec_pool.free_after(counts.at_or(611, 0))
+	cfg_block_pool.free_after(counts.at_or(612, 0))
+	function_cfg_pool.free_after(counts.at_or(613, 0))
+	fact_walk_pool.free_after(counts.at_or(614, 0))
+	id_succ_rec_pool.free_after(counts.at_or(615, 0))
+	use_def_rec_pool.free_after(counts.at_or(616, 0))
+	liveness_result_pool.free_after(counts.at_or(617, 0))
+	dominance_result_pool.free_after(counts.at_or(618, 0))
+	natural_loop_pool.free_after(counts.at_or(619, 0))
+	loop_analysis_pool.free_after(counts.at_or(620, 0))
+	liveness_dominance_loops_rec_pool.free_after(counts.at_or(621, 0))
+	versioned_site_pool.free_after(counts.at_or(622, 0))
+	versioned_function_pool.free_after(counts.at_or(623, 0))
+	chain_term_pool.free_after(counts.at_or(624, 0))
+	ast_nir_rec_pool.free_after(counts.at_or(625, 0))
+	chain_entry_pool.free_after(counts.at_or(626, 0))
+	arr_nodes_rec_pool.free_after(counts.at_or(627, 0))
+	occurrence_pool.free_after(counts.at_or(628, 0))
+	left_rec_pool.free_after(counts.at_or(629, 0))
+	alloc_occurrence_pool.free_after(counts.at_or(630, 0))
+	expr_field_rec_pool.free_after(counts.at_or(631, 0))
+	vn_walk_pool.free_after(counts.at_or(632, 0))
+	index_nodes_rec_pool.free_after(counts.at_or(633, 0))
+	hoisted_loop_pool.free_after(counts.at_or(634, 0))
+	temp_group_pool.free_after(counts.at_or(635, 0))
+	vn_plan_pool.free_after(counts.at_or(636, 0))
+	offset_rec_pool.free_after(counts.at_or(637, 0))
+	offset_size_rec_pool.free_after(counts.at_or(638, 0))
+	displaced_leaf_a64_pool.free_after(counts.at_or(639, 0))
+	node_pins_vars_rec_pool.free_after(counts.at_or(640, 0))
+	range_facts_pool.free_after(counts.at_or(641, 0))
+	header_blocks_exits_rec_pool.free_after(counts.at_or(642, 0))
+	range_analysis_pool.free_after(counts.at_or(643, 0))
+	candidate3_pool.free_after(counts.at_or(644, 0))
+	nir_register_plan_options_pool.free_after(counts.at_or(645, 0))
+	nir_register_plan_pool.free_after(counts.at_or(646, 0))
+	reg_name_type_name_rec_pool.free_after(counts.at_or(647, 0))
+	key_node_call_rec_pool.free_after(counts.at_or(648, 0))
+	node_region_blocks_receiver_count_rec_pool.free_after(counts.at_or(649, 0))
+	base_reg_rec_pool.free_after(counts.at_or(650, 0))
+	name_key_type_name_rec_pool.free_after(counts.at_or(651, 0))
+	node_call_rec_pool.free_after(counts.at_or(652, 0))
+	node_key_rec_pool.free_after(counts.at_or(653, 0))
+	key_source_reads_rec_pool.free_after(counts.at_or(654, 0))
+	key_source_reads_rec2_pool.free_after(counts.at_or(655, 0))
+	exclude_params_rec_pool.free_after(counts.at_or(656, 0))
+	arg_offset_entry_rec_pool.free_after(counts.at_or(657, 0))
+	moved_variadic_slot_pool.free_after(counts.at_or(658, 0))
+	offset_type_name_type_args_rec_pool.free_after(counts.at_or(659, 0))
+	mnemonic_arr_rec_pool.free_after(counts.at_or(660, 0))
+	var_ref_info_pool.free_after(counts.at_or(661, 0))
+	condition_statements_update_rec_pool.free_after(counts.at_or(662, 0))
+	call_free_int_ext_exclude_rec_pool.free_after(counts.at_or(663, 0))
+	promoted_var_pool.free_after(counts.at_or(664, 0))
+	reads_address_taken_rec_pool.free_after(counts.at_or(665, 0))
+	name_reads_offset_rec_pool.free_after(counts.at_or(666, 0))
+	kind_name_rec_pool.free_after(counts.at_or(667, 0))
+	type_definition_rec_pool.free_after(counts.at_or(668, 0))
+	helper_params_field_stores_arg_count_rec_pool.free_after(counts.at_or(669, 0))
+	nested_while_pool.free_after(counts.at_or(670, 0))
+	unroll_plan_pool.free_after(counts.at_or(671, 0))
+	decl_anchor_rec_pool.free_after(counts.at_or(672, 0))
+	condition_temps_pool.free_after(counts.at_or(673, 0))
+	reg_displaced_had_claim_rec_pool.free_after(counts.at_or(674, 0))
+	name_slot_key_rec_pool.free_after(counts.at_or(675, 0))
+	reg_name_offset_rec_pool.free_after(counts.at_or(676, 0))
+	region_lease_pool.free_after(counts.at_or(677, 0))
+	ast_n_rec_pool.free_after(counts.at_or(678, 0))
+	ast_n_rec2_pool.free_after(counts.at_or(679, 0))
+	reg_push_index_rec_pool.free_after(counts.at_or(680, 0))
+	reg_push_index_rec2_pool.free_after(counts.at_or(681, 0))
+	arg_wrapper_offset_rec_pool.free_after(counts.at_or(682, 0))
+	offset_arg_rec_pool.free_after(counts.at_or(683, 0))
+	offset_flag_set_on_call_rec_pool.free_after(counts.at_or(684, 0))
+	node_is_struct_is_ref_rec_pool.free_after(counts.at_or(685, 0))
+	param_slot_rec_pool.free_after(counts.at_or(686, 0))
+	length_data_cap_rec_pool.free_after(counts.at_or(687, 0))
+	slot_kind_rec_pool.free_after(counts.at_or(688, 0))
+	node_by_address_rec_pool.free_after(counts.at_or(689, 0))
+	n_rec2_pool.free_after(counts.at_or(690, 0))
+	v_rec_pool.free_after(counts.at_or(691, 0))
+	name_target_is_class_target_is_owning_rec_pool.free_after(counts.at_or(692, 0))
+	v_rec2_pool.free_after(counts.at_or(693, 0))
+	divide_magic_pool.free_after(counts.at_or(694, 0))
+	name_key_from_rec_pool.free_after(counts.at_or(695, 0))
+	name_node_op_rec_pool.free_after(counts.at_or(696, 0))
+	hint_used_rec_pool.free_after(counts.at_or(697, 0))
+	node_name_imm_rec_pool.free_after(counts.at_or(698, 0))
+	name_imm_rec_pool.free_after(counts.at_or(699, 0))
+	index_chain_pool.free_after(counts.at_or(700, 0))
+	reg_var_reg_rec_pool.free_after(counts.at_or(701, 0))
+	param_slot_rec2_pool.free_after(counts.at_or(702, 0))
+	slot_src_slot_bytes_rec_pool.free_after(counts.at_or(703, 0))
+	function_range_pool.free_after(counts.at_or(704, 0))
+	label_start_rec_pool.free_after(counts.at_or(705, 0))
+	frame_state_pool.free_after(counts.at_or(706, 0))
+	function_cfi_pool.free_after(counts.at_or(707, 0))
+	kind_n_rec_pool.free_after(counts.at_or(708, 0))
+	kind_name_encoding_rec_pool.free_after(counts.at_or(709, 0))
+	dwarf_member_pool.free_after(counts.at_or(710, 0))
+	name_value_rec3_pool.free_after(counts.at_or(711, 0))
+	id_elem_count_loclist_rec_pool.free_after(counts.at_or(712, 0))
+	dwarf_variable_pool.free_after(counts.at_or(713, 0))
+	dwarf_block_pool.free_after(counts.at_or(714, 0))
+	name_rec_pool.free_after(counts.at_or(715, 0))
+	update_pool.free_after(counts.at_or(716, 0))
+	iife_base_used_rec_pool.free_after(counts.at_or(717, 0))
+	read_write_rec_pool.free_after(counts.at_or(718, 0))
+	struct_func_rec_pool.free_after(counts.at_or(719, 0))
+	name_value_rec4_pool.free_after(counts.at_or(720, 0))
+	buffer_options_pool.free_after(counts.at_or(721, 0))
+	enum_node_case_index_rec_pool.free_after(counts.at_or(722, 0))
+	code_map_rec_pool.free_after(counts.at_or(723, 0))
+	file_rec_pool.free_after(counts.at_or(724, 0))
+	js_build_options_pool.free_after(counts.at_or(725, 0))
+	build_result_pool.free_after(counts.at_or(726, 0))
+	names_prefixes_rec_pool.free_after(counts.at_or(727, 0))
+	build_options_pool.free_after(counts.at_or(728, 0))
+	parsed_result_rec_pool.free_after(counts.at_or(729, 0))
+	join_options_pool.free_after(counts.at_or(730, 0))
+	piece3_pool.free_after(counts.at_or(731, 0))
+	line_pool.free_after(counts.at_or(732, 0))
+	scan_state2_pool.free_after(counts.at_or(733, 0))
+	format_options_pool.free_after(counts.at_or(734, 0))
+	format_result_pool.free_after(counts.at_or(735, 0))
+	text_is_list_rec_pool.free_after(counts.at_or(736, 0))
+	open_close_is_list_rec_pool.free_after(counts.at_or(737, 0))
+	lib_file_arches_rec_pool.free_after(counts.at_or(738, 0))
+	code_changed_rounds_rec_pool.free_after(counts.at_or(739, 0))
+	fix_at_rec_pool.free_after(counts.at_or(740, 0))
+	args_pool.free_after(counts.at_or(741, 0))
+	file_marker2_pool.free_after(counts.at_or(742, 0))
+	source_location_pool.free_after(counts.at_or(743, 0))
+	rel_path_file_line_rec_pool.free_after(counts.at_or(744, 0))
+	version_packages_rec_pool.free_after(counts.at_or(745, 0))
 	has_view_borrows_view_field_owners_view_field_source_of_rec_pool.free_after(counts.at_or(
-		745,
+		746,
 		0,
 	))
-	item_method_rec_pool.free_after(counts.at_or(746, 0))
-	eqorder_rec_pool.free_after(counts.at_or(747, 0))
-	range_lower_range_upper_upper_bound_exprs_rec_pool.free_after(counts.at_or(748, 0))
-	lower_upper_rec4_pool.free_after(counts.at_or(749, 0))
-	at_name_len_rec_pool.free_after(counts.at_or(750, 0))
-	at_name_len_rec2_pool.free_after(counts.at_or(751, 0))
-	at_name_len_rec3_pool.free_after(counts.at_or(752, 0))
+	item_method_rec_pool.free_after(counts.at_or(747, 0))
+	eqorder_rec_pool.free_after(counts.at_or(748, 0))
+	range_lower_range_upper_upper_bound_exprs_rec_pool.free_after(counts.at_or(749, 0))
+	lower_upper_rec4_pool.free_after(counts.at_or(750, 0))
+	at_name_len_rec_pool.free_after(counts.at_or(751, 0))
+	at_name_len_rec2_pool.free_after(counts.at_or(752, 0))
+	at_name_len_rec3_pool.free_after(counts.at_or(753, 0))
 	return_assign_return_assign_size_return_assign_struct_size_rec_pool.free_after(counts.at_or(
-		753,
+		754,
 		0,
 	))
-	shr_cmgt_cmge_rec_pool.free_after(counts.at_or(754, 0))
-	free_malloc_calloc_rec_pool.free_after(counts.at_or(755, 0))
+	shr_cmgt_cmge_rec_pool.free_after(counts.at_or(755, 0))
+	free_malloc_calloc_rec_pool.free_after(counts.at_or(756, 0))
 	return_assign_return_assign_size_return_assign_struct_size_rec2_pool.free_after(counts.at_or(
-		756,
+		757,
 		0,
 	))
-	version_file_sources_rec_pool.free_after(counts.at_or(757, 0))
-	tuple_sh_pool.free_after(counts.at_or(758, 0))
-	tuple_ss_pool.free_after(counts.at_or(759, 0))
-	tuple_sn_pool.free_after(counts.at_or(760, 0))
-	tuple_hhh_pool.free_after(counts.at_or(761, 0))
-	tuple_sm_pool.free_after(counts.at_or(762, 0))
-	tuple_nh_pool.free_after(counts.at_or(763, 0))
-	tuple_hh_pool.free_after(counts.at_or(764, 0))
-	tuple_hs_pool.free_after(counts.at_or(765, 0))
-	tuple_sss_pool.free_after(counts.at_or(766, 0))
-	tuple_bbb_pool.free_after(counts.at_or(767, 0))
-	tuple_bh_pool.free_after(counts.at_or(768, 0))
-	tuple_nnn_pool.free_after(counts.at_or(769, 0))
-	tuple_nn_pool.free_after(counts.at_or(770, 0))
-	tuple_shn_pool.free_after(counts.at_or(771, 0))
-	tuple_bn_pool.free_after(counts.at_or(772, 0))
-	tuple_ns_pool.free_after(counts.at_or(773, 0))
-	tuple_nnb_pool.free_after(counts.at_or(774, 0))
-	tuple_hsss_pool.free_after(counts.at_or(775, 0))
-	tuple_h_pool.free_after(counts.at_or(776, 0))
-	tuple_hn_pool.free_after(counts.at_or(777, 0))
-	tuple_nss_pool.free_after(counts.at_or(778, 0))
-	tuple_sbb_pool.free_after(counts.at_or(779, 0))
-	tuple_sb_pool.free_after(counts.at_or(780, 0))
-	tuple_sssss_pool.free_after(counts.at_or(781, 0))
-	tuple_sssssss_pool.free_after(counts.at_or(782, 0))
-	held_function_pool.free_after(counts.at_or(783, 0))
+	version_file_sources_rec_pool.free_after(counts.at_or(758, 0))
+	tuple_sh_pool.free_after(counts.at_or(759, 0))
+	tuple_ss_pool.free_after(counts.at_or(760, 0))
+	tuple_sn_pool.free_after(counts.at_or(761, 0))
+	tuple_hhh_pool.free_after(counts.at_or(762, 0))
+	tuple_sm_pool.free_after(counts.at_or(763, 0))
+	tuple_nh_pool.free_after(counts.at_or(764, 0))
+	tuple_hh_pool.free_after(counts.at_or(765, 0))
+	tuple_hs_pool.free_after(counts.at_or(766, 0))
+	tuple_sss_pool.free_after(counts.at_or(767, 0))
+	tuple_bbb_pool.free_after(counts.at_or(768, 0))
+	tuple_bh_pool.free_after(counts.at_or(769, 0))
+	tuple_nnn_pool.free_after(counts.at_or(770, 0))
+	tuple_nn_pool.free_after(counts.at_or(771, 0))
+	tuple_shn_pool.free_after(counts.at_or(772, 0))
+	tuple_bn_pool.free_after(counts.at_or(773, 0))
+	tuple_ns_pool.free_after(counts.at_or(774, 0))
+	tuple_nnb_pool.free_after(counts.at_or(775, 0))
+	tuple_hsss_pool.free_after(counts.at_or(776, 0))
+	tuple_h_pool.free_after(counts.at_or(777, 0))
+	tuple_hn_pool.free_after(counts.at_or(778, 0))
+	tuple_nss_pool.free_after(counts.at_or(779, 0))
+	tuple_sbb_pool.free_after(counts.at_or(780, 0))
+	tuple_sb_pool.free_after(counts.at_or(781, 0))
+	tuple_sssss_pool.free_after(counts.at_or(782, 0))
+	tuple_sssssss_pool.free_after(counts.at_or(783, 0))
+	held_function_pool.free_after(counts.at_or(784, 0))
 }
 
 pub func init_records = () {
@@ -51663,6 +51860,12 @@ pub func init_records = () {
 	const zero_lower_ctx = lower_ctx_pool.add(LowerCtx())
 	const zero_args_facts_rec = args_facts_rec_pool.add(ArgsFactsRec())
 	const zero_nir_function = nir_function_pool.add(NirFunction())
+	const zero_entries_written_rec = entries_written_rec_pool.add(EntriesWrittenRec())
+	const zero_adj_pinned_source_keys_rec = adj_pinned_source_keys_rec_pool.add(AdjPinnedSourceKeysRec())
+	const zero_nir_emit_ctx = nir_emit_ctx_pool.add(NirEmitCtx())
+	const zero_raw_param_reload_plan = raw_param_reload_plan_pool.add(RawParamReloadPlan())
+	const zero_node_entries_vars_rec = node_entries_vars_rec_pool.add(NodeEntriesVarsRec())
+	const zero_function_fields = function_fields_pool.add(FunctionFields())
 	const zero_scope_arrays = scope_arrays_pool.add(ScopeArrays())
 	const zero_frame_index_rec = frame_index_rec_pool.add(FrameIndexRec())
 	const zero_struct_global = struct_global_pool.add(StructGlobal())
@@ -51670,7 +51873,6 @@ pub func init_records = () {
 	const zero_kind_name_access_rec = kind_name_access_rec_pool.add(KindNameAccessRec())
 	const zero_frame_closure = frame_closure_pool.add(FrameClosure())
 	const zero_temp_lvalue_entry_rec = temp_lvalue_entry_rec_pool.add(TempLvalueEntryRec())
-	const zero_nir_emit_ctx = nir_emit_ctx_pool.add(NirEmitCtx())
 	const zero_is_loop_rec = is_loop_rec_pool.add(IsLoopRec())
 	const zero_emit_loop_depth_owner_rec = emit_loop_depth_owner_rec_pool.add(EmitLoopDepthOwnerRec())
 	const zero_has_deadline_rec = has_deadline_rec_pool.add(HasDeadlineRec())
@@ -51695,7 +51897,6 @@ pub func init_records = () {
 	const zero_struct_name_desc_name_arg_c_types_rec = struct_name_desc_name_arg_c_types_rec_pool.add(StructNameDescNameArgCTypesRec())
 	const zero_owned_arg = owned_arg_pool.add(OwnedArg())
 	const zero_raw_param_reload_line = raw_param_reload_line_pool.add(RawParamReloadLine())
-	const zero_raw_param_reload_plan = raw_param_reload_plan_pool.add(RawParamReloadPlan())
 	const zero_variable_traffic = variable_traffic_pool.add(VariableTraffic())
 	const zero_decl_entry = decl_entry_pool.add(DeclEntry())
 	const zero_traffic_report = traffic_report_pool.add(TrafficReport())
@@ -51714,12 +51915,9 @@ pub func init_records = () {
 	const zero_call_offset_used_rec = call_offset_used_rec_pool.add(CallOffsetUsedRec())
 	const zero_ownership_frame = ownership_frame_pool.add(OwnershipFrame())
 	const zero_struct_skip_rec = struct_skip_rec_pool.add(StructSkipRec())
-	const zero_adj_pinned_source_keys_rec = adj_pinned_source_keys_rec_pool.add(AdjPinnedSourceKeysRec())
-	const zero_entries_written_rec = entries_written_rec_pool.add(EntriesWrittenRec())
 	const zero_pin_entry = pin_entry_pool.add(PinEntry())
 	const zero_pins_vars_inds_rec = pins_vars_inds_rec_pool.add(PinsVarsIndsRec())
 	const zero_reg_displaced_dead_rec = reg_displaced_dead_rec_pool.add(RegDisplacedDeadRec())
-	const zero_node_entries_vars_rec = node_entries_vars_rec_pool.add(NodeEntriesVarsRec())
 	const zero_key_reg_folds_rec = key_reg_folds_rec_pool.add(KeyRegFoldsRec())
 	const zero_name_reg_key_rec = name_reg_key_rec_pool.add(NameRegKeyRec())
 	const zero_name_reg_rec2 = name_reg_rec2_pool.add(NameRegRec2())

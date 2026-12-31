@@ -894,7 +894,7 @@ pub func collect_assign_targets = (int stmts, ref Dict into) {
 pub func compute_write_only_names = (int stmts, int traffic, out int) {
 	var targets = Dict()
 	collect_assign_targets(stmts, ref targets)
-	const dead = dicts.new()
+	const dead = dicts.brief(dicts.new())
 	const int list = traffic_report_pool.at(traffic).variables
 	var entry = dicts.next(list, -1)
 	while entry >= 0; entry = dicts.next(list, entry) {
@@ -1272,7 +1272,7 @@ pub func record_use_site = (int use_stmt, int path, int init, int use_sites) {
 				host = host,
 				field = strs.place(field),
 				splices = ints.with(
-					ints.new(),
+					ints.brief(ints.new()),
 					make_forward_splice_path_init(path = path, init = init),
 				),
 			),
@@ -1291,15 +1291,15 @@ pub func prepare_nir_forwarding = (int stmts, int status, int vn_hosts = 0, out 
 	if !forwarding_enabled() {
 		return make_stmts_write_only_use_sites_rec(
 			stmts = stmts,
-			write_only = dicts.new(),
+			write_only = dicts.brief(dicts.new()),
 			use_sites = dicts.brief(dicts.new()),
-			forward_defs = dicts.new(),
+			forward_defs = dicts.brief(dicts.new()),
 		)
 	}
 	const traffic = analyze_traffic(make_nir_function(
 		name = 1,
 		label_name = 0,
-		params = ints.brief(ints.new()),
+		params = ints.new(),
 		body = stmts,
 		unknown_kinds = dicts.brief(dicts.new()),
 	))
@@ -1315,7 +1315,7 @@ pub func prepare_nir_forwarding = (int stmts, int status, int vn_hosts = 0, out 
 		const unused = dicts.delete_id(write_only, name)
 	}
 	const use_sites = dicts.brief(dicts.new())
-	const forward_defs = dicts.new()
+	const forward_defs = dicts.brief(dicts.new())
 	const rewritten = process_list(
 		stmts,
 		stmts,
@@ -1363,7 +1363,7 @@ pub func process_list = (
 			const int scan_ = name_scan_rec_pool.at(cand).scan
 			// Locate the single use in THIS list, after the declare.
 			var use_index = -1
-			var use_path = strs.new()
+			var use_path = strs.brief(strs.new())
 			{
 				var j = i + 1
 				while j <= number_min(ints.length(out_) - 1, i + MAX_FORWARD_DISTANCE); j += 1 {

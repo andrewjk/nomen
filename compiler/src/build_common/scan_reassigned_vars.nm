@@ -9,7 +9,7 @@ import runtime
 // fold must be suppressed (`var tag = ""; tag = f(); "</" + tag + ">"` folded
 // to `"</>"` using the stale `""`).
 pub func scan_reassigned_vars = (int statements, out int) {
-	const result = dicts.new()
+	const result = dicts.brief(dicts.new())
 	var i = 0
 	while i < ints.length(statements); i += 1 {
 		const stmt_ = ints.at(statements, i)

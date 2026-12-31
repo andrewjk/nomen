@@ -931,7 +931,7 @@ pub func inline_call_scratch_safe__find = (int list, int acc, int struct_, out i
 // has_call statement crosses (conservative).
 pub func analyze_ranges = (int cfg, int status = 0, int vector_loops = 0, out int) {
 	const facts = dicts.brief(dicts.new())
-	const adj = dicts.new()
+	const adj = dicts.brief(dicts.new())
 	const reach = reachable_blocks(cfg)
 	const lent_reach = LentInts(id = reach)
 	const liveness = analyze_liveness(cfg)
@@ -1300,8 +1300,8 @@ pub func plan_nir_registers = (int func_, int nir, int options = 0, out int) {
 	var kept5 = ""
 	var kept6 = ""
 	const allocs = dicts.brief(dicts.new())
-	const callee_saved = dicts.new()
-	const pinned = dicts.new()
+	const callee_saved = dicts.brief(dicts.new())
+	const pinned = dicts.brief(dicts.new())
 	const site_allocs = dicts.brief(dicts.new())
 	// Stage 3 (decl-site disambiguation): every source name declared more
 	// than once anywhere in the lowered body — sibling-loop consts, shadow
@@ -1347,7 +1347,7 @@ pub func plan_nir_registers = (int func_, int nir, int options = 0, out int) {
 	// Source name → every key it owns in the renamed view (see
 	// NirRegisterPlan.source_keys). Every declare contributes its key; a
 	// uniquely-declared name's key IS its plain name.
-	const source_keys = dicts.new()
+	const source_keys = dicts.brief(dicts.new())
 	const int list2 = traffic_report_pool.at(traffic).decls
 	var i = 0
 	while i < ints.length(list2); i += 1 {
@@ -1866,8 +1866,8 @@ pub func plan_nir_registers = (int func_, int nir, int options = 0, out int) {
 				// slot round-trips. A register held only by site keys has no
 				// home slot and stays unborrowed.
 				var free = true
-				const displaced = ints.new()
-				const dead = strs.new()
+				const displaced = ints.brief(ints.new())
+				const dead = strs.brief(strs.new())
 				var i9 = 0
 				while i9 < strs.length(occupants2); i9 += 1 {
 					const key2_place = strs.place_at(occupants2, i9)
@@ -2864,7 +2864,7 @@ pub func plan_nir_registers = (int func_, int nir, int options = 0, out int) {
 	// vacuous exactly where it matters (the find_raw_text_end receipt:
 	// t/matched bracket-shared x24/x25 over `search` and the scan ran from
 	// a garbage index). Published for loop_promotion's claim + share scans.
-	const loop_carry_regs = dicts.new()
+	const loop_carry_regs = dicts.brief(dicts.new())
 	var entry15 = dicts.next(facts, -1)
 	while entry15 >= 0; entry15 = dicts.next(facts, entry15) {
 		const key10 = dicts.key_id(facts, entry15)
@@ -3352,7 +3352,7 @@ pub func plan_nir_registers__map_5 = (List<int> list, int receiver_folds, int re
 						receiver_folds,
 						strs.places(brief1.hold(dict_keys(receivers))).at_or(i2, 0),
 					),
-				) != 0 -> kept else -> ints.new()),
+				) != 0 -> kept else -> ints.brief(ints.new())),
 			),
 		)
 	}
@@ -3420,8 +3420,8 @@ pub func plan_nir_registers__map_6 = (List<int> list, int sp, out int) {
 			made,
 			make_reg_displaced_dead_rec_3(
 				reg = reg,
-				displaced = ints.new(),
-				dead = strs.new(),
+				displaced = ints.brief(ints.new()),
+				dead = strs.brief(strs.new()),
 				folds = (if keep(
 					ref kept,
 					dicts.get_id(
@@ -3431,7 +3431,7 @@ pub func plan_nir_registers__map_6 = (List<int> list, int sp, out int) {
 							i2,
 						)).key,
 					),
-				) != 0 -> kept else -> ints.new()),
+				) != 0 -> kept else -> ints.brief(ints.new())),
 			),
 		)
 	}
@@ -3489,7 +3489,7 @@ pub func seed_function_allocations = (int func_, int status, int options = 0, ou
 	// bindings (stage 3: bound at each declare site by the emitter, so
 	// same-named locals in sibling scopes never share one register).
 	const plain_ = dicts.new()
-	const site_table = dicts.new()
+	const site_table = dicts.brief(dicts.new())
 	const int list = nir_register_plan_pool.at(plan).allocs
 	var entry = dicts.next(list, -1)
 	while entry >= 0; entry = dicts.next(list, entry) {
@@ -3521,7 +3521,7 @@ pub func seed_function_allocations = (int func_, int status, int options = 0, ou
 	var brief1 = LentStrs(id = 0)
 	var brief2 = LentStrs(id = 0)
 	status_pool.edit(status).nir_caller_saved_claimed = add_strs(
-		dicts.new(),
+		dicts.brief(dicts.new()),
 		brief2.hold(strs.from_places(seed_function_allocations__filter(strs.places(brief1.hold(dict_strs(nir_register_plan_pool.at(plan).allocs)))))),
 	) as int32
 	if dicts.size(status_pool.at(status).nir_caller_saved_claimed) == 0 {
@@ -3530,7 +3530,7 @@ pub func seed_function_allocations = (int func_, int status, int options = 0, ou
 	// Region-scoped pool claims (ASM_PLAN_5): the while-dispatch bracket
 	// looks up this loop by its AST node — BigInt's Knuth-D loops are
 	// METHODS, planned here, not through build_function_node.
-	status_pool.edit(status).nir_region_free = dicts.from_dict(tuple_hh_dict(seed_function_allocations__map(nir_register_plan_pool.at(plan).region_free))) as int32
+	status_pool.edit(status).nir_region_free = dicts.brief(dicts.from_dict(tuple_hh_dict(seed_function_allocations__map(nir_register_plan_pool.at(plan).region_free)))) as int32
 	if dicts.size(status_pool.at(status).nir_region_free) == 0 {
 		status_pool.edit(status).nir_region_free = 0
 	}

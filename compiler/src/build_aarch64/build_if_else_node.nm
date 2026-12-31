@@ -89,8 +89,8 @@ pub func build_if_else_node_inner = (int node, int status, int nir = 0) {
 		// `return`/fall-through cleanup in the else branch would free it a
 		// second time (it was already released at the then-branch's end).
 		const then_frame = enter_scope_frame(status)
-		status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
-		status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+		status_pool.edit(status).buffer_data_cache = dicts.brief(dicts.duplicate(pre_cache)) as int32
+		status_pool.edit(status).array_ptr_cache = dicts.brief(dicts.duplicate(pre_array_cache)) as int32
 		status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
 		build_block_with_cursor__build_aarch64_emit_nir(
 			if_else_node_pool.at(node).if_branch,
@@ -102,8 +102,8 @@ pub func build_if_else_node_inner = (int node, int status, int nir = 0) {
 		emit_asm(status, "b end_\{label}\n")
 		emit_asm(status, "else_\{label}:\n")
 		const else_frame = enter_scope_frame(status)
-		status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
-		status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+		status_pool.edit(status).buffer_data_cache = dicts.brief(dicts.duplicate(pre_cache)) as int32
+		status_pool.edit(status).array_ptr_cache = dicts.brief(dicts.duplicate(pre_array_cache)) as int32
 		status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
 		build_block_with_cursor__build_aarch64_emit_nir(
 			node_shared_pool.at(node).else_branch,
@@ -127,8 +127,8 @@ pub func build_if_else_node_inner = (int node, int status, int nir = 0) {
 	} else {
 		if if_else_node_pool.at(node).if_branch != 0 {
 			const then_frame2 = enter_scope_frame(status)
-			status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
-			status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+			status_pool.edit(status).buffer_data_cache = dicts.brief(dicts.duplicate(pre_cache)) as int32
+			status_pool.edit(status).array_ptr_cache = dicts.brief(dicts.duplicate(pre_array_cache)) as int32
 			status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
 			build_block_with_cursor__build_aarch64_emit_nir(
 				if_else_node_pool.at(node).if_branch,

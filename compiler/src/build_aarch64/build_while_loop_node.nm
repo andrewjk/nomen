@@ -107,7 +107,7 @@ pub func build_while_loop_node__build_aarch64_build_while_loop_node = (
 		// promotion away (bound names are skipped, their registers show as
 		// used; site entries join the site_regs avoidance set).
 		if has_number(ints.length_or_none(node_entries_vars_rec_pool.at(preseed).vars)) {
-			const region_sites = dicts.duplicate(saved_site_allocs)
+			const region_sites = dicts.brief(dicts.duplicate(saved_site_allocs))
 			const int list3 = node_entries_vars_rec_pool.at(preseed).vars
 			var i3 = 0
 			while i3 < ints.length(list3); i3 += 1 {
@@ -262,7 +262,7 @@ pub func build_while_loop_node__build_aarch64_build_while_loop_node = (
 				// still read (observed as Regex.match going empty after the
 				// first iteration). Restore per copy → each copy re-emits its
 				// own slots.
-				const saved_allocs = (if status_pool.at(status).emitted_allocations != 0 -> dicts.duplicate(status_pool.at(status).emitted_allocations) else -> 0)
+				const saved_allocs = (if status_pool.at(status).emitted_allocations != 0 -> dicts.brief(dicts.duplicate(status_pool.at(status).emitted_allocations)) else -> 0)
 				// Fixed-array pointer cache (ASM_PLAN_3 tranche C): cache keys
 				// ride the induction's NAME (`bodies@j`), and in index-constant
 				// mode the update that would invalidate them is DELETED — so a
@@ -280,7 +280,7 @@ pub func build_while_loop_node__build_aarch64_build_while_loop_node = (
 				// ends (the allocators drop it from the set): restore the set the
 				// copy started with, plus the registers it claimed fresh.
 				const copy_reusable_ = (if status_pool.at(status).callee_saved_reusable != 0 -> dicts.duplicate(status_pool.at(status).callee_saved_reusable) else -> 0)
-				status_pool.edit(status).array_ptr_cache = ((if saved_array_cache2 != 0 -> dicts.duplicate(saved_array_cache2) else -> 0)) as int32
+				status_pool.edit(status).array_ptr_cache = ((if saved_array_cache2 != 0 -> dicts.brief(dicts.duplicate(saved_array_cache2)) else -> 0)) as int32
 				build_block_with_cursor__build_aarch64_emit_nir(
 					node,
 					mixed.as_array(any_body(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
@@ -525,7 +525,7 @@ pub func free_condition_structs = (int temps, int status) {
 		return
 	}
 	if status_pool.at(status).moved == 0 {
-		status_pool.edit(status).moved = dicts.new() as int32
+		status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 	}
 	var i = 0
 	while i < decls.length; i += 1 {
@@ -566,10 +566,10 @@ pub func free_condition_structs = (int temps, int status) {
 	// destroy them by name.
 	const frame = ints.last(status_pool.at(status).heap_cleanup_stack)
 	if frame != 0 {
-		heap_strings_heap_slots_struct_decls_rec_pool.edit(frame).struct_decls = ints.from_list(free_condition_structs__filter(
+		heap_strings_heap_slots_struct_decls_rec_pool.edit(frame).struct_decls = ints.brief(ints.from_list(free_condition_structs__filter(
 			heap_strings_heap_slots_struct_decls_rec_pool.at(frame).struct_decls,
 			decls,
-		)) as int32
+		))) as int32
 	}
 }
 

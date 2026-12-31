@@ -326,7 +326,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 	// frames: a return in it must not destroy the enclosing function's
 	// locals, as build_inline_method already ensures.
 	const int old_outer_scope_declarations = status_pool.at(status).outer_scope_declarations
-	status_pool.edit(status).outer_scope_declarations = ints.new() as int32
+	status_pool.edit(status).outer_scope_declarations = ints.brief(ints.new()) as int32
 	status_pool.edit(status).last_result_is_heap = false
 	// heap_strings / heap_string_arrays / heap_class_arrays are GLOBAL
 	// structures that mark_heap_string / array-anchor paths append to. They
@@ -337,7 +337,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 	// `letters`) after some other function marked the same name. Save/restore
 	// so each function sees only its own marks.
 	const int old_heap_strings = status_pool.at(status).heap_strings
-	status_pool.edit(status).heap_strings = dicts.new() as int32
+	status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 	const int old_partial_param_moves = status_pool.at(status).partial_param_moves
 	status_pool.edit(status).partial_param_moves = 0
 	// The string owns-flags are name-keyed frame offsets: one function's
@@ -488,7 +488,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 	const int old_stack_offsets = status_pool.at(status).stack_offsets
 	// This body's folded-string labels shadow the caller's only while it builds.
 	const int old_string_literal_labels = status_pool.at(status).string_literal_labels
-	status_pool.edit(status).string_literal_labels = dicts.duplicate(old_string_literal_labels) as int32
+	status_pool.edit(status).string_literal_labels = dicts.brief(dicts.duplicate(old_string_literal_labels)) as int32
 	status_pool.edit(status).stack_size = 0
 	status_pool.edit(status).stack_offsets = dicts.new() as int32
 	const has_body = (if (function_node_pool.at(node2).has_body as int) == TRI_TRUE -> tri(ints.length(node_shared_pool.at(node2).statements) > 0) else -> (function_node_pool.at(node2).has_body as int))
@@ -812,25 +812,25 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 	// same-named scalar. Declarations register into the fresh map; the
 	// enclosing body's map returns on the way out.
 	const int old_variable_types = status_pool.at(status).variable_types
-	status_pool.edit(status).function_param_regs = dicts.new() as int32
-	status_pool.edit(status).function_param_vars = dicts.new() as int32
-	status_pool.edit(status).function_array_params = dicts.new() as int32
+	status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_array_params = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).function_ref_params = dicts.new() as int32
 	status_pool.edit(status).ref_slot_vars = dicts.new() as int32
-	status_pool.edit(status).ref_class_slots = dicts.new() as int32
+	status_pool.edit(status).ref_class_slots = dicts.brief(dicts.new()) as int32
 	const int old_ref_trait_slots = status_pool.at(status).ref_trait_slots
 	const int old_ref_trait_param_traits = status_pool.at(status).ref_trait_param_traits
-	status_pool.edit(status).ref_trait_slots = dicts.new() as int32
-	status_pool.edit(status).ref_trait_param_traits = dicts.new() as int32
-	status_pool.edit(status).function_struct_param_slots = dicts.new() as int32
-	status_pool.edit(status).function_param_types = dicts.new() as int32
-	status_pool.edit(status).function_local_types = dicts.new() as int32
-	status_pool.edit(status).variable_types = dicts.new() as int32
+	status_pool.edit(status).ref_trait_slots = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).ref_trait_param_traits = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_struct_param_slots = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_param_types = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_local_types = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 	const int old_variadic_params_aarch64 = status_pool.at(status).function_variadic_params
 	const int old_view_params = status_pool.at(status).function_view_params
-	status_pool.edit(status).function_variadic_params = dicts.new() as int32
-	status_pool.edit(status).function_view_params = dicts.new() as int32
-	status_pool.edit(status).moved_class_params = dicts.new() as int32
+	status_pool.edit(status).function_variadic_params = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_view_params = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).moved_class_params = dicts.brief(dicts.new()) as int32
 	// Save moved class param values for cleanup at return
 	var moved_param_save_slots = Dict()
 	// Whole-function register allocation (phase 4): reserve callee-saved
@@ -889,10 +889,10 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 	// keep off the NEON pin pool (x11-x15). Published on status for the
 	// loop builders' promotion decisions (see build_while_loop_node).
 	if plan_nir != 0 {
-		status_pool.edit(status).vector_scratch_loops = dicts.from_dict(collect_vector_scratch_loops(
+		status_pool.edit(status).vector_scratch_loops = dicts.brief(dicts.from_dict(collect_vector_scratch_loops(
 			nir_function_pool.at(plan_nir).body,
 			status,
-		)) as int32
+		))) as int32
 	}
 	if nir != 0 {
 		if nir_regalloc_enabled() {
@@ -912,7 +912,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 			// entry). allocs carries both for the invariant tests; only the
 			// plain half installs here.
 			const plain_ = dicts.new()
-			const site_table = dicts.new()
+			const site_table = dicts.brief(dicts.new())
 			const int list2 = nir_register_plan_pool.at(plan).allocs
 			var entry = dicts.next(list2, -1)
 			while entry >= 0; entry = dicts.next(list2, entry) {
@@ -944,7 +944,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 			var brief2 = LentStrs(id = 0)
 			var brief3 = LentStrs(id = 0)
 			status_pool.edit(status).nir_caller_saved_claimed = add_strs(
-				dicts.new(),
+				dicts.brief(dicts.new()),
 				brief3.hold(strs.from_places(seed_function_allocations__filter(strs.places(brief2.hold(dict_strs(nir_register_plan_pool.at(plan).allocs)))))),
 			) as int32
 			if dicts.size(status_pool.at(status).nir_caller_saved_claimed) == 0 {
@@ -956,7 +956,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 			publish_slp_pairs(nir_register_plan_pool.at(plan).pairs, status)
 			// Region-scoped pool claims (ASM_PLAN_5): the while-dispatch
 			// bracket looks up this loop by its AST node.
-			status_pool.edit(status).nir_region_free = dicts.from_dict(tuple_hh_dict(seed_function_allocations__map(nir_register_plan_pool.at(plan).region_free))) as int32
+			status_pool.edit(status).nir_region_free = dicts.brief(dicts.from_dict(tuple_hh_dict(seed_function_allocations__map(nir_register_plan_pool.at(plan).region_free)))) as int32
 			if dicts.size(status_pool.at(status).nir_region_free) == 0 {
 				status_pool.edit(status).nir_region_free = 0
 			}
@@ -981,19 +981,19 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 	status_pool.edit(status).register_allocations = ((if fn_allocs != 0 && dicts.size(fn_allocs) > 0 -> fn_allocs else -> 0)) as int32
 	var brief4 = LentStrs(id = 0)
 	status_pool.edit(status).callee_saved_regs_used = ((if fn_callee_saved != 0 -> (if dicts.size(fn_callee_saved) > 0 -> fn_callee_saved else -> 0) else -> (if fn_allocs != 0 && dicts.size(fn_allocs) > 0 -> add_strs(
-		dicts.new(),
+		dicts.brief(dicts.new()),
 		brief4.hold(dict_strs(fn_allocs)),
 	) else -> 0))) as int32
 	// Raw `#arch: aarch64` param-reload lines collected by the prologue below
 	// (empty when there is no body); installed around the body build.
-	var raw_reload_plan_lines = ints.new()
+	var raw_reload_plan_lines = ints.brief(ints.new())
 	if has_body == TRI_TRUE {
 		var param_idx = closure_slot_offset
 		// Raw `#arch: aarch64` reload plan (see utils/raw_reload.ts): one
 		// line per entry ABI register whose value the prologue parks
 		// somewhere restorable. Overflow args (slot >= 8) never ride a
 		// register at entry, so they get no entry.
-		const raw_reloads = ints.new()
+		const raw_reloads = ints.brief(ints.new())
 		{
 			var i3 = 0
 			while i3 < ints.length(node_shared_pool.at(node2).params); i3 += 1 {
@@ -1289,7 +1289,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 								}
 							} else {
 								if status_pool.at(status).ref_trait_slots == 0 {
-									status_pool.edit(status).ref_trait_slots = dicts.new() as int32
+									status_pool.edit(status).ref_trait_slots = dicts.brief(dicts.new()) as int32
 								}
 								const unused19 = dicts.set_id(
 									status_pool.at(status).ref_trait_slots,
@@ -1297,7 +1297,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 									ref_slot,
 								)
 								if status_pool.at(status).ref_trait_param_traits == 0 {
-									status_pool.edit(status).ref_trait_param_traits = dicts.new() as int32
+									status_pool.edit(status).ref_trait_param_traits = dicts.brief(dicts.new()) as int32
 								}
 								const unused20 = dicts.set_id(
 									status_pool.at(status).ref_trait_param_traits,
@@ -1615,7 +1615,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 								),
 							)
 							if status_pool.at(status).owned_array_params == 0 {
-								status_pool.edit(status).owned_array_params = dicts.new() as int32
+								status_pool.edit(status).owned_array_params = dicts.brief(dicts.new()) as int32
 							}
 							const unused27 = dicts.set_id(
 								status_pool.at(status).owned_array_params,
@@ -1846,7 +1846,7 @@ pub func build_function_node__build_aarch64_build_function_node = (int node, int
 		// Merge the value-numbering use sites with the forwarder's: the two
 		// pass gates keep any single host from carrying overlapping splices,
 		// so plain concatenation is enough.
-		const use_sites = dicts.duplicate(stmts_write_only_use_sites_rec_pool.at(prepared).use_sites)
+		const use_sites = dicts.brief(dicts.duplicate(stmts_write_only_use_sites_rec_pool.at(prepared).use_sites))
 		if vn != 0 && dicts.size(vn_plan_pool.at(vn).use_sites) > 0 {
 			const int list8 = vn_plan_pool.at(vn).use_sites
 			var entry2 = dicts.next(list8, -1)

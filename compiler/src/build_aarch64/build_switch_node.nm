@@ -55,8 +55,8 @@ pub func build_switch_node_inner = (int node, int status, int nir = 0) {
 			} else {
 				emit_asm(status, "beq end_switch_\{label}\n")
 			}
-			status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
-			status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+			status_pool.edit(status).buffer_data_cache = dicts.brief(dicts.duplicate(pre_cache)) as int32
+			status_pool.edit(status).array_ptr_cache = dicts.brief(dicts.duplicate(pre_array_cache)) as int32
 			status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
 			build_block_with_cursor__build_aarch64_emit_nir(
 				node_extra_pool.at(ints.at(node_extra_pool.at(node).cases_list, i)).branch,
@@ -74,8 +74,8 @@ pub func build_switch_node_inner = (int node, int status, int nir = 0) {
 	}
 	if node_shared_pool.at(node).else_branch != 0 {
 		status_pool.edit(status).scoped_declarations = ints.new() as int32
-		status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
-		status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+		status_pool.edit(status).buffer_data_cache = dicts.brief(dicts.duplicate(pre_cache)) as int32
+		status_pool.edit(status).array_ptr_cache = dicts.brief(dicts.duplicate(pre_array_cache)) as int32
 		status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
 		build_block_with_cursor__build_aarch64_emit_nir(
 			node_shared_pool.at(node).else_branch,

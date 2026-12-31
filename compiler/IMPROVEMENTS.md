@@ -63,6 +63,12 @@ the original, so these are for later. "Kept" means the port does the same.
 - **A pass gives back its input when nothing changed**, so its caller can't tell
   whether the array it gets is a new one, and frees neither. Return `changed`
   and fill an array the caller owns.
+- **About 90 assembly passes** each go over every line of the program, and take
+  most of an aarch64 build in both versions. Run them a function at a time: less
+  memory, and several functions at once. The few that need the whole program
+  (tail targets, calls to small functions) can come first or last.
+- **Compiled patterns** made for one name (`OVERFLOW_BASE_<label>_`) are kept, up
+  to 4,096 of them (88 MB). Search for the text instead.
 - **Sorting** (`ints.sort`, `strs.sort`, sorts with a comparison) is by
   insertion, so quadratic. Fine for the short lists it gets; the library's sort
   would do.
@@ -71,11 +77,6 @@ the original, so these are for later. "Kept" means the port does the same.
 
 ## Behaviour to fix in both versions
 
-- A program with an error is checked twice, the second time with every library
-  body (`compile_program.ts`), so an edit with a mistake takes twice as long to
-  answer. For the port it takes more memory than the build does. The second
-  check is only needed when a skipped library function may have caused the
-  error. Kept.
 - Block comment checks search the rest of the source for a file marker once per
   comment. Quadratic with no marker after them. Fixed in the port.
 - Cloning a type has several versions that keep different fields. The one used

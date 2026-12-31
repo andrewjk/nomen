@@ -1,4 +1,5 @@
 import System
+import build_aarch64
 import runtime
 
 // A line that *starts* with a label — including label+data forms the
@@ -251,22 +252,27 @@ pub func optimize_asm = (string asm_, out string) {
 	return join_lines(optimize_asm_lines(split_lines(asm_)))
 }
 
+// One pass over the lines, stage by stage.
+pub func optimize_round = (int lines, out int) {
+	// The line passes chain on one array. flat_lines keeps the
+	// split-between-stages shape the text form had (a fold that emits
+	// several lines in one entry is broken apart before the next stage
+	// and the fixpoint compare).
+	var brief1 = LentStrs(id = 0)
+	return flat_lines(identity_move_lines(brief1.hold(branch_to_next_lines(unreferenced_block_lines(unreachable_lines(flat_lines(fold_asm_constants_lines(lines))))))))
+}
+
 // optimize_asm over lines: returns `input` itself when nothing changed.
 pub func optimize_asm_lines = (int input, out int) {
 	var current = input
 	{
 		var round = 0
 		while round < 8; round += 1 {
-			// The line passes chain on one array. flat_lines keeps the
-			// split-between-stages shape the text form had (a fold that emits
-			// several lines in one entry is broken apart before the next stage
-			// and the fixpoint compare).
-			var brief1 = LentStrs(id = 0)
-			const next = flat_lines(identity_move_lines(brief1.hold(branch_to_next_lines(unreferenced_block_lines(unreachable_lines(flat_lines(fold_asm_constants_lines(current))))))))
+			const next = optimize_round(current)
 			if same_lines(next, current) {
 				break
 			}
-			current = next
+			current = free_scratch(next)
 
 		}
 	}

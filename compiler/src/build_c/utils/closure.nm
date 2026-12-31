@@ -282,7 +282,7 @@ pub func capturing_closure_value = (int node, int status, out string) {
 		// donor still owns and frees its own buffer.
 		if name_type_is_move_rec_pool.at(cap).is_move && !((type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name as int) == N_string && type_is_view(name_type_is_move_rec_pool.at(cap).type_) != TRI_TRUE && type_is_array(name_type_is_move_rec_pool.at(cap).type_) != TRI_TRUE) {
 			if status_pool.at(status).moved == 0 {
-				status_pool.edit(status).moved = dicts.new() as int32
+				status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 			}
 			const unused2 = dicts.add_id(
 				status_pool.at(status).moved,

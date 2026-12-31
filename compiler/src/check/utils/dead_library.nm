@@ -194,7 +194,7 @@ pub func mark_dead_library_bodies = (int root, int raw_names = 0, int entry_end 
 				}
 			}
 			case (node_pool.at(st2).node_type as int) == N_struct {
-				const functions = (if node_extra_pool.at(st2).functions != 0 -> (node_extra_pool.at(st2).functions as int) else -> ints.new())
+				const functions = (if node_extra_pool.at(st2).functions != 0 -> (node_extra_pool.at(st2).functions as int) else -> ints.brief(ints.new()))
 				// A struct's methods are walked as units of their own; its
 				// declaration walk stops at them.
 				var i4 = 0

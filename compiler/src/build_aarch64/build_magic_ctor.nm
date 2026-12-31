@@ -1175,7 +1175,7 @@ pub func build_fn_value_ctor_a64 = (int node, int status, int id, string kind, i
 	if (node_pool.at(fn_value).node_type as int) == N_value && node_shared_pool.at(fn_value).is_moved {
 		const int name = node_pool.at(fn_value).value_text
 		if status_pool.at(status).moved == 0 {
-			status_pool.edit(status).moved = dicts.new() as int32
+			status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 		}
 		const unused = dicts.add_id(status_pool.at(status).moved, name)
 	}

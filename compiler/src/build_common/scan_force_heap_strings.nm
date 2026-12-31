@@ -19,7 +19,7 @@ import runtime
 // branch never executed.
 pub func scan_force_heap_strings = (int statements, int structs = 0, int params = 0, out int) {
 	const params2 = if params == 0 -> ints.brief(ints.new()) else -> params
-	const result = dicts.new()
+	const result = dicts.brief(dicts.new())
 	walk__build_common_scan_force_heap_strings(statements, result, structs)
 	may_store_ref_args(statements, params2, result)
 	return result

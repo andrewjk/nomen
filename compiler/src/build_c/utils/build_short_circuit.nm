@@ -88,7 +88,7 @@ pub func build_operand__build_c_build_short_circuit = (int node, int status) {
 		const unused = dicts.add_id(
 			(if status_pool.at(status).emitted_allocations != 0 -> (status_pool.at(status).emitted_allocations as int) else -> keep_id(
 				ref status_pool.edit(status).emitted_allocations,
-				dicts.new(),
+				dicts.brief(dicts.new()),
 			)),
 			mixed.node(t),
 		)

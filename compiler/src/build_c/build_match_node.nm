@@ -204,7 +204,7 @@ pub func build_match_node = (int node, int status, int nir = 0) {
 	// (check_match_node): the variable no longer owns it.
 	if match_node_pool.at(node).scrutinee_payload_moved && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
 		if status_pool.at(status).moved == 0 {
-			status_pool.edit(status).moved = dicts.new() as int32
+			status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 		}
 		const unused = dicts.add_id(
 			status_pool.at(status).moved,
@@ -327,7 +327,7 @@ pub func build_match_node = (int node, int status, int nir = 0) {
 						const more2 = "\{c_type(strs.text(type_pool.at((node_pool.at(field).type_ as int)).name))} *\{name} = &\{payload};\n"
 						status_pool.edit(status).code += more2
 						if status_pool.at(status).variable_types == 0 {
-							status_pool.edit(status).variable_types = dicts.new() as int32
+							status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 						}
 						const unused2 = dicts.set_id(
 							status_pool.at(status).variable_types,
@@ -351,7 +351,7 @@ pub func build_match_node = (int node, int status, int nir = 0) {
 						)
 						if has_name(type_pool.at((node_pool.at(field).type_ as int)).name) {
 							if status_pool.at(status).variable_types == 0 {
-								status_pool.edit(status).variable_types = dicts.new() as int32
+								status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 							}
 							const unused4 = dicts.set_id(
 								status_pool.at(status).variable_types,
@@ -371,12 +371,12 @@ pub func build_match_node = (int node, int status, int nir = 0) {
 		const arm_reclaim = (if strs.length(match_scrutinee_temps) != 0 && enum_case != 0 && !strs.includes_place(
 			match_node_pool.at(node).payload_moved_out,
 			case_tag_place,
-		) -> make_emit_loop_depth_owner_rec(emit = hold(17, ints.list(match_scrutinee_temps, enum_case, enum_node, status), 0), loop_depth = (if keep(ref kept3, ints.length_or_none(status_pool.at(status).c_loop_frame_depth)) != NO_INT -> kept3 else -> 0), owner = (status_pool.at(status).current_function_name as int), match_ = match_node_pool.at(node).handover_id) else -> 0)
+		) -> make_emit_loop_depth_owner_rec(emit = brief_held(hold(17, ints.list(match_scrutinee_temps, enum_case, enum_node, status), 0)), loop_depth = (if keep(ref kept3, ints.length_or_none(status_pool.at(status).c_loop_frame_depth)) != NO_INT -> kept3 else -> 0), owner = (status_pool.at(status).current_function_name as int), match_ = match_node_pool.at(node).handover_id) else -> 0)
 		if arm_reclaim != 0 {
 			ints.push(
 				(if status_pool.at(status).exit_reclaims != 0 -> (status_pool.at(status).exit_reclaims as int) else -> keep_id(
 					ref status_pool.edit(status).exit_reclaims,
-					ints.new(),
+					ints.brief(ints.new()),
 				)),
 				arm_reclaim,
 			)

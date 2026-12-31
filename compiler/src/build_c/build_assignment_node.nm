@@ -484,7 +484,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 				const unused3 = dicts.add_id(
 					(if status_pool.at(status).moved != 0 -> (status_pool.at(status).moved as int) else -> keep_id(
 						ref status_pool.edit(status).moved,
-						dicts.new(),
+						dicts.brief(dicts.new()),
 					)),
 					donor2,
 				)
@@ -1402,7 +1402,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 				const more10 = "\{c_function_name(lhs_name5)} = \{temp12};\n"
 				status_pool.edit(status).code += more10
 				if status_pool.at(status).heap_strings == 0 {
-					status_pool.edit(status).heap_strings = dicts.new() as int32
+					status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 				}
 				const unused15 = dicts.add_id(status_pool.at(status).heap_strings, lhs_name5_place)
 				return
@@ -1627,7 +1627,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 					}
 					const unused19 = splice_decl_from_c_scopes(status, strs.find_place(donor_name))
 					if status_pool.at(status).moved == 0 {
-						status_pool.edit(status).moved = dicts.new() as int32
+						status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 					}
 					const unused20 = dicts.add_id(
 						status_pool.at(status).moved,
@@ -2078,7 +2078,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 								const more35 = "\{string_displaced_free(status, lhs_name6)}\{c_function_name(lhs_name6)} = \{temp16};\n"
 								status_pool.edit(status).code += more35
 								if status_pool.at(status).heap_strings == 0 {
-									status_pool.edit(status).heap_strings = dicts.new() as int32
+									status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 								}
 								const unused24 = dicts.add_id(
 									status_pool.at(status).heap_strings,
@@ -2112,7 +2112,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 							status_pool.edit(status).code += more36
 							if rhs_is_view {
 								if status_pool.at(status).heap_strings == 0 {
-									status_pool.edit(status).heap_strings = dicts.new() as int32
+									status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 								}
 								const unused25 = dicts.add_id(
 									status_pool.at(status).heap_strings,
@@ -2182,7 +2182,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 							c_materialize_view_string(rhs3, status)
 							status_pool.edit(status).code += ";\n"
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused27 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -2233,7 +2233,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 									)
 								}
 								if status_pool.at(status).heap_strings == 0 {
-									status_pool.edit(status).heap_strings = dicts.new() as int32
+									status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 								}
 								const unused29 = dicts.add_id(
 									status_pool.at(status).heap_strings,
@@ -2253,7 +2253,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 								const more40 = "\{c_function_name(lhs_name6)} = nomen_str_dup(\{deref}\{c_function_name(src_name2)});\n"
 								status_pool.edit(status).code += more40
 								if status_pool.at(status).heap_strings == 0 {
-									status_pool.edit(status).heap_strings = dicts.new() as int32
+									status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 								}
 								const unused30 = dicts.add_id(
 									status_pool.at(status).heap_strings,
@@ -2289,7 +2289,7 @@ pub func build_assignment_inner = (int node, int status, int nir_rhs = 0, int ni
 								status_pool.edit(status).code += more43
 							}
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused32 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -3350,7 +3350,7 @@ pub func release_tuple_donor = (int value, int status) {
 	}
 	const unused2 = splice_decl_from_c_scopes(status, name_place)
 	if status_pool.at(status).moved == 0 {
-		status_pool.edit(status).moved = dicts.new() as int32
+		status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 	}
 	const unused3 = dicts.add_id(status_pool.at(status).moved, name_place)
 }

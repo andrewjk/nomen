@@ -18,7 +18,7 @@ import runtime
 // sole source.
 pub func emit_allocations__build_aarch64_emit_allocations = (int node, int status) {
 	if status_pool.at(status).emitted_allocations == 0 {
-		status_pool.edit(status).emitted_allocations = dicts.new() as int32
+		status_pool.edit(status).emitted_allocations = dicts.brief(dicts.new()) as int32
 	}
 	const allocations = collect_allocations(node)
 	const lent_allocations = LentInts(id = allocations)
@@ -28,7 +28,7 @@ pub func emit_allocations__build_aarch64_emit_allocations = (int node, int statu
 	// never round-trips a frame slot. The map is ALWAYS reset here so a
 	// stale entry can never outlive its statement (build_block_node
 	// restores the enclosing statement's map afterwards).
-	const forwarded = dicts.new()
+	const forwarded = dicts.brief(dicts.new())
 	if ints.length(allocations) != 0 {
 		var i = 0
 		while i < ints.length(allocations); i += 1 {

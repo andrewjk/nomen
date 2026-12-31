@@ -60,7 +60,7 @@ pub func capture_size_a64 = (int cap, int status, out int) {
 
 // Env layout for a capturing lambda: name → byte offset, and total size.
 pub func closure_env_layout_a64 = (int func_, int status, out int) {
-	const offsets = dicts.new()
+	const offsets = dicts.brief(dicts.new())
 	var off = 0
 	const int list = function_node_pool.at(func_).captures
 	var i = 0

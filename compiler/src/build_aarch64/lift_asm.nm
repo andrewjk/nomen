@@ -1639,15 +1639,12 @@ pub func lift_functions_lines = (int program, int options = 0, out int) {
 			if is_global_label == TRI_TRUE && lm != 0 {
 				current = make_lifted_function_name_body(
 					name = strs.place_at(lm, 1),
-					body = ints.brief(ints.new()),
+					body = ints.new(),
 				)
 				ints.push(functions, current)
 			}
 			if current == 0 {
-				current = make_lifted_function_name_body(
-					name = N_2996,
-					body = ints.brief(ints.new()),
-				)
+				current = make_lifted_function_name_body(name = N_2996, body = ints.new())
 				ints.push(functions, current)
 			}
 			// Blank and comment-only lines carry no structure but MUST be kept —

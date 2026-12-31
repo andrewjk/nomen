@@ -1047,7 +1047,7 @@ pub func build_body_with_cursor = (int func_, int status) {
 	// shared lowering object untouched. Value-numbering hosts gate its
 	// candidates (overlapping splices), and the two use-site maps merge.
 	const prepared = prepare_nir_forwarding(body_stmts, status, vn_plan_pool.at(vn).host_stmts)
-	const use_sites = dicts.duplicate(stmts_write_only_use_sites_rec_pool.at(prepared).use_sites)
+	const use_sites = dicts.brief(dicts.duplicate(stmts_write_only_use_sites_rec_pool.at(prepared).use_sites))
 	if dicts.size(vn_plan_pool.at(vn).use_sites) > 0 {
 		const int list = vn_plan_pool.at(vn).use_sites
 		var entry = dicts.next(list, -1)
@@ -1072,10 +1072,10 @@ pub func build_body_with_cursor = (int func_, int status) {
 	// the inner vector plan is emitted, and an int-extension claim on
 	// x12-x15 would be overwritten by the vector loop's pointer pins.
 	const int old_vector_scratch = status_pool.at(status).vector_scratch_loops
-	status_pool.edit(status).vector_scratch_loops = dicts.from_dict(collect_vector_scratch_loops(
+	status_pool.edit(status).vector_scratch_loops = dicts.brief(dicts.from_dict(collect_vector_scratch_loops(
 		body_stmts,
 		status,
-	)) as int32
+	))) as int32
 	status_pool.edit(status).nir_emit_ctx = make_nir_emit_ctx(
 		stmts = (stmts_write_only_use_sites_rec_pool.at(prepared).stmts as int),
 		ast = (node_shared_pool.at(func_).statements as int),

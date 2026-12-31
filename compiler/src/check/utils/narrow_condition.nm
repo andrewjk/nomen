@@ -115,7 +115,7 @@ pub func narrow_condition__find_last = (int list, int null_check, out int) {
 // Snapshot every value's nullability (plus the may-be-null path set), for a
 // TRANSIENT narrowing — a short-circuit operand — that is restored after.
 pub func snapshot_null_state = (int status, out int) {
-	const values = dicts.brief(dicts.new())
+	const values = dicts.new()
 	const int list = status_pool.at(status).values
 	var i = 0
 	while i < ints.length(list); i += 1 {

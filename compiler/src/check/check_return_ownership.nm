@@ -38,7 +38,7 @@ pub func init_check_return_ownership = () {
 // to any of these. Anything else is a new value the function owns.
 pub func new_lender = (int func_, out int) {
 	const built = lender_pool.add(Lender())
-	lender_pool.edit(built).params = dicts.brief(dicts.new()) as int32
+	lender_pool.edit(built).params = dicts.new() as int32
 	lender_pool.edit(built).locals = dicts.brief(dicts.new()) as int32
 	const int list = node_shared_pool.at(func_).params
 	var i = 0

@@ -144,14 +144,14 @@ pub func build_block_node__build_aarch64_build_block_node = (int node, int statu
 	}
 	const module_init_set = dict_plus_all(Dict(), ints.to_list(module_init_statements))
 	if status_pool.at(status).heap_cleanup_stack == 0 {
-		status_pool.edit(status).heap_cleanup_stack = ints.new() as int32
+		status_pool.edit(status).heap_cleanup_stack = ints.brief(ints.new()) as int32
 	}
 	ints.push(
 		status_pool.at(status).heap_cleanup_stack,
 		make_heap_strings_heap_slots_struct_decls_rec(
-			heap_strings = dicts.new(),
-			heap_slots = ints.new(),
-			struct_decls = ints.new(),
+			heap_strings = dicts.brief(dicts.new()),
+			heap_slots = ints.brief(ints.new()),
+			struct_decls = ints.brief(ints.new()),
 		),
 	)
 	// D3 transfer: a `mv string` parameter OWNS its buffer — seed its heap
@@ -197,6 +197,7 @@ pub func build_block_node__build_aarch64_build_block_node = (int node, int statu
 	// through enter_scope_frame (a fresh empty frame), where both forms
 	// agree; root frames start empty too.
 	const declarations_before = (if (node_pool.at(node).node_type as int) == N_func -> 0 else -> ints.length(status_pool.at(status).scoped_declarations))
+	const at_root = (if (node_pool.at(node).node_type as int) == N_root -> function_fields(status) else -> 0)
 	const int list4 = node_shared_pool.at(node).statements
 	if (node_pool.at(node).node_type as int) == N_root {
 		begin_region()
@@ -207,6 +208,9 @@ pub func build_block_node__build_aarch64_build_block_node = (int node, int statu
 			free_region()
 		}
 		const child3 = ints.at(list4, i4)
+		if at_root != 0 {
+			put_back_function_fields(status, at_root)
+		}
 		if is_struct_node(child3) {
 			if !should_emit_definition(
 				child3,
@@ -245,6 +249,9 @@ pub func build_block_node__build_aarch64_build_block_node = (int node, int statu
 			free_region()
 		}
 		const child4 = ints.at(list5, i5)
+		if at_root != 0 {
+			put_back_function_fields(status, at_root)
+		}
 		if is_function_node(child4) {
 			if !should_emit_definition(
 				child4,
@@ -259,6 +266,9 @@ pub func build_block_node__build_aarch64_build_block_node = (int node, int statu
 	}
 	if (node_pool.at(node).node_type as int) == N_root {
 		end_region()
+	}
+	if at_root != 0 {
+		put_back_function_fields(status, at_root)
 	}
 	// Module-level runtime statements (an `async { }` block, an expression
 	// statement, a `var` initialized by a call) execute at a bare module

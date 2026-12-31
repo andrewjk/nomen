@@ -547,11 +547,11 @@ pub func build_struct_node__build_aarch64_build_struct_node = (int node, int sta
 		const func_ = ints.at(list, i)
 		ensure_runtime_for_method_a64(func_, status)
 	}
-	var old_code = NO_STR.copy()
-	if is_nested {
-		old_code = status_pool.at(status).code.copy()
-		status_pool.edit(status).code = ""
-	}
+	// A buffer of its own: each constructor, destructor and trait default is
+	// searched and rewritten once it is built, which would otherwise go
+	// through the whole program so far every time.
+	const old_code = mv status_pool.edit(status).code swap ""
+	status_pool.edit(status).code = ""
 	const custom_init = infer_init_type_args__find_2(node_extra_pool.at(node).functions)
 	if struct_node_pool.at(node).is_simple_type {
 		// Simple types (string, int, …) have no ctor/fields to build, but
@@ -633,7 +633,11 @@ pub func build_struct_node__build_aarch64_build_struct_node = (int node, int sta
 			status_pool.edit(status).nested_functions = ""
 		}
 		status_pool.edit(status).nested_functions += status_pool.at(status).code
-		status_pool.edit(status).code = old_code.copy()
+		status_pool.edit(status).code = mv old_code
+	} else {
+		const added_525 = mv status_pool.edit(status).code swap ""
+		status_pool.edit(status).code = mv old_code
+		status_pool.edit(status).code += added_525
 	}
 }
 
@@ -684,7 +688,7 @@ pub func build_destroy_function = (int node, int func_, int status) {
 	status_pool.edit(status).nir_site_allocs = 0
 	status_pool.edit(status).callee_saved_regs_used = 0
 	status_pool.edit(status).scoped_declarations = ints.new() as int32
-	status_pool.edit(status).heap_strings = dicts.new() as int32
+	status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).stack_size = 0
 	status_pool.edit(status).stack_offsets = dicts.new() as int32
 	const return_label = ".return_\{func_label}"
@@ -702,8 +706,8 @@ pub func build_destroy_function = (int node, int func_, int status) {
 	if node_extra_pool.at(node).is_class {
 		emit_weak_invalidate_a64(status, func_label)
 	}
-	status_pool.edit(status).function_param_regs = dicts.new() as int32
-	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
 	const unused = dicts.set_id(status_pool.at(status).function_param_regs, N_self, N_x19)
 	emit_asm(status, "sub sp, sp, #\{stack_placeholder}\n")
 	emit_asm(status, "mov x29, sp\n")
@@ -713,7 +717,7 @@ pub func build_destroy_function = (int node, int func_, int status) {
 	// the whole function), so there is nothing to reload — but the body must
 	// not inherit the enclosing function's plan either.
 	const int old_destroy_raw_param_reloads = status_pool.at(status).raw_param_reloads
-	const unused2 = install_raw_reload_plan(status, ints.new())
+	const unused2 = install_raw_reload_plan(status, ints.brief(ints.new()))
 	build_body_with_cursor(func_, status)
 	status_pool.edit(status).raw_param_reloads = old_destroy_raw_param_reloads as int32
 	// The body build may have claimed registers (loop promotion); the cast
@@ -1006,7 +1010,7 @@ pub func build_auto_destroy_function = (int node, int status, string func_label 
 	const int old_param_vars = status_pool.at(status).function_param_vars
 	const int old_return_label = status_pool.at(status).function_return_label
 	status_pool.edit(status).scoped_declarations = ints.new() as int32
-	status_pool.edit(status).heap_strings = dicts.new() as int32
+	status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).stack_size = 0
 	status_pool.edit(status).stack_offsets = dicts.new() as int32
 	const return_label = ".return_\{func_label2}"
@@ -1024,8 +1028,8 @@ pub func build_auto_destroy_function = (int node, int status, string func_label 
 	if node_extra_pool.at(node).is_class {
 		emit_weak_invalidate_a64(status, func_label2)
 	}
-	status_pool.edit(status).function_param_regs = dicts.new() as int32
-	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
 	const unused = dicts.set_id(status_pool.at(status).function_param_regs, N_self, N_x19)
 	emit_asm(status, "sub sp, sp, #\{stack_placeholder}\n")
 	emit_asm(status, "mov x29, sp\n")
@@ -2001,7 +2005,7 @@ pub func build_custom_init_function = (int node, int func_, int status) {
 	const int old_heap_array_vars = status_pool.at(status).heap_array_vars
 	status_pool.edit(status).heap_array_vars = 0
 	const int old_function_array_params = status_pool.at(status).function_array_params
-	status_pool.edit(status).function_array_params = dicts.new() as int32
+	status_pool.edit(status).function_array_params = dicts.brief(dicts.new()) as int32
 	// A `ref` param arrives as an address, like in build_function_node:
 	// without the registration it was read as the value at its spill slot.
 	const int old_function_ref_params = status_pool.at(status).function_ref_params
@@ -2031,9 +2035,9 @@ pub func build_custom_init_function = (int node, int func_, int status) {
 	// restored with the enclosing's, so the body's staged addresses deref
 	// the right slots and the enclosing function's registrations don't leak.
 	const int old_struct_param_slots = status_pool.at(status).function_struct_param_slots
-	status_pool.edit(status).function_struct_param_slots = dicts.new() as int32
+	status_pool.edit(status).function_struct_param_slots = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).scoped_declarations = ints.new() as int32
-	status_pool.edit(status).heap_strings = dicts.new() as int32
+	status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).stack_size = 0
 	status_pool.edit(status).stack_offsets = dicts.new() as int32
 	const return_label = ".return_\{func_name}"
@@ -2045,10 +2049,10 @@ pub func build_custom_init_function = (int node, int func_, int status) {
 	emit_asm(status, "stp x29, x30, [sp, #-16]!\n")
 	emit_asm(status, "str x19, [sp, #-16]!\n")
 	emit_asm(status, "mov x19, x0\n")
-	status_pool.edit(status).function_param_regs = dicts.new() as int32
-	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
 	const int old_variadic_params = status_pool.at(status).function_variadic_params
-	status_pool.edit(status).function_variadic_params = dicts.new() as int32
+	status_pool.edit(status).function_variadic_params = dicts.brief(dicts.new()) as int32
 	const unused2 = dicts.set_id(status_pool.at(status).function_param_regs, N_self, N_x19)
 	{
 		var i = 0
@@ -2082,7 +2086,7 @@ pub func build_custom_init_function = (int node, int func_, int status) {
 	// in callee-saved x19 for the whole init; custom-init params start at
 	// slot 1. Variadic params have no separate body-visible register past
 	// the pair count beyond the len reload below.
-	const raw_reloads = ints.new()
+	const raw_reloads = ints.brief(ints.new())
 	{
 		var i2 = 0
 		while i2 < ints.length(node_shared_pool.at(func_).params); i2 += 1 {
@@ -2911,17 +2915,17 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 			)
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2234 = mv status_pool.edit(status).code swap ""
+			const added_2236 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2234
+			status_pool.edit(status).code += added_2236
 			continue
 		}
 		if (node_pool.at(func_).name as int) == N_983 && (function_node_pool.at(func_).has_body as int) != TRI_TRUE {
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2240 = mv status_pool.edit(status).code swap ""
+			const added_2242 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2240
+			status_pool.edit(status).code += added_2242
 			continue
 		}
 		if (node_pool.at(func_).name as int) == N_983 && (function_node_pool.at(func_).has_body as int) == TRI_TRUE {
@@ -2930,17 +2934,17 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 			}
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2249 = mv status_pool.edit(status).code swap ""
+			const added_2251 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2249
+			status_pool.edit(status).code += added_2251
 			continue
 		}
 		if (node_pool.at(func_).name as int) == N_967 {
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2255 = mv status_pool.edit(status).code swap ""
+			const added_2257 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2255
+			status_pool.edit(status).code += added_2257
 			continue
 		}
 		// User-marked inline methods skip standalone emission — every call
@@ -2967,26 +2971,26 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 		) {
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2274 = mv status_pool.edit(status).code swap ""
+			const added_2276 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2274
+			status_pool.edit(status).code += added_2276
 			continue
 		}
 		if check_c_fallback(func_, strs.text(node_pool.at(node).name).copy(), status) {
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2280 = mv status_pool.edit(status).code swap ""
+			const added_2282 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2280
+			status_pool.edit(status).code += added_2282
 			continue
 		}
 		if function_node_pool.at(func_).is_foreign {
 			build_foreign__build_aarch64_build_foreign(func_, status, node)
 			rename_local_data_labels(status, method_label_)
 			status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-			const added_2287 = mv status_pool.edit(status).code swap ""
+			const added_2289 = mv status_pool.edit(status).code swap ""
 			status_pool.edit(status).code = mv outer_code
-			status_pool.edit(status).code += added_2287
+			status_pool.edit(status).code += added_2289
 			continue
 		}
 		const int old_scoped_declarations = status_pool.at(status).scoped_declarations
@@ -2997,7 +3001,7 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 		// a view-string local `v` from an earlier build and the view-only
 		// `to_string`/`.length` arms mis-lowered it (garbage / crash).
 		const int old_variable_types = status_pool.at(status).variable_types
-		status_pool.edit(status).variable_types = dicts.new() as int32
+		status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 		// trait_class_frames is scope-keyed; reset per body so a trait-typed
 		// local in one monomorphized body cannot leak into later bodies.
 		const int old_trait_class_frames = status_pool.at(status).trait_class_frames
@@ -3055,7 +3059,7 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 		status_pool.edit(status).callee_saved_regs_used = 0
 		status_pool.edit(status).nir_caller_saved_claimed = 0
 		status_pool.edit(status).scoped_declarations = ints.new() as int32
-		status_pool.edit(status).heap_strings = dicts.new() as int32
+		status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 		status_pool.edit(status).stack_size = 0
 		status_pool.edit(status).stack_offsets = dicts.new() as int32
 		// Reset the transient heap-string flag so it doesn't leak from the
@@ -3140,21 +3144,21 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 		// By-address struct params that miss the callee-saved pool spill
 		// their POINTER to a slot (second pass) — a fresh set per method.
 		const int old_struct_param_slots = status_pool.at(status).function_struct_param_slots
-		status_pool.edit(status).function_struct_param_slots = dicts.new() as int32
+		status_pool.edit(status).function_struct_param_slots = dicts.brief(dicts.new()) as int32
 		// Per body, like the C backend's: these are bare names, and a class
 		// param `value` left behind here made every later `ref string value`
 		// (a map loop's) read as a class pointer.
 		const int old_class_vars = status_pool.at(status).class_vars
 		status_pool.edit(status).class_vars = dicts.new() as int32
-		status_pool.edit(status).function_param_regs = dicts.new() as int32
-		status_pool.edit(status).function_array_params = dicts.new() as int32
-		status_pool.edit(status).function_param_vars = dicts.new() as int32
+		status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+		status_pool.edit(status).function_array_params = dicts.brief(dicts.new()) as int32
+		status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
 		status_pool.edit(status).function_ref_params = dicts.new() as int32
 		status_pool.edit(status).ref_slot_vars = dicts.new() as int32
-		status_pool.edit(status).ref_class_slots = dicts.new() as int32
-		status_pool.edit(status).function_view_params = dicts.new() as int32
-		status_pool.edit(status).function_variadic_params = dicts.new() as int32
-		status_pool.edit(status).function_param_types = dicts.new() as int32
+		status_pool.edit(status).ref_class_slots = dicts.brief(dicts.new()) as int32
+		status_pool.edit(status).function_view_params = dicts.brief(dicts.new()) as int32
+		status_pool.edit(status).function_variadic_params = dicts.brief(dicts.new()) as int32
+		status_pool.edit(status).function_param_types = dicts.brief(dicts.new()) as int32
 		const int old_struct_return_buffer = status_pool.at(status).struct_return_buffer
 		status_pool.edit(status).struct_return_buffer = 0
 		// An ARRAY-typed return (`out Array<T>`) is a heap buffer POINTER in
@@ -3391,7 +3395,7 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 				node_pool.at(param2).name,
 			)
 			if status_pool.at(status).owned_array_params == 0 {
-				status_pool.edit(status).owned_array_params = dicts.new() as int32
+				status_pool.edit(status).owned_array_params = dicts.brief(dicts.new()) as int32
 			}
 			const unused16 = dicts.set_id(
 				status_pool.at(status).owned_array_params,
@@ -3425,7 +3429,7 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 		// needs no entry: the needs_x19 convention parks it in callee-saved
 		// x19/x20 for the whole method. Variadic method params get no slot
 		// spill and no entry register past the pair count — no reload.
-		const raw_reloads = ints.new()
+		const raw_reloads = ints.brief(ints.new())
 		{
 			var i4 = 0
 			while i4 < ints.length(node_shared_pool.at(func_).params); i4 += 1 {
@@ -4366,9 +4370,9 @@ pub func build_struct_functions__build_aarch64_build_struct_node = (
 		status_pool.edit(status).stack_offsets = old_stack_offsets as int32
 		rename_local_data_labels(status, method_label_)
 		status_pool.edit(status).local_data_labels = outer_local_data_labels as int32
-		const added_3221 = mv status_pool.edit(status).code swap ""
+		const added_3223 = mv status_pool.edit(status).code swap ""
 		status_pool.edit(status).code = mv outer_code
-		status_pool.edit(status).code += added_3221
+		status_pool.edit(status).code += added_3223
 	}
 }
 
@@ -4482,7 +4486,7 @@ pub func build_trait_functions = (int node, int status) {
 			// accessor body must not inherit a same-named variable's type from
 			// an earlier build.
 			const int old_variable_types = status_pool.at(status).variable_types
-			status_pool.edit(status).variable_types = dicts.new() as int32
+			status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 			const int old_heap_string_arrays = status_pool.at(status).heap_string_arrays
 			status_pool.edit(status).heap_string_arrays = 0
 			const int old_heap_class_arrays = status_pool.at(status).heap_class_arrays
@@ -4502,13 +4506,13 @@ pub func build_trait_functions = (int node, int status) {
 			const int old_struct_param_slots = status_pool.at(status).function_struct_param_slots
 			const int old_class_vars = status_pool.at(status).class_vars
 			const int old_function_array_params = status_pool.at(status).function_array_params
-			status_pool.edit(status).function_array_params = dicts.new() as int32
+			status_pool.edit(status).function_array_params = dicts.brief(dicts.new()) as int32
 			status_pool.edit(status).scoped_declarations = ints.new() as int32
-			status_pool.edit(status).heap_strings = dicts.new() as int32
+			status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 			status_pool.edit(status).stack_size = 0
 			status_pool.edit(status).stack_offsets = dicts.new() as int32
-			status_pool.edit(status).function_param_types = dicts.new() as int32
-			status_pool.edit(status).function_struct_param_slots = dicts.new() as int32
+			status_pool.edit(status).function_param_types = dicts.brief(dicts.new()) as int32
+			status_pool.edit(status).function_struct_param_slots = dicts.brief(dicts.new()) as int32
 			status_pool.edit(status).class_vars = dicts.duplicate(status_pool.at(status).class_vars) as int32
 			const return_label = ".return_\{trait_name2}_\{strs.text(node_pool.at(func_2).name)}"
 			status_pool.edit(status).function_return_label = strs.place(return_label) as int32
@@ -4551,12 +4555,12 @@ pub func build_trait_functions = (int node, int status) {
 				emit_asm(status, "str x19, [sp, #-16]!\n")
 				emit_asm(status, "mov x19, x0\n")
 			}
-			status_pool.edit(status).function_param_regs = dicts.new() as int32
-			status_pool.edit(status).function_param_vars = dicts.new() as int32
+			status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+			status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
 			status_pool.edit(status).function_ref_params = dicts.new() as int32
 			status_pool.edit(status).ref_slot_vars = dicts.new() as int32
-			status_pool.edit(status).ref_class_slots = dicts.new() as int32
-			status_pool.edit(status).function_view_params = dicts.new() as int32
+			status_pool.edit(status).ref_class_slots = dicts.brief(dicts.new()) as int32
+			status_pool.edit(status).function_view_params = dicts.brief(dicts.new()) as int32
 			if needs_x19 {
 				const unused3 = dicts.set_id(
 					status_pool.at(status).function_param_regs,
@@ -4829,7 +4833,7 @@ pub func build_trait_functions = (int node, int status) {
 			// block here has no restorable homes — install an empty plan so the
 			// enclosing function's reloads can't leak into the trait body.
 			const int old_trait_raw_param_reloads = status_pool.at(status).raw_param_reloads
-			const unused21 = install_raw_reload_plan(status, ints.new())
+			const unused21 = install_raw_reload_plan(status, ints.brief(ints.new()))
 			build_body_with_cursor(func_2, status)
 			status_pool.edit(status).raw_param_reloads = old_trait_raw_param_reloads as int32
 			const int trait_claims = status_pool.at(status).callee_saved_regs_used
@@ -4955,8 +4959,8 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 			continue
 		}
 		status_pool.edit(status).vtable_data += ".p2align 3\n"
-		const text_3672 = "_\{strs.text(node_pool.at(node).name)}_\{trait_name}_funcs:\n"
-		status_pool.edit(status).vtable_data += text_3672
+		const text_3676 = "_\{strs.text(node_pool.at(node).name)}_\{trait_name}_funcs:\n"
+		status_pool.edit(status).vtable_data += text_3676
 		const int list2 = node_extra_pool.at(trait_).functions
 		var i2 = 0
 		while i2 < ints.length(list2); i2 += 1 {
@@ -4974,10 +4978,10 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 		var i3 = 0
 		while i3 < ints.length(list3); i3 += 1 {
 			const field = ints.at(list3, i3)
-			const text_3687 = ".quad get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field).name)}\n"
-			status_pool.edit(status).vtable_data += text_3687
-			const text_3688 = ".quad set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field).name)}\n"
-			status_pool.edit(status).vtable_data += text_3688
+			const text_3691 = ".quad get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field).name)}\n"
+			status_pool.edit(status).vtable_data += text_3691
+			const text_3692 = ".quad set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field).name)}\n"
+			status_pool.edit(status).vtable_data += text_3692
 		}
 		// Each field's offset in THIS conformer (see trait_field_offset.ts).
 		const int list4 = node_extra_pool.at(trait_).fields
@@ -5003,20 +5007,20 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 	))
 	if has_destroy_fn {
 		status_pool.edit(status).vtable_data += ".p2align 3\n"
-		const text_3711 = "_\{strs.text(node_pool.at(node).name)}_destroy_funcs:\n"
-		status_pool.edit(status).vtable_data += text_3711
-		const text_3712 = ".quad \{strs.text(node_pool.at(node).name)}_destroy\n"
-		status_pool.edit(status).vtable_data += text_3712
+		const text_3715 = "_\{strs.text(node_pool.at(node).name)}_destroy_funcs:\n"
+		status_pool.edit(status).vtable_data += text_3715
+		const text_3716 = ".quad \{strs.text(node_pool.at(node).name)}_destroy\n"
+		status_pool.edit(status).vtable_data += text_3716
 	}
 	const destroy_slot = (if has_destroy_fn -> "_\{strs.text(node_pool.at(node).name)}_destroy_funcs" else -> "0")
 	status_pool.edit(status).vtable_data += ".p2align 3\n"
-	const text_3716 = "_\{strs.text(node_pool.at(node).name)}_traits:\n"
-	status_pool.edit(status).vtable_data += text_3716
+	const text_3720 = "_\{strs.text(node_pool.at(node).name)}_traits:\n"
+	status_pool.edit(status).vtable_data += text_3720
 	// Exported (even in single-TU builds) so the companion C — which cannot
 	// see asm symbols otherwise (separate objects) — can install the vtable
 	// pointer for instances it constructs (e.g. spawn-built Task handles).
-	const text_3720 = ".globl _\{strs.text(node_pool.at(node).name)}_traits\n"
-	status_pool.edit(status).vtable_data += text_3720
+	const text_3724 = ".globl _\{strs.text(node_pool.at(node).name)}_traits\n"
+	status_pool.edit(status).vtable_data += text_3724
 	// Slot [0] = destroy funcs (or 0); slots [1..traits.length] = per-trait
 	// funcs. The trait dispatch site in build_access_node.ts shifts
 	// trait_index by +1 to skip the destroy slot.
@@ -5028,8 +5032,8 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 		const t_place = strs.place_at(list5, i5)
 		const t = strs.text(t_place).copy()
 		if strs.includes_place(node_extra_pool.at(node).traits, t_place) {
-			const text_3730 = ".quad _\{strs.text(node_pool.at(node).name)}_\{t}_funcs\n"
-			status_pool.edit(status).vtable_data += text_3730
+			const text_3734 = ".quad _\{strs.text(node_pool.at(node).name)}_\{t}_funcs\n"
+			status_pool.edit(status).vtable_data += text_3734
 		} else {
 			status_pool.edit(status).vtable_data += ".quad 0\n"
 		}
@@ -5055,13 +5059,13 @@ pub func build_struct_traits__build_aarch64_build_struct_node = (int node, int s
 				status,
 			)
 			status_pool.edit(status).vtable_data += ".p2align 2\n"
-			const text_3749 = "get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field3).name)}:\n"
-			status_pool.edit(status).vtable_data += text_3749
+			const text_3753 = "get_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field3).name)}:\n"
+			status_pool.edit(status).vtable_data += text_3753
 			status_pool.edit(status).vtable_data += "ldr x0, [x0, #\{offset}]\n"
 			status_pool.edit(status).vtable_data += "ret\n"
 			status_pool.edit(status).vtable_data += ".p2align 2\n"
-			const text_3753 = "set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field3).name)}:\n"
-			status_pool.edit(status).vtable_data += text_3753
+			const text_3757 = "set_\{strs.text(node_pool.at(node).name)}_\{strs.text(node_pool.at(field3).name)}:\n"
+			status_pool.edit(status).vtable_data += text_3757
 			status_pool.edit(status).vtable_data += "str x1, [x0, #\{offset}]\n"
 			status_pool.edit(status).vtable_data += "ret\n"
 		}

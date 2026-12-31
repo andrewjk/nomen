@@ -143,7 +143,7 @@ pub func emit_struct_node = (int node, int status) {
 			const int old_init_heap_string_fields = status_pool.at(status).heap_string_fields
 			status_pool.edit(status).heap_string_fields = 0
 			const int old_init_variable_types = status_pool.at(status).variable_types
-			status_pool.edit(status).variable_types = dicts.new() as int32
+			status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 			// Apply default field values BEFORE the custom init body runs, so any
 			// field the init doesn't explicitly assign still gets its default.
 			// A defaulted field holds a REAL value before the body — record it
@@ -315,7 +315,7 @@ pub func emit_struct_node = (int node, int status) {
 				dicts.new(),
 				brief1.hold(dict_keys(status_pool.at(status).trait_class_globals)),
 			) as int32
-			status_pool.edit(status).function_variadic_params = dicts.new() as int32
+			status_pool.edit(status).function_variadic_params = dicts.brief(dicts.new()) as int32
 			status_pool.edit(status).self_is_ref = is_class
 			status_pool.edit(status).self_is_local = !is_class
 			status_pool.edit(status).current_struct = node as int32
@@ -924,8 +924,8 @@ pub func reset_name_keyed_ownership = (int status, bool is_library_, out int) {
 	status_pool.edit(status).class_alias_vars = dicts.new() as int32
 	status_pool.edit(status).class_alias_source_map = dicts.new() as int32
 	status_pool.edit(status).aliased_class_sources = dicts.new() as int32
-	status_pool.edit(status).heap_strings = dicts.new() as int32
-	status_pool.edit(status).moved = dicts.new() as int32
+	status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).pending_mv_owns_sets = 0
 	status_pool.edit(status).string_borrow_vars = dicts.new() as int32
 	status_pool.edit(status).moved_string_vars = dicts.new() as int32
@@ -1310,7 +1310,7 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 		// view-only `to_string`/`.length` arms mis-lowered it (the C backend
 		// emitted a view-copy of a double; aarch64 crashed).
 		const int old_variable_types = status_pool.at(status).variable_types
-		status_pool.edit(status).variable_types = dicts.new() as int32
+		status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 		const int old_borrow_only = status_pool.at(status).c_borrow_only_strings
 		const int old_force_heap = status_pool.at(status).force_heap_strings
 		const int old_heap_array_vars = status_pool.at(status).heap_array_vars
@@ -1326,9 +1326,9 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 		const int old_current_function = status_pool.at(status).current_function
 		status_pool.edit(status).current_function = func_ as int32
 		const int old_view_params = status_pool.at(status).function_view_params
-		status_pool.edit(status).function_view_params = dicts.new() as int32
+		status_pool.edit(status).function_view_params = dicts.brief(dicts.new()) as int32
 		const int old_method_variadic_params = status_pool.at(status).function_variadic_params
-		status_pool.edit(status).function_variadic_params = dicts.new() as int32
+		status_pool.edit(status).function_variadic_params = dicts.brief(dicts.new()) as int32
 		status_pool.edit(status).current_function_name = ((node_pool.at(func_).name as int)) as int32
 		status_pool.edit(status).function_ref_params = dicts.new() as int32
 		status_pool.edit(status).class_vars = dicts.new() as int32
@@ -1376,14 +1376,14 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 		const int old_aliased_class_sources = status_pool.at(status).aliased_class_sources
 		status_pool.edit(status).aliased_class_sources = dicts.new() as int32
 		const int old_heap_strings = status_pool.at(status).heap_strings
-		status_pool.edit(status).heap_strings = dicts.new() as int32
+		status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 		// heap_string_fields is name-keyed too ("var.field"): records cross a
 		// call boundary only deliberately, via the call-site ref-param write
 		// transfer (see build_function_node).
 		const int old_heap_string_fields = status_pool.at(status).heap_string_fields
 		status_pool.edit(status).heap_string_fields = 0
 		const int old_moved = status_pool.at(status).moved
-		status_pool.edit(status).moved = dicts.new() as int32
+		status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 		const int old_pending_mv_owns = status_pool.at(status).pending_mv_owns_sets
 		status_pool.edit(status).pending_mv_owns_sets = 0
 		// Shared with the aarch64 backend (see build_function_node): force
@@ -1539,7 +1539,7 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 						node_pool.at(param2).name,
 					)
 					if status_pool.at(status).owned_array_params == 0 {
-						status_pool.edit(status).owned_array_params = dicts.new() as int32
+						status_pool.edit(status).owned_array_params = dicts.brief(dicts.new()) as int32
 					}
 					const unused8 = dicts.set_id(
 						status_pool.at(status).owned_array_params,
@@ -1586,7 +1586,7 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 					),
 				)
 				if status_pool.at(status).heap_strings == 0 {
-					status_pool.edit(status).heap_strings = dicts.new() as int32
+					status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 				}
 				const unused9 = dicts.add_id(
 					status_pool.at(status).heap_strings,
@@ -1860,7 +1860,7 @@ pub func build_struct_functions = (int node, int status, bool skip_init = false,
 			0,
 		)).is_self_param && !parameter_node_pool.at(ints.at(node_shared_pool.at(func_).params, 0)).is_ref && (node_pool.at(ints.at(node_shared_pool.at(func_).params, 0)).declaration as int) != N_var {
 			if status_pool.at(status).variable_types == 0 {
-				status_pool.edit(status).variable_types = dicts.new() as int32
+				status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 			}
 			const unused11 = dicts.set_id(
 				status_pool.at(status).variable_types,

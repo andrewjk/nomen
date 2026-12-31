@@ -78,7 +78,7 @@ pub func build_for_loop_node__build_aarch64_build_for_loop_node = (
 		),
 	)
 	if status_pool.at(status).loop_writebacks == 0 {
-		status_pool.edit(status).loop_writebacks = ints.new() as int32
+		status_pool.edit(status).loop_writebacks = ints.brief(ints.new()) as int32
 	}
 	ints.push(status_pool.at(status).loop_writebacks, 0)
 	if has_name(status_pool.at(status).function_return_label) {
@@ -287,7 +287,7 @@ pub func build_for_loop_node__build_aarch64_build_for_loop_node = (
 				// (the item never passes through a declaration build, so
 				// find_var_size can't see it).
 				if status_pool.at(status).variable_types == 0 {
-					status_pool.edit(status).variable_types = dicts.new() as int32
+					status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused6 = dicts.set_id(
 					status_pool.at(status).variable_types,
@@ -311,7 +311,7 @@ pub func build_for_loop_node__build_aarch64_build_for_loop_node = (
 					// fat-string `x = …` then stored only the ptr half, dropping
 					// the length half (at() read the stale slot len).
 					if status_pool.at(status).variable_types == 0 {
-						status_pool.edit(status).variable_types = dicts.new() as int32
+						status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 					}
 					const unused8 = dicts.set_id(
 						status_pool.at(status).variable_types,
@@ -467,7 +467,7 @@ pub func build_for_loop_node__build_aarch64_build_for_loop_node = (
 				// displaced row (an ordinary `ref string` param can't — the
 				// caller's ownership is unknown).
 				if status_pool.at(status).function_param_types == 0 {
-					status_pool.edit(status).function_param_types = dicts.new() as int32
+					status_pool.edit(status).function_param_types = dicts.brief(dicts.new()) as int32
 				}
 				saved_item_param_type = dicts.get_id(
 					status_pool.at(status).function_param_types,

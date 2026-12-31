@@ -383,7 +383,7 @@ pub func region_pool_enter = (int status, int node, bool has_transform_plan, out
 					// uses for its x12–x15 hoists. A pre-existing bit is restored,
 					// not cleared, at exit.
 					if status_pool.at(status).nir_caller_saved_claimed == 0 {
-						status_pool.edit(status).nir_caller_saved_claimed = dicts.new() as int32
+						status_pool.edit(status).nir_caller_saved_claimed = dicts.brief(dicts.new()) as int32
 					}
 					had_claim = dicts.has_id(
 						status_pool.at(status).nir_caller_saved_claimed,
@@ -399,7 +399,7 @@ pub func region_pool_enter = (int status, int node, bool has_transform_plan, out
 					strs.find_place(reg),
 				) {
 					if status_pool.at(status).callee_saved_regs_used == 0 {
-						status_pool.edit(status).callee_saved_regs_used = dicts.new() as int32
+						status_pool.edit(status).callee_saved_regs_used = dicts.brief(dicts.new()) as int32
 					}
 					const unused5 = dicts.add_id(
 						status_pool.at(status).callee_saved_regs_used,
@@ -492,7 +492,7 @@ pub func region_pool_enter = (int status, int node, bool has_transform_plan, out
 					folds = (if reg_displaced_dead_rec_pool.at(pin).folds != 0 -> mixed.items_of(mixed.ints(
 						reg_displaced_dead_rec_pool.at(pin).folds,
 						KIND_OBJECT + REC_BASE_REG_REC,
-					)) else -> ints.new()),
+					)) else -> ints.brief(ints.new())),
 				),
 			)
 			ints.push(
@@ -554,7 +554,7 @@ pub func region_pool_enter = (int status, int node, bool has_transform_plan, out
 		var had_claim2 = false
 		if strs.includes_place(CALLER_SAVED_EXT_X, reg_displaced_dead_rec_pool.at(v2).reg) {
 			if status_pool.at(status).nir_caller_saved_claimed == 0 {
-				status_pool.edit(status).nir_caller_saved_claimed = dicts.new() as int32
+				status_pool.edit(status).nir_caller_saved_claimed = dicts.brief(dicts.new()) as int32
 			}
 			had_claim2 = dicts.has_id(
 				status_pool.at(status).nir_caller_saved_claimed,
@@ -566,7 +566,7 @@ pub func region_pool_enter = (int status, int node, bool has_transform_plan, out
 			)
 		} else {
 			if status_pool.at(status).callee_saved_regs_used == 0 {
-				status_pool.edit(status).callee_saved_regs_used = dicts.new() as int32
+				status_pool.edit(status).callee_saved_regs_used = dicts.brief(dicts.new()) as int32
 			}
 			const unused10 = dicts.add_id(
 				status_pool.at(status).callee_saved_regs_used,

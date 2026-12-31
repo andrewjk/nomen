@@ -125,8 +125,8 @@ pub func note_write = (int status, int name) {
 pub func fill_pin = (int status, string key, string reg, int names_) {
 	if status_pool.at(status).access_pins == 0 {
 		status_pool.edit(status).access_pins = make_entries_written_rec_entries_written(
-			entries = dicts.new(),
-			written = dicts.new(),
+			entries = dicts.brief(dicts.new()),
+			written = dicts.brief(dicts.new()),
 		) as int32
 	}
 	const unused = dicts.set_id(
@@ -137,7 +137,7 @@ pub func fill_pin = (int status, string key, string reg, int names_) {
 			reg = strs.place(reg),
 			len = asm_code_len(status),
 			names = names_,
-			snap = dicts.duplicate(entries_written_rec_pool.at((status_pool.at(status).access_pins as int)).written),
+			snap = dicts.brief(dicts.duplicate(entries_written_rec_pool.at((status_pool.at(status).access_pins as int)).written)),
 		),
 	)
 }
@@ -417,7 +417,7 @@ pub func collect_index_chain__filter = (int list, mv out List<int>) {
 }
 
 pub func collect_index_chain__map = (List<int> list, out int) {
-	const made = strs.new()
+	const made = strs.brief(strs.new())
 	var i = 0
 	while i < list.length; i += 1 {
 		const l = list.at_or(i, 0)
@@ -885,7 +885,7 @@ pub func staged_data_reg = (
 	if !access_staging_on || !has_text(buf_key) {
 		return derive()
 	}
-	const names_ = text_split(buf_key, ".")
+	const names_ = strs.brief(text_split(buf_key, "."))
 	const key = "data:\{buf_key}"
 	const live = consult_pin(status, strs.find_place(key))
 	if live != 0 {
