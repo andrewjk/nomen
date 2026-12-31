@@ -278,6 +278,7 @@ func scan_code = (int exit) {
 			calls.push(i)
 		}
 		if (how & IS_BRANCH) != 0 {
+			i_more.set(i, next_fix)
 			if lab_pos.at(fix_label.at(next_fix)) == exit_at {
 				use_results(i)
 			}
@@ -613,6 +614,7 @@ func take_in = (int reg, int spare, out int) {
 
 /** Give everything its register, and write the function: gives where it starts. **/
 pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
+	tidy_code()
 	scan_code(exit)
 	drop_unused()
 	join_moves()
@@ -638,7 +640,8 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 	const start = code.length
 	write_in(spills, has_calls)
 	i_pos.cut(0)
-	var next_fix = 0
+	out_at.cut(0)
+	out_label.cut(0)
 	const count = i_word.length
 	var i = 0
 	while i < count; i += 1 {
@@ -650,81 +653,133 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 			}
 			continue
 		}
-		const d = i_d.at(i)
-		if (how & IS_MOVE) != 0 {
-			write_move(d, i_n.at(i))
-			continue
-		}
 		if (how & IS_BRANCH) != 0 {
-			const word = i_word.at(i)
-			if (word & 0x7C000000) == 0x14000000 && lab_pos.at(fix_label.at(next_fix)) == i + 1 {
-				// (It is right there.)
-				fix_at.set(next_fix, -1)
-				next_fix += 1
-				continue
-			}
-			const r = if d >= 0 -> take_in(d, 0) else -> 0
-			fix_at.set(next_fix, code.length)
-			next_fix += 1
-			code.push(word | r)
+			write_branch(i)
 			continue
 		}
-		var word = i_word.at(i)
-		if i_n.at(i) >= 0 {
-			word = word | ((take_in(i_n.at(i), 0) & 31) << 5)
-		}
-		if i_m.at(i) >= 0 {
-			word = word | ((take_in(i_m.at(i), 1) & 31) << 16)
-		}
-		if i_a.at(i) >= 0 {
-			word = word | ((take_in(i_a.at(i), 2) & 31) << 10)
-		}
-		if d < 0 {
-			code.push(word)
-			continue
-		}
-		var r = d
-		var slot = -1
-		if d >= FIRST_V {
-			r = v_at.at(d - FIRST_V)
-			if r < 0 {
-				slot = -2 - r
-				r = if v_float.at(d - FIRST_V) == 1 -> F0 + 31 else -> (if i_a.at(i) >= 0 -> 13 else -> 14)
-				if (how & D_USE) != 0 {
-					if i_m.at(i) >= FIRST_V {
-						r = 15
-					}
-					reach_slot(false, r, slot)
-				}
-			}
-		}
-		if (how & IS_PAIR) != 0 {
-			const more = i_more.at(i)
-			switch {
-				case r >= F0 {
-					// (The first is for another register.)
-					code.push(word)
-					code.push(more | (r & 31))
-				}
-				case ((more >> 24) & 255) == 0x91 {
-					code.push(word | r)
-					code.push(more | r | (r << 5))
-				}
-				case _ {
-					code.push(word | r)
-					code.push(more | r)
-				}
-			}
-		} else {
-			code.push(word | (r & 31))
-		}
-		if slot >= 0 && (how & D_DEF) != 0 {
-			reach_slot(true, r, slot)
-		}
+		write_ins(i)
 	}
 	i_pos.push(code.length)
 	place_all(start)
 	return start
+}
+
+/** Branches that are written: where, and to which label. **/
+var out_at = Vec()
+var out_label = Vec()
+
+func write_branch = (int i) {
+	const word = i_word.at(i)
+	const label = fix_label.at(i_more.at(i))
+	const to = lab_pos.at(label)
+	if (word & 0x7C000000) == 0x14000000 {
+		if to == i + 1 {
+			// (It is right there.)
+			return
+		}
+		if to <= i && write_top(i, to) {
+			return
+		}
+	}
+	const d = i_d.at(i)
+	const r = if d >= 0 -> take_in(d, 0) else -> 0
+	out_at.push(code.length)
+	out_label.push(label)
+	code.push(word | r)
+}
+
+/** At the end of a loop that starts with a condition: check that here, and go straight to what comes after it. **/
+func write_top = (int i, int top_, out bool) {
+	var q = top_
+	while (i_how.at(q) & (IS_BRANCH | IS_CALL | IS_PAIR | IS_END)) == 0 && q < top_ + 8; q += 1 {}
+	if (i_how.at(q) & IS_BRANCH) == 0 || q >= i || (i_word.at(q) & 0x7C000000) == 0x14000000 {
+		return false
+	}
+	const label = fix_label.at(i_more.at(q))
+	if lab_pos.at(label) <= i {
+		return false
+	}
+	var k = top_
+	while k < q; k += 1 {
+		if (i_how.at(k) & IS_GONE) == 0 {
+			write_ins(k)
+		}
+	}
+	const d = i_d.at(q)
+	const r = if d >= 0 -> take_in(d, 0) else -> 0
+	const word = i_word.at(q)
+	const after = new_label()
+	lab_pos.set(after, q + 1)
+	out_at.push(code.length)
+	out_label.push(after)
+	code.push((if (word & 0x7E000000) == 0x54000000 -> word ^ 1 else -> word ^ 0x01000000) | r)
+	if lab_pos.at(label) != i + 1 {
+		out_at.push(code.length)
+		out_label.push(label)
+		code.push(0x14000000)
+	}
+	return true
+}
+
+func write_ins = (int i) {
+	const how = i_how.at(i)
+	const d = i_d.at(i)
+	if (how & IS_MOVE) != 0 {
+		write_move(d, i_n.at(i))
+		return
+	}
+	var word = i_word.at(i)
+	if i_n.at(i) >= 0 {
+		word = word | ((take_in(i_n.at(i), 0) & 31) << 5)
+	}
+	if i_m.at(i) >= 0 {
+		word = word | ((take_in(i_m.at(i), 1) & 31) << 16)
+	}
+	if i_a.at(i) >= 0 {
+		word = word | ((take_in(i_a.at(i), 2) & 31) << 10)
+	}
+	if d < 0 {
+		code.push(word)
+		return
+	}
+	var r = d
+	var slot = -1
+	if d >= FIRST_V {
+		r = v_at.at(d - FIRST_V)
+		if r < 0 {
+			slot = -2 - r
+			r = if v_float.at(d - FIRST_V) == 1 -> F0 + 31 else -> (if i_a.at(i) >= 0 -> 13 else -> 14)
+			if (how & D_USE) != 0 {
+				if i_m.at(i) >= FIRST_V {
+					r = 15
+				}
+				reach_slot(false, r, slot)
+			}
+		}
+	}
+	if (how & IS_PAIR) != 0 {
+		const more = i_more.at(i)
+		switch {
+			case r >= F0 {
+				// (The first is for another register.)
+				code.push(word)
+				code.push(more | (r & 31))
+			}
+			case ((more >> 24) & 255) == 0x91 {
+				code.push(word | r)
+				code.push(more | r | (r << 5))
+			}
+			case _ {
+				code.push(word | r)
+				code.push(more | r)
+			}
+		}
+	} else {
+		code.push(word | (r & 31))
+	}
+	if slot >= 0 && (how & D_DEF) != 0 {
+		reach_slot(true, r, slot)
+	}
 }
 
 func write_move = (int to, int from) {
@@ -765,12 +820,9 @@ func write_move = (int to, int from) {
 /** Labels, calls and the like are at places in the function: make those places in all of the code. **/
 func place_all = (int start) {
 	var i = 0
-	while i < fix_at.length; i += 1 {
-		const at = fix_at.at(i)
-		if at < 0 {
-			continue
-		}
-		const by = i_pos.at(lab_pos.at(fix_label.at(i))) - at
+	while i < out_at.length; i += 1 {
+		const at = out_at.at(i)
+		const by = i_pos.at(lab_pos.at(out_label.at(i))) - at
 		const word = code.at(at)
 		if (word & 0x7C000000) == 0x14000000 {
 			code.set(at, word | (by & 0x3FFFFFF))
