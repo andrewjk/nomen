@@ -2,6 +2,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import { should_emit_definition } from "../build_c/utils/is_system_definition.ts";
 import { asm_statement_loc, enter_asm_scope, leave_asm_scope } from "../build_common/debug_info.ts";
 import emission_label from "../build_common/emission_label.ts";
+import { function_fields, put_back_function_fields } from "../build_common/function_fields.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { statement_partial_moves } from "../build_common/partial_moves.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
@@ -193,7 +194,9 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 	// agree; root frames start empty too.
 	const declarations_before = node.node_type === "func" ? 0 : status.scoped_declarations.length;
 
+	const at_root = node.node_type === "root" ? function_fields(status) : undefined;
 	for (let child of node.statements) {
+		if (at_root) put_back_function_fields(status, at_root);
 		if (is_struct_node(child)) {
 			if (
 				!should_emit_definition(child, status.emit_mode, status.structs, status.system_struct_names)
@@ -209,6 +212,7 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 	}
 
 	for (let child of node.statements) {
+		if (at_root) put_back_function_fields(status, at_root);
 		if (is_function_node(child)) {
 			if (
 				!should_emit_definition(child, status.emit_mode, status.structs, status.system_struct_names)
@@ -217,6 +221,7 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 			build_function_node(child as FunctionNode, status);
 		}
 	}
+	if (at_root) put_back_function_fields(status, at_root);
 
 	// Module-level runtime statements (an `async { }` block, an expression
 	// statement, a `var` initialized by a call) execute at a bare module

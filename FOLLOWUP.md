@@ -1211,3 +1211,12 @@ With `func add = (int a, int b) => a + b` below it, `add(2, 2) == 4` is accepted
 return type isn't inferred until it is checked. The left operand lets that pass
 (`gives_nothing` in `check_operation_node.ts`) and the right one doesn't: better would be to
 infer the return type at the first call, as `infer_return_type` in `check_access_node.ts` does.
+
+## aarch64: a method's register choice depends on the method before it
+
+`status.nir_loop_carry_regs` (the registers a function's loops carry values in, which loop promotion must not take)
+is set by `utils/nir_regalloc.ts` only when a method has a register plan. A method without one keeps the list of the
+method before it in the same struct, so loop promotion avoids registers it could use. The code is right either way.
+Seen in `ConsoleOs.write_error`, which got other registers once the list was cleared between structs
+(`build_common/function_fields.ts`). Clear it at the start of each method in `build_struct_functions`, with the
+other fields saved there.

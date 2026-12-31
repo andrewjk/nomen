@@ -549,11 +549,11 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		ensure_runtime_for_method_a64(func, status);
 	}
 
-	let old_code: string | undefined;
-	if (is_nested) {
-		old_code = status.code;
-		status.code = "";
-	}
+	// A buffer of its own: each constructor, destructor and trait default is
+	// searched and rewritten once it is built, which would otherwise go
+	// through the whole program so far every time.
+	const old_code = status.code;
+	status.code = "";
 
 	const custom_init = node.functions.find((f) => f.name === "#init" && f.has_body);
 
@@ -610,7 +610,9 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 	if (is_nested) {
 		if (!status.nested_functions) status.nested_functions = "";
 		status.nested_functions += status.code;
-		status.code = old_code!;
+		status.code = old_code;
+	} else {
+		status.code = old_code + status.code;
 	}
 }
 

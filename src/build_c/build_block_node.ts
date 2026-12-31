@@ -1,5 +1,6 @@
 import { c_line_directive } from "../build_common/debug_info.ts";
 import emission_label from "../build_common/emission_label.ts";
+import { function_fields, put_back_function_fields } from "../build_common/function_fields.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
@@ -305,7 +306,9 @@ export default function build_block_node(
 			}
 		}
 
+		const at_root = node.node_type === "root" ? function_fields(status) : undefined;
 		for (let child of node.statements) {
+			if (at_root) put_back_function_fields(status, at_root);
 			if (is_struct_node(child)) {
 				if (
 					!should_emit_definition(
@@ -321,6 +324,7 @@ export default function build_block_node(
 				build_struct_node(child, status);
 			}
 		}
+		if (at_root) put_back_function_fields(status, at_root);
 
 		// Emit forward declarations for top-level primitive constants (e.g.
 		// `const float ln10 = ...`) so function bodies can reference them.
@@ -389,6 +393,7 @@ export default function build_block_node(
 		}
 
 		for (let child of node.statements) {
+			if (at_root) put_back_function_fields(status, at_root);
 			if (is_function_node(child)) {
 				if (
 					!should_emit_definition(
@@ -402,6 +407,7 @@ export default function build_block_node(
 				build_function_node(child, status);
 			}
 		}
+		if (at_root) put_back_function_fields(status, at_root);
 	}
 
 	// Module-level runtime statements (an `async { }` block, an expression

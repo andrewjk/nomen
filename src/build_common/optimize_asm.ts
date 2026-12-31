@@ -23,6 +23,7 @@
  * code; removing dead code exposes a branch-to-next; …).
  */
 
+import { free_scratch } from "../build_aarch64/scratch.ts";
 import { flat_lines, join_lines, same_lines, split_lines } from "./asm_lines.ts";
 import { fold_asm_constants_lines } from "./fold_asm_constants.ts";
 
@@ -221,25 +222,28 @@ export function optimize_asm(asm: string): string {
 	return join_lines(optimize_asm_lines(split_lines(asm)));
 }
 
+/** One pass over the lines, stage by stage. */
+function optimize_round(lines: string[]): string[] {
+	// The line passes chain on one array. flat_lines keeps the
+	// split-between-stages shape the text form had (a fold that emits
+	// several lines in one entry is broken apart before the next stage
+	// and the fixpoint compare).
+	return flat_lines(
+		identity_move_lines(
+			branch_to_next_lines(
+				unreferenced_block_lines(unreachable_lines(flat_lines(fold_asm_constants_lines(lines)))),
+			),
+		),
+	);
+}
+
 /** optimize_asm over lines: returns `input` itself when nothing changed. */
 export function optimize_asm_lines(input: string[]): string[] {
 	let current = input;
 	for (let round = 0; round < 8; round++) {
-		// The line passes chain on one array. flat_lines keeps the
-		// split-between-stages shape the text form had (a fold that emits
-		// several lines in one entry is broken apart before the next stage
-		// and the fixpoint compare).
-		const next = flat_lines(
-			identity_move_lines(
-				branch_to_next_lines(
-					unreferenced_block_lines(
-						unreachable_lines(flat_lines(fold_asm_constants_lines(current))),
-					),
-				),
-			),
-		);
+		const next = optimize_round(current);
 		if (same_lines(next, current)) break;
-		current = next;
+		current = free_scratch(next);
 	}
 	return current;
 }
