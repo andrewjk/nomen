@@ -1,0 +1,40 @@
+== slice_in_tuple: a
+pub func main = () { const s = "ab\{1}"
+	if s.length > 1 {
+		const [string, int] t = [s.slice(0, 1), 1]
+		Console.write(t._0)
+	}
+}
+== slice_in_array: a~ab
+pub func main = () { const s = "ab\{1}"
+	if s.length > 1 {
+		const string[] t = [s.slice(0, 1), s.slice(0, 2)]
+		Console.write_line(t.at(0))
+		Console.write(t.at(1))
+	}
+}
+== slice_as_string: a b
+pub func main = () { const s = "abc"
+	const string t = s.slice(0, 1)
+	var u = "x".copy()
+	u = s.slice(1, 2)
+	Console.write("\{t} \{u}")
+}
+== slice_moved: a
+func g = (mv [string, int] t) { Console.write(t._0) }
+pub func main = () { const s = "ab".copy()
+	g([s.slice(0, 1), 1])
+}
+== mixed_signs: true false false true
+func id = (int n, out int) => n
+func size = (uint64 n, out uint64) => n
+pub func main = () { Console.write("\{id(-1) < size(5)} \{id(-1) > size(5)} \{id(-1) == size(18446744073709551615)} \{size(18446744073709551615) > id(-1)}") }
+== box_name: 8 8
+mv struct Stats { var int hits }
+mv struct Item { mv Box<Stats> stats }
+pub func main = () {
+	var item = Item(Box(Stats(2)))
+	var s = item.stats
+	s.hits = 8
+	Console.write("\{s.hits} \{item.stats.hits}")
+}

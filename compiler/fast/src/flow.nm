@@ -88,6 +88,7 @@ pub func check_flow = (int inst, int body) {
 	lender.cut(0)
 	lender_field.cut(0)
 	lent_out.cut(0)
+	shared_out.cut(0)
 	task_mark = -1
 	task_level = -1
 	in_spawn = false
@@ -1108,9 +1109,50 @@ func base_of = (int n, out int) {
 	return if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL -> n_d.at(i) else -> -1
 }
 
+/** Whether a variable is declared in the `async` block that is walked. **/
+func is_inside = (int local, out bool) {
+	var i = task_level
+	while i < declared_here.length; i += 1 {
+		if declared_here.at(i) == local {
+			return true
+		}
+	}
+	return false
+}
+
+/** Whether this gives away a task that belongs to the `async` block that is walked. **/
+func gives_task = (int value, out bool) {
+	if task_level < 0 || !holds_task(n_type.at(value)) {
+		return false
+	}
+	var i = value
+	while n_kind.at(i) == N_MV || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX {
+		i = n_a.at(i)
+	}
+	return switch {
+		case n_kind.at(i) == N_NULL -> false
+		case n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL -> is_inside(n_d.at(i))
+		case _ -> n_kind.at(i) != N_NAME
+	}
+}
+
+/** What is outside an `async` block can't get one of its tasks. **/
+func check_stays = (int value, int to) {
+	if !gives_task(value) {
+		return
+	}
+	const local = base_of(to)
+	if local < 0 || !is_inside(local) {
+		report(n_tok.at(value), "This task belongs to the 'async' block here, which waits for it, so nothing outside the block can keep it: keep its result instead")
+	}
+}
+
 func walk_assign = (int n) {
 	const left = n_a.at(n)
 	const right = n_b.at(n)
+	if n_d.at(n) != -1 && n_x.at(n) == 0 {
+		check_stays(right, left)
+	}
 	if n_d.at(n) == -1 {
 		walk(right)
 		return
@@ -1129,6 +1171,9 @@ func walk_assign = (int n) {
 	}
 	if n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL {
 		const local = n_d.at(left)
+		if shared_out.has(local) {
+			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' is used by a task until this 'async' block ends: it can't be replaced before that")
+		}
 		if owns(type_) {
 			change(local, 0, false)
 		}
@@ -1225,6 +1270,8 @@ var task_level = -1
 var task_count = 0
 /** Variables that a task has by `ref`. **/
 var lent_out = Vec()
+/** Variables that tasks share: they can be used, but not replaced. **/
+var shared_out = Vec()
 var in_spawn = false
 
 /** Types that tasks can use at the same time. **/
@@ -1244,6 +1291,7 @@ func walk_async = (int n) {
 	const was_mark = task_mark
 	const was_level = task_level
 	const was_lent = lent_out.length
+	const was_shared = shared_out.length
 	task_count += 1
 	task_mark = field_mark(-1 - n, task_count)
 	const was_tok = task_tok
@@ -1259,6 +1307,7 @@ func walk_async = (int n) {
 	task_level = was_level
 	task_tok = was_tok
 	lent_out.cut(was_lent)
+	shared_out.cut(was_shared)
 }
 
 func end_tasks = (int tok) {
@@ -1308,6 +1357,9 @@ func walk_spawn = (int n) {
 		if how == BY_REF && local >= 0 && !is_shared(type_) {
 			lent_out.push(local)
 		}
+		if how == BY_REF && local >= 0 && is_shared(type_) {
+			shared_out.push(local)
+		}
 	}
 }
 
@@ -1328,12 +1380,30 @@ func is_closure = (int n, out bool) {
 	return n_kind.at(i) == N_LAMBDA
 }
 
+/** What `#destroy` calls can't use a view in `self` either. **/
+func check_ends = (int n) {
+	if n_x.at(n) != C_FUNC && n_x.at(n) != C_TRAIT {
+		return
+	}
+	const inst = n_d.at(n)
+	var i = 0
+	while i < n_c.at(n); i += 1 {
+		const arg = args.at(n_b.at(n) + i)
+		if arg >= 0 && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && l_name.at(n_d.at(arg)) == K_self && has_view(n_type.at(arg)) && reads_view(fi_decl.at(inst), p_name.at(fi_params.at(inst) + i), n_type.at(arg)) {
+			report(n_tok.at(n), "'#destroy' calls '\{name_text(d_name.at(fi_decl.at(inst)))}', which uses a view of this, but what it shows may be gone by then: keep a copy")
+		}
+	}
+}
+
 func walk_call = (int n) {
 	if n_x.at(n) == C_SPAWN {
 		walk_spawn(n)
 		return
 	}
 	check_locks(n)
+	if ends_self {
+		check_ends(n)
+	}
 	const first = n_b.at(n)
 	const count = n_c.at(n)
 	if n_x.at(n) == C_VALUE {
@@ -1403,6 +1473,14 @@ func walk_call = (int n) {
 			continue
 		}
 		const effects = if inst != 0 -> p_fields.at(params + i) else -> 0
+		if task_level >= 0 && !(is_shared(n_type.at(arg)) && !holds_task(n_type.at(arg))) {
+			var k = from
+			while k < count; k += 1 {
+				if k != i && args.at(first + k) >= 0 {
+					check_stays(args.at(first + k), arg)
+				}
+			}
+		}
 		forget_place(arg, effects)
 		if is_shared(n_type.at(arg)) && (in_spawn || inst != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0) {
 			continue
@@ -1789,6 +1867,9 @@ func walk_either = (int a, int b, int condition) {
 func walk_return = (int n) {
 	const value = n_a.at(n)
 	if value >= 0 {
+		if gives_task(value) {
+			report(n_tok.at(n), "This task belongs to the 'async' block here, which waits for it, so it can't be given back: give its result instead")
+		}
 		walk(value)
 		if result_type != TY_VOID && (result_lends || has_view(result_type)) {
 			const base = lender.length

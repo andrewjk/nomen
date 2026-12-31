@@ -118,6 +118,9 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
 			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
 			check_can_change(value)
+			if !is_trusted() && (n_kind.at(value) == N_INT || n_kind.at(value) == N_FLOAT || n_kind.at(value) == N_BOOL || n_kind.at(value) == N_STR) {
+				error_node(n_a.at(arg), "This is a const: it can't be changed, so it can't be given with 'ref'")
+			}
 		}
 		if type_ == TY_STRING && value >= 0 && n_type.at(value) == TY_TEXT {
 			check_whole(value, inst, p_name.at(from + place))
@@ -130,7 +133,10 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 				error_node(value, "'\{name_text(p_name.at(from + place))}' takes what it is given: say 'mv', or use '.copy()'")
 			}
 		}
-		bound.set(base + place, coerce(value, type_))
+		if value >= 0 && n_kind.at(value) == N_SWAP && n_c.at(arg) != BY_MOVE && !is_trusted() {
+			error_node(value, "'swap' goes with 'mv': 'mv a swap b' takes 'a' away and leaves 'b' there")
+		}
+		bound.set(base + place, coerce_given(value, type_))
 		if name == 0 {
 			at += 1
 		}
@@ -251,6 +257,15 @@ func match_score = (int inst, int first, bool has_object, out int) {
 
 /** Whether the code being checked is for more than one type: then it can't say `mv` just for some. **/
 func is_generic_here = (out bool) => cx_func_list.at(cx) != 0 || (cx_decl.at(cx) != 0 && cx_list.at(cx) != 0)
+
+/** Coerce what a function is given: it can read a part of a text as it is. **/
+func coerce_given = (int value, int want, out int) {
+	const was = is_argument
+	is_argument = true
+	const made = coerce(value, want)
+	is_argument = was
+	return made
+}
 
 /** Part of a text can't be given where a whole one is expected: C code looks for the end of it. **/
 func check_whole = (int value, int inst, int name) {
@@ -1129,6 +1144,14 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 	if n_kind.at(object) == N_CALL && n_x.at(object) == C_SPAWN && (name == name_of("detach") || async_depth == 0) {
 		// (Nothing here waits for it.)
 		n_v.set(object, 1)
+		const inner = args.at(n_b.at(object))
+		var i = 0
+		while name != K_start && n_kind.at(inner) == N_CALL && i < n_c.at(inner); i += 1 {
+			const arg = args.at(n_b.at(inner) + i)
+			if arg >= 0 && holds_task(n_type.at(arg)) {
+				error_node(arg, "A detached task can't take a task: that belongs to the 'async' block it was started in, which may be over before this")
+			}
+		}
 	}
 	var decl = find_method(type_, name)
 	if decl == 0 && name >= K_eq && name <= K_cmp || (decl == 0 && name >= K_add && name <= K_ne) {
@@ -1170,7 +1193,7 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 	}
 	const owner = method_owner(type_)
 	if owner != type_ {
-		object = coerce(object, owner)
+		object = coerce_given(object, owner)
 	}
 	return call_decl(n, decl, owner, list, object, first)
 }

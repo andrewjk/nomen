@@ -295,6 +295,10 @@ func read_out = (int inst) {
 	cx = was_cx
 	p = was_p
 	forget(had)
+	if rule >= 0 && result_ == TY_VOID && (d_flags.at(decl) & DF_LIBRARY) == 0 {
+		error_tok(i, "This function gives nothing back, so after 'out:' it can only say how it changes something: with '=', '+=' or '-='")
+		rule = -1
+	}
 	out_read.set(inst, rule)
 	eff_from.set(inst, from)
 	eff_count.set(inst, (effects_.length - from) / 4)

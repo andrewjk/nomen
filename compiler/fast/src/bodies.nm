@@ -200,3 +200,48 @@ pub func takes_lock = (int decl, int what, int field, bool is_global, out bool) 
 	seen_bodies.cut(0)
 	return locks(decl, what, field, is_global)
 }
+
+/** Whether a function uses a view that is in its parameter `what`, of type `type_`. **/
+func shows = (int decl, int what, int type_, out bool) {
+	if decl == 0 || what == 0 || d_kind.at(decl) != D_FUNC {
+		return false
+	}
+	if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) != 0 {
+		// (It may use everything.)
+		return true
+	}
+	if !note_seen(decl, what) {
+		return false
+	}
+	const end = body_end(decl)
+	var i = body_start(decl)
+	while i < end; i += 1 {
+		if kind_of(i) != T_NAME || kind_of(i - 1) == T_DOT {
+			continue
+		}
+		if value_of(i) == what && kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME {
+			const field = find_field(type_, value_of(i + 2))
+			if field != 0 && has_view(f_type.at(field)) && kind_of(i + 3) != T_SET {
+				return true
+			}
+			if kind_of(i + 3) == T_LPAREN && field == 0 && shows(find_in(TYPE_SCOPE + ty_a.at(type_), value_of(i + 2)), K_self, type_) {
+				return true
+			}
+		}
+		if kind_of(i + 1) == T_LPAREN {
+			const place = argument_of(i + 1, what, 0)
+			if place >= 0 {
+				const callee = find_name(d_file.at(decl), value_of(i))
+				if callee != 0 && shows(callee, name_or_none(param_token(callee, place)), type_) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+pub func reads_view = (int decl, int what, int type_, out bool) {
+	seen_bodies.cut(0)
+	return shows(decl, what, type_)
+}

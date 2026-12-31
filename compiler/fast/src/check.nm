@@ -314,8 +314,15 @@ pub func coerce = (int n, int want, out int) {
 			return wrap(n, AS_NUMBER, want)
 		}
 	}
-	if (has == TY_STRING && want == TY_TEXT) || (has == TY_TEXT && want == TY_STRING) {
+	if has == TY_STRING && want == TY_TEXT {
 		return wrap(n, AS_SAME, want)
+	}
+	if has == TY_TEXT && want == TY_STRING {
+		if is_trusted() || is_argument || is_whole_text(n) {
+			return wrap(n, AS_SAME, want)
+		}
+		// (Part of a text becomes one of its own.)
+		return check(method_call(n_tok.at(n), wrap(n, AS_SAME, want), name_of("to_string"), -1), want)
 	}
 	if n_kind.at(n) == N_INT && n_v.at(n) == 0 && !is_scalar(want) && in_library() {
 		// (`return 0` in a generic function: a value of zeros.)
@@ -1212,6 +1219,11 @@ func check_not_copied = (int n, bool names) {
 }
 
 var takes_numbers = false
+/** What is coerced is given to a function, which has its own rule for parts of a text. **/
+pub var is_argument = false
+
+/** Whether a view of a text is known to show all of it. **/
+pub func is_whole_text = (int n, out bool) => n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && (l_flags.at(n_d.at(n)) & LF_WHOLE) != 0
 
 /** One side of `&&` or `||`, or what `!` is for: a number there is true unless it is 0. **/
 func check_test = (int n, out int) {
@@ -1259,6 +1271,9 @@ pub func check = (int n, int want, out int) {
 				n_kind.set(n, N_FLOAT)
 				n_v.set(n, Memory.float_bits(n_v.at(n) as float))
 				return set_type(n, target)
+			}
+			if target == TY_UINT && n_v.at(n) < 0 && kind_of(n_tok.at(n)) == T_MINUS && !is_trusted() {
+				error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(target)}")
 			}
 			if is_whole(target) && target != TY_CHAR && fits_value(n_v.at(n), target) {
 				return set_type(n, target)
@@ -2535,7 +2550,10 @@ func change_fault = (int n, out string) {
 		return ""
 	}
 	fault_at = i
-	if n_x.at(i) == R_GLOBAL && i != n && (d_flags.at(n_d.at(i)) & DF_CONST) != 0 {
+	if n_x.at(i) == R_CONST {
+		return "'\{name_text(n_a.at(i))}' is a const: it can't be changed"
+	}
+	if n_x.at(i) == R_GLOBAL && (d_flags.at(n_d.at(i)) & DF_CONST) != 0 {
 		return "'\{name_text(d_name.at(n_d.at(i)))}' is a const: it can't be changed"
 	}
 	if n_x.at(i) != R_LOCAL {
@@ -2716,6 +2734,10 @@ func check_operator = (int n, int op, out int) {
 		const call = check(method_call(tok, left, K_op_cmp, arg), 0)
 		const zero = node(N_INT, tok, 0, 0, 0)
 		n_type.set(zero, n_type.at(call))
+		if n_type.at(call) != TY_INT && n_type.at(call) != 0 {
+			error_node(n, "'#op_cmp' has to give an int (below, at or above zero), and that of \{type_text(a)} gives \{type_text(n_type.at(call))}")
+			return n
+		}
 		n_a.set(n, call)
 		n_b.set(n, zero)
 		return set_type(n, TY_BOOL)

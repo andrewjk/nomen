@@ -1,0 +1,48 @@
+import System
+
+// A task belongs to the `async` block it is started in, which waits for it: nothing outside the block can have it.
+
+/** For each type: 1 if it can't hold a task, 2 if it can. **/
+var task_types = Vec()
+
+func is_task = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
+
+/** Whether a value of this type is a task, or has one in it. **/
+pub func holds_task = (int type_, out bool) {
+	if type_ <= 0 {
+		return false
+	}
+	task_types.fill_to(type_ + 1)
+	if task_types.at(type_) != 0 {
+		return task_types.at(type_) == 2
+	}
+	// (A type inside itself has none by that alone.)
+	task_types.set(type_, 1)
+	const kind = ty_kind.at(type_)
+	var has = false
+	switch {
+		case is_task(type_) {
+			has = true
+		}
+		case kind == TK_NULLABLE {
+			has = holds_task(ty_a.at(type_))
+		}
+		case kind == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 {
+			var i = 0
+			const count = lists.at(ty_b.at(type_))
+			while i < count && !has; i += 1 {
+				has = holds_task(arg_of(type_, i))
+			}
+		}
+		case (kind == TK_STRUCT && !is_trait(type_)) || kind == TK_TUPLE {
+			lay_out(type_)
+			var i = 0
+			while i < ty_count.at(type_) && !has; i += 1 {
+				has = holds_task(f_type.at(ty_first.at(type_) + i))
+			}
+		}
+		case _ {}
+	}
+	task_types.set(type_, if has -> 2 else -> 1)
+	return has
+}

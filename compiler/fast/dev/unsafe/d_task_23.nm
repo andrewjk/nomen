@@ -1,0 +1,17 @@
+import System
+
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+mv struct Job {
+	mv Task<uint64> t
+}
+
+pub func main = () {
+	var Job? kept = null
+	async {
+		var j = Job(Thread(compute(1)).start())
+		kept = mv j
+	}
+}

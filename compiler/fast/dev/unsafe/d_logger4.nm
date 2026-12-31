@@ -1,0 +1,12 @@
+import System
+mv struct Logger {
+	view int data
+	func show = (self) { for x of self.data { Console.write_line("bye \{x}") } }
+	func #destroy = (self) { self.show() }
+}
+mv struct Two { mv Logger l
+ mv xs = List<int>() }
+func f = () { var Logger? k = null
+ const xs = [1, 2, 3]
+ k = Logger(xs.slice(0, 2)) }
+pub func main = () { f() }

@@ -1,0 +1,6 @@
+import System
+mv struct Bag { mv items = List<int>()
+	pub func f = (ref self, out: self.items.length += 1 && self.items.length > 5) { self.items.push(1) } }
+pub func main = () { var b = Bag()
+ b.f()
+ Console.write("\{b.items.at(4)}") }

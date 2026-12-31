@@ -1,0 +1,13 @@
+import System
+
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+pub func main = () {
+	var Task<uint64>? kept = null
+	async {
+		var t = Thread(compute(1)).start()
+		kept = mv t
+	}
+}

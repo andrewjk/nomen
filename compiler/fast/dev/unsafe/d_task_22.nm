@@ -1,0 +1,15 @@
+import System
+
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+func watch = (mv Task<uint64> t) {
+}
+
+pub func main = () {
+	async {
+		var t = Thread(compute(1)).start()
+		Thread(watch(mv t)).detach()
+	}
+}

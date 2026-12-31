@@ -1,0 +1,16 @@
+import System
+mv struct Logger {
+	view int data
+	func show = (self) { for x of self.data { Console.write_line("bye \{x}") } }
+	func #destroy = (self) { self.show() }
+}
+pub func main = () {
+	var xs = List<int>()
+	xs.push(7)
+	xs.push(8)
+	if xs.length > 1 {
+	  var k = Logger(xs.slice(0, 2))
+	  xs.clear()
+	  xs.push(5)
+	}
+}
