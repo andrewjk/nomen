@@ -30,6 +30,9 @@ func compile_function = (int inst) {
 	const body = check_body(inst)
 	if error_count == 0 && !is_trusted() {
 		check_flow(inst, body)
+		if error_count == 0 && proves {
+			check_proofs(inst, body)
+		}
 	}
 	if error_count == 0 {
 		write_body(inst, body)
@@ -125,6 +128,9 @@ func check_unused = () {
 					const body = check_body(inst)
 					if error_count == 0 {
 						check_flow(inst, body)
+						if error_count == 0 && proves {
+							check_proofs(inst, body)
+						}
 					}
 				}
 			}
@@ -224,6 +230,7 @@ func compile = (string path) {
 }
 
 var link_time = 0
+var proves = false
 
 func bind_foreign = (int inst) {
 	const name = name_text(d_name.at(fi_decl.at(inst))).copy()
@@ -264,6 +271,13 @@ pub func main = (Init init) {
 			case "--names" {
 				shows_names = true
 			}
+			case "--prove" {
+				proves = true
+			}
+			case "--unproven" {
+				proves = true
+				only_lists = true
+			}
 			case "--copies" {
 				shows_copies = true
 			}
@@ -276,6 +290,7 @@ pub func main = (Init init) {
 	init_funcs()
 	load_program(source)
 	find_known()
+	init_known()
 	empty_name = name_of("")
 	init_check()
 	finish_decls()
@@ -293,6 +308,9 @@ pub func main = (Init init) {
 	if times {
 		Console.write_line("\{toks.length} tokens, \{d_kind.length} declarations, \{queue.length} functions, \{ty_kind.length} types, \{code.length * 4} bytes of code")
 		Console.write_line("read \{(loaded - from) / 1000} us, compile \{(done - loaded - link_time) / 1000} us, link \{link_time / 1000} us, all \{(done - from) / 1000} us")
+		if only_lists {
+			Console.write_line("\{rule_count} rules, \{unproven_count} unproven, \{impossible_count} never reached, \{loop_count} loops, \{turns_gone} turns")
+		}
 	}
 	if error_count > 0 {
 		Process.exit(1)

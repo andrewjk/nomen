@@ -1,0 +1,1301 @@
+import System
+
+// The numbers that variables and their fields have at a point in a function, and the rules on them.
+
+// Rules (`i >= 0 && i < self.length`), read once for each function or type they are in.
+var ru_kind = Vec()
+var ru_a = Vec()
+var ru_b = Vec()
+/** An operator. **/
+var ru_x = Vec()
+var ru_type = Vec()
+var ru_v = Wide()
+const RU_NUMBER = 1
+const RU_NAME = 2
+const RU_PART = 3
+const RU_MATH = 4
+const RU_COMPARE = 5
+const RU_AND = 6
+const RU_OR = 7
+const RU_NOT = 8
+const RU_GLOBAL = 9
+const RU_OTHER = 10
+
+/** For each parameter, field, variable and function: its rule once read, or -1 for none. **/
+var p_read = Vec()
+var f_read = Vec()
+var l_read = Vec()
+var out_read = Vec()
+var g_read = Vec()
+/** For each function: where its effects start in `effects_`, and how many. **/
+var eff_from = Vec()
+var eff_count = Vec()
+/** What changes (a rule), how (the operator), and by how much (a rule). **/
+var effects_ = Vec()
+/** For each type: 1 if it has no rules on its fields, 2 if it does. **/
+var ruled_types = Vec()
+
+pub func init_known = () {
+	push_rule(0, 0, 0, 0, 0, 0)
+}
+
+func push_rule = (int kind, int a, int b, int x, int type_, int v, out int) {
+	ru_kind.push(kind)
+	ru_a.push(a)
+	ru_b.push(b)
+	ru_x.push(x)
+	ru_type.push(type_)
+	ru_v.push(v)
+	return ru_kind.length - 1
+}
+
+/** The variables in the rule being read are those of the function being checked. **/
+var keeps_locals = false
+
+/** A checked condition as a rule. **/
+func keep_rule = (int n, out int) {
+	const type_ = n_type.at(n)
+	match n_kind.at(n) {
+		case N_INT, N_BOOL, N_CHAR {
+			return push_rule(RU_NUMBER, 0, 0, 0, type_, n_v.at(n))
+		}
+		case N_FLOAT {
+			return push_rule(RU_NUMBER, 0, 0, 0, type_, float_rank(n_v.at(n)))
+		}
+		case N_NAME {
+			return switch {
+				case n_x.at(n) == R_LOCAL -> push_rule(RU_NAME, l_name.at(n_d.at(n)), if keeps_locals -> n_d.at(n) + 1 else -> 0, 0, type_, 0)
+				case n_x.at(n) == R_GLOBAL -> push_rule(RU_GLOBAL, n_d.at(n), 0, 0, type_, 0)
+				case n_x.at(n) == R_CONST || n_x.at(n) == R_CASE -> push_rule(RU_NUMBER, 0, 0, 0, type_, if is_float(type_) -> float_rank(n_v.at(n)) else -> n_v.at(n))
+				case _ -> push_rule(RU_OTHER, 0, 0, 0, type_, 0)
+			}
+		}
+		case N_FIELD {
+			const a = keep_rule(n_a.at(n))
+			return push_rule(RU_PART, a, n_b.at(n), 0, type_, 0)
+		}
+		case N_AS {
+			return keep_rule(n_a.at(n))
+		}
+		case N_IN {
+			return keep_rule(n_a.at(n))
+		}
+		case N_NOT {
+			const a = keep_rule(n_a.at(n))
+			return push_rule(RU_NOT, a, 0, 0, type_, 0)
+		}
+		case N_NEG {
+			const zero = push_rule(RU_NUMBER, 0, 0, 0, type_, 0)
+			const a = keep_rule(n_a.at(n))
+			return push_rule(RU_MATH, zero, a, T_MINUS, type_, 0)
+		}
+		case N_AND, N_OR {
+			const a = keep_rule(n_a.at(n))
+			const b = keep_rule(n_b.at(n))
+			return push_rule(if n_kind.at(n) == N_AND -> RU_AND else -> RU_OR, a, b, 0, type_, 0)
+		}
+		case N_BINARY {
+			if n_d.at(n) == 1 {
+				return push_rule(RU_OTHER, 0, 0, 0, type_, 0)
+			}
+			const a = keep_rule(n_a.at(n))
+			const b = keep_rule(n_b.at(n))
+			return push_rule(if is_compare(n_x.at(n)) -> RU_COMPARE else -> RU_MATH, a, b, n_x.at(n), type_, 0)
+		}
+		case _ {
+			return push_rule(RU_OTHER, 0, 0, 0, type_, 0)
+		}
+	}
+}
+
+/** Floats keep their order as numbers of the same bits. **/
+func float_rank = (int bits, out int) => if bits < 0 -> 0 - (bits & MOST) else -> bits
+
+/** Read a condition at a token, in the context in use, with the names that are variables now. **/
+func read_condition = (int tok, out int) {
+	const was_p = p
+	p = tok
+	const read = check_as(parse_swap(), TY_BOOL)
+	p = was_p
+	return keep_rule(read)
+}
+
+func rule_of_param = (int inst, int i, out int) {
+	const at = fi_params.at(inst) + i
+	if p_rule.at(at) == 0 {
+		return -1
+	}
+	p_read.fill_to(p_rule.length)
+	if p_read.at(at) == 0 {
+		const had = name_params(inst)
+		const was_cx = cx
+		cx = fi_cx.at(inst)
+		p_read.set(at, read_condition(p_rule.at(at)))
+		cx = was_cx
+		forget(had)
+	}
+	return p_read.at(at)
+}
+
+func name_params = (int inst, out int) {
+	const had = start_scope()
+	const from = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		const made = add_local(p_name.at(from + i), p_type.at(from + i), K_const, 0)
+	}
+	return had
+}
+
+func rule_of_field = (int field, int type_, out int) {
+	const rule = rule_of(f_decl.at(field))
+	if rule == 0 {
+		return -1
+	}
+	f_read.fill_to(f_decl.length)
+	if f_read.at(field) == 0 {
+		const had = start_scope()
+		const object = add_local(K_self, type_, K_const, 0)
+		const was_cx = cx
+		const was_object = rule_object
+		cx = type_context(type_)
+		rule_object = local_node(rule, object)
+		const read = read_condition(rule)
+		f_read.set(field, read)
+		cx = was_cx
+		rule_object = was_object
+		forget(had)
+	}
+	return f_read.at(field)
+}
+
+/** Read the rule of a variable where it is declared. **/
+pub func read_local_rule = (int local) {
+	l_read.fill_to(local + 1)
+	keeps_locals = true
+	const read = read_condition(l_rule.at(local))
+	keeps_locals = false
+	l_read.set(local, read)
+}
+
+pub func cut_local_rules = (int count) {
+	if l_read.length > count {
+		l_read.cut(count)
+	}
+}
+
+/** The function that is gone over. **/
+pub var now_inst = 0
+
+func rule_of_local = (int local, out int) {
+	if local < fi_count.at(now_inst) && p_how.at(fi_params.at(now_inst) + local) == BY_REF && l_name.at(local) != K_self {
+		return rule_of_param(now_inst, local)
+	}
+	return if local < l_read.length && l_read.at(local) != 0 -> l_read.at(local) else -> -1
+}
+
+func rule_of_global = (int decl, out int) {
+	const rule = if d_first.at(decl) < fd_rule.length -> fd_rule.at(d_first.at(decl)) else -> 0
+	if rule == 0 {
+		return -1
+	}
+	g_read.fill_to(d_kind.length)
+	if g_read.at(decl) == 0 {
+		const had = start_scope()
+		const itself = add_local(d_name.at(decl), g_type.at(decl), K_const, 0)
+		const was_cx = cx
+		cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+		const read = read_condition(rule)
+		g_read.set(decl, read)
+		cx = was_cx
+		forget(had)
+	}
+	return g_read.at(decl)
+}
+
+/** Read what follows `out T:`: a rule on the result, and how the function changes what it is given. **/
+func read_out = (int inst) {
+	out_read.fill_to(inst + 1)
+	eff_from.fill_to(inst + 1)
+	eff_count.fill_to(inst + 1)
+	if out_read.at(inst) != 0 {
+		return
+	}
+	out_read.set(inst, -1)
+	const decl = fi_decl.at(inst)
+	if decl == 0 {
+		return
+	}
+	const open_ = d_tok.at(decl)
+	const end = value_of(open_)
+	var i = open_ + 1
+	while i < end && !(kind_of(i) == T_NAME && value_of(i) == K_out); i = skip_one(i) {}
+	while i < end && kind_of(i) != T_COLON; i = skip_one(i) {}
+	if i >= end {
+		return
+	}
+	const had = name_params(inst)
+	const result_ = result_value(fi_result.at(inst))
+	if result_ != TY_VOID {
+		const made = add_local(K_out, result_, K_const, 0)
+	}
+	const was_cx = cx
+	const was_p = p
+	cx = fi_cx.at(inst)
+	const from = effects_.length
+	var rule = -1
+	p = i + 1
+	while p < end {
+		const at = p
+		const part = parse_binary(5)
+		const op = kind_of(p)
+		if op == T_SET || op == T_ADD_SET || op == T_SUB_SET {
+			p += 1
+			const amount = parse_binary(5)
+			const next = p
+			effects_.push(keep_rule(check(part, 0)))
+			effects_.push(op)
+			effects_.push(keep_rule(check_as(amount, TY_INT)))
+			effects_.push(at)
+			p = next
+		} else {
+			var whole = part
+			if kind_of(p) == T_ORS {
+				p = at
+				whole = parse_binary(3)
+			}
+			const next = p
+			const read = keep_rule(check_as(whole, TY_BOOL))
+			p = next
+			rule = if rule < 0 -> read else -> push_rule(RU_AND, rule, read, 0, TY_BOOL, 0)
+		}
+		if kind_of(p) != T_ANDS {
+			break
+		}
+		p += 1
+	}
+	cx = was_cx
+	p = was_p
+	forget(had)
+	out_read.set(inst, rule)
+	eff_from.set(inst, from)
+	eff_count.set(inst, (effects_.length - from) / 4)
+}
+
+/** What a function gives if it neither fails nor gives null. **/
+func result_value = (int type_, out int) {
+	if is_result(type_) {
+		return if ty_a.at(type_) == unit_result_decl -> TY_VOID else -> not_null(arg_of(type_, 0))
+	}
+	return not_null(type_)
+}
+
+/** Whether a rule has a certain name in it: a field's, or a variable's. **/
+func rule_names = (int rule, int name, out bool) {
+	const kind = ru_kind.at(rule)
+	if (kind == RU_NAME && ru_a.at(rule) == name) || (kind == RU_PART && ru_b.at(rule) == name) {
+		return true
+	}
+	return switch {
+		case kind == RU_PART || kind == RU_NOT -> rule_names(ru_a.at(rule), name)
+		case kind == RU_MATH || kind == RU_COMPARE || kind == RU_AND || kind == RU_OR -> rule_names(ru_a.at(rule), name) || rule_names(ru_b.at(rule), name)
+		case _ -> false
+	}
+}
+
+/** Whether a type's fields have rules. **/
+pub func is_ruled = (int type_, out bool) {
+	if ty_kind.at(type_) != TK_STRUCT || fd_rule.length == 0 {
+		return false
+	}
+	ruled_types.fill_to(type_ + 1)
+	if ruled_types.at(type_) == 0 {
+		ruled_types.set(type_, 1)
+		lay_out(type_)
+		var i = 0
+		while i < ty_count.at(type_); i += 1 {
+			if rule_of(f_decl.at(ty_first.at(type_) + i)) != 0 {
+				ruled_types.set(type_, 2)
+			}
+		}
+	}
+	return ruled_types.at(type_) == 2
+}
+
+// ---- Places: variables, globals, and the fields of what is in them
+
+pub var pl_parent = Vec()
+var pl_name = Vec()
+pub var pl_type = Vec()
+/** Goes up each time it may have changed; so what is known of its fields is as old as the newest of it and what it is in. **/
+pub var pl_version = Vec()
+var pl_child = Vec()
+var pl_next = Vec()
+var pl_value = Vec()
+/** 1 if it is something that others may point at too: an element of a list. **/
+var pl_shared = Vec()
+/** For a variable: which, + 1. For a global: its declaration, below 0. **/
+var pl_owner = Vec()
+
+/** The '[' in its type that says how long it is, or 0; and the context to read that in. **/
+pub var pl_dims = Vec()
+pub var pl_context = Vec()
+/** Elements have names below 0: the first is this, the second one less. **/
+pub const FIRST_ITEM = -1
+
+var va_version = Vec()
+var va_sum = Vec()
+/** For each unknown: the condition (a node, + 1) that it is the answer to. **/
+var un_condition = Vec()
+var va_next = Vec()
+
+pub var last_version = 0
+var shared_version = 0
+var local_places = Vec()
+var global_places = Vec()
+
+/** A struct's own rules aren't sure yet: its `#init` runs, or they are being checked. **/
+var is_doubted = false
+/** `self` in an `#init`, or 0. **/
+var raw_self = 0
+
+pub func clear_known = () {
+	pl_parent.cut(0)
+	pl_name.cut(0)
+	pl_type.cut(0)
+	pl_version.cut(0)
+	pl_child.cut(0)
+	pl_next.cut(0)
+	pl_value.cut(0)
+	pl_shared.cut(0)
+	pl_owner.cut(0)
+	pl_dims.cut(0)
+	pl_context.cut(0)
+	va_version.cut(0)
+	va_sum.cut(0)
+	un_condition.cut(0)
+	va_next.cut(0)
+	local_places.cut(0)
+	global_places.cut(0)
+	last_version = 1
+	shared_version = 0
+	raw_self = 0
+	is_doubted = false
+	env_name.cut(0)
+	env_node.cut(0)
+	env_sum.cut(0)
+	env_place.cut(0)
+	env_from = 0
+	const none = push_place(0, 0, 0)
+	va_version.push(0)
+	va_sum.push(0)
+	va_next.push(0)
+}
+
+func push_place = (int parent, int name, int type_, out int) {
+	pl_parent.push(parent)
+	pl_name.push(name)
+	pl_type.push(type_)
+	pl_version.push(1)
+	pl_child.push(0)
+	pl_next.push(0)
+	pl_value.push(0)
+	pl_shared.push(0)
+	pl_owner.push(0)
+	pl_dims.push(0)
+	pl_context.push(0)
+	return pl_parent.length - 1
+}
+
+pub func new_root = (int type_, bool is_shared_, out int) {
+	const made = push_place(0, 0, type_)
+	pl_shared.set(made, if is_shared_ -> 1 else -> 0)
+	return made
+}
+
+pub func local_place = (int local, out int) {
+	local_places.fill_to(local + 1)
+	if local_places.at(local) == 0 {
+		const made = push_place(0, l_name.at(local), l_type.at(local))
+		pl_owner.set(made, local + 1)
+		if local < fi_count.at(now_inst) {
+			set_dims(made, p_dims.at(fi_params.at(now_inst) + local), fi_cx.at(now_inst))
+		}
+		local_places.set(local, made)
+	}
+	return local_places.at(local)
+}
+
+pub func place_of_global = (int decl, out int) {
+	var i = 0
+	while i < global_places.length; i += 1 {
+		if pl_owner.at(global_places.at(i)) == 0 - decl {
+			return global_places.at(i)
+		}
+	}
+	const made = push_place(0, d_name.at(decl), g_type.at(decl))
+	pl_owner.set(made, 0 - decl)
+	const at = fd_type.at(d_first.at(decl))
+	if at >= 0 && is_array(g_type.at(decl)) {
+		const was_cx = cx
+		const was_p = p
+		cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+		p = at
+		const type_ = parse_type()
+		set_dims(made, dims_before(p), cx)
+		cx = was_cx
+		p = was_p
+	}
+	global_places.push(made)
+	return made
+}
+
+pub func part_place = (int parent, int name, int type_, out int) {
+	var i = pl_child.at(parent)
+	while i != 0; i = pl_next.at(i) {
+		if pl_name.at(i) == name {
+			return i
+		}
+	}
+	const made = push_place(parent, name, type_)
+	pl_next.set(made, pl_child.at(parent))
+	pl_child.set(parent, made)
+	if name < 0 && pl_type.at(parent) != TY_VOID {
+		pl_shared.set(made, 1)
+		set_item_dims(made, parent)
+	}
+	const owner = not_null(pl_type.at(parent))
+	if is_array(not_null(type_)) && name > 0 {
+		const field = if ty_kind.at(owner) == TK_STRUCT -> find_field(owner, name) else -> 0
+		const is_trait = field > 0 && d_kind.at(ty_a.at(owner)) == D_TRAIT
+		if field > 0 && field < f_dims.length && !is_trait {
+			set_dims(made, f_dims.at(field), type_context(owner))
+		}
+		if is_trait && fd_type.at(f_decl.at(field)) >= 0 {
+			const was_cx = cx
+			const was_p = p
+			cx = type_context(owner)
+			p = fd_type.at(f_decl.at(field))
+			const inner = parse_type()
+			set_dims(made, dims_before(p), cx)
+			cx = was_cx
+			p = was_p
+		}
+	}
+	return made
+}
+
+pub func set_dims = (int place, int at, int context) {
+	pl_dims.set(place, at)
+	pl_context.set(place, context)
+}
+
+/** An element of `int[3][2]` is an `int[2]`. **/
+pub func set_item_dims = (int place, int whole) {
+	const at = pl_dims.at(whole)
+	if at != 0 && kind_of(value_of(at) + 1) == T_LBRACK && !begins(value_of(at) + 1) {
+		set_dims(place, value_of(at) + 1, pl_context.at(whole))
+	}
+}
+
+/** How long an array type says that it is, or -1. **/
+pub func fixed_length = (int at, int context, out int) {
+	if at == 0 || value_of(at) == at + 1 {
+		return -1
+	}
+	if kind_of(at + 1) == T_INT && value_of(at) == at + 2 {
+		return consts.at(value_of(at + 1))
+	}
+	const was_cx = cx
+	const was_p = p
+	cx = context
+	p = at + 1
+	const made = check(parse_expression(), TY_INT)
+	cx = was_cx
+	p = was_p
+	return if is_fixed(made) -> n_v.at(made) else -> -1
+}
+
+func place_version = (int place, out int) {
+	var version = 0
+	var i = place
+	while i != 0 {
+		if pl_version.at(i) > version {
+			version = pl_version.at(i)
+		}
+		if pl_shared.at(i) != 0 && shared_version > version {
+			version = shared_version
+		}
+		i = pl_parent.at(i)
+	}
+	return version
+}
+
+pub func new_version = (out int) {
+	last_version += 1
+	return last_version
+}
+
+pub func set_version = (int place, int version) {
+	note_was(WAS_VERSION, place, pl_version.at(place))
+	pl_version.set(place, version)
+}
+
+pub func set_shared = (int version) {
+	note_was(WAS_SHARED, 0, shared_version)
+	shared_version = version
+}
+
+/** What changes is new: nothing else points at it yet. **/
+pub var is_fresh = false
+
+/** Whether others may point at a place too. **/
+pub func is_shared_place = (int place, out bool) {
+	var i = place
+	while i != 0; i = pl_parent.at(i) {
+		if pl_shared.at(i) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+/** A place may have changed in any way. **/
+pub func forget_value = (int place) {
+	if !is_fresh && is_shared_place(place) {
+		set_shared(new_version())
+	}
+	set_version(place, new_version())
+}
+
+func value_now = (int place, out int) {
+	const version = place_version(place)
+	var i = pl_value.at(place)
+	while i != 0 && va_version.at(i) != version; i = va_next.at(i) {}
+	return i
+}
+
+pub func add_value = (int place, int version, int sum) {
+	va_version.push(version)
+	va_sum.push(sum)
+	va_next.push(pl_value.at(place))
+	pl_value.set(place, va_version.length - 1)
+}
+
+/** A place has a new value. **/
+pub func set_number = (int place, int sum) {
+	forget_value(place)
+	if sum != 0 {
+		add_value(place, place_version(place), sum)
+	}
+}
+
+/** The condition that a bool is the answer to, or -1. **/
+pub func kept_condition = (int sum, out int) {
+	const which = only_unknown(sum)
+	return if which == 0 || which >= un_condition.length -> -1 else -> un_condition.at(which) - 1
+}
+
+pub func keep_condition = (int sum, int n) {
+	const which = only_unknown(sum)
+	if which != 0 {
+		un_condition.fill_to(which + 1)
+		un_condition.set(which, n + 1)
+	}
+}
+
+/** Whether values of a type are numbers here: they can be compared. **/
+pub func is_counted = (int type_, out bool) {
+	const inner = not_null(type_)
+	return inner >= TY_BOOL && inner <= TY_FLOAT
+}
+
+/** Some number of a type. **/
+pub func number_of = (int from, out int) {
+	const type_ = not_null(from)
+	const made = switch {
+		case type_ == TY_BOOL -> unknown(0, 1)
+		case type_ == TY_CHAR || type_ == TY_UINT8 -> unknown(0, 255)
+		case type_ == TY_INT8 -> unknown(-128, 127)
+		case type_ == TY_INT16 -> unknown(-32768, 32767)
+		case type_ == TY_INT32 -> unknown(-2147483648, 2147483647)
+		case type_ == TY_UINT16 -> unknown(0, 65535)
+		case type_ == TY_UINT32 -> unknown(0, 4294967295)
+		case type_ == TY_UINT -> unknown(0, MOST)
+		case _ -> unknown(LEAST, MOST)
+	}
+	if type_ == TY_UINT {
+		un_open.set(made, 1)
+	}
+	return sum_of(made)
+}
+
+/** The number in a place now, or 0 if it doesn't have one. **/
+pub func read_number = (int place, out int) {
+	const type_ = pl_type.at(place)
+	if !is_counted(type_) {
+		return 0
+	}
+	const at = value_now(place)
+	if at != 0 {
+		return va_sum.at(at)
+	}
+	const parent = pl_parent.at(place)
+	if parent != 0 && pl_name.at(place) == K_length && pl_dims.at(parent) != 0 {
+		const count = fixed_length(pl_dims.at(parent), pl_context.at(parent))
+		if count >= 0 {
+			const known_ = fixed_sum(count)
+			add_value(place, place_version(place), known_)
+			return known_
+		}
+	}
+	const root_owner = pl_owner.at(if parent == 0 -> place else -> parent)
+	if parent != 0 && pl_name.at(place) == K_length && root_owner < 0 && pl_parent.at(parent) == 0 {
+		const count = global_length(0 - root_owner)
+		if count >= 0 {
+			const known_ = fixed_sum(count)
+			add_value(place, place_version(place), known_)
+			return known_
+		}
+	}
+	const sum = number_of(type_)
+	add_value(place, place_version(place), sum)
+	const was = is_always
+	is_always = true
+	attach_rules(place, sum)
+	is_always = was
+	return sum
+}
+
+/** Know what the rules on a place, and on what it is in, say of its new number. **/
+func attach_rules = (int place, int sum) {
+	const parent = pl_parent.at(place)
+	if parent == 0 {
+		const owner = pl_owner.at(place)
+		if is_doubted {
+			return
+		}
+		const rule = if owner > 0 -> rule_of_local(owner - 1) else -> (if owner < 0 -> rule_of_global(0 - owner) else -> -1)
+		if rule > 0 {
+			const had = start_env()
+			name_value(pl_name.at(place), -1, sum, 0)
+			const was = names_params
+			names_params = owner > 0
+			assume_rule(rule, true)
+			names_params = was
+			end_env(had)
+		}
+		return
+	}
+	const name = pl_name.at(place)
+	const type_ = not_null(pl_type.at(parent))
+	if name == K_length && has_length(type_) {
+		add_at_most(fixed_sum(0), sum, 0)
+		add_at_most(sum, fixed_sum(LONGEST), 0)
+		// (What it is in can have a rule on it.)
+	}
+	var part = place
+	while pl_parent.at(part) != 0 {
+		const object = pl_parent.at(part)
+		const owner = not_null(pl_type.at(object))
+		if is_ruled(owner) {
+			const is_ours = (d_flags.at(ty_a.at(owner)) & DF_LIBRARY) == 0
+			if !is_ours || !(is_doubted || object == raw_self) {
+				if !is_ours && part == place && rule_of(f_decl.at(find_field(owner, name))) != 0 {
+					add_at_most(sum, fixed_sum(LONGEST), 0)
+				}
+				assume_fields(object, owner, pl_name.at(part))
+			}
+		}
+		part = object
+	}
+}
+
+/** Know what the rules of a type say of one of its fields. **/
+func assume_fields = (int object, int type_, int name) {
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const field = ty_first.at(type_) + i
+		const rule = rule_of_field(field, type_)
+		if rule > 0 && (f_name.at(field) == name || rule_names(rule, name)) {
+			const had = start_env()
+			name_value(K_self, -1, 0, object)
+			assume_rule(rule, true)
+			end_env(had)
+		}
+	}
+}
+
+/** For each global: 1 if nothing sets it or gives it by `ref`, 2 if something may (anything of that name). **/
+var g_keeps = Vec()
+
+/** Whether an array in a global is always the one it starts with. **/
+func keeps_length = (int decl, out bool) {
+	if !is_array(g_type.at(decl)) {
+		return false
+	}
+	g_keeps.fill_to(d_kind.length)
+	if g_keeps.at(decl) == 0 {
+		const name = d_name.at(decl)
+		const first = d_tok.at(decl)
+		var is_kept = true
+		var i = 1
+		while i < toks.length - 1 && is_kept; i += 1 {
+			if kind_of(i) == T_NAME && value_of(i) == name && i != first && !(kind_of(i - 1) == T_NAME && (value_of(i - 1) == K_const || value_of(i - 1) == K_var)) {
+				const before = kind_of(i - 1)
+				is_kept = kind_of(i + 1) != T_SET && before != T_LT && !(before == T_NAME && (value_of(i - 1) == K_ref || value_of(i - 1) == K_mv || value_of(i - 1) == K_swap))
+			}
+		}
+		g_keeps.set(decl, if is_kept -> 1 else -> 2)
+	}
+	return g_keeps.at(decl) == 1
+}
+
+/** How many items a `const` array or text has, or -1. **/
+func global_length = (int decl, out int) {
+	if (d_flags.at(decl) & DF_CONST) == 0 && !keeps_length(decl) {
+		return -1
+	}
+	const at = fd_value.at(d_first.at(decl))
+	if at < 0 {
+		return -1
+	}
+	if kind_of(at) == T_STR {
+		return if g_state.at(decl) == 2 -> string_text(at).length else -> -1
+	}
+	if !is_array(g_type.at(decl)) {
+		return -1
+	}
+	if kind_of(at) == T_INT && kind_of(at + 1) == T_RANGE && kind_of(at + 2) == T_INT && begins(at + 3) {
+		return consts.at(value_of(at + 2)) - consts.at(value_of(at))
+	}
+	const open_ = if kind_of(at) == T_NAME && name_text(value_of(at)) == "Array" -> at + 1 else -> at
+	if kind_of(open_) != (if open_ == at -> T_LBRACK else -> T_LPAREN) {
+		return -1
+	}
+	var count = 0
+	var i = open_ + 1
+	const end = value_of(open_)
+	if !begins(end + 1) && kind_of(end + 1) != T_EOF {
+		return -1
+	}
+	while i < end {
+		count += 1
+		while i < end && kind_of(i) != T_COMMA {
+			if kind_of(i) == T_DOTS {
+				return -1
+			}
+			i = skip_one(i)
+		}
+		i += 1
+	}
+	return count
+}
+
+// ---- What the names in a rule stand for
+
+var env_name = Vec()
+/** An argument to look at for it, or -1. **/
+var env_node = Vec()
+var env_sum = Vec()
+/** The place it is, 0 for none, or -1 to work out from the node. **/
+var env_place = Vec()
+var env_from = 0
+var env_starts = Vec()
+
+pub func start_env = (out int) {
+	const had = env_from
+	env_from = env_name.length
+	return had
+}
+
+pub func end_env = (int had) {
+	env_name.cut(env_from)
+	env_node.cut(env_from)
+	env_sum.cut(env_from)
+	env_place.cut(env_from)
+	env_from = had
+}
+
+pub func name_value = (int name, int n, int sum, int place) {
+	env_name.push(name)
+	env_node.push(n)
+	env_sum.push(sum)
+	env_place.push(place)
+}
+
+func find_named = (int name, out int) {
+	var i = env_name.length - 1
+	while i >= env_from; i -= 1 {
+		if env_name.at(i) == name {
+			return i
+		}
+	}
+	return -1
+}
+
+/** A parameter of the function being gone over that a rule of another one names, or 0. **/
+func named_param = (int name, out int) {
+	var i = 0
+	while names_params && i < fi_count.at(now_inst); i += 1 {
+		if l_name.at(i) == name {
+			return local_place(i)
+		}
+	}
+	return 0
+}
+
+/** The rule being looked at is one of this function's own. **/
+pub var names_params = false
+
+func rule_place = (int rule, out int) {
+	const kind = ru_kind.at(rule)
+	if kind == RU_NAME {
+		const at = find_named(ru_a.at(rule))
+		if at < 0 {
+			return if ru_b.at(rule) > 0 -> local_place(ru_b.at(rule) - 1) else -> named_param(ru_a.at(rule))
+		}
+		if env_place.at(at) < 0 {
+			const found = value_place(env_node.at(at))
+			env_place.set(at, found)
+		}
+		return env_place.at(at)
+	}
+	if kind == RU_GLOBAL {
+		return place_of_global(ru_a.at(rule))
+	}
+	if kind == RU_PART {
+		const parent = rule_place(ru_a.at(rule))
+		return if parent == 0 -> 0 else -> part_place(parent, ru_b.at(rule), ru_type.at(rule))
+	}
+	return 0
+}
+
+pub func rule_sum = (int rule, out int) {
+	const kind = ru_kind.at(rule)
+	switch {
+		case kind == RU_NUMBER {
+			return fixed_sum(ru_v.at(rule))
+		}
+		case kind == RU_NAME {
+			const at = find_named(ru_a.at(rule))
+			if at < 0 {
+				const local = rule_place(rule)
+				return if local == 0 -> 0 else -> read_number(local)
+			}
+			if env_sum.at(at) == 0 && env_place.at(at) > 0 {
+				return read_number(env_place.at(at))
+			}
+			return env_sum.at(at)
+		}
+		case kind == RU_PART || kind == RU_GLOBAL {
+			const place = rule_place(rule)
+			return if place == 0 -> 0 else -> read_number(place)
+		}
+		case kind == RU_MATH {
+			const a = rule_sum(ru_a.at(rule))
+			const b = rule_sum(ru_b.at(rule))
+			if is_always && !is_fixed_sum(a) && !is_fixed_sum(b) {
+				// (Whether it fits would only be known on this path.)
+				return 0
+			}
+			return do_math(ru_x.at(rule), a, b, ru_type.at(rule))
+		}
+	}
+	return 0
+}
+
+/** Whether a rule surely holds (or surely doesn't). **/
+pub func rule_holds = (int rule, bool truth, out bool) {
+	const kind = ru_kind.at(rule)
+	switch {
+		case kind == RU_NUMBER {
+			return (ru_v.at(rule) != 0) == truth || is_impossible
+		}
+		case kind == RU_NOT {
+			return rule_holds(ru_a.at(rule), !truth)
+		}
+		case kind == RU_AND || kind == RU_OR {
+			if (kind == RU_AND) == truth {
+				return rule_holds(ru_a.at(rule), truth) && rule_holds(ru_b.at(rule), truth)
+			}
+			if rule_holds(ru_a.at(rule), truth) {
+				return true
+			}
+			const from = facts_now()
+			assume_rule(ru_a.at(rule), !truth)
+			const is_so = rule_holds(ru_b.at(rule), truth)
+			undo_to(from)
+			return is_so
+		}
+		case kind == RU_COMPARE {
+			const a = rule_sum(ru_a.at(rule))
+			const b = rule_sum(ru_b.at(rule))
+			if !truth && is_float(ru_type.at(ru_a.at(rule))) && !(is_fixed_sum(a) && is_fixed_sum(b)) {
+				return is_impossible
+			}
+			return compare_holds(ru_x.at(rule), a, b, truth)
+		}
+		case kind == RU_NAME || kind == RU_PART || kind == RU_GLOBAL {
+			const sum = rule_sum(rule)
+			return if truth -> holds(add_fixed(sum, -1)) else -> holds(from_fixed(0, sum))
+		}
+	}
+	return is_impossible
+}
+
+pub func assume_rule = (int rule, bool truth) {
+	const kind = ru_kind.at(rule)
+	switch {
+		case kind == RU_NOT {
+			assume_rule(ru_a.at(rule), !truth)
+		}
+		case kind == RU_AND || kind == RU_OR {
+			if (kind == RU_AND) == truth {
+				assume_rule(ru_a.at(rule), truth)
+				assume_rule(ru_b.at(rule), truth)
+			}
+		}
+		case kind == RU_COMPARE {
+			const a = rule_sum(ru_a.at(rule))
+			const b = rule_sum(ru_b.at(rule))
+			if truth || !is_float(ru_type.at(ru_a.at(rule))) {
+				assume_compare(ru_x.at(rule), a, b, truth)
+			}
+		}
+		case kind == RU_NAME || kind == RU_PART || kind == RU_GLOBAL {
+			const sum = rule_sum(rule)
+			add_fact(if truth -> add_fixed(sum, -1) else -> from_fixed(0, sum))
+		}
+	}
+}
+
+/** The comparison that is true when one is false. **/
+func opposite = (int op, out int) {
+	return match op {
+		case T_LT -> T_GE
+		case T_GE -> T_LT
+		case T_GT -> T_LE
+		case T_LE -> T_GT
+		case T_EQ -> T_NE
+		case _ -> T_EQ
+	}
+}
+
+pub func compare_holds = (int how, int a, int b, bool truth, out bool) {
+	if a == 0 || b == 0 {
+		return is_impossible
+	}
+	const op = if truth -> how else -> opposite(how)
+	const rest = add_times(b, a, -1)
+	return match op {
+		case T_LT -> holds(add_fixed(rest, -1))
+		case T_LE -> holds(rest)
+		case T_GT -> holds(add_fixed(add_times(a, b, -1), -1))
+		case T_GE -> holds(add_times(a, b, -1))
+		case T_EQ -> holds(rest) && holds(add_times(a, b, -1))
+		case _ -> is_not_zero(rest)
+	}
+}
+
+pub func assume_compare = (int how, int a, int b, bool truth) {
+	if a == 0 || b == 0 {
+		return
+	}
+	const op = if truth -> how else -> opposite(how)
+	match op {
+		case T_LT {
+			add_at_most(a, b, 1)
+		}
+		case T_LE {
+			add_at_most(a, b, 0)
+		}
+		case T_GT {
+			add_at_most(b, a, 1)
+		}
+		case T_GE {
+			add_at_most(b, a, 0)
+		}
+		case T_EQ {
+			add_equal(a, b)
+		}
+		case _ {
+			if !is_always {
+				add_not_zero(add_times(b, a, -1))
+			}
+		}
+	}
+}
+
+/** Go back to what was known at a point. **/
+pub func undo_to = (int from) {
+	while un_kind.length > from {
+		const kind = un_kind.pop()
+		const at = un_at.pop()
+		const was = un_was.at(un_was.length - 1)
+		un_was.cut(un_was.length - 1)
+		switch {
+			case kind == WAS_VERSION {
+				pl_version.set(at, was)
+			}
+			case kind == WAS_SHARED {
+				shared_version = was
+			}
+			case _ {
+				undo_fact(kind, at, was)
+			}
+		}
+	}
+}
+
+// ---- Arithmetic
+
+/** A sum, if it fits its type; if not, it is any number. **/
+pub func fit = (int sum, int from, out int) {
+	const type_ = not_null(from)
+	if sum == 0 {
+		return number_of(type_)
+	}
+	const low = switch {
+		case type_ == TY_INT -> 0 - MOST
+		case type_ == TY_INT32 -> -2147483648
+		case type_ == TY_INT16 -> -32768
+		case type_ == TY_INT8 -> -128
+		case _ -> 0
+	}
+	const high = switch {
+		case type_ == TY_INT || type_ == TY_UINT -> MOST
+		case type_ == TY_INT32 -> 2147483647
+		case type_ == TY_INT16 -> 32767
+		case type_ == TY_INT8 -> 127
+		case type_ == TY_UINT32 -> 4294967295
+		case type_ == TY_UINT16 -> 65535
+		case type_ == TY_BOOL -> 1
+		case _ -> 255
+	}
+	if is_fixed_sum(sum) {
+		return if fixed_part(sum) >= low && fixed_part(sum) <= high -> sum else -> number_of(type_)
+	}
+	const most = highest(sum)
+	if lowest(sum) >= low && most <= high && most != MOST {
+		return sum
+	}
+	// (A constant on the good side is left out: it could be too much.)
+	const more = fixed_part(sum)
+	const upper = if more < 0 && high == MOST -> add_fixed(sum, 0 - more) else -> sum
+	const under = if more > 0 && low < 0 -> add_fixed(sum, 0 - more) else -> sum
+	const is_fine = holds(from_fixed(high, upper)) && holds(add_fixed(under, 0 - low))
+	return if is_fine -> sum else -> number_of(type_)
+}
+
+// Products that were worked out: for `y * w + x < h * w`.
+var pr_a = Vec()
+var pr_b = Vec()
+var pr_sum = Vec()
+
+pub func clear_products = () {
+	pr_a.cut(0)
+	pr_b.cut(0)
+	pr_sum.cut(0)
+}
+
+func size_of_sum = (int sum, out int) {
+	const low = lowest(sum)
+	const high = highest(sum)
+	if low <= -MOST || high == MOST {
+		return MOST
+	}
+	const under = 0 - low
+	return if under > high -> under else -> high
+}
+
+func multiply = (int a, int b, int type_, out int) {
+	if is_fixed_sum(a) {
+		return fit(add_times(fixed_sum(0), b, fixed_part(a)), type_)
+	}
+	if is_fixed_sum(b) {
+		return fit(add_times(fixed_sum(0), a, fixed_part(b)), type_)
+	}
+	tighten(a)
+	tighten(b)
+	const size_a = size_of_sum(a)
+	const size_b = size_of_sum(b)
+	if size_a == MOST || size_b == MOST || (size_a > 0 && size_b > MOST / size_a) {
+		return number_of(type_)
+	}
+	const is_positive = lowest(a) >= 0 && lowest(b) >= 0
+	const low = if is_positive -> lowest(a) * lowest(b) else -> 0 - size_a * size_b
+	const high = size_a * size_b
+	var i = 0
+	while i < pr_sum.length && !(same_sum(pr_a.at(i), a) && same_sum(pr_b.at(i), b)) && !(same_sum(pr_a.at(i), b) && same_sum(pr_b.at(i), a)); i += 1 {}
+	const had = i
+	if had == pr_sum.length {
+		pr_a.push(a)
+		pr_b.push(b)
+		pr_sum.push(sum_of(unknown(LEAST, MOST)))
+	}
+	const sum = pr_sum.at(had)
+	add_fact(add_fixed(sum, 0 - low))
+	add_fact(from_fixed(high, sum))
+	// (y * w, for a y below h: at least w less than h * w.)
+	i = 0
+	while i < pr_sum.length; i += 1 {
+		if i != had {
+			compare_products(a, b, sum, i)
+			compare_products(b, a, sum, i)
+		}
+	}
+	return if type_ == TY_INT -> sum else -> fit(sum, type_)
+}
+
+/** What is known of a * by against an earlier product with `by` in it. **/
+func compare_products = (int a, int by, int sum, int i) {
+	const other = if same_sum(pr_b.at(i), by) -> pr_a.at(i) else -> (if same_sum(pr_a.at(i), by) -> pr_b.at(i) else -> 0)
+	if other == 0 || !holds(by) {
+		return
+	}
+	if holds(add_fixed(add_times(other, a, -1), -1)) {
+		add_fact(add_times(add_times(pr_sum.at(i), sum, -1), by, -1))
+	}
+	if holds(add_fixed(add_times(a, other, -1), -1)) {
+		add_fact(add_times(add_times(sum, pr_sum.at(i), -1), by, -1))
+	}
+}
+
+func divide = (int a, int b, int type_, out int) {
+	const sum = number_of(type_)
+	if is_fixed_sum(a) && is_fixed_sum(b) {
+		const by = fixed_part(b)
+		if by != 0 && by != -1 {
+			return fixed_sum(fixed_part(a) / by)
+		}
+		return sum
+	}
+	if !holds(a) || !holds(add_fixed(b, -1)) {
+		return sum
+	}
+	add_fact(sum)
+	add_at_most(sum, a, 0)
+	if is_fixed_sum(b) {
+		const by = fixed_part(b)
+		if by == 1 {
+			return a
+		}
+		// (by * q <= a < by * q + by)
+		add_fact(add_times(a, sum, 0 - by))
+		add_fact(add_fixed(from_times(sum, by, a), by - 1))
+	}
+	if holds(add_fixed(b, -2)) && holds(add_fixed(a, -1)) {
+		add_at_most(sum, a, 1)
+	}
+	return sum
+}
+
+/** sum * by - less **/
+func from_times = (int sum, int by, int less, out int) => add_times(add_times(fixed_sum(0), sum, by), less, -1)
+
+func remain = (int a, int b, int type_, out int) {
+	if is_fixed_sum(a) && is_fixed_sum(b) {
+		const by = fixed_part(b)
+		if by != 0 && by != -1 {
+			return fixed_sum(fixed_part(a) % by)
+		}
+	}
+	const sum = number_of(type_)
+	if !holds(add_fixed(b, -1)) {
+		return sum
+	}
+	add_at_most(sum, b, 1)
+	if holds(a) {
+		add_fact(sum)
+		add_at_most(sum, a, 0)
+	} else {
+		add_fact(add_fixed(add_times(sum, b, 1), -1))
+	}
+	return sum
+}
+
+func is_not_below_0 = (int sum, out bool) => sum != 0 && holds(sum)
+
+pub func do_math = (int op, int a, int b, int from, out int) {
+	const type_ = not_null(from)
+	if a == 0 || b == 0 || is_float(type_) || !is_counted(type_) {
+		return if is_counted(type_) -> number_of(type_) else -> 0
+	}
+	match op {
+		case T_PLUS {
+			return fit(add_times(a, b, 1), type_)
+		}
+		case T_MINUS {
+			return fit(add_times(a, b, -1), type_)
+		}
+		case T_STAR {
+			return multiply(a, b, type_)
+		}
+		case T_SLASH {
+			return divide(a, b, type_)
+		}
+		case T_PERCENT {
+			return remain(a, b, type_)
+		}
+		case T_AND {
+			const sum = number_of(type_)
+			if is_not_below_0(a) {
+				add_fact(sum)
+				add_at_most(sum, a, 0)
+			}
+			if is_not_below_0(b) {
+				add_fact(sum)
+				add_at_most(sum, b, 0)
+			}
+			return sum
+		}
+		case T_OR {
+			const sum = number_of(type_)
+			if is_not_below_0(a) && is_not_below_0(b) {
+				add_at_most(a, sum, 0)
+				add_at_most(b, sum, 0)
+			}
+			return sum
+		}
+		case T_XOR {
+			const sum = number_of(type_)
+			if is_not_below_0(a) && is_not_below_0(b) {
+				add_fact(sum)
+			}
+			return sum
+		}
+		case T_SHR {
+			if is_fixed_sum(b) && fixed_part(b) >= 0 && fixed_part(b) < 62 && fixed_part(b) < size_of(type_) * 8 && is_not_below_0(a) {
+				return divide(a, fixed_sum(1 << fixed_part(b)), type_)
+			}
+			const sum = number_of(type_)
+			if is_not_below_0(a) {
+				add_fact(sum)
+				add_at_most(sum, a, 0)
+			}
+			return sum
+		}
+		case T_SHL {
+			if is_fixed_sum(b) && fixed_part(b) >= 0 && fixed_part(b) < 62 && fixed_part(b) < size_of(type_) * 8 {
+				return fit(add_times(fixed_sum(0), a, 1 << fixed_part(b)), type_)
+			}
+			return number_of(type_)
+		}
+		case _ {
+			return number_of(type_)
+		}
+	}
+}
+
+/** A rule in words, with what its names stand for now. **/
+pub func rule_text = (int rule, out string) {
+	const kind = ru_kind.at(rule)
+	return switch {
+		case kind == RU_NOT -> "!(\{rule_text(ru_a.at(rule))})"
+		case kind == RU_AND -> "\{rule_text(ru_a.at(rule))} && \{rule_text(ru_b.at(rule))}"
+		case kind == RU_OR -> "\{rule_text(ru_a.at(rule))} || \{rule_text(ru_b.at(rule))}"
+		case kind == RU_COMPARE -> "[\{sum_text(rule_sum(ru_a.at(rule)))}] op\{ru_x.at(rule)} [\{sum_text(rule_sum(ru_b.at(rule)))}]"
+		case _ -> sum_text(rule_sum(rule))
+	}
+}

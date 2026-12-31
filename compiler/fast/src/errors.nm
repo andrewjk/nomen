@@ -60,3 +60,22 @@ pub func error_at = (int at, string message) {
 pub func error_tok = (int tok, string message) {
 	error_at(start_of(tok), message)
 }
+
+/** Where a token is: its file, line and column, and what the line says. **/
+pub func position_text = (int tok, out string) {
+	const at = start_of(tok)
+	const file = file_of(at)
+	const from = file_starts.at(file)
+	var line = 1
+	var line_start = from
+	var i = from
+	while i < at; i += 1 {
+		if byte_at(i) == 10 {
+			line += 1
+			line_start = i + 1
+		}
+	}
+	var line_end = at
+	while byte_at(line_end) != 10 && byte_at(line_end) != 0; line_end += 1 {}
+	return "\{file_paths.at_or_panic(file)}:\{line}:\{at - line_start + 1} | \{text_between(line_start, line_end)}"
+}

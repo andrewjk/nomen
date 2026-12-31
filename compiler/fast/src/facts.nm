@@ -1,0 +1,766 @@
+import System
+
+// What is known about numbers, and what follows from it.
+//
+// Each number that a function works with is a sum: a constant and some unknowns, each times a constant. A fact is a sum
+// that is at least 0. To show that another sum is at least 0, facts are taken away from it until what is left can't be
+// below 0, whatever the unknowns are. All of this is in plain numbers without a size: a sum in the program only counts
+// as one here if it is known to fit its type.
+
+pub const MOST = 9223372036854775807
+pub const LEAST = -9223372036854775807 - 1
+/** No text or array is longer than this. **/
+pub const LONGEST = 1 << 48
+/** A loop that adds small steps never gets here. **/
+pub const NEVER_COUNTED = 1 << 62
+
+// Sums. 0 stands for one that isn't known.
+var su_c = Wide()
+var su_at = Vec()
+var su_n = Vec()
+var sp_of = Vec()
+var sp_times = Wide()
+
+// Unknowns: between which numbers each is, and what facts it is in.
+pub var un_low = Wide()
+pub var un_high = Wide()
+/** 1 if it can be more than `MOST` (a uint64). **/
+pub var un_open = Vec()
+/** The last fact about it on this path, and the last that always holds. **/
+var un_fact = Vec()
+var un_always = Vec()
+
+var in_fact = Vec()
+var in_next = Vec()
+var al_sum = Vec()
+var al_next = Vec()
+/** Sums that aren't 0. **/
+var ne_sum = Vec()
+
+/** What to put back when a path ends: what it is, which, and what it was. **/
+pub var un_kind = Vec()
+pub var un_at = Vec()
+pub var un_was = Wide()
+pub const WAS_LOW = 1
+pub const WAS_HIGH = 2
+pub const WAS_VERSION = 3
+pub const WAS_FACT = 4
+pub const WAS_SHARED = 5
+pub const WAS_FALSE = 6
+pub const WAS_NOT_ZERO = 7
+
+/** What is known contradicts itself: the program never gets here. **/
+pub var is_impossible = false
+/** New facts are true for good, not only on this path. **/
+pub var is_always = false
+
+pub func clear_facts = () {
+	su_c.cut(0)
+	su_at.cut(0)
+	su_n.cut(0)
+	sp_of.cut(0)
+	sp_times.cut(0)
+	un_low.cut(0)
+	un_high.cut(0)
+	un_open.cut(0)
+	un_fact.cut(0)
+	un_always.cut(0)
+	in_fact.cut(0)
+	in_next.cut(0)
+	al_sum.cut(0)
+	al_next.cut(0)
+	ne_sum.cut(0)
+	un_kind.cut(0)
+	un_at.cut(0)
+	un_was.cut(0)
+	is_impossible = false
+	is_always = false
+	const none = fixed_sum(0)
+	in_fact.push(0)
+	in_next.push(0)
+	al_sum.push(0)
+	al_next.push(0)
+	const nothing = unknown(LEAST, MOST)
+}
+
+// ---- Sums
+
+pub func fixed_sum = (int value, out int) {
+	su_c.push(value)
+	su_at.push(sp_of.length)
+	su_n.push(0)
+	return su_c.length - 1
+}
+
+pub func unknown = (int low, int high, out int) {
+	un_low.push(low)
+	un_high.push(high)
+	un_open.push(0)
+	un_fact.push(0)
+	un_always.push(0)
+	return un_low.length - 1
+}
+
+pub func sum_of = (int which, out int) {
+	const made = fixed_sum(0)
+	sp_of.push(which)
+	sp_times.push(1)
+	su_n.set(made, 1)
+	return made
+}
+
+pub func is_fixed_sum = (int sum, out bool) => sum != 0 && su_n.at(sum) == 0
+pub func fixed_part = (int sum, out int) => su_c.at(sum)
+
+/** The unknown that a sum is, with a constant added to it, or 0. **/
+pub func only_unknown = (int sum, out int) {
+	return if sum != 0 && su_n.at(sum) == 1 && sp_times.at(su_at.at(sum)) == 1 -> sp_of.at(su_at.at(sum)) else -> 0
+}
+
+pub func same_sum = (int a, int b, out bool) {
+	if a == b {
+		return a != 0
+	}
+	if a == 0 || b == 0 || su_c.at(a) != su_c.at(b) || su_n.at(a) != su_n.at(b) {
+		return false
+	}
+	const had = sums_now()
+	const rest = add_times(a, b, -1)
+	const is_same = is_fixed_sum(rest) && su_c.at(rest) == 0
+	cut_sums(had)
+	return is_same
+}
+
+pub func sums_now = (out int) => su_c.length
+
+pub func cut_sums = (int to) {
+	if to < su_c.length {
+		const at = su_at.at(to)
+		sp_of.cut(at)
+		sp_times.cut(at)
+		su_c.cut(to)
+		su_at.cut(to)
+		su_n.cut(to)
+	}
+}
+
+var is_over = false
+
+/** a + b, or `is_over`. **/
+func plus = (int a, int b, out int) {
+	const sum = a + b
+	if (a ^ sum) & (b ^ sum) < 0 {
+		is_over = true
+	}
+	return sum
+}
+
+func times = (int a, int b, out int) {
+	if a == 1 {
+		return b
+	}
+	if a == 0 || b == 0 {
+		return 0
+	}
+	if a == -1 && b != LEAST {
+		return 0 - b
+	}
+	if b == LEAST || a == LEAST {
+		is_over = true
+		return 0
+	}
+	const size_a = if a < 0 -> 0 - a else -> a
+	const size_b = if b < 0 -> 0 - b else -> b
+	if size_a > 0 && size_b > MOST / size_a {
+		is_over = true
+		return 0
+	}
+	return a * b
+}
+
+const MOST_PARTS = 8
+
+/** a + b * k, or 0 if that gets too big. **/
+pub func add_times = (int a, int b, int k, out int) {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	is_over = false
+	const c = plus(su_c.at(a), times(k, su_c.at(b)))
+	if is_over {
+		return 0
+	}
+	const made = su_c.length
+	const from = sp_of.length
+	su_c.push(c)
+	su_at.push(from)
+	su_n.push(0)
+	var i = su_at.at(a)
+	var end = i + su_n.at(a)
+	while i < end; i += 1 {
+		sp_of.push(sp_of.at(i))
+		sp_times.push(sp_times.at(i))
+	}
+	const first_end = sp_of.length
+	i = su_at.at(b)
+	end = i + su_n.at(b)
+	while i < end; i += 1 {
+		const which = sp_of.at(i)
+		const more = times(k, sp_times.at(i))
+		var at = from
+		while at < first_end && sp_of.at(at) != which; at += 1 {}
+		if at < first_end {
+			sp_times.set(at, plus(sp_times.at(at), more))
+		} else {
+			sp_of.push(which)
+			sp_times.push(more)
+		}
+	}
+	// (Unknowns that fell away.)
+	var to = from
+	i = from
+	while i < sp_of.length; i += 1 {
+		if sp_times.at(i) != 0 {
+			sp_of.set(to, sp_of.at(i))
+			sp_times.set(to, sp_times.at(i))
+			to += 1
+		}
+	}
+	sp_of.cut(to)
+	sp_times.cut(to)
+	su_n.set(made, to - from)
+	if is_over || to - from > MOST_PARTS {
+		cut_sums(made)
+		return 0
+	}
+	return made
+}
+
+pub func add_fixed = (int a, int value, out int) {
+	if a == 0 {
+		return 0
+	}
+	is_over = false
+	const c = plus(su_c.at(a), value)
+	if is_over {
+		return 0
+	}
+	const made = su_c.length
+	su_c.push(c)
+	su_at.push(sp_of.length)
+	su_n.push(su_n.at(a))
+	var i = su_at.at(a)
+	const end = i + su_n.at(a)
+	while i < end; i += 1 {
+		sp_of.push(sp_of.at(i))
+		sp_times.push(sp_times.at(i))
+	}
+	return made
+}
+
+/** The value - a. **/
+pub func from_fixed = (int value, int a, out int) => add_times(fixed_sum(value), a, -1)
+
+/** A sum with one of its unknowns as another sum. **/
+pub func put_in = (int sum, int which, int value, out int) {
+	var i = su_at.at(sum)
+	const end = i + su_n.at(sum)
+	while i < end; i += 1 {
+		if sp_of.at(i) == which {
+			const k = sp_times.at(i)
+			const rest = add_times(sum, sum_of(which), 0 - k)
+			return if value == 0 || rest == 0 -> 0 else -> add_times(rest, value, k)
+		}
+	}
+	return sum
+}
+
+pub func has_unknown = (int sum, int which, out bool) {
+	var i = su_at.at(sum)
+	const end = i + su_n.at(sum)
+	while i < end; i += 1 {
+		if sp_of.at(i) == which {
+			return true
+		}
+	}
+	return false
+}
+
+/** Whether all of a sum's unknowns are older than one, or are the one given. **/
+pub func is_older = (int sum, int than, int except, out bool) {
+	var i = su_at.at(sum)
+	const end = i + su_n.at(sum)
+	while i < end; i += 1 {
+		if sp_of.at(i) >= than && sp_of.at(i) != except {
+			return false
+		}
+	}
+	return true
+}
+
+/** The least that a sum can be, as far as its unknowns say themselves; `LEAST` for no telling. **/
+pub func lowest = (int sum, out int) {
+	if sum == 0 {
+		return LEAST
+	}
+	var low = su_c.at(sum)
+	var i = su_at.at(sum)
+	const end = i + su_n.at(sum)
+	while i < end; i += 1 {
+		const k = sp_times.at(i)
+		const which = sp_of.at(i)
+		if k < 0 && un_open.at(which) != 0 {
+			return LEAST
+		}
+		const edge = if k > 0 -> un_low.at(which) else -> un_high.at(which)
+		is_over = false
+		const part = times(k, edge)
+		if is_over {
+			// (Too big to say. On the good side it can be left at the most there is.)
+			if (k > 0) == (edge > 0) {
+				low = if low < 0 -> low + MOST else -> MOST
+				continue
+			}
+			return LEAST
+		}
+		const next = plus(low, part)
+		if is_over {
+			if part < 0 {
+				return LEAST
+			}
+			low = MOST
+			continue
+		}
+		low = next
+	}
+	return low
+}
+
+pub func highest = (int sum, out int) {
+	if sum == 0 {
+		return MOST
+	}
+	const had = sums_now()
+	const other = add_times(fixed_sum(0), sum, -1)
+	const low = lowest(other)
+	cut_sums(had)
+	return if low == LEAST -> MOST else -> 0 - low
+}
+
+// ---- Facts
+
+func note_was = (int kind, int at, int was) {
+	un_kind.push(kind)
+	un_at.push(at)
+	un_was.push(was)
+}
+
+func set_low = (int which, int value) {
+	if value > un_low.at(which) {
+		if !is_always {
+			note_was(WAS_LOW, which, un_low.at(which))
+		}
+		un_low.set(which, value)
+		if value > un_high.at(which) && un_open.at(which) == 0 {
+			set_impossible()
+		}
+	}
+}
+
+func set_high = (int which, int value) {
+	if value < un_high.at(which) || un_open.at(which) != 0 {
+		if un_open.at(which) != 0 {
+			// (It stays open for good: only a sum with it says that it is less.)
+			keep_fact(add_times(fixed_sum(value), sum_of(which), -1))
+			return
+		}
+		if !is_always {
+			note_was(WAS_HIGH, which, un_high.at(which))
+		}
+		un_high.set(which, value)
+		if value < un_low.at(which) {
+			set_impossible()
+		}
+	}
+}
+
+/** What a fact that was noted at `at` in the list of changes says. **/
+pub func fact_put_at = (int at, out int) {
+	// (The next one for the same unknown was put on top of it.)
+	const which = un_at.at(at)
+	var i = un_fact.at(which)
+	const under = un_was.at(at)
+	while i != 0 && in_next.at(i) != under; i = in_next.at(i) {}
+	return in_fact.at(i)
+}
+
+/** Know that an unknown is at least, or at most, a number. **/
+pub func add_low = (int which, int value) {
+	if !is_impossible {
+		set_low(which, value)
+	}
+}
+
+pub func add_high = (int which, int value) {
+	if !is_impossible {
+		set_high(which, value)
+	}
+}
+
+pub func set_impossible = () {
+	if !is_impossible && !is_always {
+		note_was(WAS_FALSE, 0, 0)
+		is_impossible = true
+	}
+}
+
+/** a / b, rounded down; b > 0. **/
+func down = (int a, int b: b > 0, out int) {
+	const q = a / b
+	return if a % b < 0 -> q - 1 else -> q
+}
+
+/** Know that a sum is at least 0. **/
+pub func add_fact = (int sum) {
+	if sum == 0 || is_impossible {
+		return
+	}
+	const count = su_n.at(sum)
+	const c = su_c.at(sum)
+	if count == 0 {
+		if c < 0 {
+			set_impossible()
+		}
+		return
+	}
+	if count == 1 {
+		const which = sp_of.at(su_at.at(sum))
+		const k = sp_times.at(su_at.at(sum))
+		if c == LEAST || k == LEAST {
+			return
+		}
+		if k > 0 {
+			set_low(which, 0 - down(c, k))
+		}
+		const under = 0 - k
+		if under > 0 {
+			set_high(which, down(c, under))
+		}
+		return
+	}
+	keep_fact(sum)
+}
+
+func keep_fact = (int sum) {
+	if sum == 0 {
+		return
+	}
+	var i = su_at.at(sum)
+	const end = i + su_n.at(sum)
+	if is_always {
+		while i < end; i += 1 {
+			const which = sp_of.at(i)
+			al_sum.push(sum)
+			al_next.push(un_always.at(which))
+			un_always.set(which, al_sum.length - 1)
+		}
+		return
+	}
+	while i < end; i += 1 {
+		const which = sp_of.at(i)
+		note_was(WAS_FACT, which, un_fact.at(which))
+		in_fact.push(sum)
+		in_next.push(un_fact.at(which))
+		un_fact.set(which, in_fact.length - 1)
+	}
+}
+
+/** Get the numbers between which an unknown is from the facts on it. **/
+pub func tighten = (int sum) {
+	const which = only_unknown(sum)
+	if which == 0 || (un_low.at(which) > -LONGEST && un_high.at(which) < LONGEST) || is_always || un_open.at(which) != 0 {
+		return
+	}
+	var at = next_fact(which, 0)
+	var tries = 0
+	while at != 0 && tries < 12; tries += 1 {
+		const fact = fact_sum(at)
+		at = next_fact(which, at)
+		const had = sums_now()
+		// (fact = k * which + rest >= 0)
+		const rest = put_in(fact, which, fixed_sum(0))
+		const one = put_in(fact, which, fixed_sum(1))
+		if rest != 0 && one != 0 {
+			const k = fixed_part(one) - fixed_part(rest)
+			const most = highest(rest)
+			if most != MOST && k == -1 {
+				set_high(which, most)
+			}
+			if most != MOST && k == 1 {
+				set_low(which, 0 - most)
+			}
+		}
+		cut_sums(had)
+	}
+}
+
+/** Know that a is at most b, with `more` between them. **/
+pub func add_at_most = (int a, int b, int more) {
+	add_fact(add_fixed(add_times(b, a, -1), 0 - more))
+}
+
+pub func add_equal = (int a, int b) {
+	add_at_most(a, b, 0)
+	add_at_most(b, a, 0)
+}
+
+/** Know that a sum isn't 0. **/
+pub func add_not_zero = (int sum) {
+	if sum == 0 || is_impossible {
+		return
+	}
+	if is_fixed_sum(sum) {
+		if fixed_part(sum) == 0 {
+			set_impossible()
+		}
+		return
+	}
+	if !settle_not_zero(sum) {
+		note_was(WAS_NOT_ZERO, ne_sum.length, 0)
+		ne_sum.push(sum)
+	}
+}
+
+/** What isn't 0 is at least 1 if it isn't below 0. **/
+func settle_not_zero = (int sum, out bool) {
+	if holds_short(sum) {
+		add_fact(add_fixed(sum, -1))
+		return true
+	}
+	const other = add_times(fixed_sum(0), sum, -1)
+	if holds_short(other) {
+		add_fact(add_fixed(other, -1))
+		return true
+	}
+	return false
+}
+
+pub func facts_now = (out int) => un_kind.length
+
+// ---- Proofs
+
+var steps_left = 0
+
+/** Whether a sum is surely at least 0. **/
+pub func holds = (int sum, out bool) {
+	if is_impossible {
+		return true
+	}
+	if sum == 0 {
+		return false
+	}
+	if lowest(sum) >= 0 {
+		return true
+	}
+	if su_n.at(sum) == 0 {
+		return false
+	}
+	const had = sums_now()
+	steps_left = 600
+	var is_so = search(sum, 7)
+	cut_sums(had)
+	if !is_so && ne_sum.length > 0 {
+		var is_new_ = false
+		var i = ne_sum.length - 1
+		const end = if ne_sum.length > 6 -> ne_sum.length - 6 else -> 0
+		while i >= end; i -= 1 {
+			if settle_not_zero(ne_sum.at(i)) {
+				is_new_ = true
+			}
+		}
+		if is_new_ {
+			const now_had = sums_now()
+			steps_left = 600
+			is_so = is_impossible || lowest(sum) >= 0 || search(sum, 7)
+			cut_sums(now_had)
+		}
+	}
+	return is_so
+}
+
+/** The same, giving up early: for what is only worth knowing. **/
+pub func holds_short = (int sum, out bool) {
+	if is_impossible {
+		return true
+	}
+	if sum == 0 {
+		return false
+	}
+	if lowest(sum) >= 0 {
+		return true
+	}
+	if su_n.at(sum) == 0 {
+		return false
+	}
+	const had = sums_now()
+	steps_left = 40
+	const is_so = search(sum, 4)
+	cut_sums(had)
+	return is_so
+}
+
+/** Whether a sum surely isn't 0. **/
+pub func is_not_zero = (int sum, out bool) {
+	if sum == 0 {
+		return is_impossible
+	}
+	if holds(add_fixed(sum, -1)) || holds(from_fixed(-1, sum)) {
+		return true
+	}
+	var i = 0
+	while i < ne_sum.length; i += 1 {
+		const had = sums_now()
+		const a = add_times(sum, ne_sum.at(i), -1)
+		const b = add_times(sum, ne_sum.at(i), 1)
+		const is_same = (is_fixed_sum(a) && fixed_part(a) == 0) || (is_fixed_sum(b) && fixed_part(b) == 0)
+		cut_sums(had)
+		if is_same {
+			return true
+		}
+	}
+	return false
+}
+
+/** `sum` with a fact taken away as often as it takes to lose the unknown `which`, which is in it `k` times. **/
+func take_fact = (int sum, int fact, int which, int k, out int) {
+	var i = su_at.at(fact)
+	const end = i + su_n.at(fact)
+	while i < end && sp_of.at(i) != which; i += 1 {}
+	if i == end {
+		return 0
+	}
+	const by = sp_times.at(i)
+	if by == 0 || k == 0 || (by > 0) != (k > 0) {
+		return 0
+	}
+	if k % by == 0 {
+		return add_times(sum, fact, 0 - k / by)
+	}
+	if by % k == 0 {
+		return add_times(add_times(fixed_sum(0), sum, by / k), fact, -1)
+	}
+	const size = if by < 0 -> 0 - by else -> by
+	const count = if k < 0 -> 0 - k else -> k
+	return add_times(add_times(fixed_sum(0), sum, size), fact, 0 - count)
+}
+
+func search = (int sum, int deep, out bool) {
+	const count = su_n.at(sum)
+	if count == 0 {
+		return su_c.at(sum) >= 0
+	}
+	if lowest(sum) >= 0 {
+		return true
+	}
+	if deep == 0 || steps_left <= 0 {
+		return false
+	}
+	// The first unknown that something is known of.
+	const from = su_at.at(sum)
+	var i = from
+	while i < from + count && un_fact.at(sp_of.at(i)) == 0 && un_always.at(sp_of.at(i)) == 0; i += 1 {}
+	if i == from + count {
+		return false
+	}
+	const which = sp_of.at(i)
+	const k = sp_times.at(i)
+	var is_in_two = false
+	while true {
+		var at = if is_in_two -> un_always.at(which) else -> un_fact.at(which)
+		while at != 0 {
+			const fact = if is_in_two -> al_sum.at(at) else -> in_fact.at(at)
+			const had = sums_now()
+			const rest = take_fact(sum, fact, which, k)
+			if rest != 0 {
+				steps_left -= 1
+				if search(rest, deep - 1) {
+					return true
+				}
+			}
+			cut_sums(had)
+			if steps_left <= 0 {
+				return false
+			}
+			at = if is_in_two -> al_next.at(at) else -> in_next.at(at)
+		}
+		if is_in_two {
+			break
+		}
+		is_in_two = true
+	}
+	// Or only what it says itself.
+	if count > 1 && !(k < 0 && un_open.at(which) != 0) {
+		const edge = if k > 0 -> un_low.at(which) else -> un_high.at(which)
+		if edge != LEAST && edge != MOST {
+			const rest = put_in(sum, which, fixed_sum(edge))
+			steps_left -= 1
+			return rest != 0 && search(rest, deep - 1)
+		}
+	}
+	return false
+}
+
+/** Put a change to what is known back. The kinds that aren't about facts are the caller's. **/
+pub func undo_fact = (int kind, int at, int was) {
+	switch {
+		case kind == WAS_LOW {
+			un_low.set(at, was)
+		}
+		case kind == WAS_HIGH {
+			un_high.set(at, was)
+		}
+		case kind == WAS_FACT {
+			const top_ = un_fact.at(at)
+			un_fact.set(at, was)
+			in_fact.cut(top_)
+			in_next.cut(top_)
+		}
+		case kind == WAS_NOT_ZERO {
+			ne_sum.cut(at)
+		}
+		case kind == WAS_FALSE {
+			is_impossible = false
+		}
+	}
+}
+
+/** The facts on an unknown, one after the other, from 0; 0 when there are no more. Both kinds. **/
+pub func next_fact = (int which, int after, out int) {
+	if after == 0 {
+		if un_fact.at(which) != 0 {
+			return un_fact.at(which)
+		}
+		return 0 - un_always.at(which)
+	}
+	if after > 0 {
+		return if in_next.at(after) != 0 -> in_next.at(after) else -> 0 - un_always.at(which)
+	}
+	return 0 - al_next.at(0 - after)
+}
+
+pub func fact_sum = (int at, out int) => if at > 0 -> in_fact.at(at) else -> al_sum.at(0 - at)
+
+pub func not_zero_at = (int at, out int) => ne_sum.at(at)
+
+/** A sum in words, for messages. **/
+pub func sum_text = (int sum, out string) {
+	if sum == 0 {
+		return "?".copy()
+	}
+	var to = "\{su_c.at(sum)}"
+	var i = su_at.at(sum)
+	while i < su_at.at(sum) + su_n.at(sum); i += 1 {
+		to += " + \{sp_times.at(i)}*u\{sp_of.at(i)}[\{un_low.at(sp_of.at(i))}..\{un_high.at(sp_of.at(i))}]"
+	}
+	return to
+}

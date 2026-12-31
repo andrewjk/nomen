@@ -1,0 +1,2966 @@
+import System
+
+// Checks that every rule holds (`int i: i >= 0 && i < xs.length`), and that nothing is divided by 0. It goes over a
+// function once, and over a loop until what is taken to be so at its start is so after every turn.
+
+/** The number that each node was worth when it was gone over. **/
+var n_sum = Vec()
+/** For a node that isn't a place itself: one made for it, with what is known of the value. **/
+var n_place = Vec()
+var is_going = true
+/** Only say what can't be shown. **/
+pub var only_lists = false
+pub var unproven_count = 0
+pub var rule_count = 0
+pub var turns_gone = 0
+pub var loop_count = 0
+pub var impossible_count = 0
+
+/** Whether the function being checked has anything to prove. **/
+pub var has_rules_to_prove = false
+
+// Paths that wait to be joined: what they know more than where they started.
+var pa_kind = Vec()
+var pa_at = Vec()
+var pa_value = Wide()
+var path_from = Vec()
+var path_end = Vec()
+const PATH_FACT = 1
+const PATH_LOW = 2
+const PATH_HIGH = 3
+const PATH_VERSION = 4
+const PATH_SHARED = 5
+const PATH_NOT_ZERO = 6
+
+/** The paths out of the loop around here, and to its next turn; and what was known at its start. **/
+var ways_out = Vec()
+var ways_on = Vec()
+var loop_start = 0
+
+// What seems to hold at the start of every turn of the loops around here: p * a + q * b + sum >= 0.
+var gu_p = Vec()
+var gu_p_times = Wide()
+var gu_q = Vec()
+var gu_q_times = Wide()
+var gu_sum = Vec()
+var gu_holds = Vec()
+
+var wrong_tok = Vec()
+var wrong_text = List<string>()
+
+/** For each effect of this function: what its number was at the start. **/
+var effect_was = Vec()
+
+pub func check_proofs = (int inst, int body) {
+	clear_facts()
+	clear_known()
+	clear_products()
+	n_sum.cut(0)
+	n_place.cut(0)
+	n_sum.fill_to(n_kind.length)
+	n_place.fill_to(n_kind.length)
+	pa_kind.cut(0)
+	pa_at.cut(0)
+	pa_value.cut(0)
+	path_from.cut(0)
+	path_end.cut(0)
+	ways_out.cut(0)
+	ways_on.cut(0)
+	cut_guesses(0)
+	cut_given(0)
+	is_first_turn = false
+	wrong_tok.cut(0)
+	wrong_text.clear()
+	effect_was.cut(0)
+	is_live.cut(0)
+	is_live.fill_to(l_name.length)
+	is_going = true
+	now_inst = inst
+	returns_rule = true
+	const owner = fi_owner.at(inst)
+	const params = fi_params.at(inst)
+	const count = fi_count.at(inst)
+	var i = 0
+	while i < count; i += 1 {
+		is_live.set(i, 1)
+	}
+	const is_init = d_name.at(fi_decl.at(inst)) == K_init && owner != 0 && count > 0
+	if is_init {
+		raw_self = local_place(0)
+		const from = ty_first.at(owner)
+		i = 0
+		while i < ty_count.at(owner); i += 1 {
+			// (Those with a value of their own have it already.)
+			const field = f_decl.at(from + i)
+			if field > 0 && fd_value.at(field) >= 0 && is_counted(f_type.at(from + i)) {
+				const at = fd_value.at(field)
+				if kind_of(at) == T_INT && begins(at + 1) {
+					set_number(part_place(raw_self, f_name.at(from + i), f_type.at(from + i)), fixed_sum(consts.at(value_of(at))))
+				}
+			}
+		}
+	}
+	names_params = true
+	i = 0
+	while i < count; i += 1 {
+		const rule = rule_of_param(inst, i)
+		if rule > 0 {
+			assume_rule(rule, true)
+		}
+	}
+	read_out(inst)
+	i = 0
+	while i < eff_count.at(inst); i += 1 {
+		effect_was.push(rule_sum(effects_.at(eff_from.at(inst) + i * 4)))
+	}
+	names_params = false
+	const nothing = value_of_node(body)
+	if is_going {
+		check_leaving(n_tok.at(body))
+	}
+	i = 0
+	while i < wrong_tok.length; i += 1 {
+		if only_lists {
+			unproven_count += 1
+			Console.write_line("Unproven \{position_text(wrong_tok.at(i))}: \{wrong_text.at_or_panic(i)}")
+			continue
+		}
+		error_tok(wrong_tok.at(i), wrong_text.at_or_panic(i))
+	}
+}
+
+var returns_rule = true
+
+func say_wrong = (int tok, mv string message) {
+	if !wrong_tok.has(tok) {
+		wrong_tok.push(tok)
+		wrong_text.push(mv message)
+	}
+}
+
+/** Report a rule that doesn't hold, or that nothing shows to hold. **/
+func say_unproven = (int tok, string what, int name, int rule, bool is_surely_not) {
+	if only_lists {
+		say_wrong(tok, "\{what} \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: \{name_text(name)}: \{rule_text(rule)}")
+		return
+	}
+	say_wrong(tok, "\{what} \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: \{name_text(name)}")
+}
+
+func sum_at = (int n, out int) => if n >= 0 && n < n_sum.length -> n_sum.at(n) else -> 0
+
+// ---- Paths
+
+func keep_way = (int from, out int) {
+	path_from.push(pa_kind.length)
+	var i = from
+	while i < un_kind.length; i += 1 {
+		const kind = un_kind.at(i)
+		const at = un_at.at(i)
+		switch {
+			case kind == WAS_LOW {
+				keep_part(PATH_LOW, at, un_low.at(at))
+			}
+			case kind == WAS_HIGH {
+				keep_part(PATH_HIGH, at, un_high.at(at))
+			}
+			case kind == WAS_FACT {
+				// (Each fact is in the list of each of its unknowns.)
+				const sum = fact_put_at(i)
+				if pa_kind.length == path_from.top() || pa_kind.top() != PATH_FACT || pa_at.top() != sum {
+					keep_part(PATH_FACT, sum, 0)
+				}
+			}
+			case kind == WAS_VERSION {
+				keep_part(PATH_VERSION, at, pl_version.at(at))
+			}
+			case kind == WAS_SHARED {
+				keep_part(PATH_SHARED, 0, shared_version)
+			}
+			case kind == WAS_NOT_ZERO {
+				keep_part(PATH_NOT_ZERO, not_zero_at(at), 0)
+			}
+		}
+	}
+	path_end.push(pa_kind.length)
+	return path_from.length - 1
+}
+
+func keep_part = (int kind, int at, int value) {
+	pa_kind.push(kind)
+	pa_at.push(at)
+	pa_value.push(value)
+}
+
+func is_kept_way = (Vec list, int from, out bool) => list.length > 0 && list.top() >= from
+
+/** The paths from one on are done with, unless a list still has one of them. **/
+func cut_ways = (int to) {
+	const is_used = is_kept_way(ways_out, to) || is_kept_way(ways_on, to) || is_kept_way(arms, to)
+	if path_from.length > to && !is_used {
+		const from = path_from.at(to)
+		pa_kind.cut(from)
+		pa_at.cut(from)
+		pa_value.cut(from)
+		path_from.cut(to)
+		path_end.cut(to)
+	}
+}
+
+/** Know what is known on a path, on top of where it started. **/
+func go_way = (int path) {
+	var i = path_from.at(path)
+	const end = path_end.at(path)
+	while i < end; i += 1 {
+		const kind = pa_kind.at(i)
+		const at = pa_at.at(i)
+		switch {
+			case kind == PATH_FACT {
+				add_fact(at)
+			}
+			case kind == PATH_LOW {
+				add_low(at, pa_value.at(i))
+			}
+			case kind == PATH_HIGH {
+				add_high(at, pa_value.at(i))
+			}
+			case kind == PATH_VERSION {
+				if pl_version.at(at) != pa_value.at(i) {
+					set_version(at, pa_value.at(i))
+				}
+			}
+			case kind == PATH_SHARED {
+				if shared_version != pa_value.at(i) {
+					set_shared(pa_value.at(i))
+				}
+			}
+			case kind == PATH_NOT_ZERO {
+				add_not_zero(at)
+			}
+		}
+	}
+}
+
+/** Keep the way here from `from`, if there is one, on a list; and go back. **/
+func end_way = (ref Vec list, int from) {
+	if is_going && !is_impossible {
+		list.push(keep_way(from))
+	}
+	undo_to(from)
+	is_going = true
+}
+
+var joined = Vec()
+/** For each changed place on each path: its number, and between which it is. **/
+var jo_sum = Vec()
+var jo_version = Vec()
+var jo_low = Wide()
+var jo_high = Wide()
+/** Facts that may hold after paths come together, and the path each is from. **/
+var may_hold = Vec()
+var may_from = Vec()
+/** Unknowns that stand for whatever a place had on each path. **/
+var jo_unknown = Vec()
+
+/** Go on from where the paths on a list above `base` join_ways, and take them off. **/
+func join_ways = (ref Vec list, int base) {
+	const count = list.length - base
+	if count == 0 {
+		is_going = false
+		return
+	}
+	is_going = true
+	const first_path = list.at(base)
+	if count == 1 {
+		go_way(first_path)
+		list.cut(base)
+		cut_ways(first_path)
+		return
+	}
+	joined.cut(0)
+	var is_shared_changed = false
+	var i = base
+	while i < list.length; i += 1 {
+		var at = path_from.at(list.at(i))
+		const end = path_end.at(list.at(i))
+		while at < end; at += 1 {
+			if pa_kind.at(at) == PATH_VERSION && !joined.has(pa_at.at(at)) {
+				joined.push(pa_at.at(at))
+			}
+			is_shared_changed = is_shared_changed || pa_kind.at(at) == PATH_SHARED
+		}
+	}
+	sort_places()
+	const from = facts_now()
+	jo_sum.cut(0)
+	jo_version.cut(0)
+	jo_low.cut(0)
+	jo_high.cut(0)
+	i = base
+	while i < list.length && joined.length > 0; i += 1 {
+		go_way(list.at(i))
+		var k = 0
+		while k < joined.length; k += 1 {
+			const place = joined.at(k)
+			const sum = read_number(place)
+			jo_sum.push(sum)
+			jo_version.push(pl_version.at(place))
+			jo_low.push(if sum == 0 -> 0 else -> lowest(sum))
+			jo_high.push(if sum == 0 -> 0 else -> highest(sum))
+		}
+		undo_to(from)
+	}
+	if is_shared_changed {
+		set_shared(new_version())
+	}
+	jo_unknown.cut(0)
+	const places = joined.length
+	var k = 0
+	while k < places; k += 1 {
+		const place = joined.at(k)
+		const sum = jo_sum.at(k)
+		var is_one = true
+		var is_same = true
+		var low = jo_low.at(k)
+		var high = jo_high.at(k)
+		i = 1
+		while i < count; i += 1 {
+			const at = i * places + k
+			is_one = is_one && jo_version.at(at) == jo_version.at(k)
+			is_same = is_same && same_sum(jo_sum.at(at), sum)
+			low = if jo_low.at(at) < low -> jo_low.at(at) else -> low
+			high = if jo_high.at(at) > high -> jo_high.at(at) else -> high
+		}
+		if is_one {
+			if pl_version.at(place) != jo_version.at(k) {
+				set_version(place, jo_version.at(k))
+			}
+			jo_unknown.push(0)
+			continue
+		}
+		if sum != 0 && is_same {
+			set_version(place, new_version())
+			add_value(place, last_version, sum)
+			jo_unknown.push(0)
+			continue
+		}
+		set_version(place, new_version())
+		if sum == 0 {
+			jo_unknown.push(0)
+			continue
+		}
+		const both = read_number(place)
+		const which = only_unknown(both)
+		if which != 0 {
+			add_low(which, low)
+			if high != MOST {
+				add_high(which, high)
+			}
+		}
+		jo_unknown.push(which)
+	}
+	guess_joined(ref list, base, places)
+	keep_what_holds(ref list, base, places)
+	list.cut(base)
+	cut_ways(first_path)
+}
+
+/** Those that a place is in come before it. **/
+func sort_places = () {
+	var i = 1
+	while i < joined.length; i += 1 {
+		const place = joined.at(i)
+		var k = i
+		while k > 0 && joined.at(k - 1) > place; k -= 1 {
+			joined.set(k, joined.at(k - 1))
+		}
+		joined.set(k, place)
+	}
+}
+
+func may_be_so = (int sum, int path) {
+	if sum != 0 && !is_fixed_sum(sum) && may_hold.length < 48 {
+		may_hold.push(sum)
+		may_from.push(path)
+	}
+}
+
+/** Put facts on `may_hold` that could be so on every path. **/
+func guess_joined = (ref Vec list, int base, int places) {
+	may_hold.cut(0)
+	may_from.cut(0)
+	const count = list.length - base
+	// What the shortest path knows.
+	var i = base
+	var best = base
+	while i < list.length; i += 1 {
+		const id = list.at(i)
+		if path_end.at(id) - path_from.at(id) < path_end.at(list.at(best)) - path_from.at(list.at(best)) {
+			best = i
+		}
+	}
+	var at = path_from.at(list.at(best))
+	const end = path_end.at(list.at(best))
+	while at < end && may_hold.length < 12; at += 1 {
+		const kind = pa_kind.at(at)
+		if kind == PATH_FACT {
+			may_be_so(pa_at.at(at), best - base)
+		}
+		if kind == PATH_LOW {
+			may_be_so(add_fixed(sum_of(pa_at.at(at)), 0 - pa_value.at(at)), best - base)
+		}
+		if kind == PATH_HIGH {
+			may_be_so(from_fixed(pa_value.at(at), sum_of(pa_at.at(at))), best - base)
+		}
+	}
+	const from = facts_now()
+	var k = 0
+	while k < places; k += 1 {
+		const which = jo_unknown.at(k)
+		if which == 0 {
+			continue
+		}
+		i = 0
+		while i < count; i += 1 {
+			const sum = jo_sum.at(i * places + k)
+			if is_fixed_sum(sum) {
+				continue
+			}
+			may_be_so(add_times(sum_of(which), sum, -1), i)
+			may_be_so(add_times(sum, sum_of(which), -1), i)
+			const inner = only_unknown(sum)
+			if inner == 0 {
+				continue
+			}
+			go_way(list.at(base + i))
+			var fact = next_fact(inner, 0)
+			var tries = 0
+			while fact != 0 && tries < 8; tries += 1 {
+				may_be_so(put_in(fact_sum(fact), inner, add_fixed(sum_of(which), 0 - fixed_part(sum))), i)
+				fact = next_fact(inner, fact)
+			}
+			undo_to(from)
+		}
+		var other = 0
+		while other < places && places <= 5; other += 1 {
+			if other != k && jo_unknown.at(other) != 0 {
+				may_be_so(add_times(sum_of(jo_unknown.at(other)), sum_of(which), -1), -1)
+			}
+		}
+	}
+	// What the loops around here count on.
+	var guess = 0
+	while guess < gu_p.length; guess += 1 {
+		if gu_holds.at(guess) != 0 && (joined.has(gu_p.at(guess)) || joined.has(gu_q.at(guess))) {
+			may_be_so(guess_sum(guess), -1)
+		}
+	}
+}
+
+/** Know those of `may_hold` that are so on every path. **/
+func keep_what_holds = (ref Vec list, int base, int places) {
+	const from = facts_now()
+	const count = list.length - base
+	var i = 0
+	while i < count; i += 1 {
+		var is_there = false
+		var k = 0
+		while k < may_hold.length; k += 1 {
+			if may_hold.at(k) == 0 || may_from.at(k) == i {
+				continue
+			}
+			if !is_there {
+				go_way(list.at(base + i))
+				is_there = true
+			}
+			var sum = may_hold.at(k)
+			var place = 0
+			while place < places && sum != 0; place += 1 {
+				if jo_unknown.at(place) != 0 {
+					sum = put_in(sum, jo_unknown.at(place), jo_sum.at(i * places + place))
+				}
+			}
+			if !holds_short(sum) {
+				may_hold.set(k, 0)
+			}
+		}
+		undo_to(from)
+	}
+	i = 0
+	while i < may_hold.length; i += 1 {
+		if may_hold.at(i) != 0 && !holds_short(may_hold.at(i)) {
+			add_fact(may_hold.at(i))
+		}
+	}
+}
+
+// ---- Values and places
+
+/** The place that a node names, or 0. **/
+func place_at = (int n, out int) {
+	match n_kind.at(n) {
+		case N_NAME {
+			return switch {
+				case n_x.at(n) == R_LOCAL -> local_place(n_d.at(n))
+				case n_x.at(n) == R_GLOBAL -> place_of_global(n_d.at(n))
+				case _ -> 0
+			}
+		}
+		case N_FIELD {
+			const parent = value_place(n_a.at(n))
+			return if parent == 0 -> 0 else -> part_place(parent, n_b.at(n), n_type.at(n))
+		}
+		case N_AS {
+			const how = n_x.at(n)
+			if how == AS_INSIDE {
+				const parent = value_place(n_a.at(n))
+				return if parent == 0 -> 0 else -> part_place(parent, K_value_, n_type.at(n))
+			}
+			return if how == AS_NUMBER || how == AS_TRAIT || how == AS_TAG || how == AS_FAIL -> 0 else -> value_place(n_a.at(n))
+		}
+		case N_IN, N_MV {
+			return value_place(n_a.at(n))
+		}
+		case N_CALL {
+			return item_place(n)
+		}
+		case _ {
+			return 0
+		}
+	}
+}
+
+/** The place of an element whose index is certain (`grid.at(0)`), or 0. **/
+func item_place = (int n, out int) {
+	const inst = n_d.at(n)
+	if n_x.at(n) != C_FUNC || fi_lends.at(inst) == 0 || fi_owner.at(inst) == 0 || is_counted(n_type.at(n)) {
+		return 0
+	}
+	const decl = fi_decl.at(inst)
+	const first = args.at(n_b.at(n))
+	if (d_flags.at(decl) & DF_LIBRARY) == 0 || first < 0 || !(is_array(fi_owner.at(inst)) || is_list(fi_owner.at(inst))) {
+		return 0
+	}
+	const name = d_name.at(decl)
+	var index = 0
+	switch {
+		case name == K_at {
+			index = sum_at(args.at(n_b.at(n) + 1))
+		}
+		case name == name_of("first") {
+			index = fixed_sum(0)
+		}
+		case name == name_of("at_end") {
+			const whole = value_place(first)
+			index = add_fixed(read_number(part_place(whole, K_length, TY_INT)), -1)
+		}
+	}
+	const which = only_unknown(index)
+	if which == 0 && (!is_fixed_sum(index) || fixed_part(index) < 0 || fixed_part(index) >= CERTAIN_ITEMS) || which != 0 && fixed_part(index) != 0 {
+		return 0
+	}
+	const parent = value_place(first)
+	const item = if which != 0 -> CERTAIN_ITEMS + which else -> fixed_part(index)
+	return if parent == 0 -> 0 else -> part_place(parent, FIRST_ITEM - item, n_type.at(n))
+}
+
+/** Elements after so many are only known by the unknown that says which. **/
+const CERTAIN_ITEMS = 64
+var list_decl = -1
+
+func is_list = (int type_, out bool) {
+	if list_decl < 0 {
+		list_decl = find_name(d_file.at(main_decl), name_of("List"))
+	}
+	return ty_kind.at(type_) == TK_STRUCT && ty_a.at(type_) == list_decl
+}
+
+/** The place of a node's value: what it names, or one made for it. **/
+pub func value_place = (int n, out int) {
+	if n < 0 {
+		return 0
+	}
+	const found = place_at(n)
+	if found != 0 {
+		return found
+	}
+	n_place.fill_to(n + 1)
+	if n_place.at(n) == 0 {
+		make_place(n)
+	}
+	return n_place.at(n)
+}
+
+/** Make a place for a new value, with what is known of it. **/
+func make_place = (int n) {
+	const was = is_fresh
+	is_fresh = true
+	fill_place(n)
+	is_fresh = was
+}
+
+func fill_place = (int n) {
+	const type_ = n_type.at(n)
+	const made = new_root(type_, !is_new(n) && n_kind.at(n) != N_STR)
+	n_place.fill_to(n + 1)
+	n_place.set(n, made)
+	match n_kind.at(n) {
+		case N_ARRAY {
+			var count = 0
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				count += 1
+			}
+			set_number(part_place(made, K_length, TY_INT), fixed_sum(count))
+			i = n_a.at(n)
+			count = 0
+			while i >= 0 && is_array(arg_of(not_null(type_), 0)); i = n_next.at(i) {
+				put_value(part_place(made, FIRST_ITEM - count, n_type.at(n_a.at(i))), n_a.at(i))
+				count += 1
+			}
+		}
+		case N_ZEROS {
+			set_number(part_place(made, K_length, TY_INT), sum_at(n_a.at(n)))
+		}
+		case N_STR {
+			set_number(part_place(made, K_length, TY_INT), fixed_sum(string_text(n_tok.at(n)).length))
+		}
+		case N_INTERP {
+			// (At least what is there for sure; a number has a digit.)
+			var least = 0
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				if n_a.at(i) < 0 {
+					least += string_text(n_tok.at(i)).length
+				} else {
+					if n_type.at(n_a.at(i)) == TY_INT {
+						least += 1
+					}
+				}
+			}
+			add_low(only_unknown(read_number(part_place(made, K_length, TY_INT))), least)
+		}
+		case N_BINARY {
+			const size = add_times(length_of_place(value_place(n_a.at(n))), length_of_place(value_place(n_b.at(n))), 1)
+			if type_ == TY_STRING && size != 0 {
+				set_number(part_place(made, K_length, TY_INT), size)
+			}
+		}
+		case N_CALL {
+			if n_x.at(n) == C_MAKE && ty_kind.at(type_) == TK_STRUCT {
+				const from = ty_first.at(type_)
+				var i = 0
+				while i < n_c.at(n) && i < ty_count.at(type_); i += 1 {
+					const arg = args.at(n_b.at(n) + i)
+					if arg >= 0 {
+						put_value(part_place(made, f_name.at(from + i), f_type.at(from + i)), arg)
+					}
+				}
+			}
+			if n_x.at(n) == C_FUNC {
+				start_result(n, made)
+			}
+			if n_x.at(n) == C_COPY {
+				copy_known(value_place(args.at(n_b.at(n))), made)
+			}
+		}
+		case _ {}
+	}
+}
+
+/** What is known of what a function gives, from its type and its name. **/
+func start_result = (int n, int made) {
+	const inst = n_d.at(n)
+	const decl = fi_decl.at(inst)
+	const type_ = not_null(n_type.at(n))
+	if inst < fi_dims.length && fi_dims.at(inst) != 0 {
+		set_dims(made, fi_dims.at(inst), fi_cx.at(inst))
+	}
+	if (d_flags.at(decl) & DF_LIBRARY) == 0 || n_c.at(n) == 0 || args.at(n_b.at(n)) < 0 {
+		return
+	}
+	const name = d_name.at(decl)
+	if is_array(type_) && is_array(fi_owner.at(inst)) && fi_lends.at(inst) == 0 {
+		start_array(n, name, made)
+	}
+	if fi_lends.at(inst) != 0 && is_array(type_) && is_array(fi_owner.at(inst)) {
+		const whole = value_place(args.at(n_b.at(n)))
+		if whole != 0 {
+			set_item_dims(made, whole)
+		}
+	}
+	if d_name.at(decl) == name_of("fast_range") {
+		const size = add_times(sum_at(args.at(n_b.at(n) + 1)), sum_at(args.at(n_b.at(n))), -1)
+		if holds(size) {
+			set_number(part_place(made, K_length, TY_INT), size)
+		}
+	}
+	if d_name.at(decl) == name_of("slice") && n_c.at(n) == 3 && has_length(type_) {
+		const size = add_times(sum_at(args.at(n_b.at(n) + 2)), sum_at(args.at(n_b.at(n) + 1)), -1)
+		if size != 0 {
+			set_number(part_place(made, K_length, TY_INT), size)
+		}
+	}
+}
+
+/** What is known of the rows of an array made from another. **/
+func start_array = (int n, int name, int made) {
+	const first = args.at(n_b.at(n))
+	const second = if n_c.at(n) > 1 -> args.at(n_b.at(n) + 1) else -> -1
+	switch {
+		case name == K_copy {
+			copy_known(value_place(first), made)
+		}
+		case name == name_of("with") && second >= 0 && is_array(n_type.at(first)) {
+			fill_items(made, value_place(first), sum_at(second), 0)
+		}
+		case name == K_add && second >= 0 {
+			const one = value_place(first)
+			const two = value_place(second)
+			const count = length_of_place(one)
+			const more = length_of_place(two)
+			copy_items(one, made, 0)
+			if is_fixed_sum(count) {
+				copy_items(two, made, fixed_part(count))
+			}
+			const size = add_times(count, more, 1)
+			if size != 0 {
+				set_number(part_place(made, K_length, TY_INT), size)
+			}
+		}
+		case name == name_of("mul") && second >= 0 {
+			const one = value_place(first)
+			const count = length_of_place(one)
+			const often = sum_at(second)
+			if is_fixed_sum(count) && is_fixed_sum(often) && fixed_part(often) >= 0 && fixed_part(often) <= CERTAIN_ITEMS && fixed_part(count) <= CERTAIN_ITEMS {
+				var i = 0
+				while i < fixed_part(often); i += 1 {
+					copy_items(one, made, i * fixed_part(count))
+				}
+				set_number(part_place(made, K_length, TY_INT), fixed_sum(fixed_part(often) * fixed_part(count)))
+			}
+		}
+	}
+}
+
+func length_of_place = (int place, out int) => if place == 0 -> 0 else -> read_number(part_place(place, K_length, TY_INT))
+
+func fill_items = (int made, int from, int count, int first) {
+	if from == 0 || !is_fixed_sum(count) || fixed_part(count) > CERTAIN_ITEMS {
+		return
+	}
+	var i = 0
+	while i < fixed_part(count); i += 1 {
+		const item = part_place(made, FIRST_ITEM - first - i, pl_type.at(from))
+		set_version(item, new_version())
+		copy_known(from, item)
+	}
+}
+
+/** Put the rows of one array in another, from `at` on. **/
+func copy_items = (int from, int to, int at) {
+	if from == 0 {
+		return
+	}
+	var part = pl_child.at(from)
+	while part != 0; part = pl_next.at(part) {
+		const index = FIRST_ITEM - pl_name.at(part)
+		if pl_name.at(part) < 0 && index < CERTAIN_ITEMS && index + at < CERTAIN_ITEMS && pl_child.at(part) != 0 {
+			const item = part_place(to, FIRST_ITEM - index - at, pl_type.at(part))
+			set_version(item, new_version())
+			copy_known(part, item)
+		}
+	}
+}
+
+/** Know of one place what is known of another: its number, and those in it. **/
+func copy_known = (int from, int to) {
+	if from == 0 || from == to {
+		return
+	}
+	if is_counted(pl_type.at(from)) {
+		set_number(to, read_number(from))
+		return
+	}
+	const type_ = not_null(pl_type.at(from))
+	if has_length(type_) || (ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 && find_field(type_, K_length) != 0) {
+		const length = read_number(part_place(from, K_length, TY_INT))
+	}
+	var i = pl_child.at(from)
+	while i != 0; i = pl_next.at(i) {
+		if is_counted(pl_type.at(i)) {
+			if value_now(i) != 0 {
+				set_number(part_place(to, pl_name.at(i), pl_type.at(i)), read_number(i))
+			}
+			continue
+		}
+		if pl_child.at(i) != 0 || is_ruled(not_null(pl_type.at(i))) || pl_dims.at(i) != 0 {
+			const inner = part_place(to, pl_name.at(i), pl_type.at(i))
+			set_version(inner, new_version())
+			copy_known(i, inner)
+		}
+	}
+}
+
+/** Give a place the value of a node that was gone over. **/
+func put_value = (int place, int n) {
+	if is_counted(pl_type.at(place)) {
+		var plain = n
+		while n_kind.at(plain) == N_AS && n_x.at(plain) == AS_SOME {
+			plain = n_a.at(plain)
+		}
+		const sum = sum_at(n)
+		if n_type.at(plain) == TY_BOOL && n_kind.at(plain) != N_NAME && n_kind.at(plain) != N_FIELD && sum != 0 {
+			keep_condition(sum, plain)
+		}
+		set_number(place, sum)
+		note_given(place, sum)
+		return
+	}
+	const from = value_place(n)
+	if from == place {
+		return
+	}
+	const was = is_fresh
+	if from == 0 || !is_in_place(from, place) && !is_shared_place(place) {
+		forget_value(place)
+		is_fresh = true
+		copy_known(from, place)
+		is_fresh = was
+		return
+	}
+	// (`list = list.next`: what it is taken from goes, or what it shares with others.)
+	const between = new_root(pl_type.at(place), false)
+	copy_known(from, between)
+	forget_value(place)
+	is_fresh = true
+	copy_known(between, place)
+	is_fresh = was
+}
+
+func is_in_place = (int part, int whole, out bool) {
+	var i = part
+	while i != 0; i = pl_parent.at(i) {
+		if i == whole {
+			return true
+		}
+	}
+	return false
+}
+
+/** Take a condition to be true (or false) from here on. **/
+func take_as = (int n, bool truth) {
+	match n_kind.at(n) {
+		case N_NOT {
+			take_as(n_a.at(n), !truth)
+		}
+		case N_AND, N_OR {
+			if (n_kind.at(n) == N_AND) == truth {
+				take_as(n_a.at(n), truth)
+				take_as(n_b.at(n), truth)
+			}
+		}
+		case N_AS {
+			if n_x.at(n) != AS_NUMBER && n_x.at(n) != AS_TAG {
+				take_as(n_a.at(n), truth)
+			}
+		}
+		case N_IN {
+			take_as(n_a.at(n), truth)
+		}
+		case N_BOOL {
+			if (n_v.at(n) != 0) != truth {
+				set_impossible()
+			}
+		}
+		case N_BINARY {
+			const a = n_a.at(n)
+			const b = n_b.at(n)
+			const op = n_x.at(n)
+			if n_d.at(n) == 1 || !is_compare(op) || !is_counted(n_type.at(a)) || !is_counted(n_type.at(b)) {
+				return
+			}
+			if is_nullable(n_type.at(a)) && is_nullable(n_type.at(b)) && !is_there(a) && !is_there(b) {
+				return
+			}
+			if is_float(not_null(n_type.at(a))) && !truth {
+				// (A NaN makes every comparison false.)
+				return
+			}
+			assume_compare(op, sum_at(a), sum_at(b), truth)
+		}
+		case N_NAME, N_FIELD {
+			const place = place_at(n)
+			if place == 0 {
+				return
+			}
+			const sum = sum_at(n)
+			const condition = kept_condition(sum)
+			add_fact(if truth -> add_fixed(sum, -1) else -> from_fixed(0, sum))
+			if condition >= 0 {
+				take_as(condition, truth)
+			}
+		}
+		case N_CALL {
+			const sum = sum_at(n)
+			add_fact(if truth -> add_fixed(sum, -1) else -> from_fixed(0, sum))
+		}
+		case _ {}
+	}
+}
+
+/** Whether a nullable value is surely not null, from how it is made. **/
+func is_there = (int n, out bool) => n_kind.at(n) == N_AS && n_x.at(n) == AS_SOME
+
+// ---- Rules that have to hold
+
+/** Check the rules of a called function on what it is given. **/
+func check_given = (int n, int inst, int first, int from) {
+	const params = fi_params.at(inst)
+	const count = fi_count.at(inst)
+	var has_any = false
+	var i = 0
+	while i < count; i += 1 {
+		has_any = has_any || p_rule.at(params + i) != 0
+	}
+	if !has_any {
+		return
+	}
+	const had = name_args(n, inst, first)
+	i = from
+	while i < count; i += 1 {
+		const rule = rule_of_param(inst, i)
+		const arg = args.at(first + i)
+		if rule <= 0 || arg < 0 || n_kind.at(arg) == N_NULL {
+			continue
+		}
+		rule_count += 1
+		if is_impossible {
+			impossible_count += 1
+		}
+		if !rule_holds(rule, true) {
+			say_unproven(if p_name.at(params + i) == K_self -> n_tok.at(n) else -> n_tok.at(arg), "Parameter constraint", p_name.at(params + i), rule, rule_holds(rule, false))
+		}
+	}
+	end_env(had)
+}
+
+func name_args = (int n, int inst, int first, out int) {
+	const had = start_env()
+	const params = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		const arg = args.at(first + i)
+		name_value(p_name.at(params + i), arg, sum_at(arg), if arg < 0 || is_counted(p_type.at(params + i)) -> 0 else -> -1)
+	}
+	return had
+}
+
+/** Check the rules on a place that changed, and on what it is in. **/
+func check_around = (int place, int tok) {
+	const was = is_doubted
+	is_doubted = true
+	const owner = pl_owner.at(place)
+	if owner != 0 && pl_parent.at(place) == 0 {
+		const rule = if owner > 0 -> rule_of_local(owner - 1) else -> rule_of_global(0 - owner)
+		if rule > 0 {
+			const had = start_env()
+			name_value(pl_name.at(place), -1, 0, place)
+			names_params = owner > 0
+			if !rule_holds(rule, true) {
+				say_unproven(tok, "Constraint", pl_name.at(place), rule, rule_holds(rule, false))
+			}
+			names_params = false
+			end_env(had)
+		}
+	}
+	var part = place
+	while pl_parent.at(part) != 0 {
+		const object = pl_parent.at(part)
+		const type_ = not_null(pl_type.at(object))
+		if object != raw_self && is_ruled(type_) && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 {
+			prove_fields(object, type_, pl_name.at(part), tok)
+		}
+		part = object
+	}
+	is_doubted = was
+}
+
+/** Check the rules on a struct's fields that say something of one of them (or all, for 0). **/
+func prove_fields = (int object, int type_, int name, int tok) {
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const field = ty_first.at(type_) + i
+		const rule = rule_of_field(field, type_)
+		if rule > 0 && (name == 0 || f_name.at(field) == name || rule_names(rule, name)) {
+			const had = start_env()
+			name_value(K_self, -1, 0, object)
+			if !rule_holds(rule, true) {
+				say_unproven(tok, "Constraint", f_name.at(field), rule, rule_holds(rule, false))
+			}
+			end_env(had)
+		}
+	}
+}
+
+/** The function ends here: check what it says of its result, and of what it changes. **/
+func check_leaving = (int tok) {
+	if !returns_rule {
+		return
+	}
+	if raw_self != 0 {
+		const type_ = pl_type.at(raw_self)
+		if is_ruled(type_) {
+			const was = is_doubted
+			is_doubted = true
+			prove_fields(raw_self, type_, 0, tok)
+			is_doubted = was
+		}
+	}
+	names_params = true
+	var i = 0
+	while i < eff_count.at(now_inst); i += 1 {
+		const at = eff_from.at(now_inst) + i * 4
+		const now_sum = rule_sum(effects_.at(at))
+		const op = effects_.at(at + 1)
+		const amount = rule_sum(effects_.at(at + 2))
+		const was = effect_was.at(i)
+		const is_met = switch {
+			case op == T_SET -> compare_holds(T_EQ, now_sum, amount, true)
+			case op == T_ADD_SET -> holds(add_times(add_times(now_sum, was, -1), amount, -1))
+			case _ -> holds(add_times(add_times(now_sum, was, -1), amount, 1))
+		}
+		if !is_met {
+			say_wrong(tok, "Length effect not met: '\{text_between(start_of(effects_.at(at + 3)), start_of(effects_.at(at + 3) + 5))}' isn't so on every path")
+		}
+	}
+	names_params = false
+}
+
+func check_result = (int n) {
+	const value = n_a.at(n)
+	const rule = if returns_rule -> out_read.at(now_inst) else -> -1
+	if rule > 0 && value >= 0 {
+		var plain = value
+		while n_kind.at(plain) == N_AS && (n_x.at(plain) == AS_SOME || n_x.at(plain) == AS_OK) {
+			plain = n_a.at(plain)
+		}
+		if n_kind.at(plain) != N_NULL && !(n_kind.at(plain) == N_AS && n_x.at(plain) == AS_FAIL) {
+			const had = start_env()
+			name_value(K_out, plain, sum_at(plain), if is_counted(n_type.at(plain)) -> 0 else -> -1)
+			names_params = true
+			if !rule_holds(rule, true) {
+				say_unproven(n_tok.at(plain), "Return constraint", K_out, rule, rule_holds(rule, false))
+			}
+			names_params = false
+			end_env(had)
+		}
+	}
+	check_leaving(n_tok.at(n))
+}
+
+// ---- Calls
+
+/** Fields that no call changes unless it says so. **/
+var kept_place = Vec()
+var kept_sum = Vec()
+
+/** What a call may change of an argument it has by `ref`. **/
+func change_given = (int n, int inst, int i, int first) {
+	const arg = args.at(first + i)
+	const place = value_place(arg)
+	if place == 0 {
+		return
+	}
+	const params = fi_params.at(inst)
+	const fields = if inst == 0 -> 0 else -> p_fields.at(params + i)
+	const name = if inst == 0 -> 0 else -> p_name.at(params + i)
+	const type_ = not_null(pl_type.at(place))
+	const from = kept_place.length
+	if fields != 0 {
+		var k = fields + 1
+		while k < value_of(fields); k += 1 {
+			if kind_of(k) == T_NAME {
+				const field = find_field(type_, value_of(k))
+				if field != 0 {
+					forget_value(part_place(place, value_of(k), f_type.at(field)))
+				}
+			}
+		}
+		var part = pl_child.at(place)
+		while part != 0; part = pl_next.at(part) {
+			if pl_name.at(part) < 0 {
+				forget_value(part)
+			}
+		}
+	} else {
+		if type_ == TY_STRING && name == K_self {
+			// (Only its characters change.)
+			kept_place.push(part_place(place, K_length, TY_INT))
+			kept_sum.push(read_number(kept_place.top()))
+		}
+		if ty_kind.at(type_) == TK_STRUCT && inst != 0 {
+			var part = pl_child.at(place)
+			while part != 0; part = pl_next.at(part) {
+				const field = find_field(type_, pl_name.at(part))
+				if field != 0 && f_decl.at(field) > 0 && (fd_flags.at(f_decl.at(field)) & (DF_CONST | DF_READONLY)) != 0 && is_counted(pl_type.at(part)) {
+					kept_place.push(part)
+					kept_sum.push(read_number(part))
+				}
+			}
+		}
+		forget_value(place)
+		while kept_place.length > from {
+			const part = kept_place.pop()
+			set_number(part, kept_sum.pop())
+		}
+	}
+}
+
+var old_sum = Vec()
+
+/** What is so after a call: what it says it changes, and of its result. **/
+func after_call = (int n, int inst, int first, int from, out int) {
+	read_out(inst)
+	const effects = eff_count.at(inst)
+	const rule = out_read.at(inst)
+	const params = fi_params.at(inst)
+	const count = fi_count.at(inst)
+	var has_ref = false
+	var i = from
+	while i < count; i += 1 {
+		has_ref = has_ref || (p_how.at(params + i) == BY_REF && args.at(first + i) >= 0)
+	}
+	const type_ = n_type.at(n)
+	const had_old = old_sum.length
+	const needs_names = effects > 0 || rule > 0
+	var had = 0
+	if needs_names {
+		had = name_args(n, inst, first)
+	}
+	i = 0
+	while i < effects; i += 1 {
+		const at = eff_from.at(inst) + i * 4
+		const target = rule_sum(effects_.at(at))
+		const amount = rule_sum(effects_.at(at + 2))
+		old_sum.push(target)
+		old_sum.push(amount)
+	}
+	const sets_row = count == 3 && has_ref && p_name.at(params) == K_self && d_name.at(fi_decl.at(inst)) == K_set && is_array(fi_owner.at(inst)) && is_array(n_type.at(args.at(first + 2)))
+	const rows = if sets_row && is_fixed_sum(sum_at(args.at(first + 1))) -> new_root(TY_VOID, false) else -> 0
+	const new_row = if rows != 0 -> new_root(n_type.at(args.at(first + 2)), false) else -> 0
+	if rows != 0 {
+		copy_known(value_place(args.at(first + 2)), new_row)
+		copy_items(value_place(args.at(first)), rows, 0)
+	}
+	if has_ref {
+		i = from
+		while i < count; i += 1 {
+			if p_how.at(params + i) == BY_REF && args.at(first + i) >= 0 {
+				change_given(n, inst, i, first)
+			}
+		}
+	}
+	i = 0
+	while i < effects; i += 1 {
+		const at = eff_from.at(inst) + i * 4
+		const target = rule_place(effects_.at(at))
+		const was = old_sum.at(had_old + i * 2)
+		const amount = old_sum.at(had_old + i * 2 + 1)
+		if target == 0 {
+			continue
+		}
+		const op = effects_.at(at + 1)
+		if op == T_SET {
+			set_number(target, amount)
+			continue
+		}
+		forget_value(target)
+		const now_sum = read_number(target)
+		if op == T_ADD_SET {
+			add_fact(add_times(add_times(now_sum, was, -1), amount, -1))
+		} else {
+			add_fact(add_times(add_times(now_sum, was, -1), amount, 1))
+		}
+	}
+	old_sum.cut(had_old)
+	if rows != 0 {
+		// (One row is another one now; the others stay.)
+		const at = fixed_part(sum_at(args.at(first + 1)))
+		const whole = value_place(args.at(first))
+		const was = is_fresh
+		is_fresh = true
+		const item = if at >= 0 && at < CERTAIN_ITEMS -> part_place(rows, FIRST_ITEM - at, n_type.at(args.at(first + 2))) else -> 0
+		copy_known(new_row, item)
+		copy_items(rows, whole, 0)
+		is_fresh = was
+	}
+	if has_ref {
+		i = from
+		while i < count; i += 1 {
+			if p_how.at(params + i) == BY_REF && args.at(first + i) >= 0 {
+				check_given_back(n, inst, i, first)
+			}
+		}
+	}
+	var sum = 0
+	const result_ = not_null(type_)
+	if is_counted(result_) {
+		if rule > 0 && ru_kind.at(rule) == RU_COMPARE && ru_x.at(rule) == T_EQ && ru_kind.at(ru_a.at(rule)) == RU_NAME && ru_a.at(ru_a.at(rule)) == K_out {
+			sum = rule_sum(ru_b.at(rule))
+		}
+		if sum == 0 {
+			sum = number_of(result_)
+			if rule > 0 {
+				name_value(K_out, -1, sum, 0)
+				assume_rule(rule, true)
+			}
+		}
+	} else {
+		if rule > 0 {
+			make_place(n)
+			name_value(K_out, -1, if is_counted(result_value(type_)) -> number_of(result_value(type_)) else -> 0, n_place.at(n))
+			if is_result(type_) && is_counted(result_value(type_)) {
+				// (`f() !! 0`: the number is known where it is taken out.)
+				n_sum.set(n, env_sum.top())
+			}
+			assume_rule(rule, true)
+			sum = env_sum.top()
+		}
+	}
+	if needs_names {
+		end_env(had)
+	}
+	return sum
+}
+
+/** What a function was given by `ref` keeps the rules on it: the function's own are at least as strict. **/
+func check_given_back = (int n, int inst, int i, int first) {
+	const arg = args.at(first + i)
+	const place = value_place(arg)
+	if place == 0 {
+		return
+	}
+	const rule = rule_of_param(inst, i)
+	const was = is_doubted
+	is_doubted = true
+	if rule > 0 && p_name.at(fi_params.at(inst) + i) != K_self {
+		const had = start_env()
+		name_value(p_name.at(fi_params.at(inst) + i), -1, 0, place)
+		assume_rule(rule, true)
+		end_env(had)
+	}
+	is_doubted = was
+	check_around(place, n_tok.at(arg))
+}
+
+func forget_globals = (int callee, bool is_user) {
+	var i = 0
+	while i < global_places.length; i += 1 {
+		const place = global_places.at(i)
+		const decl = 0 - pl_owner.at(place)
+		if (d_flags.at(decl) & (DF_CONST | DF_LIBRARY)) == 0 && changes_global(callee, decl, 0) {
+			forget_value(place)
+		}
+	}
+}
+
+func go_call = (int n, out int) {
+	const how = n_x.at(n)
+	const first = n_b.at(n)
+	const count = n_c.at(n)
+	if how == C_SPAWN {
+		return value_of_node(args.at(first))
+	}
+	if how == C_VALUE {
+		const callee = value_of_node(n_a.at(n))
+	}
+	if how == C_INIT {
+		var i = 0
+		while i < ty_count.at(n_type.at(n)); i += 1 {
+			const given = value_of_node(args.at(n_a.at(n) + i))
+		}
+	}
+	const inst = if how == C_FUNC || how == C_TRAIT || how == C_INIT -> n_d.at(n) else -> 0
+	const from = if how == C_INIT -> 1 else -> 0
+	var i = from
+	while i < count; i += 1 {
+		const arg = args.at(first + i)
+		if arg >= 0 {
+			const given = value_of_node(arg)
+		}
+	}
+	if !is_going {
+		return 0
+	}
+	n_place.set(n, 0)
+	if inst != 0 {
+		check_given(n, inst, first, from)
+		if raw_self != 0 && from == 0 && gives_self(first, count) && returns_rule {
+			check_whole_self(n_tok.at(n))
+		}
+		const decl = fi_decl.at(inst)
+		const is_ours = decl == 0 || (d_flags.at(decl) & DF_LIBRARY) == 0
+		if is_ours || is_waiting(decl) {
+			forget_globals(if how == C_TRAIT -> 0 else -> decl, is_ours)
+		}
+		const sum = after_call(n, inst, first, from)
+		if how == C_INIT && is_ruled(n_type.at(n)) {
+			make_place(n)
+		}
+		return sum
+	}
+	if how == C_VALUE {
+		forget_globals(0, true)
+		const list = ty_a.at(not_null(n_type.at(n_a.at(n))))
+		i = 0
+		while i < count; i += 1 {
+			if lists.at(list + 4 + i * 2) == BY_REF {
+				change_given(n, 0, i, first)
+				const place = value_place(args.at(first + i))
+				if place != 0 {
+					check_around(place, n_tok.at(args.at(first + i)))
+				}
+			}
+		}
+	}
+	if how == C_MAKE || how == C_COPY {
+		if how == C_COPY && is_counted(n_type.at(n)) {
+			return sum_at(args.at(first))
+		}
+		if how == C_COPY || is_ruled(n_type.at(n)) {
+			const was = is_doubted
+			is_doubted = is_doubted || how == C_MAKE
+			make_place(n)
+			if how == C_MAKE && (d_flags.at(ty_a.at(n_type.at(n))) & DF_LIBRARY) == 0 {
+				prove_fields(n_place.at(n), n_type.at(n), 0, n_tok.at(n))
+			}
+			is_doubted = was
+		}
+	}
+	return if is_counted(n_type.at(n)) -> number_of(n_type.at(n)) else -> 0
+}
+
+func gives_self = (int first, int count, out bool) {
+	var i = 0
+	while i < count; i += 1 {
+		const arg = args.at(first + i)
+		if arg >= 0 && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && n_d.at(arg) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+/** In `#init`: something else sees the struct now, so its rules have to hold. **/
+func check_whole_self = (int tok) {
+	const type_ = pl_type.at(raw_self)
+	if is_ruled(type_) {
+		const was = is_doubted
+		is_doubted = true
+		prove_fields(raw_self, type_, 0, tok)
+		is_doubted = was
+	}
+}
+
+// ---- Loops
+
+var is_live = Vec()
+
+// What a loop changes: places, and how.
+var ch_place = Vec()
+var ch_how = Vec()
+var ch_sum = Vec()
+const CH_SET = 1
+const CH_UP = 2
+const CH_DOWN = 4
+/** Comparisons in it. **/
+var ch_compare = Vec()
+
+func note_change = (int place, int how) {
+	if place == 0 {
+		return
+	}
+	var i = ch_base
+	while i < ch_place.length; i += 1 {
+		if ch_place.at(i) == place {
+			ch_how.set(i, ch_how.at(i) | how)
+			return
+		}
+	}
+	ch_place.push(place)
+	ch_how.push(how)
+	ch_sum.push(0)
+}
+
+var ch_base = 0
+var ch_compare_base = 0
+
+/** A place that was there before the loop, or 0. **/
+func old_place = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV || n_kind.at(i) == N_INDEX || (n_kind.at(i) == N_CALL && n_c.at(i) > 0 && args.at(n_b.at(i)) >= 0 && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && fi_lends.at(n_d.at(i)) != 0) {
+		i = if n_kind.at(i) == N_CALL -> args.at(n_b.at(i)) else -> n_a.at(i)
+	}
+	if n_kind.at(i) != N_NAME || (n_x.at(i) == R_LOCAL && (n_d.at(i) >= is_live.length || is_live.at(n_d.at(i)) == 0)) {
+		return 0
+	}
+	return pure_place(n)
+}
+
+/** The place a node names, if it is only names: nothing is made for it. **/
+func pure_place = (int n, out int) {
+	match n_kind.at(n) {
+		case N_NAME {
+			return place_at(n)
+		}
+		case N_FIELD {
+			const parent = pure_place(n_a.at(n))
+			return if parent == 0 -> 0 else -> part_place(parent, n_b.at(n), n_type.at(n))
+		}
+		case N_AS {
+			if n_x.at(n) == AS_NUMBER || n_x.at(n) == AS_TRAIT || n_x.at(n) == AS_TAG || n_x.at(n) == AS_FAIL {
+				return 0
+			}
+			const inner = pure_place(n_a.at(n))
+			return if inner == 0 || n_x.at(n) != AS_INSIDE -> inner else -> part_place(inner, K_value_, n_type.at(n))
+		}
+		case N_IN, N_MV {
+			return pure_place(n_a.at(n))
+		}
+		case _ {
+			return 0
+		}
+	}
+}
+
+func look_list = (int first) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		look(i)
+	}
+}
+
+func is_small = (int n, out bool) => n_kind.at(n) == N_INT && n_v.at(n) >= 0 && n_v.at(n) <= 1048576
+
+/** Note what a part of a loop changes and compares. **/
+func look = (int n) {
+	if n < 0 {
+		return
+	}
+	match n_kind.at(n) {
+		case N_NAME, N_FIELD {
+			const place = old_place(n)
+			if place != 0 && is_counted(n_type.at(n)) {
+				const number = read_number(place)
+			}
+			if n_kind.at(n) == N_FIELD && place == 0 {
+				look(n_a.at(n))
+			}
+		}
+		case N_BLOCK {
+			look_list(n_a.at(n))
+		}
+		case N_DECL {
+			look(n_a.at(n))
+		}
+		case N_ASSIGN {
+			look(n_b.at(n))
+			if n_d.at(n) == -1 {
+				return
+			}
+			look(n_a.at(n))
+			note_set_in(n)
+		}
+		case N_SWAP {
+			look(n_a.at(n))
+			look(n_b.at(n))
+			note_change(old_place(n_a.at(n)), CH_SET)
+		}
+		case N_CALL {
+			look_call(n)
+		}
+		case N_BINARY {
+			look(n_a.at(n))
+			if n_d.at(n) == 1 {
+				return
+			}
+			look(n_b.at(n))
+			if is_compare(n_x.at(n)) && is_counted(n_type.at(n_a.at(n))) && !is_float(not_null(n_type.at(n_a.at(n)))) && ch_compare.length - ch_compare_base < 12 {
+				ch_compare.push(n)
+			}
+		}
+		case N_INDEX, N_AND, N_OR, N_ELSE, N_ELSE_ERR, N_NULL_FIELD {
+			look(n_a.at(n))
+			look(n_b.at(n))
+		}
+		case N_MV, N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_LET, N_AS, N_RETURN, N_PANIC, N_ASYNC {
+			look(n_a.at(n))
+		}
+		case N_IF {
+			look(n_a.at(n))
+			look(n_b.at(n))
+			look(n_c.at(n))
+		}
+		case N_WHILE {
+			look(n_a.at(n))
+			look(n_b.at(n))
+			look(n_c.at(n))
+		}
+		case N_FOR {
+			if n_kind.at(n_b.at(n)) == N_RANGE {
+				look(n_a.at(n_b.at(n)))
+				look(n_b.at(n_b.at(n)))
+			} else {
+				look(n_b.at(n))
+			}
+			look(n_c.at(n))
+			look(n_next.at(n_c.at(n)))
+		}
+		case N_SWITCH {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				look(n_a.at(i))
+				look(n_b.at(i))
+			}
+		}
+		case N_MATCH {
+			look(n_a.at(n))
+			var i = n_b.at(n)
+			while i >= 0; i = n_next.at(i) {
+				look(n_c.at(i))
+				look(n_b.at(i))
+			}
+		}
+		case N_INTERP, N_ARRAY {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				look(n_a.at(i))
+			}
+		}
+		case N_SPREAD {
+			look(n_b.at(n))
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				look(n_a.at(i))
+			}
+		}
+		case N_UNPACK {
+			look(n_b.at(n))
+		}
+		case _ {}
+	}
+}
+
+func note_set_in = (int n) {
+	const left = n_a.at(n)
+	const right = n_b.at(n)
+	const place = old_place(left)
+	if place == 0 {
+		const root = old_root(left)
+		if root != 0 {
+			note_change(root, CH_SET)
+		}
+		return
+	}
+	var how = CH_SET
+	const op = n_x.at(n)
+	if (op == T_PLUS || op == T_MINUS) && is_small(right) {
+		how = if op == T_PLUS -> CH_UP else -> CH_DOWN
+	}
+	if op == 0 && n_kind.at(right) == N_BINARY && (n_x.at(right) == T_PLUS || n_x.at(right) == T_MINUS) && is_small(n_b.at(right)) && pure_place(n_a.at(right)) == place {
+		how = if n_x.at(right) == T_PLUS -> CH_UP else -> CH_DOWN
+	}
+	note_change(place, how)
+}
+
+/** Something inside an element changes: elements of the same things may be known by other names. **/
+func old_root = (int n, out int) {
+	var i = n
+	while n_kind.at(i) != N_NAME {
+		switch {
+			case n_kind.at(i) == N_FIELD || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV || n_kind.at(i) == N_INDEX {
+				i = n_a.at(i)
+			}
+			case n_kind.at(i) == N_CALL && n_c.at(i) > 0 && args.at(n_b.at(i)) >= 0 {
+				i = args.at(n_b.at(i))
+			}
+			case _ {
+				return 0
+			}
+		}
+	}
+	changes_elements = true
+	return 0
+}
+
+var changes_elements = false
+
+func look_call = (int n) {
+	const how = n_x.at(n)
+	const first = n_b.at(n)
+	if how == C_VALUE {
+		look(n_a.at(n))
+	}
+	if how == C_INIT {
+		var i = 0
+		while i < ty_count.at(n_type.at(n)); i += 1 {
+			look(args.at(n_a.at(n) + i))
+		}
+	}
+	const inst = if how == C_FUNC || how == C_TRAIT || how == C_INIT -> n_d.at(n) else -> 0
+	const list = if how == C_VALUE -> ty_a.at(not_null(n_type.at(n_a.at(n)))) else -> 0
+	const params = fi_params.at(inst)
+	var i = if how == C_INIT -> 1 else -> 0
+	const from = i
+	while i < n_c.at(n); i += 1 {
+		look(args.at(first + i))
+	}
+	i = from
+	while i < n_c.at(n); i += 1 {
+		const arg = args.at(first + i)
+		const by_ref = if inst != 0 -> p_how.at(params + i) == BY_REF else -> list != 0 && lists.at(list + 4 + i * 2) == BY_REF
+		if arg < 0 {
+			continue
+		}
+		if !by_ref {
+			if inst != 0 && p_rule.at(params + i) != 0 {
+				touch_length(old_place(arg))
+			}
+			continue
+		}
+		const place = old_place(arg)
+		if place == 0 {
+			const root = old_root(arg)
+			continue
+		}
+		touch_length(place)
+		look_changed(inst, i, place)
+	}
+	const decl = if inst == 0 -> 0 else -> fi_decl.at(inst)
+	if how == C_VALUE || how == C_TRAIT || (inst != 0 && (decl == 0 || (d_flags.at(decl) & DF_LIBRARY) == 0 || is_waiting(decl))) {
+		calls_in.push(if how == C_FUNC || how == C_INIT -> decl else -> 0)
+	}
+}
+
+/** Functions that the loop calls: they may change globals. **/
+var calls_in = Vec()
+
+func touch_length = (int place) {
+	if place == 0 {
+		return
+	}
+	const type_ = not_null(pl_type.at(place))
+	if has_length(type_) || (ty_kind.at(type_) == TK_STRUCT && find_field(type_, K_length) != 0) {
+		const number = read_number(part_place(place, K_length, TY_INT))
+	}
+}
+
+func look_changed = (int inst, int i, int place) {
+	const params = fi_params.at(inst)
+	const fields = if inst == 0 -> 0 else -> p_fields.at(params + i)
+	const type_ = not_null(pl_type.at(place))
+	if fields == 0 {
+		note_change(place, CH_SET)
+	} else {
+		var k = fields + 1
+		while k < value_of(fields); k += 1 {
+			if kind_of(k) == T_NAME {
+				const field = find_field(type_, value_of(k))
+				if field != 0 {
+					note_change(part_place(place, value_of(k), f_type.at(field)), CH_SET)
+				}
+			}
+		}
+	}
+	if inst == 0 {
+		return
+	}
+	read_out(inst)
+	const had = start_env()
+	name_value(p_name.at(params + i), -1, 0, place)
+	var e = 0
+	while e < eff_count.at(inst); e += 1 {
+		const at = eff_from.at(inst) + e * 4
+		const target = rule_place(effects_.at(at))
+		if target != 0 {
+			const amount = effects_.at(at + 2)
+			const grows = effects_.at(at + 1) == T_ADD_SET && ru_kind.at(amount) == RU_NUMBER && ru_v.at(amount) >= 0
+			note_change(target, if grows -> CH_UP else -> CH_SET)
+		}
+	}
+	end_env(had)
+}
+
+func cut_guesses = (int to) {
+	gu_p.cut(to)
+	gu_p_times.cut(to)
+	gu_q.cut(to)
+	gu_q_times.cut(to)
+	gu_sum.cut(to)
+	gu_holds.cut(to)
+}
+
+func guess = (int place, int k, int other, int k_other, int sum) {
+	if sum == 0 || gu_p.length - guess_base > 60 {
+		return
+	}
+	gu_p.push(place)
+	gu_p_times.push(k)
+	gu_q.push(other)
+	gu_q_times.push(k_other)
+	gu_sum.push(sum)
+	gu_holds.push(1)
+}
+
+var guess_base = 0
+
+/** What a guess says now. **/
+func guess_sum = (int at, out int) {
+	var sum = gu_sum.at(at)
+	if gu_p.at(at) != 0 {
+		sum = add_times(sum, read_number(gu_p.at(at)), gu_p_times.at(at))
+	}
+	if gu_q.at(at) != 0 {
+		sum = add_times(sum, read_number(gu_q.at(at)), gu_q_times.at(at))
+	}
+	return sum
+}
+
+/** Which of the loop's changing numbers a place is (from `base`), or -1. **/
+func changing = (int place, int base, out int) {
+	var i = base
+	while i < ch_place.length; i += 1 {
+		if ch_place.at(i) == place {
+			return i
+		}
+	}
+	return -1
+}
+
+/** Whether a place changes in the loop, or something it is in does. **/
+func is_changing = (int place, int base, out bool) {
+	var i = place
+	while i != 0; i = pl_parent.at(i) {
+		if changing(i, base) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+var side_place = Vec()
+var side_times = Vec()
+var side_sum = 0
+var is_side_fine = false
+
+/** Take one side of a comparison apart: places that the loop changes, and a sum of what stays. **/
+func take_side = (int n, int k, int base) {
+	match n_kind.at(n) {
+		case N_INT, N_CHAR {
+			side_sum = add_fixed(side_sum, n_v.at(n) * k)
+		}
+		case N_NAME, N_FIELD {
+			const place = old_place(n)
+			if place == 0 {
+				if is_fixed(n) {
+					side_sum = add_fixed(side_sum, n_v.at(n) * k)
+					return
+				}
+				is_side_fine = false
+				return
+			}
+			if is_changing(place, base) {
+				side_place.push(place)
+				side_times.push(k)
+				return
+			}
+			side_sum = add_times(side_sum, read_number(place), k)
+		}
+		case N_AS, N_IN, N_CAST {
+			take_side(n_a.at(n), k, base)
+		}
+		case N_BINARY {
+			const op = n_x.at(n)
+			if op != T_PLUS && op != T_MINUS {
+				is_side_fine = false
+				return
+			}
+			take_side(n_a.at(n), k, base)
+			take_side(n_b.at(n), if op == T_PLUS -> k else -> 0 - k, base)
+		}
+		case _ {
+			is_side_fine = false
+		}
+	}
+}
+
+/** Guess what a comparison in the loop says may be so at the start of each turn. **/
+func guess_compare = (int n, int base) {
+	const op = n_x.at(n)
+	const a = n_a.at(n)
+	const b = n_b.at(n)
+	side_place.cut(0)
+	side_times.cut(0)
+	side_sum = fixed_sum(0)
+	is_side_fine = true
+	const is_up = op == T_LT || op == T_LE
+	take_side(if is_up -> b else -> a, 1, base)
+	take_side(if is_up -> a else -> b, -1, base)
+	if !is_side_fine || side_sum == 0 || side_place.length == 0 || side_place.length > 2 {
+		return
+	}
+	const place = side_place.at(0)
+	const k = side_times.at(0)
+	const other = if side_place.length > 1 -> side_place.at(1) else -> 0
+	const k_other = if side_place.length > 1 -> side_times.at(1) else -> 0
+	guess(place, k, other, k_other, side_sum)
+	if op == T_LT || op == T_GT {
+		guess(place, k, other, k_other, add_fixed(side_sum, -1))
+	}
+	if fixed_part(side_sum) != 0 {
+		guess(place, k, other, k_other, add_fixed(side_sum, 0 - fixed_part(side_sum)))
+	}
+	if op == T_NE || op == T_EQ {
+		guess(place, 0 - k, other, 0 - k_other, add_times(fixed_sum(0), side_sum, -1))
+	}
+}
+
+/** Guess what holds at the start of every turn, from what holds before the first. **/
+func guess_loop = (int base, int compares) {
+	const end = ch_place.length
+	var i = base
+	var numbers = 0
+	while i < end; i += 1 {
+		const place = ch_place.at(i)
+		if !is_counted(pl_type.at(place)) || is_float(not_null(pl_type.at(place))) {
+			continue
+		}
+		numbers += 1
+		const sum = read_number(place)
+		ch_sum.set(i, sum)
+		const how = ch_how.at(i)
+		if how != CH_DOWN {
+			guess(place, 1, 0, 0, add_times(fixed_sum(0), sum, -1))
+		}
+		if how != CH_UP {
+			guess(place, -1, 0, 0, sum)
+		}
+		if how != CH_UP {
+			const low = lowest(sum)
+			if low >= 0 && !(is_fixed_sum(sum) && low == 0) {
+				guess(place, 1, 0, 0, fixed_sum(0))
+			}
+			if low > 0 {
+				guess(place, 1, 0, 0, fixed_sum(-1))
+			}
+		}
+		if how != CH_DOWN && !is_fixed_sum(sum) {
+			const high = highest(sum)
+			if high != MOST && high < LONGEST {
+				guess(place, -1, 0, 0, fixed_sum(high))
+			}
+		}
+		const inner = only_unknown(sum)
+		if inner != 0 {
+			var fact = next_fact(inner, 0)
+			var tries = 0
+			while fact != 0 && tries < 6; tries += 1 {
+				guess_fact(place, fact_sum(fact), inner, fixed_part(sum))
+				fact = next_fact(inner, fact)
+			}
+		}
+	}
+	i = base
+	while i < end && numbers <= 6; i += 1 {
+		var k = base
+		while k < end; k += 1 {
+			if i != k && ch_sum.at(i) != 0 && ch_sum.at(k) != 0 {
+				guess(ch_place.at(i), 1, ch_place.at(k), -1, fixed_sum(0))
+			}
+		}
+	}
+	i = compares
+	while i < ch_compare.length; i += 1 {
+		guess_compare(ch_compare.at(i), base)
+	}
+}
+
+/** A fact about `which`, which is a place's number less `more`, as a guess about the place. **/
+func guess_fact = (int place, int fact, int which, int more) {
+	const one = put_in(fact, which, fixed_sum(0))
+	const two = put_in(fact, which, fixed_sum(1))
+	if one == 0 || two == 0 {
+		return
+	}
+	const k = fixed_part(two) - fixed_part(one)
+	if k == 1 || k == -1 {
+		guess(place, k, 0, 0, add_fixed(one, 0 - k * more))
+	}
+}
+
+/** Go over a loop. `each` follows every turn (or is -1); `n` is a `for` if it isn't a `while`. **/
+func go_loop = (int n, int condition, int body, int each) {
+	const base = ch_place.length
+	const compares = ch_compare.length
+	const calls = calls_in.length
+	const guesses = gu_p.length
+	const was_base = ch_base
+	const was_compare = ch_compare_base
+	const was_guess = guess_base
+	const was_elements = changes_elements
+	ch_base = base
+	ch_compare_base = compares
+	guess_base = guesses
+	changes_elements = false
+	look(condition)
+	look(body)
+	look(each)
+	note_globals(calls)
+	note_parts(base)
+	const all_elements = changes_elements || changes_shared(base)
+	const is_for = n_kind.at(n) == N_FOR
+	const is_endless = condition >= 0 && n_kind.at(condition) == N_BOOL
+	guess_loop(base, compares)
+	drop_wrong_guesses(guesses)
+	const was_start = loop_start
+	const outs = ways_out.length
+	const ons = ways_on.length
+	const start = facts_now()
+	const errors = wrong_tok.length
+	var turn = 0
+	loop_count += 1
+	const givens = given_place.length
+	const was_first = is_first_turn
+	while true {
+		turns_gone += 1
+		is_first_turn = turn == 0 || was_first
+		const first_new = un_low.length
+		if all_elements {
+			set_shared(new_version())
+		}
+		var i = base
+		const changed_count = ch_place.length
+		while i < changed_count; i += 1 {
+			const place = ch_place.at(i)
+			set_version(place, new_version())
+		}
+		i = base
+		while i < changed_count; i += 1 {
+			limit_count(i)
+		}
+		i = guesses
+		while i < gu_p.length; i += 1 {
+			if gu_holds.at(i) != 0 {
+				add_fact(guess_sum(i))
+			}
+		}
+		const head = facts_now()
+		loop_start = head
+		if is_for {
+			start_turn(n)
+			if is_going {
+				ways_out.push(keep_nothing())
+			}
+		}
+		if condition >= 0 {
+			const now_sum = value_of_node(condition)
+			if !is_endless && is_going {
+				const before = facts_now()
+				take_as(condition, false)
+				if !is_impossible {
+					ways_out.push(keep_way(head))
+				}
+				undo_to(before)
+			}
+			take_as(condition, true)
+		}
+		if is_going {
+			const nothing = value_of_node(body)
+		}
+		end_way(ref ways_on, head)
+		join_ways(ref ways_on, ons)
+		if is_going && each >= 0 {
+			const nothing = value_of_node(each)
+		}
+		is_first_turn = was_first
+		var is_done = true
+		const known_guesses = gu_p.length
+		if is_going && !is_impossible {
+			i = guesses
+			while i < known_guesses; i += 1 {
+				if gu_holds.at(i) != 0 && !holds(guess_sum(i)) {
+					gu_holds.set(i, 0)
+					is_done = false
+				}
+			}
+			if turn == 0 {
+				guess_again(base, changed_count, first_new)
+				i = givens
+				while i < given_place.length; i += 1 {
+					if changing(given_place.at(i), base) >= 0 && is_older(given_fact.at(i), first_new, given_which.at(i)) {
+						guess_fact(given_place.at(i), given_fact.at(i), given_which.at(i), given_more.at(i))
+					}
+				}
+			}
+		}
+		if is_done && gu_p.length == known_guesses {
+			undo_to(head)
+			break
+		}
+		undo_to(start)
+		if gu_p.length > known_guesses {
+			const kept = drop_new_guesses(known_guesses)
+			if is_done && !kept {
+				is_done = true
+				// (Nothing new: what was found stands, but it has to be gone over once more.)
+			}
+		}
+		wrong_tok.cut(errors)
+		while wrong_text.length > errors {
+			const gone = wrong_text.pop()
+		}
+		cut_list(ref ways_out, outs)
+		turn += 1
+		if turn > 8 {
+			i = guesses
+			while i < gu_p.length; i += 1 {
+				gu_holds.set(i, 0)
+			}
+		}
+	}
+	is_going = true
+	join_ways(ref ways_out, outs)
+	loop_start = was_start
+	is_first_turn = was_first
+	if !was_first {
+		cut_given(0)
+	}
+	cut_guesses(guesses)
+	ch_place.cut(base)
+	ch_how.cut(base)
+	ch_sum.cut(base)
+	ch_compare.cut(compares)
+	calls_in.cut(calls)
+	ch_base = was_base
+	ch_compare_base = was_compare
+	guess_base = was_guess
+	changes_elements = was_elements || all_elements
+}
+
+func keep_nothing = (out int) {
+	path_from.push(pa_kind.length)
+	path_end.push(pa_kind.length)
+	return path_from.length - 1
+}
+
+func cut_list = (ref Vec list, int to) {
+	if list.length > to {
+		const first_path = list.at(to)
+		list.cut(to)
+		cut_ways(first_path)
+	}
+}
+
+func changes_shared = (int base, out bool) {
+	var i = base
+	while i < ch_place.length; i += 1 {
+		if is_shared_place(ch_place.at(i)) {
+			return true
+		}
+	}
+	return false
+}
+
+func note_globals = (int calls) {
+	var i = 0
+	while i < global_places.length; i += 1 {
+		const place = global_places.at(i)
+		const decl = 0 - pl_owner.at(place)
+		if (d_flags.at(decl) & (DF_CONST | DF_LIBRARY)) != 0 {
+			continue
+		}
+		var k = calls
+		while k < calls_in.length; k += 1 {
+			if changes_global(calls_in.at(k), decl, 0) {
+				note_change(place, CH_SET)
+				break
+			}
+		}
+	}
+}
+
+/** What is known of the parts of what changes: they change too. **/
+func note_parts = (int base) {
+	var i = base
+	while i < ch_place.length; i += 1 {
+		var part = pl_child.at(ch_place.at(i))
+		while part != 0; part = pl_next.at(part) {
+			if changing(part, base) < 0 && (pl_child.at(part) != 0 || is_counted(pl_type.at(part))) {
+				note_change(part, CH_SET)
+			}
+		}
+	}
+}
+
+/** A number that only small steps are added to never gets too big. **/
+func limit_count = (int i) {
+	const how = ch_how.at(i)
+	if ch_sum.at(i) == 0 || (how != CH_UP && how != CH_DOWN) || not_null(pl_type.at(ch_place.at(i))) != TY_INT {
+		return
+	}
+	const which = only_unknown(read_number(ch_place.at(i)))
+	if which == 0 {
+		return
+	}
+	if how == CH_UP && highest(ch_sum.at(i)) <= NEVER_COUNTED {
+		add_high(which, NEVER_COUNTED)
+	}
+	if how == CH_DOWN && lowest(ch_sum.at(i)) >= 0 - NEVER_COUNTED {
+		add_low(which, 0 - NEVER_COUNTED)
+	}
+}
+
+func drop_wrong_guesses = (int from) {
+	var i = from
+	while i < gu_p.length; i += 1 {
+		if gu_holds.at(i) != 0 && !holds_short(guess_sum(i)) {
+			gu_holds.set(i, 0)
+		}
+	}
+}
+
+func drop_new_guesses = (int from, out bool) {
+	drop_wrong_guesses(from)
+	var has_one = false
+	var i = from
+	while i < gu_p.length; i += 1 {
+		has_one = has_one || gu_holds.at(i) != 0
+	}
+	return has_one
+}
+
+/** What places got in a turn: a fact on an unknown that is worth what the place got, less a number. **/
+var given_place = Vec()
+var given_fact = Vec()
+var given_which = Vec()
+var given_more = Vec()
+/** The first time through the loop around here. **/
+var is_first_turn = false
+
+func note_given = (int place, int sum) {
+	if !is_first_turn {
+		return
+	}
+	const inner = only_unknown(sum)
+	if inner == 0 {
+		return
+	}
+	var fact = next_fact(inner, 0)
+	var tries = 0
+	while fact != 0 && tries < 6; tries += 1 {
+		given_place.push(place)
+		given_fact.push(fact_sum(fact))
+		given_which.push(inner)
+		given_more.push(fixed_part(sum))
+		fact = next_fact(inner, fact)
+	}
+}
+
+func cut_given = (int to) {
+	given_place.cut(to)
+	given_fact.cut(to)
+	given_which.cut(to)
+	given_more.cut(to)
+}
+
+/** Guess more, from what the changed numbers are after a turn. **/
+func guess_again = (int base, int end, int first_new) {
+	var i = base
+	while i < end; i += 1 {
+		if ch_sum.at(i) == 0 || ch_how.at(i) == CH_UP || ch_how.at(i) == CH_DOWN {
+			continue
+		}
+		const place = ch_place.at(i)
+		const sum = read_number(place)
+		const was = ch_sum.at(i)
+		const low = lowest(sum)
+		const low_was = lowest(was)
+		if low > LEAST && low_was > LEAST {
+			guess(place, 1, 0, 0, fixed_sum(0 - (if low < low_was -> low else -> low_was)))
+		}
+		const high = highest(sum)
+		const high_was = highest(was)
+		if high < MOST && high_was < MOST {
+			guess(place, -1, 0, 0, fixed_sum(if high > high_was -> high else -> high_was))
+		}
+		const inner = only_unknown(sum)
+		if inner == 0 {
+			continue
+		}
+		var fact = next_fact(inner, 0)
+		var tries = 0
+		while fact != 0 && tries < 10; tries += 1 {
+			if is_older(fact_sum(fact), first_new, inner) {
+				guess_fact(place, fact_sum(fact), inner, fixed_part(sum))
+			}
+			fact = next_fact(inner, fact)
+		}
+	}
+}
+
+/** Give the names of a `for` what they are in a turn. **/
+func start_turn = (int n) {
+	const over = n_b.at(n)
+	const name = n_a.at(n)
+	if n_kind.at(over) == N_RANGE {
+		const local = n_d.at(name)
+		is_live.set(local, 1)
+		const place = local_place(local)
+		const sum = number_of(n_type.at(name))
+		add_at_most(sum_at(n_a.at(over)), sum, 0)
+		add_at_most(sum, sum_at(n_b.at(over)), 1)
+		set_number(place, sum)
+		return
+	}
+	var i = name
+	while i >= 0; i = n_next.at(i) {
+		start_name(n_d.at(i), true)
+	}
+}
+
+/** A name for something in another value. **/
+func start_name = (int local, bool is_shared_) {
+	if local < 0 || local >= l_name.length {
+		return
+	}
+	is_live.fill_to(local + 1)
+	is_live.set(local, 1)
+	const made = new_root(l_type.at(local), is_shared_)
+	pl_owner.set(made, local + 1)
+	local_places.fill_to(local + 1)
+	local_places.set(local, made)
+}
+
+// ---- The walk
+
+func value_of_list = (int first) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		const nothing = value_of_node(i)
+	}
+}
+
+func go_decl = (int n) {
+	const local = n_d.at(n)
+	const value = n_a.at(n)
+	const type_ = n_type.at(n)
+	const word = n_x.at(n)
+	if value >= 0 {
+		const nothing = value_of_node(value)
+		if !is_going {
+			return
+		}
+	}
+	is_live.fill_to(local + 1)
+	is_live.set(local, 1)
+	local_places.fill_to(local + 1)
+	if value < 0 {
+		start_name(local, false)
+		set_dims(local_places.at(local), dims_before(n_tok.at(n)), cx)
+		return
+	}
+	if !is_counted(type_) && (word == K_ref || (owns(type_) && word != K_mv && !is_new(value))) {
+		// Another name for something that is there.
+		const other = place_at(value)
+		if other != 0 && ty_kind.at(type_) != TK_FUNC {
+			local_places.set(local, other)
+			return
+		}
+		start_name(local, word == K_ref || !has_length(not_null(type_)))
+		copy_known(value_place(value), local_places.at(local))
+		return
+	}
+	if is_counted(type_) && word == K_ref {
+		const other = place_at(value)
+		if other != 0 {
+			local_places.set(local, other)
+			return
+		}
+	}
+	start_name(local, false)
+	set_dims(local_places.at(local), dims_before(n_tok.at(n)), cx)
+	put_value(local_places.at(local), value)
+	if local < l_read.length && l_read.at(local) > 0 {
+		check_around(local_places.at(local), n_tok.at(n))
+	}
+}
+
+func go_assign = (int n) {
+	const left = n_a.at(n)
+	const right = n_b.at(n)
+	if n_d.at(n) == -1 {
+		const nothing = value_of_node(right)
+		return
+	}
+	const op = n_x.at(n)
+	var had = 0
+	if op != 0 || n_kind.at(left) != N_NAME {
+		had = value_of_node(left)
+	}
+	const given = value_of_node(right)
+	if !is_going {
+		return
+	}
+	const place = value_place(left)
+	if op != 0 {
+		if op == T_SLASH || op == T_PERCENT {
+			check_divisor(n, right, n_type.at(left))
+		}
+		if op != T_PLUS && op != T_MINUS || is_counted(n_type.at(left)) {
+			if place != 0 {
+				const is_counter = (op == T_PLUS || op == T_MINUS) && not_null(n_type.at(left)) == TY_INT && is_small(right) && is_effect(place)
+				set_number(place, if is_counter -> add_times(had, given, if op == T_PLUS -> 1 else -> -1) else -> do_math(op, had, given, n_type.at(left)))
+			}
+		} else {
+			if place != 0 {
+				forget_value(place)
+			}
+		}
+	} else {
+		if place == 0 {
+			return
+		}
+		const adds = n_kind.at(right) == N_BINARY && (n_x.at(right) == T_PLUS || n_x.at(right) == T_MINUS) && n_type.at(right) == TY_INT
+		if adds && is_small(n_b.at(right)) && place_at(n_a.at(right)) == place && is_effect(place) {
+			set_number(place, add_times(sum_at(n_a.at(right)), sum_at(n_b.at(right)), if n_x.at(right) == T_PLUS -> 1 else -> -1))
+		} else {
+			put_value(place, right)
+		}
+	}
+	if place != 0 {
+		check_around(place, n_tok.at(n))
+	}
+}
+
+/** Whether the function says how a number changes: that is a count, which small steps never make too big. **/
+func is_effect = (int place, out bool) {
+	if place == 0 {
+		return false
+	}
+	const was = names_params
+	names_params = true
+	var i = 0
+	var is_one = false
+	while i < eff_count.at(now_inst) && !is_one; i += 1 {
+		is_one = rule_place(effects_.at(eff_from.at(now_inst) + i * 4)) == place
+	}
+	names_params = was
+	return is_one
+}
+
+func check_divisor = (int n, int by, int type_) {
+	if !is_whole(not_null(type_)) || n_kind.at(by) == N_INT && n_v.at(by) != 0 {
+		return
+	}
+	const sum = sum_at(by)
+	if !is_not_zero(sum) {
+		const is_surely = sum != 0 && is_fixed_sum(sum) && fixed_part(sum) == 0
+		say_wrong(n_tok.at(by), "Parameter constraint \{if is_surely -> "not satisfied" else -> "cannot be verified"}: divisor")
+	}
+}
+
+/** Give the value of an arm to the place where all of them put theirs. **/
+func end_arm = (int to, int n) {
+	if to == 0 || !is_going || n < 0 {
+		return
+	}
+	const value = last_of(n)
+	if value >= 0 {
+		put_value(to, value)
+	}
+}
+
+/** A place for the value of an `if` and the like, or 0. **/
+func arms_place = (int n, out int) {
+	const type_ = n_type.at(n)
+	if type_ == TY_VOID || type_ == 0 || type_ == TY_NEVER {
+		return 0
+	}
+	const made = new_root(type_, true)
+	n_place.fill_to(n + 1)
+	n_place.set(n, made)
+	return made
+}
+
+func arms_sum = (int n, int place, out int) => if place != 0 && is_going && is_counted(n_type.at(n)) -> read_number(place) else -> 0
+
+var arms = Vec()
+
+func go_if = (int n, out int) {
+	const condition = n_a.at(n)
+	const to = arms_place(n)
+	if n_kind.at(condition) == N_BOOL {
+		const arm = if n_v.at(condition) == 1 -> n_b.at(n) else -> n_c.at(n)
+		const nothing = value_of_node(arm)
+		end_arm(to, arm)
+		return arms_sum(n, to)
+	}
+	const nothing = value_of_node(condition)
+	if !is_going {
+		return 0
+	}
+	const from = facts_now()
+	const base = arms.length
+	take_as(condition, true)
+	const one = value_of_node(n_b.at(n))
+	end_arm(to, n_b.at(n))
+	end_way(ref arms, from)
+	take_as(condition, false)
+	if n_c.at(n) >= 0 {
+		const two = value_of_node(n_c.at(n))
+		end_arm(to, n_c.at(n))
+	}
+	end_way(ref arms, from)
+	join_ways(ref arms, base)
+	return arms_sum(n, to)
+}
+
+func go_switch = (int n, out int) {
+	const to = arms_place(n)
+	const start = facts_now()
+	const base = arms.length
+	var i = n_a.at(n)
+	var has_else = false
+	while i >= 0 && !has_else && is_going && !is_impossible; i = n_next.at(i) {
+		const condition = n_a.at(i)
+		if condition >= 0 {
+			if n_kind.at(condition) == N_BOOL && n_v.at(condition) == 0 {
+				continue
+			}
+			const nothing = value_of_node(condition)
+		}
+		has_else = condition < 0 || n_kind.at(condition) == N_BOOL
+		const from = facts_now()
+		if condition >= 0 {
+			take_as(condition, true)
+		}
+		const nothing = value_of_node(n_b.at(i))
+		end_arm(to, n_b.at(i))
+		if is_going && !is_impossible {
+			arms.push(keep_way(start))
+		}
+		undo_to(from)
+		is_going = true
+		if condition >= 0 {
+			take_as(condition, false)
+		}
+	}
+	if !has_else && !is_impossible {
+		arms.push(keep_way(start))
+	}
+	undo_to(start)
+	join_ways(ref arms, base)
+	return arms_sum(n, to)
+}
+
+/** Names in a pattern stand for parts of what is matched. **/
+func go_patterns = (int first) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		go_pattern(i)
+	}
+}
+
+func go_pattern = (int n) {
+	match n_kind.at(n) {
+		case N_P_CASE {
+			go_patterns(n_b.at(n))
+		}
+		case N_P_STRUCT {
+			go_patterns(n_a.at(n))
+		}
+		case N_P_FIELD {
+			if n_b.at(n) >= 0 {
+				go_pattern(n_b.at(n))
+				return
+			}
+			start_name(n_d.at(n), true)
+		}
+		case N_P_VALUE {
+			if n_x.at(n) == 1 {
+				start_name(n_d.at(n), true)
+				return
+			}
+			const nothing = value_of_node(n_a.at(n))
+		}
+		case _ {}
+	}
+}
+
+/** Know that a number is what the patterns of an arm say. **/
+func take_pattern = (int sum, int first) {
+	if sum == 0 || first < 0 {
+		return
+	}
+	if n_next.at(first) < 0 {
+		if n_kind.at(first) == N_P_VALUE && n_x.at(first) != 1 && is_fixed(n_a.at(first)) && !is_float(n_type.at(n_a.at(first))) {
+			add_equal(sum, fixed_sum(n_v.at(n_a.at(first))))
+			return
+		}
+	}
+	var low = MOST
+	var high = LEAST
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		switch {
+			case n_kind.at(i) == N_P_VALUE && n_x.at(i) != 1 && is_fixed(n_a.at(i)) && !is_float(n_type.at(n_a.at(i))) {
+				const value = n_v.at(n_a.at(i))
+				low = if value < low -> value else -> low
+				high = if value > high -> value else -> high
+			}
+			case n_kind.at(i) == N_P_RANGE && is_fixed(n_a.at(i)) && is_fixed(n_b.at(i)) && !is_float(n_type.at(n_a.at(i))) {
+				const from = n_v.at(n_a.at(i))
+				const to = n_v.at(n_b.at(i)) - (if n_x.at(i) == 1 -> 0 else -> 1)
+				low = if from < low -> from else -> low
+				high = if to > high -> to else -> high
+			}
+			case _ {
+				return
+			}
+		}
+	}
+	add_fact(add_fixed(sum, 0 - low))
+	add_fact(from_fixed(high, sum))
+}
+
+func go_match = (int n, out int) {
+	const subject = n_a.at(n)
+	const sum = value_of_node(subject)
+	if !is_going {
+		return 0
+	}
+	const to = arms_place(n)
+	const counts = sum != 0 && is_counted(n_type.at(subject)) && !is_nullable(n_type.at(subject))
+	const base = arms.length
+	const start = facts_now()
+	var i = n_b.at(n)
+	while i >= 0; i = n_next.at(i) {
+		const from = facts_now()
+		go_patterns(n_a.at(i))
+		if counts {
+			take_pattern(sum, n_a.at(i))
+		}
+		if n_c.at(i) >= 0 {
+			const nothing = value_of_node(n_c.at(i))
+			take_as(n_c.at(i), true)
+		}
+		const nothing = value_of_node(n_b.at(i))
+		end_arm(to, n_b.at(i))
+		if is_going && !is_impossible {
+			arms.push(keep_way(start))
+		}
+		undo_to(from)
+		is_going = true
+		const pattern = n_a.at(i)
+		if counts && n_c.at(i) < 0 {
+			var each = pattern
+			while each >= 0; each = n_next.at(each) {
+				if n_kind.at(each) == N_P_VALUE && n_x.at(each) != 1 && is_fixed(n_a.at(each)) && !is_float(n_type.at(n_a.at(each))) {
+					add_not_zero(add_fixed(sum, 0 - n_v.at(n_a.at(each))))
+				}
+			}
+		}
+	}
+	undo_to(start)
+	join_ways(ref arms, base)
+	return arms_sum(n, to)
+}
+
+/** `a && b`, `a ?? b`: b only happens sometimes. **/
+func go_second = (int n, out int) {
+	const kind = n_kind.at(n)
+	const one = value_of_node(n_a.at(n))
+	if !is_going {
+		return 0
+	}
+	const from = facts_now()
+	if kind == N_AND || kind == N_OR {
+		take_as(n_a.at(n), kind == N_AND)
+		const two = value_of_node(n_b.at(n))
+		if !is_going || is_impossible || !changes_places(from) {
+			undo_to(from)
+			is_going = true
+			return if kind == N_AND || kind == N_OR -> number_of(TY_BOOL) else -> 0
+		}
+		const base = arms.length
+		end_way(ref arms, from)
+		end_way(ref arms, from)
+		join_ways(ref arms, base)
+		return number_of(TY_BOOL)
+	}
+	const to = arms_place(n)
+	const base = arms.length
+	if to != 0 {
+		put_either(to, n_a.at(n), one)
+	}
+	end_way(ref arms, from)
+	const two = value_of_node(n_b.at(n))
+	end_arm(to, n_b.at(n))
+	end_way(ref arms, from)
+	join_ways(ref arms, base)
+	return arms_sum(n, to)
+}
+
+/** What is in a nullable or a result, if it is there. **/
+func put_either = (int to, int n, int sum) {
+	if is_counted(pl_type.at(to)) {
+		set_number(to, sum)
+		return
+	}
+	forget_value(to)
+	if !is_result(n_type.at(n)) {
+		copy_known(value_place(n), to)
+	}
+}
+
+func changes_places = (int from, out bool) {
+	var i = from
+	while i < un_kind.length; i += 1 {
+		if un_kind.at(i) == WAS_VERSION || un_kind.at(i) == WAS_SHARED {
+			return true
+		}
+	}
+	return false
+}
+
+func go_lambda = (int n) {
+	const from = facts_now()
+	const was_going = is_going
+	const was_rule = returns_rule
+	const was_raw = raw_self
+	const was_start = loop_start
+	is_going = true
+	returns_rule = false
+	raw_self = 0
+	var i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		start_name(n_d.at(i), n_x.at(i) != BY_REF)
+	}
+	// (It has copies of what it takes, which stay between its calls: those that it sets can be anything.)
+	const base = ch_place.length
+	const compares = ch_compare.length
+	const calls = calls_in.length
+	const was_base = ch_base
+	const was_compare = ch_compare_base
+	ch_base = base
+	ch_compare_base = compares
+	look(n_b.at(n))
+	i = base
+	while i < ch_place.length; i += 1 {
+		set_version(ch_place.at(i), new_version())
+	}
+	i = 0
+	while i < global_places.length; i += 1 {
+		if (d_flags.at(0 - pl_owner.at(global_places.at(i))) & DF_CONST) == 0 {
+			set_version(global_places.at(i), new_version())
+		}
+	}
+	ch_place.cut(base)
+	ch_how.cut(base)
+	ch_sum.cut(base)
+	ch_compare.cut(compares)
+	calls_in.cut(calls)
+	ch_base = was_base
+	ch_compare_base = was_compare
+	const nothing = value_of_node(n_b.at(n))
+	undo_to(from)
+	is_going = was_going
+	returns_rule = was_rule
+	raw_self = was_raw
+	loop_start = was_start
+}
+
+/** Go over a node: gives its number, or 0 if it doesn't have one. **/
+func value_of_node = (int n, out int) {
+	if n < 0 || !is_going || is_impossible {
+		return 0
+	}
+	const sum = go_node(n)
+	n_sum.fill_to(n + 1)
+	n_sum.set(n, sum)
+	return sum
+}
+
+func go_node = (int n, out int) {
+	const kind = n_kind.at(n)
+	const type_ = n_type.at(n)
+	match kind {
+		case N_INT, N_CHAR, N_BOOL {
+			return if is_counted(type_) -> fixed_sum(n_v.at(n)) else -> 0
+		}
+		case N_FLOAT {
+			return fixed_sum(float_rank(n_v.at(n)))
+		}
+		case N_NAME {
+			if n_x.at(n) == R_CONST || n_x.at(n) == R_CASE {
+				return if !is_counted(type_) -> 0 else -> fixed_sum(if is_float(type_) -> float_rank(n_v.at(n)) else -> n_v.at(n))
+			}
+			if !is_counted(type_) || (n_x.at(n) != R_LOCAL && n_x.at(n) != R_GLOBAL) {
+				return 0
+			}
+			return read_number(place_at(n))
+		}
+		case N_FIELD {
+			const nothing = value_of_node(n_a.at(n))
+			if !is_counted(type_) || !is_going {
+				return 0
+			}
+			const place = place_at(n)
+			return if place == 0 -> number_of(type_) else -> read_number(place)
+		}
+		case N_BLOCK {
+			value_of_list(n_a.at(n))
+			return 0
+		}
+		case N_DECL {
+			go_decl(n)
+			return 0
+		}
+		case N_ASSIGN {
+			go_assign(n)
+			return 0
+		}
+		case N_CALL {
+			return go_call(n)
+		}
+		case N_MV {
+			const sum = value_of_node(n_a.at(n))
+			return sum
+		}
+		case N_SWAP {
+			const place = value_place(n_a.at(n))
+			const new_sum = value_of_node(n_b.at(n))
+			const old = value_of_node(n_a.at(n))
+			if !is_going || place == 0 {
+				return old
+			}
+			const made = new_root(type_, false)
+			n_place.fill_to(n + 1)
+			n_place.set(n, made)
+			copy_known(place, made)
+			put_value(place, n_b.at(n))
+			check_around(place, n_tok.at(n))
+			return old
+		}
+		case N_AS {
+			const sum = value_of_node(n_a.at(n))
+			if n_x.at(n) == AS_NUMBER {
+				return convert(sum, n_type.at(n_a.at(n)), type_)
+			}
+			if n_x.at(n) == AS_INSIDE && is_counted(type_) && is_going {
+				const place = place_at(n)
+				return if place == 0 -> number_of(type_) else -> read_number(place)
+			}
+			return if n_x.at(n) == AS_TRAIT || n_x.at(n) == AS_FAIL || n_x.at(n) == AS_TAG -> (if is_counted(type_) -> number_of(type_) else -> 0) else -> sum
+		}
+		case N_CAST {
+			return convert(value_of_node(n_a.at(n)), n_type.at(n_a.at(n)), type_)
+		}
+		case N_IN, N_LET {
+			return value_of_node(n_a.at(n))
+		}
+		case N_TRY {
+			const sum = value_of_node(n_a.at(n))
+			if is_going {
+				check_leaving(n_tok.at(n))
+			}
+			return if sum == 0 && is_counted(type_) -> number_of(type_) else -> sum
+		}
+		case N_ASYNC {
+			const nothing = value_of_node(n_a.at(n))
+			if n_b.at(n) >= 0 {
+				const more = value_of_node(n_b.at(n))
+			}
+			return if is_counted(type_) -> number_of(type_) else -> 0
+		}
+		case N_NOT {
+			const nothing = value_of_node(n_a.at(n))
+			return number_of(TY_BOOL)
+		}
+		case N_ZEROS {
+			const nothing = value_of_node(n_a.at(n))
+			return 0
+		}
+		case N_NEG {
+			const sum = value_of_node(n_a.at(n))
+			if is_float(type_) && sum != 0 {
+				return add_times(fixed_sum(0), sum, -1)
+			}
+			return do_math(T_MINUS, fixed_sum(0), sum, type_)
+		}
+		case N_BINARY {
+			const a = value_of_node(n_a.at(n))
+			if n_d.at(n) == 1 {
+				return number_of(TY_BOOL)
+			}
+			const b = value_of_node(n_b.at(n))
+			if !is_going {
+				return 0
+			}
+			const op = n_x.at(n)
+			if is_compare(op) || type_ == TY_BOOL {
+				return number_of(TY_BOOL)
+			}
+			if op == T_SLASH || op == T_PERCENT {
+				check_divisor(n, n_b.at(n), type_)
+			}
+			return do_math(op, a, b, type_)
+		}
+		case N_INDEX {
+			const nothing = value_of_node(n_a.at(n))
+			const at = value_of_node(n_b.at(n))
+			if is_going {
+				check_index(n, at)
+				n_place.fill_to(n + 1)
+				n_place.set(n, 0)
+			}
+			return if is_counted(type_) -> number_of(type_) else -> 0
+		}
+		case N_AND, N_OR, N_ELSE, N_ELSE_ERR {
+			return go_second(n)
+		}
+		case N_NULL_FIELD {
+			const nothing = value_of_node(n_a.at(n))
+			const base = arms.length
+			const from = facts_now()
+			start_name(n_d.at(n), true)
+			const inner = value_of_node(n_b.at(n))
+			end_way(ref arms, from)
+			end_way(ref arms, from)
+			join_ways(ref arms, base)
+			return if is_counted(type_) -> number_of(type_) else -> 0
+		}
+		case N_IF {
+			return go_if(n)
+		}
+		case N_SWITCH {
+			return go_switch(n)
+		}
+		case N_MATCH {
+			return go_match(n)
+		}
+		case N_WHILE {
+			if n_kind.at(n_a.at(n)) == N_BOOL && n_v.at(n_a.at(n)) == 0 {
+				return 0
+			}
+			go_loop(n, n_a.at(n), n_b.at(n), n_c.at(n))
+			return 0
+		}
+		case N_FOR {
+			const over = n_b.at(n)
+			if n_kind.at(over) == N_RANGE {
+				const low = value_of_node(n_a.at(over))
+				const high = value_of_node(n_b.at(over))
+			} else {
+				const nothing = value_of_node(over)
+			}
+			if is_going {
+				go_loop(n, -1, n_c.at(n), n_next.at(n_c.at(n)))
+			}
+			return 0
+		}
+		case N_RETURN {
+			if n_a.at(n) >= 0 {
+				const nothing = value_of_node(n_a.at(n))
+			}
+			if is_going && !is_impossible {
+				check_result(n)
+			}
+			is_going = false
+			return 0
+		}
+		case N_BREAK {
+			ways_out.push(keep_way(loop_start))
+			is_going = false
+			return 0
+		}
+		case N_CONTINUE {
+			ways_on.push(keep_way(loop_start))
+			is_going = false
+			return 0
+		}
+		case N_PANIC {
+			const nothing = value_of_node(n_a.at(n))
+			is_going = false
+			return 0
+		}
+		case N_INTERP, N_ARRAY {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				const nothing = value_of_node(n_a.at(i))
+			}
+			n_place.fill_to(n + 1)
+			n_place.set(n, 0)
+			return 0
+		}
+		case N_SPREAD {
+			const nothing = value_of_node(n_b.at(n))
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				const more = value_of_node(n_a.at(i))
+			}
+			return 0
+		}
+		case N_UNPACK {
+			const nothing = value_of_node(n_b.at(n))
+			if !is_going {
+				return 0
+			}
+			const whole = value_place(n_b.at(n))
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				start_name(n_d.at(i), true)
+				if whole != 0 && n_b.at(i) > 0 && ty_kind.at(n_type.at(n_b.at(n))) == TK_TUPLE {
+					copy_known(part_place(whole, f_name.at(n_b.at(i)), f_type.at(n_b.at(i))), local_places.at(n_d.at(i)))
+				}
+			}
+			return 0
+		}
+		case N_LAMBDA {
+			go_lambda(n)
+			return 0
+		}
+		case _ {
+			return if is_counted(type_) -> number_of(type_) else -> 0
+		}
+	}
+}
+
+/** A number as another type of number. **/
+func convert = (int sum, int from, int to, out int) {
+	if !is_counted(to) {
+		return 0
+	}
+	if sum == 0 || is_float(not_null(from)) != is_float(not_null(to)) || not_null(to) == TY_BOOL && not_null(from) != TY_BOOL {
+		return number_of(to)
+	}
+	if is_float(not_null(to)) {
+		return if not_null(from) == not_null(to) -> sum else -> number_of(to)
+	}
+	return fit(sum, to)
+}
+
+func check_index = (int n, int at) {
+	const object = value_place(n_a.at(n))
+	const type_ = not_null(n_type.at(n_a.at(n)))
+	if !has_length(type_) {
+		return
+	}
+	const length = if object == 0 -> 0 else -> read_number(part_place(object, K_length, TY_INT))
+	const is_so = holds(at) && holds(add_fixed(add_times(length, at, -1), -1))
+	if !is_so {
+		const is_surely_not = at != 0 && (holds(from_fixed(-1, at)) || length != 0 && holds(add_times(at, length, -1)))
+		say_wrong(n_tok.at(n_b.at(n)), "Parameter constraint \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: index")
+	}
+}

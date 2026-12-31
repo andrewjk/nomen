@@ -131,15 +131,16 @@ func read_signature = (int made) {
 		p += 1
 	}
 	fi_params.set(made, p_name.length)
-	fi_count.set(made, (sig.length - base) / 6)
+	fi_count.set(made, (sig.length - base) / 7)
 	var i = base
-	while i < sig.length; i += 6 {
+	while i < sig.length; i += 7 {
 		p_name.push(sig.at(i))
 		p_type.push(sig.at(i + 1))
 		p_how.push(sig.at(i + 2))
 		p_value.push(sig.at(i + 3))
 		p_rule.push(sig.at(i + 4))
 		p_fields.push(sig.at(i + 5))
+		p_dims.push(sig.at(i + 6))
 	}
 	sig.cut(base)
 	if fi_result.at(made) == TY_VOID && kind_of(value_of(at) + 1) == T_FAT && !has_out(at) {
@@ -164,6 +165,28 @@ func has_out = (int open_, out bool) {
 }
 
 var sig = Vec()
+/** For each parameter, and for the result of each function: the first '[' of `int[3][2]` in its type, or 0. **/
+pub var p_dims = Vec()
+pub var fi_dims = Vec()
+
+/** The first '[' of the array type that ends before a token, or 0. **/
+pub func dims_before = (int end, out int) {
+	var at = end - 1
+	if kind_of(at) == T_QUEST {
+		at -= 1
+	}
+	var first = 0
+	while kind_of(at) == T_RBRACK {
+		var open_ = at - 1
+		while !(kind_of(open_) == T_LBRACK && value_of(open_) == at); open_ -= 1 {}
+		if begins(open_) {
+			return first
+		}
+		first = open_
+		at = open_ - 1
+	}
+	return first
+}
 
 func read_parameter = (int made, int end, int owner) {
 	var how = BY_LOAN
@@ -184,6 +207,8 @@ func read_parameter = (int made, int end, int owner) {
 		}
 		sig_type = parse_type()
 		fi_result.set(made, sig_type)
+		fi_dims.fill_to(made + 1)
+		fi_dims.set(made, dims_before(p))
 		fi_lends.set(made, if how == BY_REF -> 1 else -> 0)
 		return
 	}
@@ -205,6 +230,7 @@ func read_parameter = (int made, int end, int owner) {
 		}
 		sig.push(if kind_of(p) == T_COLON -> p + 1 else -> 0)
 		sig.push(fields)
+		sig.push(0)
 		return
 	}
 	if kind_of(p) == T_DOTS {
@@ -217,11 +243,13 @@ func read_parameter = (int made, int end, int owner) {
 		return
 	}
 	var type_ = TY_NONE
+	var type_at = 0
 	var value = -1
 	if kind_of(p) == T_NAME && (kind_of(p + 1) == T_SET || kind_of(p + 1) == T_COLON || kind_of(p + 1) == T_COMMA || p + 1 == end) {
 		// Only a name: its type is its value's.
 	} else {
 		type_ = parse_type()
+		type_at = p
 	}
 	const name = if kind_of(p) == T_NAME -> value_of(p) else -> 0
 	p += 1
@@ -249,6 +277,7 @@ func read_parameter = (int made, int end, int owner) {
 	sig.push(value)
 	sig.push(rule)
 	sig.push(0)
+	sig.push(if type_at > 0 -> dims_before(type_at) else -> 0)
 }
 
 var sig_type = 0

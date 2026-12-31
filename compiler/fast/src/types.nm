@@ -68,6 +68,8 @@ pub var f_offset = Vec()
 pub var f_decl = Vec()
 /** Where the length of a field's array is, or 0 (or -1). **/
 pub var f_size = Vec()
+/** The first '[' in its type, or 0. **/
+pub var f_dims = Vec()
 
 /** The cases of enums: a name, a number and its fields. **/
 pub var c_name = Vec()
@@ -583,6 +585,8 @@ func lay_out_struct = (int type_) {
 			made = parse_type()
 			f_size.fill_to(first + i + 1)
 			f_size.set(first + i, array_size)
+			f_dims.fill_to(first + i + 1)
+			f_dims.set(first + i, dims_before(p))
 		} else {
 			made = type_of_value(fd_value.at(from + i))
 		}
