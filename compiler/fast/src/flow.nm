@@ -366,25 +366,17 @@ func change_globals = (int callee) {
 			continue
 		}
 		const mark_ = l_name.length + i
-		if !is_lending(mark_) {
+		const decl = 0 - (1 << 28) - mf_local.at(i)
+		if g_type.at(decl) != 0 && is_shared(g_type.at(decl)) {
 			continue
 		}
-		const decl = 0 - (1 << 28) - mf_local.at(i)
-		const changes_it = changes_global(callee, decl)
-		if changes_it {
-			change(mark_, 0, false)
+		var loan = first_loan.at(mark_)
+		while loan != 0; loan = e_other.at(loan) {
+			if (now_.at(e_from.at(loan)) & V_STALE) == 0 && changes_global(callee, decl, e_field.at(loan)) {
+				change(mark_, e_field.at(loan), false)
+			}
 		}
 	}
-}
-
-func is_lending = (int mark_, out bool) {
-	var i = first_loan.at(mark_)
-	while i != 0; i = e_other.at(i) {
-		if (now_.at(e_from.at(i)) & V_STALE) == 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func find_lenders = (int n) {
@@ -1177,6 +1169,9 @@ func walk_call = (int n) {
 			set_bits(n_d.at(arg), 0)
 		}
 		walk(arg)
+	}
+	if inst != 0 && fi_decl.at(inst) != 0 && mf_local.length > 0 && is_waiting(fi_decl.at(inst)) {
+		change_globals(fi_decl.at(inst))
 	}
 	if n_x.at(n) == C_VALUE || (inst != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0) {
 		// (It may set any global.)

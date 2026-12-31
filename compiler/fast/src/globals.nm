@@ -9,8 +9,14 @@ var named_first = Vec()
 var named_next = Vec()
 /** For each name: whether a method called that can change what it is called on (1), or none can (2). **/
 var name_changes = Vec()
-/** For each global: its number, from 1. **/
-var global_no = Vec()
+/** For each global: its first place, and for each place the next of the same global, and which field it is (or 0).
+ * What functions change is kept by place, from 1. **/
+var first_place = Vec()
+var place_next = Vec()
+var place_field = Vec()
+/** Functions, and a place that each changes. **/
+var found_in = Vec()
+var found_place = Vec()
 /** For each name: 1 if it is a global's. **/
 var is_global_name = Vec()
 /** For each function: a bit for each global that it changes, 31 to a number. **/
@@ -28,10 +34,26 @@ var last_caller = Vec()
 var to_tell = Vec()
 var is_told = Vec()
 
-func index_names = (out int) {
+/** Functions of the library that let other tasks run, and whether there are any tasks. **/
+var wait_names = Vec()
+var has_tasks = false
+
+/** Whether other tasks can run while this function of the library does. **/
+pub func is_waiting = (int decl, out bool) {
+	if wait_names.length == 0 {
+		for name of ["yield", "sleep", "sleep_ms", "receive", "receive_for", "send", "wait", "wait_for", "result", "result_uint64", "lock"] {
+			wait_names.push(name_of(name))
+		}
+	}
+	return (d_flags.at(decl) & DF_LIBRARY) != 0 && wait_names.has(d_name.at(decl))
+}
+
+func index_names = () {
+	const first_asked = is_waiting(0)
 	named_next.fill_to(d_kind.length)
-	global_no.fill_to(d_kind.length)
-	var count = 0
+	first_place.fill_to(d_kind.length)
+	place_next.push(0)
+	place_field.push(0)
 	var decl = 1
 	while decl < d_kind.length; decl += 1 {
 		const kind = d_kind.at(decl)
@@ -56,21 +78,33 @@ func index_names = (out int) {
 			named_first.set(name, decl)
 		}
 		if kind == D_GLOBAL && (d_flags.at(decl) & DF_CONST) == 0 {
-			count += 1
-			global_no.set(decl, count)
+			const made = add_place(decl, 0)
 			is_global_name.fill_to(name + 1)
 			is_global_name.set(name, 1)
 		}
 	}
-	return count
+}
+
+func add_place = (int global, int field, out int) {
+	place_next.push(first_place.at(global))
+	place_field.push(field)
+	first_place.set(global, place_next.length - 1)
+	return place_next.length - 1
+}
+
+func place_of = (int global, int field, out int) {
+	var i = first_place.at(global)
+	while i != 0; i = place_next.at(i) {
+		if place_field.at(i) == field {
+			return i
+		}
+	}
+	return add_place(global, field)
 }
 
 func find_changes = () {
-	const count = index_names()
+	index_names()
 	const functions = d_kind.length
-	row_size = count / 31 + 1
-	change_bits.fill_to(functions * row_size)
-	any_bits.fill_to(row_size)
 	callers_first.fill_to(functions)
 	last_caller.fill_to(functions)
 	is_told.fill_to(functions)
@@ -81,6 +115,18 @@ func find_changes = () {
 		if d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0 && has_body(decl) {
 			scan_function(decl)
 		}
+	}
+	row_size = place_next.length / 31 + 1
+	change_bits.fill_to(functions * row_size)
+	any_bits.fill_to(row_size)
+	var f = 0
+	while f < found_in.length; f += 1 {
+		const place = found_place.at(f)
+		const at = found_in.at(f) * row_size + place / 31
+		const bit = 1 << (place % 31)
+		change_bits.set(at, change_bits.at(at) | bit)
+		any_bits.set(place / 31, any_bits.at(place / 31) | bit)
+		tell_callers(found_in.at(f))
 	}
 	while to_tell.length > 0 {
 		const from = to_tell.pop()
@@ -116,12 +162,28 @@ func scan_function = (int decl) {
 	const from = value_of(d_tok.at(decl)) + 1
 	const end = if kind_of(from) == T_FAT -> skip_to_decl(from + 1) else -> value_of(from)
 	const file = d_file.at(decl)
+	// (What `main` does while no task runs can't be in the way of one.)
+	const is_main = d_parent.at(decl) == 0 && d_name.at(decl) == K_main && !detaches(from, end)
+	var async_to = 0
 	var i = from
 	while i < end; i += 1 {
 		if kind_of(i) != T_NAME {
 			continue
 		}
 		const name = value_of(i)
+		if name == K_async {
+			has_tasks = true
+			var open_at = i + 1
+			while open_at < end && kind_of(open_at) != T_LBRACE; open_at += 1 {}
+			if value_of(open_at) > async_to {
+				async_to = value_of(open_at)
+			}
+		}
+		if kind_of(i + 1) == T_LPAREN && kind_of(i - 1) == T_DOT && wait_names.has(name) {
+			// (Place 0 says that it may wait.)
+			found_in.push(decl)
+			found_place.push(0)
+		}
 		const is_global = name < is_global_name.length && is_global_name.at(name) == 1
 		const first = if name < named_first.length -> named_first.at(name) else -> 0
 		if first == 0 && !is_global {
@@ -155,16 +217,24 @@ func scan_function = (int decl) {
 					note_call(start, decl)
 				}
 			}
-			case global_no.at(what) != 0 && is_change(i) {
-				const no = global_no.at(what)
-				const at = decl * row_size + no / 31
-				const bit = 1 << (no % 31)
-				change_bits.set(at, change_bits.at(at) | bit)
-				any_bits.set(no / 31, any_bits.at(no / 31) | bit)
-				tell_callers(decl)
+			case first_place.at(what) != 0 && (!is_main || i < async_to) && is_change(i) {
+				const has_field = kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME && kind_of(i + 3) != T_LPAREN
+				found_in.push(decl)
+				found_place.push(place_of(what, if has_field -> value_of(i + 2) else -> 0))
 			}
 		}
 	}
+}
+
+func detaches = (int from, int end, out bool) {
+	const name = name_of("detach")
+	var i = from
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func note_call = (int callee, int by) {
@@ -204,15 +274,25 @@ func is_change = (int i, out bool) {
 	return false
 }
 
-/** Whether calling a function can change a global: `callee` is 0 for one that isn't known. **/
-pub func changes_global = (int callee, int global, out bool) {
+/** Whether calling a function can change a field of a global, or anything of it (0): `callee` is 0 for one that isn't
+ * known. **/
+pub func changes_global = (int callee, int global, int field, out bool) {
 	if row_size == 0 {
 		find_changes()
 	}
-	const no = if global < global_no.length -> global_no.at(global) else -> 0
-	if callee * row_size + no / 31 >= change_bits.length {
+	if global >= first_place.length || (callee + 1) * row_size > change_bits.length {
 		return false
 	}
-	const bits = if callee == 0 -> any_bits.at(no / 31) else -> change_bits.at(callee * row_size + no / 31)
-	return ((bits >> (no % 31)) & 1) == 1
+	const from = callee * row_size
+	const all = callee == 0 || has_tasks && (is_waiting(callee) || (change_bits.at(from) & 1) == 1)
+	var i = first_place.at(global)
+	while i != 0; i = place_next.at(i) {
+		if field == 0 || place_field.at(i) == 0 || place_field.at(i) == field {
+			const bits = if all -> any_bits.at(i / 31) else -> change_bits.at(from + i / 31)
+			if ((bits >> (i % 31)) & 1) == 1 {
+				return true
+			}
+		}
+	}
+	return false
 }
