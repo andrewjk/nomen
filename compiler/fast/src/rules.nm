@@ -74,12 +74,15 @@ pub func rule_name = (int n, int name, out int) {
 	return set_type(made, f_type.at(field))
 }
 
-/** What a rule says, as it is written. **/
-pub func rule_source = (int rule, out string) {
+/** The token after a rule. **/
+pub func rule_end = (int rule, out int) {
 	var end = rule
 	while kind_of(end) != T_COMMA && kind_of(end) != T_SET && kind_of(end) != T_RPAREN && kind_of(end) != T_RBRACE && kind_of(end) != T_EOF && (end == rule || !begins(end)); end = skip_one(end) {}
-	return text_between(start_of(rule), start_of(end)).trim().to_string()
+	return end
 }
+
+/** What a rule says, as it is written. **/
+pub func rule_source = (int rule, out string) => text_between(start_of(rule), start_of(rule_end(rule))).trim().to_string()
 
 /** A function with rules can't be used where nothing says that it has them. **/
 pub func refuse_rules = (int inst, int tok) {

@@ -192,7 +192,7 @@ func read_path = (int at, out int) {
 						found(B_BOOL, if is_user_struct(type_) -> 1 else -> 0, 0)
 					}
 					case "is_constrained" {
-						found(B_BOOL, 0, 0)
+						found(B_BOOL, if is_constrained(b) -> 1 else -> 0, 0)
 					}
 					case "has_attr" {
 						found(B_BOOL, if field_attr(b, name_of(string_text(i + 1))) != 0 -> 1 else -> 0, 0)
@@ -399,15 +399,98 @@ func copy_with = (int from, int to, ref Vec opened) {
 	}
 }
 
-/** The type that a field is in. **/
-func field_decl = (int field, out int) {
+/** The declaration of the type that a field is in. **/
+func field_decl = (int field, out int) => ty_a.at(field_owner(field))
+
+func field_owner = (int field, out int) {
 	var i = 1
 	while i < ty_first.length; i += 1 {
 		if ty_kind.at(i) == TK_STRUCT && ty_first.at(i) <= field && field < ty_first.at(i) + ty_count.at(i) {
-			return ty_a.at(i)
+			return i
 		}
 	}
 	return 0
+}
+
+/** `field.accepts(a, b)`: the rules on the field and on those that name it, with b for its value and a for what it is in. **/
+func put_accepts = (int at, int open_, ref Vec opened) {
+	const field = r_b
+	const close = value_of(open_)
+	const owner = field_owner(field)
+	const start = toks.length
+	put_token(T_LPAREN, 0, at)
+	put_token(T_NAME, K_true, at)
+	var i = ty_first.at(owner)
+	const end = i + ty_count.at(owner)
+	while i < end; i += 1 {
+		const rule = rule_of(f_decl.at(i))
+		if rule == 0 || (i != field && !names_field(rule, f_name.at(field))) {
+			continue
+		}
+		put_token(T_ANDS, 0, at)
+		const inner = toks.length
+		put_token(T_LPAREN, 0, at)
+		var tok = rule
+		const last = rule_end(rule)
+		while tok < last {
+			const kind = kind_of(tok)
+			const is_part = kind_of(tok - 1) == T_DOT && !(kind_of(tok - 2) == T_NAME && value_of(tok - 2) == K_self)
+			switch {
+				case kind == T_NAME && value_of(tok) == K_self && kind_of(tok + 1) == T_DOT {
+					tok += 1
+				}
+				case kind == T_NAME && !is_part && value_of(tok) == f_name.at(field) {
+					put_token(kind_of(close - 1), value_of(close - 1), at)
+				}
+				case kind == T_NAME && !is_part && find_field(owner, value_of(tok)) != 0 {
+					put_token(kind_of(open_ + 1), value_of(open_ + 1), at)
+					put_token(T_DOT, 0, at)
+					put_token(T_NAME, value_of(tok), at)
+				}
+				case kind == T_LPAREN || kind == T_LBRACK {
+					opened.push(toks.length)
+					put_token(kind, 0, at)
+				}
+				case kind == T_RPAREN || kind == T_RBRACK {
+					const from = opened.pop()
+					toks.set(from, kind_of(from) | (toks.length << 6))
+					put_token(kind, from, at)
+				}
+				case _ {
+					put_token(kind, value_of(tok), at)
+				}
+			}
+			tok += 1
+		}
+		toks.set(inner, T_LPAREN | (toks.length << 6))
+		put_token(T_RPAREN, inner, at)
+	}
+	toks.set(start, T_LPAREN | (toks.length << 6))
+	put_token(T_RPAREN, start, at)
+}
+
+func is_constrained = (int field, out bool) {
+	const owner = field_owner(field)
+	var i = ty_first.at(owner)
+	const end = i + ty_count.at(owner)
+	while i < end; i += 1 {
+		const rule = rule_of(f_decl.at(i))
+		if rule != 0 && (i == field || names_field(rule, f_name.at(field))) {
+			return true
+		}
+	}
+	return false
+}
+
+func names_field = (int rule, int name, out bool) {
+	var i = rule
+	const end = rule_end(rule)
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == name && (kind_of(i - 1) != T_DOT || i == rule || value_of(i - 2) == K_self) {
+			return true
+		}
+	}
+	return false
 }
 
 /** `field.get(a)` is `(a).name`, and `field.set(a, b)` is `(a).name = b`. **/
@@ -420,7 +503,11 @@ func put_access = (int at, int open_, ref Vec opened, out int) {
 	}
 	const close = value_of(open_)
 	if how == B_ACCEPTS {
-		put_token(T_NAME, K_true, at)
+		if close != open_ + 4 || kind_of(open_ + 1) != T_NAME || kind_of(open_ + 3) != T_NAME {
+			error_tok(at, "'accepts' takes two variables")
+			return close + 1
+		}
+		put_accepts(at, open_, ref opened)
 		return close + 1
 	}
 	var comma = open_ + 1
