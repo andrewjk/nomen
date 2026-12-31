@@ -3,6 +3,8 @@ node_modules/
 dist/
 
 build/
+!compiler/src/build/
+!src/build/
 *.cache
 *.libhash*
 *.out
