@@ -109,6 +109,9 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
 			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
 		}
+		if type_ == TY_STRING && value >= 0 && n_type.at(value) == TY_TEXT {
+			check_whole(value, inst, p_name.at(from + place))
+		}
 		bound.set(base + place, coerce(value, type_))
 		if name == 0 {
 			at += 1
@@ -226,6 +229,24 @@ func match_score = (int inst, int first, bool has_object, out int) {
 		}
 	}
 	return score
+}
+
+/** Part of a text can't be given where a whole one is expected: C code looks for the end of it. **/
+func check_whole = (int value, int inst, int name) {
+	const decl = fi_decl.at(inst)
+	if is_trusted() || n_kind.at(value) == N_NAME && n_x.at(value) == R_LOCAL && (l_flags.at(n_d.at(value)) & LF_WHOLE) != 0 {
+		return
+	}
+	if (d_flags.at(decl) & DF_LIBRARY) != 0 {
+		// (What a container only compares, and what is copied to the end of a text.)
+		const called = name_text(d_name.at(decl))
+		const looks_up = called == "contains" || called == "has" || called == "index_of" || called == "remove"
+		const owner = name_text(d_name.at(d_parent.at(decl)))
+		if name == name_of("key") || (looks_up && name == name_of("value")) || owner == "StringBuilder" || owner == "Format" {
+			return
+		}
+	}
+	error_node(value, "This is a 'view string', and '\{name_text(name)}' is a string: use '.to_string()'")
 }
 
 /** Whether a function may give its parameter another value, as far as its tokens say. **/
@@ -645,6 +666,9 @@ pub func check_make = (int n, int type_, int first, out int) {
 			const moved = node(N_MV, n_tok.at(arg), value, 0, 0)
 			n_type.set(moved, n_type.at(value))
 			value = moved
+		}
+		if f_type.at(from + place) == TY_STRING && value >= 0 && n_type.at(value) == TY_TEXT {
+			check_whole(value, 0, f_name.at(from + place))
 		}
 		bound.set(base + place, coerce(value, f_type.at(from + place)))
 		if name == 0 {
