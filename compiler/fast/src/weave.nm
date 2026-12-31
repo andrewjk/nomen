@@ -1,0 +1,619 @@
+import System
+
+// Small functions are put into the ones that call them. A function's instructions wait here until those it calls are
+// known: then each call of a small one becomes a copy of it.
+
+/** Instructions of functions, seven numbers for each, and what goes with them. **/
+pub mv struct Pool {
+	pub mv Vec ins = Vec()
+	pub mv Vec rest = Vec()
+	pub mv Vec head = Vec()
+}
+
+/** Functions that wait for the ones they call, the last first. **/
+pub var pending = Pool()
+/** Small functions, to put into others. **/
+var kept = Pool()
+
+const HD_INS = 0
+const HD_COUNT = 1
+const HD_REST = 2
+const HD_REGS = 3
+const HD_LABELS = 4
+const HD_FIXES = 5
+const HD_CALLS = 6
+const HD_REFS = 7
+const HD_SITES = 8
+const HD_COLD = 9
+const HD_SPOTS = 10
+const HD_INST = 11
+const HD_EXIT = 12
+const HD_FRAME = 13
+const HD_HAS_CALLS = 14
+/** For a small function: the registers for its arguments (nine), then for its results (two). For others: how many
+ instructions take the arguments. **/
+const HD_ARGS = 15
+const HD_SIZE = 16
+
+/** How far each function is: 0 for unknown. **/
+var ir_state = Vec()
+/** Where a small function is in `kept`. **/
+var ir_at = Vec()
+/** It is being compiled. **/
+const IR_STARTED = 1
+/** It is in `kept`, and has no code of its own yet. **/
+pub const IR_KEPT = 2
+const IR_DONE = 3
+
+/** Calls that may become a copy: where, where the arguments start, and which function. **/
+var spots = Vec()
+
+pub func state_of = (int inst, out int) => if inst < ir_state.length -> ir_state.at(inst) else -> 0
+
+pub func set_state = (int inst, int state) {
+	ir_state.fill_to(inst + 1)
+	ir_at.fill_to(inst + 1)
+	ir_state.set(inst, state)
+}
+
+pub func note_started = (int inst) {
+	if state_of(inst) == 0 {
+		set_state(inst, IR_STARTED)
+	}
+}
+
+// ---- Which functions are small
+
+/** For each declaration: 1 if its functions are too long to try, 2 if not. **/
+var d_small = Vec()
+const MOST_TOKENS = 90
+
+func is_small_decl = (int decl, out bool) {
+	d_small.fill_to(d_kind.length)
+	if d_small.at(decl) == 0 {
+		var small = (d_flags.at(decl) & DF_FOREIGN) == 0 && has_body(decl)
+		if small {
+			const at = value_of(d_tok.at(decl)) + 1
+			small = kind_of(at) == T_FAT || value_of(at) - at < MOST_TOKENS
+		}
+		d_small.set(decl, if small -> 2 else -> 1)
+	}
+	return d_small.at(decl) == 2
+}
+
+/** Call a function whose arguments are in place, from instruction `from` on: maybe as a copy of it. **/
+pub func call_spot = (int inst, int from) {
+	const state = state_of(inst)
+	if state == IR_STARTED || state == IR_DONE || fi_decl.at(inst) == 0 || fi_count.at(inst) > 8 || !is_small_decl(fi_decl.at(inst)) {
+		write_call(inst)
+		return
+	}
+	spots.push(here())
+	spots.push(from)
+	spots.push(inst)
+	fn_calls = true
+	call(inst)
+}
+
+// ---- Putting away
+
+func save_code = (ref Pool pool, int inst) {
+	const count = i_word.length
+	pool.head.push(pool.ins.length)
+	pool.head.push(count)
+	pool.head.push(pool.rest.length)
+	pool.head.push(v_float.length)
+	pool.head.push(lab_pos.length)
+	pool.head.push(fix_at.length)
+	pool.head.push(call_at.length - first_call)
+	pool.head.push(ref_at.length - first_ref)
+	pool.head.push((sites.length - first_site) / 2)
+	pool.head.push(cold.length / 4)
+	pool.head.push(spots.length / 3)
+	pool.head.push(inst)
+	pool.head.push(fn_exit)
+	pool.head.push(frame_most)
+	pool.head.push(if fn_calls -> 1 else -> 0)
+	pool.head.push(fn_entry)
+	var i = 0
+	while i < count; i += 1 {
+		pool.ins.push(i_word.at(i))
+		pool.ins.push(i_how.at(i))
+		pool.ins.push(i_d.at(i))
+		pool.ins.push(i_n.at(i))
+		pool.ins.push(i_m.at(i))
+		pool.ins.push(i_a.at(i))
+		pool.ins.push(i_more.at(i))
+	}
+	i = 0
+	while i < v_float.length; i += 1 {
+		pool.rest.push(v_float.at(i))
+	}
+	i = 0
+	while i < lab_pos.length; i += 1 {
+		pool.rest.push(lab_pos.at(i))
+	}
+	i = 0
+	while i < fix_at.length; i += 1 {
+		pool.rest.push(fix_at.at(i))
+		pool.rest.push(fix_label.at(i))
+	}
+	i = first_call
+	while i < call_at.length; i += 1 {
+		pool.rest.push(call_at.at(i))
+		pool.rest.push(call_to.at(i))
+	}
+	i = first_ref
+	while i < ref_at.length; i += 1 {
+		pool.rest.push(ref_at.at(i))
+		pool.rest.push(ref_kind.at(i))
+		pool.rest.push(ref_value.at(i))
+	}
+	i = first_site
+	while i < sites.length; i += 1 {
+		pool.rest.push(sites.at(i))
+	}
+	i = 0
+	while i < cold.length; i += 1 {
+		pool.rest.push(cold.at(i))
+	}
+	i = 0
+	while i < spots.length; i += 1 {
+		pool.rest.push(spots.at(i))
+	}
+	call_at.cut(first_call)
+	call_to.cut(first_call)
+	ref_at.cut(first_ref)
+	ref_kind.cut(first_ref)
+	ref_value.cut(first_ref)
+	sites.cut(first_site)
+	start_code()
+}
+
+/** Whether the function in hand can be put into others, and is worth it. **/
+func can_keep = (int inst, out bool) {
+	const count = i_word.length
+	if count > MOST_KEPT || frame_most > 0 || cold.length > 16 || fi_decl.at(inst) == 0 || !is_small_decl(fi_decl.at(inst)) {
+		return false
+	}
+	var i = 0
+	while i < count; i += 1 {
+		const n = i_n.at(i)
+		const d = i_d.at(i)
+		if n == 31 && (i_how.at(i) & IS_MOVE) == 0 || n == 29 || n == 30 || n == 9 || n == 15 || d == 9 || d == 15 || (n >= F0 && n < FIRST_V) || (d >= F0 && d < FIRST_V && d != F16) {
+			return false
+		}
+	}
+	return true
+}
+
+const MOST_KEPT = 44
+
+/** Give a small function registers of its own for what it takes and gives, and put it with the others. **/
+func keep = (int inst) {
+	const base = FIRST_V + v_float.length
+	var i = 0
+	while i < 11; i += 1 {
+		v_float.push(0)
+	}
+	i = 0
+	while i < fn_entry; i += 1 {
+		const n = i_n.at(i)
+		if n >= 0 && n < 9 {
+			i_n.set(i, base + n)
+		}
+		const d = i_d.at(i)
+		if d >= 0 && d < 9 {
+			i_d.set(i, base + d)
+		}
+	}
+	// What it gives back is what is in x0 (and x1) on the way out.
+	const two_ = fn_lends && !is_nullable(fn_result) && is_scalar(fn_result)
+	const gives = (is_scalar(fn_result) && fn_result != TY_VOID) || (fn_lends && !is_nullable(fn_result))
+	var has0 = gives
+	var has1 = two_
+	var fix = fix_at.length - 1
+	i = i_word.length - 1
+	while i >= fn_entry; i -= 1 {
+		const how = i_how.at(i)
+		if (how & IS_BRANCH) != 0 {
+			if fix_label.at(fix) == fn_exit {
+				has0 = gives
+				has1 = two_
+			} else {
+				if (i_word.at(i) & 0x7C000000) == 0x14000000 {
+					has0 = false
+					has1 = false
+				}
+			}
+			fix -= 1
+		}
+		if (how & IS_CALL) != 0 {
+			has0 = false
+			has1 = false
+		}
+		const d = i_d.at(i)
+		const defines = (how & D_DEF) != 0 && (how & D_USE) == 0
+		const had0 = has0
+		const had1 = has1
+		if d == 0 && had0 {
+			i_d.set(i, base + 9)
+			has0 = !defines || i_n.at(i) == 0
+		}
+		if d == 1 && had1 {
+			i_d.set(i, base + 10)
+			has1 = !defines || i_n.at(i) == 1
+		}
+		if i_n.at(i) == 0 && had0 {
+			i_n.set(i, base + 9)
+		}
+		if i_n.at(i) == 1 && had1 {
+			i_n.set(i, base + 10)
+		}
+	}
+	// The way out, and a jump there from just before it, aren't needed.
+	cut_last()
+	const last = i_word.length - 1
+	if last >= 0 && fix_at.length > 0 && fix_at.top() == last && fix_label.top() == fn_exit && (i_word.at(last) & 0x7C000000) == 0x14000000 {
+		cut_last()
+		fix_at.cut(fix_at.length - 1)
+		fix_label.cut(fix_label.length - 1)
+	}
+	lab_pos.set(fn_exit, i_word.length)
+	set_state(inst, IR_KEPT)
+	ir_at.set(inst, kept.head.length)
+	save_code(ref kept, inst)
+	kept.head.set(kept.head.length - 1, base)
+}
+
+func cut_last = () {
+	const last = i_word.length - 1
+	i_word.cut(last)
+	i_how.cut(last)
+	i_d.cut(last)
+	i_n.cut(last)
+	i_m.cut(last)
+	i_a.cut(last)
+	i_more.cut(last)
+}
+
+// ---- Taking out again
+
+/** Add the instructions of a kept function, whose registers and labels start at these numbers. **/
+func copy_kept = (int h, int regs, int labels, int tok) {
+	const at = here()
+	const from = kept.head.at(h + HD_INS)
+	const count = kept.head.at(h + HD_COUNT)
+	var i = 0
+	while i < count; i += 1 {
+		const k = from + i * 7
+		i_word.push(kept.ins.at(k))
+		const how = kept.ins.at(k + 1)
+		if (how & IS_CALL) != 0 {
+			fn_calls = true
+		}
+		i_how.push(how)
+		i_d.push(moved_reg(kept.ins.at(k + 2), regs))
+		i_n.push(moved_reg(kept.ins.at(k + 3), regs))
+		i_m.push(moved_reg(kept.ins.at(k + 4), regs))
+		i_a.push(moved_reg(kept.ins.at(k + 5), regs))
+		i_more.push(kept.ins.at(k + 6))
+	}
+	var r = kept.head.at(h + HD_REST)
+	i = kept.head.at(h + HD_REGS)
+	while i > 0; i -= 1 {
+		v_float.push(kept.rest.at(r))
+		r += 1
+	}
+	i = kept.head.at(h + HD_LABELS)
+	while i > 0; i -= 1 {
+		const pos = kept.rest.at(r)
+		lab_pos.push(if pos < 0 -> -1 else -> at + pos)
+		lab_uses.push(0)
+		r += 1
+	}
+	i = kept.head.at(h + HD_FIXES)
+	while i > 0; i -= 1 {
+		fix_at.push(at + kept.rest.at(r))
+		const label = labels + kept.rest.at(r + 1)
+		fix_label.push(label)
+		lab_uses.set(label, lab_uses.at(label) + 1)
+		r += 2
+	}
+	i = kept.head.at(h + HD_CALLS)
+	while i > 0; i -= 1 {
+		call_at.push(at + kept.rest.at(r))
+		call_to.push(kept.rest.at(r + 1))
+		need(kept.rest.at(r + 1))
+		r += 2
+	}
+	i = kept.head.at(h + HD_REFS)
+	while i > 0; i -= 1 {
+		ref_at.push(at + kept.rest.at(r))
+		ref_kind.push(kept.rest.at(r + 1))
+		ref_value.push(kept.rest.at(r + 2))
+		r += 3
+	}
+	i = kept.head.at(h + HD_SITES)
+	while i > 0; i -= 1 {
+		sites.push(at + kept.rest.at(r))
+		sites.push(kept.rest.at(r + 1))
+		r += 2
+	}
+	i = kept.head.at(h + HD_COLD)
+	while i > 0; i -= 1 {
+		const what = kept.rest.at(r + 1)
+		const is_ours = tok >= 0 && (what == FAIL_ARGUMENT || what == FAIL_FIELD)
+		cold.push(labels + kept.rest.at(r))
+		cold.push(if is_ours -> what | HERE else -> what)
+		cold.push(kept.rest.at(r + 2))
+		cold.push(if is_ours -> tok else -> kept.rest.at(r + 3))
+		r += 4
+	}
+}
+
+/** Says that the token of a check is where the function was called. **/
+pub const HERE = 256
+
+inline func moved_reg = (int reg, int by, out int) => if reg >= FIRST_V -> reg + by else -> reg
+
+/** Take up a kept function again, to give it code of its own. **/
+pub func take_kept = (int inst) {
+	start_code()
+	const h = ir_at.at(inst)
+	const base = kept.head.at(h + HD_ARGS)
+	fn_exit = kept.head.at(h + HD_EXIT)
+	frame_most = 0
+	fn_calls = false
+	fn_result = fi_result.at(inst)
+	fn_lends = fi_lends.at(inst) != 0
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		put_ins(0, D_DEF | IS_MOVE, base + i, i, -1)
+	}
+	put_ins(0, D_DEF | IS_MOVE, base + 8, X8, -1)
+	copy_kept(h, 0, 0, -1)
+	if (is_scalar(fn_result) && fn_result != TY_VOID) || (fn_lends && !is_nullable(fn_result)) {
+		put_ins(0, D_DEF | IS_MOVE, 0, base + 9, -1)
+	}
+	if fn_lends && !is_nullable(fn_result) && is_scalar(fn_result) {
+		put_ins(0, D_DEF | IS_MOVE, 1, base + 10, -1)
+	}
+	put_ins(0, IS_END, -1, -1, -1)
+}
+
+/** For each instruction of the function that is taken up: where it is now, or -1. **/
+var new_at = Vec()
+var is_label = Vec()
+/** 1 for a call that is a copy now. **/
+var is_copied = Vec()
+
+/** Take up the last function that waits, with the small ones that it calls put in: gives which it is. **/
+func weave = (int h, out int) {
+	start_code()
+	const from = pending.head.at(h + HD_INS)
+	const count = pending.head.at(h + HD_COUNT)
+	const labels = pending.head.at(h + HD_LABELS)
+	fn_exit = pending.head.at(h + HD_EXIT)
+	frame_most = pending.head.at(h + HD_FRAME)
+	fn_calls = false
+	const r_labels = pending.head.at(h + HD_REST) + pending.head.at(h + HD_REGS)
+	const r_fixes = r_labels + labels
+	const fixes = pending.head.at(h + HD_FIXES)
+	const r_calls = r_fixes + fixes * 2
+	const r_refs = r_calls + pending.head.at(h + HD_CALLS) * 2
+	const r_sites = r_refs + pending.head.at(h + HD_REFS) * 3
+	const r_cold = r_sites + pending.head.at(h + HD_SITES) * 2
+	const r_spots = r_cold + pending.head.at(h + HD_COLD) * 4
+	var i = 0
+	while i < pending.head.at(h + HD_REGS); i += 1 {
+		v_float.push(pending.rest.at(r_labels - pending.head.at(h + HD_REGS) + i))
+	}
+	is_label.cut(0)
+	is_label.fill_to(count + 2)
+	is_copied.cut(0)
+	is_copied.fill_to(count + 1)
+	i = 0
+	while i < labels; i += 1 {
+		lab_pos.push(-1)
+		lab_uses.push(0)
+	}
+	// 1 for a label, or the end of the loop that starts there.
+	i = 0
+	while i < fixes; i += 1 {
+		const at = pending.rest.at(r_fixes + i * 2)
+		const to = pending.rest.at(r_labels + pending.rest.at(r_fixes + i * 2 + 1))
+		if to >= 0 {
+			is_label.set(to, if to <= at && at > is_label.at(to) -> at else -> (if is_label.at(to) == 0 -> 1 else -> is_label.at(to)))
+		}
+	}
+	new_at.cut(0)
+	var spot = r_spots
+	const spots_end = r_spots + pending.head.at(h + HD_SPOTS) * 3
+	var fix = 0
+	var loop_to = 0
+	var res = 0
+	var has0 = false
+	var has1 = false
+	i = 0
+	while i < count; i += 1 {
+		new_at.push(here())
+		if is_label.at(i) > 0 {
+			has0 = false
+			has1 = false
+			if is_label.at(i) > 1 && is_label.at(i) > loop_to {
+				loop_to = is_label.at(i)
+			}
+		}
+		if spot < spots_end && pending.rest.at(spot) == i {
+			const inst = pending.rest.at(spot + 2)
+			const start = pending.rest.at(spot + 1)
+			spot += 3
+			if state_of(inst) == IR_KEPT && is_worth(ir_at.at(inst), i <= loop_to) {
+				const k = ir_at.at(inst)
+				const regs = v_float.length
+				const args_ = kept.head.at(k + HD_ARGS) + regs
+				var j = new_at.at(start)
+				while j < here(); j += 1 {
+					if i_d.at(j) >= 0 && i_d.at(j) < 9 {
+						i_d.set(j, args_ + i_d.at(j))
+					}
+					if i_n.at(j) >= 0 && i_n.at(j) < 9 {
+						i_n.set(j, args_ + i_n.at(j))
+					}
+				}
+				is_copied.set(i, 1)
+				copy_kept(k, regs, lab_pos.length, site_token(r_sites, r_cold, i + 1, inst))
+				res = args_ + 9
+				has0 = true
+				has1 = true
+				continue
+			}
+			need(inst)
+		}
+		const k = from + i * 7
+		const how = pending.ins.at(k + 1)
+		var d = pending.ins.at(k + 2)
+		var n = pending.ins.at(k + 3)
+		if has0 {
+			if n == 0 {
+				n = res
+			}
+			if d == 0 {
+				if (how & D_USE) != 0 {
+					d = res
+				}
+				has0 = (how & D_DEF) == 0
+			}
+		}
+		if has1 {
+			if n == 1 {
+				n = res + 1
+			}
+			if d == 1 {
+				if (how & D_USE) != 0 {
+					d = res + 1
+				}
+				has1 = (how & D_DEF) == 0
+			}
+		}
+		if (how & IS_BRANCH) != 0 {
+			fix_at.push(here())
+			const label = pending.rest.at(r_fixes + fix * 2 + 1)
+			fix_label.push(label)
+			lab_uses.set(label, lab_uses.at(label) + 1)
+			fix += 1
+			has0 = false
+			has1 = false
+		}
+		if (how & IS_CALL) != 0 {
+			fn_calls = true
+			has0 = false
+			has1 = false
+		}
+		i_word.push(pending.ins.at(k))
+		i_how.push(how)
+		i_d.push(d)
+		i_n.push(n)
+		i_m.push(pending.ins.at(k + 4))
+		i_a.push(pending.ins.at(k + 5))
+		i_more.push(pending.ins.at(k + 6))
+	}
+	new_at.push(here())
+	i = 0
+	while i < labels; i += 1 {
+		const pos = pending.rest.at(r_labels + i)
+		if pos >= 0 {
+			lab_pos.set(i, new_at.at(pos))
+		}
+	}
+	i = r_calls
+	while i < r_refs; i += 2 {
+		if is_copied.at(pending.rest.at(i)) == 0 {
+			call_at.push(new_at.at(pending.rest.at(i)))
+			call_to.push(pending.rest.at(i + 1))
+		}
+	}
+	i = r_refs
+	while i < r_sites; i += 3 {
+		ref_at.push(new_at.at(pending.rest.at(i)))
+		ref_kind.push(pending.rest.at(i + 1))
+		ref_value.push(pending.rest.at(i + 2))
+	}
+	i = r_sites
+	while i < r_cold; i += 2 {
+		if is_copied.at(pending.rest.at(i) - 1) == 0 {
+			sites.push(new_at.at(pending.rest.at(i) - 1) + 1)
+			sites.push(pending.rest.at(i + 1))
+		}
+	}
+	i = r_cold
+	while i < r_spots; i += 1 {
+		cold.push(pending.rest.at(i))
+	}
+	const inst = pending.head.at(h + HD_INST)
+	fn_entry = new_at.at(pending.head.at(h + HD_ARGS))
+	fn_result = fi_result.at(inst)
+	fn_lends = fi_lends.at(inst) != 0
+	pending.ins.cut(from)
+	pending.rest.cut(pending.head.at(h + HD_REST))
+	pending.head.cut(h)
+	return inst
+}
+
+/** The token of the call that returns to `at`. **/
+func site_token = (int from, int to, int at, int inst, out int) {
+	if checks(inst) {
+		var i = from
+		while i < to; i += 2 {
+			if pending.rest.at(i) == at {
+				return pending.rest.at(i + 1)
+			}
+		}
+	}
+	return -1
+}
+
+/** Whether to put a small function in here. **/
+func is_worth = (int h, bool in_loop, out bool) => kept.head.at(h + HD_COUNT) <= (if in_loop -> MOST_KEPT else -> 14)
+
+// ---- Finishing
+
+/** The function in hand has all of its instructions, and nothing that it waits for. **/
+func close_function = (int inst) {
+	if state_of(inst) != 0 && can_keep(inst) {
+		keep(inst)
+		return
+	}
+	write_function(inst)
+}
+
+pub func write_function = (int inst) {
+	write_cold()
+	fi_code.set(inst, finish_code(fn_exit, frame_most, fn_calls))
+	set_state(inst, IR_DONE)
+	fi_queued.set(inst, 1)
+}
+
+/** Finish the functions that wait, down to the first `base` of them: those they call come first. **/
+pub func settle_pending = (int base) {
+	while pending.head.length > base {
+		const h = pending.head.length - HD_SIZE
+		if error_count > 0 {
+			pending.head.cut(h)
+			continue
+		}
+		const count = pending.head.at(h + HD_SPOTS)
+		const from = pending.rest.length - count * 3
+		var i = 0
+		while i < count; i += 1 {
+			const inst = pending.rest.at(from + i * 3 + 2)
+			if state_of(inst) == 0 {
+				compile_function(inst)
+			}
+		}
+		if error_count == 0 {
+			close_function(weave(h))
+		}
+	}
+}

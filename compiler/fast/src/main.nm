@@ -21,6 +21,9 @@ var g_seen = Vec()
 var in_order = Vec()
 
 func compile_function = (int inst) {
+	const base = pending.head.length
+	const from = use_what.length
+	note_started(inst)
 	clear_nodes()
 	clear_locals()
 	mark += 1
@@ -31,6 +34,8 @@ func compile_function = (int inst) {
 	if error_count == 0 {
 		write_body(inst, body)
 	}
+	note_uses(inst, from)
+	settle_pending(base)
 }
 
 func compile_global = (int decl) {
@@ -49,6 +54,7 @@ func compile_global = (int decl) {
 		write_global(inst, decl, value)
 	}
 	note_uses(inst, from)
+	settle_pending(0)
 }
 
 func visit = (int inst) {
@@ -165,10 +171,18 @@ func compile = (string path) {
 					bind_foreign(inst)
 				}
 				case _ {
-					compile_function(inst)
+					if state_of(inst) == 0 {
+						compile_function(inst)
+					}
+					if state_of(inst) == IR_KEPT && error_count == 0 {
+						take_kept(inst)
+						write_function(inst)
+					}
+					continue
 				}
 			}
 			note_uses(inst, from)
+			settle_pending(0)
 			continue
 		}
 		const decl = g_used.at(g)

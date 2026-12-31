@@ -1178,6 +1178,7 @@ func gen_call = (int n, int dest, int off) {
 		pass_foreign(inst, base, count, dest, off)
 		return
 	}
+	const start = here()
 	pass_args(base, count)
 	if dest >= 0 {
 		add_int(X8, reg_of(dest), s_off.at(dest) + off)
@@ -1192,7 +1193,7 @@ func gen_call = (int n, int dest, int off) {
 		return
 	}
 	site_tok = n_tok.at(n)
-	write_call(inst)
+	call_spot(inst, start)
 }
 
 /** An `#init`, on a value whose fields are set. **/
@@ -3338,11 +3339,14 @@ func begin_function = () {
 	lp_clean.cut(0)
 	is_dead = false
 	fn_calls = false
+	fn_entry = 0
 	fn_exit = new_label()
 }
 
 /** Checks that don't hold go here: label, what for, name, token. **/
 var cold = Vec()
+/** How many instructions put the arguments in their places. **/
+var fn_entry = 0
 /** Whether this function's own code has to be checked. **/
 var fn_guards = false
 
@@ -3359,10 +3363,10 @@ func fail_label = (int what, int name, int tok, out int) {
 func write_cold = () {
 	var i = 0
 	while i < cold.length; i += 4 {
-		const what = cold.at(i + 1)
+		const what = cold.at(i + 1) & 255
 		const at = start_of(cold.at(i + 3))
 		put_label(cold.at(i))
-		if what == FAIL_ARGUMENT || what == FAIL_FIELD {
+		if (what == FAIL_ARGUMENT || what == FAIL_FIELD) && cold.at(i + 1) < HERE {
 			// (Who called this.)
 			if fn_calls {
 				load_word(4, 29, 8)
@@ -3411,12 +3415,15 @@ func check_fields = (int type_, int dest, int off, int tok) {
 	call(rules)
 }
 
-/** Write the function that is done: gives where it starts. **/
-func end_function = (out int) {
+/** Write the function that is done, or let it wait for the ones it calls. **/
+func end_function = (int inst) {
 	meet(fn_exit)
 	put_ins(0, IS_END, -1, -1, -1)
-	write_cold()
-	return finish_code(fn_exit, frame_most, fn_calls)
+	if spots.length > 0 {
+		save_code(ref pending, inst)
+	} else {
+		close_function(inst)
+	}
 }
 
 /** Give the parameters their homes. **/
@@ -3482,6 +3489,7 @@ pub func write_body = (int inst, int body) {
 	begin_function()
 	take_result_place()
 	take_params(0, fi_count.at(inst))
+	fn_entry = here()
 	finish_function(inst, body)
 	var i = 0
 	while i < waiting.length; i += 2 {
@@ -3501,7 +3509,7 @@ func finish_function = (int inst, int body) {
 		}
 		write_drops(0)
 	}
-	fi_code.set(inst, end_function())
+	end_function(inst)
 }
 
 /** The statements of a body: its variables are freed with the parameters. **/
@@ -3627,7 +3635,7 @@ func write_env_part = (int list, int inst, bool is_copy) {
 		at += size_of(type_)
 	}
 	is_dead = false
-	fi_code.set(inst, end_function())
+	end_function(inst)
 }
 
 /** Free what a function's value took with it. **/
@@ -3771,7 +3779,7 @@ pub func write_glue = (int inst) {
 		}
 	}
 	is_dead = false
-	fi_code.set(inst, end_function())
+	end_function(inst)
 }
 
 func drop_part = (int type_, int base, int off) {
@@ -4195,7 +4203,7 @@ pub func write_global = (int inst, int decl, int value) {
 	put(value, at, 0, true)
 	pop_value()
 	write_drops(0)
-	fi_code.set(inst, end_function())
+	end_function(inst)
 	var i = 0
 	while i < waiting.length; i += 2 {
 		write_waiting(waiting.at(i), waiting.at(i + 1))
@@ -4256,5 +4264,5 @@ pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst)
 			move_int(0, 0)
 		}
 	}
-	fi_code.set(inst, end_function())
+	end_function(inst)
 }

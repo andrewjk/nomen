@@ -58,6 +58,8 @@ pub func start_code = () {
 	i_more.cut(0)
 	v_float.cut(0)
 	calls.cut(0)
+	cold.cut(0)
+	spots.cut(0)
 	fix_at.cut(0)
 	fix_label.cut(0)
 	lab_pos.cut(0)
