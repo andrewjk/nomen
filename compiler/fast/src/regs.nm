@@ -115,7 +115,7 @@ pub func new_reg = (bool is_for_float, out int) {
 	return FIRST_V + v_float.length - 1
 }
 
-pub func is_float_reg = (int reg, out bool) => if reg >= FIRST_V -> v_float.at(reg - FIRST_V) == 1 else -> reg >= F0
+pub func is_float_reg = (int reg, out bool) => if reg >= FIRST_V -> v_float.at(reg - FIRST_V) != 0 else -> reg >= F0
 
 // ---- Loops
 
@@ -502,7 +502,7 @@ func can_give = (int r, bool floats, out bool) {
 
 func assign = (int v, int at) {
 	const to = v_last.at(v)
-	const floats = v_float.at(v) == 1
+	const floats = v_float.at(v) != 0
 	while next_call < calls.length && calls.at(next_call) <= at; next_call += 1 {}
 	const crosses = next_call < calls.length && calls.at(next_call) < to
 	var hint = v_hint.at(v)
@@ -568,16 +568,21 @@ func assign = (int v, int at) {
 		}
 	}
 	if which >= 0 {
-		v_at.set(r_who.at(which), -2 - take_spill())
+		v_at.set(r_who.at(which), -2 - take_spill(r_who.at(which)))
 		give(v, which)
 		return
 	}
-	v_at.set(v, -2 - take_spill())
+	v_at.set(v, -2 - take_spill(v))
 }
 
 var spills = 0
 
-func take_spill = (out int) {
+func take_spill = (int v, out int) {
+	if v_float.at(v) == 2 {
+		// (A pair takes two, at an even place.)
+		spills = round_up(spills, 2) + 2
+		return spills - 2
+	}
 	spills += 1
 	return spills - 1
 }
@@ -632,7 +637,18 @@ func assign_all = (int first_spill) {
 var i_pos = Vec()
 
 /** Load or store what is at place `slot` of the frame. **/
-func reach_slot = (bool stores, int r, int slot) {
+func reach_slot = (bool stores, int r, int slot, bool is_pair) {
+	if is_pair {
+		// (add x15, sp, #high, lsl 12, for those that are far away.)
+		var from = 31
+		if slot >= 8192 {
+			from = 15
+			code.push(0x91400000 | ((slot >> 9) << 10) | (31 << 5) | 15)
+		}
+		const near = if slot >= 8192 -> slot & 511 else -> slot
+		code.push((if stores -> 0x3D800000 else -> 0x3DC00000) | ((near / 2) << 10) | (from << 5) | (r & 31))
+		return
+	}
 	const floats = r >= F0
 	const op = if stores -> (if floats -> 0xFD000000 else -> 0xF9000000) else -> (if floats -> 0xFD400000 else -> 0xF9400000)
 	if slot < 4096 {
@@ -656,12 +672,12 @@ func take_in = (int reg, int spare, out int) {
 	if at >= 0 {
 		return at
 	}
-	const r = if v_float.at(reg - FIRST_V) == 1 -> F0 + 29 + spare else -> 13 + spare
+	const r = if v_float.at(reg - FIRST_V) != 0 -> F0 + 29 + spare else -> 13 + spare
 	if is_number_reg(reg) {
 		write_number(r, v_const.at(reg - FIRST_V))
 		return r
 	}
-	reach_slot(false, r, -2 - at)
+	reach_slot(false, r, -2 - at, v_float.at(reg - FIRST_V) == 2)
 	return r
 }
 
@@ -803,7 +819,7 @@ func write_ins = (int i) {
 		}
 		if !is_number_reg(d) {
 			write_number(14, value)
-			reach_slot(true, 14, -2 - at)
+			reach_slot(true, 14, -2 - at, false)
 		}
 		return
 	}
@@ -827,7 +843,7 @@ func write_ins = (int i) {
 		r = v_at.at(d - FIRST_V)
 		if r < 0 {
 			slot = -2 - r
-			r = if v_float.at(d - FIRST_V) == 1 -> F0 + 31 else -> (if i_a.at(i) >= 0 -> 13 else -> 14)
+			r = if v_float.at(d - FIRST_V) != 0 -> F0 + 31 else -> (if i_a.at(i) >= 0 -> 13 else -> 14)
 			if (how & D_USE) != 0 {
 				if i_m.at(i) >= FIRST_V {
 					r = 15
@@ -835,7 +851,7 @@ func write_ins = (int i) {
 				if is_number_reg(d) {
 					write_number(r, v_const.at(d - FIRST_V))
 				} else {
-					reach_slot(false, r, slot)
+					reach_slot(false, r, slot, v_float.at(d - FIRST_V) == 2)
 				}
 			}
 		}
@@ -861,7 +877,7 @@ func write_ins = (int i) {
 		code.push(word | (r & 31))
 	}
 	if slot >= 0 && (how & D_DEF) != 0 {
-		reach_slot(true, r, slot)
+		reach_slot(true, r, slot, v_float.at(d - FIRST_V) == 2)
 	}
 }
 
@@ -870,7 +886,7 @@ func write_move = (int to, int from) {
 		const at = if to >= FIRST_V -> v_at.at(to - FIRST_V) else -> to
 		if at < 0 {
 			write_number(14, v_const.at(from - FIRST_V))
-			reach_slot(true, 14, -2 - at)
+			reach_slot(true, 14, -2 - at, false)
 			return
 		}
 		if at < F0 {
@@ -886,17 +902,23 @@ func write_move = (int to, int from) {
 	if a == b {
 		return
 	}
+	const is_pair = to >= FIRST_V && v_float.at(to - FIRST_V) == 2
 	if a < 0 {
 		if b < 0 {
-			reach_slot(false, 14, -2 - b)
-			reach_slot(true, 14, -2 - a)
+			const by = if is_pair -> F0 + 31 else -> 14
+			reach_slot(false, by, -2 - b, is_pair)
+			reach_slot(true, by, -2 - a, is_pair)
 		} else {
-			reach_slot(true, b, -2 - a)
+			reach_slot(true, b, -2 - a, is_pair)
 		}
 		return
 	}
 	if b < 0 {
-		reach_slot(false, a, -2 - b)
+		reach_slot(false, a, -2 - b, is_pair)
+		return
+	}
+	if is_pair {
+		code.push(0x4EA01C00 | ((b & 31) << 16) | ((b & 31) << 5) | (a & 31))
 		return
 	}
 	switch {
@@ -966,7 +988,7 @@ func reach_saved = (int from, bool stores) {
 			i += 2
 			continue
 		}
-		reach_slot(stores, r, at / 8)
+		reach_slot(stores, r, at / 8, false)
 		at += 8
 		i += 1
 	}

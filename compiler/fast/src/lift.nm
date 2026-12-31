@@ -50,6 +50,15 @@ func same_up = (int reg, out int) {
 }
 
 func lift_loops = () {
+	has_laid_out = false
+	lift_all()
+	if has_laid_out {
+		has_laid_out = false
+		lift_all()
+	}
+}
+
+func lift_all = () {
 	up_skip.cut(0)
 	kept_reg.cut(0)
 	kept_from.cut(0)
@@ -102,6 +111,7 @@ func lift_loops = () {
 	if up_any {
 		put_in_order()
 	}
+	turn_loops()
 }
 
 inline func is_plain_reach = (int word, out bool) => (word & 0x3B000000) == 0x39000000 || (word & 0x3B200C00) == 0x38200800
@@ -513,6 +523,915 @@ func put_in_order = () {
 	copy_back(ref up_m, ref i_m)
 	copy_back(ref up_a, ref i_a)
 	copy_back(ref up_more, ref i_more)
+}
+
+// ---- Loops that go on while several things are so
+//
+// `while i >= 0 && i < a && i < b`, where `a` and `b` stay as they are: only the first turn has to look at each. After
+// that `i < m` will do, for the least of them, and `i >= 0` stays so if `i` only goes up.
+
+/** For each loop to change: its start, its end, where the turn really starts, and which conditions there are. **/
+var tu_top = Vec()
+var tu_end = Vec()
+var tu_body = Vec()
+var tu_out = Vec()
+var tu_reg = Vec()
+var tu_first = Vec()
+/** What else to do with it. **/
+var tu_kind = Vec()
+/** For TU_KEEPS: the first of `kp_load`. **/
+var tu_load = Vec()
+/** Two turns at once, on pairs of floats. **/
+const TU_PAIRS = 1
+/** What is in one place in memory is kept in a register until the loop ends. **/
+const TU_KEEPS = 2
+/** The upper bounds: a register, or -1 and a number. **/
+var tu_with = Vec()
+var tu_word = Vec()
+/** By place: the change that has its body, or its end, there, + 1. **/
+var tu_at = Vec()
+
+/** Whether `reg` is only given a value in the loop by adding one to it, once in a turn. **/
+func only_counts = (int reg, int from, int to, out bool) {
+	var seen = 0
+	var i = from
+	while i <= to; i += 1 {
+		if lp_end.at(i) != 0 && i > from {
+			// (Nothing in an inner loop.)
+			var k = i
+			while k <= lp_end.at(i); k += 1 {
+				if i_d.at(k) == reg && (i_how.at(k) & D_DEF) != 0 {
+					return false
+				}
+			}
+		}
+		if i_d.at(i) != reg || (i_how.at(i) & D_DEF) == 0 {
+			continue
+		}
+		seen += 1
+		var k = i
+		if (i_how.at(k) & IS_MOVE) != 0 {
+			const other = i_n.at(k)
+			k -= 1
+			if k < from || i_d.at(k) != other || other < FIRST_V || v_defs.at(other - FIRST_V) != 1 {
+				return false
+			}
+		}
+		if i_how.at(k) != D_DEF || (i_word.at(k) & 0xFFFFFFFF) != 0x91000400 || i_n.at(k) != reg {
+			return false
+		}
+	}
+	return seen == 1
+}
+
+func is_set_between = (int reg, int from, int to, out bool) {
+	var i = from
+	while i <= to; i += 1 {
+		if i_d.at(i) == reg && (i_how.at(i) & D_DEF) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func fix_index = (int at, out int) {
+	var low = 0
+	var high = fix_at.length - 1
+	while low <= high {
+		const middle = low + (high - low) / 2
+		if fix_at.at(middle) == at {
+			return middle
+		}
+		if fix_at.at(middle) < at {
+			low = middle + 1
+		} else {
+			high = middle - 1
+		}
+	}
+	return -1
+}
+
+func turn_loops = () {
+	const count = i_word.length
+	lp_end.cut(0)
+	lp_end.fill_to(count + 1)
+	tu_top.cut(0)
+	tu_kind.cut(0)
+	tu_load.cut(0)
+	kp_load.cut(0)
+	kp_reg.cut(0)
+	tu_end.cut(0)
+	tu_body.cut(0)
+	tu_out.cut(0)
+	tu_reg.cut(0)
+	tu_first.cut(0)
+	tu_with.cut(0)
+	tu_word.cut(0)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to >= 0 && to <= fix_at.at(f) {
+			lp_end.set(to, if lp_end.at(to) == 0 -> fix_at.at(f) else -> count + 1)
+		}
+	}
+	var i = 0
+	while i < count; i += 1 {
+		const end = lp_end.at(i)
+		if end > 0 && end <= count && is_jump(end) {
+			look_at_start(i, end)
+		}
+	}
+	if tu_top.length > 0 {
+		put_turned()
+	}
+}
+
+func look_at_start = (int top_, int end) {
+	const first = tu_with.length
+	var at = top_
+	var reg = -1
+	var out_ = -1
+	var conditions = 0
+	var needs_count = false
+	while at + 1 < end {
+		while at < end && (i_how.at(at) & IS_GONE) != 0; at += 1 {}
+		if i_how.at(at) != 0 || at + 1 >= end || (i_how.at(at + 1) & (IS_BRANCH | IS_GONE)) != IS_BRANCH {
+			break
+		}
+		const word = i_word.at(at) & 0xFFFFFFFF
+		const n = i_n.at(at)
+		const m = i_m.at(at)
+		const is_number = (word & 0xFFC0001F) == 0xF100001F
+		if n < FIRST_V || (reg >= 0 && n != reg) || (!is_number && word != 0xEB00001F) || (m >= 0 && m < FIRST_V) {
+			break
+		}
+		if m >= FIRST_V && is_set_between(m, at, end) {
+			break
+		}
+		const leaves = i_word.at(at + 1) & 0xFFFFFFFF
+		const fix = fix_index(at + 1)
+		if fix < 0 {
+			break
+		}
+		const to = lab_pos.at(fix_label.at(fix))
+		if to <= end || (out_ >= 0 && lab_pos.at(out_) != to) {
+			break
+		}
+		if leaves == (0x54000000 | LT) && is_number {
+			needs_count = true
+		} else {
+			if leaves != (0x54000000 | GE) {
+				break
+			}
+			tu_with.push(m)
+			tu_word.push(word)
+		}
+		reg = n
+		out_ = fix_label.at(fix)
+		conditions += 1
+		at += 2
+		if at - 1 < up_skip.length {
+			at += up_skip.at(at - 1)
+		}
+	}
+	// (More than registers can take isn't better.)
+	const uppers = tu_with.length - first
+	const enough = conditions >= 2 || (conditions == 1 && uppers == 1)
+	if !enough || uppers == 0 || uppers > 6 || (needs_count && !only_counts(reg, top_, end)) {
+		tu_with.cut(first)
+		tu_word.cut(first)
+		return
+	}
+	// Nothing else goes to one of the conditions, or into the middle.
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to > top_ && (to < at || (to <= end && (fix_at.at(f) < top_ || fix_at.at(f) > end))) {
+			tu_with.cut(first)
+			tu_word.cut(first)
+			return
+		}
+	}
+	var kind = 0
+	const first_kept = kp_load.length
+	if is_straight(at, end) {
+		if conditions == 1 && can_be_pairs(top_, at, end, reg) {
+			kind = TU_PAIRS
+		} else {
+			if count_places(at, end) > 0 {
+				kind = TU_KEEPS
+			}
+		}
+	}
+	if conditions < 2 && kind == 0 {
+		tu_with.cut(first)
+		tu_word.cut(first)
+		return
+	}
+	tu_kind.push(kind)
+	tu_load.push(first_kept)
+	tu_top.push(top_)
+	tu_end.push(end)
+	tu_body.push(at)
+	tu_out.push(out_)
+	tu_reg.push(reg)
+	tu_first.push(first)
+}
+
+/** Whether a turn has no branches of its own. **/
+func is_straight = (int from, int end, out bool) {
+	var i = from
+	while i < end; i += 1 {
+		const how = i_how.at(i)
+		if (how & IS_GONE) == 0 && (how & (IS_BRANCH | IS_CALL | IS_RAW | IS_END)) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+/** For each loop that keeps things: the loads of what it keeps, one for each place. **/
+var kp_load = Vec()
+/** The register each is in, once it is known. **/
+var kp_reg = Vec()
+
+/** Whether two instructions work on the same place. **/
+func is_same_place = (int i, int j, out bool) => ((i_word.at(i) ^ i_word.at(j)) & 0xFF3FFFFF) == 0 && i_n.at(i) == i_n.at(j) && i_m.at(i) == i_m.at(j) && v_float_of(i_d.at(i)) == v_float_of(i_d.at(j))
+
+inline func v_float_of = (int reg, out int) => if reg >= FIRST_V -> v_float.at(reg - FIRST_V) else -> 0
+
+/** Whether a register has where the items are of a list that is in the frame itself: nothing else has those. **/
+func is_own_list = (int reg, out bool) {
+	var i = 0
+	while i < i_word.length; i += 1 {
+		if i_d.at(i) == reg && (i_how.at(i) & D_DEF) != 0 {
+			return (i_how.at(i) & IS_HEAD) != 0 && i_n.at(i) == 31 && v_defs.at(reg - FIRST_V) == 1
+		}
+	}
+	return false
+}
+
+/** Whether two instructions surely work on places apart. **/
+func are_apart = (int i, int j, out bool) {
+	const one = i_word.at(i) & 0xFFFFFFFF
+	const two_ = i_word.at(j) & 0xFFFFFFFF
+	if i_n.at(i) == i_n.at(j) {
+		if (one & 0x01000000) == 0 || (two_ & 0x01000000) == 0 {
+			return false
+		}
+		return start_byte(one) + (1 << size_shift(one)) <= start_byte(two_) || start_byte(two_) + (1 << size_shift(two_)) <= start_byte(one)
+	}
+	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_own_list(i_n.at(i)) || is_own_list(i_n.at(j)))
+}
+
+/** Whether what a turn stores is in places that stay the same, where it loads from too: gives how many those are. **/
+func count_places = (int from, int end, out int) {
+	const first = kp_load.length
+	var stores = Vec()
+	var others = Vec()
+	var i = from
+	while i < end; i += 1 {
+		const how = i_how.at(i)
+		const word = i_word.at(i) & 0xFFFFFFFF
+		if (how & (IS_GONE | IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 || ((word >> 25) & 5) != 4 {
+			continue
+		}
+		if !is_plain_reach(word) || i_d.at(i) < FIRST_V {
+			kp_load.cut(first)
+			return 0
+		}
+		if (how & D_DEF) != 0 {
+			others.push(i)
+		} else {
+			stores.push(i)
+		}
+	}
+	var s = 0
+	while s < stores.length; s += 1 {
+		const at = stores.at(s)
+		var known = false
+		var k = first
+		while k < kp_load.length; k += 1 {
+			known = known || is_same_place(kp_load.at(k), at)
+		}
+		if known {
+			continue
+		}
+		// (The first thing that is done with it has to be a load.)
+		var load_ = -1
+		k = 0
+		while k < others.length && load_ < 0; k += 1 {
+			if others.at(k) < at && is_same_place(others.at(k), at) {
+				load_ = others.at(k)
+			}
+		}
+		const n = i_n.at(at)
+		const m = i_m.at(at)
+		const stays = load_ >= 0 && (n == 31 || (n >= FIRST_V && !is_set_between(n, from, end))) && (m < 0 || (m >= FIRST_V && !is_set_between(m, from, end)))
+		var fine = stays
+		k = 0
+		while k < others.length && fine; k += 1 {
+			fine = is_same_place(others.at(k), at) || are_apart(others.at(k), at)
+		}
+		k = 0
+		while k < stores.length && fine; k += 1 {
+			fine = is_same_place(stores.at(k), at) || are_apart(stores.at(k), at)
+		}
+		if !fine || kp_load.length - first >= 16 {
+			kp_load.cut(first)
+			return 0
+		}
+		kp_load.push(load_)
+	}
+	return kp_load.length - first
+}
+
+// ---- Two turns at once
+
+const LOAD_D = 0xFD400000
+const LOAD_D_AT = 0xFC607800
+const STORE_D = 0xFD000000
+const STORE_D_AT = 0xFC207800
+
+/** The same operation on a pair, or 0. **/
+func pair_op = (int word, out int) => match word {
+	case 0x1E602800 -> 0x4E60D400
+	case 0x1E603800 -> 0x4EE0D400
+	case 0x1E600800 -> 0x6E60DC00
+	case 0x1E601800 -> 0x6E60FC00
+	case 0x1E61C000 -> 0x6EE1F800
+	case 0x1E614000 -> 0x6EE0F800
+	case 0x1E60C000 -> 0x4EE0F800
+	case _ -> 0
+}
+
+/** For each register, in the loop that is looked at: 1 for a float that a turn makes, 2 for the address of its item. **/
+var pr_kind = Vec()
+/** The register for the pair, or that has the address. **/
+var pr_reg = Vec()
+
+func pair_kind = (int reg, out int) => if reg >= FIRST_V && reg - FIRST_V < pr_kind.length -> pr_kind.at(reg - FIRST_V) else -> 0
+
+/** Whether each turn only works on item `count` of lists, and on floats that it makes from them. **/
+func can_be_pairs = (int top_, int from, int end, int count, out bool) {
+	pr_kind.cut(0)
+	pr_kind.fill_to(v_float.length)
+	var made = 0
+	var counts = 0
+	var stores = 0
+	var i = from
+	while i < end; i += 1 {
+		const how = i_how.at(i)
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		const d = i_d.at(i)
+		const n = i_n.at(i)
+		const m = i_m.at(i)
+		if counts == 1 && (how & IS_MOVE) != 0 && d == count && pair_kind(n) == 3 {
+			// (One more, by way of another register.)
+			continue
+		}
+		if d < FIRST_V || i_a.at(i) >= 0 || (how & (IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 {
+			return false
+		}
+		if d == count {
+			if word != 0x91000400 || n != count || counts > 0 {
+				return false
+			}
+			counts += 1
+			continue
+		}
+		if counts > 0 {
+			return false
+		}
+		if word == 0x91000400 && n == count && v_defs.at(d - FIRST_V) == 1 {
+			pr_kind.set(d - FIRST_V, 3)
+			counts += 1
+			continue
+		}
+		if word == (ADD | (3 << 10)) && m == count && n >= FIRST_V && n != count && v_defs.at(d - FIRST_V) == 1 && !is_set_between(n, from, end) {
+			pr_kind.set(d - FIRST_V, 2)
+			continue
+		}
+		const is_load = word == LOAD_D || word == LOAD_D_AT
+		if is_load || word == STORE_D || word == STORE_D_AT {
+			if word == LOAD_D || word == STORE_D {
+				if pair_kind(n) != 2 {
+					return false
+				}
+			} else {
+				if m != count || n < FIRST_V || is_set_between(n, from, end) {
+					return false
+				}
+			}
+			if is_load {
+				if v_defs.at(d - FIRST_V) != 1 {
+					return false
+				}
+				pr_kind.set(d - FIRST_V, 1)
+				made += 1
+			} else {
+				if pair_kind(d) != 1 && is_set_between(d, from, end) {
+					return false
+				}
+				stores += 1
+			}
+			continue
+		}
+		if pair_op(word) == 0 || v_defs.at(d - FIRST_V) != 1 || !can_pair(n, from, end) || (m >= 0 && !can_pair(m, from, end)) {
+			return false
+		}
+		pr_kind.set(d - FIRST_V, 1)
+		made += 1
+	}
+	if counts != 1 || stores == 0 || made > 14 {
+		return false
+	}
+	// Nothing of that is looked at anywhere else.
+	i = 0
+	while i < i_word.length; i += 1 {
+		if i == from {
+			i = end
+		}
+		if pair_kind(i_n.at(i)) != 0 || pair_kind(i_m.at(i)) != 0 || pair_kind(i_a.at(i)) != 0 || pair_kind(i_d.at(i)) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func can_pair = (int reg, int from, int end, out bool) => reg >= FIRST_V && is_float_reg(reg) && (pair_kind(reg) == 1 || !is_set_between(reg, from, end))
+
+func pair_reg = (int reg, out int) => pr_reg.at(reg - FIRST_V)
+
+func late_pair = (out int) {
+	const made = late_reg()
+	v_float.set(made - FIRST_V, 2)
+	return made
+}
+
+/** The address of item `count` from `base`, which is worked out once in a turn. **/
+func add_item_address = (int base, int count, out int) {
+	if pr_reg.at(base - FIRST_V) == 0 {
+		const made = late_reg()
+		add_new(ADD | (3 << 10), D_DEF, made, base, count)
+		pr_reg.set(base - FIRST_V, made)
+	}
+	return pr_reg.at(base - FIRST_V)
+}
+
+/** How many turns a loop with pairs always takes, if those are few; or 0. **/
+func all_turns = (int t, out int) {
+	const first = tu_first.at(t)
+	if tu_with.at(first) >= 0 {
+		return 0
+	}
+	const turns = (tu_word.at(first) >> 10) & 4095
+	if turns > 8 || turns % 2 != 0 || turns == 0 {
+		return 0
+	}
+	var i = tu_top.at(t) - 1
+	while i > 0 && (i_how.at(i) & IS_GONE) != 0 {
+		i -= 1
+	}
+	if i < 0 || (i_how.at(i) & IS_NUMBER) == 0 || i_d.at(i) != tu_reg.at(t) || i_word.at(i) != 0 || i_more.at(i) != 0 {
+		return 0
+	}
+	// (Nothing else goes there.)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		if fix_at.at(f) != tu_end.at(t) && lab_pos.at(fix_label.at(f)) > i && lab_pos.at(fix_label.at(f)) <= tu_end.at(t) {
+			return 0
+		}
+	}
+	return turns
+}
+
+/** A loop with pairs that always takes a few turns: all of them, one after the other. **/
+func add_all_turns = (int t, int turns) {
+	const from = tu_body.at(t)
+	const end = tu_end.at(t)
+	const count = tu_reg.at(t)
+	pr_reg.cut(0)
+	pr_reg.fill_to(v_float.length)
+	var i = tu_top.at(t)
+	while i < from; i += 1 {
+		if (i_how.at(i) & (IS_BRANCH | IS_GONE)) == 0 && i_how.at(i) != 0 {
+			copy_one(i)
+		}
+	}
+	i = from
+	while i < end; i += 1 {
+		if (i_how.at(i) & IS_GONE) != 0 {
+			continue
+		}
+		add_both(i_n.at(i), from, end)
+		add_both(i_m.at(i), from, end)
+		if (i_how.at(i) & D_DEF) == 0 {
+			add_both(i_d.at(i), from, end)
+		}
+	}
+	var turn = 0
+	while turn < turns; turn += 2 {
+		i = from
+		while i < end; i += 1 {
+			if (i_how.at(i) & IS_GONE) != 0 || i_d.at(i) == count || pair_kind(i_d.at(i)) == 3 {
+				continue
+			}
+			const word = i_word.at(i) & 0xFFFFFFFF
+			const n = i_n.at(i)
+			const m = i_m.at(i)
+			const d = i_d.at(i)
+			const at = if word == LOAD_D || word == STORE_D -> pair_reg(n) else -> n
+			const off = (turn / 2) << 10
+			switch {
+				case word == (ADD | (3 << 10)) {
+					pr_reg.set(d - FIRST_V, n)
+				}
+				case word == LOAD_D || word == LOAD_D_AT {
+					const made = late_pair()
+					add_new(0x3DC00000 | off, D_DEF, made, at, -1)
+					pr_reg.set(d - FIRST_V, made)
+				}
+				case word == STORE_D || word == STORE_D_AT {
+					add_new(0x3D800000 | off, D_USE | IS_ITEM, pair_reg(d), at, -1)
+				}
+				case _ {
+					const made = late_pair()
+					add_new(pair_op(word), D_DEF, made, pair_reg(n), if m >= 0 -> pair_reg(m) else -> -1)
+					pr_reg.set(d - FIRST_V, made)
+				}
+			}
+		}
+	}
+	const last = late_reg()
+	add_new(turns, D_DEF | IS_NUMBER, last, -1, -1)
+	add_new(0, D_DEF | IS_MOVE, count, last, -1)
+	if lab_pos.at(tu_out.at(t)) != end + 1 {
+		add_new_branch(0x14000000, tu_out.at(t))
+	}
+	has_laid_out = true
+}
+
+/** Whether a loop is gone, so that the one around it may be simple now. **/
+var has_laid_out = false
+
+/** Add a loop that does two turns at once, before the one that is there: that does what is left. **/
+func add_pairs = (int t) {
+	const from = tu_body.at(t)
+	const end = tu_end.at(t)
+	const count = tu_reg.at(t)
+	const bound = tu_with.at(tu_first.at(t))
+	const regs = v_float.length
+	pr_reg.cut(0)
+	pr_reg.fill_to(regs)
+	// (One turn before the last.)
+	const over = new_label()
+	var limit = -1
+	var compares = 0
+	if bound < 0 {
+		const value = (tu_word.at(tu_first.at(t)) >> 10) & 4095
+		if value < 2 {
+			return
+		}
+		compares = 0xF100001F | ((value - 1) << 10)
+	} else {
+		limit = late_reg()
+		compares = 0xEB00001F
+		add_new(compares, 0, -1, count, bound)
+		add_new_branch(0x54000000 | GE, over)
+		add_new(0xD1000400, D_DEF, limit, bound, -1)
+	}
+	add_new(compares, 0, -1, count, limit)
+	add_new_branch(0x54000000 | GE, over)
+	var i = tu_top.at(t)
+	while i < from; i += 1 {
+		if (i_how.at(i) & (IS_BRANCH | IS_GONE)) == 0 && i_how.at(i) != 0 {
+			copy_one(i)
+		}
+	}
+	// What stays the same, twice.
+	i = from
+	while i < end; i += 1 {
+		if (i_how.at(i) & IS_GONE) != 0 {
+			continue
+		}
+		add_both(i_n.at(i), from, end)
+		add_both(i_m.at(i), from, end)
+		if (i_how.at(i) & D_DEF) == 0 {
+			add_both(i_d.at(i), from, end)
+		}
+	}
+	const again = new_label()
+	lab_pos.set(again, -1 - up_word.length)
+	pr_labels.push(again)
+	i = from
+	while i < end; i += 1 {
+		if (i_how.at(i) & IS_GONE) != 0 || i_d.at(i) == count || pair_kind(i_d.at(i)) == 3 {
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		const n = i_n.at(i)
+		const m = i_m.at(i)
+		const d = i_d.at(i)
+		switch {
+			case word == (ADD | (3 << 10)) {
+				pr_reg.set(d - FIRST_V, add_item_address(n, count))
+			}
+			case word == LOAD_D || word == LOAD_D_AT {
+				const at = if word == LOAD_D -> pair_reg(n) else -> add_item_address(n, count)
+				const made = late_pair()
+				add_new(0x3DC00000, D_DEF, made, at, -1)
+				pr_reg.set(d - FIRST_V, made)
+			}
+			case word == STORE_D || word == STORE_D_AT {
+				const at = if word == STORE_D -> pair_reg(n) else -> add_item_address(n, count)
+				add_new(0x3D800000, D_USE | IS_ITEM, pair_reg(d), at, -1)
+			}
+			case _ {
+				const made = late_pair()
+				add_new(pair_op(word), D_DEF, made, pair_reg(n), if m >= 0 -> pair_reg(m) else -> -1)
+				pr_reg.set(d - FIRST_V, made)
+			}
+		}
+	}
+	add_new(0x91000800, D_DEF, count, count, -1)
+	add_new(compares, 0, -1, count, limit)
+	add_new_branch(0x54000000 | LT, again)
+	lab_pos.set(over, -1 - up_word.length)
+	pr_labels.push(over)
+}
+
+/** Labels of loops that are added. **/
+var pr_labels = Vec()
+
+func add_both = (int reg, int from, int end) {
+	if reg < FIRST_V || !is_float_reg(reg) || pair_kind(reg) != 0 || pr_reg.at(reg - FIRST_V) != 0 {
+		return
+	}
+	const made = late_pair()
+	add_new(0x4E080400, D_DEF, made, reg, -1)
+	pr_reg.set(reg - FIRST_V, made)
+}
+
+var up_fix_at = Vec()
+var up_fix_label = Vec()
+
+func add_new = (int word, int how, int d, int n, int m) {
+	up_word.push(word)
+	up_how.push(how)
+	up_d.push(d)
+	up_n.push(n)
+	up_m.push(m)
+	up_a.push(-1)
+	up_more.push(0)
+}
+
+func add_new_branch = (int word, int label) {
+	up_fix_at.push(up_word.length)
+	up_fix_label.push(label)
+	lab_uses.set(label, 1)
+	add_new(word, IS_BRANCH, -1, -1, -1)
+}
+
+/** A register for an instruction that is added now. **/
+func late_reg = (out int) {
+	v_defs.push(1)
+	v_is_const.push(0)
+	v_const.push(0)
+	return new_reg(false)
+}
+
+func copy_one = (int i) {
+	up_word.push(i_word.at(i))
+	up_how.push(i_how.at(i))
+	up_d.push(i_d.at(i))
+	up_n.push(i_n.at(i))
+	up_m.push(i_m.at(i))
+	up_a.push(i_a.at(i))
+	up_more.push(i_more.at(i))
+}
+
+/** The least of the upper bounds of a loop, worked out before it: gives the register, or -1 for the first bound. **/
+func add_least = (int t, int to, out int) {
+	const from = tu_first.at(t)
+	if to - from == 1 {
+		return -1
+	}
+	var least = -1
+	var k = from
+	while k < to; k += 1 {
+		var reg = tu_with.at(k)
+		if reg < 0 {
+			reg = late_reg()
+			add_new((tu_word.at(k) >> 10) & 4095, D_DEF | IS_NUMBER, reg, -1, -1)
+		}
+		if least < 0 {
+			least = reg
+			continue
+		}
+		const made = late_reg()
+		add_new(0xEB00001F, 0, -1, least, reg)
+		add_new(0x9A800000 | (LT << 12), D_DEF, made, least, reg)
+		least = made
+	}
+	return least
+}
+
+/** The register that has what an instruction loads or stores, or -1. **/
+func reg_of_place = (int t, int i, out int) {
+	if (i_how.at(i) & (IS_GONE | IS_MOVE | IS_NUMBER | IS_PAIR | IS_BRANCH)) != 0 || ((i_word.at(i) >> 25) & 5) != 4 {
+		return -1
+	}
+	var k = tu_load.at(t)
+	const last = if t + 1 < tu_load.length -> tu_load.at(t + 1) else -> kp_load.length
+	while k < last; k += 1 {
+		if is_same_place(kp_load.at(k), i) {
+			return kp_reg.at(k)
+		}
+	}
+	return -1
+}
+
+func put_turned = () {
+	const count = i_word.length
+	tu_at.cut(0)
+	tu_at.fill_to(count + 1)
+	var t = 0
+	while t < tu_top.length; t += 1 {
+		// (Two loops can't have their start at one place, nor an end.)
+		tu_at.set(tu_body.at(t), t + 1)
+		tu_at.set(tu_end.at(t), t + 1)
+	}
+	up_new.cut(0)
+	up_fix_at.cut(0)
+	up_fix_label.cut(0)
+	var bodies = Vec()
+	var leasts = Vec()
+	bodies.fill_to(tu_top.length)
+	leasts.fill_to(tu_top.length)
+	var skips = Vec()
+	pr_labels.cut(0)
+	var next_pairs = 0
+	var keeps = -1
+	var keeps_in = 0
+	var fix = 0
+	var i = 0
+	while i < count; i += 1 {
+		up_new.push(up_word.length)
+		if next_pairs < tu_top.length && tu_top.at(next_pairs) == i {
+			if tu_kind.at(next_pairs) == TU_PAIRS {
+				// (Which are pairs was only noted for the last that was looked at.)
+				const again = can_be_pairs(i, tu_body.at(next_pairs), tu_end.at(next_pairs), tu_reg.at(next_pairs))
+				if again {
+					const turns = all_turns(next_pairs)
+					if turns > 0 {
+						add_all_turns(next_pairs, turns)
+						// (What was there is gone.)
+						const to = tu_end.at(next_pairs)
+						next_pairs += 1
+						while fix < fix_at.length && fix_at.at(fix) <= to; fix += 1 {}
+						while i < to; i += 1 {
+							up_new.push(up_word.length)
+						}
+						continue
+					}
+					add_pairs(next_pairs)
+				}
+			}
+			next_pairs += 1
+		}
+		const which = tu_at.at(i) - 1
+		if which >= 0 && tu_body.at(which) == i {
+			const to = if which + 1 < tu_first.length -> tu_first.at(which + 1) else -> tu_with.length
+			leasts.set(which, add_least(which, to))
+			if tu_kind.at(which) == TU_KEEPS {
+				keeps = which
+				var k = tu_load.at(which)
+				const last = if which + 1 < tu_load.length -> tu_load.at(which + 1) else -> kp_load.length
+				kp_reg.fill_to(kp_load.length)
+				while k < last; k += 1 {
+					const load_ = kp_load.at(k)
+					const reg = late_reg()
+					v_float.set(reg - FIRST_V, v_float.at(i_d.at(load_) - FIRST_V))
+					add_new(i_word.at(load_), i_how.at(load_), reg, i_n.at(load_), i_m.at(load_))
+					kp_reg.set(k, reg)
+				}
+			}
+			const label = new_label()
+			lab_pos.set(label, -1 - up_word.length)
+			bodies.set(which, label)
+		}
+		if which >= 0 && tu_end.at(which) == i {
+			const from = tu_first.at(which)
+			const least = leasts.at(which)
+			if least >= 0 {
+				add_new(0xEB00001F, 0, -1, tu_reg.at(which), least)
+			} else {
+				add_new(tu_word.at(from), 0, -1, tu_reg.at(which), tu_with.at(from))
+			}
+			add_new_branch(0x54000000 | LT, bodies.at(which))
+			if keeps == which {
+				var k = tu_load.at(which)
+				const last = if which + 1 < tu_load.length -> tu_load.at(which + 1) else -> kp_load.length
+				while k < last; k += 1 {
+					const load_ = kp_load.at(k)
+					// (The same without the bits that make it a load.)
+					const is_pair = v_float.at(kp_reg.at(k) - FIRST_V) == 2
+					add_new(if is_pair -> i_word.at(load_) & -4194305 else -> i_word.at(load_) & -12582913, D_USE, kp_reg.at(k), i_n.at(load_), i_m.at(load_))
+				}
+				keeps = -1
+			}
+			add_new_branch(0x14000000, tu_out.at(which))
+			fix += 1
+			continue
+		}
+		if keeps >= 0 {
+			const reg = reg_of_place(keeps, i)
+			if reg >= 0 {
+				if (i_how.at(i) & D_DEF) != 0 {
+					add_new(0, D_DEF | IS_MOVE, i_d.at(i), reg, -1)
+				} else {
+					add_new(0, D_DEF | IS_MOVE, reg, i_d.at(i), -1)
+				}
+				continue
+			}
+		}
+		if fix < fix_at.length && fix_at.at(fix) == i {
+			up_fix_at.push(up_word.length)
+			up_fix_label.push(fix_label.at(fix))
+			fix += 1
+		}
+		if i < up_skip.length && up_skip.at(i) != 0 {
+			skips.push(up_word.length)
+			skips.push(up_skip.at(i))
+		}
+		copy_one(i)
+	}
+	up_new.push(up_word.length)
+	i = 0
+	while i < lab_pos.length; i += 1 {
+		const at = lab_pos.at(i)
+		if at >= 0 && at <= count {
+			lab_pos.set(i, up_new.at(at))
+		} else {
+			if at < -1 || (at == -1 && (is_new_body(bodies, i) || is_new_body(pr_labels, i))) {
+				lab_pos.set(i, -1 - at)
+			}
+		}
+	}
+	// What keeps its value for a whole loop: those that were changed have it from before their start on.
+	var kept_ = 0
+	i = 0
+	while i < kept_reg.length; i += 1 {
+		if tu_top.has(kept_from.at(i)) {
+			continue
+		}
+		kept_reg.set(kept_, kept_reg.at(i))
+		kept_from.set(kept_, up_new.at(kept_from.at(i)))
+		kept_to.set(kept_, up_new.at(kept_to.at(i)))
+		kept_ += 1
+	}
+	kept_reg.cut(kept_)
+	kept_from.cut(kept_)
+	kept_to.cut(kept_)
+	i = first_call
+	while i < call_at.length; i += 1 {
+		call_at.set(i, up_new.at(call_at.at(i)))
+	}
+	i = first_ref
+	while i < ref_at.length; i += 1 {
+		if ref_kind.at(i) != REF_NONE {
+			ref_at.set(i, up_new.at(ref_at.at(i)))
+		}
+	}
+	copy_back(ref up_word, ref i_word)
+	copy_back(ref up_how, ref i_how)
+	copy_back(ref up_d, ref i_d)
+	copy_back(ref up_n, ref i_n)
+	copy_back(ref up_m, ref i_m)
+	copy_back(ref up_a, ref i_a)
+	copy_back(ref up_more, ref i_more)
+	copy_back(ref up_fix_at, ref fix_at)
+	copy_back(ref up_fix_label, ref fix_label)
+	up_skip.cut(0)
+	up_skip.fill_to(i_word.length + 1)
+	i = 0
+	while i + 1 < skips.length; i += 2 {
+		up_skip.set(skips.at(i), skips.at(i + 1))
+	}
+}
+
+func is_new_body = (Vec bodies, int label, out bool) {
+	var i = 0
+	while i < bodies.length; i += 1 {
+		if bodies.at(i) == label {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- What a function gives back
