@@ -1,0 +1,10 @@
+import System
+func one = (mv out List<int>) { var l = List<int>()
+ l.push(1)
+ l.push(2)
+ return l }
+pub func main = () { var o = Map<string, List<int>>()
+ o.set("a", one())
+ var x = o.get_or_panic("a")
+ x.push(3)
+ Console.write("\{o.get_or_panic("a").length}") }

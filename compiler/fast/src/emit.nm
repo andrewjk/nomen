@@ -505,6 +505,7 @@ func is_place = (int n, out bool) {
 
 func push_global = (int decl) {
 	use_what.push(0 - decl)
+	use_calls.push(lambda_uses)
 	const reg = take_temp()
 	address_of(reg, REF_ZERO, global_place(decl))
 	const made = push_value(S_MEM, reg, 0, 1)
@@ -3926,11 +3927,28 @@ func gen_for = (int n) {
 		}
 		case OVER_SPAN {
 			gen_span(n, start, end, next)
+			end_taken(over)
 		}
 		case _ {
 			gen_items(n, start, end, next)
+			end_taken(over)
 		}
 	}
+}
+
+/** What a `for mv` has left ends with it, not with the function. **/
+func end_taken = (int over) {
+	const type_ = n_type.at(over)
+	if is_dead || n_kind.at(over) != N_MV || !owns(type_) || !is_place(over) {
+		return
+	}
+	gen_place(over)
+	add_int(0, reg_of(top()), s_off.at(top()))
+	pop_value()
+	call_drop(type_)
+	gen_place(over)
+	zero_bytes(reg_of(top()), s_off.at(top()), size_of(type_))
+	pop_value()
 }
 
 func gen_local = (int local) {
@@ -4556,7 +4574,9 @@ func write_waiting = (int n, int inst) {
 		write_env(n, inst)
 		return
 	}
+	lambda_uses += 2
 	write_lambda(n, inst)
+	lambda_uses -= 2
 }
 
 func write_lambda = (int n, int inst) {
@@ -5059,8 +5079,16 @@ func take_zeros = (int size, out int) {
 
 /** Which globals and functions each function uses, to put the globals' values in order. **/
 pub var use_what = Vec()
+/** For each: whether it is called there (1), and whether that is in a lambda (2 or more). **/
+pub var use_calls = Vec()
+pub var lambda_uses = 0
 
-func global_place = (int decl, out int) {
+/** What happens when a global ends is part of what the program does. (Memory alone isn't freed: the program is over.) **/
+pub func is_ended = (int decl, out bool) => (d_flags.at(decl) & DF_LIBRARY) == 0 && g_type.at(decl) > 0 && owns(g_type.at(decl)) && is_loud(g_type.at(decl))
+
+pub func is_used_global = (int decl, out bool) => decl < g_place.length && g_place.at(decl) != 0
+
+pub func global_place = (int decl, out int) {
 	if g_place.length <= decl {
 		g_place.fill_to(d_kind.length)
 	}
@@ -5153,6 +5181,21 @@ pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst)
 	if uses_runtime() {
 		move_reg(count, 0)
 		write_call(rt_main_done)
+		move_reg(0, count)
+	}
+	var is_kept = false
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		if d_kind.at(decl) == D_GLOBAL && decl < g_place.length && g_place.at(decl) != 0 && is_ended(decl) {
+			if !is_kept {
+				move_reg(count, 0)
+				is_kept = true
+			}
+			address_of(0, REF_ZERO, global_place(decl))
+			call_drop(g_type.at(decl))
+		}
+	}
+	if is_kept {
 		move_reg(0, count)
 	}
 	end_function(inst)

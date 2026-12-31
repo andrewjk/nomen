@@ -326,7 +326,7 @@ pub func note_asked = (int inst, int tok) {
 }
 
 /** Where what the library does here was asked for. **/
-func asked_at = (int tok, out int) => if full_at(fi_asked, now_checked) != 0 -> fi_asked.at(now_checked) else -> tok
+pub func asked_at = (int tok, out int) => if full_at(fi_asked, now_checked) != 0 -> fi_asked.at(now_checked) else -> tok
 
 /** The library makes a value of zeros here. **/
 pub func check_zeros = (int tok, int type_) {

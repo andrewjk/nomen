@@ -126,6 +126,7 @@ func put_entry = (int start, int inst) {
 		return
 	}
 	use_what.push(inst)
+	use_calls.push(lambda_uses)
 	ref_at.push(code.length)
 	ref_kind.push(REF_ENTRY)
 	ref_value.push(inst)

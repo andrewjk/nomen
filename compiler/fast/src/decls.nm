@@ -494,6 +494,10 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 				}
 				case K_view {
 					// `view string name` keeps the word as part of the type.
+					if kind_of(i + 1) == T_NAME && kind_of(i + 2) == T_SET {
+						flags = flags | DF_VIEW
+						i += 1
+					}
 					more = false
 				}
 				case K_final {

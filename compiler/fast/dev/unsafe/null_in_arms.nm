@@ -1,0 +1,12 @@
+import System
+func some = (int n, out string?) { if n > 0 { return "s\{n}" }
+ return null }
+func f = (int n) {
+ const a = some(n)
+ const b = switch {
+  case n > 5 -> a
+  case _ -> "none"
+ }
+ Console.write("\{b.length}") }
+pub func main = () { f(1)
+ f(0) }

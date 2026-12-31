@@ -439,6 +439,28 @@ func first_case = (int tok, int type_, out int) {
 var makes_zeros = false
 
 /** A value of zeros. **/
+/** A struct with nothing in it: not even the values that its fields start with. **/
+func zero_struct = (int n, int type_, out int) {
+	lay_out(type_)
+	const base = bound.length
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const field = ty_first.at(type_) + i
+		const of_length = fixed_node(field, type_context(type_))
+		bound.push(if of_length >= 0 -> of_length else -> zero_value(n_tok.at(n), f_type.at(field)))
+	}
+	n_kind.set(n, N_CALL)
+	n_x.set(n, C_MAKE)
+	n_b.set(n, args.length)
+	n_c.set(n, bound.length - base)
+	i = base
+	while i < bound.length; i += 1 {
+		args.push(bound.at(i))
+	}
+	bound.cut(base)
+	return n
+}
+
 func zero_value = (int tok, int from, out int) {
 	check_zeros(tok, from)
 	const type_ = bare(from)
@@ -465,6 +487,9 @@ func zero_value = (int tok, int from, out int) {
 			n_kind.set(made, N_ARRAY)
 			n_a.set(made, -1)
 		}
+		case ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 {
+			return zero_struct(made, type_)
+		}
 		case ty_kind.at(type_) == TK_STRUCT {
 			const was = makes_zeros
 			makes_zeros = true
@@ -476,7 +501,7 @@ func zero_value = (int tok, int from, out int) {
 			return first_case(tok, type_)
 		}
 		case _ {
-			error_tok(tok, "\{type_text(type_)} has no value of zeros")
+			error_tok(asked_at(tok), "This may have to give a value of zeros, which \{type_text(type_)} doesn't have")
 		}
 	}
 	return made
@@ -1081,6 +1106,13 @@ pub func check_call = (int n, int want, out int) {
 				if ty_kind.at(type_) != TK_STRUCT || d_kind.at(ty_a.at(type_)) != D_STRUCT {
 					error_tok(n_tok.at(callee), "\{type_text(type_)} can't be made like this")
 					return n
+				}
+				if first < 0 && !makes_zeros && n_kind.at(callee) == N_NAME && bound_type(n_a.at(callee)) > 0 {
+					// (`T()` is always there: a field without a value gets zeros.)
+					makes_zeros = true
+					const made_ = check_make(n, type_, first)
+					makes_zeros = false
+					return made_
 				}
 				return check_make(n, type_, first)
 			}

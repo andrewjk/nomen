@@ -102,57 +102,142 @@ func visit_global = (int decl) {
 var by_inst = Vec()
 var by_global = Vec()
 var which_search = 0
+/** The global whose value is worked out, and the first that this needs before it is set. **/
+var early_root = 0
+var early_found = 0
+/** The function of the program that needs it. **/
+var early_in = 0
+/** Whether functions that it only refers to can run too. **/
+var early_all = false
 
-/** Whether code can read a global that isn't set yet when it runs. **/
-func needs_global = (int inst, int wanted, out bool) {
-	by_inst.fill_to(inst + 1)
-	if by_inst.at(inst) == which_search || inst >= uses_from.length {
+/** Whether a global has a value from the start: a number, a plain text or null, or a constant worked out from those. **/
+func is_ready = (int decl, out bool) {
+	ready_was.fill_to(decl + 1)
+	if ready_was.at(decl) == 0 {
+		// (While it is being found out: what needs itself isn't.)
+		ready_was.set(decl, 2)
+		ready_was.set(decl, if find_ready(decl) -> 1 else -> 2)
+	}
+	return ready_was.at(decl) == 1
+}
+
+/** For each global: whether it is (1), or not (2). **/
+var ready_was = Vec()
+
+func find_ready = (int decl, out bool) {
+	const at = fd_value.at(d_first.at(decl))
+	if at < 0 || g_state.at(decl) != 3 || kind_of(at) == T_NAME && value_of(at) == K_null {
+		return true
+	}
+	if (d_flags.at(decl) & DF_CONST) == 0 {
 		return false
 	}
+	const end = skip_to_decl(at)
+	var i = at
+	while i < end; i += 1 {
+		const kind = kind_of(i)
+		if kind == T_FAT || kind == T_LPAREN && i > at && (kind_of(i - 1) == T_NAME || kind_of(i - 1) == T_GT) {
+			return false
+		}
+		if kind != T_NAME || kind_of(i - 1) == T_DOT {
+			continue
+		}
+		const other = find_name(d_file.at(decl), value_of(i))
+		if other > 0 && d_kind.at(other) == D_GLOBAL && ((d_flags.at(other) & DF_CONST) == 0 || !is_ready(other)) {
+			return false
+		}
+	}
+	return true
+}
+
+/** Look for a global that isn't set yet in what a function uses. **/
+func find_early = (int inst, int by) {
+	by_inst.fill_to(inst + 1)
+	if by_inst.at(inst) == which_search || inst >= uses_from.length || early_found != 0 {
+		return
+	}
 	by_inst.set(inst, which_search)
+	const decl = fi_decl.at(inst)
+	const within = if decl != 0 && d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & DF_LIBRARY) == 0 -> decl else -> by
 	var i = uses_from.at(inst)
 	while i < uses_to.at(inst); i += 1 {
 		const what = use_what.at(i)
-		if what > 0 && needs_global(what, wanted) {
-			return true
-		}
-		if what > 0 {
+		if use_calls.at(i) > 1 && !early_all {
 			continue
 		}
-		const decl = 0 - what
-		if decl == wanted {
-			return true
+		if what > 0 {
+			if early_all || use_calls.at(i) != 0 {
+				find_early(what, within)
+			}
+			continue
 		}
-		by_global.fill_to(decl + 1)
-		if decl > 0 && by_global.at(decl) != which_search && g_inst.at(decl) != 0 {
-			by_global.set(decl, which_search)
-			if needs_global(g_inst.at(decl), wanted) {
+		const other = 0 - what
+		by_global.fill_to(other + 1)
+		if other == 0 || by_global.at(other) == which_search || (d_flags.at(other) & DF_LIBRARY) != 0 {
+			continue
+		}
+		by_global.set(other, which_search)
+		if early_found == 0 && !is_ready(other) && (other == early_root || other > early_root && d_file.at(other) == d_file.at(early_root)) {
+			early_found = other
+			early_in = within
+		}
+		if g_inst.at(other) != 0 && other != early_root {
+			find_early(g_inst.at(other), within)
+		}
+	}
+}
+
+/** Whether what works out a global calls a function that can call what it is given. **/
+func calls_others = (int inst, out bool) {
+	var i = uses_from.at(inst)
+	while i < uses_to.at(inst); i += 1 {
+		const what = use_what.at(i)
+		if what > 0 && use_calls.at(i) != 0 && fi_decl.at(what) != 0 && d_kind.at(fi_decl.at(what)) == D_FUNC {
+			if (d_flags.at(fi_decl.at(what)) & DF_LIBRARY) == 0 {
 				return true
+			}
+			var k = 0
+			while k < fi_count.at(what); k += 1 {
+				const type_ = p_type.at(fi_params.at(what) + k)
+				if type_ > 0 && ty_kind.at(not_null(type_)) == TK_FUNC {
+					return true
+				}
 			}
 		}
 	}
 	return false
 }
 
-/** A global whose own value is worked out from it. **/
+/** Globals get their values from the top of a file down: none can use one further down, itself or through what it calls. **/
 func check_start = () {
 	var i = 0
 	while i < in_order.length; i += 1 {
 		const decl = in_order.at(i)
-		const at = fd_value.at(d_first.at(decl))
-		if (d_flags.at(decl) & DF_LIBRARY) != 0 || at < 0 || starts_lambda(at) {
+		if (d_flags.at(decl) & DF_LIBRARY) != 0 || fd_value.at(d_first.at(decl)) < 0 {
 			continue
 		}
 		which_search += 1
-		if needs_global(g_inst.at(decl), decl) {
-			error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' is used to work out its own value, when it isn't set yet")
+		early_root = decl
+		early_found = 0
+		early_in = 0
+		early_all = calls_others(g_inst.at(decl))
+		find_early(g_inst.at(decl), 0)
+		if early_found == 0 {
+			continue
+		}
+		const name = name_text(d_name.at(early_found))
+		switch {
+			case early_in != 0 {
+				error_tok(d_tok.at(decl), "'\{name_text(d_name.at(early_in))}' uses '\{name}', which isn't set yet when this runs: move the declaration of '\{name}' above it")
+			}
+			case early_found == decl {
+				error_tok(d_tok.at(decl), "'\{name}' is used in its own first value")
+			}
+			case _ {
+				error_tok(d_tok.at(decl), "'\{name}' isn't set yet here: move its declaration above this one")
+			}
 		}
 	}
-}
-
-/** A lambda isn't called where it is made. **/
-func starts_lambda = (int at, out bool) {
-	return kind_of(at) == T_NAME && value_of(at) == K_func || kind_of(at) == T_LPAREN && kind_of(value_of(at) + 1) == T_FAT
 }
 
 func runtime = (string name, out int) {
@@ -173,6 +258,35 @@ func only_check = (int inst) {
 			check_proofs(inst, body)
 		}
 	}
+}
+
+/** A global that nothing uses is still set, as working out its value can do something: print, or read a file. **/
+func note_working = () {
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		if d_kind.at(decl) != D_GLOBAL || (d_flags.at(decl) & DF_LIBRARY) != 0 || fd_value.at(d_first.at(decl)) < 0 {
+			continue
+		}
+		var tok = fd_value.at(d_first.at(decl))
+		const end = skip_to_decl(tok)
+		var does = false
+		while tok < end && !does; tok += 1 {
+			// (`List<int>()` only makes something.)
+			does = kind_of(tok) == T_LPAREN && kind_of(tok - 1) == T_NAME && !is_plain_make(value_of(tok - 1))
+		}
+		if does {
+			settle_global(decl)
+			if g_state.at(decl) == 3 {
+				const place = global_place(decl)
+			}
+		}
+	}
+}
+
+/** Whether a name is of a type of the library, so that `Name(…)` does nothing else. **/
+func is_plain_make = (int name, out bool) {
+	const decl = find_in(NS_SYSTEM, name)
+	return decl != 0 && d_kind.at(decl) == D_STRUCT
 }
 
 /** Check what the program declares but never uses: no code is made for it. **/
@@ -259,6 +373,7 @@ func compile = (string path) {
 	}
 	need(main_)
 	need(init)
+	note_working()
 	var i = 0
 	var g = 0
 	while i < queue.length || g < g_used.length {
@@ -293,6 +408,9 @@ func compile = (string path) {
 		}
 		const decl = g_used.at(g)
 		g += 1
+		if is_ended(decl) {
+			need(glue_of(G_DROP, g_type.at(decl)))
+		}
 		if g_state.at(decl) == 3 {
 			compile_global(decl)
 		}
@@ -301,9 +419,12 @@ func compile = (string path) {
 	if error_count > 0 {
 		return
 	}
-	g = 0
-	while g < g_used.length; g += 1 {
-		visit_global(g_used.at(g))
+	// (From the top down.)
+	var one = 1
+	while one < d_kind.length; one += 1 {
+		if d_kind.at(one) == D_GLOBAL && is_used_global(one) {
+			visit_global(one)
+		}
 	}
 	check_start()
 	if error_count > 0 {

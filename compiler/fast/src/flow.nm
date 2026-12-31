@@ -59,6 +59,7 @@ var caught = 0
 pub func check_flow = (int inst, int body) {
 	caught = name_of("caught value")
 	now_.cut(0)
+	arm_null.cut(0)
 	now_.fill_to(l_name.length)
 	var i = 0
 	while i < l_name.length; i += 1 {
@@ -778,9 +779,40 @@ func null_place = (int n, out int) {
 }
 
 /** Whether a value that could be null may be here. **/
+/** For the values that an `if`, `switch` or `match` gives: whether each may be null (1) or not (2), as it was found there. **/
+var arm_null = Vec()
+
+func note_arm = (int n) {
+	const value = last_of(n)
+	if value >= 0 && is_alive && is_nullable(n_type.at(value)) {
+		note_null(value)
+	}
+}
+
+func note_null = (int value) {
+	arm_null.fill_to(value + 1)
+	arm_null.set(value, 0)
+	arm_null.set(value, if may_be_null(value) -> 1 else -> 2)
+}
+
+/** Whether one of the arms from `i` on may give null. **/
+func arms_null = (int from, out bool) {
+	var i = from
+	while i >= 0; i = n_next.at(i) {
+		const value = last_of(n_b.at(i))
+		if value >= 0 && may_be_null(value) {
+			return true
+		}
+	}
+	return false
+}
+
 func may_be_null = (int n, out bool) {
 	if !is_nullable(n_type.at(n)) {
 		return false
+	}
+	if n < arm_null.length && arm_null.at(n) != 0 {
+		return arm_null.at(n) == 1
 	}
 	match n_kind.at(n) {
 		case N_AS {
@@ -801,6 +833,12 @@ func may_be_null = (int n, out bool) {
 		case N_ELSE {
 			const b = last_of(n_b.at(n))
 			return b >= 0 && may_be_null(b)
+		}
+		case N_SWITCH {
+			return arms_null(n_a.at(n))
+		}
+		case N_MATCH {
+			return arms_null(n_b.at(n))
 		}
 		case _ {
 			return true
@@ -1799,6 +1837,7 @@ func walk_match = (int n) {
 			walk(n_c.at(i))
 		}
 		walk(n_b.at(i))
+		note_arm(n_b.at(i))
 		leave(had)
 		if is_alive {
 			keep_path(ref paths, start)
@@ -1834,6 +1873,7 @@ func walk_switch = (int n) {
 			assume(condition, true)
 		}
 		walk(n_b.at(i))
+		note_arm(n_b.at(i))
 		// (What the conditions before it did is part of its way too.)
 		if is_alive {
 			keep_path(ref paths, start)
@@ -1861,6 +1901,7 @@ func walk_either = (int a, int b, int condition) {
 	}
 	if a >= 0 {
 		walk(a)
+		note_arm(a)
 	}
 	var count = end_path(from)
 	if condition >= 0 {
@@ -1868,6 +1909,7 @@ func walk_either = (int a, int b, int condition) {
 	}
 	if b >= 0 {
 		walk(b)
+		note_arm(b)
 	}
 	count += end_path(from)
 	join_paths(count)
@@ -1996,6 +2038,9 @@ func walk = (int n) {
 		}
 		case N_MV {
 			walk(n_a.at(n))
+			if is_nullable(n_type.at(n)) {
+				note_null(n)
+			}
 			move_place(n_a.at(n))
 		}
 		case N_SWAP {

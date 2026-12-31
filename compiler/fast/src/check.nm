@@ -80,6 +80,8 @@ pub const LF_WHOLE = 256
 pub const LF_REST = 512
 /** It has a value of its own, that nothing else is a name for. **/
 pub const LF_OWN = 2048
+/** A `var` that is only a name for something that is kept elsewhere: an element of a list. **/
+pub const LF_LENT = 4096
 /** A `ref` to a part of something that can't be changed. **/
 pub const LF_FIXED = 1024
 /** What the name meant before, for when its scope ends. **/
@@ -615,6 +617,9 @@ func check_decl = (int n) {
 	if word != K_ref && n_a.at(n) >= 0 && is_new(n_a.at(n)) {
 		l_flags.set(local, l_flags.at(local) | LF_OWN)
 	}
+	if word == K_var && n_a.at(n) >= 0 && n_kind.at(n_a.at(n)) != N_NULL && is_lent_whole(type_) && !is_new(n_a.at(n)) {
+		l_flags.set(local, l_flags.at(local) | LF_LENT)
+	}
 	if word == K_ref {
 		check_not_part(n_a.at(n))
 		note_fixed(local, n_a.at(n))
@@ -699,6 +704,9 @@ func check_for = (int n) {
 		var value = check(list, 0)
 		var type_ = n_type.at(value)
 		if find_method(type_, name_of("fast_drain")) != 0 {
+			if word == K_ref {
+				error_tok(n_tok.at(list), "What a Channel gives is the loop's own already: leave out the 'ref'")
+			}
 			value = check(method_call(n_tok.at(list), value, name_of("fast_drain"), -1), 0)
 			type_ = n_type.at(value)
 		}
@@ -1567,6 +1575,10 @@ pub func check = (int n, int wanted, out int) {
 					return set_type(n, TY_NEVER)
 				}
 				check_not_copied(value, false)
+				if n_kind.at(value) == N_INT && n_v.at(value) == 0 && is_nullable(returns) && in_library() && d_name.at(fi_decl.at(now_checked)) == name_of("get") {
+					// (A key that isn't there.)
+					value = zero_value(n_tok.at(value), returns)
+				}
 				value = coerce(value, returns)
 				n_a.set(n, value)
 			}
@@ -1949,7 +1961,7 @@ func check_name = (int n, int want, out int) {
 		case D_FUNC {
 			n_x.set(n, R_FUNC)
 			if ty_kind.at(not_null(want)) == TK_FUNC || want == 0 {
-				const inst = inst_of(decl, 0, list)
+				const inst = inst_of(overload_for(decl, not_null(want)), 0, list)
 				refuse_rules(inst, n_tok.at(n))
 				need(inst)
 				n_d.set(n, inst)
@@ -1972,6 +1984,17 @@ func check_name = (int n, int want, out int) {
 }
 
 var func_stack = Vec()
+
+/** Which of the functions with a name has the type that is wanted. **/
+func overload_for = (int decl, int want, out int) {
+	var one = decl
+	while one != 0 && want != 0 && d_next.at(decl) != 0; one = d_next.at(one) {
+		if d_kind.at(one) == D_FUNC && d_param_count.at(one) == 0 && func_type(inst_of(one, 0, 0)) == want {
+			return one
+		}
+	}
+	return decl
+}
 
 func func_type = (int inst, out int) {
 	const base = func_stack.length
@@ -2577,7 +2600,9 @@ func check_settable = (int n) {
 	if is_trusted() {
 		return
 	}
+	is_assigned = true
 	check_can_change(n)
+	is_assigned = false
 }
 
 func readonly_fault = (int n, out string) {
@@ -2607,6 +2632,8 @@ pub func check_can_change = (int n) {
 }
 
 var fault_at = 0
+/** The thing itself gets another value, not a part of it. **/
+var is_assigned = false
 
 /** Why something can't be changed, or nothing. **/
 func change_fault = (int n, out string) {
@@ -2656,13 +2683,25 @@ func change_fault = (int n, out string) {
 	if (flags & LF_FIXED) != 0 {
 		return "'\{name}' is a part of something that can't be changed here: a const, or a parameter without 'ref'"
 	}
+	if (flags & LF_LENT) != 0 && !(i == n && is_assigned) {
+		return "'\{name}' is only a name for something that is kept elsewhere, so this would change that too: declare it with 'ref' to do so, or use '.copy()'"
+	}
 	if l_word.at(local) == K_const && (flags & LF_CONST) != 0 {
 		return "'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}"
+	}
+	if (flags & LF_REST) != 0 && is_array(l_type.at(local)) && is_trait(arg_of(l_type.at(local), 0)) {
+		return "What '\{name}' has are copies of what was given, so changing one here is lost: take a 'ref' parameter instead"
 	}
 	if (flags & LF_PARAM) != 0 && (flags & (LF_REF | LF_TAKEN | LF_REST)) == 0 {
 		return "'\{name}' is only lent here, so it can't be changed: declare it with 'ref'"
 	}
 	return ""
+}
+
+/** What is never copied by itself, and isn't a pointer to what is shared either. **/
+func is_lent_whole = (int type_, out bool) {
+	const inner = not_null(type_)
+	return owns(inner) && (ty_kind.at(inner) == TK_STRUCT && !is_array(inner) && !is_box(inner) || ty_kind.at(inner) == TK_TUPLE)
 }
 
 /** A `ref` to a part of something that can't be changed can only be read. **/

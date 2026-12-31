@@ -1,0 +1,10 @@
+import System
+func one = (mv out List<int>) { var l = List<int>()
+ l.push(1)
+ l.push(2)
+ return l }
+pub func main = () { var o = List<List<int>>()
+ o.push(one())
+ var x = o.at_or_panic(0)
+ x.push(3)
+ Console.write("\{o.at_or_panic(0).length}") }

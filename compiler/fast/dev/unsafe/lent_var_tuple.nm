@@ -1,0 +1,6 @@
+import System
+pub func main = () { var o = List<[string, int]>()
+ o.push(["a" + "b", 1])
+ var x = o.at_or_panic(0)
+ x._1 = 4
+ Console.write("\{o.at_or_panic(0)._1}") }

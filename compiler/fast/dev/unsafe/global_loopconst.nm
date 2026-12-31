@@ -1,0 +1,4 @@
+import System
+const a = b + 1.5
+const b = a * 2.0
+pub func main = () { Console.write("\{a}") }

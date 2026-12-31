@@ -305,3 +305,127 @@ pub func main = () {
 mv struct Doc { mv List<int> few: few.length <= 3 = List<int>() }
 pub func main = () { const d = Doc()
  Console.write("\{d.few.length}") }
+== unused_globals: a b c main 1
+func say = (string s, out int) { Console.write("\{s} ")
+ return 1 }
+var a = say("a")
+const b = say("b")
+var c = say("c")
+pub func main = () { Console.write("main \{c}") }
+== global_handler: 3 0
+struct H { func (out int) f }
+var h = H(() => later)
+const l2 = List<int>()
+var later = make()
+func make = (out int) => 3
+pub func main = () { Console.write("\{h.f()} \{l2.length}") }
+== ready_globals: 8
+var a = f()
+var int n = 4
+var string? s = null
+const t = "abc"
+func f = (out int) => n + t.length + (s?.length ?? 1)
+pub func main = () { Console.write("\{a}") }
+== globals_end: main ~a1 ~l1 ~b1 ~c1 
+mv struct D { mv string name
+ #destroy = (self) { Console.write("~\{self.name} ") } }
+var D a = D("a" + "1")
+var one = List<D>()
+var D? b = null
+var D c = D("c" + "1")
+pub func main = () { one.push(D("l" + "1"))
+ b = D("b" + "1")
+ Console.write("main ") }
+== for_mv_ends: ~n0 ~n1 ~n2 ~n3 after ~h1 ~i1 end ~n0 ~n2 ~n3 ~n1 ~n0 ~n1 ~n2 ~n3 after ~h5 ~i5 end 
+mv struct D { mv string name
+ #destroy = (self) { Console.write("~\{self.name} ") } }
+mv struct H { mv List<D> ds }
+func run = (int stop) { var xs = List<D>()
+ for i of 0..4 { xs.push(D("n\{i}")) }
+ for mv x of xs { if x.name.length + stop == 3 { break }
+  if x.name == "n1" && stop == 0 { return } }
+ Console.write("after ")
+ var h = H(List<D>())
+ h.ds.push(D("h\{stop}"))
+ h.ds.push(D("i\{stop}"))
+ for mv x of h.ds { break }
+ Console.write("end ") }
+pub func main = () { run(1)
+ run(0)
+ run(5) }
+== overload_as_value: n3
+func show = (string s) { Console.write(s) }
+func show = (int n) { Console.write("n\{n}") }
+pub func main = () { const func (int a) f = show
+ f(3) }
+== view_field: abc 0
+struct Line { view text = "" }
+pub func main = () { const l = Line(text = "abc")
+ Console.write("\{l.text} \{Line().text.length}") }
+== null_in_arms: 2 3 4 4 
+func some = (int n, out string?) { if n > 0 { return "s\{n}" }
+ return null }
+func f = (int n, int k) {
+ const a = some(n)
+ const b = switch {
+  case a != null -> a
+  case _ -> "none"
+ }
+ const c = match k { case 1 -> "one"
+  case _ -> "many" }
+ Console.write("\{b.length} \{c.length} ") }
+pub func main = () { f(1, 1)
+ f(0, 2) }
+== missing_null: 7 0 7
+pub func main = () { var m = Map<string, int?>()
+ m.set("n", null)
+ m.set("z", 0)
+ Console.write("\{m.get("n") ?? 7} \{m.get("z") ?? 7} \{m.get("no") ?? 7}") }
+== missing_values: k 3 0 0.0 false [] true 8 dot 0 0 [] 0 0 false 0.0
+enum Color : Hashable, Equatable {
+	case red
+	case blue
+}
+struct P {
+	var a = 5
+	var bool b
+	var float c
+}
+enum Shape {
+	case dot(int size)
+	case none
+}
+func key = (out string) {
+	Console.write("k ")
+	return "zz"
+}
+pub func main = () {
+	var i = Map<string, int>()
+	i.set("a", 3)
+	Console.write("\{i.get("a")} \{i.get(key())} ")
+	const f = Map<string, float>()
+	const b = Map<string, bool>()
+	const s = Map<int, string>()
+	Console.write("\{f.get("a")} \{b.get("a")} [\{s.get(1)}] ")
+	const c = Map<string, Color>()
+	Console.write("\{c.get("a") == Color.red} ")
+	const o = Map<string, int?>()
+	Console.write("\{o.get("a") ?? 8} ")
+	const e = Map<string, Shape>()
+	match e.get("a") {
+		case .dot(n) {
+			Console.write("dot \{n} ")
+		}
+		case .none {
+			Console.write("none ")
+		}
+	}
+	const l = Map<string, List<int>>()
+	Console.write("\{l.get("a").length} ")
+	const g = Set<string>()
+	const h = Set<int>()
+	Console.write("[\{g.get("a")}] \{h.get(4)} ")
+	const ps = Map<string, P>()
+	const p = ps.get("q")
+	Console.write("\{p.a} \{p.b} \{p.c}")
+}

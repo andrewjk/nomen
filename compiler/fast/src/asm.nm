@@ -135,6 +135,7 @@ pub func call = (int inst) {
 	call_at.push(here())
 	call_to.push(inst)
 	use_what.push(inst)
+	use_calls.push(lambda_uses + 1)
 	put_ins(0x94000000, IS_CALL, -1, -1, -1)
 }
 
@@ -142,6 +143,7 @@ pub func call = (int inst) {
 pub func address_of = (int reg, int kind, int value) {
 	if kind == REF_CODE {
 		use_what.push(value)
+		use_calls.push(lambda_uses)
 	}
 	ref_at.push(here())
 	ref_kind.push(kind)

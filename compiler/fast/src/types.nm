@@ -427,6 +427,52 @@ pub func destroyer = (int type_, out int) {
 	return find_in(TYPE_SCOPE + ty_a.at(type_), K_destroy)
 }
 
+/** For each type: whether something that the program itself says happens when one ends (1), or not (2). **/
+var ends_loud = Vec()
+
+pub func is_loud = (int type_, out bool) {
+	if type_ <= 0 || is_scalar(type_) && !is_box(type_) {
+		return false
+	}
+	ends_loud.fill_to(type_ + 1)
+	if ends_loud.at(type_) != 0 {
+		return ends_loud.at(type_) == 1
+	}
+	ends_loud.set(type_, 2)
+	const kind = ty_kind.at(type_)
+	const is_ours = kind == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0
+	var is_so = is_ours && (destroyer(type_) != 0 || d_kind.at(ty_a.at(type_)) == D_TRAIT)
+	if kind == TK_NULLABLE {
+		is_so = is_loud(ty_a.at(type_))
+	}
+	if (kind == TK_STRUCT || kind == TK_ENUM) && ty_b.at(type_) != 0 {
+		var i = 0
+		while i < lists.at(ty_b.at(type_)); i += 1 {
+			is_so = is_so || is_loud(arg_of(type_, i))
+		}
+	}
+	if !is_so && (is_ours || kind == TK_TUPLE) {
+		lay_out(type_)
+		var i = 0
+		while i < ty_count.at(type_); i += 1 {
+			is_so = is_so || is_loud(f_type.at(ty_first.at(type_) + i))
+		}
+	}
+	if !is_so && kind == TK_ENUM && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 {
+		lay_out(type_)
+		var i = ty_first.at(type_)
+		const end = i + ty_count.at(type_)
+		while i < end; i += 1 {
+			var k = 0
+			while k < c_count.at(i); k += 1 {
+				is_so = is_so || is_loud(f_type.at(c_first.at(i) + k))
+			}
+		}
+	}
+	ends_loud.set(type_, if is_so -> 1 else -> 2)
+	return is_so
+}
+
 /** Whether a type's `#destroy` does nothing to zeros, as it is in the library's containers. **/
 pub func is_plain_destroy = (int type_, out bool) {
 	const decl = ty_a.at(type_)
@@ -681,6 +727,9 @@ func lay_out_struct = (int type_) {
 			f_dims.set(first + i, dims_before(p))
 		} else {
 			made = type_of_value(fd_value.at(from + i))
+			if (fd_flags.at(from + i) & DF_VIEW) != 0 {
+				made = if is_array(made) -> type_of(TK_VIEW, arg_of(made, 0), 0) else -> if made == TY_STRING -> TY_TEXT else -> made
+			}
 		}
 		cx = inner
 		if (fd_flags.at(from + i) & DF_REF) != 0 {
@@ -1257,7 +1306,16 @@ pub func type_text = (int type_, out string) {
 			return "ptr \{type_text(a)}"
 		}
 		case TK_FUNC {
-			return "func"
+			var made = "func (".copy()
+			var i = 3
+			while i <= lists.at(a); i += 2 {
+				made += "\{if i > 3 -> ", " else -> ""}\{if lists.at(a + i + 1) == BY_REF -> "ref " else -> if lists.at(a + i + 1) == BY_MOVE -> "mv " else -> ""}\{type_text(lists.at(a + i))}"
+			}
+			const result = lists.at(a + 1)
+			if result != TY_VOID {
+				made += "\{if i > 3 -> ", " else -> ""}\{if lists.at(a + 2) != 0 -> "ref " else -> ""}out \{type_text(result)}"
+			}
+			return made + ")"
 		}
 		case TK_NAMED {
 			return "[...]"
