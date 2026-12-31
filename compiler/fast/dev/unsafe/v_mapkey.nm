@@ -1,0 +1,11 @@
+import System
+struct Line { var view string text
+ var n = 0 }
+mv struct S { mv string s }
+func mk = (int n, out string) => "text\{n}"
+pub func main = () { var m = Map<string, Line>()
+ m.set("a", Line("b"))
+ if true { const s = mk(1)
+ ref l = m.get_or_panic("a")
+ l.text = s }
+ Console.write("\{m.get_or_panic("a").text}") }

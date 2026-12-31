@@ -1,0 +1,11 @@
+import System
+struct Line { var view string text
+ var n = 0 }
+mv struct S { mv string s }
+func mk = (int n, out string) => "text\{n}"
+func show = (Line l) { Console.write("\{l.text}") }
+func showt = (view string l) { Console.write("\{l}") }
+pub func main = () { var Line? l = Line("a")
+ if true { const s = mk(1)
+ if l != null { l.text = s } }
+ if l != null { Console.write("\{l.text}") } }

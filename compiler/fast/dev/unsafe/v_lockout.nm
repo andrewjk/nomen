@@ -1,0 +1,10 @@
+import System
+struct Line { var view string text
+ var n = 0 }
+mv struct S { mv string s }
+func mk = (int n, out string) => "text\{n}"
+pub func main = () { const k = Locked(S(mk(1)))
+ var view string t = ""
+ with(k) (ref l) { t = l.s }
+ with(k) (ref l) { l.s = mk(2) }
+ Console.write("\{t}") }

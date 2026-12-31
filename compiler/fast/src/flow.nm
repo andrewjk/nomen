@@ -119,6 +119,7 @@ pub func check_flow = (int inst, int body) {
 	}
 	opens = !is_trusted()
 	open_own.cut(0)
+	locked_names.cut(0)
 	open_tok.cut(0)
 	own_from = 0
 	taking = 0
@@ -489,6 +490,93 @@ func borrow_from = (int local, int base, int is_loop) {
 	}
 }
 
+/** Whether an edge says that a variable is a name for something, rather than that a view in it shows that. **/
+const IS_NAME = 2
+
+/** Names for what a global lock has. **/
+var locked_names = Vec()
+
+func is_locked_global = (int n, out bool) {
+	const i = strip_place(n)
+	return n_kind.at(i) == N_CALL && ty_kind.at(n_type.at(i)) == TK_PTR && n_c.at(i) > 0 && n_kind.at(strip_place(args.at(n_b.at(i)))) == N_NAME && n_x.at(strip_place(args.at(n_b.at(i)))) == R_GLOBAL
+}
+
+/** Variables that a place is in: that of the name, and of what that is a name for. **/
+var stored_in = Vec()
+
+func find_stored = (int n) {
+	const i = strip_place(n)
+	if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL {
+		note_stored(n_d.at(i))
+	}
+	if n_kind.at(i) == N_CALL {
+		// (It lends a part of something it was given.)
+		var k = 0
+		while k < n_c.at(i); k += 1 {
+			const arg = args.at(n_b.at(i) + k)
+			if arg >= 0 && can_borrow(n_type.at(arg)) {
+				find_stored(arg)
+			}
+		}
+	}
+}
+
+func strip_place = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV {
+		i = n_a.at(i)
+	}
+	return i
+}
+
+func note_stored = (int local) {
+	if stored_in.has(local) {
+		return
+	}
+	stored_in.push(local)
+	var i = first_edge.at(local)
+	while i != 0; i = e_next.at(i) {
+		if e_loop.at(i) == IS_NAME {
+			note_stored(e_to.at(i))
+		}
+	}
+}
+
+/** Views of what is on `lender` above `base` are put in a place: all that has the place borrows from it now. **/
+func store_views = (int place, int base) {
+	if lender.length == base {
+		return
+	}
+	stored_in.cut(0)
+	find_stored(place)
+	const end = lender.length
+	var i = 0
+	while i < stored_in.length; i += 1 {
+		const at = stored_in.at(i)
+		if locked_names.has(at) {
+			copy_lenders(base, end)
+			keep_lenders(end, "The lock")
+			continue
+		}
+		if at >= l_name.length {
+			// (A global, by another name.)
+			copy_lenders(base, end)
+			keep_lenders(end, "'\{name_text(d_name.at(0 - (1 << 28) - mf_local.at(at - l_name.length)))}'")
+			continue
+		}
+		copy_lenders(base, end)
+		borrow_from(at, end, 0)
+	}
+	cut_lenders(base)
+}
+
+func copy_lenders = (int from, int to) {
+	var i = from
+	while i < to; i += 1 {
+		push_lender(lender.at(i), lender_field.at(i))
+	}
+}
+
 /** What borrows from a variable (or from one of its fields) doesn't hold any more. **/
 var only_small = false
 
@@ -637,7 +725,11 @@ func find_lenders = (int n) {
 			}
 		}
 		case N_INDEX, N_AS, N_IN, N_CAST {
-			find_lenders(n_a.at(n))
+			const inner = n_a.at(n)
+			if n_kind.at(n) == N_AS && !owns(n_type.at(n)) && has_view(n_type.at(n)) && owns(n_type.at(inner)) && is_new(inner) {
+				shows_new = true
+			}
+			find_lenders(inner)
 		}
 		case N_MV {
 			if !owns(n_type.at(n)) || has_view(n_type.at(n)) {
@@ -647,6 +739,11 @@ func find_lenders = (int n) {
 		case N_CALL {
 			const type_ = n_type.at(n)
 			const viewing = has_view(type_)
+			if ty_kind.at(type_) == TK_PTR && n_c.at(n) > 0 && !is_trusted() {
+				// (Where a lock has its value.)
+				find_lenders(args.at(n_b.at(n)))
+				return
+			}
 			if !viewing && (n_x.at(n) == C_COPY || (n_x.at(n) == C_FUNC || n_x.at(n) == C_TRAIT) && fi_lends.at(n_d.at(n)) == 0 || n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT || n_x.at(n) == C_CASE) {
 				return
 			}
@@ -657,6 +754,9 @@ func find_lenders = (int n) {
 			while i < n_c.at(n); i += 1 {
 				const arg = args.at(n_b.at(n) + i)
 				if arg >= 0 && can_borrow(n_type.at(arg)) && (viewing || !is_value_new(arg)) && can_lend(n_type.at(arg), type_) {
+					if viewing && owns(n_type.at(arg)) && is_new(arg) && n_kind.at(arg) != N_MV && p_keeps(n, i) {
+						shows_new = true
+					}
 					find_lenders(arg)
 				}
 			}
@@ -679,6 +779,21 @@ func find_lenders = (int n) {
 		}
 		case N_TRY {
 			find_lenders(n_a.at(n))
+		}
+		case N_SWAP {
+			find_lenders(n_a.at(n))
+		}
+		case N_ASYNC {
+			find_lenders(last_of(n_a.at(n)))
+		}
+		case N_SPREAD {
+			if has_view(n_type.at(n)) {
+				find_lenders(n_b.at(n))
+				var i = n_a.at(n)
+				while i >= 0; i = n_next.at(i) {
+					find_lenders(n_a.at(i))
+				}
+			}
 		}
 		case N_NULL_FIELD {
 			find_lenders(n_b.at(n))
@@ -708,6 +823,22 @@ func last_of = (int n, out int) {
 		}
 	}
 	return -1
+}
+
+/** What `find_lenders` went over shows a value that nothing has: it is gone after the statement. **/
+var shows_new = false
+
+/** Whether a call only looks at its argument `i`. **/
+func p_keeps = (int n, int i, out bool) {
+	return (n_x.at(n) == C_FUNC || n_x.at(n) == C_TRAIT) && p_how.at(fi_params.at(n_d.at(n)) + i) != BY_MOVE
+}
+
+/** A value that outlives this statement can't show one that doesn't. **/
+func check_shown = (int n) {
+	if shows_new && !is_trusted() {
+		report(n_tok.at(n), "This shows a value that is gone after this statement: keep that in a variable first")
+	}
+	shows_new = false
 }
 
 func is_value_new = (int n, out bool) => is_new(n)
@@ -1203,10 +1334,6 @@ func declare = (int local) {
 
 /** Variables of a block go: nothing can borrow from them after it. **/
 func leave = (int from) {
-	if from == task_level {
-		// (Its tasks end first.)
-		end_tasks(task_tok)
-	}
 	if opens && is_alive && declared_here.length > from {
 		check_unended(from, -1, "it goes out of scope")
 	}
@@ -1259,6 +1386,9 @@ func walk_decl = (int n) {
 		set_bits(local, 0)
 	}
 	note_made(local, value)
+	if word == K_ref && is_locked_global(value) {
+		locked_names.push(local)
+	}
 	if opens && word != K_ref {
 		check_holds(n_tok.at(n), type_)
 		if (is_new(value) || word == K_mv) && must_end(type_) {
@@ -1284,7 +1414,7 @@ func walk_decl = (int n) {
 	if word != K_ref && lender.length > base && !has_view(type_) && (type_ == TY_STRING || is_nullable(type_) && !is_box(ty_a.at(type_)) || is_array(type_) && !owns(arg_of(type_, 0))) {
 		l_flags.set(local, l_flags.at(local) | LF_READ)
 	}
-	borrow_from(local, base, 0)
+	borrow_from(local, base, if word == K_ref -> IS_NAME else -> 0)
 	if n_v.at(n) > 0 {
 		walk(n_v.at(n))
 	}
@@ -1357,7 +1487,9 @@ func walk_assign = (int n) {
 	const type_ = n_type.at(left)
 	const base = lender.length
 	if has_view(type_) {
+		shows_new = false
 		find_lenders(right)
+		check_shown(n)
 	}
 	if n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL {
 		const local = n_d.at(left)
@@ -1384,7 +1516,11 @@ func walk_assign = (int n) {
 		set_null(left, may)
 		note_made(local, right)
 		borrow_tok = n_tok.at(n)
-		borrow_from(local, base, 0)
+		if l_word.at(local) == K_ref {
+			store_views(left, base)
+		} else {
+			borrow_from(local, base, 0)
+		}
 		walk_guard(n)
 		return
 	}
@@ -1417,10 +1553,9 @@ func walk_assign = (int n) {
 	const may = may_be_null(right)
 	forget_place(left, 0)
 	set_null(left, may)
-	const at = base_of(left)
-	if at >= 0 {
+	if global_of(left) == 0 {
 		borrow_tok = n_tok.at(n)
-		borrow_from(at, base, 0)
+		store_views(left, base)
 	} else {
 		borrow_tok = n_tok.at(n)
 		if global_of(left) != 0 {
@@ -1466,6 +1601,8 @@ func walk_guard = (int n) {
 
 // ---- Tasks
 
+/** That of what is started now. **/
+var spawn_mark = -1
 /** What the tasks of the `async` block around here borrow from, as something that borrows it, or -1. **/
 var task_mark = -1
 /** How many variables were declared when that block started, and how many blocks there were so far. **/
@@ -1502,7 +1639,10 @@ func walk_async = (int n) {
 	first_edge.fill_to(now_.length)
 	set_bits(task_mark, 0)
 	task_level = declared_here.length
+	const was_task_body = task_body
+	task_body = n_a.at(n)
 	walk(n_a.at(n))
+	task_body = was_task_body
 	if task_level >= 0 {
 		end_tasks(n_tok.at(n))
 	}
@@ -1532,6 +1672,9 @@ func end_tasks = (int tok) {
 }
 
 var stale_name = 0
+/** The block of the `async` that is walked, and whether what is started now can go on after that. **/
+var task_body = -1
+var spawns_freely = false
 var task_tok = 0
 
 /** `Thread(f(a, b))`: what the call only borrows has to stay as it is until the task has ended. **/
@@ -1539,7 +1682,11 @@ func walk_spawn = (int n) {
 	const inner = args.at(n_b.at(n))
 	const was_spawn = in_spawn
 	in_spawn = true
+	const was_freely = spawns_freely
+	spawns_freely = task_mark < 0 || n_v.at(n) == 1
+	spawn_mark = task_mark
 	walk(inner)
+	spawns_freely = was_freely
 	in_spawn = was_spawn
 	if n_kind.at(inner) != N_CALL {
 		return
@@ -1726,13 +1873,14 @@ func walk_call = (int n) {
 			var k = from
 			while k < count; k += 1 {
 				if k != i && args.at(first + k) >= 0 && has_view(n_type.at(args.at(first + k))) {
+					shows_new = false
 					find_lenders(args.at(first + k))
+					check_shown(args.at(first + k))
 				}
 			}
-			const at = base_of(arg)
-			if at >= 0 {
+			if global_of(arg) == 0 {
 				borrow_tok = n_tok.at(n)
-				borrow_from(at, base, 0)
+				store_views(arg, base)
 			} else {
 				borrow_tok = n_tok.at(n)
 				if global_of(arg) != 0 {
@@ -1884,7 +2032,7 @@ func bind = (int local, int base) {
 		while i < end; i += 1 {
 			push_lender(lender.at(i), lender_field.at(i))
 		}
-		borrow_from(local, end, 0)
+		borrow_from(local, end, if l_word.at(local) == K_ref -> IS_NAME else -> 0)
 	}
 }
 
@@ -2127,7 +2275,9 @@ func walk_return = (int n) {
 		walk(value)
 		if result_type != TY_VOID && (result_lends || has_view(result_type)) {
 			const base = lender.length
+			shows_new = false
 			find_lenders(value)
+			check_shown(n)
 			while lender.length > base {
 				const local = lender.pop()
 				const field = lender_field.pop()
@@ -2178,6 +2328,16 @@ func walk_lambda = (int n) {
 		const one = local_node(n_tok.at(n), local)
 		now_.fill_to(l_name.length)
 		use_local(one, 0)
+		if is_kept_ && has_view(l_type.at(local)) && !is_trusted() {
+			if in_spawn && !spawns_freely {
+				const base = lender.length
+				find_lenders(one)
+				// (The variable itself goes along.)
+				borrow_from(spawn_mark, base, 0)
+			} else {
+				report(n_tok.at(n), "'\{name_text(l_name.at(local))}' shows something that may be gone when this is called: give it a copy")
+			}
+		}
 		if opens && must_end(l_type.at(local)) {
 			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' \{still_needs(l_type.at(local), name_text(l_name.at(local)))}, which a closure that has it may never do: give it as a parameter")
 		}
@@ -2247,6 +2407,10 @@ func walk = (int n) {
 			hold_lock(n_a.at(n))
 			walk_list(n_a.at(n))
 			held.cut(locks_)
+			if n == task_body && task_level >= 0 {
+				// (Its tasks end before its variables.)
+				end_tasks(task_tok)
+			}
 			if n_x.at(n) != 1 {
 				leave(had)
 			}
@@ -2272,6 +2436,18 @@ func walk = (int n) {
 			walk(n_a.at(n))
 			if owns(n_type.at(n_a.at(n))) {
 				change_place(n_a.at(n), 0)
+			}
+			if has_view(n_type.at(n_a.at(n))) {
+				const base = lender.length
+				shows_new = false
+				find_lenders(n_b.at(n))
+				check_shown(n)
+				borrow_tok = n_tok.at(n)
+				if global_of(n_a.at(n)) != 0 {
+					keep_lenders(base, "'\{name_text(d_name.at(global_of(n_a.at(n))))}'")
+				} else {
+					store_views(n_a.at(n), base)
+				}
 			}
 		}
 		case N_AS {

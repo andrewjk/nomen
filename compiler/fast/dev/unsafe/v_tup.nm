@@ -1,0 +1,19 @@
+import System
+struct Cur { var view string text
+ func reset = (ref self, view string text) { self.text = text }
+ func from = (ref self, Cur o) { self.text = o.text } }
+struct Line { var view string text
+ var n = 0 }
+mv struct S { mv string s }
+func set_it = (ref Line l, view string t) { l.text = t }
+func pass = (Line l, out Line) => l
+func wrap = (view string t, out Line) => Line(t)
+func two = (view string t, out Line[]) => [Line(t), Line(t)]
+func opt = (view string t, out Line?) => Line(t)
+func tup = (view string t, out [Line, int]) => [Line(t), 1]
+func mk = (int n, out string) => "text\{n}"
+
+pub func main = () { var l = tup("a")
+ if true { const s = mk(1)
+ l = tup(s) }
+ Console.write("\{l._0.text}") }

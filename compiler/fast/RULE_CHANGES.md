@@ -54,6 +54,9 @@ changed back on its own; the ones that need a decision come first.
   about; then that is what is known after a call.
 - Borrows are of the whole owner where the current compiler looks at one field, one index or the body of a method: after
   `view l = h.label()`, any change of `h` ends `l`.
+- A closure that is kept can't take a view, or a struct with one: give it a copy. What a task shows has to stay until its
+  `async` block ends.
+- A view of a value that nothing keeps (`line = Line("a\{n}")`) can only start a new variable.
 - A nullable result has to be checked before it is used, also where the current compiler lets it go.
 - Taking a lock that this task already holds is an error.
 - A task can't leave the `async` block that waits for it.

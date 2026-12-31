@@ -1,0 +1,12 @@
+import System
+struct Line { var view string text
+ var n = 0 }
+mv struct S { mv string s }
+func mk = (int n, out string) => "text\{n}"
+enum E { case some(view string t)
+ case none }
+pub func main = () { var E e = .none
+ if true { const s = mk(1)
+ e = .some(s) }
+ match e { case .some(t) -> Console.write("\{t}")
+ case .none -> Console.write("n") } }
