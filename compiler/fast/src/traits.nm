@@ -46,11 +46,11 @@ pub func conforms = (int type_, int want, out bool) {
 }
 
 /** For each trait: where its methods start in `trait_methods`, + 1, and how many. **/
-var tm_first = Vec()
-var tm_count = Vec()
-var trait_methods = Vec()
+pub var tm_first = Vec()
+pub var tm_count = Vec()
+pub var trait_methods = Vec()
 
-func list_methods = (int trait_) {
+pub func list_methods = (int trait_) {
 	if tm_first.length <= trait_ {
 		tm_first.fill_to(d_kind.length)
 		tm_count.fill_to(d_kind.length)

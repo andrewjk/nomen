@@ -866,8 +866,8 @@ func is_local = (int n, int local, out bool) {
 pub var shows_copies = false
 
 func check_copy = (int n, int type_) {
-	if shows_copies {
-		error_tok(n_tok.at(n), "copy of \{type_text(type_)}")
+	if shows_copies || (fn_guards && is_single(type_)) {
+		error_tok(n_tok.at(n), "This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'")
 	}
 }
 
@@ -2581,6 +2581,10 @@ func gen_match = (int n, int mode, int dest, int off, bool own, int end) {
 		steady_dead(at)
 		frame_top = arm_top
 		home_regs.cut(arm_homes)
+	}
+	if mode != M_NONE && !is_dead {
+		// (No arm took it: a value there is no case for.)
+		emit(0xd4200020)
 	}
 	meet(done)
 	pop_value()

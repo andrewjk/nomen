@@ -402,6 +402,32 @@ pub func owns = (int type_, out bool) {
 	return does
 }
 
+/** Whether a value of this type has one owner, so that a copy has to be asked for. (Strings, functions, errors and arrays are copied where they need to be.) **/
+pub func is_single = (int type_, out bool) {
+	if type_ < FIRST_MADE || !owns(type_) {
+		return false
+	}
+	const kind = ty_kind.at(type_)
+	return switch {
+		case kind == TK_NULLABLE -> is_single(ty_a.at(type_))
+		case kind == TK_FUNC || is_array(type_) -> false
+		case kind == TK_ENUM -> (d_flags.at(ty_a.at(type_)) & DF_CHECKED) == 0 && !names_cases
+		case kind == TK_NAMED -> false
+		case kind == TK_TUPLE -> single_part(ty_b.at(type_))
+		case _ -> true
+	}
+}
+
+func single_part = (int list, out bool) {
+	var i = 0
+	while i < lists.at(list); i += 1 {
+		if is_single(lists.at(list + 1 + i)) {
+			return true
+		}
+	}
+	return false
+}
+
 /** A context inside a type's declaration. **/
 pub func type_context = (int type_, out int) {
 	const decl = ty_a.at(type_)
@@ -936,10 +962,14 @@ func parse_type_name = (out int) {
 	if kind_of(p) == T_DOT && kind_of(p + 1) == T_NAME && d_kind.at(decl) == D_ENUM {
 		// `Shape.circle`: the enum, where it is known to be that case.
 		narrow_case = value_of(p + 1)
+		names_cases = true
 		p += 2
 	}
 	return declared_type(decl, list)
 }
+
+/** Whether any type names a case: then a match may leave out others. **/
+pub var names_cases = false
 
 /** The case in the last type that named one. **/
 pub var narrow_case = 0

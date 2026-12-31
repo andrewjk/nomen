@@ -336,7 +336,9 @@ func parse_unary = (out int) {
 	if at_word(K_mv) {
 		p += 1
 		const inner = parse_postfix(parse_primary())
-		return node(N_MV, at, inner, 0, 0)
+		const made = node(N_MV, at, inner, 0, 0)
+		n_v.set(made, 1)
+		return made
 	}
 	return parse_casts(parse_postfix(parse_primary()))
 }

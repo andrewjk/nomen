@@ -9,6 +9,10 @@ const V_MOVED = 1
 const V_UNSET = 2
 /** What it borrows may have changed since. **/
 const V_STALE = 4
+/** It may be null. (For what isn't a variable this is so until something says otherwise.) **/
+const V_NULL = 8
+/** Added to a field's name in `mf_field`, for whether it may be null. **/
+const NULL_MARK = 268435456
 
 /** For each variable, and after them for each field that was moved: V_… **/
 var now_ = Vec()
@@ -50,9 +54,18 @@ var lender_field = Vec()
 var result_type = 0
 var result_lends = false
 
+var caught = 0
+
 pub func check_flow = (int inst, int body) {
+	caught = name_of("caught value")
 	now_.cut(0)
 	now_.fill_to(l_name.length)
+	var i = 0
+	while i < l_name.length; i += 1 {
+		if is_nullable(l_type.at(i)) {
+			now_.set(i, V_NULL)
+		}
+	}
 	changes.cut(0)
 	paths.cut(0)
 	e_from.cut(0)
@@ -75,7 +88,48 @@ pub func check_flow = (int inst, int body) {
 	lender.cut(0)
 	lender_field.cut(0)
 	is_alive = true
+	const name = d_name.at(fi_decl.at(inst))
+	const owner = fi_owner.at(inst)
+	fills_self = false
+	ends_self = name == K_destroy && owner != 0
+	if name == K_init && owner != 0 && ty_kind.at(owner) == TK_STRUCT {
+		fills_self = true
+		lay_out(owner)
+		const from = d_first.at(ty_a.at(owner))
+		i = 0
+		while i < ty_count.at(owner) && i < d_count.at(ty_a.at(owner)); i += 1 {
+			if fd_value.at(from + i) < 0 && !is_nullable(f_type.at(ty_first.at(owner) + i)) {
+				now_.set(field_mark(0, fd_name.at(from + i)), V_UNSET)
+			}
+		}
+	}
 	walk_body(body, fi_result.at(inst), fi_lends.at(inst) != 0)
+}
+
+var fills_self = false
+var ends_self = false
+
+/** `#init` has to have set every field by here. **/
+func check_made_all = (int n) {
+	if !fills_self || !is_alive {
+		return
+	}
+	var i = 0
+	while i < mf_local.length; i += 1 {
+		if mf_local.at(i) == 0 && now_.at(l_name.length + i) == V_UNSET {
+			report(n_tok.at(n), "Field '\{name_text(mf_field.at(i))}' is not assigned by '#init' and has no default")
+		}
+	}
+}
+
+/** `self` as a whole is used in its `#init`: something else may set its fields. **/
+func fill_all = () {
+	var i = 0
+	while i < mf_local.length; i += 1 {
+		if mf_local.at(i) == 0 && now_.at(l_name.length + i) == V_UNSET {
+			set_bits(l_name.length + i, 0)
+		}
+	}
 }
 
 func walk_body = (int body, int result, bool lends) {
@@ -84,6 +138,7 @@ func walk_body = (int body, int result, bool lends) {
 	result_type = result
 	result_lends = lends
 	walk(body)
+	check_made_all(body)
 	if is_alive && result != TY_VOID && ty_a.at(result) != unit_result_decl && result != 0 && n_kind.at(body) == N_BLOCK {
 		report(n_tok.at(body), "Missing return")
 	}
@@ -512,6 +567,9 @@ func field_mark = (int local, int field, out int) {
 	mf_local.push(local)
 	mf_field.push(field)
 	now_.fill_to(l_name.length + mf_local.length)
+	if field >= NULL_MARK {
+		now_.set(l_name.length + mf_local.length - 1, V_NULL)
+	}
 	return l_name.length + mf_local.length - 1
 }
 
@@ -520,9 +578,128 @@ func renew = (int local) {
 	set_bits(local, 0)
 	var i = 0
 	while i < mf_local.length; i += 1 {
-		if mf_local.at(i) == local {
+		if mf_local.at(i) == local && mf_field.at(i) < NULL_MARK {
 			set_bits(l_name.length + i, 0)
 		}
+	}
+	forget_nulls(local, 0)
+}
+
+/** What is known of the fields of something (or of one of them) isn't any more. **/
+func forget_nulls = (int root, int field) {
+	var i = 0
+	while i < mf_local.length; i += 1 {
+		if mf_local.at(i) == root && mf_field.at(i) >= NULL_MARK && (field == 0 || mf_field.at(i) == field + NULL_MARK) {
+			set_bits(l_name.length + i, V_NULL)
+			forget_nulls(0 - 2 - i, 0)
+		}
+	}
+}
+
+/** Where `now_` has whether a variable or a field may be null, or -1. **/
+func null_place = (int n, out int) {
+	var i = n
+	while (n_kind.at(i) == N_AS && n_x.at(i) != AS_NUMBER && n_x.at(i) != AS_TRAIT) || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV {
+		i = n_a.at(i)
+	}
+	if n_kind.at(i) == N_NAME {
+		if n_x.at(i) == R_LOCAL {
+			return n_d.at(i)
+		}
+		return if n_x.at(i) == R_GLOBAL -> field_mark(0 - (1 << 28) - n_d.at(i), NULL_MARK) else -> -1
+	}
+	if n_kind.at(i) == N_FIELD {
+		const root = null_place(n_a.at(i))
+		if root < 0 {
+			return -1
+		}
+		return field_mark(if root < l_name.length -> root else -> 0 - 2 - (root - l_name.length), n_b.at(i) + NULL_MARK)
+	}
+	return -1
+}
+
+/** Whether a value that could be null may be here. **/
+func may_be_null = (int n, out bool) {
+	if !is_nullable(n_type.at(n)) {
+		return false
+	}
+	match n_kind.at(n) {
+		case N_AS {
+			return n_x.at(n) != AS_SOME && may_be_null(n_a.at(n))
+		}
+		case N_MV, N_IN {
+			return may_be_null(n_a.at(n))
+		}
+		case N_NAME, N_FIELD {
+			const at = null_place(n)
+			return at < 0 || (now_.at(at) & V_NULL) != 0
+		}
+		case N_IF {
+			const a = last_of(n_b.at(n))
+			const b = last_of(n_c.at(n))
+			return (a >= 0 && may_be_null(a)) || (b >= 0 && may_be_null(b))
+		}
+		case N_ELSE {
+			const b = last_of(n_b.at(n))
+			return b >= 0 && may_be_null(b)
+		}
+		case _ {
+			return true
+		}
+	}
+}
+
+func set_null = (int n, bool may) {
+	const at = null_place(n)
+	if at >= 0 {
+		const had = now_.at(at)
+		set_bits(at, if may -> had | V_NULL else -> had & (V_MOVED | V_UNSET | V_STALE))
+	}
+}
+
+/** Take a condition to be true (or false) from here on. **/
+func assume = (int n, bool truth) {
+	match n_kind.at(n) {
+		case N_NOT {
+			assume(n_a.at(n), !truth)
+		}
+		case N_AND {
+			if truth {
+				assume(n_a.at(n), true)
+				assume(n_b.at(n), true)
+			}
+		}
+		case N_OR {
+			if !truth {
+				assume(n_a.at(n), false)
+				assume(n_b.at(n), false)
+			}
+		}
+		case N_AS, N_GUARD {
+			assume(n_a.at(n), truth)
+		}
+		case N_BINARY {
+			const op = n_x.at(n)
+			if op != T_EQ && op != T_NE {
+				return
+			}
+			const a = n_a.at(n)
+			const b = n_b.at(n)
+			const same = (op == T_EQ) == truth
+			if is_nullable(n_type.at(a)) && b >= 0 {
+				if n_kind.at(b) == N_NULL {
+					set_null(a, same)
+				} else {
+					if same && !may_be_null(b) {
+						set_null(a, false)
+					}
+				}
+			}
+			if b >= 0 && is_nullable(n_type.at(b)) && n_kind.at(a) == N_NULL {
+				set_null(b, same)
+			}
+		}
+		case _ {}
 	}
 }
 
@@ -533,17 +710,24 @@ func use_local = (int n, int field) {
 	}
 	const bits = now_.at(local)
 	const name = l_name.at(local)
-	if bits != 0 {
+	if (bits & (V_MOVED | V_UNSET | V_STALE)) != 0 {
 		if (bits & V_STALE) != 0 {
 			report(n_tok.at(n), if name == 0 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(name)}' was invalidated: what it borrows from has changed since")
 		} else {
 			report(n_tok.at(n), if (bits & V_MOVED) != 0 -> "Variable '\{name_text(name)}' used after mv" else -> "Variable '\{name_text(name)}' is not initialized")
 		}
-		set_bits(local, 0)
+		set_bits(local, bits & V_NULL)
 	}
 	var i = 0
 	while i < mf_local.length; i += 1 {
-		if mf_local.at(i) == local && (field == 0 || mf_field.at(i) == field) && now_.at(l_name.length + i) != 0 {
+		if mf_local.at(i) == local && (field == 0 || mf_field.at(i) == field) && (now_.at(l_name.length + i) & (V_MOVED | V_UNSET)) != 0 {
+			if now_.at(l_name.length + i) == V_UNSET {
+				if field != 0 {
+					report(n_tok.at(n), "Field '\{name_text(field)}' has no value yet")
+					set_bits(l_name.length + i, 0)
+				}
+				continue
+			}
 			report(n_tok.at(n), "'\{name_text(name)}.\{name_text(mf_field.at(i))}' was moved away: it can't be used here")
 			set_bits(l_name.length + i, 0)
 		}
@@ -556,11 +740,19 @@ func move_place = (int n) {
 	while n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV {
 		i = n_a.at(i)
 	}
-	if !owns(n_type.at(i)) {
+	if !owns(n_type.at(i)) && !has_mv_word(n_type.at(i)) {
 		return
 	}
 	if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL {
-		change(n_d.at(i), 0, false)
+		const local = n_d.at(i)
+		const flags = l_flags.at(local)
+		if (flags & LF_PARAM) != 0 && (flags & (LF_TAKEN | LF_REF)) == 0 {
+			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' is only borrowed here, so it can't be moved: declare the parameter with 'mv', or use '.copy()'")
+		}
+		if (flags & LF_PARAM) == 0 && first_edge.at(local) != 0 && !has_view(l_type.at(local)) && l_name.at(local) != 0 && l_name.at(local) != caught {
+			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' is borrowed from something that still owns it, so it can't be moved: use '.copy()'")
+		}
+		change(local, 0, false)
 		set_bits(n_d.at(i), now_.at(n_d.at(i)) | V_MOVED)
 		return
 	}
@@ -584,12 +776,40 @@ func walk_list = (int first) {
 func declare = (int local) {
 	declared_here.push(local)
 	renew(local)
+	if is_nullable(l_type.at(local)) {
+		set_bits(local, V_NULL)
+	}
 }
 
 /** Variables of a block go: nothing can borrow from them after it. **/
 func leave = (int from) {
 	while declared_here.length > from {
 		change(declared_here.pop(), 0, false)
+	}
+}
+
+/** A new struct has the fields it is made with: they aren't null if those aren't. **/
+func note_made = (int root, int value) {
+	var i = value
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_MV || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	const type_ = n_type.at(i)
+	if n_kind.at(i) != N_CALL || n_x.at(i) != C_MAKE || ty_kind.at(type_) != TK_STRUCT || n_c.at(i) != ty_count.at(type_) {
+		return
+	}
+	if is_box(type_) {
+		note_made(root, args.at(n_b.at(i)))
+		return
+	}
+	var k = 0
+	while k < n_c.at(i); k += 1 {
+		const arg = args.at(n_b.at(i) + k)
+		if arg >= 0 && is_nullable(f_type.at(ty_first.at(type_) + k)) && !may_be_null(arg) {
+			const at = field_mark(root, f_name.at(ty_first.at(type_) + k) + NULL_MARK)
+			set_bits(at, 0)
+			note_made(0 - 2 - (at - l_name.length), arg)
+		}
 	}
 }
 
@@ -606,7 +826,12 @@ func walk_decl = (int n) {
 		return
 	}
 	walk(value)
+	const may = may_be_null(value)
 	declare(local)
+	if !may {
+		set_bits(local, 0)
+	}
+	note_made(local, value)
 	const base = lender.length
 	switch {
 		case word == K_ref || (can_borrow(type_) && has_view(type_)) {
@@ -659,9 +884,12 @@ func walk_assign = (int n) {
 		if owns(type_) {
 			change(local, 0, false)
 		}
+		const may = may_be_null(right)
 		if l_word.at(local) != K_ref {
 			renew(local)
 		}
+		set_null(left, may)
+		note_made(local, right)
 		borrow_from(local, base, 0)
 		walk_guard(n)
 		return
@@ -689,6 +917,9 @@ func walk_assign = (int n) {
 	if owns(type_) {
 		change_place(left, 0)
 	}
+	const may = may_be_null(right)
+	forget_place(left, 0)
+	set_null(left, may)
 	const at = base_of(left)
 	if at >= 0 {
 		borrow_from(at, base, 0)
@@ -696,6 +927,28 @@ func walk_assign = (int n) {
 		cut_lenders(base)
 	}
 	walk_guard(n)
+}
+
+/** Something may have set what this names, or a part of it. **/
+func forget_place = (int n, int effects) {
+	const at = null_place(n)
+	if at < 0 {
+		return
+	}
+	const root = if at < l_name.length -> at else -> 0 - 2 - (at - l_name.length)
+	if effects > 0 {
+		var k = effects + 1
+		while k < value_of(effects); k += 1 {
+			if kind_of(k) == T_NAME {
+				forget_nulls(root, value_of(k))
+			}
+		}
+		return
+	}
+	forget_nulls(root, 0)
+	if is_nullable(n_type.at(n)) {
+		set_bits(at, now_.at(at) | V_NULL)
+	}
 }
 
 func cut_lenders = (int base) {
@@ -738,6 +991,15 @@ func walk_call = (int n) {
 		}
 		walk(arg)
 	}
+	if n_x.at(n) == C_VALUE || (inst != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0) {
+		// (It may set any global.)
+		var k = 0
+		while k < mf_local.length; k += 1 {
+			if mf_local.at(k) <= 0 - (1 << 28) {
+				set_bits(l_name.length + k, V_NULL)
+			}
+		}
+	}
 	i = from
 	while i < count; i += 1 {
 		const arg = args.at(first + i)
@@ -745,9 +1007,18 @@ func walk_call = (int n) {
 			continue
 		}
 		const how = if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_LOAN)
-		if how != BY_REF || !can_borrow(n_type.at(arg)) {
+		if how != BY_REF {
 			continue
 		}
+		const effects = if inst != 0 -> p_fields.at(params + i) else -> 0
+		forget_place(arg, effects)
+		if fills_self && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && n_d.at(arg) == 0 {
+			fill_all()
+		}
+		if !can_borrow(n_type.at(arg)) {
+			continue
+		}
+		check_apart(n, inst, i, effects)
 		if inst != 0 && leaves_places(inst) {
 			continue
 		}
@@ -768,6 +1039,68 @@ func walk_call = (int n) {
 			}
 		}
 	}
+}
+
+/** The first field in the way to a place, or 0. **/
+func part_of = (int n, out int) {
+	var i = n
+	var part = 0
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		if n_kind.at(i) == N_FIELD {
+			part = n_b.at(i)
+		}
+		i = n_a.at(i)
+	}
+	return part
+}
+
+/** Check that nothing else in a call points into what argument `at` may change. **/
+func check_apart = (int n, int inst, int at, int effects) {
+	const first = n_b.at(n)
+	const root = base_of(args.at(first + at))
+	if root < 0 || inst == 0 || l_word.at(root) == K_ref || leaves_places(inst) {
+		return
+	}
+	const params = fi_params.at(inst)
+	const part = part_of(args.at(first + at))
+	var k = 0
+	while k < n_c.at(n); k += 1 {
+		const arg = args.at(first + k)
+		if k == at || arg < 0 || p_how.at(params + k) == BY_MOVE || !can_borrow(n_type.at(arg)) || (is_new(arg) && !has_view(n_type.at(arg))) {
+			continue
+		}
+		var plain = arg
+		while n_kind.at(plain) == N_AS {
+			plain = n_a.at(plain)
+		}
+		if n_kind.at(plain) == N_NAME && !has_view(n_type.at(arg)) {
+			// (All of the same thing: the function can see that.)
+			continue
+		}
+		const base = lender.length
+		find_lenders(arg)
+		while lender.length > base {
+			const from = lender.pop()
+			const field = lender_field.pop()
+			if from == root && may_change(effects, field) && (part == 0 || field == 0 || part == field) {
+				report(n_tok.at(arg), "This points into '\{name_text(l_name.at(root))}', which the call may change: pass a copy")
+			}
+		}
+	}
+}
+
+/** Whether a field is one of those between the `{ }` at `effects` (or that is 0, for any). **/
+func may_change = (int effects, int field, out bool) {
+	if effects == 0 {
+		return true
+	}
+	var k = effects + 1
+	while k < value_of(effects); k += 1 {
+		if kind_of(k) == T_NAME && (field == 0 || value_of(k) == field) {
+			return true
+		}
+	}
+	return false
 }
 
 /** The names a pattern gives, which show what is in the value on `lender` above `base`. **/
@@ -844,7 +1177,15 @@ func walk_turns = (int n, int condition, int body, int each, int over) {
 		}
 		if !is_endless {
 			end_count = 1
+			const before = changes.length
+			if condition >= 0 {
+				assume(condition, false)
+			}
 			keep_path(ref end_paths, from)
+			undo(before)
+		}
+		if condition >= 0 {
+			assume(condition, true)
 		}
 		walk(body)
 		if is_alive {
@@ -923,6 +1264,7 @@ func walk_match = (int n) {
 		find_lenders(subject)
 	}
 	var count = 0
+	const start = changes.length
 	var i = n_b.at(n)
 	while i >= 0; i = n_next.at(i) {
 		const from = changes.length
@@ -933,8 +1275,17 @@ func walk_match = (int n) {
 		}
 		walk(n_b.at(i))
 		leave(had)
-		count += end_path(from)
+		if is_alive {
+			keep_path(ref paths, start)
+			count += 1
+		}
+		undo(from)
+		is_alive = true
+		if n_c.at(i) < 0 && n_kind.at(n_a.at(i)) == N_P_VALUE && n_kind.at(n_a.at(n_a.at(i))) == N_NULL {
+			set_null(subject, false)
+		}
 	}
+	undo(start)
 	cut_lenders(base)
 	join_paths(count)
 }
@@ -954,6 +1305,9 @@ func walk_switch = (int n) {
 		}
 		has_else = condition < 0 || n_kind.at(condition) == N_BOOL
 		const from = changes.length
+		if condition >= 0 {
+			assume(condition, true)
+		}
 		walk(n_b.at(i))
 		// (What the conditions before it did is part of its way too.)
 		if is_alive {
@@ -962,6 +1316,9 @@ func walk_switch = (int n) {
 		}
 		undo(from)
 		is_alive = true
+		if condition >= 0 {
+			assume(condition, false)
+		}
 	}
 	if !has_else {
 		keep_path(ref paths, start)
@@ -972,12 +1329,18 @@ func walk_switch = (int n) {
 }
 
 /** Go over `a`, or `b`: only one of them happens. Either can be -1, for nothing. **/
-func walk_either = (int a, int b) {
+func walk_either = (int a, int b, int condition) {
 	const from = changes.length
+	if condition >= 0 {
+		assume(condition, true)
+	}
 	if a >= 0 {
 		walk(a)
 	}
 	var count = end_path(from)
+	if condition >= 0 {
+		assume(condition, false)
+	}
 	if b >= 0 {
 		walk(b)
 	}
@@ -1002,6 +1365,7 @@ func walk_return = (int n) {
 			}
 		}
 	}
+	check_made_all(n)
 	is_alive = false
 }
 
@@ -1017,8 +1381,11 @@ func walk_lambda = (int n) {
 	const from = changes.length
 	const was_alive = is_alive
 	is_alive = true
+	const was_init = fills_self
+	fills_self = false
 	walk_body(n_b.at(n), n_c.at(n), n_x.at(n) != 0)
 	undo(from)
+	fills_self = was_init
 	is_alive = was_alive
 }
 
@@ -1039,6 +1406,9 @@ func walk = (int n) {
 				use_local(object, n_b.at(n))
 			} else {
 				walk(object)
+			}
+			if ends_self && has_view(n_type.at(n)) {
+				report(n_tok.at(n), "'#destroy' uses the view '\{name_text(n_b.at(n))}', but what it shows may be gone by then: keep a copy")
 			}
 		}
 		case N_BLOCK {
@@ -1068,7 +1438,17 @@ func walk = (int n) {
 				change_place(n_a.at(n), 0)
 			}
 		}
-		case N_NOT, N_NEG, N_CAST, N_AS, N_IN, N_TRY, N_ZEROS, N_GUARD, N_LET {
+		case N_AS {
+			const inner = n_a.at(n)
+			walk(inner)
+			if n_x.at(n) == AS_KNOWN && may_be_null(inner) {
+				const at = null_place(inner)
+				if at < 0 || at >= l_name.length || l_name.at(at) != 0 {
+					report(n_tok.at(inner), "\{if n_kind.at(inner) == N_NAME -> "Variable '\{name_text(n_a.at(inner))}'" else -> "This"} may be null")
+				}
+			}
+		}
+		case N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_GUARD, N_LET {
 			walk(n_a.at(n))
 		}
 		case N_BINARY, N_INDEX {
@@ -1080,7 +1460,14 @@ func walk = (int n) {
 		case N_AND, N_OR, N_ELSE, N_ELSE_ERR {
 			walk(n_a.at(n))
 			if is_alive {
-				walk_either(n_b.at(n), -1)
+				const from = changes.length
+				if kind == N_AND || kind == N_OR {
+					assume(n_a.at(n), kind == N_AND)
+				}
+				walk(n_b.at(n))
+				var count = end_path(from)
+				count += end_path(from)
+				join_paths(count)
 			}
 		}
 		case N_NULL_FIELD {
@@ -1089,7 +1476,7 @@ func walk = (int n) {
 			find_lenders(n_a.at(n))
 			bind(n_d.at(n), base)
 			cut_lenders(base)
-			walk_either(n_b.at(n), -1)
+			walk_either(n_b.at(n), -1, -1)
 		}
 		case N_IF {
 			const condition = n_a.at(n)
@@ -1099,7 +1486,7 @@ func walk = (int n) {
 			}
 			walk(condition)
 			if is_alive {
-				walk_either(n_b.at(n), n_c.at(n))
+				walk_either(n_b.at(n), n_c.at(n), condition)
 			}
 		}
 		case N_SWITCH {

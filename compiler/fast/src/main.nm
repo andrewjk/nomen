@@ -103,7 +103,7 @@ func check_unused = () {
 		clear_locals()
 		match d_kind.at(decl) {
 			case D_STRUCT, D_ENUM {
-				const size = size_of(declared_type(decl, 0))
+				check_type_decl(decl)
 			}
 			case D_FUNC {
 				const inst = inst_of(decl, if parent == 0 -> 0 else -> declared_type(parent, 0), 0)

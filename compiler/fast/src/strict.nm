@@ -1,0 +1,190 @@
+import System
+
+// Checks that ask for something to be written, so that a program says what it does. None of them changes the code made.
+
+/** Whether a pattern takes every value of its type. **/
+func takes_all = (int n, out bool) {
+	match n_kind.at(n) {
+		case N_P_ANY {
+			return true
+		}
+		case N_P_VALUE {
+			return n_x.at(n) == 1
+		}
+		case N_P_FIELD {
+			return n_b.at(n) < 0 || takes_all(n_b.at(n))
+		}
+		case N_P_STRUCT {
+			return take_all(n_a.at(n))
+		}
+		case _ {
+			return false
+		}
+	}
+}
+
+func take_all = (int first, out bool) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		if !takes_all(i) {
+			return false
+		}
+	}
+	return true
+}
+
+/** Check that one of the arms takes any value there is. **/
+pub func check_covers = (int n, int type_) {
+	if is_trusted() || type_ == 0 || names_cases {
+		return
+	}
+	const inner = not_null(type_)
+	const is_cases = ty_kind.at(inner) == TK_ENUM || ty_kind.at(inner) == TK_NAMED
+	var seen = Vec()
+	var has_null = !is_nullable(type_)
+	var i = n_b.at(n)
+	while i >= 0; i = n_next.at(i) {
+		if n_c.at(i) >= 0 && !(n_kind.at(n_c.at(i)) == N_BOOL && n_v.at(n_c.at(i)) == 1) {
+			continue
+		}
+		var pattern = n_a.at(i)
+		while pattern >= 0; pattern = n_next.at(pattern) {
+			if takes_all(pattern) {
+				return
+			}
+			match n_kind.at(pattern) {
+				case N_P_CASE {
+					// (More than one arm can share what a case has, so any mention of it will do.)
+					seen.push(n_a.at(pattern))
+				}
+				case N_P_VALUE {
+					const value = n_a.at(pattern)
+					match n_kind.at(value) {
+						case N_NULL {
+							has_null = true
+						}
+						case N_BOOL {
+							seen.push(n_v.at(value) + 1)
+						}
+						case _ {}
+					}
+				}
+				case _ {}
+			}
+		}
+	}
+	var missing = ""
+	if !has_null {
+		missing = " null"
+	}
+	switch {
+		case is_cases && (ty_kind.at(inner) != TK_ENUM || (d_flags.at(ty_a.at(inner)) & DF_BITSET) == 0) {
+			lay_out(inner)
+			i = ty_first.at(inner)
+			const end = i + ty_count.at(inner)
+			while i < end; i += 1 {
+				if !seen.has(c_name.at(i)) {
+					missing = "\{missing} \{name_text(c_name.at(i))}"
+				}
+			}
+		}
+		case inner == TY_BOOL {
+			if !seen.has(1) {
+				missing = "\{missing} false"
+			}
+			if !seen.has(2) {
+				missing = "\{missing} true"
+			}
+		}
+		case _ {
+			missing = "\{missing} _"
+		}
+	}
+	if missing != "" {
+		error_tok(n_tok.at(n), "This match doesn't cover every value: it needs a 'case' for\{missing}")
+	}
+}
+
+/** Whether a field of this type has to say `mv`. **/
+func needs_mv = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && !is_array(type_) && owns(type_)
+
+/** Check a type that the program declares. **/
+pub func check_type_decl = (int decl) {
+	const type_ = declared_type(decl, 0)
+	const size = size_of(type_)
+	const is_struct = d_kind.at(decl) == D_STRUCT
+	const says_mv = (d_flags.at(decl) & DF_MV) != 0
+	if is_struct {
+		const from = d_first.at(decl)
+		var i = 0
+		while i < d_count.at(decl) && i < ty_count.at(type_); i += 1 {
+			const field = f_type.at(ty_first.at(type_) + i)
+			const flags = fd_flags.at(from + i)
+			if (flags & (DF_REF | DF_VIEW)) != 0 {
+				continue
+			}
+			const at = ty_first.at(type_) + i
+			if !says_mv && owns(field) && ty_kind.at(field) != TK_FUNC && ty_kind.at(field) != TK_TUPLE && ty_kind.at(field) != TK_ENUM && !(is_array(field) && at < f_size.length && f_size.at(at) > 0) {
+				error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' can't be copied, as its field '\{name_text(fd_name.at(from + i))}' owns memory: declare it as a 'mv struct'")
+				break
+			}
+			if (flags & DF_MV) == 0 && needs_mv(field) {
+				error_tok(d_tok.at(decl), "The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' owns memory: declare it with 'mv'")
+			}
+		}
+		if !says_mv && find_in(TYPE_SCOPE + decl, K_destroy) != 0 {
+			error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' has a #destroy, so it can't be copied: declare it as a 'mv struct'")
+		}
+	}
+	if !is_struct && !says_mv && is_single(type_) {
+		error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' can't be copied, as one of its cases owns memory: declare it as a 'mv enum'")
+	}
+	check_conforms(decl, type_)
+}
+
+/** Check that a type has what its traits ask for. **/
+func check_conforms = (int decl, int type_) {
+	var i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		const at = trait_toks.at(d_traits.at(decl) + i)
+		const trait_ = trait_at(decl, at)
+		if trait_ == 0 {
+			continue
+		}
+		note_access(at, d_file.at(decl), trait_)
+		list_methods(trait_)
+		const as_trait = type_of(TK_STRUCT, trait_, trait_list(type_, trait_))
+		var k = 0
+		while k < tm_count.at(trait_); k += 1 {
+			const wanted = trait_methods.at(tm_first.at(trait_) - 1 + k)
+			if d_param_count.at(wanted) > 0 || d_parent.at(wanted) != trait_ {
+				continue
+			}
+			const own = find_method(type_, d_name.at(wanted))
+			if own == 0 {
+				if d_name.at(wanted) == K_copy {
+					continue
+				}
+				error_tok(at, "'\{name_text(d_name.at(decl))}' has no '\{name_text(d_name.at(wanted))}', which '\{name_text(d_name.at(trait_))}' asks for")
+				continue
+			}
+			if own == wanted || d_next.at(own) != 0 || d_param_count.at(own) > 0 {
+				continue
+			}
+			const mine = inst_of(own, type_, 0)
+			const theirs = inst_of(wanted, type_, 0)
+			var same = fi_count.at(mine) == fi_count.at(theirs) && fits_result(fi_result.at(mine), fi_result.at(theirs), type_, as_trait)
+			var j = 0
+			while same && j < fi_count.at(mine); j += 1 {
+				const a = p_type.at(fi_params.at(mine) + j)
+				const b = p_type.at(fi_params.at(theirs) + j)
+				same = (j == 0 || fits_result(a, b, type_, as_trait)) && (p_how.at(fi_params.at(mine) + j) == p_how.at(fi_params.at(theirs) + j) || (j > 0 && !owns(a)))
+			}
+			if !same {
+				error_tok(d_tok.at(own), "'\{name_text(d_name.at(own))}' isn't as '\{name_text(d_name.at(trait_))}' asks for")
+			}
+		}
+	}
+}
+
+func fits_result = (int mine, int theirs, int type_, int as_trait, out bool) => mine == theirs || (theirs == as_trait && mine == type_) || (mine == as_trait && theirs == type_)

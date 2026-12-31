@@ -67,6 +67,8 @@ pub const LF_PARAM = 4
 pub const LF_REF = 8
 /** It gets another value later. **/
 pub const LF_SET = 16
+/** A `const` that has its value. **/
+pub const LF_CONST = 32
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
 /** Its value, if it keeps one that is known. **/
@@ -213,6 +215,20 @@ func fits_value = (int value, int type_, out bool) {
 	}
 }
 
+/** Whether two function types take and give the same. **/
+func same_func = (int a, int b, out bool) {
+	if lists.at(a) != lists.at(b) || (lists.at(a + 1) != lists.at(b + 1) && lists.at(b + 1) != TY_VOID) {
+		return false
+	}
+	var i = 2
+	while i < lists.at(a); i += 2 {
+		if lists.at(a + 1 + i) != lists.at(b + 1 + i) || lists.at(a + 2 + i) != lists.at(b + 2 + i) {
+			return false
+		}
+	}
+	return true
+}
+
 /** `n` as a value of type `want`, or an error. **/
 pub func coerce = (int n, int want, out int) {
 	const has = n_type.at(n)
@@ -301,7 +317,7 @@ pub func coerce = (int n, int want, out int) {
 	if is_box(has) && !is_box(want) {
 		return coerce(wrap(n, AS_INSIDE, arg_of(has, 0)), want)
 	}
-	if ty_kind.at(has) == TK_FUNC && kind == TK_FUNC {
+	if ty_kind.at(has) == TK_FUNC && kind == TK_FUNC && (in_library() || same_func(ty_a.at(has), ty_a.at(want))) {
 		return wrap(n, AS_SAME, want)
 	}
 	if ty_kind.at(has) == TK_PTR && (kind == TK_PTR || want == TY_UINT) {
@@ -323,9 +339,40 @@ func check_list = (int first) {
 	}
 }
 
+/** Where in `in_scope` the names of the block around here start. **/
+var block_from = 0
+
+/** Check the name of something that is declared here. **/
+func check_name_of = (int tok, int name) {
+	if is_trusted() || name == 0 || name == K_underscore {
+		return
+	}
+	if (name <= K_LAST && name != K_self) {
+		error_tok(tok, "'\{name_text(name)}' is a reserved word and cannot be used as a name")
+	}
+}
+
+func check_not_here = (int tok, int name) {
+	if name == 0 || name == K_underscore || is_trusted() || !has_local(name) {
+		return
+	}
+	var i = in_scope.length - 1
+	while i >= block_from && i >= 0; i -= 1 {
+		if l_name.at(in_scope.at(i)) == name {
+			error_tok(tok, "'\{name_text(name)}' is declared in this block already")
+			return
+		}
+	}
+}
+
 func check_block = (int n) {
 	const had = in_scope.length
+	const was_from = block_from
+	if n_x.at(n) != 1 {
+		block_from = had
+	}
 	check_list(n_a.at(n))
+	block_from = was_from
 	if n_x.at(n) != 1 {
 		end_scope(had)
 	}
@@ -404,6 +451,10 @@ pub func check_statement = (int n) {
 		}
 		case _ {
 			const made = check(n, 0)
+			const type_ = n_type.at(made)
+			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_ENUM && (is_result(type_) || (d_flags.at(ty_a.at(type_)) & DF_CHECKED) != 0) {
+				error_node(n, "This \{type_text(type_)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'")
+			}
 			// (A statement keeps its number: others link to it.)
 			if made != n {
 				error_node(n, "This statement does nothing")
@@ -457,8 +508,13 @@ func check_decl = (int n) {
 		}
 	}
 	n_type.set(n, type_)
+	check_name_of(n_tok.at(n), n_b.at(n))
+	check_not_here(n_tok.at(n), n_b.at(n))
 	const local = add_local(n_b.at(n), type_, word, 0)
 	n_d.set(n, local)
+	if word == K_const && n_a.at(n) >= 0 {
+		l_flags.set(local, l_flags.at(local) | LF_CONST)
+	}
 	const rule = n_v.at(n)
 	n_v.set(n, 0)
 	if rule != 0 {
@@ -902,12 +958,22 @@ func check_match = (int n, int want, bool is_value) {
 		}
 		end_scope(had)
 	}
+	check_covers(n, type_)
 	if is_value {
 		i = n_b.at(n)
 		while i >= 0; i = n_next.at(i) {
 			n_b.set(i, fit_arm(n_b.at(i), made))
 		}
 		n_type.set(n, made)
+	}
+}
+
+/** Whether a type is declared with `mv` (which one that owns nothing may be). **/
+func has_mv_word = (int type_, out bool) {
+	const inner = not_null(type_)
+	return switch {
+		case ty_kind.at(inner) == TK_STRUCT || ty_kind.at(inner) == TK_ENUM -> (d_flags.at(ty_a.at(inner)) & DF_MV) != 0
+		case _ -> ty_kind.at(inner) == TK_NAMED || ty_kind.at(inner) == TK_TUPLE || has_view(inner)
 	}
 }
 
@@ -1097,6 +1163,9 @@ pub func check = (int n, int want, out int) {
 		case N_MV {
 			const inner = check(n_a.at(n), want)
 			n_a.set(n, inner)
+			if n_v.at(n) == 1 && !is_trusted() && cx_func_list.at(cx) == 0 && (cx_decl.at(cx) == 0 || cx_list.at(cx) == 0) && n_type.at(inner) > 0 && !owns(n_type.at(inner)) && n_type.at(inner) != TY_NEVER && !has_mv_word(n_type.at(inner)) {
+				error_node(n, "\{type_text(n_type.at(inner))} is copied, not moved: leave out the 'mv'")
+			}
 			return set_type(n, n_type.at(inner))
 		}
 		case N_IF {
@@ -1960,6 +2029,7 @@ func check_assign = (int n, out int) {
 	n_a.set(n, left)
 	const type_ = n_type.at(left)
 	if op != 0 {
+		check_settable(left)
 		// `a += b` is `a = a + b`, with a's place found once.
 		if type_ == TY_STRING || (!is_number(type_) && type_ != 0) {
 			const sum = node(N_BINARY, n_tok.at(n), left, n_b.at(n), 0)
@@ -1983,8 +2053,29 @@ func check_assign = (int n, out int) {
 	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
 		error_node(left, "This can't be assigned to")
 	}
+	check_settable(left)
 	guard_set(n, right)
 	return n
+}
+
+/** Check that something may be assigned to: not a `const`, or a field that only its type may set. **/
+func check_settable = (int n) {
+	if is_trusted() {
+		return
+	}
+	if n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL {
+		const local = n_d.at(n)
+		if l_word.at(local) == K_const && (l_flags.at(local) & LF_CONST) != 0 {
+			error_node(n, "'\{name_text(l_name.at(local))}' is a const: it can't be assigned to")
+		}
+	}
+	if n_kind.at(n) == N_FIELD {
+		const field = n_b.at(n)
+		const at = find_field(n_type.at(n_a.at(n)), field)
+		if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_READONLY) != 0 && ty_kind.at(n_type.at(n_a.at(n))) == TK_STRUCT && cx_decl.at(cx) != ty_a.at(n_type.at(n_a.at(n))) {
+			error_node(n, "'\{name_text(field)}' is readonly: only \{type_text(n_type.at(n_a.at(n)))} can set it")
+		}
+	}
 }
 
 /** Keep the rules of what is assigned to. **/
@@ -2321,6 +2412,7 @@ pub func check_body = (int inst, out int) {
 	while i < fi_count.at(inst); i += 1 {
 		const how = p_how.at(from + i)
 		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> 0))
+		check_name_of(d_tok.at(fi_decl.at(inst)), if p_name.at(from + i) == K_self && i > 0 -> K_true else -> p_name.at(from + i))
 		const made = add_local(p_name.at(from + i), p_type.at(from + i), 0, flags)
 	}
 	in_init = d_name.at(decl) == K_init && d_parent.at(decl) != 0
