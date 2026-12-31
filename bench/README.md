@@ -256,6 +256,13 @@ has them, and sorts with its own library. Rust, Go and Zig also use those views
 as their maps' keys. Nomen's and Blood's maps own their keys, so those two copy
 each name the first time they see it.
 
+**Blood's binarytrees lead depends on empty nodes.** Blood's compiler recognizes
+a 16-byte node that owns exactly two child pointers, which is this benchmark's
+node. It keeps freed ones on a list of its own and frees whole trees with a
+special destructor. With one integer added to each node, at depth 16, Blood's CPU
+time goes from 0.25 s to 0.70 s, and Rust's from 0.64 s to 0.66 s. Read that row
+as a result for bare two-pointer nodes, not for trees that hold data.
+
 **Rust's pidigits row measures a slow `num-bigint` release.** With 0.4.6 the same
 program takes about 316 ms; with 0.4.8 or 0.5.1, which divide differently, it
 takes about 1100 ms. The table uses the latest, 0.5.1.
