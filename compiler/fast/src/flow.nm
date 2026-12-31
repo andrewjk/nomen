@@ -243,15 +243,25 @@ func check_made_all = (int n) {
 	}
 }
 
-/** `self` as a whole is given to a function in its `#init`: that may set some of its fields. **/
-func fill_all = (int decl, int what) {
+/** `self` as a whole is given to a function in its `#init`: that may set some of its fields, but not read them first. **/
+func fill_all = (int tok, int decl, int what) {
 	var i = 0
 	while i < mf_local.length; i += 1 {
-		if mf_local.at(i) == 0 && now_.at(l_name.length + i) == V_UNSET && may_fill(decl, what, mf_field.at(i)) {
+		if mf_local.at(i) != 0 || now_.at(l_name.length + i) != V_UNSET {
+			continue
+		}
+		const does = does_with(decl, what, mf_field.at(i))
+		if does == DOES_READ {
+			report(tok, "Field '\{name_text(mf_field.at(i))}' may be read here before '#init' has set it: set it first, or give it a default")
+		}
+		if does != DOES_NOTHING {
 			set_bits(l_name.length + i, 0)
 		}
 	}
 }
+
+/** `self` is an argument, so that call decides what may be missing in it. **/
+var self_is_given = false
 
 /** The locks that are held here: for each a local, or -1 - a global, and a field of it or 0. **/
 var held = Vec()
@@ -1215,6 +1225,10 @@ func use_local = (int n, int field) {
 	while i < mf_local.length; i += 1 {
 		if mf_local.at(i) == local && (field == 0 || mf_field.at(i) == field) && (now_.at(l_name.length + i) & (V_MOVED | V_UNSET)) != 0 {
 			if now_.at(l_name.length + i) == V_UNSET {
+				if field == 0 && fills_self && local == 0 && !self_is_given {
+					report(n_tok.at(n), "This uses all of 'self', but '#init' hasn't set '\{name_text(mf_field.at(i))}' yet")
+					set_bits(l_name.length + i, 0)
+				}
 				if field != 0 {
 					report(n_tok.at(n), "Field '\{name_text(field)}' has no value yet")
 					set_bits(l_name.length + i, 0)
@@ -1922,8 +1936,14 @@ func walk_call = (int n) {
 			const how = if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_MOVE)
 			is_lent_closure = how == BY_LOAN
 		}
+		const gives_self = fills_self && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && n_d.at(arg) == 0
+		self_is_given = gives_self
 		walk(arg)
+		self_is_given = false
 		is_lent_closure = false
+		if gives_self {
+			fill_all(n_tok.at(n), if inst == 0 || n_x.at(n) == C_TRAIT -> 0 else -> fi_decl.at(inst), if inst == 0 -> 0 else -> p_name.at(params + i))
+		}
 		if opens && is_new(arg) && (n_x.at(n) == C_COPY || (if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_MOVE)) != BY_MOVE) {
 			check_dropped(arg)
 		}
@@ -1988,9 +2008,6 @@ func walk_call = (int n) {
 		forget_place(arg, effects)
 		if is_shared(n_type.at(arg)) && (in_spawn || inst != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0) {
 			continue
-		}
-		if fills_self && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && n_d.at(arg) == 0 {
-			fill_all(if inst == 0 -> 0 else -> fi_decl.at(inst), if inst == 0 -> 0 else -> p_name.at(params + i))
 		}
 		if !can_borrow(n_type.at(arg)) {
 			continue

@@ -1273,6 +1273,9 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		// (Nothing here waits for it.)
 		n_v.set(object, 1)
 		const inner = args.at(n_b.at(object))
+		if name != K_start && is_result(n_type.at(inner)) && !in_library() {
+			error_node(object, "This task can fail, and a detached one can't tell anyone: handle the error in the function, or use '.start()' and '.result()'")
+		}
 		var i = 0
 		while name != K_start && n_kind.at(inner) == N_CALL && i < n_c.at(inner); i += 1 {
 			const arg = args.at(n_b.at(inner) + i)

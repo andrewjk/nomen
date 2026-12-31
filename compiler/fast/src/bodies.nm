@@ -5,10 +5,6 @@ import System
 
 /** The pairs of function and name that were gone through. **/
 var seen_bodies = Vec()
-/** The fields a function may set. **/
-var filled = Vec()
-/** Something is called that isn't known, so it may set any. **/
-var fills_every = false
 
 func note_seen = (int decl, int what, out bool) {
 	var i = 0
@@ -98,58 +94,219 @@ func body_end = (int decl, out int) {
 	return if kind_of(at) == T_LBRACE -> value_of(at) else -> (if kind_of(at) == T_FAT -> skip_to_decl(at + 1) else -> at)
 }
 
-/** Find the fields of `what` that a function may set. **/
-func gather_fills = (int decl, int what) {
-	if decl == 0 || what == 0 || d_kind.at(decl) != D_FUNC || (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) != 0 {
-		fills_every = true
-		return
-	}
-	if !note_seen(decl, what) {
-		return
-	}
-	const end = body_end(decl)
-	var i = body_start(decl)
-	while i < end; i += 1 {
-		if kind_of(i) != T_NAME {
-			continue
-		}
-		if value_of(i) == what && kind_of(i - 1) != T_DOT {
-			if kind_of(i + 1) == T_SET {
-				fills_every = true
-			}
-			if kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME {
-				if kind_of(i + 3) == T_SET {
-					filled.push(value_of(i + 2))
-				}
-				if kind_of(i + 3) == T_LPAREN {
-					const owner = param_owner(decl, what)
-					const method = if owner == 0 -> 0 else -> find_in(TYPE_SCOPE + owner, value_of(i + 2))
-					// (It may be a field that holds a function.)
-					if method != 0 || owner == 0 {
-						gather_fills(method, K_self)
-					}
-				}
-			}
-			continue
-		}
-		if kind_of(i + 1) == T_LPAREN && kind_of(i - 1) != T_DOT {
-			const place = argument_of(i + 1, what, 0)
-			if place >= 0 {
-				const callee = find_name(d_file.at(decl), value_of(i))
-				const name = if callee == 0 || d_kind.at(callee) != D_FUNC -> 0 else -> param_token(callee, place)
-				gather_fills(callee, if name == 0 -> 0 else -> value_of(name))
-			}
-		}
+/** What a function does with a field of what it is given, when that has no value yet. **/
+pub const DOES_NOTHING = 0
+pub const DOES_SET = 1
+pub const DOES_READ = 2
+
+/** On the way through a body: the field has no value yet, has one, or the way ends. **/
+const ST_UNSET = 0
+const ST_SET = 1
+const ST_ENDS = 2
+
+/** Whether the field is read before it has a value, and whether the function can be left before that. **/
+var reads_early = false
+var leaves_unset = false
+/** A token that says no more than which argument something is. **/
+var given_tok = 0
+
+func either_state = (int a, int b, out int) {
+	return switch {
+		case a == ST_ENDS -> b
+		case b == ST_ENDS -> a
+		case a == ST_SET && b == ST_SET -> ST_SET
+		case _ -> ST_UNSET
 	}
 }
 
-/** Whether a function that is given `self` in `#init` may set this field of it. **/
-pub func may_fill = (int decl, int what, int field, out bool) {
+/** The token of argument `place` of the call whose `(` is at `open_`. **/
+func argument_token = (int open_, int place, out int) {
+	var i = open_ + 1
+	var at = 0
+	while at < place && i < value_of(open_); at += 1 {
+		while i < value_of(open_) && kind_of(i) != T_COMMA {
+			i = skip_one(i)
+		}
+		i += 1
+	}
+	return if kind_of(i) == T_NAME && (value_of(i) == K_ref || value_of(i) == K_mv) -> i + 1 else -> i
+}
+
+/** Where the statement that `i` is in ends. **/
+func statement_end = (int i, int end, out int) {
+	var k = i
+	while k < end; k = skip_one(k) {
+		if k > i && (kind_of(k) == T_SEMI || begins(k) && kind_of(k) == T_NAME) {
+			return k
+		}
+	}
+	return end
+}
+
+/** Go through the arms of a `match` or `switch`, from its `{`. **/
+func walk_arms = (int open_, int decl, int what, int field, int had, bool is_switch, out int) {
+	const end = value_of(open_)
+	var state = ST_ENDS
+	var has_rest = !is_switch
+	var i = open_ + 1
+	while i < end {
+		var next = i + 1
+		while next < end && !(kind_of(next) == T_NAME && value_of(next) == K_case && kind_of(next - 1) != T_DOT) {
+			next = skip_one(next)
+		}
+		if kind_of(i + 1) == T_NAME && name_text(value_of(i + 1)) == "_" {
+			has_rest = true
+		}
+		state = either_state(state, walk_tokens(i + 1, next, decl, what, field, had))
+		i = next
+	}
+	return if has_rest -> state else -> either_state(state, had)
+}
+
+/** Go through tokens in the order that they run, and give whether the field has a value after them. **/
+func walk_tokens = (int from, int end, int decl, int what, int field, int had, out int) {
+	var state = had
+	var head = 0
+	var i = from
+	while i < end && state == ST_UNSET {
+		const kind = kind_of(i)
+		if kind == T_LBRACE {
+			const inner = if head == K_match || head == K_switch -> walk_arms(i, decl, what, field, state, head == K_switch) else -> walk_tokens(i + 1, value_of(i), decl, what, field, state)
+			i = value_of(i) + 1
+			switch {
+				case head == K_if {
+					var other = ST_UNSET
+					if kind_of(i) == T_NAME && value_of(i) == K_else && kind_of(i + 1) == T_LBRACE {
+						other = walk_tokens(i + 2, value_of(i + 1), decl, what, field, state)
+						i = value_of(i + 1) + 1
+					}
+					state = either_state(inner, other)
+				}
+				case head == K_while || head == K_for || head == K_func {}
+				case _ {
+					state = inner
+				}
+			}
+			head = 0
+			continue
+		}
+		if kind == T_FAT {
+			// (A closure: what it reads counts, but it may never run.)
+			const to = statement_end(i, end)
+			const _ = walk_tokens(i + 1, to, decl, what, field, state)
+			i = to
+			continue
+		}
+		if kind != T_NAME {
+			i += 1
+			continue
+		}
+		const name = value_of(i)
+		const is_part = kind_of(i - 1) == T_DOT
+		if !is_part && (name == K_if || name == K_while || name == K_for || name == K_match || name == K_switch || name == K_func) {
+			head = name
+			i += 1
+			continue
+		}
+		if !is_part && (name == K_return || name == K_break || name == K_continue || name == K_panic) {
+			const to = statement_end(i, end)
+			if walk_tokens(i + 1, to, decl, what, field, state) == ST_UNSET && name == K_return {
+				leaves_unset = true
+			}
+			return ST_ENDS
+		}
+		if !is_part && name == K_try {
+			leaves_unset = true
+		}
+		if !is_part && name == what {
+			if kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME {
+				const part = value_of(i + 2)
+				if part == field {
+					if kind_of(i + 3) != T_SET {
+						reads_early = true
+						return ST_SET
+					}
+					const inner = walk_tokens(i + 4, statement_end(i, end), decl, what, field, state)
+					return if inner == ST_ENDS -> ST_ENDS else -> ST_SET
+				}
+				if kind_of(i + 3) == T_LPAREN {
+					const owner = param_owner(decl, what)
+					const method = if owner == 0 -> 0 else -> find_in(TYPE_SCOPE + owner, part)
+					state = walk_tokens(i + 4, value_of(i + 3), decl, what, field, state)
+					if state == ST_UNSET && (method != 0 || owner == 0) {
+						state = step_into(method, K_self, field)
+					}
+					i = value_of(i + 3) + 1
+					continue
+				}
+				i += 3
+				continue
+			}
+			if kind_of(i + 1) == T_SET {
+				return ST_SET
+			}
+			if i != given_tok {
+				reads_early = true
+				return ST_SET
+			}
+			i += 1
+			continue
+		}
+		if kind_of(i + 1) == T_LPAREN && !is_part {
+			const place = argument_of(i + 1, what, 0)
+			if place >= 0 {
+				const callee = find_name(d_file.at(decl), name)
+				const was_given = given_tok
+				given_tok = argument_token(i + 1, place)
+				state = walk_tokens(i + 2, value_of(i + 1), decl, what, field, state)
+				given_tok = was_given
+				if state == ST_UNSET {
+					state = step_into(callee, if callee == 0 || d_kind.at(callee) != D_FUNC -> 0 else -> name_or_none(param_token(callee, place)), field)
+				}
+				i = value_of(i + 1) + 1
+				continue
+			}
+		}
+		i += 1
+	}
+	return state
+}
+
+/** What a call does with the field: it goes on in the function that is called. **/
+func step_into = (int decl, int what, int field, out int) {
+	const was_leaving = leaves_unset
+	const does = go_into(decl, what, field)
+	leaves_unset = was_leaving
+	if does == DOES_READ {
+		reads_early = true
+	}
+	return if does == DOES_NOTHING -> ST_UNSET else -> ST_SET
+}
+
+func go_into = (int decl, int what, int field, out int) {
+	if decl == 0 || what == 0 || d_kind.at(decl) != D_FUNC || (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) != 0 {
+		return DOES_READ
+	}
+	if !note_seen(decl, what) {
+		return DOES_NOTHING
+	}
+	leaves_unset = false
+	const at = body_start(decl)
+	const state = walk_tokens(if kind_of(at) == T_LBRACE || kind_of(at) == T_FAT -> at + 1 else -> at, body_end(decl), decl, what, field, ST_UNSET)
+	seen_bodies.cut(if seen_bodies.length > 2 -> seen_bodies.length - 2 else -> 0)
+	return switch {
+		case reads_early -> DOES_READ
+		case state != ST_UNSET && !leaves_unset -> DOES_SET
+		case _ -> DOES_NOTHING
+	}
+}
+
+/** What a function that is given `self` in `#init` does with a field of it that has no value yet. **/
+pub func does_with = (int decl, int what, int field, out int) {
 	seen_bodies.cut(0)
-	filled.cut(0)
-	fills_every = false
-	gather_fills(decl, what)
-	return fills_every || filled.has(field)
+	reads_early = false
+	given_tok = 0
+	return go_into(decl, what, field)
 }
 
 /** Whether a function takes the lock that `what` (or its field) is: one of its parameters, or a global. **/

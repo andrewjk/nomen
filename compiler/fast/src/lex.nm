@@ -396,6 +396,7 @@ func lex_string = (int from, int at, bool is_first, out int) {
 				return i + 2
 			}
 			case c == 92 {
+				check_escape(i)
 				i += 1
 			}
 			case c == 10 {
@@ -416,6 +417,22 @@ func lex_string = (int from, int at, bool is_first, out int) {
 		}
 	}
 	return i
+}
+
+/** An escape has to stand for one byte. **/
+func check_escape = (int at) {
+	const c = byte_at(at + 1)
+	switch {
+		case c == 120 && hex_value(byte_at(at + 2)) < 0 {
+			error_at(at, "'\\x' needs one or two hex digits after it")
+		}
+		case c == 56 || c == 57 || c == 117 || c == 85 {
+			error_at(at, "There is no escape '\\\{(c & 127) as char}'")
+		}
+		case c >= 52 && c <= 55 && is_octal(byte_at(at + 2)) && is_octal(byte_at(at + 3)) {
+			error_at(at, "This octal escape doesn't fit in a byte: the last one is '\\377'")
+		}
+	}
 }
 
 func is_octal = (int c, out bool) => c >= 48 && c <= 55
@@ -475,10 +492,10 @@ pub func decode_string = (int tok, ref Bytes to) {
 				}
 				to.push(value & 255)
 			}
-			case c == 92 && byte_at(i + 1) == 48 && is_octal(byte_at(i + 2)) {
-				i += 2
+			case c == 92 && is_octal(byte_at(i + 1)) {
+				i += 1
 				var value = 0
-				var count = 1
+				var count = 0
 				while count < 3 && is_octal(byte_at(i)); i += 1 {
 					value = value * 8 + byte_at(i) - 48
 					count += 1
@@ -518,6 +535,13 @@ func lex_char = (int at, out int) {
 			value = 0
 			while hex_value(byte_at(i)) >= 0; i += 1 {
 				value = value * 16 + hex_value(byte_at(i))
+			}
+		}
+		case value == 92 && is_octal(byte_at(i + 1)) {
+			i += 1
+			value = 0
+			while is_octal(byte_at(i)); i += 1 {
+				value = value * 8 + byte_at(i) - 48
 			}
 		}
 		case value == 92 {
