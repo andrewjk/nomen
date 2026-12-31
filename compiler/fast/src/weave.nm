@@ -66,7 +66,10 @@ pub func note_started = (int inst) {
 
 /** For each declaration: 1 if its functions are too long to try, 2 if not. **/
 var d_small = Vec()
-const MOST_TOKENS = 90
+/** `--release`: take more time to make a program that is faster. **/
+pub var for_release = false
+
+inline func most_tokens = (out int) => if for_release -> 500 else -> 90
 
 func is_small_decl = (int decl, out bool) {
 	d_small.fill_to(d_kind.length)
@@ -74,7 +77,7 @@ func is_small_decl = (int decl, out bool) {
 		var small = (d_flags.at(decl) & DF_FOREIGN) == 0 && has_body(decl)
 		if small {
 			const at = value_of(d_tok.at(decl)) + 1
-			small = kind_of(at) == T_FAT || value_of(at) - at < MOST_TOKENS
+			small = kind_of(at) == T_FAT || value_of(at) - at < most_tokens()
 		}
 		d_small.set(decl, if small -> 2 else -> 1)
 	}
@@ -172,7 +175,7 @@ func save_code = (ref Pool pool, int inst) {
 /** Whether the function in hand can be put into others, and is worth it. **/
 func can_keep = (int inst, out bool) {
 	const count = i_word.length
-	if count > MOST_KEPT || frame_most > 0 || cold.length > 16 || fi_decl.at(inst) == 0 || !is_small_decl(fi_decl.at(inst)) {
+	if count > most_kept() || frame_most > 0 || cold.length > 16 || fi_decl.at(inst) == 0 || !is_small_decl(fi_decl.at(inst)) {
 		return false
 	}
 	var i = 0
@@ -186,7 +189,7 @@ func can_keep = (int inst, out bool) {
 	return true
 }
 
-const MOST_KEPT = 44
+inline func most_kept = (out int) => if for_release -> 250 else -> 44
 
 /** Give a small function registers of its own for what it takes and gives, and put it with the others. **/
 func keep = (int inst) {
@@ -601,7 +604,7 @@ func weave = (int h, out int) {
 }
 
 /** Whether to put a small function in here. **/
-func is_worth = (int h, bool in_loop, out bool) => kept.head.at(h + HD_COUNT) <= (if in_loop -> MOST_KEPT else -> 18)
+func is_worth = (int h, bool in_loop, out bool) => kept.head.at(h + HD_COUNT) <= (if in_loop || for_release -> most_kept() else -> 18)
 
 // ---- Finishing
 

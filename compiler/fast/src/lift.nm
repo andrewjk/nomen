@@ -806,6 +806,13 @@ func is_apart_in_frame = (int reg, int other, out bool) {
 	return i >= 0 && ((i_how.at(i) & IS_HEAD) != 0 || ((i_how.at(i) & IS_MOVE) != 0 && i_n.at(i) >= 0 && i_n.at(i) < 8))
 }
 
+/** Whether two registers have where the items of two buffers are. **/
+func are_own_heads = (int one, int other, out bool) {
+	const i = def_of(one)
+	const j = def_of(other)
+	return i >= 0 && j >= 0 && (i_how.at(i) & i_how.at(j) & IS_OWN) != 0 && i_n.at(i) == i_n.at(j) && i_word.at(i) != i_word.at(j) && i_m.at(i) < 0 && i_m.at(j) < 0 && (i_n.at(i) == 31 || (i_n.at(i) >= FIRST_V && v_defs.at(i_n.at(i) - FIRST_V) == 1))
+}
+
 /** Whether two instructions surely work on places apart. **/
 func are_apart = (int i, int j, out bool) {
 	const one = i_word.at(i) & 0xFFFFFFFF
@@ -816,7 +823,7 @@ func are_apart = (int i, int j, out bool) {
 		}
 		return start_byte(one) + (1 << size_shift(one)) <= start_byte(two_) || start_byte(two_) + (1 << size_shift(two_)) <= start_byte(one)
 	}
-	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_own_list(i_n.at(i)) || is_own_list(i_n.at(j)) || is_apart_in_frame(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(j), i_n.at(i)))
+	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_own_list(i_n.at(i)) || is_own_list(i_n.at(j)) || are_own_heads(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(j), i_n.at(i)))
 }
 
 /** Whether what a turn stores is in places that stay the same, where it loads from too: gives how many those are. **/

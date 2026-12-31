@@ -85,6 +85,7 @@ func find_fits = () {
 	while v < v_float.length; v += 1 {
 		v_fits.push(if v_float.at(v) == 0 -> 3 else -> 0)
 	}
+	const again = goes_round()
 	var goes_on = true
 	while goes_on {
 		goes_on = false
@@ -95,7 +96,7 @@ func find_fits = () {
 				const now = v_fits.at(d) & fits_after(i)
 				if now != v_fits.at(d) {
 					v_fits.set(d, now)
-					goes_on = true
+					goes_on = again
 				}
 			}
 		}
@@ -177,12 +178,13 @@ func only_passes_on = (int word, out bool) {
 func find_wide = () {
 	v_wide.cut(0)
 	v_wide.fill_to(v_float.length)
+	const again = goes_round()
 	var goes_on = true
 	while goes_on {
 		goes_on = false
 		var i = i_word.length - 1
 		while i >= 0; i -= 1 {
-			if look_at_uses(i) {
+			if look_at_uses(i) && again {
 				goes_on = true
 			}
 		}
@@ -196,17 +198,25 @@ func make_move = (int i) {
 
 /** Leave out cuts that aren't needed: gives whether there were any. **/
 func narrow_code = (out bool) {
+	// (Only what is in a loop is worth it, or a function that may be called from one.)
 	var has_some = false
+	const is_small = for_release || i_word.length < 30
+	var loop_to = 0
 	var i = 0
 	while i < i_word.length && !has_some; i += 1 {
+		if goes_here.at(i) > loop_to {
+			loop_to = goes_here.at(i)
+		}
 		const word = i_word.at(i) & 0xFFFFFFFF
-		has_some = (word == CUT_SIGNED || word == CUT_ZERO) && (i_how.at(i) & (IS_NUMBER | IS_RAW)) == 0
+		has_some = (is_small || i <= loop_to) && (word == CUT_SIGNED || word == CUT_ZERO) && (i_how.at(i) & (IS_NUMBER | IS_RAW)) == 0
 	}
 	if !has_some {
 		return false
 	}
 	// First what changes nothing, as the value fits.
 	find_fits()
+	var is_left = false
+	var is_done = false
 	i = 0
 	while i < i_word.length; i += 1 {
 		if (i_how.at(i) & (IS_NUMBER | IS_RAW | IS_PAIR | IS_GONE)) != 0 {
@@ -215,10 +225,17 @@ func narrow_code = (out bool) {
 		const word = i_word.at(i) & 0xFFFFFFFF
 		if (word == CUT_SIGNED && (fits_of(i_n.at(i)) & FITS_SIGN) != 0) || (word == CUT_ZERO && (fits_of(i_n.at(i)) & FITS_ZERO) != 0) {
 			make_move(i)
+			is_done = true
+		} else {
+			is_left = is_left || word == CUT_SIGNED || word == CUT_ZERO
 		}
+	}
+	if !is_left {
+		return is_done
 	}
 	// Then divide and compare 32 bits only, where that comes to the same.
 	find_wide()
+	var changed = false
 	i = 0
 	while i < i_word.length; i += 1 {
 		const how = i_how.at(i)
@@ -231,6 +248,7 @@ func narrow_code = (out bool) {
 		if (how & IS_BRANCH) != 0 {
 			if (word & 0xFE000000) == 0xB4000000 && fits_of(i_d.at(i)) != 0 && n < 0 {
 				i_word.set(i, word & 0x7FFFFFFF)
+				changed = true
 			}
 			continue
 		}
@@ -238,19 +256,25 @@ func narrow_code = (out bool) {
 		const d = i_d.at(i)
 		if word == SDIV && (both & FITS_SIGN) != 0 && d >= FIRST_V && v_wide.at(d - FIRST_V) == 0 {
 			i_word.set(i, 0x1AC00C00)
+			changed = true
 		}
 		if word == UDIV && (both & FITS_ZERO) != 0 {
 			i_word.set(i, 0x1AC00800)
+			changed = true
 		}
 		if word == 0xEB00001F && (both & FITS_SIGN) != 0 {
 			i_word.set(i, 0x6B00001F)
+			changed = true
 		}
 		if (word & 0xFFC0001F) == 0xF100001F && n >= 0 && (fits_of(n) & FITS_SIGN) != 0 {
 			i_word.set(i, word & 0x7FFFFFFF)
+			changed = true
 		}
 	}
 	// Last what only changes what nothing looks at.
-	find_wide()
+	if changed {
+		find_wide()
+	}
 	i = 0
 	while i < i_word.length; i += 1 {
 		const d = i_d.at(i)
@@ -260,7 +284,8 @@ func narrow_code = (out bool) {
 		const word = i_word.at(i) & 0xFFFFFFFF
 		if (word == CUT_SIGNED || word == CUT_ZERO) && v_wide.at(d - FIRST_V) == 0 {
 			make_move(i)
+			is_done = true
 		}
 	}
-	return true
+	return is_done
 }

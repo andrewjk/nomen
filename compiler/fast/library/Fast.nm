@@ -47,6 +47,20 @@ pub func fast_udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out
 pub func fast_inherit = (uint64 actions, int32 fd, out int) => posix_spawn_file_actions_addinherit_np(actions, fd)
 pub func fast_chdir = (uint64 actions, string path, out int) => posix_spawn_file_actions_addchdir_np(actions, path)
 
+/** Fill `total` bytes with what is in the first `had`. **/
+pub func fast_repeat = (uint64 at, int had, int total) {
+	var done = had
+	while done < total {
+		// (No more at once than what stays close by.)
+		var some = if done < 4096 -> done else -> 4096
+		if some > total - done {
+			some = total - done
+		}
+		memcpy(at + done as uint64, at, some)
+		done += some
+	}
+}
+
 /** Copy bytes: a few of them without a call, first and last ones that may be partly the same. **/
 pub func fast_copy = (uint64 to, uint64 from, int count) {
 	if count > 32 {

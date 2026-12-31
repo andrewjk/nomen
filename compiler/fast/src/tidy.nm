@@ -119,7 +119,7 @@ func is_same_at = (int reg, int from, int to, out bool) {
 	if v_defs.at(reg - FIRST_V) == 1 {
 		return true
 	}
-	if to - from > 60 {
+	if to - from > (if for_release -> 400 else -> 60) {
 		return false
 	}
 	var i = from + 1
@@ -211,11 +211,111 @@ func load_float = (int i, int n, int d, out bool) {
 	return true
 }
 
+// ---- What is known where ways meet: what is known on each of them
+
+/** For each place that is only gone to from before: where in `along` what is known there starts, + 1. **/
+var along_at = Vec()
+/** How many loads and facts, and then those. **/
+var along = Vec()
+/** Nothing comes to here, so far. **/
+var no_way_here = false
+
+/** At a branch that goes on to `to`: what is known here has to be so on the other ways too. **/
+func bring_along = (int to, int most) {
+	const at = along_at.at(to) - 1
+	if at < 0 {
+		along_at.set(to, along.length + 1)
+		along.push(loads.length)
+		along.push(most)
+		var i = 0
+		while i < loads.length; i += 1 {
+			along.push(loads.at(i))
+		}
+		i = 0
+		while i < most; i += 1 {
+			along.push(facts.at(i))
+		}
+		return
+	}
+	// (The facts stay where they start.)
+	const had = along.at(at)
+	along.set(at, keep_known(at + 2, had, 5, loads, loads.length))
+	const facts_at = at + 2 + had
+	const some = along.at(at + 1)
+	const left = keep_known(facts_at, some, 4, facts, most)
+	along.set(at + 1, left)
+	if along.at(at) != had {
+		var i = 0
+		while i < left; i += 1 {
+			along.set(at + 2 + along.at(at) + i, along.at(facts_at + i))
+		}
+	}
+}
+
+/** Of the groups of `size` numbers at `from`, keep those that are in `known` too: gives how many numbers. **/
+func keep_known = (int from, int count, int size, Vec known, int most, out int) {
+	var left = 0
+	var i = 0
+	while i < count; i += size {
+		var k = 0
+		var is_there = false
+		while k < most && !is_there; k += size {
+			is_there = true
+			var j = 0
+			while j < size && is_there; j += 1 {
+				is_there = along.at(from + i + j) == known.at(k + j)
+			}
+		}
+		if is_there {
+			var j = 0
+			while j < size; j += 1 {
+				along.set(from + left + j, along.at(from + i + j))
+			}
+			left += size
+		}
+	}
+	return left
+}
+
+/** At a place that branches go to. **/
+func meet_here = (int i) {
+	const is_loop = goes_here.at(i) > 1
+	const at = along_at.at(i) - 1
+	if is_loop || (at < 0 && no_way_here) {
+		loads.cut(0)
+		facts.cut(0)
+		no_way_here = false
+		return
+	}
+	if at < 0 {
+		return
+	}
+	if !no_way_here {
+		bring_along(i, facts.length)
+	}
+	no_way_here = false
+	loads.cut(0)
+	facts.cut(0)
+	const some = along.at(at)
+	var k = 0
+	while k < some; k += 1 {
+		loads.push(along.at(at + 2 + k))
+	}
+	k = 0
+	while k < along.at(at + 1); k += 1 {
+		facts.push(along.at(at + 2 + some + k))
+	}
+}
+
 func tidy_code = () {
 	loads.cut(0)
 	facts.cut(0)
 	block += 1
 	straight_from = 0
+	no_way_here = false
+	along.cut(0)
+	along_at.cut(0)
+	along_at.fill_to(i_word.length + 1)
 	sh_at.fill_to(64)
 	sh_block.fill_to(64)
 	sh_version.fill_to(64)
@@ -226,8 +326,7 @@ func tidy_code = () {
 	while i < count; i += 1 {
 		const how = i_how.at(i)
 		if goes_here.at(i) > 0 {
-			loads.cut(0)
-			facts.cut(0)
+			meet_here(i)
 			block += 1
 			straight_from = i
 		}
@@ -300,7 +399,18 @@ func tidy_code = () {
 		if (how & IS_BRANCH) != 0 {
 			// (Those that went are still counted.)
 			while fix_at.at(fix) != i; fix += 1 {}
+			// (What is learnt here is only so if it doesn't branch.)
+			const had = facts.length
 			know_branch(i, fix)
+			if fix_at.at(fix) >= 0 {
+				const to = lab_pos.at(fix_label.at(fix))
+				if to > i {
+					bring_along(to, had)
+				}
+				if (i_word.at(i) & 0x7C000000) == 0x14000000 {
+					no_way_here = true
+				}
+			}
 			fix += 1
 			continue
 		}
@@ -320,6 +430,11 @@ func tidy_code = () {
 		forget_loads_of(d)
 		if m >= 0 && n >= 0 {
 			tidy_two(i)
+		}
+		if (word & 0xFFFFFFFF) == CUT_ZERO && is_short(n, i) {
+			i_word.set(i, 0)
+			i_how.set(i, D_DEF | IS_MOVE)
+			continue
 		}
 		if (how & (IS_ITEM - 1)) == D_DEF && d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && i_how.at(i) == how && i_n.at(i) >= 0 {
 			share(i)
@@ -494,7 +609,7 @@ func know_load = (int i) {
 	while k >= 0; k -= 5 {
 		const other = loads.at(k)
 		const apart = is_plain && loads.at(k + 2) < 0 && loads.at(k + 1) == n && (start_byte(other) + (1 << size_shift(other)) <= from || start_byte(other) >= from + size)
-		if !apart && ((i_how.at(i) & IS_ITEM) == 0 || loads.at(k + 4) == 0) {
+		if !apart && !are_own(n, loads.at(k + 1)) && ((i_how.at(i) & IS_ITEM) == 0 || loads.at(k + 4) == 0) {
 			drop_load(k)
 		}
 	}
@@ -502,6 +617,20 @@ func know_load = (int i) {
 		// (The same with the bit that makes it a load.)
 		add_load(word | 0x400000, n, m, d, 0)
 	}
+}
+
+/** Whether two registers have where the items of two buffers are. **/
+func are_own = (int one, int other, out bool) {
+	if one == other || one < FIRST_V || other < FIRST_V || v_defs.at(one - FIRST_V) != 1 || v_defs.at(other - FIRST_V) != 1 {
+		return false
+	}
+	const i = v_def_at.at(one - FIRST_V)
+	const j = v_def_at.at(other - FIRST_V)
+	if i >= i_word.length || j >= i_word.length {
+		return false
+	}
+	// (Both are in the same thing, at different places.)
+	return (i_how.at(i) & i_how.at(j) & IS_OWN) != 0 && i_d.at(i) == one && i_d.at(j) == other && i_n.at(i) == i_n.at(j) && i_word.at(i) != i_word.at(j) && i_m.at(i) < 0 && i_m.at(j) < 0 && (i_n.at(i) == 31 || (i_n.at(i) >= FIRST_V && v_defs.at(i_n.at(i) - FIRST_V) == 1))
 }
 
 func add_load = (int word, int n, int m, int d, int flag) {
@@ -513,6 +642,36 @@ func add_load = (int word, int n, int m, int d, int flag) {
 	loads.push(m)
 	loads.push(d)
 	loads.push(flag)
+}
+
+/** Whether the upper half of a register is surely zero at `at`, as what made it shows. **/
+func is_short = (int reg, int at, out bool) {
+	var r = reg
+	var tries = 0
+	while tries < 4; tries += 1 {
+		if r < FIRST_V || v_defs.at(r - FIRST_V) != 1 {
+			return false
+		}
+		const j = v_def_at.at(r - FIRST_V)
+		const how = i_how.at(j)
+		const word = i_word.at(j) & 0xFFFFFFFF
+		if j >= at || (how & (IS_NUMBER | IS_RAW | IS_PAIR | IS_CALL | IS_GONE)) != 0 || i_d.at(j) != r {
+			return false
+		}
+		if word == CUT_ZERO || ((word & 0xFFC0FC00) == 0xD340FC00 && ((word >> 16) & 63) >= 32) {
+			return true
+		}
+		// (Loads of 32 bits or less.)
+		if (word & 0x3EC00000) == 0x38400000 && (word >> 30) < 3 && (word & 0x04000000) == 0 {
+			return true
+		}
+		if (how & IS_MOVE) == 0 && (word & 0xFFFFFC00) != 0xB2610000 {
+			return false
+		}
+		// (The same, or that with its bit 31 set.)
+		r = i_n.at(j)
+	}
+	return false
 }
 
 const OP_AND = 0x8A000000
@@ -531,6 +690,10 @@ func tidy_two = (int i) {
 	}
 	const n = i_n.at(i)
 	const m = i_m.at(i)
+	if word == SUB && is_const_reg(n) && v_const.at(n - FIRST_V) == 0 {
+		i_n.set(i, 31)
+		return
+	}
 	if n == 31 || m < FIRST_V {
 		return
 	}

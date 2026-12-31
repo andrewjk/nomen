@@ -7,7 +7,7 @@ args() { case $1 in
  components) echo 10000 500;; particles) echo 10000 500;; wordcount) echo 20000 50;; carts) echo 100000;; orders) echo 10000 100;; fibonacci) echo 38;; loops) echo 40;; levenshtein) echo abcdefghijklmnopqrstuvw bcdefabcdefghijklmnop xxabcabcdefghijklm;; esac; }
 for n in fibonacci fannkuch-redux binarytrees merkletrees nsieve lru knucleotide json-serde json-serde-typed regex-redux nbody spectral-norm mandelbrot components particles wordcount carts orders loops pidigits edigits; do
  [[ $n == *$1* ]] || continue
- ./nomenf target $B/nomen/$n.nm -o new/$n --names > new/$n.log 2>&1 || { echo "$n fails"; continue; }
+ ./nomenf target $B/nomen/$n.nm -o new/$n ${MODE---release} --names > new/$n.log 2>&1 || { echo "$n fails"; continue; }
  python3 - $n $(args $n) <<'P'
 import subprocess,sys,time,resource
 n=sys.argv[1]; a=sys.argv[2:]

@@ -13,7 +13,7 @@ for f in $B/nomen/*$2*.nm; do n=$(basename $f .nm)
   [ -x ref/$n ] && { timeout 60 ref/$n $(args $n) > ref/$n.txt 2> ref/$n.err; echo "exit $?" >> ref/$n.txt; } || echo "$n: no reference"
  else
   rm -f new/$n
-  if ! ./nomenf target $f -o new/$n --names > new/$n.log 2>&1; then echo "$n: ERRORS $(grep -c ^Error new/$n.log) $(head -c 300 new/$n.log | tr '\n' ' ')"; continue; fi
+  if ! ./nomenf target $f -o new/$n ${MODE---release} --names > new/$n.log 2>&1; then echo "$n: ERRORS $(grep -c ^Error new/$n.log) $(head -c 300 new/$n.log | tr '\n' ' ')"; continue; fi
   timeout 60 new/$n $(args $n) > new/$n.txt 2> new/$n.err; echo "exit $?" >> new/$n.txt
   cmp -s new/$n.txt ref/$n.txt && echo "$n: ok" || echo "$n: DIFFERS $(tail -1 new/$n.txt) $(head -c 200 new/$n.err)"
  fi

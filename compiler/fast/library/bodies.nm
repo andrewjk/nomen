@@ -185,6 +185,11 @@
 
 == Array with
 	const items = malloc(count * T_SIZE)
+	if T_IS_PLAIN && count > 8 {
+		slot_put(items as ptr T, 0, value)
+		fast_repeat(items, T_SIZE, count * T_SIZE)
+		return asm_array(items as ptr T, count)
+	}
 	var i = 0
 	while i < count; i += 1 {
 		slot_put(items as ptr T, i, value)
@@ -193,6 +198,10 @@
 
 == Array copy
 	const items = malloc(self.length * T_SIZE)
+	if T_IS_PLAIN {
+		memcpy(items, (self as ptr T) as uint64, self.length * T_SIZE)
+		return asm_array(items as ptr T, self.length)
+	}
 	var i = 0
 	while i < self.length; i += 1 {
 		slot_put(items as ptr T, i, self[i].copy())
@@ -202,6 +211,12 @@
 == Array add
 	const count = self.length + other.length
 	const items = malloc(count * T_SIZE)
+	if T_IS_PLAIN {
+		const bytes = self.length * T_SIZE
+		memcpy(items, (self as ptr T) as uint64, bytes)
+		memcpy(items + bytes as uint64, (other as ptr T) as uint64, other.length * T_SIZE)
+		return asm_array(items as ptr T, count)
+	}
 	var i = 0
 	while i < self.length; i += 1 {
 		slot_put(items as ptr T, i, self[i].copy())

@@ -13,8 +13,6 @@ var w_count = Vec()
 /** The register they are now. **/
 var w_reg = Vec()
 
-pub var debug_limit = 1 << 40
-pub var debug_count = 0
 const MOST_FRAME = 4096
 
 /** Everything that belongs with what is at `off` has to stay. **/
@@ -115,9 +113,8 @@ func find_slots = (int size, out bool) {
 
 /** Put what is only loaded and stored in registers: gives whether there was any. **/
 func lift_slots = (int size, out bool) {
-	debug_count += 1
 	w_joined.cut(0)
-	if size == 0 || size > MOST_FRAME || !find_slots(size) || debug_count > debug_limit {
+	if size == 0 || size > MOST_FRAME || !find_slots(size) {
 		return false
 	}
 	w_reg.cut(0)

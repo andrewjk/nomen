@@ -1899,6 +1899,21 @@ func is_head = (int n, out bool) {
 	return name == K_length || name == K_data || name == K_cap
 }
 
+/** Whether a field says where the items of a `Buffer` are. **/
+func is_buffer_data = (int n, out bool) {
+	const field = n_d.at(n)
+	if field < 0 || f_name.at(field) != K_data {
+		return false
+	}
+	const name = d_name.at(ty_a.at(n_type.at(n_a.at(n))))
+	if name_of_buffer == 0 && name_text(name) == "Buffer" {
+		name_of_buffer = name
+	}
+	return name == name_of_buffer
+}
+
+var name_of_buffer = 0
+
 /** Whether a value is a length: those of the library are never below zero. **/
 func is_length = (int n, out bool) {
 	if n_kind.at(n) != N_FIELD {
@@ -2013,7 +2028,7 @@ func gen = (int n) {
 			gen_place(n)
 			load_top(type_)
 			if n_kind.at(n) == N_FIELD && is_head(n) {
-				mark_last(IS_HEAD)
+				mark_last(if is_buffer_data(n) -> IS_HEAD | IS_OWN else -> IS_HEAD)
 			}
 		}
 		case N_NOT {
@@ -2299,6 +2314,11 @@ func gen_asm = (int n) {
 		emit(0x0E212821)
 		const all = take_temp()
 		put_ins(0x9E660020, D_DEF, all, -1, -1)
+		if is_zero {
+			// (Nobody looks for a second free one, so any bits of a byte will do.)
+			push_temp(all)
+			return
+		}
 		const reg = take_temp()
 		// and reg, all, #0x0101010101010101
 		two(0x9200C000, reg, all)

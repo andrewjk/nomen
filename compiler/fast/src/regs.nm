@@ -32,6 +32,8 @@ pub const IS_NUMBER = 512
 pub const IS_HEAD = 1024
 /** Works out where an item is that is one number, or stores one there. **/
 pub const IS_ITEM = 2048
+/** Loads where a buffer's items are: no other buffer has the same. **/
+pub const IS_OWN = 4096
 
 /** Say more about the instruction that was added last. **/
 pub func mark_last = (int flag) {
@@ -77,6 +79,7 @@ pub func start_code = () {
 	cold.cut(0)
 	spots.cut(0)
 	slot_list.cut(0)
+	has_copies = false
 	fix_at.cut(0)
 	fix_label.cut(0)
 	lab_pos.cut(0)
@@ -318,6 +321,8 @@ func use_results = (int i) {
 	}
 }
 
+/** Whether other functions were put into this one. **/
+var has_copies = false
 var has_dropped = false
 
 func count_uses = () {
@@ -682,25 +687,48 @@ func take_in = (int reg, int spare, out int) {
 	return r
 }
 
+/** Whether something goes back to before it. **/
+func goes_round = (out bool) {
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		if lab_pos.at(fix_label.at(f)) <= fix_at.at(f) {
+			return true
+		}
+	}
+	return false
+}
+
 func clean_up = () {
 	tidy_code()
 	drop_unused()
 	if thread_jumps() {
+		if for_release {
+			tidy_code()
+			drop_unused()
+			// (This leaves out what the last one dropped, too.)
+			const more = thread_jumps()
+		}
 		drop_unused()
 	}
 }
 
 /** Give everything its register, and write the function: gives where it starts. **/
 pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
+	lift_slots(frame_size)
 	clean_up()
-	if lift_slots(frame_size) {
+	// (The rest is worth its time where the program spends its own.)
+	const is_hot = for_release || goes_round() || i_word.length < 30
+	// (What was put in here may have taken addresses, and only now it shows that they aren't needed.)
+	var is_changed = is_hot && has_copies && lift_slots(frame_size)
+	if is_hot && lift_refs() {
 		clean_up()
-	}
-	if lift_refs() {
-		clean_up()
+		is_changed = false
 	}
 	give_early(exit)
-	if narrow_code() {
+	if is_hot && narrow_code() {
+		is_changed = true
+	}
+	if is_changed {
 		clean_up()
 	}
 	lift_loops()
@@ -769,7 +797,7 @@ func write_branch = (int i) {
 	const label = fix_label.at(i_more.at(i))
 	const to = lab_pos.at(label)
 	if (word & 0x7C000000) == 0x14000000 {
-		if to == i + 1 {
+		if to > i && (to == i + 1 || skip_gone(i + 1) >= to) {
 			// (It is right there.)
 			return
 		}
