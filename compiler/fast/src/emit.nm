@@ -593,8 +593,9 @@ func add_scaled = (int to, int base, int index, int size) {
 		put_ins(ADD | (shift << 10), D_DEF, to, base, index)
 		return
 	}
-	move_int(X17, size)
-	put_four(0x9B000000, to, index, X17, base)
+	const by = new_reg(false)
+	move_int(by, size)
+	put_four(0x9B000000, to, index, by, base)
 }
 
 /** The address of a value, which is put in the frame if it has none. **/
@@ -1395,6 +1396,116 @@ func float_of = (int i, out int) {
 	return float_reg(reg_of(i))
 }
 
+/** Divide by a number that is known, without a division: gives the register with the result, or with what is left. **/
+func divide_by = (int from, int by, bool signed, bool wants_rest, out int) {
+	if by == 1 {
+		const reg = new_reg(false)
+		if wants_rest {
+			move_int(reg, 0)
+		} else {
+			move_reg(reg, from)
+		}
+		return reg
+	}
+	const whole = new_reg(false)
+	if (by & (by - 1)) == 0 {
+		var shift = 0
+		while (by >> shift) > 1 && shift < 62; shift += 1 {}
+		if !signed {
+			if wants_rest {
+				const mask = new_reg(false)
+				move_int(mask, by - 1)
+				three(AND, whole, from, mask)
+			} else {
+				shift_right(whole, from, shift, false)
+			}
+			return whole
+		}
+		// (Rounds towards zero: by - 1 is added below zero.)
+		const sign = new_reg(false)
+		shift_right(sign, from, 63, true)
+		const more = new_reg(false)
+		shift_right(more, sign, 64 - shift, false)
+		const all = new_reg(false)
+		three(ADD, all, from, more)
+		if wants_rest {
+			const mask = new_reg(false)
+			move_int(mask, 0 - by)
+			const part = new_reg(false)
+			three(AND, part, all, mask)
+			three(SUB, whole, from, part)
+			return whole
+		}
+		shift_right(whole, all, shift, true)
+		return whole
+	}
+	// Multiplying by 2^(64 + shift) / by, rounded up, and keeping the top.
+	find_magic(by)
+	const magic = new_reg(false)
+	move_int(magic, magic_by)
+	const high = new_reg(false)
+	three(0x9B407C00, high, from, magic)
+	var part = high
+	if magic_by < 0 {
+		part = new_reg(false)
+		three(ADD, part, high, from)
+	}
+	const down = new_reg(false)
+	shift_right(down, part, magic_shift, true)
+	const sign = new_reg(false)
+	shift_right(sign, from, 63, false)
+	three(ADD, whole, down, sign)
+	if !wants_rest {
+		return whole
+	}
+	const size = new_reg(false)
+	move_int(size, by)
+	const rest_ = new_reg(false)
+	put_four(0x9B008000, rest_, whole, size, from)
+	return rest_
+}
+
+var magic_by = 0
+var magic_shift = 0
+
+/** Hacker's Delight, 10-1: for a divisor of 2 or more. **/
+func find_magic = (int by) {
+	const half = (1 as uint64) << 63
+	const d = by as uint64
+	if d == 0 {
+		return
+	}
+	const most = half - 1 - half % d
+	if most == 0 {
+		return
+	}
+	var p_ = 63
+	var q1 = half / most
+	var r1 = half - q1 * most
+	var q2 = half / d
+	var r2 = half - q2 * d
+	var goes_on = true
+	while goes_on {
+		p_ += 1
+		q1 = q1 * 2
+		r1 = r1 * 2
+		if r1 >= most {
+			q1 += 1
+			r1 = r1 - most
+		}
+		q2 = q2 * 2
+		r2 = r2 * 2
+		if r2 >= d {
+			q2 += 1
+			r2 = r2 - d
+		}
+		const delta = d - r2
+		goes_on = q1 < delta || (q1 == delta && r1 == 0)
+	}
+	magic_by = (q2 + 1) as int
+	magic_shift = p_ - 64
+}
+
 /** With two numbers on top: what an operator makes of them. **/
 func operate = (int op, int type_) {
 	const b = top()
@@ -1438,6 +1549,14 @@ func operate = (int op, int type_) {
 		push_temp(reg)
 		return
 	}
+	if is_fixed_ && value > 0 && (op == T_SLASH || op == T_PERCENT) && (signed || (value & (value - 1)) == 0) {
+		pop_value()
+		pop_value()
+		const reg = divide_by(left, value, signed, op == T_PERCENT)
+		fit_reg(reg, reg, type_)
+		push_temp(reg)
+		return
+	}
 	const other = if is_fixed_ -> reg_of(b) else -> right
 	if fn_guards && !is_fixed_ && (op == T_SLASH || op == T_PERCENT) {
 		jump_if_zero(other, fail_label(FAIL_ZERO, 0, op_tok))
@@ -1452,8 +1571,9 @@ func operate = (int op, int type_) {
 		case T_STAR -> three(MUL, reg, at_a, other)
 		case T_SLASH -> three(if signed -> SDIV else -> UDIV, reg, at_a, other)
 		case T_PERCENT {
-			three(if signed -> SDIV else -> UDIV, X17, at_a, other)
-			put_four(0x9B008000, reg, X17, other, at_a)
+			const whole = new_reg(false)
+			three(if signed -> SDIV else -> UDIV, whole, at_a, other)
+			put_four(0x9B008000, reg, whole, other, at_a)
 		}
 		case T_AND -> three(AND, reg, at_a, other)
 		case T_OR -> three(ORR, reg, at_a, other)
@@ -1557,6 +1677,39 @@ func compare_values = (int type_) {
 }
 
 /** Go to a label if a condition is `want`. **/
+/** Whether `n` is `i >= 0 && i < x` with a length for `x`. **/
+func is_in_range = (int n, out bool) {
+	const left = n_a.at(n)
+	const right = n_b.at(n)
+	if n_kind.at(left) != N_BINARY || n_kind.at(right) != N_BINARY || n_x.at(left) != T_GE || n_x.at(right) != T_LT || n_d.at(left) != 0 || n_d.at(right) != 0 {
+		return false
+	}
+	const i = n_a.at(left)
+	const k = n_a.at(right)
+	const zero = n_b.at(left)
+	const length = n_b.at(right)
+	if n_kind.at(i) != N_NAME || n_kind.at(k) != N_NAME || n_x.at(i) != R_LOCAL || n_x.at(k) != R_LOCAL || n_d.at(i) != n_d.at(k) || n_type.at(i) != TY_INT {
+		return false
+	}
+	if n_kind.at(zero) != N_INT || n_v.at(zero) != 0 || n_type.at(length) != TY_INT {
+		return false
+	}
+	return is_length(length)
+}
+
+/** Whether a value is a length: those of the library are never below zero. **/
+func is_length = (int n, out bool) {
+	if n_kind.at(n) != N_FIELD {
+		return false
+	}
+	const field = n_d.at(n)
+	if field < 0 {
+		return true
+	}
+	const type_ = n_type.at(n_a.at(n))
+	return ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 && " length cap count len ".contains(" \{name_text(f_name.at(field))} ")
+}
+
 func gen_branch = (int n, int label, bool want) {
 	const kind = n_kind.at(n)
 	if kind == N_BOOL {
@@ -1567,6 +1720,18 @@ func gen_branch = (int n, int label, bool want) {
 	}
 	if kind == N_NOT {
 		gen_branch(n_a.at(n), label, !want)
+		return
+	}
+	if kind == N_AND && is_in_range(n) {
+		// `i >= 0 && i < length` as one comparison: below zero is above everything if there is no sign.
+		const right = n_b.at(n)
+		gen(n_a.at(right))
+		gen(n_b.at(right))
+		const y = reg_of(top())
+		compare(reg_of(top() - 1), y)
+		pop_value()
+		pop_value()
+		jump_if(if want -> LO else -> HS, label)
 		return
 	}
 	if kind == N_AND || kind == N_OR {

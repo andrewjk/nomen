@@ -26,6 +26,8 @@ func count_defs = () {
 	v_const.cut(0)
 	v_is_const.cut(0)
 	v_uses.cut(0)
+	v_version.cut(0)
+	v_version.fill_to(regs)
 	v_defs.fill_to(regs)
 	v_def_at.fill_to(regs)
 	v_use_at.fill_to(regs)
@@ -179,6 +181,12 @@ func join_address = (int i) {
 
 func tidy_code = () {
 	loads.cut(0)
+	facts.cut(0)
+	block += 1
+	sh_at.fill_to(64)
+	sh_block.fill_to(64)
+	sh_version.fill_to(64)
+	var fix = 0
 	count_defs()
 	const count = i_word.length
 	var i = 0
@@ -186,6 +194,8 @@ func tidy_code = () {
 		const how = i_how.at(i)
 		if goes_here.at(i) > 0 {
 			loads.cut(0)
+			facts.cut(0)
+			block += 1
 		}
 		const is_move = (how & IS_MOVE) != 0
 		var n = i_n.at(i)
@@ -218,6 +228,10 @@ func tidy_code = () {
 				i_d.set(i, other)
 			}
 		}
+		if (how & D_DEF) != 0 && d >= FIRST_V && v_defs.at(d - FIRST_V) > 1 {
+			v_version.set(d - FIRST_V, v_version.at(d - FIRST_V) + 1)
+			forget_facts_of(d)
+		}
 		if is_move {
 			forget_loads_of(d)
 			if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && n >= FIRST_V {
@@ -238,6 +252,7 @@ func tidy_code = () {
 			if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 {
 				v_is_const.set(d - FIRST_V, 1)
 				v_const.set(d - FIRST_V, (i_more.at(i) << 32) | (i_word.at(i) & 0xFFFFFFFF))
+				share(i)
 			}
 			forget_loads_of(d)
 			continue
@@ -245,7 +260,12 @@ func tidy_code = () {
 		if (how & (IS_CALL | IS_RAW)) != 0 {
 			loads.cut(0)
 		}
-		if (how & (IS_BRANCH | IS_PAIR | IS_CALL)) != 0 {
+		if (how & IS_BRANCH) != 0 {
+			know_branch(i, fix)
+			fix += 1
+			continue
+		}
+		if (how & (IS_PAIR | IS_CALL)) != 0 {
 			continue
 		}
 		const word = i_word.at(i)
@@ -262,6 +282,102 @@ func tidy_code = () {
 		if m >= 0 && n >= 0 {
 			tidy_two(i)
 		}
+		if how == D_DEF && d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && i_how.at(i) == D_DEF && i_n.at(i) >= 0 {
+			share(i)
+		}
+	}
+}
+
+// ---- What was worked out before: for each hash, the instruction that did so, in which block, and how often what it
+// works on had changed
+
+var sh_at = Vec()
+var sh_block = Vec()
+var sh_version = Vec()
+var v_version = Vec()
+var block = 1
+
+inline func version_of = (int reg, out int) => if reg >= FIRST_V -> v_version.at(reg - FIRST_V) else -> 0
+
+/** If the same was worked out already, take that. **/
+func share = (int i) {
+	const word = i_word.at(i)
+	const n = i_n.at(i)
+	const m = i_m.at(i)
+	const a = i_a.at(i)
+	const more = i_more.at(i)
+	if (n >= 0 && n < FIRST_V && n != 31) || (m >= 0 && m < FIRST_V && m != 31) {
+		return
+	}
+	const slot = (word * 31 + n * 7 + m * 13 + a * 5 + more) & 63
+	const version = version_of(n) + version_of(m) + version_of(a)
+	if sh_block.at(slot) == block && sh_version.at(slot) == version {
+		const j = sh_at.at(slot)
+		if j < i && i_word.at(j) == word && i_n.at(j) == n && i_m.at(j) == m && i_a.at(j) == a && i_more.at(j) == more && i_how.at(j) == i_how.at(i) && is_float_reg(i_d.at(j)) == is_float_reg(i_d.at(i)) {
+			const d = i_d.at(i)
+			const known = i_d.at(j)
+			v_same.set(d - FIRST_V, known)
+			i_word.set(i, 0)
+			i_how.set(i, D_DEF | IS_MOVE)
+			i_n.set(i, known)
+			i_m.set(i, -1)
+			i_a.set(i, -1)
+			i_more.set(i, 0)
+			if v_use_at.at(d - FIRST_V) > v_use_at.at(known - FIRST_V) {
+				v_use_at.set(known - FIRST_V, v_use_at.at(d - FIRST_V))
+			}
+			v_uses.set(known - FIRST_V, v_uses.at(known - FIRST_V) + v_uses.at(d - FIRST_V))
+			return
+		}
+	}
+	sh_at.set(slot, i)
+	sh_block.set(slot, block)
+	sh_version.set(slot, version)
+}
+
+// ---- Conditions that don't hold here, as a branch was passed: comparison, its registers, and the condition
+
+var facts = Vec()
+
+func forget_facts_of = (int reg) {
+	var i = facts.length - 4
+	while i >= 0; i -= 4 {
+		if facts.at(i + 1) == reg || facts.at(i + 2) == reg {
+			const last = facts.length - 4
+			facts.set(i, facts.at(last))
+			facts.set(i + 1, facts.at(last + 1))
+			facts.set(i + 2, facts.at(last + 2))
+			facts.set(i + 3, facts.at(last + 3))
+			facts.cut(last)
+		}
+	}
+}
+
+/** A branch after a comparison: it isn't needed if the same one was passed. **/
+func know_branch = (int i, int fix) {
+	const word = i_word.at(i)
+	if (word & 0xFF000000) != 0x54000000 || i == 0 || goes_here.at(i) > 0 {
+		return
+	}
+	const j = i - 1
+	const compares = i_word.at(j) & 0xFFFFFFFF
+	if i_how.at(j) != 0 || i_n.at(j) < FIRST_V || ((compares & 0xFFE0FFFF) != 0xEB00001F && (compares & 0xFFC0001F) != 0xF100001F) {
+		return
+	}
+	const condition = word & 15
+	var k = 0
+	while k < facts.length; k += 4 {
+		if facts.at(k) == i_word.at(j) && facts.at(k + 1) == i_n.at(j) && facts.at(k + 2) == i_m.at(j) && facts.at(k + 3) == condition {
+			i_how.set(i, IS_GONE)
+			fix_at.set(fix, -1)
+			return
+		}
+	}
+	if facts.length < 32 {
+		facts.push(i_word.at(j))
+		facts.push(i_n.at(j))
+		facts.push(i_m.at(j))
+		facts.push(condition)
 	}
 }
 
@@ -550,6 +666,24 @@ func reads_flags = (int i, out bool) {
 	return ((i_how.at(i) & IS_BRANCH) != 0 && (word & 0xFF000000) == 0x54000000) || (word & 0xFFE00000) == 0x9A800000 || (word & 0xFFE00000) == 0xFA400000
 }
 
+/** Whether something looks at the flags from here on, before they are set again. **/
+func are_flags_read = (int from, out bool) {
+	var i = from
+	while i < i_word.length; i += 1 {
+		const how = i_how.at(i)
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		if reads_flags(i) {
+			return true
+		}
+		if (how & (IS_BRANCH | IS_CALL | IS_END | IS_RAW)) != 0 || (how == 0 && i_n.at(i) >= 0) {
+			return false
+		}
+	}
+	return false
+}
+
 /** Leave out branches whose way is known, and those to other branches: gives whether anything changed. **/
 func thread_jumps = (out bool) {
 	const count = i_word.length
@@ -560,9 +694,11 @@ func thread_jumps = (out bool) {
 	goes_to.fill_to(count + 1)
 	var f = 0
 	while f < fix_at.length; f += 1 {
-		const to = lab_pos.at(fix_label.at(f))
-		goes_to.set(to, goes_to.at(to) + 1)
-		i_more.set(fix_at.at(f), f)
+		if fix_at.at(f) >= 0 {
+			const to = lab_pos.at(fix_label.at(f))
+			goes_to.set(to, goes_to.at(to) + 1)
+			i_more.set(fix_at.at(f), f)
+		}
 	}
 	var changed = false
 	f = 0
@@ -610,6 +746,19 @@ func thread_jumps = (out bool) {
 			drop_branch(k)
 			i_word.set(i, if (i_word.at(i) & 0x7E000000) == 0x54000000 -> i_word.at(i) ^ 1 else -> i_word.at(i) ^ 0x01000000)
 			changed = true
+		}
+	}
+	// Comparisons that nothing looks at.
+	var c = 0
+	while c < count; c += 1 {
+		if i_how.at(c) == 0 && i_n.at(c) >= FIRST_V && !are_flags_read(c + 1) {
+			const compares = i_word.at(c) & 0xFFFFFFFF
+			if (compares & 0xFFE0FFFF) == 0xEB00001F || (compares & 0xFFC0001F) == 0xF100001F {
+				i_how.set(c, IS_GONE)
+				i_n.set(c, -1)
+				i_m.set(c, -1)
+				changed = true
+			}
 		}
 	}
 	f = 0
