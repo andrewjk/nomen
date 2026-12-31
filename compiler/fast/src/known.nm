@@ -1162,9 +1162,7 @@ pub func assume_compare = (int how, int a, int b, bool truth) {
 			add_equal(a, b)
 		}
 		case _ {
-			if !is_always {
-				add_not_zero(add_times(b, a, -1))
-			}
+			add_not_zero(add_times(b, a, -1))
 		}
 	}
 }

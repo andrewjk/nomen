@@ -38,6 +38,8 @@ var al_sum = Vec()
 var al_next = Vec()
 /** Sums that aren't 0. **/
 var ne_sum = Vec()
+/** The same, for good. **/
+var ne_always = Vec()
 
 /** What to put back when a path ends: what it is, which, and what it was. **/
 pub var un_kind = Vec()
@@ -73,6 +75,7 @@ pub func clear_facts = () {
 	al_sum.cut(0)
 	al_next.cut(0)
 	ne_sum.cut(0)
+	ne_always.cut(0)
 	un_kind.cut(0)
 	un_at.cut(0)
 	un_was.cut(0)
@@ -540,6 +543,10 @@ pub func add_not_zero = (int sum) {
 		}
 		case _ {
 			// (More is tried when it is asked for: see `holds`.)
+			if is_always {
+				ne_always.push(sum)
+				return
+			}
 			note_was(WAS_NOT_ZERO, ne_sum.length, 0)
 			ne_sum.push(sum)
 		}
@@ -704,10 +711,11 @@ pub func is_not_zero = (int sum, out bool) {
 		return true
 	}
 	var i = 0
-	while i < ne_sum.length; i += 1 {
+	while i < ne_sum.length + ne_always.length; i += 1 {
 		const had = sums_now()
-		const a = add_times(sum, ne_sum.at(i), -1)
-		const b = add_times(sum, ne_sum.at(i), 1)
+		const other = if i < ne_sum.length -> ne_sum.at(i) else -> ne_always.at(i - ne_sum.length)
+		const a = add_times(sum, other, -1)
+		const b = add_times(sum, other, 1)
 		const is_same = (is_fixed_sum(a) && fixed_part(a) == 0) || (is_fixed_sum(b) && fixed_part(b) == 0)
 		cut_sums(had)
 		if is_same {
