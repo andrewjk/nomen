@@ -1,0 +1,8 @@
+import System
+mv struct H { mv Box<int> b }
+pub func main = () {
+	var g = H(Box(5))
+	const f = func () { var x = mv g }
+	f()
+	f()
+}

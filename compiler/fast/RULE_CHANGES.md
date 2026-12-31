@@ -27,6 +27,10 @@ changed back on its own; the ones that need a decision come first.
 
 - `mv` of something borrowed is always an error. The current compiler lets some of these through
   (`Dog(mv n)` for a plain `string n` parameter, `list.push(mv p)` for a loop's item) and copies.
+- Moving a field, an element, a global or a `ref` parameter away needs a `swap`, unless the variable is a local, the `ref`
+  parameter gets a new value before the function ends, or what is left is just empty (text; a global List, Map or Set).
+  `mv r = recs.at_or_panic(0)` is an error; the current compiler copies there.
+- A closure can't give away what it captured, as it may run again.
 - A `match` used as a statement on a string or number needs a `case _`.
 - A plain `struct` can't have an owning field, also when the field comes from a trait or is an anonymous
   struct in another.

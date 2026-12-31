@@ -1,0 +1,18 @@
+import System
+mv struct H { mv Box<int> b }
+error E { case no }
+func m = (int i, out int ! E) {
+	if i > 0 { return .no }
+	return 1
+}
+func f = (ref H h, out int ! E) {
+	var x = mv h.b
+	const k = m(1)!
+	h.b = Box(1)
+	return k
+}
+pub func main = () {
+	var g = H(Box(5))
+	const _ = f(ref g)
+	Console.write_line("\{g.b}")
+}

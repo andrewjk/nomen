@@ -95,6 +95,8 @@ pub func check_flow = (int inst, int body) {
 	const name = d_name.at(fi_decl.at(inst))
 	const owner = fi_owner.at(inst)
 	fills_self = false
+	in_closure = 0
+	takes_from_ref = false
 	ends_self = name == K_destroy && owner != 0
 	if name == K_init && owner != 0 && ty_kind.at(owner) == TK_STRUCT {
 		fills_self = true
@@ -115,6 +117,7 @@ var ends_self = false
 
 /** `#init` has to have set every field by here. **/
 func check_made_all = (int n) {
+	check_refilled(n)
 	if !fills_self || !is_alive {
 		return
 	}
@@ -848,25 +851,93 @@ func move_place = (int n) {
 	if !owns(n_type.at(i)) && !has_mv_word(n_type.at(i)) {
 		return
 	}
-	if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL {
-		const local = n_d.at(i)
-		const flags = l_flags.at(local)
-		if (flags & LF_PARAM) != 0 && (flags & (LF_TAKEN | LF_REF)) == 0 {
-			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' is only borrowed here, so it can't be moved: declare the parameter with 'mv', or use '.copy()'")
-		}
-		if (flags & LF_PARAM) == 0 && first_edge.at(local) != 0 && !has_view(l_type.at(local)) && l_name.at(local) != 0 && l_name.at(local) != caught {
-			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' is borrowed from something that still owns it, so it can't be moved: use '.copy()'")
-		}
-		change(local, 0, false)
-		set_bits(n_d.at(i), now_.at(n_d.at(i)) | V_MOVED)
+	if is_new(i) || n_kind.at(i) == N_STR || n_kind.at(i) == N_NULL || n_kind.at(i) == N_LAMBDA {
 		return
 	}
-	if n_kind.at(i) == N_FIELD && n_kind.at(n_a.at(i)) == N_NAME && n_x.at(n_a.at(i)) == R_LOCAL {
-		change(n_d.at(n_a.at(i)), n_b.at(i), false)
-		set_bits(field_mark(n_d.at(n_a.at(i)), n_b.at(i)), V_MOVED)
+	if !owns(n_type.at(i)) {
+		// (It is only copied: nothing is missing after it.)
+		if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL {
+			change(n_d.at(i), 0, false)
+			set_bits(n_d.at(i), now_.at(n_d.at(i)) | V_MOVED)
+		}
 		return
 	}
-	change_place(i, 0)
+	const is_field = n_kind.at(i) == N_FIELD
+	const root = if is_field -> n_a.at(i) else -> i
+	if n_kind.at(root) != N_NAME || n_x.at(root) != R_LOCAL {
+		if n_kind.at(root) != N_NAME || (n_x.at(root) == R_GLOBAL && (is_field || !is_fine_empty(n_type.at(i)) || rule_of(d_first.at(n_d.at(root))) != 0)) {
+			report(n_tok.at(n), "This can't be moved out of what holds it, which would be left without it: use 'mv … swap …', or '.copy()'")
+		}
+		change_place(i, 0)
+		return
+	}
+	const local = n_d.at(root)
+	const flags = l_flags.at(local)
+	const name = name_text(l_name.at(local)).copy()
+	switch {
+		case in_closure > 0 && lists_has(in_closure, local) {
+			report(n_tok.at(n), "A closure may run more than once, so it can't give '\{name}' away: use '.copy()', or give it to the closure as a parameter")
+		}
+		case (flags & LF_PARAM) != 0 && (flags & (LF_TAKEN | LF_REF)) == 0 && l_name.at(local) != 0 {
+			report(n_tok.at(n), "'\{name}' is only borrowed here, so it can't be moved: declare the parameter with 'mv', or use '.copy()'")
+		}
+		case (flags & LF_PARAM) == 0 && l_word.at(local) == K_ref {
+			report(n_tok.at(n), "'\{name}' is only a name for something else, so it can't be moved: use 'mv … swap …', or '.copy()'")
+		}
+		case (flags & LF_PARAM) == 0 && first_edge.at(local) != 0 && !has_view(l_type.at(local)) && l_name.at(local) != 0 && l_name.at(local) != caught {
+			report(n_tok.at(n), "'\{name}' is borrowed from something that still owns it, so it can't be moved: use '.copy()'")
+		}
+		case _ {}
+	}
+	takes_from_ref = takes_from_ref || (flags & LF_REF) != 0
+	if is_field {
+		change(local, n_b.at(i), false)
+		set_bits(field_mark(local, n_b.at(i)), V_MOVED)
+		return
+	}
+	change(local, 0, false)
+	set_bits(local, now_.at(local) | V_MOVED)
+}
+
+/** Whether what is left of a value after a move is one too: text, an array or a collection is empty then. **/
+func is_fine_empty = (int type_, out bool) {
+	return type_ == TY_STRING || is_array(type_) || is_nullable(type_) || is_list_of(type_, K_List) || is_list_of(type_, K_Map) || is_list_of(type_, K_Set)
+}
+
+func is_list_of = (int type_, int name, out bool) => ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == name && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
+
+/** What the closure that is being gone over has taken, as a list, or 0. **/
+var in_closure = 0
+/** Something was moved out of a `ref` parameter. **/
+var takes_from_ref = false
+
+func lists_has = (int list, int what, out bool) {
+	var i = 0
+	while i < lists.at(list); i += 1 {
+		if lists.at(list + 1 + i) == what {
+			return true
+		}
+	}
+	return false
+}
+
+/** What a `ref` parameter lends has to be whole again by here. **/
+func check_refilled = (int n) {
+	if !takes_from_ref || !is_alive {
+		return
+	}
+	var i = 0
+	while i < l_name.length; i += 1 {
+		if (l_flags.at(i) & LF_REF) != 0 && (now_.at(i) & V_MOVED) != 0 && l_type.at(i) != TY_STRING {
+			report(n_tok.at(n), "'\{name_text(l_name.at(i))}' was moved away, but whoever lent it still needs it: give it a new value first, or use 'mv … swap …'")
+		}
+	}
+	i = 0
+	while i < mf_local.length; i += 1 {
+		if (l_flags.at(mf_local.at(i)) & LF_REF) != 0 && (now_.at(l_name.length + i) & V_MOVED) != 0 {
+			report(n_tok.at(n), "'\{name_text(l_name.at(mf_local.at(i)))}.\{name_text(mf_field.at(i))}' was moved away, but whoever lent it still needs it: give it a new value first, or use 'mv … swap …'")
+		}
+	}
 }
 
 // ---- The walk
@@ -1713,7 +1784,10 @@ func walk_lambda = (int n) {
 	const was_level = task_level
 	task_mark = -1
 	task_level = -1
+	const was_closure = in_closure
+	in_closure = if in_spawn -> 0 else -> list
 	walk_body(n_b.at(n), n_c.at(n), n_x.at(n) != 0)
+	in_closure = was_closure
 	undo(from)
 	task_mark = was_mark
 	task_level = was_level
@@ -1786,7 +1860,11 @@ func walk = (int n) {
 		case N_ASYNC {
 			walk_async(n)
 		}
-		case N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_LET {
+		case N_TRY {
+			walk(n_a.at(n))
+			check_refilled(n)
+		}
+		case N_NOT, N_NEG, N_CAST, N_IN, N_ZEROS, N_LET {
 			walk(n_a.at(n))
 		}
 		case N_BINARY, N_INDEX {

@@ -1020,8 +1020,12 @@ func place_at = (int n, out int) {
 			}
 			return if how == AS_NUMBER || how == AS_TRAIT || how == AS_TAG || how == AS_FAIL -> 0 else -> value_place(n_a.at(n))
 		}
-		case N_IN, N_MV {
+		case N_IN {
 			return value_place(n_a.at(n))
+		}
+		case N_MV {
+			// (One that was taken from a global has a place of its own.)
+			return if n < n_place.length && n_place.at(n) != 0 -> n_place.at(n) else -> value_place(n_a.at(n))
 		}
 		case N_CALL {
 			return item_place(n)
@@ -2080,7 +2084,13 @@ func look = (int n) {
 			look(n_a.at(n))
 			look(n_b.at(n))
 		}
-		case N_MV, N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_LET, N_AS, N_RETURN, N_PANIC, N_ASYNC {
+		case N_MV {
+			look(n_a.at(n))
+			if n_kind.at(n_a.at(n)) == N_NAME && n_x.at(n_a.at(n)) == R_GLOBAL && owns(n_type.at(n)) {
+				note_change(old_place(n_a.at(n)), CH_SET)
+			}
+		}
+		case N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_LET, N_AS, N_RETURN, N_PANIC, N_ASYNC {
 			look(n_a.at(n))
 		}
 		case N_IF {
@@ -3345,7 +3355,19 @@ func go_node = (int n, out int) {
 			return go_call(n)
 		}
 		case N_MV {
-			const sum = value_of_node(n_a.at(n))
+			const inner = n_a.at(n)
+			const sum = value_of_node(inner)
+			if is_going && n_kind.at(inner) == N_NAME && n_x.at(inner) == R_GLOBAL && owns(type_) {
+				// (It is empty after that.)
+				const place = value_place(inner)
+				if place != 0 {
+					const made = new_root(type_, false)
+					n_place.fill_to(n + 1)
+					n_place.set(n, made)
+					copy_known(place, made)
+					forget_value(place)
+				}
+			}
 			return sum
 		}
 		case N_SWAP {

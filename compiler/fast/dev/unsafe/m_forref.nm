@@ -1,0 +1,8 @@
+import System
+mv struct H { mv Box<int> b }
+pub func main = () {
+	var xs = List<H>()
+	xs.push(H(Box(5)))
+	for ref h of xs { var x = mv h }
+	for h of xs { Console.write_line("\{h.b}") }
+}
