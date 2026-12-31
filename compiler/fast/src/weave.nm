@@ -23,17 +23,16 @@ const HD_LABELS = 4
 const HD_FIXES = 5
 const HD_CALLS = 6
 const HD_REFS = 7
-const HD_SITES = 8
-const HD_COLD = 9
-const HD_SPOTS = 10
-const HD_INST = 11
-const HD_EXIT = 12
-const HD_FRAME = 13
-const HD_HAS_CALLS = 14
+const HD_COLD = 8
+const HD_SPOTS = 9
+const HD_INST = 10
+const HD_EXIT = 11
+const HD_FRAME = 12
+const HD_HAS_CALLS = 13
 /** For a small function: the registers for its arguments (nine), then for its results (two). For others: how many
  instructions take the arguments. **/
-const HD_ARGS = 15
-const HD_SIZE = 16
+const HD_ARGS = 14
+const HD_SIZE = 15
 
 /** How far each function is: 0 for unknown. **/
 var ir_state = Vec()
@@ -107,8 +106,7 @@ func save_code = (ref Pool pool, int inst) {
 	pool.head.push(fix_at.length)
 	pool.head.push(call_at.length - first_call)
 	pool.head.push(ref_at.length - first_ref)
-	pool.head.push((sites.length - first_site) / 2)
-	pool.head.push(cold.length / 4)
+	pool.head.push(cold.length / 3)
 	pool.head.push(spots.length / 3)
 	pool.head.push(inst)
 	pool.head.push(fn_exit)
@@ -149,10 +147,6 @@ func save_code = (ref Pool pool, int inst) {
 		pool.rest.push(ref_kind.at(i))
 		pool.rest.push(ref_value.at(i))
 	}
-	i = first_site
-	while i < sites.length; i += 1 {
-		pool.rest.push(sites.at(i))
-	}
 	i = 0
 	while i < cold.length; i += 1 {
 		pool.rest.push(cold.at(i))
@@ -166,7 +160,6 @@ func save_code = (ref Pool pool, int inst) {
 	ref_at.cut(first_ref)
 	ref_kind.cut(first_ref)
 	ref_value.cut(first_ref)
-	sites.cut(first_site)
 	start_code()
 }
 
@@ -280,7 +273,7 @@ func cut_last = () {
 // ---- Taking out again
 
 /** Add the instructions of a kept function, whose registers and labels start at these numbers. **/
-func copy_kept = (int h, int regs, int labels, int tok) {
+func copy_kept = (int h, int regs, int labels) {
 	const at = here()
 	const from = kept.head.at(h + HD_INS)
 	const count = kept.head.at(h + HD_COUNT)
@@ -334,26 +327,14 @@ func copy_kept = (int h, int regs, int labels, int tok) {
 		ref_value.push(kept.rest.at(r + 2))
 		r += 3
 	}
-	i = kept.head.at(h + HD_SITES)
-	while i > 0; i -= 1 {
-		sites.push(at + kept.rest.at(r))
-		sites.push(kept.rest.at(r + 1))
-		r += 2
-	}
 	i = kept.head.at(h + HD_COLD)
 	while i > 0; i -= 1 {
-		const what = kept.rest.at(r + 1)
-		const is_ours = tok >= 0 && (what == FAIL_ARGUMENT || what == FAIL_FIELD)
 		cold.push(labels + kept.rest.at(r))
-		cold.push(if is_ours -> what | HERE else -> what)
+		cold.push(kept.rest.at(r + 1))
 		cold.push(kept.rest.at(r + 2))
-		cold.push(if is_ours -> tok else -> kept.rest.at(r + 3))
-		r += 4
+		r += 3
 	}
 }
-
-/** Says that the token of a check is where the function was called. **/
-pub const HERE = 256
 
 inline func moved_reg = (int reg, int by, out int) => if reg >= FIRST_V -> reg + by else -> reg
 
@@ -372,7 +353,7 @@ pub func take_kept = (int inst) {
 		put_ins(0, D_DEF | IS_MOVE, base + i, i, -1)
 	}
 	put_ins(0, D_DEF | IS_MOVE, base + 8, X8, -1)
-	copy_kept(h, 0, 0, -1)
+	copy_kept(h, 0, 0)
 	if (is_scalar(fn_result) && fn_result != TY_VOID) || (fn_lends && !is_nullable(fn_result)) {
 		put_ins(0, D_DEF | IS_MOVE, 0, base + 9, -1)
 	}
@@ -402,9 +383,8 @@ func weave = (int h, out int) {
 	const fixes = pending.head.at(h + HD_FIXES)
 	const r_calls = r_fixes + fixes * 2
 	const r_refs = r_calls + pending.head.at(h + HD_CALLS) * 2
-	const r_sites = r_refs + pending.head.at(h + HD_REFS) * 3
-	const r_cold = r_sites + pending.head.at(h + HD_SITES) * 2
-	const r_spots = r_cold + pending.head.at(h + HD_COLD) * 4
+	const r_cold = r_refs + pending.head.at(h + HD_REFS) * 3
+	const r_spots = r_cold + pending.head.at(h + HD_COLD) * 3
 	var i = 0
 	while i < pending.head.at(h + HD_REGS); i += 1 {
 		v_float.push(pending.rest.at(r_labels - pending.head.at(h + HD_REGS) + i))
@@ -463,7 +443,7 @@ func weave = (int h, out int) {
 					}
 				}
 				is_copied.set(i, 1)
-				copy_kept(k, regs, lab_pos.length, site_token(r_sites, r_cold, i + 1, inst))
+				copy_kept(k, regs, lab_pos.length)
 				res = args_ + 9
 				has0 = true
 				has1 = true
@@ -535,17 +515,10 @@ func weave = (int h, out int) {
 		}
 	}
 	i = r_refs
-	while i < r_sites; i += 3 {
+	while i < r_cold; i += 3 {
 		ref_at.push(new_at.at(pending.rest.at(i)))
 		ref_kind.push(pending.rest.at(i + 1))
 		ref_value.push(pending.rest.at(i + 2))
-	}
-	i = r_sites
-	while i < r_cold; i += 2 {
-		if is_copied.at(pending.rest.at(i) - 1) == 0 {
-			sites.push(new_at.at(pending.rest.at(i) - 1) + 1)
-			sites.push(pending.rest.at(i + 1))
-		}
 	}
 	i = r_cold
 	while i < r_spots; i += 1 {
@@ -559,19 +532,6 @@ func weave = (int h, out int) {
 	pending.rest.cut(pending.head.at(h + HD_REST))
 	pending.head.cut(h)
 	return inst
-}
-
-/** The token of the call that returns to `at`. **/
-func site_token = (int from, int to, int at, int inst, out int) {
-	if checks(inst) {
-		var i = from
-		while i < to; i += 2 {
-			if pending.rest.at(i) == at {
-				return pending.rest.at(i + 1)
-			}
-		}
-	}
-	return -1
 }
 
 /** Whether to put a small function in here. **/

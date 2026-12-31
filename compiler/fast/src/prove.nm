@@ -15,6 +15,7 @@ pub var rule_count = 0
 pub var turns_gone = 0
 pub var loop_count = 0
 pub var impossible_count = 0
+pub var gone_count = 0
 
 /** Whether the function being checked has anything to prove. **/
 pub var has_rules_to_prove = false
@@ -51,7 +52,7 @@ var wrong_text = List<string>()
 /** For each effect of this function: what its number was at the start. **/
 var effect_was = Vec()
 
-pub func check_proofs = (int inst, int body) {
+func start_proofs = () {
 	clear_facts()
 	clear_known()
 	clear_products()
@@ -75,6 +76,512 @@ pub func check_proofs = (int inst, int body) {
 	is_live.cut(0)
 	is_live.fill_to(l_name.length)
 	is_going = true
+}
+
+func say_all = () {
+	var i = 0
+	while i < wrong_tok.length; i += 1 {
+		if only_lists {
+			unproven_count += 1
+			Console.write_line("Unproven \{position_text(wrong_tok.at(i))}: \{wrong_text.at_or_panic(i)}")
+			continue
+		}
+		error_tok(wrong_tok.at(i), wrong_text.at_or_panic(i))
+	}
+}
+
+/** A trait's method says less of what it is given than the type's own: calls through the trait wouldn't be checked. **/
+pub func check_stricter = (int mine, int theirs, int trait_) {
+	if !has_rules(mine) || (d_flags.at(fi_decl.at(mine)) & DF_LIBRARY) != 0 || fi_count.at(mine) != fi_count.at(theirs) {
+		return
+	}
+	start_proofs()
+	now_inst = mine
+	const from = fi_params.at(mine)
+	const other = fi_params.at(theirs)
+	const count = fi_count.at(mine)
+	const values = pl_parent.length
+	var i = 0
+	while i < count; i += 1 {
+		const made = new_root(p_type.at(from + i), false)
+	}
+	const had = start_env()
+	i = 0
+	while i < count; i += 1 {
+		name_value(p_name.at(other + i), -1, read_number(values + i), values + i)
+	}
+	i = 0
+	while i < count; i += 1 {
+		const rule = rule_of_param(theirs, i)
+		if rule > 0 {
+			assume_rule(rule, true)
+		}
+	}
+	end_env(had)
+	const had_ = start_env()
+	i = 0
+	while i < count; i += 1 {
+		name_value(p_name.at(from + i), -1, read_number(values + i), values + i)
+	}
+	i = 0
+	while i < count; i += 1 {
+		const rule = rule_of_param(mine, i)
+		if rule > 0 && !rule_holds(rule, true) && !((d_flags.at(trait_) & DF_LIBRARY) != 0 && open_name(trait_, fi_decl.at(theirs)) > 0) {
+			error_tok(d_tok.at(fi_decl.at(mine)), "'\{name_text(d_name.at(fi_decl.at(mine)))}' constrains '\{name_text(p_name.at(from + i))}' (\{rule_source(p_rule.at(from + i))}), but the trait '\{name_text(d_name.at(trait_))}' doesn't, so a call through the trait wouldn't be checked: add the constraint to the trait's method, or handle every value here")
+			break
+		}
+	}
+	end_env(had_)
+}
+
+/** The fields of a trait and of a type that has it have the same rules: either can be read and set through the other. **/
+pub func check_field_rules = (int type_, int trait_type) {
+	lay_out(trait_type)
+	var i = 0
+	while i < ty_count.at(trait_type); i += 1 {
+		const theirs = f_decl.at(ty_first.at(trait_type) + i)
+		const name = f_name.at(ty_first.at(trait_type) + i)
+		const found = find_field(type_, name)
+		if found == 0 {
+			continue
+		}
+		const mine = f_decl.at(found)
+		if rule_of(mine) == rule_of(theirs) || (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
+			continue
+		}
+		const trait_name = name_text(d_name.at(ty_a.at(trait_type)))
+		error_tok(d_tok.at(ty_a.at(type_)), if rule_of(mine) != 0 -> "'\{name_text(name)}' has a constraint that trait '\{trait_name}' doesn't declare, so a write through the trait could break it: give the trait's '\{name_text(name)}' the same constraint" else -> "Trait '\{trait_name}' declares a constraint on '\{name_text(name)}' that '\{name_text(d_name.at(ty_a.at(type_)))}' doesn't, so a read through the trait couldn't rely on it: give '\{name_text(name)}' the same constraint")
+	}
+}
+
+/** Check that the values that a struct's fields start with keep the rules on them. **/
+pub func check_defaults = (int type_) {
+	if !is_ruled(type_) {
+		return
+	}
+	start_proofs()
+	now_inst = 0
+	is_doubted = true
+	const object = new_root(type_, false)
+	const from = ty_first.at(type_)
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const field = f_decl.at(from + i)
+		if fd_value.at(field) < 0 {
+			continue
+		}
+		const value = default_node(fd_value.at(field), type_context(type_), f_type.at(from + i))
+		const sum = value_of_node(value)
+		const place = part_place(object, f_name.at(from + i), f_type.at(from + i))
+		put_value(place, value)
+	}
+	i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const rule = rule_of_field(from + i, type_)
+		if rule <= 0 || fd_value.at(f_decl.at(from + i)) < 0 || n_kind_of_default(from + i) == T_NAME {
+			continue
+		}
+		const had = start_env()
+		name_value(K_self, -1, 0, object)
+		if needs_others(rule, type_, from + i) || rule_holds(rule, true) {
+			end_env(had)
+			continue
+		}
+		say_unproven(fd_value.at(f_decl.at(from + i)), "Constraint", f_name.at(from + i), rule, rule_holds(rule, false))
+		end_env(had)
+	}
+	is_doubted = false
+	say_all()
+}
+
+func n_kind_of_default = (int field, out int) {
+	const at = fd_value.at(f_decl.at(field))
+	return if kind_of(at) == T_NAME && value_of(at) == K_null -> T_NAME else -> 0
+}
+
+/** Whether a rule on a field says something of others that don't have a value yet. **/
+func needs_others = (int rule, int type_, int field, out bool) {
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const other = ty_first.at(type_) + i
+		if other != field && fd_value.at(f_decl.at(other)) < 0 && rule_names(rule, f_name.at(other)) {
+			return true
+		}
+	}
+	return false
+}
+
+/** Whether a number in a value only changes in a function that says so: a 'readonly' field of the program's own types or of a buffer, and how long an array is. **/
+func is_steady = (int owner, int name, out bool) {
+	if is_array(owner) {
+		return name == K_length
+	}
+	if ty_kind.at(owner) != TK_STRUCT || name <= 0 {
+		return false
+	}
+	const field = find_field(owner, name)
+	if field == 0 || f_decl.at(field) <= 0 || !is_counted(f_type.at(field)) {
+		return false
+	}
+	const flags = fd_flags.at(f_decl.at(field))
+	if (flags & DF_CONST) != 0 {
+		return true
+	}
+	const decl = ty_a.at(owner)
+	return (flags & DF_READONLY) != 0 && ((d_flags.at(decl) & DF_LIBRARY) == 0 || name_text(d_name.at(decl)) == "Buffer" || name_text(d_name.at(decl)) == "HandleBuffer")
+}
+
+/** Those of what the function was given by 'ref', and what each was at the start. **/
+var steady_place = Vec()
+var steady_was = Vec()
+
+func note_steady = (int inst) {
+	const params = fi_params.at(inst)
+	var k = 0
+	while k < fi_count.at(inst); k += 1 {
+		if p_how.at(params + k) != BY_REF || (p_name.at(params + k) == K_self && raw_self != 0) || (k == 0 && d_name.at(fi_decl.at(inst)) == K_init) {
+			continue
+		}
+		const type_ = p_type.at(params + k)
+		const object = local_place(k)
+		if is_array(type_) {
+			note_steady_place(part_place(object, K_length, TY_INT))
+			continue
+		}
+		if ty_kind.at(type_) != TK_STRUCT || is_trait(type_) {
+			continue
+		}
+		lay_out(type_)
+		var i = 0
+		while i < ty_count.at(type_); i += 1 {
+			const at = ty_first.at(type_) + i
+			if is_steady(type_, f_name.at(at)) {
+				note_steady_place(part_place(object, f_name.at(at), f_type.at(at)))
+			}
+		}
+	}
+}
+
+func note_steady_place = (int place) {
+	steady_place.push(place)
+	steady_was.push(read_number(place))
+}
+
+func check_steady = (int tok) {
+	var i = 0
+	while i < steady_place.length; i += 1 {
+		const place = steady_place.at(i)
+		const sum = read_number(place)
+		if !same_sum(sum, steady_was.at(i)) && !is_effect(place) && !is_impossible && !compare_holds(T_EQ, sum, steady_was.at(i), true) {
+			say_wrong(tok, "'\{name_text(d_name.at(fi_decl.at(now_inst)))}' changes '\{place_text(place)}', which callers take to stay as it is: say how it changes after 'out:'")
+		}
+	}
+}
+
+func place_text = (int place, out string) => "\{name_text(p_name.at(fi_params.at(now_inst) + param_of(pl_parent.at(place))))}.\{name_text(pl_name.at(place))}"
+
+func param_of = (int place, out int) {
+	var i = 0
+	while i < fi_count.at(now_inst) - 1 && local_place(i) != place; i += 1 {}
+	return i
+}
+
+/** Whether changing a field frees or moves what borrows of it show: only such fields have to be in the set. **/
+func can_displace = (int type_, out bool) => owns(type_) || has_view(type_)
+
+func any_displaces = (int type_, out bool) {
+	if ty_kind.at(type_) != TK_STRUCT || is_trait(type_) {
+		return true
+	}
+	lay_out(type_)
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		if can_displace(f_type.at(ty_first.at(type_) + i)) {
+			return true
+		}
+	}
+	return false
+}
+
+/** What a node changes of `self`: a field's name, -1 for all of it, or 0 for nothing. **/
+func self_field = (int n, out int) {
+	var i = n
+	var name = -1
+	while n_kind.at(i) != N_NAME {
+		switch {
+			case n_kind.at(i) == N_FIELD {
+				name = n_b.at(i)
+				i = n_a.at(i)
+			}
+			case n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV || n_kind.at(i) == N_INDEX {
+				i = n_a.at(i)
+			}
+			case n_kind.at(i) == N_CALL && n_c.at(i) > 0 && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && fi_lends.at(n_d.at(i)) != 0 && args.at(n_b.at(i)) >= 0 {
+				i = args.at(n_b.at(i))
+			}
+			case _ {
+				return 0
+			}
+		}
+	}
+	return if n_x.at(i) == R_LOCAL && n_d.at(i) == 0 -> name else -> 0
+}
+
+/** The function says which fields of `self` it changes: this has to be one (or all of `fields`, the set of a function that is called). **/
+func check_field_set = (int n, int fields) {
+	const params = fi_params.at(now_inst)
+	if fi_count.at(now_inst) == 0 || p_fields.at(params) == 0 {
+		return
+	}
+	const own = p_fields.at(params)
+	const name = self_field(n)
+	if name == 0 || (name > 0 && in_set(own, name)) {
+		return
+	}
+	const owner = p_type.at(params)
+	if name > 0 {
+		const field = if ty_kind.at(owner) == TK_STRUCT -> find_field(owner, name) else -> 0
+		if field != 0 && !can_displace(f_type.at(field)) {
+			return
+		}
+	}
+	if name < 0 && !any_displaces(owner) {
+		return
+	}
+	if name < 0 && fields != 0 {
+		var i = fields + 1
+		var all = true
+		while i < value_of(fields); i += 1 {
+			all = all && (kind_of(i) != T_NAME || in_set(own, value_of(i)))
+		}
+		if all {
+			return
+		}
+	}
+	say_wrong(n_tok.at(n), "'\{name_text(d_name.at(fi_decl.at(now_inst)))}' says which fields it changes, and '\{if name > 0 -> "self.\{name_text(name)}" else -> "self".copy()}' isn't one: add it after 'ref self', or take the list away")
+}
+
+func in_set = (int fields, int name, out bool) {
+	var i = fields + 1
+	while i < value_of(fields); i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- What there is to prove
+
+/** For each function: 1 if nothing has to be shown to call it, 2 if something has. **/
+var call_needs = Vec()
+
+func needs_at_call = (int inst, out bool) {
+	call_needs.fill_to(inst + 1)
+	if call_needs.at(inst) == 0 {
+		var needs = has_rules(inst)
+		const from = fi_params.at(inst)
+		var i = 0
+		while i < fi_count.at(inst) && !needs; i += 1 {
+			needs = has_size(p_dims.at(from + i))
+		}
+		call_needs.set(inst, if needs -> 2 else -> 1)
+	}
+	return call_needs.at(inst) == 2
+}
+
+/** `[3]`, and not only `[]`. **/
+func has_size = (int dims, out bool) {
+	var i = dims
+	while i != 0; i = inner_dims(i) {
+		if value_of(i) != i + 1 {
+			return true
+		}
+	}
+	return false
+}
+
+/** For each type: 1 if nothing has to be shown to make one, 2 if something has. **/
+var make_needs = Vec()
+
+func needs_to_make = (int type_, out bool) {
+	if ty_kind.at(type_) != TK_STRUCT {
+		return false
+	}
+	make_needs.fill_to(type_ + 1)
+	if make_needs.at(type_) == 0 {
+		var needs = is_ruled(type_)
+		lay_out(type_)
+		var i = ty_first.at(type_)
+		while i < ty_first.at(type_) + ty_count.at(type_) && !needs; i += 1 {
+			needs = i < f_dims.length && has_size(f_dims.at(i))
+		}
+		make_needs.set(type_, if needs -> 2 else -> 1)
+	}
+	return make_needs.at(type_) == 2
+}
+
+/** Whether changing this could break a rule on it or on what it is in, or a length that a type says. **/
+func needs_to_change = (int n, out bool) {
+	var i = n
+	while i >= 0 {
+		match n_kind.at(i) {
+			case N_NAME {
+				return n_x.at(i) == R_GLOBAL && (rule_of(d_first.at(n_d.at(i))) != 0 || is_array(not_null(n_type.at(i))))
+			}
+			case N_FIELD {
+				if needs_to_make(not_null(n_type.at(n_a.at(i)))) {
+					return true
+				}
+				i = n_a.at(i)
+			}
+			case N_INDEX, N_AS, N_IN, N_LET, N_MV {
+				i = n_a.at(i)
+			}
+			case N_CALL {
+				i = if n_c.at(i) > 0 -> args.at(n_b.at(i)) else -> -1
+			}
+			case _ {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+/** Whether a function says something of itself that has to be so when it ends. **/
+func needs_at_end = (int inst, out bool) {
+	read_out(inst)
+	if eff_count.at(inst) > 0 || out_read.at(inst) > 0 || (inst < fi_dims.length && has_size(fi_dims.at(inst))) {
+		return true
+	}
+	const from = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		if p_how.at(from + i) == BY_REF && (p_fields.at(from + i) != 0 || p_rule.at(from + i) != 0 || is_array(p_type.at(from + i)) || has_steady(p_type.at(from + i)) || (i == 0 && d_name.at(fi_decl.at(inst)) == K_init && is_ruled(p_type.at(from + i)))) {
+			return true
+		}
+	}
+	return false
+}
+
+/** For each type: 1 if no field of it is steady, 2 if one is. **/
+var steady_types = Vec()
+
+func has_steady = (int type_, out bool) {
+	if ty_kind.at(type_) != TK_STRUCT || is_trait(type_) {
+		return false
+	}
+	steady_types.fill_to(type_ + 1)
+	if steady_types.at(type_) == 0 {
+		var has = false
+		lay_out(type_)
+		var i = 0
+		while i < ty_count.at(type_) && !has; i += 1 {
+			has = is_steady(type_, f_name.at(ty_first.at(type_) + i))
+		}
+		steady_types.set(type_, if has -> 2 else -> 1)
+	}
+	return steady_types.at(type_) == 2
+}
+
+/** Whether there is anything to prove in the function that was checked: only then does it have to be gone over. **/
+func needs_proof = (int inst, out bool) {
+	if has_rules_to_prove || (inst != 0 && needs_at_end(inst)) {
+		return true
+	}
+	var i = 0
+	while i < n_kind.length; i += 1 {
+		const needs = match n_kind.at(i) {
+			case N_CALL -> call_needs_proof(i)
+			case N_BINARY, N_ASSIGN -> (n_x.at(i) == T_SLASH || n_x.at(i) == T_PERCENT) && !(n_kind.at(n_b.at(i)) == N_INT && n_v.at(n_b.at(i)) != 0) && !is_float(not_null(n_type.at(n_a.at(i)))) || n_kind.at(i) == N_ASSIGN && needs_to_change(n_a.at(i))
+			case N_INDEX -> has_length(not_null(n_type.at(n_a.at(i))))
+			case N_SWAP -> needs_to_change(n_a.at(i))
+			case N_DECL -> n_type.at(i) > 0 && is_array(not_null(n_type.at(i))) && has_size(dims_before(n_tok.at(i)))
+			case _ -> false
+		}
+		if needs {
+			if tells_why {
+				Console.write_line("WHY \{n_kind.at(i)} \{position_text(n_tok.at(i))}")
+			}
+			return true
+		}
+	}
+	return false
+}
+pub var tells_why = false
+
+func call_needs_proof = (int n, out bool) {
+	const how = n_x.at(n)
+	if how == C_FUNC || how == C_TRAIT || how == C_INIT {
+		const inst = n_d.at(n)
+		if inst != 0 && needs_at_call(inst) {
+			return true
+		}
+	}
+	if how == C_MAKE || how == C_INIT {
+		// (A type of the library keeps its own rules.)
+		const type_ = not_null(n_type.at(n))
+		if needs_to_make(type_) && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 {
+			return true
+		}
+	}
+	if how != C_FUNC && how != C_TRAIT && how != C_VALUE && how != C_INIT {
+		return false
+	}
+	var i = 0
+	while i < n_c.at(n); i += 1 {
+		const arg = args.at(n_b.at(n) + i)
+		if arg < 0 {
+			continue
+		}
+		const is_ref = if how == C_VALUE -> true else -> n_d.at(n) != 0 && p_how.at(fi_params.at(n_d.at(n)) + i) == BY_REF
+		if is_ref && needs_to_change(arg) {
+			return true
+		}
+	}
+	return false
+}
+
+pub var goes_over_all = false
+
+/** Check what a global starts with. **/
+pub func check_global_proofs = (int decl, int value) {
+	const rule = rule_of_global(decl)
+	const dims = dims_before(d_tok.at(decl))
+	if !goes_over_all && rule <= 0 && !has_size(dims) && !needs_proof(0) {
+		return
+	}
+	has_rules_to_prove = false
+	start_proofs()
+	now_inst = 0
+	names_params = false
+	returns_rule = false
+	const sum = value_of_node(value)
+	if is_going && dims != 0 {
+		check_dims(dims, cx, value)
+	}
+	if is_going && rule > 0 && n_kind.at(value) != N_NULL {
+		const had = start_env()
+		name_value(d_name.at(decl), -1, sum, if is_counted(n_type.at(value)) -> 0 else -> value_place(value))
+		is_doubted = true
+		if !rule_holds(rule, true) {
+			say_unproven(n_tok.at(value), "Constraint", d_name.at(decl), rule, rule_holds(rule, false))
+		}
+		is_doubted = false
+		end_env(had)
+	}
+	say_all()
+}
+
+pub func check_proofs = (int inst, int body) {
+	if !goes_over_all && !needs_proof(inst) {
+		has_rules_to_prove = false
+		return
+	}
+	has_rules_to_prove = false
+	gone_count += 1
+	start_proofs()
 	now_inst = inst
 	returns_rule = true
 	const owner = fi_owner.at(inst)
@@ -114,19 +621,14 @@ pub func check_proofs = (int inst, int body) {
 		effect_was.push(rule_sum(effects_.at(eff_from.at(inst) + i * 4)))
 	}
 	names_params = false
+	steady_place.cut(0)
+	steady_was.cut(0)
+	note_steady(inst)
 	const nothing = value_of_node(body)
 	if is_going {
 		check_leaving(n_tok.at(body))
 	}
-	i = 0
-	while i < wrong_tok.length; i += 1 {
-		if only_lists {
-			unproven_count += 1
-			Console.write_line("Unproven \{position_text(wrong_tok.at(i))}: \{wrong_text.at_or_panic(i)}")
-			continue
-		}
-		error_tok(wrong_tok.at(i), wrong_text.at_or_panic(i))
-	}
+	say_all()
 }
 
 var returns_rule = true
@@ -804,6 +1306,9 @@ func copy_known = (int from, int to) {
 
 /** Give a place the value of a node that was gone over. **/
 func put_value = (int place, int n) {
+	if pl_dims.at(place) != 0 {
+		check_dims(pl_dims.at(place), pl_context.at(place), n)
+	}
 	if is_counted(pl_type.at(place)) {
 		var plain = n
 		while n_kind.at(plain) == N_AS && n_x.at(plain) == AS_SOME {
@@ -836,6 +1341,84 @@ func put_value = (int place, int n) {
 	is_fresh = true
 	copy_known(between, place)
 	is_fresh = was
+}
+
+/** The next `[3]` of an array type, or 0. **/
+func inner_dims = (int at, out int) {
+	const next = value_of(at) + 1
+	return if kind_of(next) == T_LBRACK && !begins(next) -> next else -> 0
+}
+
+func says_length = (int at, int context, out bool) {
+	var i = at
+	while i != 0; i = inner_dims(i) {
+		if fixed_length(i, context) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+/** A value for an `int[3]` has to have 3 items. **/
+func check_dims = (int at, int context, int n) {
+	var value = n
+	while n_kind.at(value) == N_AS && (n_x.at(value) == AS_SOME || n_x.at(value) == AS_OK) {
+		value = n_a.at(value)
+	}
+	if n_kind.at(value) == N_NULL || is_impossible || !is_array(not_null(n_type.at(value))) || !says_length(at, context) {
+		return
+	}
+	if value_place(value) == 0 {
+		make_place(value)
+	}
+	if !dims_fit(at, context, value_place(value)) {
+		say_wrong(n_tok.at(value), "This has to have the length that its type says (\{fixed_length(at, context)}), and that can't be shown")
+	}
+}
+
+func dims_fit = (int at, int context, int place, out bool) {
+	if place == 0 {
+		return false
+	}
+	const count = fixed_length(at, context)
+	if count >= 0 && !compare_holds(T_EQ, read_number(part_place(place, K_length, TY_INT)), fixed_sum(count), true) {
+		return false
+	}
+	const inner = inner_dims(at)
+	if inner == 0 || !says_length(inner, context) {
+		return true
+	}
+	// (Rows: what their own type says, or each of a few.)
+	const own = if pl_dims.at(place) != 0 -> inner_dims(pl_dims.at(place)) else -> 0
+	if own != 0 && same_dims(own, pl_context.at(place), inner, context) {
+		return true
+	}
+	if count < 0 || count > MOST_ROWS {
+		return false
+	}
+	var i = 0
+	while i < count; i += 1 {
+		if !dims_fit(inner, context, part_place(place, FIRST_ITEM - i, arg_of(not_null(pl_type.at(place)), 0))) {
+			return false
+		}
+	}
+	return true
+}
+
+const MOST_ROWS = 64
+
+func same_dims = (int a, int a_context, int b, int b_context, out bool) {
+	var i = a
+	var j = b
+	while i != 0 && j != 0 {
+		const wanted = fixed_length(j, b_context)
+		if wanted >= 0 && fixed_length(i, a_context) != wanted {
+			return false
+		}
+		i = inner_dims(i)
+		j = inner_dims(j)
+	}
+	return j == 0
 }
 
 func is_in_place = (int part, int whole, out bool) {
@@ -918,6 +1501,12 @@ func is_there = (int n, out bool) => n_kind.at(n) == N_AS && n_x.at(n) == AS_SOM
 func check_given = (int n, int inst, int first, int from) {
 	const params = fi_params.at(inst)
 	const count = fi_count.at(inst)
+	var k = from
+	while k < count; k += 1 {
+		if p_dims.at(params + k) != 0 && args.at(first + k) >= 0 {
+			check_dims(p_dims.at(params + k), fi_cx.at(inst), args.at(first + k))
+		}
+	}
 	var has_any = false
 	var i = 0
 	while i < count; i += 1 {
@@ -968,7 +1557,7 @@ func check_around = (int place, int tok) {
 			name_value(pl_name.at(place), -1, 0, place)
 			names_params = owner > 0
 			if !rule_holds(rule, true) {
-				say_unproven(tok, "Constraint", pl_name.at(place), rule, rule_holds(rule, false))
+				say_unproven(tok, "Constraint", if owner > 0 -> l_name.at(owner - 1) else -> d_name.at(0 - owner), rule, rule_holds(rule, false))
 			}
 			names_params = false
 			end_env(had)
@@ -978,7 +1567,7 @@ func check_around = (int place, int tok) {
 	while pl_parent.at(part) != 0 {
 		const object = pl_parent.at(part)
 		const type_ = not_null(pl_type.at(object))
-		if object != raw_self && is_ruled(type_) && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 {
+		if object != raw_self && is_ruled(type_) && (part == place || (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0) {
 			prove_fields(object, type_, pl_name.at(part), tok)
 		}
 		part = object
@@ -1017,6 +1606,7 @@ func check_leaving = (int tok) {
 			is_doubted = was
 		}
 	}
+	check_steady(tok)
 	names_params = true
 	var i = 0
 	while i < eff_count.at(now_inst); i += 1 {
@@ -1056,6 +1646,9 @@ func check_result = (int n) {
 			end_env(had)
 		}
 	}
+	if value >= 0 && now_inst < fi_dims.length && fi_dims.at(now_inst) != 0 {
+		check_dims(fi_dims.at(now_inst), fi_cx.at(now_inst), value)
+	}
 	check_leaving(n_tok.at(n))
 }
 
@@ -1078,42 +1671,34 @@ func change_given = (int n, int inst, int i, int first) {
 	const type_ = not_null(pl_type.at(place))
 	const from = kept_place.length
 	if fields != 0 {
-		var k = fields + 1
-		while k < value_of(fields); k += 1 {
-			if kind_of(k) == T_NAME {
-				const field = find_field(type_, value_of(k))
-				if field != 0 {
-					forget_value(part_place(place, value_of(k), f_type.at(field)))
-				}
-			}
-		}
+		// (What doesn't own anything may change without being in the set.)
 		var part = pl_child.at(place)
 		while part != 0; part = pl_next.at(part) {
-			if pl_name.at(part) < 0 {
+			const name_ = pl_name.at(part)
+			if !is_steady(type_, name_) && !(type_ == TY_STRING && name_ == K_length) && (name_ < 0 || in_set(fields, name_) || !can_displace(pl_type.at(part))) {
 				forget_value(part)
 			}
 		}
-	} else {
-		if type_ == TY_STRING && name == K_self {
-			// (Only its characters change.)
+		return
+	}
+	if inst != 0 {
+		if is_array(type_) || (type_ == TY_STRING && name == K_self) {
+			// (Of a text, only its characters change.)
 			kept_place.push(part_place(place, K_length, TY_INT))
 			kept_sum.push(read_number(kept_place.top()))
 		}
-		if ty_kind.at(type_) == TK_STRUCT && inst != 0 {
-			var part = pl_child.at(place)
-			while part != 0; part = pl_next.at(part) {
-				const field = find_field(type_, pl_name.at(part))
-				if field != 0 && f_decl.at(field) > 0 && (fd_flags.at(f_decl.at(field)) & (DF_CONST | DF_READONLY)) != 0 && is_counted(pl_type.at(part)) {
-					kept_place.push(part)
-					kept_sum.push(read_number(part))
-				}
+		var part = pl_child.at(place)
+		while part != 0 && !is_array(type_); part = pl_next.at(part) {
+			if is_steady(type_, pl_name.at(part)) {
+				kept_place.push(part)
+				kept_sum.push(read_number(part))
 			}
 		}
-		forget_value(place)
-		while kept_place.length > from {
-			const part = kept_place.pop()
-			set_number(part, kept_sum.pop())
-		}
+	}
+	forget_value(place)
+	while kept_place.length > from {
+		const kept_ = kept_place.pop()
+		set_number(kept_, kept_sum.pop())
 	}
 }
 
@@ -1238,6 +1823,7 @@ func after_call = (int n, int inst, int first, int from, out int) {
 func check_given_back = (int n, int inst, int i, int first) {
 	const arg = args.at(first + i)
 	const place = value_place(arg)
+	check_field_set(arg, p_fields.at(fi_params.at(inst) + i))
 	if place == 0 {
 		return
 	}
@@ -2341,6 +2927,7 @@ func go_assign = (int n) {
 	if place != 0 {
 		check_around(place, n_tok.at(n))
 	}
+	check_field_set(left, 0)
 }
 
 /** Whether the function says how a number changes: that is a count, which small steps never make too big. **/
@@ -2534,6 +3121,14 @@ func take_pattern = (int sum, int first) {
 	add_fact(from_fixed(high, sum))
 }
 
+/** The values that the arms of the matches around here have had. **/
+var not_these = Wide()
+
+/** Whether a pattern is one number, and only that. **/
+func is_one_value = (int pattern, out bool) {
+	return pattern >= 0 && n_next.at(pattern) < 0 && n_kind.at(pattern) == N_P_VALUE && n_x.at(pattern) != 1 && is_fixed(n_a.at(pattern)) && !is_float(n_type.at(n_a.at(pattern)))
+}
+
 func go_match = (int n, out int) {
 	const subject = n_a.at(n)
 	const sum = value_of_node(subject)
@@ -2544,9 +3139,17 @@ func go_match = (int n, out int) {
 	const counts = sum != 0 && is_counted(n_type.at(subject)) && !is_nullable(n_type.at(subject))
 	const base = arms.length
 	const start = facts_now()
+	const not_from = not_these.length
 	var i = n_b.at(n)
 	while i >= 0; i = n_next.at(i) {
 		const from = facts_now()
+		if counts && !is_one_value(n_a.at(i)) {
+			// (What it isn't, from the arms before. One value says all of that itself.)
+			var k = not_from
+			while k < not_these.length; k += 1 {
+				add_not_zero(add_fixed(sum, 0 - not_these.at(k)))
+			}
+		}
 		go_patterns(n_a.at(i))
 		if counts {
 			take_pattern(sum, n_a.at(i))
@@ -2567,11 +3170,12 @@ func go_match = (int n, out int) {
 			var each = pattern
 			while each >= 0; each = n_next.at(each) {
 				if n_kind.at(each) == N_P_VALUE && n_x.at(each) != 1 && is_fixed(n_a.at(each)) && !is_float(n_type.at(n_a.at(each))) {
-					add_not_zero(add_fixed(sum, 0 - n_v.at(n_a.at(each))))
+					not_these.push(n_v.at(n_a.at(each)))
 				}
 			}
 		}
 	}
+	not_these.cut(not_from)
 	undo_to(start)
 	join_ways(ref arms, base)
 	return arms_sum(n, to)

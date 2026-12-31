@@ -1,0 +1,3 @@
+import System
+func f = (int n, out int: out > 0) { return n }
+pub func main = () { Console.write("\{10 / f(0)}") }

@@ -140,6 +140,9 @@ pub func check_type_decl = (int decl) {
 		error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' can't be copied, as one of its cases owns memory: declare it as a 'mv enum'")
 	}
 	check_conforms(decl, type_)
+	if is_struct {
+		check_defaults(type_)
+	}
 }
 
 /** Check that a type has what its traits ask for. **/
@@ -154,6 +157,9 @@ func check_conforms = (int decl, int type_) {
 		note_access(at, d_file.at(decl), trait_)
 		list_methods(trait_)
 		const as_trait = type_of(TK_STRUCT, trait_, trait_list(type_, trait_))
+		if d_kind.at(decl) == D_STRUCT {
+			check_field_rules(type_, as_trait)
+		}
 		var k = 0
 		while k < tm_count.at(trait_); k += 1 {
 			const wanted = trait_methods.at(tm_first.at(trait_) - 1 + k)
@@ -173,6 +179,7 @@ func check_conforms = (int decl, int type_) {
 			}
 			const mine = inst_of(own, type_, 0)
 			const theirs = inst_of(wanted, type_, 0)
+			check_stricter(mine, theirs, trait_)
 			var same = fi_count.at(mine) == fi_count.at(theirs) && fits_result(fi_result.at(mine), fi_result.at(theirs), type_, as_trait)
 			var j = 0
 			while same && j < fi_count.at(mine); j += 1 {

@@ -1,0 +1,11 @@
+import System
+func f = (int[] xs, out int) {
+	var i = 0
+	var step = 1
+	var sum = 0
+	while i < xs.length; i += step {
+		sum += xs.at(i)
+		step = -5
+	}
+	return sum }
+pub func main = () { Console.write("\{f([1, 2, 3])}") }

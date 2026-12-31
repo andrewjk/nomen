@@ -82,12 +82,10 @@ pub func start_code = () {
 	lab_uses.cut(0)
 	first_call = call_at.length
 	first_ref = ref_at.length
-	first_site = sites.length
 }
 
 var first_call = 0
 var first_ref = 0
-var first_site = 0
 
 /** Where the next instruction goes, in this function. **/
 pub func here = (out int) => i_word.length
@@ -923,10 +921,6 @@ func place_all = (int start) {
 	i = first_ref
 	while i < ref_at.length; i += 1 {
 		ref_at.set(i, i_pos.at(ref_at.at(i)))
-	}
-	i = first_site
-	while i < sites.length; i += 2 {
-		sites.set(i, i_pos.at(sites.at(i) - 1) + 1)
 	}
 	start_code()
 }

@@ -1,0 +1,15 @@
+import System
+func f = (ref List<List<int>> rows, int a, int b, out int) {
+	if a >= 0 && a < rows.length && b >= 0 && b < rows.length {
+		if rows.at(a).length > 0 {
+			rows.at(b).clear()
+			return rows.at(a).at(0)
+		}
+	}
+	return 0 }
+pub func main = () { var rows = List<List<int>>()
+	rows.push(one())
+	Console.write("\{f(ref rows, 0, 0)}") }
+func one = (out List<int>) { var xs = List<int>()
+	xs.push(1)
+	return xs }

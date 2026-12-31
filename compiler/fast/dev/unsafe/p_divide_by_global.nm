@@ -1,0 +1,5 @@
+import System
+var by = 1
+func f = (int n, out int) => n / by
+pub func main = () { by = 0
+	Console.write("\{f(4)}") }

@@ -327,8 +327,6 @@ pub const G_START = 5
 pub const G_GLOBAL = 6
 /** The table for what a lambda took with it. **/
 pub const G_ENV = 7
-/** Checks a struct's fields against their rules. **/
-pub const G_RULES = 8
 
 /** The function that frees, copies or compares values of a type. **/
 pub func glue_of = (int kind, int type_, out int) {
@@ -534,10 +532,6 @@ func gen_place = (int n) {
 				gen(object)
 			} else {
 				gen_addr(object)
-				if fn_guards {
-					gen_safe_index(n_b.at(n), n_type.at(n), n_tok.at(n))
-					return
-				}
 				load_top(TY_UINT)
 			}
 			gen_index(n_b.at(n), n_type.at(n))
@@ -597,28 +591,6 @@ func gen_index = (int n, int type_) {
 	add_scaled(reg, base, index, size)
 	mark_item(type_)
 	const made = push_value(S_MEM, reg, 0, 1)
-}
-
-/** With where an array is on top: the address of item `n`, if it has that many. **/
-func gen_safe_index = (int n, int type_, int tok) {
-	const i = top()
-	gen(n)
-	const index = reg_of(top())
-	const base = reg_of(i)
-	const reg = take_temp()
-	load_word(reg, base, s_off.at(i) + 8)
-	mark_last(IS_HEAD)
-	compare(index, reg)
-	jump_if(HS, fail_label(FAIL_INDEX, 0, tok))
-	const data = new_reg(false)
-	load_word(data, base, s_off.at(i))
-	mark_last(IS_HEAD)
-	pop_value()
-	pop_value()
-	const at = take_temp()
-	add_scaled(at, data, index, size_of(type_))
-	mark_item(type_)
-	const made = push_value(S_MEM, at, 0, 1)
 }
 
 /** After working out where an item is: say if it is one number, so that storing it can't change a list's length. **/
@@ -831,7 +803,7 @@ func is_local = (int n, int local, out bool) {
 pub var shows_copies = false
 
 func check_copy = (int n, int type_) {
-	if shows_copies || (fn_guards && is_single(type_)) {
+	if shows_copies || (fn_is_ours && is_single(type_)) {
 		error_tok(n_tok.at(n), "This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'")
 	}
 }
@@ -1150,17 +1122,11 @@ func put_call = (int n, int dest, int off, bool own) {
 				put_field(value, dest, at, f_type.at(field + i))
 			}
 			put_mark(type_, dest, off)
-			if n_v.at(n) == 1 {
-				check_fields(type_, dest, off, n_tok.at(n))
-			}
 		}
 		case C_INIT {
 			put_fields(n, type_, dest, off)
 			put_mark(type_, dest, off)
 			gen_init(n, dest, off)
-			if n_v.at(n) == 1 {
-				check_fields(type_, dest, off, n_tok.at(n))
-			}
 		}
 		case C_CASE {
 			const found = n_d.at(n)
@@ -1354,7 +1320,6 @@ func gen_call = (int n, int dest, int off) {
 		call_entry(TABLE_METHODS + n_a.at(n), -1)
 		return
 	}
-	site_tok = n_tok.at(n)
 	call_spot(inst, start)
 }
 
@@ -1390,7 +1355,6 @@ func gen_init = (int n, int dest, int off) {
 	if count > 8 {
 		add_int(9, SP, pass_block)
 	}
-	site_tok = n_tok.at(n)
 	write_call(inst)
 }
 
@@ -1745,9 +1709,6 @@ func operate = (int op, int type_) {
 		move_int(by, size_of(type_) * 8 - 1)
 		three(AND, by, other, by)
 		other = by
-	}
-	if fn_guards && !is_fixed_ && (op == T_SLASH || op == T_PERCENT) {
-		jump_if_zero(other, fail_label(FAIL_ZERO, 0, op_tok))
 	}
 	const at_a = reg_of(a)
 	pop_value()
@@ -3217,7 +3178,7 @@ func write_exit = (int n) {
 			if n_a.at(n) >= 0 && n_kind.at(n_a.at(n)) == N_STR {
 				const place = string_place(n_tok.at(n_a.at(n)))
 				if last_length > 0 && ends_at(place) == place + last_length {
-					jump(fail_label(FAIL_PANIC, place, n_tok.at(n)))
+					jump(panic_label(place, n_tok.at(n)))
 					is_dead = true
 					return
 				}
@@ -3326,9 +3287,6 @@ func finish_result = () {
 func gen_assign = (int n) {
 	op_tok = n_tok.at(n)
 	gen_set(n)
-	if n_c.at(n) > 0 && !is_dead {
-		gen_statement(n_c.at(n))
-	}
 }
 
 /** Where to say that something is divided by zero. **/
@@ -3642,9 +3600,6 @@ pub func gen_statement = (int n) {
 	}
 	if kind == N_DECL {
 		gen_decl(n)
-		if n_v.at(n) > 0 && !is_dead {
-			gen_statement(n_v.at(n))
-		}
 		return
 	}
 	if kind == N_UNPACK {
@@ -3663,9 +3618,6 @@ pub func gen_statement = (int n) {
 			if n_x.at(n) == 1 {
 				return
 			}
-		}
-		case N_GUARD {
-			gen_guard(n)
 		}
 		case N_WHILE {
 			gen_while(n)
@@ -4091,55 +4043,41 @@ func begin_function = () {
 	fn_exit = new_label()
 }
 
-/** Checks that don't hold go here: label, what for, name, token. **/
+/** Panics with a plain text: label, text, token. **/
 var cold = Vec()
 /** How many instructions put the arguments in their places. **/
 var fn_entry = 0
-/** Whether this function's own code has to be checked. **/
-var fn_guards = false
+/** Whether this function is the program's own, not the library's. **/
+var fn_is_ours = false
 
-/** Where to go if a check doesn't hold. **/
-func fail_label = (int what, int name, int tok, out int) {
+/** Where to go to stop with a text among the literals. **/
+func panic_label = (int place, int tok, out int) {
 	const label = new_label()
 	cold.push(label)
-	cold.push(what)
-	cold.push(name)
+	cold.push(place)
 	cold.push(tok)
 	return label
 }
 
 func write_cold = () {
 	var i = 0
-	while i < cold.length; i += 4 {
+	while i < cold.length; i += 3 {
 		if cold.at(i) < 0 {
 			continue
 		}
-		const what = cold.at(i + 1) & 255
-		const at = start_of(cold.at(i + 3))
+		const at = start_of(cold.at(i + 2))
 		put_label(cold.at(i))
 		// (Others that say the same come here too.)
-		var j = i + 4
-		while j < cold.length; j += 4 {
-			if cold.at(j + 3) == cold.at(i + 3) && cold.at(j + 1) == cold.at(i + 1) && cold.at(j + 2) == cold.at(i + 2) && cold.at(j) >= 0 {
+		var j = i + 3
+		while j < cold.length; j += 3 {
+			if cold.at(j + 2) == cold.at(i + 2) && cold.at(j + 1) == cold.at(i + 1) && cold.at(j) >= 0 {
 				put_label(cold.at(j))
 				cold.set(j, -1)
 			}
 		}
-		if (what == FAIL_ARGUMENT || what == FAIL_FIELD) && cold.at(i + 1) < HERE {
-			// (Who called this.)
-			if fn_calls {
-				load_word(4, 29, 8)
-			} else {
-				move_reg(4, 30)
-			}
-		} else {
-			move_int(4, 0)
-		}
-		move_int(0, what)
-		address_of(1, REF_TEXT, if what == FAIL_PANIC -> cold.at(i + 2) else -> name_place(cold.at(i + 2)))
-		address_of(2, REF_TEXT, path_place(file_of(at)))
-		move_int(3, line_of(at))
-		address_of(5, REF_SITES, 0)
+		address_of(0, REF_TEXT, cold.at(i + 1))
+		address_of(1, REF_TEXT, path_place(file_of(at)))
+		move_int(2, line_of(at))
 		need(rt_fail)
 		call(rt_fail)
 	}
@@ -4163,22 +4101,6 @@ func name_place = (int name, out int) {
 		literals.push(0)
 	}
 	return name_places.at(name)
-}
-
-/** Stop here if a condition doesn't hold. **/
-func gen_guard = (int n) {
-	gen_branch(n_a.at(n), fail_label(n_x.at(n), n_b.at(n), n_tok.at(n)), false)
-}
-
-/** Check a struct that was just made, whose address is on the stack at `dest`. **/
-func check_fields = (int type_, int dest, int off, int tok) {
-	add_int(0, reg_of(dest), s_off.at(dest) + off)
-	fn_calls = true
-	const rules = glue_of(G_RULES, type_)
-	fi_checks.fill_to(rules + 1)
-	fi_checks.set(rules, 1)
-	site_tok = tok
-	call(rules)
 }
 
 /** Write the function that is done, or let it wait for the ones it calls. **/
@@ -4247,7 +4169,7 @@ pub func write_body = (int inst, int body) {
 	fn_lends = fi_lends.at(inst) != 0
 	fn_is_final = fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_FINAL) != 0
 	fn_depth = 0
-	fn_guards = !is_trusted()
+	fn_is_ours = !is_trusted()
 	h_kind.cut(0)
 	h_at.cut(0)
 	h_kind.fill_to(l_name.length)
@@ -4500,14 +4422,6 @@ func mark_of = (int type_, out int) {
 pub func write_glue = (int inst) {
 	const type_ = fi_owner.at(inst)
 	const kind = fi_list.at(inst)
-	if kind == G_RULES {
-		clear_nodes()
-		clear_locals()
-		fi_count.set(inst, 1)
-		const body = rules_body(type_)
-		write_body(inst, body)
-		return
-	}
 	if kind >= G_TABLE {
 		write_table(inst)
 		return

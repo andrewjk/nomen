@@ -399,6 +399,17 @@ func copy_with = (int from, int to, ref Vec opened) {
 	}
 }
 
+/** The type that a field is in. **/
+func field_decl = (int field, out int) {
+	var i = 1
+	while i < ty_first.length; i += 1 {
+		if ty_kind.at(i) == TK_STRUCT && ty_first.at(i) <= field && field < ty_first.at(i) + ty_count.at(i) {
+			return ty_a.at(i)
+		}
+	}
+	return 0
+}
+
 /** `field.get(a)` is `(a).name`, and `field.set(a, b)` is `(a).name = b`. **/
 func put_access = (int at, int open_, ref Vec opened, out int) {
 	const how = r_kind
@@ -425,6 +436,9 @@ func put_access = (int at, int open_, ref Vec opened, out int) {
 	glue_end = -1
 	put_token(T_NAME, f_name.at(field), open_)
 	if how == B_SET {
+		if (fd_flags.at(f_decl.at(field)) & DF_READONLY) != 0 && !is_trusted() && cx_decl.at(cx) != field_decl(field) {
+			error_tok(open_, "'\{name_text(f_name.at(field))}' is readonly: only its own type can change it")
+		}
 		put_token(T_SET, 0, open_)
 		copy_with(comma + 1, close, ref opened)
 	}

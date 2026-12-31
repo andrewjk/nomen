@@ -799,6 +799,9 @@ pub func declared_type = (int decl, int list, out int) {
 			cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
 			p = d_tok.at(decl)
 			const made = parse_type()
+			if kind_of(p) == T_COLON {
+				error_tok(was_p - 1, "'\{name_text(d_name.at(decl))}' has a constraint, and this compiler can't prove those of a named type yet: put it on each parameter, field and variable instead")
+			}
 			cx = was_cx
 			p = was_p
 			return made

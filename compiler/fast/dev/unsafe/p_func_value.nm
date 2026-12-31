@@ -1,0 +1,4 @@
+import System
+func third = (int[] xs, int i: i >= 0 && i < xs.length, out int) => xs.at(i)
+func f = (func (int[], int, out int) g, out int) => g([1], 5)
+pub func main = () { Console.write("\{f(third)}") }

@@ -1,0 +1,3 @@
+import System
+func f = (int[2][2] o, out int) => o.at(1).at(1)
+pub func main = () { Console.write("\{f([[1, 2], [3]])}") }

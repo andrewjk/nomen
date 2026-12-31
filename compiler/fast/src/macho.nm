@@ -110,7 +110,6 @@ func settle_refs = (int text_from, int zero_from, int bound_from) {
 		const to = switch {
 			case kind == REF_TEXT || kind == REF_FLOAT -> text_from + value
 			case kind == REF_ZERO -> zero_from + value
-			case kind == REF_SITES -> text_from + sites_at
 			case kind == REF_BOUND -> bound_from + value * 8
 			case _ -> code_from + fi_code.at(value) * 4
 		}
@@ -128,32 +127,6 @@ func settle_refs = (int text_from, int zero_from, int bound_from) {
 
 pub var shows_names = false
 
-var sites_at = 0
-
-/** Where the calls of functions that check their arguments are in the source: how many, then for each where it returns to and its path (both back from here), and its line. **/
-func put_sites = (int code_size) {
-	while literals.length % 4 != 0 {
-		literals.push(0)
-	}
-	// (Paths go in first.)
-	var i = 0
-	while i < sites.length; i += 2 {
-		const path = path_place(file_of(start_of(sites.at(i + 1))))
-	}
-	while literals.length % 4 != 0 {
-		literals.push(0)
-	}
-	sites_at = literals.length
-	literals.push32(sites.length / 2)
-	i = 0
-	while i < sites.length; i += 2 {
-		const at = start_of(sites.at(i + 1))
-		literals.push32(code_size + sites_at - sites.at(i) * 4)
-		literals.push32(sites_at - path_place(file_of(at)))
-		literals.push32(line_of(at))
-	}
-}
-
 /** Write everything to a file. `entry` is the word at which to start. **/
 pub func write_program = (string path, int entry) {
 	add_runtime()
@@ -163,7 +136,6 @@ pub func write_program = (string path, int entry) {
 	}
 	const code_size = code.length * 4
 	const text_from = HEADER_ROOM + code_size
-	put_sites(code_size)
 	const text_end = up(text_from + literals.length, PAGE)
 	const own_size = runtime_data()
 	const names_size_ = up(bound_names.length * 8, 16)
@@ -446,7 +418,6 @@ func shown_name = (int inst, out string) {
 			case G_EQ -> "equal"
 			case G_LAMBDA -> "lambda"
 			case G_START -> "start"
-			case G_RULES -> "rules"
 			case _ -> "global"
 		}
 		if fi_list.at(inst) > G_EQ {

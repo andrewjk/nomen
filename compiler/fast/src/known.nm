@@ -111,13 +111,31 @@ func keep_rule = (int n, out int) {
 /** Floats keep their order as numbers of the same bits. **/
 func float_rank = (int bits, out int) => if bits < 0 -> 0 - (bits & MOST) else -> bits
 
+/** Whether something in a rule isn't a number, a name or a sum of them. **/
+func has_other = (int rule, out bool) {
+	const kind = ru_kind.at(rule)
+	return switch {
+		case kind == RU_OTHER -> true
+		case kind == RU_NOT || kind == RU_PART -> has_other(ru_a.at(rule))
+		case kind == RU_MATH || kind == RU_COMPARE || kind == RU_AND || kind == RU_OR -> has_other(ru_a.at(rule)) || has_other(ru_b.at(rule))
+		case _ -> false
+	}
+}
+
 /** Read a condition at a token, in the context in use, with the names that are variables now. **/
 func read_condition = (int tok, out int) {
 	const was_p = p
 	p = tok
-	const read = check_as(parse_swap(), TY_BOOL)
+	const read = check(parse_swap(), TY_BOOL)
 	p = was_p
-	return keep_rule(read)
+	if n_type.at(read) != TY_BOOL && n_type.at(read) != TY_NONE {
+		error_tok(tok, "A constraint has to be a bool, and this is \{type_text(n_type.at(read))}")
+	}
+	const made = keep_rule(read)
+	if has_other(made) && !is_trusted() {
+		error_tok(tok, "Constraint can't be checked at compile time: \{rule_source(tok)}")
+	}
+	return made
 }
 
 func rule_of_param = (int inst, int i, out int) {

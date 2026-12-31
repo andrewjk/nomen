@@ -92,8 +92,6 @@ pub const N_WITH = 53
 pub const N_AS = 54
 /** Made by the checker: a value read in another context (b). **/
 pub const N_IN = 55
-/** A check when the program runs: n_a has to be so, or it stops. **/
-pub const N_GUARD = 61
 /** `a swap b`: the value of a, which gets b. **/
 pub const N_SWAP = 56
 pub const N_ASYNC = 57

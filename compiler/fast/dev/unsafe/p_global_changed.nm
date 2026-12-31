@@ -1,0 +1,11 @@
+import System
+mv var xs = List<int>()
+func clear = () { xs.clear() }
+func f = (out int) {
+	if xs.length > 0 {
+		clear()
+		return xs.at(0)
+	}
+	return 0 }
+pub func main = () { xs.push(1)
+	Console.write("\{f()}") }

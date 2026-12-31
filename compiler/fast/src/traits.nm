@@ -161,7 +161,10 @@ pub func write_table = (int inst) {
 	var i = 0
 	while i < tm_count.at(trait_); i += 1 {
 		const found = method_for(type_, trait_methods.at(first + i))
-		const made = if found == 0 -> 0 else -> careful(found)
+		const made = found
+		if made != 0 && d_param_count.at(d_parent.at(fi_decl.at(made))) > 0 {
+			check_stricter(made, inst_of(trait_methods.at(first + i), type_, 0), trait_)
+		}
 		if made == 0 {
 			emit_data(0)
 			continue

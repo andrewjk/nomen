@@ -1,0 +1,7 @@
+import System
+func f = (int[] xs: xs.length > 200, uint8 a, out int) {
+	if a > 100 {
+		return xs.at((a - 101) as int - 1)
+	}
+	return 0 }
+pub func main = () { Console.write("\{f(Array.with(1, 201), 101)}") }

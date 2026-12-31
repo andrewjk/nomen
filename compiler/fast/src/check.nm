@@ -132,6 +132,7 @@ func cut_locals = (int count) {
 	l_value.cut(count)
 	l_count.cut(count)
 	l_rule.cut(count)
+	cut_local_rules(count)
 }
 
 pub func clear_locals = () {
@@ -542,9 +543,8 @@ func check_decl = (int n) {
 	n_v.set(n, 0)
 	if rule != 0 {
 		l_rule.set(local, rule)
-		if n_a.at(n) >= 0 {
-			n_v.set(n, guard_local(n_tok.at(n), local, n_a.at(n)))
-		}
+		read_local_rule(local)
+		has_rules_to_prove = true
 	}
 	if word == K_const && n_a.at(n) >= 0 {
 		note_known(local, n_a.at(n))
@@ -1705,9 +1705,9 @@ func check_name = (int n, int want, out int) {
 			n_x.set(n, R_FUNC)
 			if ty_kind.at(not_null(want)) == TK_FUNC || want == 0 {
 				const inst = inst_of(decl, 0, list)
-				const safe = careful(inst)
-				need(safe)
-				n_d.set(n, safe)
+				refuse_rules(inst, n_tok.at(n))
+				need(inst)
+				n_d.set(n, inst)
 				return set_type(n, func_type(inst))
 			}
 			error_node(n, "Expected \{type_text(want)}, not a function")
@@ -1958,11 +1958,11 @@ func check_field = (int n, int want, out int) {
 			const inst = inst_of(own, type_, 0)
 			const made = func_type(inst)
 			if made == not_null(want) || ty_kind.at(not_null(want)) != TK_FUNC || d_next.at(own) == 0 {
-				const safe = careful(inst)
-				need(safe)
+				refuse_rules(inst, n_tok.at(n))
+				need(inst)
 				n_kind.set(n, N_NAME)
 				n_x.set(n, R_FUNC)
-				n_d.set(n, safe)
+				n_d.set(n, inst)
 				n_c.set(n, -1)
 				return set_type(n, made)
 			}
@@ -2231,11 +2231,9 @@ func check_assign = (int n, out int) {
 			n_x.set(sum, op)
 			n_b.set(n, check_as(sum, type_))
 			n_x.set(n, 0)
-			guard_set(n, -1)
 			return n
 		}
 		n_b.set(n, check_as(n_b.at(n), type_))
-		guard_set(n, -1)
 		return n
 	}
 	var right = check(n_b.at(n), type_)
@@ -2249,7 +2247,6 @@ func check_assign = (int n, out int) {
 		error_node(left, "This can't be assigned to")
 	}
 	check_settable(left)
-	guard_set(n, right)
 	return n
 }
 
@@ -2259,12 +2256,16 @@ func check_settable = (int n) {
 		return
 	}
 	check_can_change(n)
-	if n_kind.at(n) == N_FIELD {
-		const field = n_b.at(n)
-		const at = find_field(n_type.at(n_a.at(n)), field)
-		if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_READONLY) != 0 && ty_kind.at(n_type.at(n_a.at(n))) == TK_STRUCT && cx_decl.at(cx) != ty_a.at(n_type.at(n_a.at(n))) {
-			error_node(n, "'\{name_text(field)}' is readonly: only \{type_text(n_type.at(n_a.at(n)))} can set it")
-		}
+}
+
+func check_not_readonly = (int n) {
+	const owner = not_null(n_type.at(n_a.at(n)))
+	if ty_kind.at(owner) != TK_STRUCT || cx_decl.at(cx) == ty_a.at(owner) {
+		return
+	}
+	const at = find_field(owner, n_b.at(n))
+	if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_READONLY) != 0 {
+		error_node(n, "'\{name_text(n_b.at(n))}' is readonly: only \{type_text(owner)} can change it")
 	}
 }
 
@@ -2275,6 +2276,9 @@ pub func check_can_change = (int n) {
 	}
 	var i = n
 	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		if n_kind.at(i) == N_FIELD {
+			check_not_readonly(i)
+		}
 		i = n_a.at(i)
 	}
 	if n_kind.at(i) != N_NAME {
@@ -2298,17 +2302,6 @@ pub func check_can_change = (int n) {
 	}
 	if (flags & LF_PARAM) != 0 && (flags & (LF_REF | LF_TAKEN | LF_REST)) == 0 {
 		error_node(i, "'\{name}' is only lent here, so it can't be changed: declare it with 'ref'")
-	}
-}
-
-/** Keep the rules of what is assigned to. **/
-func guard_set = (int n, int value) {
-	const left = n_a.at(n)
-	if n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL && l_rule.at(n_d.at(left)) != 0 {
-		n_c.set(n, guard_local(n_tok.at(n), n_d.at(left), value))
-	}
-	if n_kind.at(left) == N_FIELD {
-		n_c.set(n, guard_field(n_tok.at(n), left, value))
 	}
 }
 
@@ -2643,16 +2636,6 @@ pub func check_body = (int inst, out int) {
 		const made = add_local(p_name.at(from + i), p_type.at(from + i), 0, flags)
 	}
 	in_init = d_name.at(decl) == K_init && d_parent.at(decl) != 0
-	if checks(inst) {
-		body = guard_params(inst, body)
-		// (Its checks are checked already: the body comes last.)
-		var last = n_a.at(body)
-		while n_next.at(last) >= 0 {
-			last = n_next.at(last)
-		}
-		check_statement(last)
-		return body
-	}
 	check_statement(body)
 	return body
 }

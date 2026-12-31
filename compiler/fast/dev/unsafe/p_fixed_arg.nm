@@ -1,0 +1,4 @@
+import System
+func f = (int[4] o, out int) => o.at(3)
+pub func main = () { const x = [1, 2]
+	Console.write("\{f(x)}") }

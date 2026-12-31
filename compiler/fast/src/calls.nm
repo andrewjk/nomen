@@ -463,6 +463,7 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 func finish_call = (int n, int inst, int owner, int decl, int object, int first, bool is_checked, out int) {
 	if owner != 0 && is_trait(owner) && object >= 0 {
 		bind_args(n, inst, object, first, is_checked)
+		check_open(n_tok.at(n), ty_a.at(owner), decl)
 		n_x.set(n, C_TRAIT)
 		n_a.set(n, method_slot(ty_a.at(owner), decl))
 		n_d.set(n, inst)
@@ -470,10 +471,9 @@ func finish_call = (int n, int inst, int owner, int decl, int object, int first,
 		return n
 	}
 	bind_args(n, inst, object, first, is_checked)
-	const used = check_rules(n, inst)
-	need(used)
+	need(inst)
 	n_x.set(n, C_FUNC)
-	n_d.set(n, used)
+	n_d.set(n, inst)
 	n_type.set(n, fi_result.at(inst))
 	return n
 }
@@ -647,7 +647,6 @@ pub func check_make = (int n, int type_, int first, out int) {
 		}
 		bound.cut(base)
 		n_type.set(n, type_)
-		check_made(n, type_)
 		return n
 	}
 	lay_out(type_)
@@ -721,7 +720,6 @@ pub func check_make = (int n, int type_, int first, out int) {
 		args.push(bound.at(base + i))
 	}
 	bound.cut(base)
-	check_made(n, type_)
 	return n
 }
 

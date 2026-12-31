@@ -1,0 +1,6 @@
+import System
+mv struct S { readonly n = 5
+	func f = (ref self) { self.n = 0 } }
+pub func main = () { var s = S()
+	if s.n > 0 { s.f()
+		Console.write("\{10 / s.n}") } }

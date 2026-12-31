@@ -30,10 +30,19 @@ export interface Tally {
 	findings: Finding[];
 }
 
-type Verdict = "accepted" | "rejected" | { crash: string };
+export type Verdict = "accepted" | "rejected" | { crash: string };
+
+export type Checker = (units: Unit[]) => Verdict[];
+let other_checker: Checker | undefined;
+
+/** Check with something else than `parse` (compiler/fast/dev/fuzz.ts). */
+export function set_checker(checker: Checker): void {
+	other_checker = checker;
+}
 
 /** What the checker says of each unit, checked together as one program. */
 export function check_units(units: Unit[]): Verdict[] {
+	if (other_checker) return other_checker(units);
 	const { source, lines } = print_program(units);
 	let errors: { line?: number; message: string }[];
 	try {

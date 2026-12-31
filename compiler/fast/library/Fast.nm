@@ -218,30 +218,9 @@ pub func fast_panic = (string message, string file, int line) {
 	exit(1)
 }
 
-/** A check that doesn't hold: 1 = an index, 2 = a divisor, 3 = an argument, 4 = a value. `back` is where the caller goes on. **/
-pub func fast_fail = (int what, uint64 name, uint64 path, int line, uint64 back, uint64 sites) {
-	const named = fast_text_of(name)
-	const message = match what {
-		case 1 -> "Index out of range"
-		case 2 -> "Division by zero"
-		case 3 -> "Parameter constraint not satisfied: \{named}"
-		case 6 -> named.copy()
-		case _ -> "Constraint not satisfied: \{named}"
-	}
-	var in_path = path
-	var at = line
-	if back != 0 {
-		const table = sites as ptr int32
-		const count = table[0] as int
-		var i = 0
-		while i < count; i += 1 {
-			if back + table[i * 3 + 1] as int as uint64 == sites {
-				in_path = sites - table[i * 3 + 2] as int as uint64
-				at = table[i * 3 + 3] as int
-			}
-		}
-	}
-	fast_panic(message, fast_text_of(in_path), at)
+/** A panic with a plain text. **/
+pub func fast_fail = (uint64 text, uint64 path, int line) {
+	fast_panic(fast_text_of(text), fast_text_of(path), line)
 }
 
 pub func fast_text_of = (uint64 address, out string) {

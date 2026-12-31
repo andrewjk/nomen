@@ -1,0 +1,8 @@
+import System
+func f = (int[] xs, int[] ys, out int) {
+	var sum = 0
+	for i of 0..xs.length {
+		sum += ys.at(i)
+	}
+	return sum }
+pub func main = () { Console.write("\{f([1, 2], [1])}") }

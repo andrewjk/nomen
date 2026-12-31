@@ -1,0 +1,10 @@
+import System
+var at = 0
+func go = () { at = 100 }
+func f = (int[] xs, out int) {
+	if at >= 0 && at < xs.length {
+		go()
+		return xs.at(at)
+	}
+	return 0 }
+pub func main = () { Console.write("\{f([1])}") }

@@ -299,15 +299,15 @@ pub func is_older = (int sum, int than, int except, out bool) {
 }
 
 /** The least that a sum can be, as far as its unknowns say themselves; `LEAST` for no telling. **/
-pub func lowest = (int sum, out int) {
-	if sum == 0 {
-		return LEAST
-	}
-	var low = su_c.at(sum)
+pub func lowest = (int sum, out int) => if sum == 0 -> LEAST else -> least_of(sum, su_c.at(sum), 1)
+
+/** The least of a sum, or of what it is below 0 (`sign` -1), from a constant on. **/
+func least_of = (int sum, int from, int sign, out int) {
+	var low = from
 	var i = su_at.at(sum)
 	const end = i + su_n.at(sum)
 	while i < end; i += 1 {
-		const k = sp_times.at(i)
+		const k = if sign > 0 -> sp_times.at(i) else -> 0 - sp_times.at(i)
 		const which = sp_of.at(i)
 		if k < 0 && un_open.at(which) != 0 {
 			return LEAST
@@ -340,10 +340,10 @@ pub func highest = (int sum, out int) {
 	if sum == 0 {
 		return MOST
 	}
-	const had = sums_now()
-	const other = add_times(fixed_sum(0), sum, -1)
-	const low = lowest(other)
-	cut_sums(had)
+	if su_c.at(sum) == LEAST {
+		return MOST
+	}
+	const low = least_of(sum, 0 - su_c.at(sum), -1)
 	return if low == LEAST -> MOST else -> 0 - low
 }
 
@@ -525,9 +525,20 @@ pub func add_not_zero = (int sum) {
 		}
 		return
 	}
-	if !settle_not_zero(sum) {
-		note_was(WAS_NOT_ZERO, ne_sum.length, 0)
-		ne_sum.push(sum)
+	const low = lowest(sum)
+	const high = highest(sum)
+	switch {
+		case low >= 0 {
+			add_fact(add_fixed(sum, -1))
+		}
+		case high <= 0 {
+			add_fact(from_fixed(-1, sum))
+		}
+		case _ {
+			// (More is tried when it is asked for: see `holds`.)
+			note_was(WAS_NOT_ZERO, ne_sum.length, 0)
+			ne_sum.push(sum)
+		}
 	}
 }
 

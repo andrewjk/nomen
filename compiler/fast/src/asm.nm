@@ -49,8 +49,6 @@ pub const REF_CODE = 3
 pub const REF_BOUND = 4
 /** A word of a table: where something in the code is, from the start of the table. **/
 pub const REF_ENTRY = 6
-/** The table of `sites`. **/
-pub const REF_SITES = 8
 /** A float among the literals, which the second of the two loads. **/
 pub const REF_FLOAT = 9
 pub const REF_NONE = 10
@@ -138,16 +136,7 @@ pub func call = (int inst) {
 	call_to.push(inst)
 	use_what.push(inst)
 	put_ins(0x94000000, IS_CALL, -1, -1, -1)
-	if checks(inst) {
-		// (If an argument is wrong, this is where to say so.)
-		sites.push(here())
-		sites.push(site_tok)
-	}
 }
-
-/** Calls of functions that check their arguments: where they return to, and the token. **/
-pub var sites = Vec()
-pub var site_tok = 0
 
 /** The address of a place in a section, in `reg`. **/
 pub func address_of = (int reg, int kind, int value) {

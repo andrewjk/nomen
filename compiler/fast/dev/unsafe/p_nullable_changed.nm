@@ -1,0 +1,10 @@
+import System
+struct P { var int? at }
+func f = (int[] xs: xs.length > 3, ref P p, out int) {
+	if p.at != null {
+		p.at = 70
+		return xs.at(p.at ?? 0)
+	}
+	return 0 }
+pub func main = () { var p = P(1)
+	Console.write("\{f([1, 2, 3, 4], ref p)}") }

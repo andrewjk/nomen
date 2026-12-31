@@ -321,7 +321,7 @@ func change = (int local, int field, bool is_inside) {
 var view_memo = Vec()
 
 /** Whether a type has a view in it: such a value is only good as long as what it shows. **/
-func has_view = (int type_, out bool) {
+pub func has_view = (int type_, out bool) {
 	const kind = ty_kind.at(type_)
 	if kind == TK_VIEW || type_ == TY_TEXT {
 		return true
@@ -743,7 +743,7 @@ func assume = (int n, bool truth) {
 				assume(n_b.at(n), false)
 			}
 		}
-		case N_AS, N_GUARD {
+		case N_AS {
 			assume(n_a.at(n), truth)
 		}
 		case N_BINARY {
@@ -1762,7 +1762,7 @@ func walk = (int n) {
 		case N_ASYNC {
 			walk_async(n)
 		}
-		case N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_GUARD, N_LET {
+		case N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_LET {
 			walk(n_a.at(n))
 		}
 		case N_BINARY, N_INDEX {

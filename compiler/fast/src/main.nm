@@ -27,10 +27,11 @@ func compile_function = (int inst) {
 	clear_nodes()
 	clear_locals()
 	mark += 1
+	const had = error_count
 	const body = check_body(inst)
-	if error_count == 0 && !is_trusted() {
+	if error_count == had && !is_trusted() {
 		check_flow(inst, body)
-		if error_count == 0 && proves {
+		if error_count == had && proves {
 			check_proofs(inst, body)
 		}
 	}
@@ -106,8 +107,19 @@ func runtime = (string name, out int) {
 	return inst_of(decl, 0, 0)
 }
 
+func only_check = (int inst) {
+	const had = error_count
+	const body = check_body(inst)
+	if error_count == had {
+		check_flow(inst, body)
+		if error_count == had && proves {
+			check_proofs(inst, body)
+		}
+	}
+}
+
 /** Check what the program declares but never uses: no code is made for it. **/
-func check_unused = () {
+func check_unused = (int done) {
 	is_seen.fill_to(fi_decl.length)
 	var decl = 1
 	while decl < d_kind.length; decl += 1 {
@@ -125,21 +137,32 @@ func check_unused = () {
 				const inst = inst_of(decl, if parent == 0 -> 0 else -> declared_type(parent, 0), 0)
 				if fi_queued.at(inst) == 0 {
 					fi_queued.set(inst, 1)
-					const body = check_body(inst)
-					if error_count == 0 {
-						check_flow(inst, body)
-						if error_count == 0 && proves {
-							check_proofs(inst, body)
-						}
-					}
+					only_check(inst)
 				}
 			}
 			case D_GLOBAL {
 				if decl >= g_state.length || g_state.at(decl) == 0 {
 					settle_global(decl)
 				}
+				if proves && fd_value.at(d_first.at(decl)) >= 0 && (g_state.at(decl) == 3 || rule_of(d_first.at(decl)) != 0) {
+					clear_nodes()
+					clear_locals()
+					cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+					p = fd_value.at(d_first.at(decl))
+					check_global_proofs(decl, check_as(parse_expression(), g_type.at(decl)))
+				}
 			}
 			case _ {}
+		}
+	}
+	// (And what only those use.)
+	var i = done
+	while i < queue.length; i += 1 {
+		const inst = queue.at(i)
+		if fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & (DF_LIBRARY | DF_FOREIGN)) == 0 {
+			clear_nodes()
+			clear_locals()
+			only_check(inst)
 		}
 	}
 }
@@ -209,7 +232,7 @@ func compile = (string path) {
 			compile_global(decl)
 		}
 	}
-	check_unused()
+	check_unused(i)
 	if error_count > 0 {
 		return
 	}
@@ -230,7 +253,7 @@ func compile = (string path) {
 }
 
 var link_time = 0
-var proves = false
+var proves = true
 
 func bind_foreign = (int inst) {
 	const name = name_text(d_name.at(fi_decl.at(inst))).copy()
@@ -271,12 +294,18 @@ pub func main = (Init init) {
 			case "--names" {
 				shows_names = true
 			}
-			case "--prove" {
-				proves = true
+			case "--why" {
+				tells_why = true
+			}
+			case "--all" {
+				goes_over_all = true
+			}
+			case "--trust" {
+				proves = false
 			}
 			case "--unproven" {
-				proves = true
 				only_lists = true
+				goes_over_all = true
 			}
 			case "--copies" {
 				shows_copies = true
@@ -308,8 +337,8 @@ pub func main = (Init init) {
 	if times {
 		Console.write_line("\{toks.length} tokens, \{d_kind.length} declarations, \{queue.length} functions, \{ty_kind.length} types, \{code.length * 4} bytes of code")
 		Console.write_line("read \{(loaded - from) / 1000} us, compile \{(done - loaded - link_time) / 1000} us, link \{link_time / 1000} us, all \{(done - from) / 1000} us")
-		if only_lists {
-			Console.write_line("\{rule_count} rules, \{unproven_count} unproven, \{impossible_count} never reached, \{loop_count} loops, \{turns_gone} turns")
+		if true {
+			Console.write_line("\{gone_count} functions gone over, \{rule_count} rules, \{unproven_count} unproven, \{impossible_count} never reached, \{loop_count} loops, \{turns_gone} turns")
 		}
 	}
 	if error_count > 0 {

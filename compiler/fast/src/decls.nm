@@ -300,6 +300,9 @@ func scan_type_params = (int open_, int decl) {
 			param_names.push(value_of(i + 1))
 			d_param_count.set(decl, d_param_count.at(decl) + 1)
 			d_flags.set(decl, d_flags.at(decl) | DF_TYPES)
+			if kind_of(i + 2) == T_COLON {
+				error_tok(i + 2, "A 'type' parameter can't have a constraint: test the type with '#if' instead")
+			}
 		}
 		while i < end && kind_of(i) != T_COMMA {
 			i = skip_one(i)

@@ -1,0 +1,8 @@
+import System
+mv struct S { readonly n = 5
+	func f = (ref self, bool b, out: self.n += 1) {
+		if b { return }
+		self.n += 1 } }
+pub func main = () { var s = S()
+	s.f(true)
+	Console.write("\{s.n}") }
