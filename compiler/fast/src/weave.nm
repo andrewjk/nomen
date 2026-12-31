@@ -575,7 +575,7 @@ func site_token = (int from, int to, int at, int inst, out int) {
 }
 
 /** Whether to put a small function in here. **/
-func is_worth = (int h, bool in_loop, out bool) => kept.head.at(h + HD_COUNT) <= (if in_loop -> MOST_KEPT else -> 14)
+func is_worth = (int h, bool in_loop, out bool) => kept.head.at(h + HD_COUNT) <= (if in_loop -> MOST_KEPT else -> 18)
 
 // ---- Finishing
 

@@ -2700,6 +2700,7 @@ func gen_choice = (int n, int mode, int dest, int off, bool own) {
 			home_regs.cut(had_homes)
 			return
 		}
+		case _ {}
 	}
 	meet(end)
 	home_regs.cut(had_homes)
@@ -2917,6 +2918,7 @@ func gen_pattern = (int n, int at, int type_, int no) {
 				}
 			}
 		}
+		case _ {}
 	}
 }
 
@@ -3138,6 +3140,7 @@ func gen_drop = (int n) {
 				return
 			}
 		}
+		case _ {}
 	}
 	if is_scalar(type_) && !(owns(type_) && is_new(n)) {
 		gen(n)
@@ -3211,6 +3214,14 @@ func write_exit = (int n) {
 			jump(if n_kind.at(n) == N_BREAK -> lp_break.at(i) else -> lp_next.at(i))
 		}
 		case N_PANIC {
+			if n_a.at(n) >= 0 && n_kind.at(n_a.at(n)) == N_STR {
+				const place = string_place(n_tok.at(n_a.at(n)))
+				if last_length > 0 && ends_at(place) == place + last_length {
+					jump(fail_label(FAIL_PANIC, place, n_tok.at(n)))
+					is_dead = true
+					return
+				}
+			}
 			const slot = take_slot(32)
 			if n_a.at(n) >= 0 {
 				put_frame(n_a.at(n), slot, is_new(n_a.at(n)))
@@ -4100,9 +4111,20 @@ func fail_label = (int what, int name, int tok, out int) {
 func write_cold = () {
 	var i = 0
 	while i < cold.length; i += 4 {
+		if cold.at(i) < 0 {
+			continue
+		}
 		const what = cold.at(i + 1) & 255
 		const at = start_of(cold.at(i + 3))
 		put_label(cold.at(i))
+		// (Others that say the same come here too.)
+		var j = i + 4
+		while j < cold.length; j += 4 {
+			if cold.at(j + 3) == cold.at(i + 3) && cold.at(j + 1) == cold.at(i + 1) && cold.at(j + 2) == cold.at(i + 2) && cold.at(j) >= 0 {
+				put_label(cold.at(j))
+				cold.set(j, -1)
+			}
+		}
 		if (what == FAIL_ARGUMENT || what == FAIL_FIELD) && cold.at(i + 1) < HERE {
 			// (Who called this.)
 			if fn_calls {
@@ -4114,7 +4136,7 @@ func write_cold = () {
 			move_int(4, 0)
 		}
 		move_int(0, what)
-		address_of(1, REF_TEXT, name_place(cold.at(i + 2)))
+		address_of(1, REF_TEXT, if what == FAIL_PANIC -> cold.at(i + 2) else -> name_place(cold.at(i + 2)))
 		address_of(2, REF_TEXT, path_place(file_of(at)))
 		move_int(3, line_of(at))
 		address_of(5, REF_SITES, 0)
@@ -4122,6 +4144,13 @@ func write_cold = () {
 		call(rt_fail)
 	}
 	cold.cut(0)
+}
+
+/** Where the text that starts at `place` has its first zero. **/
+func ends_at = (int place, out int) {
+	var i = place
+	while literals.at(i) != 0; i += 1 {}
+	return i
 }
 
 var name_places = Vec()

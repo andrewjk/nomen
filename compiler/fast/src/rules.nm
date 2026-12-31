@@ -9,6 +9,8 @@ pub const FAIL_ARGUMENT = 3
 pub const FAIL_VALUE = 4
 /** A field of a struct that was just made. **/
 pub const FAIL_FIELD = 5
+/** A `panic` with a plain text. **/
+pub const FAIL_PANIC = 6
 
 /** For each field: the first token of its rule, or 0. **/
 pub var fd_rule = Vec()

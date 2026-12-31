@@ -225,6 +225,7 @@ pub func fast_fail = (int what, uint64 name, uint64 path, int line, uint64 back,
 		case 1 -> "Index out of range"
 		case 2 -> "Division by zero"
 		case 3 -> "Parameter constraint not satisfied: \{named}"
+		case 6 -> named.copy()
 		case _ -> "Constraint not satisfied: \{named}"
 	}
 	var in_path = path
