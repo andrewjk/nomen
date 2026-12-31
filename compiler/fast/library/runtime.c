@@ -313,3 +313,5 @@ u64 fast_atomic_load(u64 *at) { return __atomic_load_n(at, __ATOMIC_SEQ_CST); }
 void fast_atomic_store(u64 *at, u64 v) { __atomic_store_n(at, v, __ATOMIC_SEQ_CST); }
 u64 fast_atomic_add(u64 *at, u64 v) { return __atomic_fetch_add(at, v, __ATOMIC_SEQ_CST); }
 u64 fast_atomic_swap(u64 *at, u64 v) { return __atomic_exchange_n(at, v, __ATOMIC_SEQ_CST); }
+long long fast_io_wait(long long fd, long long want_write) { return __nomen_io_wait((int)fd, (int)want_write); }
+void fast_sleep(long long ms) { __nomen_sleep_ms(ms); }

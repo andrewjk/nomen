@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+
 import { FIBER_HEADER, POOL_HEADER, WEAK_HEADER } from "../../../src/build_c/build_spawn_node.ts";
 const to = process.argv[2];
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -139,7 +140,8 @@ for (const s of sections) {
 			continue;
 		}
 		if (!((info >>> 27) & 1) && kind !== 0) throw new Error("a place without a symbol");
-		let [part, place] = (info >>> 27) & 1 ? symbol(value) : place_of(Number(data.readBigInt64LE(here_)));
+		let [part, place] =
+			(info >>> 27) & 1 ? symbol(value) : place_of(Number(data.readBigInt64LE(here_)));
 		place += more;
 		more = 0;
 		if (kind === 0) {
@@ -163,7 +165,7 @@ for (const s of sections) {
 }
 for (let n = 0; n < (strings - symbols) / 16; n++) {
 	const kind = o[symbols + n * 16 + 4];
-	if ((kind & 0xe0) === 0 && (kind & 1) && (kind & 14) === 14) {
+	if ((kind & 0xe0) === 0 && kind & 1 && (kind & 14) === 14) {
 		const [part, place] = symbol(n);
 		if (part === Part.code) exports.push([name_of(n).slice(1), place]);
 	}
@@ -180,7 +182,15 @@ fs.writeFileSync(
 	to,
 	Buffer.concat([
 		Buffer.from("NRT1"),
-		words([c.length, d.length, sizes[2], imports.length, exports.length, places.length, names.length]),
+		words([
+			c.length,
+			d.length,
+			sizes[2],
+			imports.length,
+			exports.length,
+			places.length,
+			names.length,
+		]),
 		c,
 		d,
 		words(places.flat()),
@@ -189,4 +199,6 @@ fs.writeFileSync(
 		Buffer.from(names),
 	]),
 );
-console.log(`runtime: ${c.length} code, ${d.length} data, ${sizes[2]} zeros, ${imports.length} imports, ${exports.length} exports, ${places.length} places`);
+console.log(
+	`runtime: ${c.length} code, ${d.length} data, ${sizes[2]} zeros, ${imports.length} imports, ${exports.length} exports, ${places.length} places`,
+);

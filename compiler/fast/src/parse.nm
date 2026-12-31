@@ -1240,16 +1240,49 @@ func parse_statement = (out int) {
 		}
 		case K_with {
 			if kind_of(p + 1) == T_LPAREN && !begins(value_of(p + 1) + 1) && (kind_of(value_of(p + 1) + 1) == T_LBRACE || kind_of(value_of(p + 1) + 1) == T_LPAREN) {
-				error_tok(p, "'with' isn't supported yet")
-				p = value_of(p + 1) + 1
-				if at_kind(T_LPAREN) {
-					p = value_of(p) + 1
-				}
-				return parse_block()
+				return parse_with()
 			}
 		}
 	}
 	return parse_expression()
+}
+
+/** `with(lock) (ref value) { … }`: a block that starts by taking the lock, which is let go with the variables. **/
+func parse_with = (out int) {
+	const at = p
+	const lock = p + 1
+	const end = value_of(lock)
+	p = lock + 1
+	const callee = node(N_FIELD, at, parse_expression(), name_of("fast_hold"), 0)
+	const hold = node(N_DECL, at, node(N_CALL, at, callee, -1, 0), 0, 0)
+	n_x.set(hold, K_const)
+	p = end + 1
+	var last = hold
+	if at_kind(T_LPAREN) {
+		const after = value_of(p) + 1
+		p += 1
+		if at_word(K_ref) {
+			p += 1
+		} else {
+			error_tok(p, "Expected 'ref'")
+		}
+		var type_ = 0
+		if kind_of(p + 1) != T_RPAREN {
+			type_ = parse_type()
+		}
+		const name_at = p
+		const name = parse_name()
+		// (What is locked is a variable or a field, so it can be read again.)
+		p = lock + 1
+		const slot = node(N_FIELD, at, parse_expression(), name_of("fast_slot"), 0)
+		const value = node(N_INDEX, name_at, node(N_CALL, at, slot, -1, 0), node(N_INT, at, 0, 0, 0), 0)
+		last = node(N_DECL, name_at, value, name, type_)
+		n_x.set(last, K_ref)
+		n_next.set(hold, last)
+		p = after
+	}
+	n_next.set(last, parse_block())
+	return node(N_BLOCK, at, hold, 0, 0)
 }
 
 /** `#for field of META.info(T).fields { … }`: its body once for each field. **/

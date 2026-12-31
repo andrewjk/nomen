@@ -277,8 +277,9 @@ func write_drops = (int from) {
 }
 
 func drop_from = (int from, int last) {
-	var i = last
-	while i >= from; i -= 1 {
+	// (In the order they were declared.)
+	var i = from
+	while i <= last; i += 1 {
 		if cl_local.at(i) >= 0 && cl_local.at(i) == skip_local {
 			continue
 		}
@@ -1251,11 +1252,17 @@ func gen_init = (int n, int dest, int off) {
 	while i < count; i += 1 {
 		gen_arg(args.at(first + i), p_type.at(params + i), p_how.at(params + i))
 	}
-	i = 1
-	while i < count; i += 1 {
-		if i > 7 {
-			error_tok(n_tok.at(n), "An '#init' with this many parameters isn't supported yet")
+	if count > 8 {
+		const block = take_slot((count - 8) * 8)
+		i = 8
+		while i < count; i += 1 {
+			move_to(base + i - 1, X17)
+			store_word(X17, SP, block + (i - 8) * 8)
 		}
+		pass_block = block
+	}
+	i = 1
+	while i < count && i < 8; i += 1 {
 		move_to(base + i - 1, i)
 	}
 	i = 1
@@ -1263,6 +1270,9 @@ func gen_init = (int n, int dest, int off) {
 		pop_value()
 	}
 	add_int(0, reg_of(dest), s_off.at(dest) + off)
+	if count > 8 {
+		add_int(9, SP, pass_block)
+	}
 	site_tok = n_tok.at(n)
 	write_call(inst)
 }
@@ -2548,7 +2558,10 @@ func gen_choice = (int n, int mode, int dest, int off, bool own) {
 			meet(no)
 			put_word(0, dest, off)
 			meet(end)
-			end_cleanups(had)
+			// (What the chain started from is there for as long as the statement: the value may be in it.)
+			if !is_new(n_a.at(n)) {
+				end_cleanups(had)
+			}
 			home_regs.cut(had_homes)
 			return
 		}
@@ -2662,7 +2675,16 @@ func gen_checked = (int n, int mode, int dest, int off, bool own, int end) {
 		const err = f_type.at(c_first.at(fail))
 		push_local_result()
 		const at = top()
-		copy_bytes(reg_of(at), s_off.at(at) + f_offset.at(c_first.at(to)), SP, slot + f_offset.at(c_first.at(fail)), size_of(err))
+		if owns(err) && !was_new {
+			add_int(1, SP, slot + f_offset.at(c_first.at(fail)))
+			add_int(0, reg_of(at), s_off.at(at) + f_offset.at(c_first.at(to)))
+			fn_calls = true
+			call(glue_of(G_COPY, err))
+			pop_value()
+			push_local_result()
+		} else {
+			copy_bytes(reg_of(at), s_off.at(at) + f_offset.at(c_first.at(to)), SP, slot + f_offset.at(c_first.at(fail)), size_of(err))
+		}
 		put_word(c_value.at(to), at, 0)
 		pop_value()
 		leaves_early = true
@@ -3155,6 +3177,53 @@ func gen_assign = (int n) {
 /** Where to say that something is divided by zero. **/
 var op_tok = 0
 
+/** Which `ref` variables have a place for what they own, and where. **/
+var own_local = Vec()
+var own_slot = Vec()
+
+func push_frame_ = (int slot, out int) {
+	push_frame(slot)
+	return top()
+}
+
+/** `r = value` for a `ref` variable: from now on it is another name for that. **/
+func gen_retarget = (int n, int local, int type_, out bool) {
+	const right = n_b.at(n)
+	const new_ = is_new(right) || !is_place(right)
+	if new_ && !is_box(type_) {
+		return false
+	}
+	var i = own_local.length - 1
+	while i >= 0 && own_local.at(i) != local {
+		i -= 1
+	}
+	if i < 0 || new_ && own_slot.at(i) < 0 {
+		return false
+	}
+	if new_ {
+		const slot = own_slot.at(i)
+		gen(right)
+		if !is_new(right) {
+			copy_box(type_)
+		}
+		add_int(0, SP, slot)
+		call_drop(type_)
+		store_word(reg_of(top()), SP, slot)
+		pop_value()
+		push_frame(slot)
+	} else {
+		gen_addr(right)
+	}
+	if h_kind.at(local) == H_PTR_REG {
+		move_to(top(), h_at.at(local))
+	} else {
+		move_to(top(), X17)
+		store_word(X17, SP, h_at.at(local))
+	}
+	pop_value()
+	return true
+}
+
 func gen_set = (int n) {
 	const left = n_a.at(n)
 	const right = n_b.at(n)
@@ -3164,6 +3233,12 @@ func gen_set = (int n) {
 		return
 	}
 	const type_ = n_type.at(left)
+	if op == 0 && n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL && l_word.at(n_d.at(left)) == K_ref && (!is_scalar(type_) || is_box(type_)) {
+		const kind = h_kind.at(n_d.at(left))
+		if (kind == H_PTR_REG || kind == H_PTR_FRAME) && gen_retarget(n, n_d.at(left), type_) {
+			return
+		}
+	}
 	const in_reg = n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL && !is_place(left)
 	if op != 0 {
 		if in_reg {
@@ -3285,6 +3360,18 @@ func gen_decl = (int n) {
 	if word == K_ref {
 		gen_addr(value)
 		settle_top(local, true)
+		if is_box(type_) && (l_flags.at(local) & LF_SET) != 0 {
+			// (A new one that it is given is its own.)
+			const slot = take_slot(8)
+			put_word(0, push_frame_(slot), 0)
+			pop_value()
+			add_cleanup(slot, -1, type_)
+			own_local.push(local)
+			own_slot.push(slot)
+		} else {
+			own_local.push(local)
+			own_slot.push(-1)
+		}
 		return
 	}
 	const new_ = is_new(value)
@@ -3813,6 +3900,8 @@ func bind_node = (int name, int value) {
 // ---- Functions
 
 func begin_function = () {
+	own_local.cut(0)
+	own_slot.cut(0)
 	s_kind.cut(0)
 	s_reg.cut(0)
 	s_off.cut(0)

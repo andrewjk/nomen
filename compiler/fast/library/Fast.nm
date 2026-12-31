@@ -355,6 +355,9 @@ foreign func fast_atomic_store = (uint64 at, uint64 value)
 foreign func fast_atomic_add = (uint64 at, uint64 value, out uint64)
 foreign func fast_atomic_swap = (uint64 at, uint64 value, out uint64)
 
+foreign func fast_io_wait = (int fd, int want_write, out int)
+foreign func fast_sleep = (int ms)
+
 func malloc_zero = (int size, out uint64) => calloc(1, size)
 
 extend struct Nursery {
@@ -367,4 +370,34 @@ extend struct Nursery {
 		fast_adopt(asm_address(work), asm_address(self))
 		return work.start()
 	}
+}
+
+/** The messages of a channel, for a loop over it. **/
+mv struct FastDrain<T> {
+	var uint64 channel = 0
+	var uint64 node = 0
+
+	func has_next = (ref self, out bool) {
+		self.node = fast_channel_take(self.channel)
+		return self.node > 1
+	}
+
+	func next = (ref self, mv out T) {
+		const value = slot_take((self.node + 8) as ptr T, 0)
+		fast_channel_spare(self.channel, self.node)
+		return value
+	}
+}
+
+extend struct Channel<T> {
+	pub func fast_drain = (self, mv out FastDrain<T>) => FastDrain<T>(channel = asm_address(self))
+}
+
+extend struct Mutex {
+	pub func fast_hold = (self, mv out MutexHold) => self.hold()
+}
+
+extend struct Locked<T> {
+	pub func fast_hold = (self, mv out MutexHold) => self.hold()
+	pub func fast_slot = (self, out ptr T) => self.cell.data as ptr T
 }

@@ -68,6 +68,15 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		if p_how.at(from + place) == BY_REST {
 			// The rest of them, as one array (or the one given as such).
 			const type_ = p_type.at(from + place)
+			var given = arg
+			while given >= 0; given = n_next.at(given) {
+				const value = n_a.at(given)
+				if n_c.at(given) == BY_MOVE && n_kind.at(value) != N_MV {
+					const moved = node(N_MV, n_tok.at(given), value, 0, 0)
+					n_type.set(moved, n_type.at(value))
+					n_a.set(given, moved)
+				}
+			}
 			if next < 0 {
 				const only = if is_checked -> n_a.at(arg) else -> check(n_a.at(arg), arg_of(type_, 0))
 				n_a.set(arg, only)
@@ -226,7 +235,17 @@ func choose = (int decl, int owner, int list, int first, bool has_object, out in
 	var best_score = -1
 	var at = decl
 	while at != 0; at = d_next.at(at) {
-		const inst = inst_of(at, owner, list)
+		var inst = 0
+		if d_param_count.at(at) > 0 && list == 0 {
+			infers_quietly = true
+			inst = infer_call(first, at, owner, if has_object -> 0 else -> -1, first)
+			infers_quietly = false
+			if inst == 0 {
+				continue
+			}
+		} else {
+			inst = inst_of(at, owner, list)
+		}
 		const score = match_score(inst, first, has_object)
 		if score > best_score {
 			best = inst
@@ -479,6 +498,9 @@ func pattern_list = (int count, out int) {
 	return list_of(ref fill_stack, count)
 }
 
+/** Whether it is no error if a function's type arguments can't be worked out. **/
+var infers_quietly = false
+
 /** Work out a function's type arguments from those of a call. **/
 func infer_call = (int n, int decl, int owner, int object, int first, out int) {
 	const count = d_param_count.at(decl)
@@ -495,17 +517,22 @@ func infer_call = (int n, int decl, int owner, int object, int first, out int) {
 		if at >= fi_count.at(pattern) {
 			break
 		}
-		const want = p_type.at(from + at)
+		const is_rest = p_how.at(from + at) == BY_REST
+		const want = if is_rest -> arg_of(p_type.at(from + at), 0) else -> p_type.at(from + at)
 		const value = check(n_a.at(arg), fill_in(want, base))
 		n_a.set(arg, value)
 		unify(want, n_type.at(value), base)
-		at += 1
+		if !is_rest {
+			at += 1
+		}
 	}
 	const start = fill_stack.length
 	i = 0
 	while i < count; i += 1 {
 		if bound.at(base + i) == 0 {
-			error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
+			if !infers_quietly {
+				error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
+			}
 			bound.cut(base)
 			fill_stack.cut(start)
 			return 0
@@ -980,6 +1007,9 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		args.push(object)
 		n_type.set(n, if n_type.at(object) == nullable(TY_TEXT) -> nullable(TY_STRING) else -> n_type.at(object))
 		return n
+	}
+	if name == K_hash && is_nullable(n_type.at(object)) {
+		return hash_or_none(object, n_tok.at(n))
 	}
 	object = open_up(object, name, true)
 	const type_ = n_type.at(object)

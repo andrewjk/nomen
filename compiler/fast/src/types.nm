@@ -1009,12 +1009,52 @@ pub func parse_type = (out int) {
 	}
 	if kind_of(p) == T_BANG && kind_of(p + 1) == T_NAME || (kind_of(p) == T_BANG && kind_of(p + 1) == T_LBRACK) {
 		p += 1
-		const err = parse_error_type()
+		return result_with(made, parse_error_type())
+	}
+	return made
+}
+
+/** Whether a type can fail with errors that have a name: then they join others. **/
+pub func can_join = (int type_, out bool) {
+	return is_result(type_) && (ty_kind.at(error_of(type_)) != TK_NAMED || is_set(error_of(type_)))
+}
+
+/** `T ! E`: where T can fail itself, its errors are in it too. **/
+pub func result_with = (int made, int err, out int) {
+	if made == TY_VOID {
+		return made_of(unit_result_decl, err)
+	}
+	if !can_join(made) {
 		type_stack.push(made)
 		type_stack.push(err)
 		return type_of(TK_ENUM, result_decl, list_of(ref type_stack, 2))
 	}
-	return made
+	const base = type_stack.length
+	add_errors(base, error_of(made))
+	add_errors(base, err)
+	const all = if type_stack.length == base + 1 -> type_stack.at(base) else -> set_of(base)
+	type_stack.cut(base)
+	return if ty_a.at(made) == unit_result_decl -> made_of(unit_result_decl, all) else -> result_with(arg_of(made, 0), all)
+}
+
+/** Add a type's members to those in `type_stack` from `base` on. **/
+func add_errors = (int base, int err) {
+	if is_set(err) {
+		lay_out(err)
+		var i = ty_first.at(err)
+		const end = i + ty_count.at(err)
+		while i < end; i += 1 {
+			add_errors(base, f_type.at(c_first.at(i)))
+		}
+		return
+	}
+	var i = base
+	while i < type_stack.length; i += 1 {
+		if type_stack.at(i) == err {
+			return
+		}
+	}
+	type_stack.push(err)
 }
 
 func shown_as = (int type_, out int) => if is_array(type_) -> span_of(arg_of(type_, 0)) else -> view_of(type_)

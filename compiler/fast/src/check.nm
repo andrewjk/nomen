@@ -606,6 +606,10 @@ func check_for = (int n) {
 	} else {
 		var value = check(list, 0)
 		var type_ = n_type.at(value)
+		if find_method(type_, name_of("fast_drain")) != 0 {
+			value = check(method_call(n_tok.at(list), value, name_of("fast_drain"), -1), 0)
+			type_ = n_type.at(value)
+		}
 		if is_nullable(type_) || is_box(type_) {
 			type_ = if is_box(type_) -> arg_of(type_, 0) else -> ty_a.at(type_)
 			value = coerce(value, type_)
@@ -638,6 +642,20 @@ func local_node = (int tok, int local, out int) {
 	n_type.set(made, l_type.at(local))
 	n_c.set(made, -1)
 	return made
+}
+
+/** What says how many items something with an `at` has: a field or a method. **/
+func length_of = (int type_, out int) {
+	if find_field(type_, K_length) != 0 || find_method(type_, K_length) != 0 {
+		return K_length
+	}
+	for word of ["count", "node_length", "size"] {
+		const name = name_of(word)
+		if find_field(type_, name) != 0 || find_method(type_, name) != 0 {
+			return name
+		}
+	}
+	return 0
 }
 
 func check_for_items = (int n, int type_, int word) {
@@ -679,12 +697,13 @@ func check_for_items = (int n, int type_, int word) {
 		}
 		return
 	}
-	if find_method(type_, K_at) != 0 && find_field(type_, K_length) != 0 {
+	const counted = length_of(type_)
+	if find_method(type_, K_at) != 0 && counted != 0 {
 		n_v.set(n, OVER_ITEMS)
 		const at = add_local(0, TY_INT, K_var, 0)
 		const item = check(method_call(tok, local_node(tok, holder), if word == K_mv -> name_of("take_at") else -> K_at, node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
 		n_next.set(n_b.at(n), item)
-		const length = check(node(N_FIELD, tok, local_node(tok, holder), K_length, 0), 0)
+		const length = check(if find_field(type_, counted) != 0 -> node(N_FIELD, tok, local_node(tok, holder), counted, 0) else -> method_call(tok, local_node(tok, holder), counted, -1), 0)
 		n_next.set(item, length)
 		bind_item(n, n_type.at(item), word)
 		return
@@ -797,7 +816,10 @@ func check_arm = (int n, int want, out int) {
 /** An `async` block: n_a its body, n_b the time it has, n_c its name, n_d the variable for that. **/
 func check_async = (int n, int want, bool is_value) {
 	if n_b.at(n) >= 0 {
-		n_b.set(n, check_as(n_b.at(n), TY_INT))
+		n_b.set(n, check(n_b.at(n), 0))
+		if !is_whole(n_type.at(n_b.at(n))) {
+			error_node(n_b.at(n), "Expected how many milliseconds it can take")
+		}
 	}
 	const had = in_scope.length
 	n_d.set(n, -1)
@@ -854,9 +876,7 @@ func let_task = (int n) {
 	if to == 0 {
 		to = n_type.at(made)
 		if !is_result(to) {
-			fill_stack.push(to)
-			fill_stack.push(system_type(K_Cancelled, 0))
-			to = declared_type(result_decl, list_of(ref fill_stack, 2))
+			to = result_with(to, system_type(K_Cancelled, 0))
 		}
 	}
 	n_a.set(n, coerce(made, to))
@@ -1513,6 +1533,8 @@ func check_type_fact = (int n, int name, out bool) {
 		case "IS_NUMBER" -> value = is_number(bound) && bound != TY_CHAR
 		case "NEEDS_STRDUP" -> value = bound == TY_STRING
 		case "IS_RESULT" -> value = is_result(bound)
+		case "JOINS" -> value = can_join(bound)
+		case "IS_UNIT" -> value = bound == TY_VOID || can_join(bound) && ty_a.at(bound) == unit_result_decl
 		case "HAS_COPY", "BOX_OWNS", "ENUM_OWNS", "COPY_SHARES", "FAT", "IS_VALUE_STRUCT", "TUPLE_OWNS" -> value = false
 		case _ {
 			return false
@@ -1685,6 +1707,40 @@ func func_type = (int inst, out int) {
 }
 
 /** Find a global's type, and its value if that is plain. **/
+/** What `func f = (…) => value` gives, from the value at `p`. **/
+pub func infer_result = (int inst, out int) {
+	const had = in_scope.length
+	var i = 0
+	while i < had; i += 1 {
+		name_local.set(l_name.at(in_scope.at(i)), 0)
+	}
+	const from = fi_params.at(inst)
+	i = 0
+	while i < fi_count.at(inst); i += 1 {
+		const local = add_local(p_name.at(from + i), p_type.at(from + i), 0, LF_PARAM)
+	}
+	const was_hidden = scope_hidden
+	const was_returns = returns
+	scope_hidden = 0
+	const value = check(parse_expression(), 0)
+	const type_ = n_type.at(value)
+	scope_hidden = was_hidden
+	returns = was_returns
+	end_scope(had)
+	i = 0
+	while i < had; i += 1 {
+		const local = in_scope.at(i)
+		if l_name.at(local) != 0 && l_name.at(local) != K_underscore {
+			name_local.set(l_name.at(local), local + 1)
+		}
+	}
+	return match type_ {
+		case TY_TEXT -> TY_STRING
+		case TY_NONE, TY_NULL, TY_NEVER, TY_EMPTY -> TY_VOID
+		case _ -> if n_kind.at(value) == N_ASSIGN -> TY_VOID else -> type_
+	}
+}
+
 pub func settle_global = (int decl) {
 	if g_state.length < d_kind.length {
 		init_check()
@@ -1713,7 +1769,7 @@ pub func settle_global = (int decl) {
 	} else {
 		const kind = kind_of(value)
 		const next = value + 1
-		if kind == T_STR && begins(next) {
+		if kind == T_STR && begins(next) && (type_ == 0 || type_ == TY_STRING || type_ == TY_TEXT) {
 			g_state.set(decl, 2)
 			g_value.set(decl, value)
 			g_type.set(decl, if type_ != 0 -> type_ else -> TY_STRING)
@@ -1936,13 +1992,25 @@ func open_up = (int from, int name, bool is_call, out int) {
 func check_null_field = (int n, int first, out int) {
 	// a?.b is: if a is null, null, else a's b.
 	const object = check(n_a.at(n), 0)
-	const tok = n_tok.at(n)
 	if !is_nullable(n_type.at(object)) {
 		if n_type.at(object) != 0 {
 			error_node(n, "This can't be null: use '.'")
 		}
 		return n
 	}
+	return chain_on(n, object, first)
+}
+
+/** `a.hash()` where `a` can be null, which has a hash too. **/
+pub func hash_or_none = (int object, int tok, out int) {
+	const made = node(N_CALL, tok, object, K_hash, 0)
+	const value = chain_on(made, object, -1)
+	const or = node(N_ELSE, tok, value, coerce(int_node(tok, 0), TY_UINT), 0)
+	return set_type(or, TY_UINT)
+}
+
+func chain_on = (int n, int object, int first, out int) {
+	const tok = n_tok.at(n)
 	const known = add_local(0, n_type.at(object), K_const, 0)
 	const inside = wrap(local_node(tok, known), AS_KNOWN, ty_a.at(n_type.at(object)))
 	var value = node(N_FIELD, tok, inside, n_b.at(n), 0)

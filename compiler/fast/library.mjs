@@ -1,8 +1,8 @@
+import { execFileSync } from "node:child_process";
 // library.mjs: make the library for the fast compiler: a copy of `core`, with the bodies in library/bodies.nm
 // in place of assembly and C. Usage: node library.mjs <core> <to>
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 const [from, to] = process.argv.slice(2);
 const here = path.dirname(new URL(import.meta.url).pathname);
 fs.rmSync(to, { recursive: true, force: true });
@@ -33,15 +33,26 @@ function close(text, at, open, shut) {
 const kernels = {};
 {
 	const object = path.join(to, "kernels.o");
-	execFileSync("clang", ["-c", "-arch", "arm64", path.join(here, "library/kernels.s"), "-o", object]);
+	execFileSync("clang", [
+		"-c",
+		"-arch",
+		"arm64",
+		path.join(here, "library/kernels.s"),
+		"-o",
+		object,
+	]);
 	let words;
-	for (const line of execFileSync("otool", ["-tv", "-X", object], { encoding: "utf8" }).split("\n")) {
+	for (const line of execFileSync("otool", ["-tv", "-X", object], { encoding: "utf8" }).split(
+		"\n",
+	)) {
 		if (/^_\w+:$/.test(line)) kernels[line.slice(1, -1)] = words = [];
 	}
 	// (The words themselves, in the same order: each kernel ends with one that is all ones.)
 	const names = Object.keys(kernels);
 	let at = 0;
-	for (const line of execFileSync("otool", ["-t", "-X", object], { encoding: "utf8" }).split("\n")) {
+	for (const line of execFileSync("otool", ["-t", "-X", object], { encoding: "utf8" }).split(
+		"\n",
+	)) {
 		for (const word of line.trim().split(/\s+/).slice(1)) {
 			if (word === "ffffffff") at++;
 			else kernels[names[at]].push(`0x${word}`);
@@ -87,14 +98,23 @@ for (const part of parts) {
 	const end = close(text, open + 1, "{", "}");
 	files.set(file, `${text.slice(0, open + 1)}\n${body}\n\t}${text.slice(end)}`);
 }
+// (`uint` and `uint64` are one type, which has the functions of `uint`.)
+for (const name of ["parse", "parse_or_null"]) {
+	const at = read("uint64").indexOf(`\tpub func ${name} = (`);
+	const body = read("uint64").slice(at, read("uint64").indexOf("\n\t}\n", at));
+	const own = read("uint");
+	const from = own.indexOf(`\tpub func ${name} = (`);
+	files.set("uint", own.slice(0, from) + body + own.slice(own.indexOf("\n\t}\n", from)));
+}
 files.set(
 	"Buffer",
-	read("Buffer").replace(
-		/(inline func (?:store|store_take|replace) = \([^)]*?), T val\)/g,
-		"$1, mv T val)",
-	).replace(/(internal func store_in_slab = \([^)]*?)\tT val,([^{]*\{)([\s\S]*?\n\t\})/, (_, before, after, body) =>
-		`${before}\tmv T val,${after}${body.replace(/\(slot, val\)/g, "(slot, mv val)")}`,
-	),
+	read("Buffer")
+		.replace(/(inline func (?:store|store_take|replace) = \([^)]*?), T val\)/g, "$1, mv T val)")
+		.replace(
+			/(internal func store_in_slab = \([^)]*?)\tT val,([^{]*\{)([\s\S]*?\n\t\})/,
+			(_, before, after, body) =>
+				`${before}\tmv T val,${after}${body.replace(/\(slot, val\)/g, "(slot, mv val)")}`,
+		),
 );
 for (const [name, text] of files) fs.writeFileSync(path.join(to, `System/${name}.nm`), text);
 // A value that a container was given goes into its place: it needn't be copied.
@@ -102,11 +122,15 @@ for (const name of fs.readdirSync(path.join(to, "System"))) {
 	if (!name.endsWith(".nm")) continue;
 	const at = path.join(to, "System", name);
 	const text = fs.readFileSync(at, "utf8");
-	const next = text.replace(/= nomen_is_static_lit\(/g, "= fast_is_static(").replace(/(self\.chunk_slot\(self\.length, slots\),\n\t*)value\n/, "$1mv value\n").replace(/dst\.push\(copied\)/g, "dst.push(mv copied)").replace(
-		/\.(store_take|replace|set)\(([^()]*|[^()]*\([^()]*\)), (value|key|priority|copied)\)/g,
-		(all, call, place, value) =>
-			name === "Buffer.nm" && call === "set" ? all : `.${call}(${place}, mv ${value})`,
-	);
+	const next = text
+		.replace(/= nomen_is_static_lit\(/g, "= fast_is_static(")
+		.replace(/(self\.chunk_slot\(self\.length, slots\),\n\t*)value\n/, "$1mv value\n")
+		.replace(/dst\.push\(copied\)/g, "dst.push(mv copied)")
+		.replace(
+			/\.(store_take|replace|set)\(([^()]*|[^()]*\([^()]*\)), (value|key|priority|copied)\)/g,
+			(all, call, place, value) =>
+				name === "Buffer.nm" && call === "set" ? all : `.${call}(${place}, mv ${value})`,
+		);
 	// (`store` takes values that are only lent too, so there it depends on the function.)
 	let given = new Set();
 	const lines = next.split("\n").map((line) => {

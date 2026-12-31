@@ -861,6 +861,13 @@ pub func lex = (int from) {
 	if open.length > 0 && open.top() >= 0 {
 		error_at(start_of(open.top()), "This bracket has no match")
 	}
+	// (They all go up to the end.)
+	while open.length > 0 {
+		const at = open.pop()
+		if at >= 0 {
+			toks.set(at, (toks.at(at) & 63) | (toks.length << 6))
+		}
+	}
 	begins_line = 1
 	add_token(T_EOF, 0, i)
 }

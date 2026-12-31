@@ -139,8 +139,25 @@ func read_signature = (int made) {
 		p_fields.push(sig.at(i + 5))
 	}
 	sig.cut(base)
+	if fi_result.at(made) == TY_VOID && kind_of(value_of(at) + 1) == T_FAT && !has_out(at) {
+		cx = inner
+		p = value_of(at) + 2
+		fi_result.set(made, infer_result(made))
+	}
 	cx = was_cx
 	p = was_p
+}
+
+/** Whether a function says what it gives. **/
+func has_out = (int open_, out bool) {
+	var i = open_
+	const end = value_of(open_)
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == K_out {
+			return true
+		}
+	}
+	return false
 }
 
 var sig = Vec()

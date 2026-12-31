@@ -169,13 +169,13 @@
 	self[index] = value
 
 == Array set_owned
-	self[index] = value
+	self[index] = mv value
 
 == Array set_enum
-	self[index] = value
+	self[index] = mv value
 
 == Array set_box
-	self[index] = value
+	self[index] = mv value
 
 == Array slice
 	return asm_view(slot_place(self as ptr T, start), end - start)
@@ -423,7 +423,7 @@
 	return fast_environ()
 
 == ProcessOs io_wait
-	return 1
+	return fast_io_wait(fd, want_write)
 
 == String #op_mul
 	const times = if count > 0 -> count else -> 0
@@ -447,7 +447,7 @@
 	return asm_array(made, count)
 
 == Time sleep_ms
-	const _ = usleep((ms * 1000) as int)
+	fast_sleep(ms as int)
 
 == Crypto/CryptoOs random
 	if n <= 0 {
@@ -620,3 +620,22 @@
 
 == Atomic swap
 	return fast_atomic_swap(asm_address(self), v as uint64) as T
+
+== Task result
+	if self.wait_cancelled() {
+		return Cancelled.cancelled
+	}
+	switch {
+		case T_IS_UNIT {
+			if T_JOINS {
+				self.take()!
+			}
+			return
+		}
+		case T_JOINS {
+			return self.take()!
+		}
+		case _ {
+			return Result<T, Cancelled>.ok(self.take())
+		}
+	}
