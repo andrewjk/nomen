@@ -188,6 +188,9 @@ func read_parameter = (int made, int end, int owner) {
 		return
 	}
 	if kind_of(p) == T_NAME && value_of(p) == K_self {
+		if owner == 0 {
+			error_tok(p, "Only the functions of a type have a 'self'")
+		}
 		p += 1
 		if (d_flags.at(fi_decl.at(made)) & DF_FINAL) != 0 {
 			how = BY_MOVE

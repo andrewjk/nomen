@@ -45,6 +45,9 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 	var at = 0
 	if object >= 0 && count > 0 {
 		bound.set(base, object)
+		if p_how.at(fi_params.at(inst)) == BY_REF {
+			check_can_change(object)
+		}
 		at = 1
 	}
 	var arg = first
@@ -108,9 +111,18 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		}
 		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
 			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
+			check_can_change(value)
 		}
 		if type_ == TY_STRING && value >= 0 && n_type.at(value) == TY_TEXT {
 			check_whole(value, inst, p_name.at(from + place))
+		}
+		if value >= 0 && n_type.at(value) != 0 && !is_checked && !is_trusted() && (n_kind.at(value) == N_NAME || n_kind.at(value) == N_FIELD) {
+			if p_how.at(from + place) == BY_REF && n_c.at(arg) != BY_REF {
+				error_node(value, "'\{name_text(p_name.at(from + place))}' can be changed there: say 'ref'")
+			}
+			if p_how.at(from + place) == BY_MOVE && owns(n_type.at(value)) && !is_new(value) && n_x.at(value) != R_CASE && !is_generic_here() && !(is_array(n_type.at(value)) && n_kind.at(value) == N_NAME && n_x.at(value) == R_LOCAL && l_word.at(n_d.at(value)) == K_const) {
+				error_node(value, "'\{name_text(p_name.at(from + place))}' takes what it is given: say 'mv', or use '.copy()'")
+			}
 		}
 		bound.set(base + place, coerce(value, type_))
 		if name == 0 {
@@ -230,6 +242,9 @@ func match_score = (int inst, int first, bool has_object, out int) {
 	}
 	return score
 }
+
+/** Whether the code being checked is for more than one type: then it can't say `mv` just for some. **/
+func is_generic_here = (out bool) => cx_func_list.at(cx) != 0 || (cx_decl.at(cx) != 0 && cx_list.at(cx) != 0)
 
 /** Part of a text can't be given where a whole one is expected: C code looks for the end of it. **/
 func check_whole = (int value, int inst, int name) {

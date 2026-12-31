@@ -76,6 +76,8 @@ pub const LF_READ = 64
 pub const LF_COPY = 128
 /** A `view` that shows a whole string. **/
 pub const LF_WHOLE = 256
+/** What a `...int` parameter was given: an array of its own. **/
+pub const LF_REST = 512
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
 /** Its value, if it keeps one that is known. **/
@@ -2256,18 +2258,42 @@ func check_settable = (int n) {
 	if is_trusted() {
 		return
 	}
-	if n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL {
-		const local = n_d.at(n)
-		if l_word.at(local) == K_const && (l_flags.at(local) & LF_CONST) != 0 {
-			error_node(n, "'\{name_text(l_name.at(local))}' is a const: it can't be assigned to")
-		}
-	}
+	check_can_change(n)
 	if n_kind.at(n) == N_FIELD {
 		const field = n_b.at(n)
 		const at = find_field(n_type.at(n_a.at(n)), field)
 		if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_READONLY) != 0 && ty_kind.at(n_type.at(n_a.at(n))) == TK_STRUCT && cx_decl.at(cx) != ty_a.at(n_type.at(n_a.at(n))) {
 			error_node(n, "'\{name_text(field)}' is readonly: only \{type_text(n_type.at(n_a.at(n)))} can set it")
 		}
+	}
+}
+
+/** Check that what a place is in can change: not a `const`, or a parameter that is only lent. **/
+pub func check_can_change = (int n) {
+	if is_trusted() {
+		return
+	}
+	var i = n
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	if n_kind.at(i) != N_NAME {
+		return
+	}
+	if n_x.at(i) == R_GLOBAL && i != n && (d_flags.at(n_d.at(i)) & DF_CONST) != 0 {
+		error_node(i, "'\{name_text(d_name.at(n_d.at(i)))}' is a const: it can't be changed")
+	}
+	if n_x.at(i) != R_LOCAL {
+		return
+	}
+	const local = n_d.at(i)
+	const flags = l_flags.at(local)
+	const name = name_text(l_name.at(local)).copy()
+	if l_word.at(local) == K_const && (flags & LF_CONST) != 0 {
+		error_node(i, "'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}")
+	}
+	if (flags & LF_PARAM) != 0 && (flags & (LF_REF | LF_TAKEN | LF_REST)) == 0 {
+		error_node(i, "'\{name}' is only lent here, so it can't be changed: declare it with 'ref'")
 	}
 }
 
@@ -2539,7 +2565,7 @@ func check_lambda = (int n, int wanted, out int) {
 		}
 		n_type.set(i, type_)
 		n_x.set(i, how)
-		n_d.set(i, add_local(n_a.at(i), type_, 0, LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> 0))))
+		n_d.set(i, add_local(n_a.at(i), type_, 0, LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0)))))
 		func_stack.push(type_)
 		func_stack.push(how)
 		at += 2
@@ -2608,7 +2634,7 @@ pub func check_body = (int inst, out int) {
 	var i = 0
 	while i < fi_count.at(inst); i += 1 {
 		const how = p_how.at(from + i)
-		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> 0))
+		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0)))
 		check_name_of(d_tok.at(fi_decl.at(inst)), if p_name.at(from + i) == K_self && i > 0 -> K_true else -> p_name.at(from + i))
 		const made = add_local(p_name.at(from + i), p_type.at(from + i), 0, flags)
 	}
