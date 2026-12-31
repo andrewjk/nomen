@@ -180,7 +180,7 @@ func can_keep = (int inst, out bool) {
 	while i < count; i += 1 {
 		const n = i_n.at(i)
 		const d = i_d.at(i)
-		if n == 31 && (i_how.at(i) & IS_MOVE) == 0 || n == 29 || n == 30 || n == 9 || n == 15 || d == 9 || d == 15 || (n >= F0 && n < FIRST_V) || (d >= F0 && d < FIRST_V && d != F16) {
+		if (i_how.at(i) & IS_RAW) != 0 || n == 31 && (i_how.at(i) & IS_MOVE) == 0 || n == 29 || n == 30 || n == 9 || n == 15 || d == 9 || d == 15 || (n >= F0 && n < FIRST_V) || (d > F0 && d < FIRST_V && d != F16) {
 			return false
 		}
 	}

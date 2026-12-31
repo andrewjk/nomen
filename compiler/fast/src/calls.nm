@@ -777,11 +777,16 @@ func check_asm_call = (int n, int name, int first, out int) {
 	args.push(one)
 	if two >= 0 {
 		args.push(two)
+		var more = n_next.at(second)
+		while more >= 0; more = n_next.at(more) {
+			args.push(check(n_a.at(more), 0))
+			n_c.set(n, n_c.at(n) + 1)
+		}
 	}
 	n_type.set(n, match name {
 		case K_slot_place -> n_type.at(one)
 		case K_asm_clz, K_asm_ctz -> TY_INT
-		case K_asm_umulh, K_asm_bits -> TY_UINT
+		case K_asm_umulh, K_asm_bits, K_asm_words, K_asm_match -> TY_UINT
 		case K_asm_sqrt, K_asm_float -> TY_FLOAT
 		case K_asm_text -> TY_STRING
 		case K_asm_view -> span_of(elem)
@@ -846,7 +851,7 @@ pub func check_call = (int n, int want, out int) {
 		}
 		case kind == N_NAME {
 			const name = n_a.at(callee)
-			if name >= K_slot_place && name <= K_asm_static && in_library() {
+			if ((name >= K_slot_place && name <= K_asm_static) || name == K_asm_words || name == K_asm_match) && in_library() {
 				return check_asm_call(n, name, first)
 			}
 			if name >= K_slot_take && name <= K_slot_ref && in_library() {

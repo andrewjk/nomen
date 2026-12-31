@@ -24,6 +24,8 @@ pub const IS_PAIR = 32
 /** The way out of the function. **/
 pub const IS_END = 64
 const IS_GONE = 128
+/** It may work on registers that aren't given with it. **/
+pub const IS_RAW = 256
 
 var i_word = Vec()
 var i_how = Vec()

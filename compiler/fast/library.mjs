@@ -2,6 +2,7 @@
 // in place of assembly and C. Usage: node library.mjs <core> <to>
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 const [from, to] = process.argv.slice(2);
 const here = path.dirname(new URL(import.meta.url).pathname);
 fs.rmSync(to, { recursive: true, force: true });
@@ -28,6 +29,27 @@ function close(text, at, open, shut) {
 	return at;
 }
 
+/** The kernels in library/kernels.s, as words. */
+const kernels = {};
+{
+	const object = path.join(to, "kernels.o");
+	execFileSync("clang", ["-c", "-arch", "arm64", path.join(here, "library/kernels.s"), "-o", object]);
+	let words;
+	for (const line of execFileSync("otool", ["-tv", "-X", object], { encoding: "utf8" }).split("\n")) {
+		if (/^_\w+:$/.test(line)) kernels[line.slice(1, -1)] = words = [];
+	}
+	// (The words themselves, in the same order: each kernel ends with one that is all ones.)
+	const names = Object.keys(kernels);
+	let at = 0;
+	for (const line of execFileSync("otool", ["-t", "-X", object], { encoding: "utf8" }).split("\n")) {
+		for (const word of line.trim().split(/\s+/).slice(1)) {
+			if (word === "ffffffff") at++;
+			else kernels[names[at]].push(`0x${word}`);
+		}
+	}
+	fs.rmSync(object);
+}
+
 const files = new Map();
 const read = (name) => {
 	if (!files.has(name))
@@ -44,7 +66,10 @@ for (const part of parts) {
 	const [head, ...lines] = part.split("\n");
 	const [file, name] = head.split(" ");
 	const text = read(file);
-	const body = lines.join("\n").trimEnd();
+	const body = lines
+		.join("\n")
+		.trimEnd()
+		.replace(/asm_kernel\((\w+)\)/, (_, kernel) => `asm_words(${kernels[kernel].join(", ")})`);
 	const start = new RegExp(
 		`^\\t?(?:pub |internal |inline |final )*(?:func )?${name.replace("#", "\\#")} = \\(`,
 		"m",

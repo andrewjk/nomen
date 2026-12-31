@@ -17,15 +17,7 @@
 	(self.data as ptr uint32)[i] = (self.data as ptr uint32)[i] | val
 
 == Buffer match_u32
-	const words = self.data as ptr uint32
-	var found = 0 as uint64
-	var k = 0
-	while k < 8; k += 1 {
-		if words[i + k] == val {
-			found = found | ((1 as uint64) << (k * 8))
-		}
-	}
-	return found
+	return asm_match(self.data + (i * 4) as uint64, val)
 
 == Buffer match_empty
 	return self.match_u32(i, 0)
@@ -387,98 +379,25 @@
 	return fast_udivti3(lo, hi, d, 0)
 
 == BigInt add_n3
-	const to = dst as ptr uint64
-	const x = a as ptr uint64
-	const y = b as ptr uint64
-	var carry = 0 as uint64
-	var i = 0
-	while i < n; i += 1 {
-		const sum = x[i] + y[i]
-		const over = if sum < x[i] -> 1 as uint64 else -> 0 as uint64
-		const all = sum + carry
-		carry = if all < sum -> over + 1 else -> over
-		to[i] = all
-	}
-	return carry
+	return asm_kernel(add_n3)
 
 == BigInt add_n
 	return self.add_n3(dst, dst, src, n)
 
 == BigInt sub_n3
-	const to = dst as ptr uint64
-	const x = a as ptr uint64
-	const y = b as ptr uint64
-	var borrow = 0 as uint64
-	var i = 0
-	while i < n; i += 1 {
-		const p = x[i]
-		const q = y[i]
-		const under = if p < q -> 1 as uint64 else -> 0 as uint64
-		const left = p - q
-		const all = left - borrow
-		borrow = if left < borrow -> under + 1 else -> under
-		to[i] = all
-	}
-	return borrow
+	return asm_kernel(sub_n3)
 
 == BigInt sub_n
 	return self.sub_n3(dst, dst, src, n)
 
 == BigInt mul_1
-	const to = dst as ptr uint64
-	const from = src as ptr uint64
-	var high = 0 as uint64
-	var i = 0
-	while i < n; i += 1 {
-		const low = from[i] * m
-		const up = asm_umulh(from[i], m)
-		const all = low + high
-		high = if all < low -> up + 1 else -> up
-		to[i] = all
-	}
-	return high
+	return asm_kernel(mul_1)
 
 == BigInt addmul_row
-	const to = dst as ptr uint64
-	const from = src as ptr uint64
-	var carry = 0 as uint64
-	var i = 0
-	while i < n; i += 1 {
-		const low = from[i] * m
-		var up = asm_umulh(from[i], m)
-		const one = low + to[i]
-		if one < low {
-			up += 1
-		}
-		const all = one + carry
-		if all < one {
-			up += 1
-		}
-		to[i] = all
-		carry = up
-	}
-	return carry
+	return asm_kernel(addmul_row)
 
 == BigInt submul_row
-	const to = dst as ptr uint64
-	const from = src as ptr uint64
-	var borrow = 0 as uint64
-	var i = 0
-	while i < n; i += 1 {
-		const low = from[i] * m
-		var up = asm_umulh(from[i], m)
-		const take = low + borrow
-		if take < low {
-			up += 1
-		}
-		const had = to[i]
-		if had < take {
-			up += 1
-		}
-		to[i] = had - take
-		borrow = up
-	}
-	return borrow
+	return asm_kernel(submul_row)
 
 == BigInt addmul_2
 	const to = dst as ptr uint64
