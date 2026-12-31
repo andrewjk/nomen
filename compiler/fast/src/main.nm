@@ -210,8 +210,8 @@ func bind_foreign = (int inst) {
 	if name == "__stdoutp" || name == "__stderrp" || name == "environ" {
 		// Not a function, but a pointer.
 		code.cut(code.length - 1)
-		emit(0xF9400000 | (X16 << 5))
-		emit(0xD65F03C0)
+		emit_data(0xF9400000 | (X16 << 5))
+		emit_data(0xD65F03C0)
 	}
 }
 

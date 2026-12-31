@@ -5,9 +5,6 @@ import System
 pub const SP = 31
 pub const ZR = 31
 pub const X8 = 8
-/** The first of the registers for values in use, up to LAST_TEMP. **/
-pub const FIRST_TEMP = 9
-pub const LAST_TEMP = 15
 /** What a function value points at besides its code. **/
 pub const X15 = 15
 pub const X16 = 16
@@ -15,15 +12,26 @@ pub const X17 = 17
 
 pub var code = Vec()
 
-pub inline func emit = (int word) {
+/** Add a word that isn't in a function: part of a table. **/
+pub inline func emit_data = (int word) {
 	code.push(word)
 }
 
-// Labels of the function being written.
-var lab_pos = Vec()
-var lab_uses = Vec()
-var fix_at = Vec()
-var fix_label = Vec()
+/** An instruction with no registers that matter here. **/
+pub func emit = (int word) {
+	put_ins(word, 0, -1, -1, -1)
+}
+
+/** `op to, from`. **/
+pub func two = (int op, int to, int from) {
+	put_ins(op, D_DEF, to, from, -1)
+}
+
+// Labels of the function being written: which instruction each is at.
+pub var lab_pos = Vec()
+pub var lab_uses = Vec()
+pub var fix_at = Vec()
+pub var fix_label = Vec()
 /** Whether nothing gets here: the last instruction went elsewhere. **/
 pub var is_dead = false
 
@@ -43,6 +51,9 @@ pub const REF_BOUND = 4
 pub const REF_ENTRY = 6
 /** The table of `sites`. **/
 pub const REF_SITES = 8
+/** A float among the literals, which the second of the two loads. **/
+pub const REF_FLOAT = 9
+pub const REF_NONE = 10
 
 pub func new_label = (out int) {
 	lab_pos.push(-1)
@@ -51,14 +62,14 @@ pub func new_label = (out int) {
 }
 
 pub func put_label = (int label) {
-	lab_pos.set(label, code.length)
+	lab_pos.set(label, here())
 	if lab_uses.at(label) > 0 {
 		is_dead = false
 	}
 }
 
 func use_label = (int label) {
-	fix_at.push(code.length)
+	fix_at.push(here())
 	fix_label.push(label)
 	lab_uses.set(label, lab_uses.at(label) + 1)
 }
@@ -68,7 +79,7 @@ pub func jump = (int label) {
 		return
 	}
 	use_label(label)
-	emit(0x14000000)
+	put_ins(0x14000000, IS_BRANCH, -1, -1, -1)
 	is_dead = true
 }
 
@@ -87,45 +98,49 @@ pub const LE = 13
 
 pub func jump_if = (int condition, int label) {
 	use_label(label)
-	emit(0x54000000 | condition)
+	put_ins(0x54000000 | condition, IS_BRANCH, -1, -1, -1)
 }
 
 pub func jump_if_zero = (int reg, int label) {
+	const from = whole_reg(reg)
 	use_label(label)
-	emit(0xB4000000 | reg)
+	put_ins(0xB4000000, IS_BRANCH | D_USE, from, -1, -1)
 }
 
 pub func jump_if_not_zero = (int reg, int label) {
+	const from = whole_reg(reg)
 	use_label(label)
-	emit(0xB5000000 | reg)
+	put_ins(0xB5000000, IS_BRANCH | D_USE, from, -1, -1)
 }
 
-pub func settle_labels = () {
-	var i = 0
-	while i < fix_at.length; i += 1 {
-		const at = fix_at.at(i)
-		const by = lab_pos.at(fix_label.at(i)) - at
-		const word = code.at(at)
-		if (word & 0x7C000000) == 0x14000000 {
-			code.set(at, word | (by & 0x3FFFFFF))
-		} else {
-			code.set(at, word | ((by & 0x7FFFF) << 5))
-		}
+/** `reg`, or a register for whole numbers with the same bits. **/
+pub func whole_reg = (int reg, out int) {
+	if !is_float_reg(reg) {
+		return reg
 	}
-	fix_at.cut(0)
-	fix_label.cut(0)
-	lab_pos.cut(0)
-	lab_uses.cut(0)
+	const made = new_reg(false)
+	move_reg(made, reg)
+	return made
+}
+
+/** `reg`, or a register for floats with the same bits. **/
+pub func float_reg = (int reg, out int) {
+	if is_float_reg(reg) {
+		return reg
+	}
+	const made = new_reg(true)
+	move_reg(made, reg)
+	return made
 }
 
 pub func call = (int inst) {
-	call_at.push(code.length)
+	call_at.push(here())
 	call_to.push(inst)
 	use_what.push(inst)
-	emit(0x94000000)
+	put_ins(0x94000000, IS_CALL, -1, -1, -1)
 	if checks(inst) {
 		// (If an argument is wrong, this is where to say so.)
-		sites.push(code.length)
+		sites.push(here())
 		sites.push(site_tok)
 	}
 }
@@ -139,26 +154,51 @@ pub func address_of = (int reg, int kind, int value) {
 	if kind == REF_CODE {
 		use_what.push(value)
 	}
-	ref_at.push(code.length)
+	ref_at.push(here())
 	ref_kind.push(kind)
 	ref_value.push(value)
-	emit(0x90000000 | reg)
-	emit(0x91000000 | (reg << 5) | reg)
+	put_pair(0x90000000, 0x91000000, reg)
 }
 
 pub func move_reg = (int to, int from) {
 	if to != from {
-		emit(0xAA0003E0 | (from << 16) | to)
+		put_ins(0, D_DEF | IS_MOVE, to, from, -1)
 	}
 }
 
+/** Give a register for floats the number with these bits. **/
+pub func move_float = (int to, int value) {
+	if value == 0 {
+		put_ins(0x2F00E400, D_DEF, to, -1, -1)
+		return
+	}
+	const high = (value >> 54) & 511
+	if (value & 0xFFFFFFFFFFFF) == 0 && (high == 0x100 || high == 0xFF) {
+		const short = (((value >> 63) & 1) << 7) | ((high & 1) << 6) | ((value >> 48) & 63)
+		put_ins(0x1E601000 | (short << 13), D_DEF, to, -1, -1)
+		return
+	}
+	while literals.length % 8 != 0 {
+		literals.push(0)
+	}
+	ref_at.push(here())
+	ref_kind.push(REF_FLOAT)
+	ref_value.push(literals.length)
+	literals.push64(value)
+	put_pair(0x90000000 | X17, 0xFD400000 | (X17 << 5), to)
+}
+
 pub func move_int = (int to, int value) {
+	if is_float_reg(to) {
+		move_float(to, value)
+		return
+	}
 	if value >= 0 && value < 65536 {
-		emit(0xD2800000 | (value << 5) | to)
+		put_ins(0xD2800000 | (value << 5), D_DEF, to, -1, -1)
 		return
 	}
 	if value < 0 && value >= -65536 {
-		emit(0x92800000 | (((value ^ -1) & 0xFFFF) << 5) | to)
+		put_ins(0x92800000 | (((value ^ -1) & 0xFFFF) << 5), D_DEF, to, -1, -1)
 		return
 	}
 	var zeros = 0
@@ -178,10 +218,10 @@ pub func move_int = (int to, int value) {
 			continue
 		}
 		if is_first {
-			emit((if fill == 0 -> 0xD2800000 | (part << 5) else -> 0x92800000 | ((part ^ 0xFFFF) << 5)) | (i << 21) | to)
+			put_ins((if fill == 0 -> 0xD2800000 | (part << 5) else -> 0x92800000 | ((part ^ 0xFFFF) << 5)) | (i << 21), D_DEF, to, -1, -1)
 			is_first = false
 		} else {
-			emit(0xF2800000 | (i << 21) | (part << 5) | to)
+			put_ins(0xF2800000 | (i << 21) | (part << 5), D_DEF | D_USE, to, -1, -1)
 		}
 	}
 }
@@ -191,7 +231,7 @@ pub func add_int = (int to, int from, int value) {
 	if value == 0 {
 		if to != from {
 			if to == SP || from == SP {
-				emit(0x91000000 | (from << 5) | to)
+				two(0x91000000, to, from)
 			} else {
 				move_reg(to, from)
 			}
@@ -201,23 +241,24 @@ pub func add_int = (int to, int from, int value) {
 	const size = if value < 0 -> 0 - value else -> value
 	const op = if value < 0 -> 0xD1000000 else -> 0x91000000
 	if size < 4096 {
-		emit(op | (size << 10) | (from << 5) | to)
+		two(op | (size << 10), to, from)
 		return
 	}
 	if size < 16777216 {
-		emit(op | 0x400000 | ((size >> 12) << 10) | (from << 5) | to)
+		two(op | 0x400000 | ((size >> 12) << 10), to, from)
 		if (size & 4095) != 0 {
-			emit(op | ((size & 4095) << 10) | (to << 5) | to)
+			two(op | ((size & 4095) << 10), to, to)
 		}
 		return
 	}
 	move_int(X16, value)
-	emit(0x8B206000 | (X16 << 16) | (from << 5) | to)
+	put_ins(0x8B206000, D_DEF, to, from, X16)
 }
 
 /** `op to, a, b`. **/
-pub inline func three = (int op, int to, int a, int b) {
-	emit(op | (b << 16) | (a << 5) | to)
+pub func three = (int op, int to, int a, int b) {
+	const x = whole_reg(a)
+	put_ins(op, D_DEF, to, x, whole_reg(b))
 }
 
 pub const ADD = 0x8B000000
@@ -233,24 +274,25 @@ pub const LSRV = 0x9AC02400
 pub const ASRV = 0x9AC02800
 
 pub func shift_left = (int to, int from, int by) {
-	emit(0xD3400000 | (((0 - by) & 63) << 16) | ((63 - by) << 10) | (from << 5) | to)
+	two(0xD3400000 | (((0 - by) & 63) << 16) | ((63 - by) << 10), to, whole_reg(from))
 }
 
 pub func shift_right = (int to, int from, int by, bool is_signed_) {
-	emit((if is_signed_ -> 0x9340FC00 else -> 0xD340FC00) | (by << 16) | (from << 5) | to)
+	two((if is_signed_ -> 0x9340FC00 else -> 0xD340FC00) | (by << 16), to, whole_reg(from))
 }
 
 pub func compare = (int a, int b) {
-	emit(0xEB00001F | (b << 16) | (a << 5))
+	const x = whole_reg(a)
+	put_ins(0xEB00001F, 0, -1, x, whole_reg(b))
 }
 
 pub func compare_int = (int a, int value) {
 	if value >= 0 && value < 4096 {
-		emit(0xF100001F | (value << 10) | (a << 5))
+		put_ins(0xF100001F | (value << 10), 0, -1, whole_reg(a), -1)
 		return
 	}
 	if value < 0 && value > -4096 {
-		emit(0xB100001F | ((0 - value) << 10) | (a << 5))
+		put_ins(0xB100001F | ((0 - value) << 10), 0, -1, whole_reg(a), -1)
 		return
 	}
 	move_int(X17, value)
@@ -259,7 +301,7 @@ pub func compare_int = (int a, int value) {
 
 /** 1 if the condition holds, else 0. **/
 pub func set_if = (int to, int condition) {
-	emit(0x9A9F07E0 | ((condition ^ 1) << 12) | to)
+	put_ins(0x9A9F07E0 | ((condition ^ 1) << 12), D_DEF, to, -1, -1)
 }
 
 /** Cut a value to what its type holds. **/
@@ -276,40 +318,42 @@ pub func fit_reg = (int to, int from, int type_) {
 	if op == 0 {
 		move_reg(to, from)
 	} else {
-		emit(op | (from << 5) | to)
+		two(op, to, whole_reg(from))
 	}
 }
 
 /** A load or store: `op` is the form with a scaled offset. **/
 func reach = (int op, int reg, int base, int off, int size: size > 0) {
+	// (Bits 22 and 23 say which way it goes.)
+	const how = if (op & 0xC00000) == 0 || op == 0x3D800000 -> D_USE else -> D_DEF
 	if off >= 0 && off % size == 0 && off / size < 4096 {
-		emit(op | ((off / size) << 10) | (base << 5) | reg)
+		put_ins(op | ((off / size) << 10), how, reg, base, -1)
 		return
 	}
 	if off >= -256 && off < 256 {
-		emit((op - 0x01000000) | ((off & 511) << 12) | (base << 5) | reg)
+		put_ins((op - 0x01000000) | ((off & 511) << 12), how, reg, base, -1)
 		return
 	}
 	add_int(X16, base, off)
-	emit(op | (X16 << 5) | reg)
+	put_ins(op, how, reg, X16, -1)
 }
 
 pub func load_word = (int reg, int base, int off) {
-	reach(0xF9400000, reg, base, off, 8)
+	reach(if is_float_reg(reg) -> 0xFD400000 else -> 0xF9400000, reg, base, off, 8)
 }
 
 pub func store_word = (int reg, int base, int off) {
-	reach(0xF9000000, reg, base, off, 8)
+	reach(if is_float_reg(reg) -> 0xFD000000 else -> 0xF9000000, reg, base, off, 8)
 }
 
 pub func load_as = (int reg, int base, int off, int type_) {
 	const size = size_of(type_)
 	switch {
 		case size == 8 {
-			reach(0xF9400000, reg, base, off, 8)
+			load_word(reg, base, off)
 		}
 		case size == 4 {
-			reach(if type_ == TY_INT32 -> 0xB9800000 else -> 0xB9400000, reg, base, off, 4)
+			reach(if is_float_reg(reg) -> 0xBD400000 else -> (if type_ == TY_INT32 -> 0xB9800000 else -> 0xB9400000), reg, base, off, 4)
 		}
 		case size == 2 {
 			reach(if type_ == TY_INT16 -> 0x79800000 else -> 0x79400000, reg, base, off, 2)
@@ -324,10 +368,10 @@ pub func store_as = (int reg, int base, int off, int type_) {
 	const size = size_of(type_)
 	switch {
 		case size == 8 {
-			reach(0xF9000000, reg, base, off, 8)
+			store_word(reg, base, off)
 		}
 		case size == 4 {
-			reach(0xB9000000, reg, base, off, 4)
+			reach(if is_float_reg(reg) -> 0xBD000000 else -> 0xB9000000, reg, base, off, 4)
 		}
 		case size == 2 {
 			reach(0x79000000, reg, base, off, 2)
@@ -344,23 +388,23 @@ pub const MOST_INLINE = 160
 pub func copy_block = (int to, int to_off, int from, int from_off, int size) {
 	var at = 0
 	while size - at >= 16 {
-		reach(0x3DC00000, 16, from, from_off + at, 16)
-		reach(0x3D800000, 16, to, to_off + at, 16)
+		reach(0x3DC00000, F16, from, from_off + at, 16)
+		reach(0x3D800000, F16, to, to_off + at, 16)
 		at += 16
 	}
 	if size - at >= 8 {
-		reach(0xFD400000, 16, from, from_off + at, 8)
-		reach(0xFD000000, 16, to, to_off + at, 8)
+		reach(0xFD400000, F16, from, from_off + at, 8)
+		reach(0xFD000000, F16, to, to_off + at, 8)
 		at += 8
 	}
 	if size - at >= 4 {
-		reach(0xBD400000, 16, from, from_off + at, 4)
-		reach(0xBD000000, 16, to, to_off + at, 4)
+		reach(0xBD400000, F16, from, from_off + at, 4)
+		reach(0xBD000000, F16, to, to_off + at, 4)
 		at += 4
 	}
 	while size - at >= 1 {
-		reach(0x3D400000, 16, from, from_off + at, 1)
-		reach(0x3D000000, 16, to, to_off + at, 1)
+		reach(0x3D400000, F16, from, from_off + at, 1)
+		reach(0x3D000000, F16, to, to_off + at, 1)
 		at += 1
 	}
 }
@@ -371,7 +415,7 @@ pub func zero_block = (int to, int off, int size) {
 		emit(0x6F00E410)
 	}
 	while size - at >= 16 {
-		reach(0x3D800000, 16, to, off + at, 16)
+		reach(0x3D800000, F16, to, off + at, 16)
 		at += 16
 	}
 	if size - at >= 8 {
@@ -388,11 +432,3 @@ pub func zero_block = (int to, int off, int size) {
 	}
 }
 
-/** Move the bits of a number to a floating point register, and back. **/
-pub func to_float_reg = (int to, int from, bool is_single) {
-	emit((if is_single -> 0x1E270000 else -> 0x9E670000) | (from << 5) | to)
-}
-
-pub func from_float_reg = (int to, int from, bool is_single) {
-	emit((if is_single -> 0x1E260000 else -> 0x9E660000) | (from << 5) | to)
-}

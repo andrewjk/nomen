@@ -3,8 +3,7 @@ import System
 // Writes a function's code from its checked nodes, in one walk.
 //
 // Values in use are on a stack that only exists here: each is a number, a register, or an address in memory.
-// Registers x9 to x15 hold them; they go to the frame before anything that may change those. Variables have
-// a home: a register from x19 on, or a place in the frame.
+// Variables have a home: a register, or a place in the frame. See regs.nm for which registers those become.
 
 const S_INT = 1
 const S_REG = 2
@@ -14,12 +13,7 @@ const S_MEM = 3
 var s_kind = Vec()
 var s_reg = Vec()
 var s_off = Vec()
-/** 1 if its register is its own, 2 if that is in the frame now, at s_slot. **/
-var s_own = Vec()
-var s_slot = Vec()
 var s_val = Wide()
-/** For each register, 1 if it is in use. **/
-var reg_used = Vec()
 
 var frame_top = 0
 var frame_most = 0
@@ -36,9 +30,6 @@ var h_kind = Vec()
 var h_at = Vec()
 /** Registers given to variables, to take back at the end of their scope. **/
 var home_regs = Vec()
-var homes_most = 0
-const FIRST_HOME = 19
-const MOST_HOMES = 10
 
 // What is to be freed at the end of a scope: a place in the frame, or where a variable's home points.
 var cl_slot = Vec()
@@ -54,17 +45,14 @@ var lp_clean = Vec()
 var fn_result = 0
 var fn_lends = false
 var fn_exit = 0
-var fn_start = 0
 /** The variable with where the result goes, or -1. **/
 var fn_result_home = -1
 var fn_depth = 0
 var fn_calls = false
 
-const PROLOGUE = 10
-
 // Where `let` puts its value.
 const M_NONE = 0
-/** In x9. **/
+/** In a register: `dest`. **/
 const M_REG = 1
 /** In memory. **/
 const M_DEST = 2
@@ -80,31 +68,11 @@ var waiting = Vec()
 
 // ---- Registers and values in use
 
-func take_temp = (out int) {
-	var r = FIRST_TEMP
-	while r <= LAST_TEMP; r += 1 {
-		if reg_used.at(r) == 0 {
-			reg_used.set(r, 1)
-			return r
-		}
-	}
-	var i = 0
-	while i < s_kind.length; i += 1 {
-		if s_own.at(i) == 1 {
-			const reg = s_reg.at(i)
-			spill(i)
-			reg_used.set(reg, 1)
-			return reg
-		}
-	}
-	panic("no register is left")
-}
+/** A register for a whole number or an address. **/
+func take_temp = (out int) => new_reg(false)
 
-func free_temp = (int reg) {
-	if reg >= FIRST_TEMP && reg <= LAST_TEMP {
-		reg_used.set(reg, 0)
-	}
-}
+/** A register for a value of this type. **/
+func take_for = (int type_, out int) => new_reg(is_float(type_))
 
 func take_slot = (int size, out int) {
 	const at = frame_top
@@ -115,31 +83,10 @@ func take_slot = (int size, out int) {
 	return at
 }
 
-func spill = (int i) {
-	if s_slot.at(i) < 0 {
-		s_slot.set(i, take_slot(8))
-	}
-	store_word(s_reg.at(i), SP, s_slot.at(i))
-	reg_used.set(s_reg.at(i), 0)
-	s_own.set(i, 2)
-}
-
-/** Put the values in use where calls and branches can't change them. **/
-func spill_all = () {
-	var i = 0
-	while i < s_kind.length; i += 1 {
-		if s_own.at(i) == 1 {
-			spill(i)
-		}
-	}
-}
-
 func push_value = (int kind, int reg, int off, int own, out int) {
 	s_kind.push(kind)
 	s_reg.push(reg)
 	s_off.push(off)
-	s_own.push(own)
-	s_slot.push(-1)
 	s_val.push(0)
 	return s_kind.length - 1
 }
@@ -158,32 +105,17 @@ func top = (out int) => s_kind.length - 1
 
 func pop_value = () {
 	const i = s_kind.length - 1
-	if s_own.at(i) == 1 {
-		reg_used.set(s_reg.at(i), 0)
-	}
 	s_kind.cut(i)
 	s_reg.cut(i)
 	s_off.cut(i)
-	s_own.cut(i)
-	s_slot.cut(i)
 	s_val.cut(i)
 }
 
 /** The register of a value, or of the base of an address. **/
 func reg_of = (int i, out int) {
-	if s_own.at(i) == 2 {
-		const reg = take_temp()
-		load_word(reg, SP, s_slot.at(i))
-		s_reg.set(i, reg)
-		s_own.set(i, 1)
-		return reg
-	}
 	if s_kind.at(i) == S_INT {
 		const reg = take_temp()
 		move_int(reg, s_val.at(i))
-		s_kind.set(i, S_REG)
-		s_reg.set(i, reg)
-		s_own.set(i, 1)
 		return reg
 	}
 	return s_reg.at(i)
@@ -199,13 +131,6 @@ func move_to = (int i, int reg) {
 		move_int(reg, s_val.at(i))
 		return
 	}
-	if s_own.at(i) == 2 {
-		load_word(reg, SP, s_slot.at(i))
-		if kind == S_MEM {
-			add_int(reg, reg, s_off.at(i))
-		}
-		return
-	}
 	if kind == S_MEM {
 		add_int(reg, s_reg.at(i), s_off.at(i))
 	} else {
@@ -218,15 +143,8 @@ func load_top = (int type_) {
 	const i = top()
 	const base = reg_of(i)
 	const off = s_off.at(i)
-	if s_own.at(i) == 1 {
-		load_as(base, base, off, type_)
-		s_kind.set(i, S_REG)
-		s_off.set(i, 0)
-		s_slot.set(i, -1)
-		return
-	}
 	pop_value()
-	const reg = take_temp()
+	const reg = take_for(type_)
 	load_as(reg, base, off, type_)
 	push_temp(reg)
 }
@@ -234,7 +152,7 @@ func load_top = (int type_) {
 /** Turn the value on top into an address: what it holds. **/
 func point_top = () {
 	const i = top()
-	const reg = reg_of(i)
+	s_reg.set(i, reg_of(i))
 	s_kind.set(i, S_MEM)
 	s_off.set(i, 0)
 }
@@ -246,14 +164,8 @@ func push_frame = (int slot) {
 // ---- Homes
 
 func take_home = (out int) {
-	if home_regs.length >= MOST_HOMES {
-		return -1
-	}
-	const reg = FIRST_HOME + home_regs.length
+	const reg = new_reg(false)
 	home_regs.push(reg)
-	if home_regs.length > homes_most {
-		homes_most = home_regs.length
-	}
 	return reg
 }
 
@@ -268,7 +180,7 @@ func set_home = (int local, int kind, int at) {
 
 /** Give a variable that is one register its home, with the value in `reg`. **/
 func settle_reg = (int local, int reg, bool is_pointer) {
-	const home = if (l_flags.at(local) & LF_MEMORY) != 0 -> -1 else -> take_home()
+	const home = if (l_flags.at(local) & LF_MEMORY) != 0 -> -1 else -> (if is_pointer -> new_reg(false) else -> take_for(l_type.at(local)))
 	if home >= 0 {
 		move_reg(home, reg)
 		set_home(local, if is_pointer -> H_PTR_REG else -> H_REG, home)
@@ -286,7 +198,7 @@ func settle_reg = (int local, int reg, bool is_pointer) {
 /** Give a variable the value on top of the stack, or the address there. **/
 func settle_top = (int local, bool is_pointer) {
 	const i = top()
-	const home = if (l_flags.at(local) & LF_MEMORY) != 0 -> -1 else -> take_home()
+	const home = if (l_flags.at(local) & LF_MEMORY) != 0 -> -1 else -> (if is_pointer -> new_reg(false) else -> take_for(l_type.at(local)))
 	if home >= 0 {
 		move_to(i, home)
 		pop_value()
@@ -347,7 +259,6 @@ func write_drops = (int from) {
 		if cl_local.at(i) >= 0 && cl_local.at(i) == skip_local {
 			continue
 		}
-		spill_all()
 		if cl_slot.at(i) >= 0 {
 			add_int(0, SP, cl_slot.at(i))
 		} else {
@@ -440,7 +351,6 @@ func copy_bytes = (int to, int to_off, int from, int from_off, int size) {
 	add_int(0, to, to_off)
 	add_int(1, from, from_off)
 	move_int(2, size)
-	spill_all()
 	write_call(rt_memcpy)
 }
 
@@ -452,7 +362,6 @@ func zero_bytes = (int to, int off, int size) {
 	add_int(0, to, off)
 	move_int(1, 0)
 	move_int(2, size)
-	spill_all()
 	write_call(rt_memset)
 }
 
@@ -661,7 +570,6 @@ func gen_safe_index = (int n, int type_, int tok) {
 	compare(index, reg)
 	jump_if(HS, fail_label(FAIL_INDEX, 0, tok))
 	load_word(X16, base, s_off.at(i))
-	free_temp(reg)
 	pop_value()
 	pop_value()
 	const at = take_temp()
@@ -682,11 +590,11 @@ func add_scaled = (int to, int base, int index, int size) {
 		case _ -> -1
 	}
 	if shift >= 0 {
-		emit(ADD | (index << 16) | (shift << 10) | (base << 5) | to)
+		put_ins(ADD | (shift << 10), D_DEF, to, base, index)
 		return
 	}
 	move_int(X17, size)
-	emit(0x9B000000 | (X17 << 16) | (base << 10) | (index << 5) | to)
+	put_four(0x9B000000, to, index, X17, base)
 }
 
 /** The address of a value, which is put in the frame if it has none. **/
@@ -766,7 +674,6 @@ func put = (int n, int dest, int off, bool own) {
 			address_of(reg, REF_CODE, n_d.at(n))
 			store_word(reg, base, s_off.at(dest) + off)
 			store_word(ZR, base, s_off.at(dest) + off + 8)
-			free_temp(reg)
 		}
 		case N_INTERP, N_BINARY {
 			put_join(n, dest, off)
@@ -777,7 +684,6 @@ func put = (int n, int dest, int off, bool own) {
 		case N_ZEROS {
 			gen(n_a.at(n))
 			store_word(reg_of(top()), reg_of(dest), s_off.at(dest) + off + 8)
-			spill_all()
 			move_to(top(), 0)
 			pop_value()
 			move_int(1, size_of(arg_of(type_, 0)))
@@ -792,7 +698,6 @@ func put = (int n, int dest, int off, bool own) {
 				const at = off + f_offset.at(field)
 				if owns(f_type.at(field)) {
 					add_int(0, reg_of(dest), s_off.at(dest) + at)
-					spill_all()
 					call_drop(f_type.at(field))
 				}
 				put_field(n_a.at(arg), dest, at, f_type.at(field))
@@ -841,7 +746,6 @@ func put_from_place = (int n, int dest, int off, bool own) {
 		move_to(from, 1)
 		add_int(0, reg_of(dest), s_off.at(dest) + off)
 		pop_value()
-		spill_all()
 		check_copy(n, type_)
 		fn_calls = true
 		call(glue_of(G_COPY, type_))
@@ -876,7 +780,6 @@ func copy_box = (int type_) {
 	const slot = take_slot(16)
 	store_word(reg_of(top()), SP, slot)
 	pop_value()
-	spill_all()
 	add_int(0, SP, slot + 8)
 	add_int(1, SP, slot)
 	fn_calls = true
@@ -912,7 +815,6 @@ func put_text = (int place, int dest, int off) {
 		move_int(reg, length)
 		store_word(reg, base, s_off.at(dest) + off + 8)
 	}
-	free_temp(reg)
 }
 
 func put_as = (int n, int dest, int off, bool own) {
@@ -1018,7 +920,6 @@ func put_part = (int n, int at) {
 		const reg = take_temp()
 		move_int(reg, if type_ == TY_INT -> -1 else -> -2)
 		store_word(reg, SP, at + 8)
-		free_temp(reg)
 		return
 	}
 	if is_new(n) {
@@ -1035,7 +936,6 @@ func put_join = (int n, int dest, int off) {
 	const slot = take_slot(count * 16)
 	const end = put_parts(n, slot)
 	add_int(X8, reg_of(dest), s_off.at(dest) + off)
-	spill_all()
 	add_int(0, SP, slot)
 	move_int(1, count)
 	write_call(rt_join)
@@ -1053,7 +953,6 @@ func put_array = (int n, int dest, int off) {
 		zero_bytes(reg_of(dest), s_off.at(dest) + off, 16)
 		return
 	}
-	spill_all()
 	move_int(0, count * size)
 	write_call(rt_malloc)
 	const reg = take_temp()
@@ -1118,7 +1017,6 @@ func put_call = (int n, int dest, int off, bool own) {
 			move_to(top(), 1)
 			add_int(0, reg_of(dest), s_off.at(dest) + off)
 			pop_value()
-			spill_all()
 			if owns(type_) {
 				fn_calls = true
 				call(glue_of(G_COPY, type_))
@@ -1159,7 +1057,6 @@ func put_field = (int value, int dest, int at, int type_) {
 		const reg = take_temp()
 		move_to(top(), reg)
 		store_word(reg, reg_of(dest), s_off.at(dest) + at)
-		free_temp(reg)
 		pop_value()
 		return
 	}
@@ -1173,7 +1070,6 @@ func put_mark = (int type_, int dest, int off) {
 		const reg = take_temp()
 		move_int(reg, 1)
 		store_as(reg, reg_of(dest), s_off.at(dest) + off + at, TY_BOOL)
-		free_temp(reg)
 	}
 }
 
@@ -1261,20 +1157,14 @@ func gen_call = (int n, int dest, int off) {
 		if dest >= 0 {
 			add_int(X8, reg_of(dest), s_off.at(dest) + off)
 		}
-		spill_all()
-		var from = s_reg.at(base)
-		if s_own.at(base) == 2 {
-			load_word(X17, SP, s_slot.at(base))
-			from = X17
-		}
-		add_int(X17, from, s_off.at(base))
+		add_int(X17, s_reg.at(base), s_off.at(base))
 		load_word(X15, X17, 8)
 		load_word(X16, X17, 0)
 		if count > 8 {
 			add_int(9, SP, pass_block)
 		}
 		pop_value()
-		emit(0xD63F0000 | (X16 << 5))
+		put_ins(0xD63F0000, IS_CALL, -1, X16, -1)
 		fn_calls = true
 		return
 	}
@@ -1292,7 +1182,6 @@ func gen_call = (int n, int dest, int off) {
 	if dest >= 0 {
 		add_int(X8, reg_of(dest), s_off.at(dest) + off)
 	}
-	spill_all()
 	if count > 8 {
 		add_int(9, SP, pass_block)
 	}
@@ -1329,7 +1218,6 @@ func gen_init = (int n, int dest, int off) {
 		pop_value()
 	}
 	add_int(0, reg_of(dest), s_off.at(dest) + off)
-	spill_all()
 	site_tok = n_tok.at(n)
 	write_call(inst)
 }
@@ -1382,7 +1270,7 @@ func pass_foreign = (int inst, int base, int count, int dest, int off) {
 		}
 		if is_float(type_) {
 			move_to(base + i, X17)
-			to_float_reg(floats, X17, type_ == TY_FLOAT32)
+			move_reg(F0 + floats, X17)
 			floats += 1
 			continue
 		}
@@ -1401,7 +1289,6 @@ func pass_foreign = (int inst, int base, int count, int dest, int off) {
 	while i < count; i += 1 {
 		pop_value()
 	}
-	spill_all()
 	if loose > 0 {
 		add_int(SP, SP, 0 - loose)
 	}
@@ -1417,7 +1304,7 @@ func pass_foreign = (int inst, int base, int count, int dest, int off) {
 		return
 	}
 	if is_float(result) {
-		from_float_reg(0, 0, result == TY_FLOAT32)
+		move_reg(0, F0)
 		return
 	}
 	if result == TY_INT && !is_wide_foreign(name) {
@@ -1434,12 +1321,11 @@ func pass_foreign = (int inst, int base, int count, int dest, int off) {
 func gen_number = (int n) {
 	const type_ = n_type.at(n)
 	if type_ == TY_FLOAT32 && n_kind.at(n) == N_FLOAT {
-		const reg = take_temp()
-		move_int(reg, n_v.at(n))
-		to_float_reg(0, reg, false)
-		emit(0x1E624000)
-		from_float_reg(reg, 0, true)
-		push_temp(reg)
+		const reg = new_reg(true)
+		move_float(reg, n_v.at(n))
+		const made = new_reg(true)
+		two(0x1E624000, made, reg)
+		push_temp(made)
 		return
 	}
 	push_int(n_v.at(n))
@@ -1458,28 +1344,24 @@ func convert_top = (int from, int to) {
 	if !is_float(from) && !is_float(to) && (to == TY_INT || to == TY_UINT || !is_whole(to)) && to != TY_BOOL {
 		return
 	}
-	const had = reg_of(i)
+	const had = if is_float(from) -> float_of(i) else -> reg_of(i)
 	pop_value()
-	const reg = take_temp()
+	const reg = take_for(to)
 	switch {
 		case is_float(from) && is_float(to) {
-			to_float_reg(0, had, from == TY_FLOAT32)
-			emit(if to == TY_FLOAT32 -> 0x1E624000 else -> 0x1E22C000)
-			from_float_reg(reg, 0, to == TY_FLOAT32)
+			two(if to == TY_FLOAT32 -> 0x1E624000 else -> 0x1E22C000, reg, had)
 		}
 		case is_float(to) {
 			const signed = is_signed(from)
 			if to == TY_FLOAT32 {
-				emit((if signed -> 0x9E220000 else -> 0x9E230000) | (had << 5))
+				two(if signed -> 0x9E220000 else -> 0x9E230000, reg, had)
 			} else {
-				emit((if signed -> 0x9E620000 else -> 0x9E630000) | (had << 5))
+				two(if signed -> 0x9E620000 else -> 0x9E630000, reg, had)
 			}
-			from_float_reg(reg, 0, to == TY_FLOAT32)
 		}
 		case is_float(from) {
-			to_float_reg(0, had, from == TY_FLOAT32)
 			const op = if from == TY_FLOAT32 -> 0x9E380000 else -> 0x9E780000
-			emit((if to == TY_UINT -> op | 0x10000 else -> op) | reg)
+			two(if to == TY_UINT -> op | 0x10000 else -> op, reg, had)
 			fit_reg(reg, reg, to)
 		}
 		case to == TY_BOOL {
@@ -1502,28 +1384,37 @@ func float_op = (int op, out int) {
 	}
 }
 
+/** The register for floats with a value that is one. **/
+func float_of = (int i, out int) {
+	if s_kind.at(i) == S_INT {
+		const reg = new_reg(true)
+		move_float(reg, s_val.at(i))
+		return reg
+	}
+	return float_reg(reg_of(i))
+}
+
 /** With two numbers on top: what an operator makes of them. **/
 func operate = (int op, int type_) {
 	const b = top()
 	const a = b - 1
 	if is_float(type_) {
 		const single = type_ == TY_FLOAT32
-		const right = reg_of(b)
-		const left = reg_of(a)
-		to_float_reg(0, left, single)
-		to_float_reg(1, right, single)
+		const right = float_of(b)
+		const left = float_of(a)
+		const reg = new_reg(true)
 		pop_value()
 		pop_value()
-		const reg = take_temp()
 		if op == T_PERCENT {
 			// a - trunc(a / b) * b
-			emit((if single -> 0x1E211802 else -> 0x1E611802))
-			emit((if single -> 0x1E25C042 else -> 0x1E65C042))
-			emit((if single -> 0x1F018040 else -> 0x1F418040))
+			const whole = new_reg(true)
+			put_ins(if single -> 0x1E201800 else -> 0x1E601800, D_DEF, whole, left, right)
+			const cut_ = new_reg(true)
+			two(if single -> 0x1E25C000 else -> 0x1E65C000, cut_, whole)
+			put_four(if single -> 0x1F008000 else -> 0x1F408000, reg, cut_, right, left)
 		} else {
-			emit((float_op(op) - (if single -> 0x400000 else -> 0)) | (1 << 16))
+			put_ins(float_op(op) - (if single -> 0x400000 else -> 0), D_DEF, reg, left, right)
 		}
-		from_float_reg(reg, 0, single)
 		push_temp(reg)
 		return
 	}
@@ -1561,7 +1452,7 @@ func operate = (int op, int type_) {
 		case T_SLASH -> three(if signed -> SDIV else -> UDIV, reg, at_a, other)
 		case T_PERCENT {
 			three(if signed -> SDIV else -> UDIV, X17, at_a, other)
-			emit(0x9B008000 | (other << 16) | (at_a << 10) | (X17 << 5) | reg)
+			put_four(0x9B008000, reg, X17, other, at_a)
 		}
 		case T_AND -> three(AND, reg, at_a, other)
 		case T_OR -> three(ORR, reg, at_a, other)
@@ -1611,12 +1502,9 @@ func gen_compare = (int n, out int) {
 	const b = top()
 	const a = b - 1
 	if is_float(type_) {
-		const y = reg_of(b)
-		const x = reg_of(a)
-		const single = type_ == TY_FLOAT32
-		to_float_reg(0, x, single)
-		to_float_reg(1, y, single)
-		emit(if single -> 0x1E212000 else -> 0x1E612000)
+		const y = float_of(b)
+		const x = float_of(a)
+		put_ins(if type_ == TY_FLOAT32 -> 0x1E202000 else -> 0x1E602000, 0, -1, x, y)
 		pop_value()
 		pop_value()
 		return match op {
@@ -1634,7 +1522,7 @@ func gen_compare = (int n, out int) {
 		const x = reg_of(a)
 		const left_signed = is_signed(type_)
 		compare_int(if left_signed -> x else -> y, 0)
-		emit(0xFA400000 | (y << 16) | (GE << 12) | (x << 5) | (if left_signed -> 0 else -> 2))
+		put_ins(0xFA400000 | (GE << 12) | (if left_signed -> 0 else -> 2), 0, -1, x, y)
 		pop_value()
 		pop_value()
 		return condition_of(op, false)
@@ -1658,7 +1546,6 @@ func compare_values = (int type_) {
 	move_to(b, 1)
 	pop_value()
 	pop_value()
-	spill_all()
 	if type_ == TY_STRING || type_ == TY_TEXT {
 		write_call(rt_same)
 	} else {
@@ -1682,7 +1569,6 @@ func gen_branch = (int n, int label, bool want) {
 		return
 	}
 	if kind == N_AND || kind == N_OR {
-		spill_all()
 		if (kind == N_AND) == want {
 			// Both have to be so.
 			const skip = new_label()
@@ -1765,14 +1651,17 @@ func gen = (int n) {
 			pop_value()
 			const reg = take_temp()
 			// (A bool is 0 or 1.)
-			emit(0xD2400000 | (had << 5) | reg)
+			two(0xD2400000, reg, had)
 			push_temp(reg)
 		}
 		case N_NEG {
 			if is_float(type_) {
 				gen(n_a.at(n))
-				push_int(if type_ == TY_FLOAT32 -> 0x80000000 else -> 1 << 63)
-				operate(T_XOR, TY_UINT)
+				const from = float_of(top())
+				pop_value()
+				const made = new_reg(true)
+				two(if type_ == TY_FLOAT32 -> 0x1E214000 else -> 0x1E614000, made, from)
+				push_temp(made)
 				return
 			}
 			gen(n_a.at(n))
@@ -1784,7 +1673,7 @@ func gen = (int n) {
 			push_temp(reg)
 		}
 		case N_AND, N_OR {
-			gen_choice(n, M_REG, 0, 0, false)
+			gen_choice(n, M_REG, take_temp(), 0, false)
 		}
 		case N_BINARY {
 			const op = n_x.at(n)
@@ -1866,9 +1755,9 @@ func gen = (int n) {
 			}
 			if n_kind.at(n_a.at(n)) == N_NAME && !is_place(n_a.at(n)) {
 				const home = h_at.at(n_d.at(n_a.at(n)))
-				const reg = take_temp()
+				const reg = take_for(type_)
 				move_reg(reg, home)
-				move_reg(home, reg_of(top()))
+				move_to(top(), home)
 				pop_value()
 				push_temp(reg)
 				return
@@ -1876,7 +1765,7 @@ func gen = (int n) {
 			gen_place(n_a.at(n))
 			const at = top()
 			const base = reg_of(at)
-			const reg = take_temp()
+			const reg = take_for(type_)
 			load_as(reg, base, s_off.at(at), type_)
 			const value = reg_or_zero(at - 1)
 			store_as(value, reg_of(at), s_off.at(at), type_)
@@ -1885,7 +1774,7 @@ func gen = (int n) {
 			push_temp(reg)
 		}
 		case N_IF, N_SWITCH, N_MATCH, N_ELSE, N_ELSE_ERR, N_TRY, N_NULL_FIELD, N_BLOCK {
-			gen_choice(n, M_REG, 0, 0, owns(type_) && is_new(n))
+			gen_choice(n, M_REG, take_for(type_), 0, owns(type_) && is_new(n))
 		}
 		case N_ASSIGN {
 			gen_assign(n)
@@ -1921,21 +1810,19 @@ func gen_scalar_call = (int n) {
 				push_int(0)
 				return
 			}
-			const reg = take_temp()
+			const reg = take_for(type_)
 			move_reg(reg, 0)
 			push_temp(reg)
 		}
 		case C_MAKE {
 			// A Box.
 			const inner = arg_of(type_, 0)
-			spill_all()
 			move_int(0, size_of(inner))
 			write_call(rt_malloc)
 			const reg = take_temp()
 			move_reg(reg, 0)
 			const at = push_value(S_MEM, reg, 0, 1)
 			put(args.at(first), at, 0, true)
-			const kept = reg_of(at)
 			s_kind.set(at, S_REG)
 		}
 		case C_COPY {
@@ -1961,7 +1848,6 @@ func gen_scalar_call = (int n) {
 				case K_slot_drop {
 					if owns(inner) {
 						move_to(top(), 0)
-						spill_all()
 						call_drop(inner)
 						zero_bytes(reg_of(top()), s_off.at(top()), size_of(inner))
 					}
@@ -1971,7 +1857,7 @@ func gen_scalar_call = (int n) {
 				case K_slot_take {
 					const at = top()
 					const base = reg_of(at)
-					const reg = take_temp()
+					const reg = take_for(type_)
 					load_as(reg, base, s_off.at(at), type_)
 					store_as(ZR, base, s_off.at(at), type_)
 					pop_value()
@@ -2013,20 +1899,17 @@ func gen_asm = (int n) {
 		push_temp(reg)
 		return
 	}
-	const had = reg_of(top())
+	const had = if name == K_asm_sqrt -> float_of(top()) else -> reg_of(top())
 	pop_value()
-	const reg = take_temp()
+	const reg = take_for(n_type.at(n))
 	match name {
-		case K_asm_clz -> emit(0xDAC01000 | (had << 5) | reg)
+		case K_asm_clz -> two(0xDAC01000, reg, had)
 		case K_asm_ctz {
-			emit(0xDAC00000 | (had << 5) | reg)
-			emit(0xDAC01000 | (reg << 5) | reg)
+			const turned = take_temp()
+			two(0xDAC00000, turned, had)
+			two(0xDAC01000, reg, turned)
 		}
-		case K_asm_sqrt {
-			to_float_reg(0, had, false)
-			emit(0x1E61C000)
-			from_float_reg(reg, 0, false)
-		}
+		case K_asm_sqrt -> two(0x1E61C000, reg, had)
 		case K_asm_static {
 			address_of(X17, REF_TEXT, 0)
 			three(SUB, X17, had, X17)
@@ -2041,11 +1924,10 @@ func gen_asm = (int n) {
 
 /** How long all the literals are, which is only known at the end. **/
 func literal_length = (int reg) {
-	ref_at.push(code.length)
+	ref_at.push(here())
 	ref_kind.push(REF_LENGTH)
 	ref_value.push(0)
-	emit(0xD2A00000 | reg)
-	emit(0xF2800000 | reg)
+	put_pair(0xD2A00000, 0xF2800000, reg)
 }
 
 // ---- Choices: values that are one of several
@@ -2111,24 +1993,23 @@ func gen_value = (int n, int mode, int dest, int off, bool own, int clean, bool 
 	}
 	if !is_dead {
 		write_drops(clean)
-		move_to(top(), FIRST_TEMP)
+		move_to(top(), dest)
 	}
 	pop_value()
 }
 
-/** Gives a value from one of several arms: in x9 (then on the stack), or in memory at `dest`. **/
+/** Gives a value from one of several arms: in register `dest` (then on the stack), or in memory at `dest`. **/
 func gen_choice = (int n, int mode, int dest, int off, bool own) {
-	spill_all()
 	const end = new_label()
 	const had_homes = home_regs.length
 	match n_kind.at(n) {
 		case N_AND, N_OR {
 			const no = new_label()
 			gen_branch(n, no, false)
-			move_int(FIRST_TEMP, 1)
+			move_int(dest, 1)
 			jump(end)
 			meet(no)
-			move_int(FIRST_TEMP, 0)
+			move_int(dest, 0)
 		}
 		case N_IF {
 			const no = new_label()
@@ -2197,8 +2078,7 @@ func gen_choice = (int n, int mode, int dest, int off, bool own) {
 			push_int(0)
 			return
 		}
-		reg_used.set(FIRST_TEMP, 1)
-		push_temp(FIRST_TEMP)
+		push_temp(dest)
 	}
 }
 
@@ -2210,7 +2090,7 @@ func give_payload = (int type_, int mode, int dest, int off, bool own, bool was_
 		if own && owns(type_) && !was_new {
 			copy_box(type_)
 		}
-		move_to(top(), FIRST_TEMP)
+		move_to(top(), dest)
 		pop_value()
 		return
 	}
@@ -2219,7 +2099,6 @@ func give_payload = (int type_, int mode, int dest, int off, bool own, bool was_
 			move_to(from, 1)
 			add_int(0, reg_of(dest), s_off.at(dest) + off)
 			pop_value()
-			spill_all()
 			fn_calls = true
 			call(glue_of(G_COPY, type_))
 			return
@@ -2249,12 +2128,10 @@ func gen_else = (int n, int mode, int dest, int off, bool own, int end) {
 		gen_addr(left)
 	}
 	const no = new_label()
-	spill_all()
 	const at = top()
 	const reg = take_temp()
 	load_word(reg, reg_of(at), s_off.at(at))
 	jump_if_zero(reg, no)
-	free_temp(reg)
 	const type_ = n_type.at(n)
 	if is_nullable(type_) {
 		give_payload(type_, mode, dest, off, own, was_new)
@@ -2283,7 +2160,6 @@ func gen_checked = (int n, int mode, int dest, int off, bool own, int end) {
 	const reg = take_temp()
 	load_word(reg, SP, slot)
 	compare_int(reg, c_value.at(ok))
-	free_temp(reg)
 	jump_if(NE, bad)
 	const type_ = n_type.at(n)
 	if type_ != TY_VOID && mode != M_NONE {
@@ -2343,7 +2219,6 @@ func gen_pattern = (int n, int at, int type_, int no) {
 				const reg = take_temp()
 				load_word(reg, reg_of(at), off)
 				jump_if_zero(reg, no)
-				free_temp(reg)
 				off += after_null(type_)
 			}
 			const found = n_d.at(n)
@@ -2355,7 +2230,6 @@ func gen_pattern = (int n, int at, int type_, int no) {
 					load_word(reg, reg_of(at), off)
 				}
 				compare_int(reg, c_value.at(found))
-				free_temp(reg)
 			} else {
 				compare_int(reg_of(at), c_value.at(found))
 			}
@@ -2425,7 +2299,6 @@ func gen_value_pattern = (int value, int at, int type_, int no) {
 		const reg = take_temp()
 		load_word(reg, reg_of(at), s_off.at(at))
 		jump_if_not_zero(reg, no)
-		free_temp(reg)
 		return
 	}
 	var off = s_off.at(at)
@@ -2434,12 +2307,11 @@ func gen_value_pattern = (int value, int at, int type_, int no) {
 		const reg = take_temp()
 		load_word(reg, reg_of(at), off)
 		jump_if_zero(reg, no)
-		free_temp(reg)
 		off += after_null(type_)
 	}
 	if is_scalar(inner) {
 		if s_kind.at(at) == S_MEM {
-			const reg = take_temp()
+			const reg = take_for(inner)
 			load_as(reg, reg_of(at), off, inner)
 			push_temp(reg)
 		} else {
@@ -2448,10 +2320,8 @@ func gen_value_pattern = (int value, int at, int type_, int no) {
 		gen(value)
 		const b = top()
 		if is_float(inner) {
-			const y = reg_of(b)
-			to_float_reg(0, reg_of(b - 1), inner == TY_FLOAT32)
-			to_float_reg(1, y, inner == TY_FLOAT32)
-			emit(if inner == TY_FLOAT32 -> 0x1E212000 else -> 0x1E612000)
+			const y = float_of(b)
+			put_ins(if inner == TY_FLOAT32 -> 0x1E202000 else -> 0x1E602000, 0, -1, float_of(b - 1), y)
 		} else {
 			if s_kind.at(b) == S_INT {
 				compare_int(reg_of(b - 1), s_val.at(b))
@@ -2471,7 +2341,6 @@ func gen_value_pattern = (int value, int at, int type_, int no) {
 		const reg = take_temp()
 		load_word(reg, reg_of(at), off + 8)
 		compare_int(reg, length)
-		free_temp(reg)
 		jump_if(NE, no)
 		if length == 0 {
 			return
@@ -2479,7 +2348,6 @@ func gen_value_pattern = (int value, int at, int type_, int no) {
 		load_word(0, reg_of(at), off)
 		address_of(1, REF_TEXT, place)
 		move_int(2, length)
-		spill_all()
 		write_call(rt_memcmp)
 		fit_reg(0, 0, TY_INT32)
 		jump_if_not_zero(0, no)
@@ -2524,20 +2392,8 @@ func gen_match = (int n, int mode, int dest, int off, bool own, int end) {
 	// It has to stay put for every arm.
 	const at = top()
 	if s_kind.at(at) == S_INT {
-		const reg = reg_of(at)
-	}
-	if s_own.at(at) == 1 {
-		const home = take_home()
-		if home >= 0 {
-			const kind = s_kind.at(at)
-			const from = s_off.at(at)
-			move_reg(home, s_reg.at(at))
-			free_temp(s_reg.at(at))
-			s_reg.set(at, home)
-			s_own.set(at, 0)
-		} else {
-			spill(at)
-		}
+		s_reg.set(at, reg_of(at))
+		s_kind.set(at, S_REG)
 	}
 	const arm_top = frame_top
 	const arm_homes = home_regs.length
@@ -2551,7 +2407,6 @@ func gen_match = (int n, int mode, int dest, int off, bool own, int end) {
 		const next = new_label()
 		const first = n_a.at(i)
 		if n_next.at(first) < 0 {
-			steady(at)
 			gen_pattern(first, at, type_, next)
 			if taken {
 				note_taken(first)
@@ -2561,7 +2416,6 @@ func gen_match = (int n, int mode, int dest, int off, bool own, int end) {
 			var pattern = first
 			while pattern >= 0; pattern = n_next.at(pattern) {
 				const other = new_label()
-				steady(at)
 				gen_pattern(pattern, at, type_, other)
 				jump(yes)
 				meet(other)
@@ -2569,7 +2423,6 @@ func gen_match = (int n, int mode, int dest, int off, bool own, int end) {
 			jump(next)
 			meet(yes)
 		}
-		steady(at)
 		if n_c.at(i) >= 0 && !is_dead {
 			gen_branch(n_c.at(i), next, false)
 		}
@@ -2578,7 +2431,6 @@ func gen_match = (int n, int mode, int dest, int off, bool own, int end) {
 		}
 		jump(done)
 		meet(next)
-		steady_dead(at)
 		frame_top = arm_top
 		home_regs.cut(arm_homes)
 	}
@@ -2589,31 +2441,11 @@ func gen_match = (int n, int mode, int dest, int off, bool own, int end) {
 	meet(done)
 	pop_value()
 	if cl_slot.length > had && !is_dead {
-		if mode == M_REG {
-			reg_used.set(FIRST_TEMP, 1)
-			push_temp(FIRST_TEMP)
-			write_drops(had)
-			move_to(top(), FIRST_TEMP)
-			pop_value()
-		} else {
-			write_drops(had)
-		}
+		write_drops(had)
 	}
 	cut_cleanups(had)
 	frame_top = had_top
 	home_regs.cut(had_homes)
-}
-
-/** Between branches, what `match` looks at is in the frame if it has no home. **/
-func steady = (int at) {
-	if s_own.at(at) == 1 {
-		reg_used.set(s_reg.at(at), 0)
-		s_own.set(at, 2)
-	}
-}
-
-func steady_dead = (int at) {
-	steady(at)
 }
 
 /** Names bound inside a new value may take what they name out of it. **/
@@ -2730,7 +2562,6 @@ func gen_exit = (int n) {
 			push_frame(slot + 16)
 			put_text(path_place(file_of(start_of(n_tok.at(n)))), top(), 0)
 			pop_value()
-			spill_all()
 			add_int(0, SP, slot)
 			add_int(1, SP, slot + 16)
 			move_int(2, line_of(start_of(n_tok.at(n))))
@@ -2857,7 +2688,7 @@ func gen_set = (int n) {
 		gen_place(left)
 		const at = top()
 		const base = reg_of(at)
-		const reg = take_temp()
+		const reg = take_for(type_)
 		load_as(reg, base, s_off.at(at), type_)
 		push_temp(reg)
 		gen(right)
@@ -2886,7 +2717,6 @@ func gen_set = (int n) {
 		const at = top()
 		if owns(type_) {
 			move_to(at, 0)
-			spill_all()
 			call_drop(type_)
 		}
 		const value = reg_or_zero(at - 1)
@@ -2903,7 +2733,6 @@ func gen_set = (int n) {
 		gen_place(left)
 		move_to(top(), 0)
 		pop_value()
-		spill_all()
 		add_int(1, SP, slot)
 		move_int(2, count)
 		write_call(rt_append)
@@ -2919,7 +2748,6 @@ func gen_set = (int n) {
 	const at = top()
 	if owns(type_) {
 		move_to(at, 0)
-		spill_all()
 		call_drop(type_)
 	}
 	copy_bytes(reg_of(at), s_off.at(at), SP, slot, size)
@@ -2978,10 +2806,7 @@ func gen_decl = (int n) {
 			cut_cleanups(had)
 		}
 		if cl_slot.length == had {
-			const i = top()
-			if s_own.at(i) != 2 {
-				frame_top = had_top
-			}
+			frame_top = had_top
 		}
 		settle_top(local, false)
 		return
@@ -3061,13 +2886,6 @@ func bind_names = (int first, int at, bool new_) {
 /** A place where paths meet: what is in the frame has to be read from there. **/
 func meet = (int label) {
 	put_label(label)
-	var i = 0
-	while i < s_kind.length; i += 1 {
-		if s_own.at(i) == 1 && s_slot.at(i) >= 0 {
-			reg_used.set(s_reg.at(i), 0)
-			s_own.set(i, 2)
-		}
-	}
 }
 
 pub func gen_statement = (int n) {
@@ -3159,45 +2977,15 @@ func gen_while = (int n) {
 	meet(end)
 }
 
-/** Keep the value on top in a register or place that lasts, as a variable without a name would. **/
+/** Keep the value on top in a register of its own. **/
 func keep_top = () {
 	const at = top()
-	if s_own.at(at) == 0 && s_kind.at(at) != S_REG {
+	if s_kind.at(at) != S_REG {
 		return
 	}
-	const reg = reg_of(at)
 	const home = take_home()
-	if home >= 0 {
-		move_reg(home, reg)
-		if s_own.at(at) == 1 {
-			free_temp(reg)
-		}
-		s_reg.set(at, home)
-		s_own.set(at, 0)
-		return
-	}
-	if s_own.at(at) == 0 {
-		const copy = take_temp()
-		move_reg(copy, reg)
-		s_reg.set(at, copy)
-		s_own.set(at, 1)
-	}
-	spill(at)
-}
-
-/** After a use: what `keep_top` put in the frame is there still. **/
-func rest = (int at) {
-	if s_own.at(at) == 1 {
-		reg_used.set(s_reg.at(at), 0)
-		s_own.set(at, 2)
-	}
-}
-
-func save_kept = (int at) {
-	if s_own.at(at) == 1 {
-		store_word(s_reg.at(at), SP, s_slot.at(at))
-	}
-	rest(at)
+	move_reg(home, s_reg.at(at))
+	s_reg.set(at, home)
 }
 
 func gen_for = (int n) {
@@ -3224,7 +3012,6 @@ func gen_for = (int n) {
 				compare(reg_of(top()), reg_of(last))
 			}
 			pop_value()
-			rest(last)
 			jump_if(if signed -> GE else -> HS, end)
 			start_loop(end, next)
 			gen_statement(n_c.at(n))
@@ -3290,8 +3077,6 @@ func gen_span = (int n, int start, int end, int next) {
 	const now = top()
 	meet(start)
 	compare(reg_of(now), reg_of(last))
-	rest(now)
-	rest(last)
 	jump_if(EQ, end)
 	const had = cl_slot.length
 	const had_top = frame_top
@@ -3316,7 +3101,6 @@ func gen_span = (int n, int start, int end, int next) {
 			settle_top(local, true)
 		}
 	}
-	rest(now)
 	if whole >= 0 {
 		push_local(whole)
 		bind_names(name, top(), false)
@@ -3338,7 +3122,6 @@ func gen_span = (int n, int start, int end, int next) {
 	if !is_dead {
 		const reg = reg_of(now)
 		add_int(reg, reg, size)
-		save_kept(now)
 	}
 	jump(start)
 	meet(end)
@@ -3385,7 +3168,6 @@ func gen_items = (int n, int start, int end, int next) {
 			const reg = take_temp()
 			load_word(reg, SP, slot)
 			jump_if_zero(reg, end)
-			free_temp(reg)
 		}
 		if own && owns(item_type) {
 			add_cleanup(slot, -1, item_type)
@@ -3483,7 +3265,6 @@ func step_local = (int at) {
 	load_word(reg, SP, h_at.at(at))
 	add_int(reg, reg, 1)
 	store_word(reg, SP, h_at.at(at))
-	free_temp(reg)
 }
 
 func loop_body = (int n, int end, int next, int had) {
@@ -3545,18 +3326,11 @@ func begin_function = () {
 	s_kind.cut(0)
 	s_reg.cut(0)
 	s_off.cut(0)
-	s_own.cut(0)
-	s_slot.cut(0)
 	s_val.cut(0)
-	reg_used.fill_to(32)
-	var r = FIRST_TEMP
-	while r <= LAST_TEMP; r += 1 {
-		reg_used.set(r, 0)
-	}
+	start_code()
 	frame_top = 0
 	frame_most = 0
 	home_regs.cut(0)
-	homes_most = 0
 	cut_cleanups(0)
 	skip_local = -1
 	lp_break.cut(0)
@@ -3564,11 +3338,6 @@ func begin_function = () {
 	lp_clean.cut(0)
 	is_dead = false
 	fn_calls = false
-	fn_start = code.length
-	r = 0
-	while r < PROLOGUE; r += 1 {
-		emit(0xD503201F)
-	}
 	fn_exit = new_label()
 }
 
@@ -3634,7 +3403,6 @@ func gen_guard = (int n) {
 /** Check a struct that was just made, whose address is on the stack at `dest`. **/
 func check_fields = (int type_, int dest, int off, int tok) {
 	add_int(0, reg_of(dest), s_off.at(dest) + off)
-	spill_all()
 	fn_calls = true
 	const rules = glue_of(G_RULES, type_)
 	fi_checks.fill_to(rules + 1)
@@ -3643,60 +3411,12 @@ func check_fields = (int type_, int dest, int off, int tok) {
 	call(rules)
 }
 
-/** Write the way out, and the way in before the body: gives where the function starts. **/
+/** Write the function that is done: gives where it starts. **/
 func end_function = (out int) {
 	meet(fn_exit)
-	const saved = round_up((if fn_calls -> 2 else -> 0) * 8, 16)
-	const pairs = (homes_most + 1) / 2
-	const save = saved + pairs * 16
-	const frame = round_up(frame_most, 16)
-	if frame > 0 {
-		add_int(SP, SP, frame)
-	}
-	var i = pairs - 1
-	while i >= 0; i -= 1 {
-		// ldp
-		const at = saved + i * 16
-		const reg = FIRST_HOME + i * 2
-		emit(0xA9400000 | ((at / 8) << 15) | ((reg + 1) << 10) | (SP << 5) | reg)
-	}
-	if fn_calls {
-		emit(0xA8C00000 | ((save / 8) << 15) | (30 << 10) | (SP << 5) | 29)
-	} else {
-		if save > 0 {
-			add_int(SP, SP, save)
-		}
-	}
-	emit(0xD65F03C0)
+	put_ins(0, IS_END, -1, -1, -1)
 	write_cold()
-	// The way in goes right before the body.
-	const end = code.length
-	if fn_calls {
-		emit(0xA9800000 | (((0 - save / 8) & 127) << 15) | (30 << 10) | (SP << 5) | 29)
-		// mov x29, sp
-		emit(0x910003FD)
-	} else {
-		if save > 0 {
-			add_int(SP, SP, 0 - save)
-		}
-	}
-	i = 0
-	while i < pairs; i += 1 {
-		const reg = FIRST_HOME + i * 2
-		emit(0xA9000000 | (((saved + i * 16) / 8) << 15) | ((reg + 1) << 10) | (SP << 5) | reg)
-	}
-	if frame > 0 {
-		add_int(SP, SP, 0 - frame)
-	}
-	const count = code.length - end
-	const start = fn_start + PROLOGUE - count
-	i = 0
-	while i < count; i += 1 {
-		code.set(start + i, code.at(end + i))
-	}
-	code.cut(end)
-	settle_labels()
-	return start
+	return finish_code(fn_exit, frame_most, fn_calls)
 }
 
 /** Give the parameters their homes. **/
@@ -3709,8 +3429,8 @@ func take_params = (int first_local, int count) {
 		const is_pointer = (flags & LF_REF) != 0 || !is_scalar(type_)
 		var reg = i
 		if i > 7 {
-			load_word(X17, 9, (i - 8) * 8)
-			reg = X17
+			reg = X16
+			load_word(X16, 9, (i - 8) * 8)
 		}
 		if (flags & LF_TAKEN) != 0 && owns(type_) {
 			if !is_pointer {
@@ -3810,7 +3530,6 @@ func put_lambda = (int n, int dest, int off, bool own) {
 		address_of(reg, REF_CODE, inst)
 		store_word(reg, base, s_off.at(dest) + off)
 		store_word(ZR, base, s_off.at(dest) + off + 8)
-		free_temp(reg)
 		return
 	}
 	var size = 8
@@ -3821,7 +3540,6 @@ func put_lambda = (int n, int dest, int off, bool own) {
 	}
 	var at = 0
 	if own {
-		spill_all()
 		move_int(0, size)
 		write_call(rt_malloc)
 		const reg = take_temp()
@@ -3857,7 +3575,6 @@ func put_lambda = (int n, int dest, int off, bool own) {
 	store_word(reg, base, s_off.at(dest) + off + 8)
 	address_of(reg, REF_CODE, inst)
 	store_word(reg, base, s_off.at(dest) + off)
-	free_temp(reg)
 	pop_value()
 }
 
@@ -3885,7 +3602,7 @@ func write_env = (int n, int inst) {
 	fi_code.set(inst, start)
 	put_entry(start, drops)
 	put_entry(start, copies)
-	emit(size)
+	emit_data(size)
 }
 
 func write_env_part = (int list, int inst, bool is_copy) {
@@ -3931,7 +3648,7 @@ func copy_env = (int a, int b) {
 	jump_if_zero(X16, fn_exit)
 	load_word(X16, X16, 0)
 	const size = take_home()
-	emit(0xB9800000 | (TABLE_SIZE << 10) | (X16 << 5) | size)
+	two(0xB9800000 | (TABLE_SIZE << 10), size, X16)
 	move_reg(0, size)
 	write_call(rt_malloc)
 	store_word(0, a, 8)
@@ -4311,9 +4028,9 @@ func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
 			load_as(0, a, a_off, type_)
 			load_as(1, b, b_off, type_)
 			if is_float(type_) {
-				to_float_reg(0, 0, type_ == TY_FLOAT32)
-				to_float_reg(1, 1, type_ == TY_FLOAT32)
-				emit(if type_ == TY_FLOAT32 -> 0x1E212000 else -> 0x1E612000)
+				move_reg(F0, 0)
+				move_reg(F0 + 1, 1)
+				put_ins(if type_ == TY_FLOAT32 -> 0x1E202000 else -> 0x1E602000, 0, -1, F0, F0 + 1)
 			} else {
 				compare(0, 1)
 			}
@@ -4426,9 +4143,9 @@ pub func write_stub = (int inst, int place) {
 	ref_at.push(code.length)
 	ref_kind.push(REF_BOUND)
 	ref_value.push(place)
-	emit(0x90000000 | X16)
-	emit(0xF9400000 | (X16 << 5) | X16)
-	emit(0xD61F0000 | (X16 << 5))
+	emit_data(0x90000000 | X16)
+	emit_data(0xF9400000 | (X16 << 5) | X16)
+	emit_data(0xD61F0000 | (X16 << 5))
 }
 
 pub const REF_LENGTH = 5

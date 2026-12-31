@@ -94,6 +94,9 @@ func settle_refs = (int text_from, int zero_from, int bound_from) {
 		const at = ref_at.at(i)
 		const kind = ref_kind.at(i)
 		const value = ref_value.at(i)
+		if kind == REF_NONE {
+			continue
+		}
 		if kind == REF_LENGTH {
 			const size = literals.length
 			code.set(at, code.at(at) | (((size >> 16) & 0xFFFF) << 5))
@@ -106,7 +109,7 @@ func settle_refs = (int text_from, int zero_from, int bound_from) {
 			continue
 		}
 		const to = switch {
-			case kind == REF_TEXT -> text_from + value
+			case kind == REF_TEXT || kind == REF_FLOAT -> text_from + value
 			case kind == REF_ZERO -> zero_from + value
 			case kind == REF_SITES -> text_from + sites_at
 			case kind == REF_BOUND -> bound_from + value * 8
@@ -116,7 +119,7 @@ func settle_refs = (int text_from, int zero_from, int bound_from) {
 		const pages = (to >> 12) - (here >> 12)
 		code.set(at, code.at(at) | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5))
 		const low = to & 4095
-		if kind == REF_BOUND {
+		if kind == REF_BOUND || kind == REF_FLOAT {
 			code.set(at + 1, code.at(at + 1) | ((low / 8) << 10))
 		} else {
 			code.set(at + 1, code.at(at + 1) | (low << 10))
@@ -154,6 +157,10 @@ func put_sites = (int code_size) {
 
 /** Write everything to a file. `entry` is the word at which to start. **/
 pub func write_program = (string path, int entry) {
+	if code.length % 2 == 1 {
+		// (Floats among the literals need to be at a multiple of 8.)
+		code.push(0)
+	}
 	const code_size = code.length * 4
 	const text_from = HEADER_ROOM + code_size
 	put_sites(code_size)
