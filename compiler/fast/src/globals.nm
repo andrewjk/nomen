@@ -30,9 +30,6 @@ var caller_next = Vec()
 var caller_of = Vec()
 /** For each function: the last one that was seen to call it. **/
 var last_caller = Vec()
-/** Functions whose callers have to be told. **/
-var to_tell = Vec()
-var is_told = Vec()
 
 /** Functions of the library that let other tasks run, and whether there are any tasks. **/
 var wait_names = Vec()
@@ -107,7 +104,6 @@ func find_changes = () {
 	const functions = d_kind.length
 	callers_first.fill_to(functions)
 	last_caller.fill_to(functions)
-	is_told.fill_to(functions)
 	caller_next.push(0)
 	caller_of.push(0)
 	var decl = 1
@@ -126,35 +122,110 @@ func find_changes = () {
 		const bit = 1 << (place % 31)
 		change_bits.set(at, change_bits.at(at) | bit)
 		any_bits.set(place / 31, any_bits.at(place / 31) | bit)
-		tell_callers(found_in.at(f))
 	}
-	while to_tell.length > 0 {
-		const from = to_tell.pop()
-		is_told.set(from, 0)
-		var i = callers_first.at(from)
-		while i != 0; i = caller_next.at(i) {
-			const to = caller_of.at(i)
-			var is_new_ = false
-			var k = 0
-			while k < row_size; k += 1 {
-				const had = change_bits.at(to * row_size + k)
-				const all = had | change_bits.at(from * row_size + k)
-				if all != had {
-					change_bits.set(to * row_size + k, all)
-					is_new_ = true
+	find_groups(functions)
+	// The functions that are called come last in `gr_order`: each group gives what it changes to those that call it.
+	var g = gr_order.length - 1
+	while g >= 0; g -= 1 {
+		const from = gr_order.at(g)
+		const to = row_of.at(from)
+		if to != from {
+			join_changes(from, to)
+		}
+		// (The last of a group: all that it calls, and all of its own, are in.)
+		if g == 0 || row_of.at(gr_order.at(g - 1)) != to {
+			var k = g
+			while k < gr_order.length && row_of.at(gr_order.at(k)) == to; k += 1 {
+				var i = callers_first.at(gr_order.at(k))
+				while i != 0; i = caller_next.at(i) {
+					const by = row_of.at(caller_of.at(i))
+					if by != to {
+						join_changes(to, by)
+					}
 				}
-			}
-			if is_new_ {
-				tell_callers(to)
 			}
 		}
 	}
 }
 
-func tell_callers = (int decl) {
-	if is_told.at(decl) == 0 {
-		is_told.set(decl, 1)
-		to_tell.push(decl)
+func join_changes = (int from, int to) {
+	const a = from * row_size
+	const b = to * row_size
+	var k = 0
+	while k < row_size; k += 1 {
+		const more = change_bits.at(a + k)
+		if more != 0 {
+			change_bits.set(b + k, change_bits.at(b + k) | more)
+		}
+	}
+}
+
+// ---- Functions that call each other in a circle change the same
+
+/** For each function: the one of its group that has what they all change. **/
+var row_of = Vec()
+/** The functions, group by group. **/
+var gr_order = Vec()
+var gr_number = Vec()
+var gr_low = Vec()
+/** Those whose group isn't known yet, and the way to the one in hand, with the caller that is next. **/
+var gr_open = Vec()
+var gr_path = Vec()
+var gr_next = Vec()
+
+func find_groups = (int functions) {
+	row_of.fill_to(functions)
+	gr_number.fill_to(functions)
+	gr_low.fill_to(functions)
+	var count = 0
+	var f = 1
+	while f < functions; f += 1 {
+		if gr_number.at(f) != 0 || (callers_first.at(f) == 0 && row_of.at(f) == 0) {
+			if gr_number.at(f) == 0 {
+				row_of.set(f, f)
+			}
+			continue
+		}
+		count += 1
+		gr_number.set(f, count)
+		gr_low.set(f, count)
+		gr_open.push(f)
+		gr_path.push(f)
+		gr_next.push(callers_first.at(f))
+		while gr_path.length > 0 {
+			const at = gr_path.top()
+			const i = gr_next.top()
+			if i != 0 {
+				gr_next.set(gr_next.length - 1, caller_next.at(i))
+				const to = caller_of.at(i)
+				if gr_number.at(to) == 0 {
+					count += 1
+					gr_number.set(to, count)
+					gr_low.set(to, count)
+					gr_open.push(to)
+					gr_path.push(to)
+					gr_next.push(callers_first.at(to))
+				} else {
+					if row_of.at(to) == 0 && gr_number.at(to) < gr_low.at(at) {
+						gr_low.set(at, gr_number.at(to))
+					}
+				}
+				continue
+			}
+			const last_path = gr_path.pop()
+			const last_next = gr_next.pop()
+			if gr_low.at(at) == gr_number.at(at) {
+				var one = 0
+				while one != at {
+					one = gr_open.pop()
+					row_of.set(one, at)
+					gr_order.push(one)
+				}
+			}
+			if gr_path.length > 0 && gr_low.at(at) < gr_low.at(gr_path.top()) {
+				gr_low.set(gr_path.top(), gr_low.at(at))
+			}
+		}
 	}
 }
 
@@ -283,7 +354,7 @@ pub func changes_global = (int callee, int global, int field, out bool) {
 	if global >= first_place.length || (callee + 1) * row_size > change_bits.length {
 		return false
 	}
-	const from = callee * row_size
+	const from = (if callee < row_of.length -> row_of.at(callee) else -> callee) * row_size
 	const all = callee == 0 || has_tasks && (is_waiting(callee) || (change_bits.at(from) & 1) == 1)
 	var i = first_place.at(global)
 	while i != 0; i = place_next.at(i) {

@@ -16,15 +16,29 @@ pub func error_plain = (string message) {
 	Console.write_line("Error: \{message}")
 }
 
+/** For each file: the last place whose line was asked for, and that line. **/
+var line_at = Vec()
+var line_there = Vec()
+
 /** The line of a place in the text. **/
 pub func line_of = (int at, out int) {
+	const file = file_of(at)
+	line_at.fill_to(file + 1)
+	line_there.fill_to(file + 1)
+	// (Mostly it is a bit after the last one that was asked for.)
 	var line = 1
-	var i = file_starts.at(file_of(at))
+	var i = file_starts.at(file)
+	if line_at.at(file) > i && line_at.at(file) <= at {
+		i = line_at.at(file)
+		line = line_there.at(file)
+	}
 	while i < at; i += 1 {
 		if byte_at(i) == 10 {
 			line += 1
 		}
 	}
+	line_at.set(file, at)
+	line_there.set(file, line)
 	return line
 }
 

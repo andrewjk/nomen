@@ -5,6 +5,7 @@ import System
 foreign func calloc = (int count, int size, out uint64)
 foreign func realloc = (uint64 address, int bytes, out uint64)
 foreign func free = (uint64 address)
+foreign func memset = (uint64 at, int value, int bytes, out uint64)
 foreign func memcpy = (uint64 dst, uint64 src, int bytes, out uint64)
 
 /** A growable array of 32-bit numbers. **/
@@ -56,9 +57,14 @@ pub mv struct Vec {
 
 	/** Make it `to` long, with zeros in what is new. **/
 	pub func fill_to = (ref self {}, int to) {
-		while self.length < to {
-			self.push(0)
+		if to <= self.length {
+			return
 		}
+		if to > self.cap {
+			self.grow(to)
+		}
+		const cleared = memset(self.data + (self.length * 4) as uint64, 0, (to - self.length) * 4)
+		self.length = to
 	}
 
 	pub func address = (self, out uint64) => self.data
@@ -94,19 +100,30 @@ pub mv struct Wide {
 		Memory.store64(self.data, i, value)
 	}
 
+	func grow = (ref self {}, int needed) {
+		var to = if self.cap == 0 -> 64 else -> self.cap * 2
+		while to < needed; to *= 2 {}
+		self.data = realloc(self.data, to * 8)
+		self.cap = to
+	}
+
 	pub func push = (ref self {}, int value) {
 		if self.length == self.cap {
-			self.cap = if self.cap == 0 -> 64 else -> self.cap * 2
-			self.data = realloc(self.data, self.cap * 8)
+			self.grow(self.length + 1)
 		}
 		Memory.store64(self.data, self.length, value)
 		self.length += 1
 	}
 
 	pub func fill_to = (ref self {}, int to) {
-		while self.length < to {
-			self.push(0)
+		if to <= self.length {
+			return
 		}
+		if to > self.cap {
+			self.grow(to)
+		}
+		const cleared = memset(self.data + (self.length * 8) as uint64, 0, (to - self.length) * 8)
+		self.length = to
 	}
 
 	pub func cut = (ref self {}, int to) {

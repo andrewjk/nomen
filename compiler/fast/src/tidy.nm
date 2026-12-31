@@ -307,7 +307,11 @@ func meet_here = (int i) {
 	}
 }
 
+/** The first address that isn't passed yet. **/
+var next_ref = 0
+
 func tidy_code = () {
+	next_ref = first_ref
 	loads.cut(0)
 	facts.cut(0)
 	block += 1
@@ -415,6 +419,9 @@ func tidy_code = () {
 			continue
 		}
 		if (how & (IS_PAIR | IS_CALL)) != 0 {
+			if (how & (IS_PAIR | IS_CALL)) == IS_PAIR && d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 {
+				know_address(i)
+			}
 			continue
 		}
 		const word = i_word.at(i)
@@ -608,6 +615,10 @@ func know_load = (int i) {
 	var k = loads.length - 5
 	while k >= 0; k -= 5 {
 		const other = loads.at(k)
+		if other < 0 && other > -100 {
+			// (An address stays what it is.)
+			continue
+		}
 		const apart = is_plain && loads.at(k + 2) < 0 && loads.at(k + 1) == n && (start_byte(other) + (1 << size_shift(other)) <= from || start_byte(other) >= from + size)
 		if !apart && !are_own(n, loads.at(k + 1)) && ((i_how.at(i) & IS_ITEM) == 0 || loads.at(k + 4) == 0) {
 			drop_load(k)
@@ -617,6 +628,37 @@ func know_load = (int i) {
 		// (The same with the bit that makes it a load.)
 		add_load(word | 0x400000, n, m, d, 0)
 	}
+}
+
+/** An address in the program that was made already is taken from there. (It is among the loads, as minus its kind.) **/
+func know_address = (int i) {
+	// (They mostly come in order.)
+	while next_ref < ref_at.length && ref_at.at(next_ref) < i; next_ref += 1 {}
+	const at = if next_ref < ref_at.length && ref_at.at(next_ref) == i && ref_kind.at(next_ref) != REF_NONE -> next_ref else -> ref_of(i)
+	if at < 0 {
+		return
+	}
+	const kind = -1 - ref_kind.at(at)
+	const value = ref_value.at(at)
+	const d = i_d.at(i)
+	var k = 0
+	while k < loads.length; k += 5 {
+		if loads.at(k) == kind && loads.at(k + 1) == value && is_float_reg(loads.at(k + 3)) == is_float_reg(d) {
+			const known = loads.at(k + 3)
+			ref_kind.set(at, REF_NONE)
+			i_word.set(i, 0)
+			i_more.set(i, 0)
+			i_how.set(i, D_DEF | IS_MOVE)
+			i_n.set(i, known)
+			v_uses.set(known - FIRST_V, v_uses.at(known - FIRST_V) + v_uses.at(d - FIRST_V))
+			v_same.set(d - FIRST_V, known)
+			if v_use_at.at(d - FIRST_V) > v_use_at.at(known - FIRST_V) {
+				v_use_at.set(known - FIRST_V, v_use_at.at(d - FIRST_V))
+			}
+			return
+		}
+	}
+	add_load(kind, value, -1, d, 1)
 }
 
 /** Whether two registers have where the items of two buffers are. **/
