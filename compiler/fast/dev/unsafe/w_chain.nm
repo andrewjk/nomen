@@ -1,0 +1,11 @@
+import System
+mv struct B { mv string s }
+pub func main = () { var i = 0
+ var view string a = "x"
+ var view string b = "x"
+ var view string c = "x"
+ while i < 6; i += 1 { Console.write("\{a}")
+ a = b
+ b = c
+ const t = "loop\{i}"
+ c = t } }

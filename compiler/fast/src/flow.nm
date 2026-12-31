@@ -255,6 +255,13 @@ func fill_all = (int decl, int what) {
 
 /** The locks that are held here: for each a local, or -1 - a global, and a field of it or 0. **/
 var held = Vec()
+/** How many of them the `async` block here was started with: they are held until its tasks end. **/
+var async_held = 0
+/** How many there were where the task that is walked now is started. **/
+var spawn_held = 0
+
+/** Whether lock `k` is held for all of the task that is walked now, if one is. **/
+func is_held = (int k, out bool) => !in_spawn || k >= spawn_held || k < async_held
 
 /** Note the lock that a `with` takes. **/
 func hold_lock = (int first) {
@@ -274,7 +281,7 @@ func hold_lock = (int first) {
 	const what = if n_x.at(root) == R_LOCAL -> n_d.at(root) else -> -1 - n_d.at(root)
 	var k = 0
 	while k < held.length; k += 2 {
-		if held.at(k) == what && held.at(k + 1) == field {
+		if held.at(k) == what && held.at(k + 1) == field && is_held(k) {
 			report(n_tok.at(value), "This lock is held here already, so it would wait forever")
 		}
 	}
@@ -284,13 +291,16 @@ func hold_lock = (int first) {
 
 /** A call may not take a lock that is held around it. **/
 func check_locks = (int n) {
-	if held.length == 0 || in_spawn || n_x.at(n) != C_FUNC || (d_flags.at(fi_decl.at(n_d.at(n))) & DF_LIBRARY) != 0 {
+	if held.length == 0 || n_x.at(n) != C_FUNC || (d_flags.at(fi_decl.at(n_d.at(n))) & DF_LIBRARY) != 0 {
 		return
 	}
 	const inst = n_d.at(n)
 	const decl = fi_decl.at(inst)
 	var k = 0
 	while k < held.length; k += 2 {
+		if !is_held(k) {
+			continue
+		}
 		const what = held.at(k)
 		const field = held.at(k + 1)
 		var does = what < 0 && takes_lock(decl, d_name.at(-1 - what), field, true)
@@ -1662,10 +1672,13 @@ func walk_async = (int n) {
 	first_edge.fill_to(now_.length)
 	set_bits(task_mark, 0)
 	task_level = declared_here.length
+	const was_held = async_held
+	async_held = held.length
 	const was_task_body = task_body
 	task_body = n_a.at(n)
 	walk(n_a.at(n))
 	task_body = was_task_body
+	async_held = was_held
 	if task_level >= 0 {
 		end_tasks(n_tok.at(n))
 	}
@@ -1705,12 +1718,21 @@ func walk_spawn = (int n) {
 	const inner = args.at(n_b.at(n))
 	const was_spawn = in_spawn
 	in_spawn = true
+	const was_held = async_held
+	const was_spawn_held = spawn_held
+	spawn_held = held.length
+	if n_v.at(n) == 1 || task_mark < 0 {
+		// (Nothing here waits for it.)
+		async_held = 0
+	}
 	const was_freely = spawns_freely
 	spawns_freely = task_mark < 0 || n_v.at(n) == 1
 	spawn_mark = task_mark
 	walk(inner)
 	spawns_freely = was_freely
 	in_spawn = was_spawn
+	async_held = was_held
+	spawn_held = was_spawn_held
 	if n_kind.at(inner) != N_CALL {
 		return
 	}
@@ -2158,8 +2180,10 @@ func walk_turns = (int n, int condition, int body, int each, int over) {
 	const was_turns = turn_count
 	const was_from = turn_from
 	const is_endless = condition >= 0 && n_kind.at(condition) == N_BOOL
+	// (Until a turn starts with nothing that the one before didn't: what a variable is can go on to another in each.)
 	var turn = 0
-	while turn < 2; turn += 1 {
+	while turn < 40; turn += 1 {
+		const edges = e_from.length
 		const from = changes.length
 		turn_from = from
 		end_count = 0
@@ -2204,15 +2228,18 @@ func walk_turns = (int n, int condition, int body, int each, int over) {
 			report(n_tok.at(n), "This is changed while the loop goes over it")
 			set_bits(over, 0)
 		}
-		if turn == 0 && is_alive {
-			drop_paths(ref end_paths, end_count)
+		if is_alive {
 			keep_path(ref paths, from)
 			undo(from)
 			paths.push(0)
 			join_paths(2)
-			continue
+			if turn < 39 && (changes.length > from || e_from.length > edges) {
+				drop_paths(ref end_paths, end_count)
+				continue
+			}
+		} else {
+			undo(from)
 		}
-		undo(from)
 		join_from(ref end_paths, end_count)
 		break
 	}
