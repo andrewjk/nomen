@@ -15,7 +15,7 @@ pub func mark_tuple_literal_move_owners = (int node, int status, int on_move = 0
 		return
 	}
 	if status_pool.at(status).moved == 0 {
-		status_pool.edit(status).moved = dicts.new() as int32
+		status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 	}
 	const int list = node_shared_pool.at(node).params
 	var i = 0

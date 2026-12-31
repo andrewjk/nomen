@@ -204,7 +204,7 @@ pub func collect_expr_occurrences = (
 	if is_chain_plus(e) {
 		collect_expr_occurrences(
 			kind_node_name_rec_pool.at(e).left,
-			strs.with_place(strs.duplicate(path), N_left),
+			strs.with_place(strs.brief(strs.duplicate(path)), N_left),
 			host,
 			field,
 			into,
@@ -212,7 +212,7 @@ pub func collect_expr_occurrences = (
 		)
 		collect_expr_occurrences(
 			kind_node_name_rec_pool.at(e).right,
-			strs.with_place(strs.duplicate(path), N_right),
+			strs.with_place(strs.brief(strs.duplicate(path)), N_right),
 			host,
 			field,
 			into,
@@ -224,7 +224,7 @@ pub func collect_expr_occurrences = (
 		if (node_pool.at((kind_node_name_rec_pool.at(e).node as int)).node_type as int) == N_grouped && kind_node_name_rec_pool.at(e).inner != 0 {
 			collect_expr_occurrences(
 				kind_node_name_rec_pool.at(e).inner,
-				strs.with_place(strs.duplicate(path), N_inner),
+				strs.with_place(strs.brief(strs.duplicate(path)), N_inner),
 				host,
 				field,
 				into,
@@ -242,7 +242,7 @@ pub func collect_expr_occurrences = (
 			const arg = ints.at(list, i2)
 			collect_expr_occurrences(
 				arg,
-				strs.with(strs.duplicate(path), "arg\{i}"),
+				strs.with(strs.brief(strs.duplicate(path)), "arg\{i}"),
 				host,
 				field,
 				into,
@@ -260,7 +260,7 @@ pub func collect_expr_occurrences = (
 			const arg2 = ints.at(list2, i4)
 			collect_expr_occurrences(
 				arg2,
-				strs.with(strs.duplicate(path), "arg\{i3}"),
+				strs.with(strs.brief(strs.duplicate(path)), "arg\{i3}"),
 				host,
 				field,
 				into,
@@ -523,7 +523,7 @@ pub func collect_stmt_occurrences__walk = (int budget, int into, int stmts) {
 		if expr_field_rec_pool.at(hosted).expr != 0 {
 			collect_expr_occurrences(
 				expr_field_rec_pool.at(hosted).expr,
-				strs.new(),
+				strs.brief(strs.new()),
 				host_of(s),
 				strs.text(expr_field_rec_pool.at(hosted).field).copy(),
 				into,
@@ -1424,7 +1424,7 @@ pub func hoist_loop_invariants = (int while_stmt, int walk_, out int) {
 	// One hoisted declare per group: the invariant sub-sum, computed before
 	// the loop — a real statement in both spines.
 	const declares_ = ints.brief(ints.new())
-	const ast_declares = ints.new()
+	const ast_declares = ints.brief(ints.new())
 	var temp_for_key = Dict()
 	var entry2 = groups.next(-1)
 	while entry2 >= 0; entry2 = groups.next(entry2) {
@@ -1845,7 +1845,7 @@ pub func record_splice = (int walk_, int occ, int replacement) {
 			make_forward_use(
 				host = (occurrence_pool.at(occ).host as int),
 				field = (occurrence_pool.at(occ).field as int),
-				splices = ints.with(ints.new(), splice),
+				splices = ints.with(ints.brief(ints.new()), splice),
 			),
 		)
 	}
@@ -1863,19 +1863,19 @@ pub func value_number_loops = (int body, int ast_list, int status, bool mutate_a
 			use_sites = dicts.brief(dicts.new()),
 			host_stmts = dicts.brief(dicts.new()),
 			temp_names = dicts.brief(dicts.new()),
-			temp_defs = dicts.new(),
+			temp_defs = dicts.brief(dicts.new()),
 			undo = hold(27, 0, 0),
 		)
 	}
 	const walk_ = make_vn_walk(
 		mutate = mutate_ast,
-		use_sites = dicts.new(),
-		host_stmts = dicts.new(),
-		temp_names = dicts.new(),
-		temp_defs = dicts.new(),
+		use_sites = dicts.brief(dicts.new()),
+		host_stmts = dicts.brief(dicts.new()),
+		temp_names = dicts.brief(dicts.new()),
+		temp_defs = dicts.brief(dicts.new()),
 		temps_used = 0,
 		vn_param_inits = dicts.new(),
-		undo_records = ints.new(),
+		undo_records = ints.brief(ints.new()),
 	)
 	const stmts = process_list__build_aarch64_value_number(body, ast_list, walk_)
 	const int old_vn_param_map = status_pool.at(status).vn_param_inits

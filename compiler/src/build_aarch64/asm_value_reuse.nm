@@ -245,7 +245,7 @@ pub func common = (int ways, out int) {
 	const same_ = common__every(rest, first)
 	const k = make_known(
 		regs = dicts.brief(dicts.new()),
-		values = dicts.brief(dicts.new()),
+		values = dicts.new(),
 		facts = dicts.brief(dicts.new()),
 		memory = (if same_ -> known_pool.at(first).memory else -> (bump(ref counter_, 1) + 1)),
 	)
@@ -450,10 +450,10 @@ pub func reuse = (int lines, int start, int end, out bool) {
 			const before = ints.length(ways) > 0
 			const k = (if !before -> make_known(
 				regs = dicts.brief(dicts.new()),
-				values = dicts.brief(dicts.new()),
+				values = dicts.new(),
 				facts = dicts.brief(dicts.new()),
 				memory = (bump(ref counter_, 1) + 1),
-			) else -> (if ints.length(ways) > 1 -> common(ways) else -> with_known_regs_values(copy_known(ints.at(ways, 0)), dicts.brief(dicts.duplicate(known_pool.at(ints.at(ways, 0)).regs)), dicts.brief(dicts.duplicate(known_pool.at(ints.at(ways, 0)).values)))))
+			) else -> (if ints.length(ways) > 1 -> common(ways) else -> with_known_regs_values(copy_known(ints.at(ways, 0)), dicts.brief(dicts.duplicate(known_pool.at(ints.at(ways, 0)).regs)), dicts.duplicate(known_pool.at(ints.at(ways, 0)).values))))
 			const on_entry = dicts.brief(dicts.duplicate(known_pool.at(k).regs))
 			var copies = List<int>()
 			var compare_ = 0

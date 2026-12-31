@@ -614,7 +614,7 @@ pub func build_function_call = (int node, int status) {
 				// Register the temp's type so field overrides applied to it
 				// (e.g. `f(T() + [ field = v ])`) resolve field offsets correctly.
 				if status_pool.at(status).variable_types == 0 {
-					status_pool.edit(status).variable_types = dicts.new() as int32
+					status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused2 = dicts.set_id(
 					status_pool.at(status).variable_types,

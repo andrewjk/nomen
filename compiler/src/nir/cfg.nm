@@ -1461,7 +1461,7 @@ pub func cfg_builder_emit_stmt = (int this, int s) {
 						make_nir_function_2(
 							name = (nir_stmt_base_pool.at(s).name as int),
 							label_name = (nir_stmt_base_pool.at(s).label_name as int),
-							params = ints.brief(ints.duplicate(nir_stmt_base_pool.at(s).params)),
+							params = ints.duplicate(nir_stmt_base_pool.at(s).params),
 							body = (nir_stmt_base_pool.at(s).body as int),
 						),
 					),

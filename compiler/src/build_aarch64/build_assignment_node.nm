@@ -1826,7 +1826,7 @@ pub func release_tuple_donor__build_aarch64_build_assignment_node = (int value, 
 // Record every string field of the tuple local `name` as owned.
 pub func record_owned_tuple = (int status, int name, int struct_name, int fields) {
 	if status_pool.at(status).heap_string_tuple_fields == 0 {
-		status_pool.edit(status).heap_string_tuple_fields = dicts.new() as int32
+		status_pool.edit(status).heap_string_tuple_fields = dicts.brief(dicts.new()) as int32
 	}
 	const unused = dicts.set_id(
 		status_pool.at(status).heap_string_tuple_fields,
@@ -2353,7 +2353,7 @@ pub func build_assignment_inner__build_aarch64_build_assignment_node = (
 			emit_var_store(status, "x0", name2, slot_size)
 			if (branching_join_pool.at(join_).kind as int) == N_string {
 				if status_pool.at(status).heap_strings == 0 {
-					status_pool.edit(status).heap_strings = dicts.new() as int32
+					status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 				}
 				const unused5 = dicts.add_id(status_pool.at(status).heap_strings, name2_place)
 				// A join normalizes its arms to owned values (the owner free
@@ -4514,7 +4514,7 @@ pub func build_assignment_inner__build_aarch64_build_assignment_node = (
 					switch {
 						case rhs_is_view_into_owned {
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused33 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -4536,7 +4536,7 @@ pub func build_assignment_inner__build_aarch64_build_assignment_node = (
 								}
 							}
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused35 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -4554,7 +4554,7 @@ pub func build_assignment_inner__build_aarch64_build_assignment_node = (
 							// the flag its string arguments set, and marking the `int` would
 							// free it at scope exit.)
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused36 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -4577,7 +4577,7 @@ pub func build_assignment_inner__build_aarch64_build_assignment_node = (
 							// iteration when the branch wasn't taken. Mirrors the C
 							// backend's c_mv_owns_flags transfer.
 							if status_pool.at(status).moved == 0 {
-								status_pool.edit(status).moved = dicts.new() as int32
+								status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 							}
 							const unused37 = dicts.add_id(
 								status_pool.at(status).moved,
@@ -4608,7 +4608,7 @@ pub func build_assignment_inner__build_aarch64_build_assignment_node = (
 					) {
 						emit_strdup_string(status)
 						if status_pool.at(status).heap_strings == 0 {
-							status_pool.edit(status).heap_strings = dicts.new() as int32
+							status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 						}
 						const unused39 = dicts.add_id(
 							status_pool.at(status).heap_strings,
@@ -6321,7 +6321,7 @@ pub func build_branch_into_ref__build_aarch64_build_assignment_node = (
 	const unused2 = dicts.set_id(
 		(if status_pool.at(status).variable_types != 0 -> (status_pool.at(status).variable_types as int) else -> keep_id(
 			ref status_pool.edit(status).variable_types,
-			dicts.new(),
+			dicts.brief(dicts.new()),
 		)),
 		strs.place(temp),
 		type_,

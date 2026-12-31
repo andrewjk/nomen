@@ -265,7 +265,7 @@ pub func release_heap_string_fields__map = (List<int> list, string prefix, mv ou
 pub func enter_scope_frame = (int status, out int) {
 	const old = (if status_pool.at(status).scoped_declarations != 0 -> (status_pool.at(status).scoped_declarations as int) else -> ints.new())
 	if status_pool.at(status).outer_scope_declarations == 0 {
-		status_pool.edit(status).outer_scope_declarations = ints.new() as int32
+		status_pool.edit(status).outer_scope_declarations = ints.brief(ints.new()) as int32
 	}
 	ints.push(status_pool.at(status).outer_scope_declarations, old)
 	status_pool.edit(status).scoped_declarations = ints.new() as int32
@@ -291,7 +291,10 @@ pub func enter_scope_frame = (int status, out int) {
 	// bound inside the frame must not leak its binding past the frame, and a
 	// class-backed binding from an enclosing scope must stay visible inside.
 	if status_pool.at(status).trait_class_frames == 0 {
-		status_pool.edit(status).trait_class_frames = ints.with(ints.new(), dicts.new()) as int32
+		status_pool.edit(status).trait_class_frames = ints.with(
+			ints.brief(ints.new()),
+			dicts.new(),
+		) as int32
 	}
 	ints.push(
 		status_pool.at(status).trait_class_frames,
@@ -301,9 +304,12 @@ pub func enter_scope_frame = (int status, out int) {
 		)),
 	)
 	if status_pool.at(status).ownership_frames == 0 {
-		status_pool.edit(status).ownership_frames = ints.new() as int32
+		status_pool.edit(status).ownership_frames = ints.brief(ints.new()) as int32
 	}
-	const snapshot = make_ownership_frame_sets_maps(sets = dicts.new(), maps = dicts.new())
+	const snapshot = make_ownership_frame_sets_maps(
+		sets = dicts.brief(dicts.new()),
+		maps = dicts.brief(dicts.new()),
+	)
 	const list = tuple_sssss_as_array(SET_TRACKERS)
 	var i = 0
 	while i < list.length; i += 1 {
@@ -528,7 +534,10 @@ pub func all_scope_frames = (int status, out int) {
 // as a vtable pointer — silent runtime corruption).
 pub func set_trait_class_local = (int status, int name, int trait_) {
 	if status_pool.at(status).trait_class_frames == 0 {
-		status_pool.edit(status).trait_class_frames = ints.with(ints.new(), dicts.new()) as int32
+		status_pool.edit(status).trait_class_frames = ints.with(
+			ints.brief(ints.new()),
+			dicts.new(),
+		) as int32
 	}
 	const unused = dicts.set_id(
 		ints.at(
@@ -560,7 +569,7 @@ pub func trait_class_for = (int status, int name, out string) {
 
 pub func mark_heap_string = (int status, int name) {
 	if status_pool.at(status).heap_strings == 0 {
-		status_pool.edit(status).heap_strings = dicts.new() as int32
+		status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 	}
 	const unused = dicts.add_id(status_pool.at(status).heap_strings, name)
 	if has_number(ints.length_or_none(status_pool.at(status).heap_cleanup_stack)) {
@@ -587,7 +596,7 @@ pub func mark_heap_string = (int status, int name) {
 		const flag_offset = allocate_stack_space(status, 8, 8)
 		emit_asm(status, "str xzr, [x29, #\{flag_offset}]\n")
 		if status_pool.at(status).mv_owns_flag == 0 {
-			status_pool.edit(status).mv_owns_flag = dicts.new() as int32
+			status_pool.edit(status).mv_owns_flag = dicts.brief(dicts.new()) as int32
 		}
 		const unused3 = dicts.set_id(status_pool.at(status).mv_owns_flag, name, flag_offset)
 	}
@@ -618,7 +627,7 @@ pub func alloc_string_owns_flag = (int status, int name) {
 	const flag_offset = allocate_stack_space(status, 8, 8)
 	emit_asm(status, "str xzr, [x29, #\{flag_offset}]\n")
 	if status_pool.at(status).string_owns_flags == 0 {
-		status_pool.edit(status).string_owns_flags = dicts.new() as int32
+		status_pool.edit(status).string_owns_flags = dicts.brief(dicts.new()) as int32
 	}
 	const unused = dicts.set_id(status_pool.at(status).string_owns_flags, name, flag_offset)
 }
@@ -4228,7 +4237,7 @@ pub func consolidate_temp_anchors = (int status, int call_node, int result_type_
 			continue
 		}
 		if status_pool.at(status).moved == 0 {
-			status_pool.edit(status).moved = dicts.new() as int32
+			status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 		}
 		const unused = dicts.add_id(status_pool.at(status).moved, pname_place)
 		mark_local_moved_flag(status, pname)
@@ -4403,7 +4412,7 @@ pub func mark_moved_if_struct = (int value, int status, int opts = 0) {
 	) != 0
 	if is_struct != 0 || is_enum_with_data || is_trait {
 		if status_pool.at(status).moved == 0 {
-			status_pool.edit(status).moved = dicts.new() as int32
+			status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 		}
 		const unused2 = dicts.add_id(status_pool.at(status).moved, mixed.text_place(var_name))
 		// An owning mv value-struct local carries a runtime "moved" flag
@@ -4423,7 +4432,7 @@ pub func mark_moved_if_struct = (int value, int status, int opts = 0) {
 		mixed.text_place(var_name),
 	) {
 		if status_pool.at(status).moved == 0 {
-			status_pool.edit(status).moved = dicts.new() as int32
+			status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 		}
 		const unused3 = dicts.add_id(status_pool.at(status).moved, mixed.text_place(var_name))
 		// Set the runtime moved flag: the transfer is conditional (the
@@ -4496,7 +4505,7 @@ pub func transfer_string_donor = (int status, string name, out bool) {
 		return false
 	}
 	if status_pool.at(status).moved == 0 {
-		status_pool.edit(status).moved = dicts.new() as int32
+		status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 	}
 	const unused = dicts.add_id(status_pool.at(status).moved, strs.place(name))
 	mark_local_moved_flag(status, name)
@@ -4717,7 +4726,7 @@ pub func note_partial_move = (int status, string root, string field) {
 		record_partial_move(mixed.node(decl), strs.place(field))
 	} else {
 		if status_pool.at(status).partial_param_moves == 0 {
-			status_pool.edit(status).partial_param_moves = dicts.new() as int32
+			status_pool.edit(status).partial_param_moves = dicts.brief(dicts.new()) as int32
 		}
 		var set_ = dicts.get_id(status_pool.at(status).partial_param_moves, strs.find_place(root))
 		if set_ == 0 {

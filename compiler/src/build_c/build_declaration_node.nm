@@ -567,7 +567,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 			switch {
 				case temp_is_tuple_call {
 					if status_pool.at(status).heap_strings == 0 {
-						status_pool.edit(status).heap_strings = dicts.new() as int32
+						status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 					}
 					const unused4 = dicts.add_id(
 						status_pool.at(status).heap_strings,
@@ -583,7 +583,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 					switch {
 						case (node_pool.at(param).node_type as int) == N_value && node_shared_pool.at(param).is_moved {
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused5 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -742,7 +742,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 			declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
 			if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 				if status_pool.at(status).variable_types == 0 {
-					status_pool.edit(status).variable_types = dicts.new() as int32
+					status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused8 = dicts.set_id(
 					status_pool.at(status).variable_types,
@@ -823,7 +823,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 			declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
 			if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 				if status_pool.at(status).variable_types == 0 {
-					status_pool.edit(status).variable_types = dicts.new() as int32
+					status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused13 = dicts.set_id(
 					status_pool.at(status).variable_types,
@@ -834,7 +834,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 			const int donor = node_pool.at((node_pool.at(node).value as int)).value_text
 			const unused14 = splice_decl_from_c_scopes(status, donor)
 			if status_pool.at(status).moved == 0 {
-				status_pool.edit(status).moved = dicts.new() as int32
+				status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 			}
 			const unused15 = dicts.add_id(status_pool.at(status).moved, donor)
 			ints.push(status_pool.at(status).scoped_declarations, node)
@@ -870,7 +870,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 				declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
 				if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 					if status_pool.at(status).variable_types == 0 {
-						status_pool.edit(status).variable_types = dicts.new() as int32
+						status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 					}
 					const unused17 = dicts.set_id(
 						status_pool.at(status).variable_types,
@@ -944,7 +944,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 				declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
 				if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 					if status_pool.at(status).variable_types == 0 {
-						status_pool.edit(status).variable_types = dicts.new() as int32
+						status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 					}
 					const unused19 = dicts.set_id(
 						status_pool.at(status).variable_types,
@@ -1020,7 +1020,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 					// The donor's bytes were moved into the box: no teardown.
 					const unused22 = splice_decl_from_c_scopes(status, strs.find_place(donor_name))
 					if status_pool.at(status).moved == 0 {
-						status_pool.edit(status).moved = dicts.new() as int32
+						status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 					}
 					const unused23 = dicts.add_id(
 						status_pool.at(status).moved,
@@ -1090,7 +1090,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 			declaration_node_pool.edit(node).trait_class_trait = ((type_pool.at((node_pool.at(node).type_ as int)).name as int)) as int32
 			if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 				if status_pool.at(status).variable_types == 0 {
-					status_pool.edit(status).variable_types = dicts.new() as int32
+					status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused25 = dicts.set_id(
 					status_pool.at(status).variable_types,
@@ -1223,7 +1223,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 			}
 			if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 				if status_pool.at(status).variable_types == 0 {
-					status_pool.edit(status).variable_types = dicts.new() as int32
+					status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused31 = dicts.set_id(
 					status_pool.at(status).variable_types,
@@ -1514,7 +1514,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 				// scope-exit free was skipped — a leak).
 				if ((node_pool.at(node).declaration as int) == N_mv || (node_pool.at(node).declaration as int) == N_const) && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE {
 					if status_pool.at(status).heap_strings == 0 {
-						status_pool.edit(status).heap_strings = dicts.new() as int32
+						status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 					}
 					const unused44 = dicts.add_id(
 						status_pool.at(status).heap_strings,
@@ -1534,7 +1534,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 		}
 		if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 			if status_pool.at(status).variable_types == 0 {
-				status_pool.edit(status).variable_types = dicts.new() as int32
+				status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 			}
 			const unused46 = dicts.set_id(
 				status_pool.at(status).variable_types,
@@ -2145,7 +2145,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 								node,
 							)
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused58 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -2162,7 +2162,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 							// generic string shapes above cannot classify it.
 							emit_init_value(node_pool.at(node).value, nir_init, status)
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused59 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -2180,7 +2180,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 							// above cannot classify it.
 							emit_init_value(node_pool.at(node).value, nir_init, status)
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused60 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -2199,7 +2199,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 							// leak the producer arm's transferred buffer.
 							emit_init_value(node_pool.at(node).value, nir_init, status)
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused61 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -2280,7 +2280,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 							// longer classifyable (e.g. the source's decl was spliced
 							// between here and scope exit).
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused64 = dicts.add_id(
 								status_pool.at(status).heap_strings,
@@ -2375,7 +2375,7 @@ pub func build_declaration = (int node, int status, int nir_init = 0, int nir_sw
 								}
 							}
 							if status_pool.at(status).heap_strings == 0 {
-								status_pool.edit(status).heap_strings = dicts.new() as int32
+								status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 							}
 							const unused66 = dicts.add_id(
 								status_pool.at(status).heap_strings,

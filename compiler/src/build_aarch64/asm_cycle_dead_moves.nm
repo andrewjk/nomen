@@ -818,7 +818,7 @@ pub func analyze = (string code_, out int) {
 	}
 	// Blocks: start at labels (or the first instruction after control
 	// flow), end at branch/ret.
-	const blocks = ints.new()
+	const blocks = ints.brief(ints.new())
 	const line_block = analyze__map_2(ints.take_list(ints.of_length(n, 0)))
 	var label_block = Dict()
 	var cur = 0
@@ -851,7 +851,7 @@ pub func analyze = (string code_, out int) {
 						ints.push(block_pool.at(prev).succ, ints.length(blocks))
 					}
 				}
-				cur = make_block(start = start, end = i3, succ = ints.new())
+				cur = make_block(start = start, end = i3, succ = ints.brief(ints.new()))
 				ints.push(blocks, cur)
 				var i4 = 0
 				while i4 < pending_labels.length; i4 += 1 {
@@ -1033,7 +1033,7 @@ pub func analyze = (string code_, out int) {
 }
 
 pub func analyze__map = (List<int> list, out int) {
-	const made = strs.new()
+	const made = strs.brief(strs.new())
 	var i = 0
 	while i < list.length; i += 1 {
 		strs.push_place(made, N_skip)

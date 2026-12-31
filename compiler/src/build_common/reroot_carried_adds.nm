@@ -128,7 +128,11 @@ pub func reroot_carried_adds = (int root, out int) {
 	if !reroot_on {
 		return hold(0, 0, 0)
 	}
-	const state = make_pass_state(undo = ints.new(), visited = dicts.new(), counter = 0)
+	const state = make_pass_state(
+		undo = ints.brief(ints.new()),
+		visited = dicts.brief(dicts.new()),
+		counter = 0,
+	)
 	var brief1 = LentInts(id = 0)
 	visit_node(root, brief1.hold(ints.new()), 0, state)
 	return brief_held(hold(1, ints.with(ints.new(), state), 0))

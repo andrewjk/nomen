@@ -175,7 +175,7 @@ pub func find_loops = (int lines, out int) {
 			if refs.number_id(label) != 1 {
 				continue
 			}
-			const body = ints.brief(ints.new())
+			const body = ints.new()
 			var back = -1
 			{
 				var k = h + 1

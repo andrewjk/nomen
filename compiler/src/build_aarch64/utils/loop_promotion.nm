@@ -767,7 +767,7 @@ pub func promote_loop_locals = (
 					// inline expansion's own loop promotion (which clears
 					// register_allocations) must not hand it to its local.
 					if status_pool.at(status).callee_saved_regs_used == 0 {
-						status_pool.edit(status).callee_saved_regs_used = dicts.new() as int32
+						status_pool.edit(status).callee_saved_regs_used = dicts.brief(dicts.new()) as int32
 					}
 					const unused16 = dicts.add_id(
 						status_pool.at(status).callee_saved_regs_used,
@@ -943,7 +943,7 @@ pub func promote_loop_locals = (
 	}
 	if ints.length(promoted) > 0 {
 		if status_pool.at(status).callee_saved_regs_used == 0 {
-			status_pool.edit(status).callee_saved_regs_used = dicts.new() as int32
+			status_pool.edit(status).callee_saved_regs_used = dicts.brief(dicts.new()) as int32
 		}
 		var i9 = 0
 		while i9 < ints.length(promoted); i9 += 1 {
@@ -972,7 +972,7 @@ pub func promote_loop_locals = (
 				strs.text(promoted_var_pool.at(p).reg),
 			) {
 				if status_pool.at(status).nir_caller_saved_claimed == 0 {
-					status_pool.edit(status).nir_caller_saved_claimed = dicts.new() as int32
+					status_pool.edit(status).nir_caller_saved_claimed = dicts.brief(dicts.new()) as int32
 				}
 				const unused27 = dicts.add_id(
 					status_pool.at(status).nir_caller_saved_claimed,

@@ -288,6 +288,7 @@ pub func build_block_node = (int node, int status, bool with_declarations = true
 				build_trait_node(child6, status)
 			}
 		}
+		const at_root = (if (node_pool.at(node).node_type as int) == N_root -> function_fields(status) else -> 0)
 		const int list7 = node_shared_pool.at(node).statements
 		if (node_pool.at(node).node_type as int) == N_root {
 			begin_region()
@@ -298,6 +299,9 @@ pub func build_block_node = (int node, int status, bool with_declarations = true
 				free_region()
 			}
 			const child7 = ints.at(list7, i7)
+			if at_root != 0 {
+				put_back_function_fields(status, at_root)
+			}
 			if is_struct_node(child7) {
 				if !should_emit_definition(
 					child7,
@@ -315,6 +319,9 @@ pub func build_block_node = (int node, int status, bool with_declarations = true
 		}
 		if (node_pool.at(node).node_type as int) == N_root {
 			end_region()
+		}
+		if at_root != 0 {
+			put_back_function_fields(status, at_root)
 		}
 		// Emit forward declarations for top-level primitive constants (e.g.
 		// `const float ln10 = ...`) so function bodies can reference them.
@@ -409,6 +416,9 @@ pub func build_block_node = (int node, int status, bool with_declarations = true
 				free_region()
 			}
 			const child10 = ints.at(list9, i9)
+			if at_root != 0 {
+				put_back_function_fields(status, at_root)
+			}
 			if is_function_node(child10) {
 				if !should_emit_definition(
 					child10,
@@ -423,6 +433,9 @@ pub func build_block_node = (int node, int status, bool with_declarations = true
 		}
 		if (node_pool.at(node).node_type as int) == N_root {
 			end_region()
+		}
+		if at_root != 0 {
+			put_back_function_fields(status, at_root)
 		}
 	}
 	// Module-level runtime statements (an `async { }` block, an expression
@@ -523,8 +536,8 @@ pub func build_block_node__forward_declare = (ref Dict forward_declared, int sta
 				const struct_ = child
 				if !struct_node_pool.at(struct_).is_simple_type && !node_extra_pool.at(struct_).is_generic && !forward_declared.has_id(node_pool.at(struct_).name) {
 					forward_declared.add_id(node_pool.at(struct_).name)
-					const text_449 = "struct \{strs.text(node_pool.at(struct_).name)};\n"
-					status_pool.edit(status).headers += text_449
+					const text_462 = "struct \{strs.text(node_pool.at(struct_).name)};\n"
+					status_pool.edit(status).headers += text_462
 				}
 			}
 			case (node_pool.at(child).node_type as int) == N_func {

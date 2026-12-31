@@ -191,30 +191,30 @@ pub func argument_piece = (int arg, int spec, int builder, int status, out int) 
 		if is_text {
 			return make_piece_name_values(
 				name = N_append_string_view,
-				values = ints.with(ints.brief(ints.new()), target),
+				values = ints.with(ints.new(), target),
 			)
 		}
 		if int_value != 0 {
 			return make_piece_name_values(
 				name = N_append_int,
-				values = ints.with(ints.brief(ints.new()), int_value),
+				values = ints.with(ints.new(), int_value),
 			)
 		}
 		if (type_pool.at(type_).name as int) == N_float {
 			return make_piece_name_values(
 				name = N_append_float,
-				values = ints.with(ints.brief(ints.new()), target),
+				values = ints.with(ints.new(), target),
 			)
 		}
 		if (type_pool.at(type_).name as int) == N_char {
 			return make_piece_name_values(
 				name = N_append_char,
-				values = ints.with(ints.brief(ints.new()), target),
+				values = ints.with(ints.new(), target),
 			)
 		}
 		return make_piece_name_values(
 			name = N_append_string_view,
-			values = ints.with(ints.brief(ints.new()), arg),
+			values = ints.with(ints.new(), arg),
 		)
 	}
 	const errors = ints.length(status_pool.at(status).errors)
@@ -235,24 +235,21 @@ pub func argument_piece = (int arg, int spec, int builder, int status, out int) 
 			return make_piece(
 				format = true,
 				name = N_append_padded,
-				values = ints.with(ints.with(ints.brief(ints.new()), target), ints.at(params, 1)),
+				values = ints.list(target, ints.at(params, 1)),
 			)
 		}
 		if int_value != 0 {
 			return make_piece(
 				format = true,
 				name = N_append_padded_int,
-				values = ints.with(
-					ints.with(ints.brief(ints.new()), int_value),
-					ints.at(params, 1),
-				),
+				values = ints.list(int_value, ints.at(params, 1)),
 			)
 		}
 		return make_piece(format = true, name = N_append_padded, values = params)
 	}
 	return make_piece_name_values(
 		name = N_append_string_view,
-		values = ints.with(ints.brief(ints.new()), lowered),
+		values = ints.with(ints.new(), lowered),
 	)
 }
 

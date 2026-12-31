@@ -293,8 +293,8 @@ pub func frame_imm = (int o, out int) {
 // The instruction's effect on FP units and frame slots.
 pub func effect_of = (int instr, string text, out int) {
 	const none = make_effect(
-		use_fp = ints.new(),
-		kill_fp = ints.new(),
+		use_fp = ints.brief(ints.new()),
+		kill_fp = ints.brief(ints.new()),
 		use_slot = 0,
 		kill_slot = 0,
 		deletable = 0,
@@ -313,7 +313,7 @@ pub func effect_of = (int instr, string text, out int) {
 	}
 	const mem_idx = effect_of__find_index(ops)
 	if dicts.has_id(STORE_OPS__build_aarch64_asm_fp_dce, op_place) && mem_idx > 0 {
-		const use_fp = ints.new()
+		const use_fp = ints.brief(ints.new())
 		var all_regs = mem_idx > 0
 		{
 			var k = 0
@@ -346,7 +346,7 @@ pub func effect_of = (int instr, string text, out int) {
 		)
 	}
 	if dicts.has_id(LOAD_OPS, op_place) && mem_idx > 0 {
-		const kill_fp = ints.new()
+		const kill_fp = ints.brief(ints.new())
 		var all_fp = true
 		{
 			var k2 = 0
@@ -379,7 +379,7 @@ pub func effect_of = (int instr, string text, out int) {
 		)
 	}
 	const first = ints.at(ops, 0)
-	const use_fp2 = ints.new()
+	const use_fp2 = ints.brief(ints.new())
 	{
 		var k3 = 1
 		while k3 < ints.length(ops); k3 += 1 {
@@ -400,10 +400,18 @@ pub func effect_of = (int instr, string text, out int) {
 				PURE_FP_OPS,
 				op_place,
 			) && !is_lane(strs.text(parsed_mem_pool.at(first).name)) && mem_idx < 0 {
-				return with_effect_3(copy_effect(none), use_fp2, ints.with(ints.new(), d), N_fp)
+				return with_effect_3(
+					copy_effect(none),
+					use_fp2,
+					ints.with(ints.brief(ints.new()), d),
+					N_fp,
+				)
 			}
 			// Accumulating / lane-insert / unknown: reads its destination.
-			return with_effect_use_fp(copy_effect(none), ints.with(ints.duplicate(use_fp2), d))
+			return with_effect_use_fp(
+				copy_effect(none),
+				ints.with(ints.brief(ints.duplicate(use_fp2)), d),
+			)
 		}
 		if op_place == N_fcmp || op_place == N_fcmpe || op_place == N_fccmp || op_place == N_fccmpe {
 			return with_effect_use_fp(copy_effect(none), text_fp_units(text))
@@ -720,16 +728,16 @@ pub func build_model = (string chunk, out int) {
 		while i < ints.length(effects); i += 1 {
 			const e = ints.at(effects, i)
 			if effect_pool.at(e).ret {
-				effect_pool.edit(e).use_fp = ints.from_list(build_model__filter(
+				effect_pool.edit(e).use_fp = ints.brief(ints.from_list(build_model__filter(
 					RET_FP,
 					results,
-				)) as int32
+				))) as int32
 			}
 		}
 	}
 	const privacy = frame_privacy(analysis_pool.at(a).lines, analysis_pool.at(a).parsed)
 	const track_slots = privacy != NO_INT
-	const granule = dicts.new()
+	const granule = dicts.brief(dicts.new())
 	var nbits = 32
 	if track_slots {
 		var i2 = 0
@@ -770,7 +778,7 @@ pub func build_model = (string chunk, out int) {
 }
 
 pub func build_model__map = (int list, int a, out int) {
-	const made = ints.new()
+	const made = ints.brief(ints.new())
 	var i = 0
 	while i < strs.length(list); i += 1 {
 		const t = strs.at(list, i).copy()

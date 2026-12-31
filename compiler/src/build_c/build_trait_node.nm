@@ -67,7 +67,7 @@ pub func build_trait_node = (int node, int status) {
 		const int old_moved_string_vars = status_pool.at(status).moved_string_vars
 		status_pool.edit(status).moved_string_vars = dicts.new() as int32
 		const int old_heap_strings = status_pool.at(status).heap_strings
-		status_pool.edit(status).heap_strings = dicts.new() as int32
+		status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 		const int old_owned_string_vars = status_pool.at(status).owned_string_vars
 		status_pool.edit(status).owned_string_vars = dicts.new() as int32
 		// Define the function

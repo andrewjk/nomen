@@ -1729,7 +1729,7 @@ pub func release_moved_args = (int node, int status) {
 				// reassignment (`a = null` / `a = Box(2)`) must NOT reclaim the
 				// old (already-transferred) value — the callee now owns it.
 				if status_pool.at(status).moved == 0 {
-					status_pool.edit(status).moved = dicts.new() as int32
+					status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 				}
 				const unused4 = dicts.add_id(status_pool.at(status).moved, vname_place)
 			}

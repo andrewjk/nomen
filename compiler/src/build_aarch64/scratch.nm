@@ -4,6 +4,8 @@ import runtime
 
 /** Arrays made since the last time before the passes' leftovers are freed. **/
 const SCRATCH_LIMIT = 400000
+/** With this many lines, one copy of them is enough to free. **/
+const MANY_LINES = 200000
 
 mv struct Scratch {
 	var active = false
@@ -37,7 +39,7 @@ pub func free_scratch = (int lines, out int) {
 		return lines
 	}
 	const made = ints.count() - scratch.ints + strs.count() - scratch.strs + dicts.count() - scratch.dicts
-	return if made < SCRATCH_LIMIT -> lines else -> release(lines)
+	return if made < SCRATCH_LIMIT && strs.length(lines) < MANY_LINES -> lines else -> release(lines)
 }
 
 pub func end_scratch = (int lines, out int) {

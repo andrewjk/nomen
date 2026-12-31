@@ -294,7 +294,7 @@ pub func build_for_loop_node = (int node, int status, int nir = 0) {
 	// (`for ref` loops push `undefined` — the pointer-borrow item writes
 	// through its slot pointer directly; nothing is deferred.)
 	if status_pool.at(status).loop_writebacks == 0 {
-		status_pool.edit(status).loop_writebacks = ints.new() as int32
+		status_pool.edit(status).loop_writebacks = ints.brief(ints.new()) as int32
 	}
 	ints.push(status_pool.at(status).loop_writebacks, 0)
 	ints.push(

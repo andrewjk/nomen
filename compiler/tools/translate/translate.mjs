@@ -10,7 +10,7 @@ import path from "node:path";
 import { add_copies } from "./copies.mjs";
 import { Emitter, indent } from "./emit.mjs";
 import { intern } from "./intern.mjs";
-import { brief_pools } from "./kinds.mjs";
+import { brief_pools, passing_fields } from "./kinds.mjs";
 import { lend } from "./lend.mjs";
 import { list_literals } from "./list_literals.mjs";
 import { narrow_ids } from "./narrow.mjs";
@@ -194,6 +194,9 @@ add_to("build", [
 	["\tconst unused = stamp_last_use_moves(root)\n", "\tend_region()\n"],
 ]);
 // Where the memory goes (`NOMEN_POOLS=1`).
+add_to("build", [
+	[undefined, '\t\treport_memory("generated")\n', "\t\tcall_held__v(untype_buffer_accesses)\n"],
+]);
 add_to("check", [
 	[
 		undefined,
@@ -458,7 +461,7 @@ for (const [name, text] of made)
 made.set("records", [made.get("records"), ...setters.values()].join("\n"));
 const narrowed = narrow_ids(made, mixed_fields(emitter));
 if (process.env.NARROW) console.log(narrowed.others.join("\n"));
-const briefs = make_brief(made, brief);
+const briefs = make_brief(made, brief, passing_fields(emitter));
 if (process.env.BRIEF) console.log(briefs.problems.join("\n"));
 let literals = 0;
 for (const [name, text] of made) {

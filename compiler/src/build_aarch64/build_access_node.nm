@@ -1841,7 +1841,7 @@ pub func get_buffer_data_ptr = (int target, int status, out string) {
 		if has_text(cache_reg) {
 			emit_asm(status, "mov \{cache_reg}, x9\n")
 			if status_pool.at(status).buffer_data_cache == 0 {
-				status_pool.edit(status).buffer_data_cache = dicts.new() as int32
+				status_pool.edit(status).buffer_data_cache = dicts.brief(dicts.new()) as int32
 			}
 			const unused = dicts.set_id(
 				status_pool.at(status).buffer_data_cache,
@@ -1849,7 +1849,7 @@ pub func get_buffer_data_ptr = (int target, int status, out string) {
 				strs.place(cache_reg),
 			)
 			if status_pool.at(status).callee_saved_regs_used == 0 {
-				status_pool.edit(status).callee_saved_regs_used = dicts.new() as int32
+				status_pool.edit(status).callee_saved_regs_used = dicts.brief(dicts.new()) as int32
 			}
 			const unused2 = dicts.add_id(
 				status_pool.at(status).callee_saved_regs_used,
@@ -3831,7 +3831,7 @@ pub func build_access_method = (int node, int access_func, int status) {
 							}
 							emit_asm(status, "mov x0, \{reg}\n")
 							if status_pool.at(status).array_ptr_cache == 0 {
-								status_pool.edit(status).array_ptr_cache = dicts.new() as int32
+								status_pool.edit(status).array_ptr_cache = dicts.brief(dicts.new()) as int32
 							}
 							const unused2 = dicts.set_id(
 								status_pool.at(status).array_ptr_cache,
@@ -3839,7 +3839,7 @@ pub func build_access_method = (int node, int access_func, int status) {
 								strs.place(reg),
 							)
 							if status_pool.at(status).callee_saved_regs_used == 0 {
-								status_pool.edit(status).callee_saved_regs_used = dicts.new() as int32
+								status_pool.edit(status).callee_saved_regs_used = dicts.brief(dicts.new()) as int32
 							}
 							const unused3 = dicts.add_id(
 								status_pool.at(status).callee_saved_regs_used,

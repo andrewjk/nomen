@@ -12,7 +12,7 @@ pub func build_node = (int node, int status, bool with_semicolon = false) {
 	// earlier build of this shared AST — we must not clear-as-we-go) emits once.
 	if node_shared_pool.at(node).allocations != 0 {
 		if status_pool.at(status).emitted_allocations == 0 {
-			status_pool.edit(status).emitted_allocations = dicts.new() as int32
+			status_pool.edit(status).emitted_allocations = dicts.brief(dicts.new()) as int32
 		}
 		const int list = node_shared_pool.at(node).allocations
 		var i = 0

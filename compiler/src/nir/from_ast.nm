@@ -729,7 +729,7 @@ pub func lower_function = (int func_, out int) {
 }
 
 pub func lower_function__map = (int list, out int) {
-	const made = ints.brief(ints.new())
+	const made = ints.new()
 	var i = 0
 	while i < ints.length(list); i += 1 {
 		const p = ints.at(list, i)

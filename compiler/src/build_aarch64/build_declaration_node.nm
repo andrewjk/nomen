@@ -1817,7 +1817,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 	// promotes as an 8-byte scalar (its 16-byte pair loses the len half).
 	if has_name(node_pool.at(node).name) && has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 		if status_pool.at(status).function_local_types == 0 {
-			status_pool.edit(status).function_local_types = dicts.new() as int32
+			status_pool.edit(status).function_local_types = dicts.brief(dicts.new()) as int32
 		}
 		const unused4 = dicts.set_id(
 			status_pool.at(status).function_local_types,
@@ -1864,7 +1864,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 			const lent_copies = LentStrs(id = copies)
 			if strs.length(copies) != 0 {
 				if status_pool.at(status).tuple_pending_field_strdups == 0 {
-					status_pool.edit(status).tuple_pending_field_strdups = dicts.new() as int32
+					status_pool.edit(status).tuple_pending_field_strdups = dicts.brief(dicts.new()) as int32
 				}
 				var brief1 = LentStrs(id = 0)
 				const unused5 = dicts.set_id(
@@ -1873,7 +1873,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					make_struct_skip_rec_struct__skip(
 						struct_ = (type_pool.at((node_pool.at(node).type_ as int)).name as int),
 						skip = add_strs(
-							dicts.new(),
+							dicts.brief(dicts.new()),
 							brief1.hold(strs.from_places(build_let_value__filter(
 								owned_tuple_fields,
 								copies,
@@ -1975,14 +1975,14 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					if copy_fields_.size() != 0 {
 						var brief2 = LentStrs(id = 0)
 						const skip = add_strs(
-							dicts.new(),
+							dicts.brief(dicts.new()),
 							brief2.hold(strs.from_places(build_declaration__build_aarch64_build_declaration_node__filter(
 								all_paths,
 								copy_fields_,
 							))),
 						)
 						if status_pool.at(status).tuple_pending_field_strdups == 0 {
-							status_pool.edit(status).tuple_pending_field_strdups = dicts.new() as int32
+							status_pool.edit(status).tuple_pending_field_strdups = dicts.brief(dicts.new()) as int32
 						}
 						const unused7 = dicts.set_id(
 							status_pool.at(status).tuple_pending_field_strdups,
@@ -1996,7 +1996,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 				}
 				if ints.length(offsets) != 0 {
 					if status_pool.at(status).heap_string_tuple_fields == 0 {
-						status_pool.edit(status).heap_string_tuple_fields = dicts.new() as int32
+						status_pool.edit(status).heap_string_tuple_fields = dicts.brief(dicts.new()) as int32
 					}
 					const unused8 = dicts.set_id(
 						status_pool.at(status).heap_string_tuple_fields,
@@ -2192,7 +2192,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 				const val_is_owned_expr = (node_pool.at((node_pool.at(node).value as int)).node_type as int) != N_value
 				if val_is_moved {
 					if status_pool.at(status).moved == 0 {
-						status_pool.edit(status).moved = dicts.new() as int32
+						status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 					}
 					const unused10 = dicts.add_id(
 						status_pool.at(status).moved,
@@ -2214,7 +2214,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 	}
 	if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) {
 		if status_pool.at(status).variable_types == 0 {
-			status_pool.edit(status).variable_types = dicts.new() as int32
+			status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 		}
 		const unused11 = dicts.set_id(
 			status_pool.at(status).variable_types,
@@ -3247,7 +3247,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					const unused33 = dicts.add_id(
 						(if status_pool.at(status).moved != 0 -> (status_pool.at(status).moved as int) else -> keep_id(
 							ref status_pool.edit(status).moved,
-							dicts.new(),
+							dicts.brief(dicts.new()),
 						)),
 						node_pool.at((node_pool.at(node).value as int)).value_text,
 					)
@@ -3301,7 +3301,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 		)
 		if type_pool.at((node_pool.at(node).type_ as int)).elem != 0 {
 			if status_pool.at(status).heap_nested_array_types == 0 {
-				status_pool.edit(status).heap_nested_array_types = dicts.new() as int32
+				status_pool.edit(status).heap_nested_array_types = dicts.brief(dicts.new()) as int32
 			}
 			const unused36 = dicts.set_id(
 				status_pool.at(status).heap_nested_array_types,
@@ -3336,7 +3336,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 		switch {
 			case type_pool.at((node_pool.at(node).type_ as int)).elem != 0 {
 				if status_pool.at(status).heap_nested_array_types == 0 {
-					status_pool.edit(status).heap_nested_array_types = dicts.new() as int32
+					status_pool.edit(status).heap_nested_array_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused39 = dicts.set_id(
 					status_pool.at(status).heap_nested_array_types,
@@ -3377,7 +3377,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 		switch {
 			case type_pool.at((node_pool.at(node).type_ as int)).elem != 0 {
 				if status_pool.at(status).heap_nested_array_types == 0 {
-					status_pool.edit(status).heap_nested_array_types = dicts.new() as int32
+					status_pool.edit(status).heap_nested_array_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused42 = dicts.set_id(
 					status_pool.at(status).heap_nested_array_types,
@@ -3415,7 +3415,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 		)
 		if type_pool.at((node_pool.at(node).type_ as int)).elem != 0 {
 			if status_pool.at(status).heap_nested_array_types == 0 {
-				status_pool.edit(status).heap_nested_array_types = dicts.new() as int32
+				status_pool.edit(status).heap_nested_array_types = dicts.brief(dicts.new()) as int32
 			}
 			const unused45 = dicts.set_id(
 				status_pool.at(status).heap_nested_array_types,
@@ -3491,7 +3491,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					)
 					if nested_slots {
 						if status_pool.at(status).heap_nested_array_types == 0 {
-							status_pool.edit(status).heap_nested_array_types = dicts.new() as int32
+							status_pool.edit(status).heap_nested_array_types = dicts.brief(dicts.new()) as int32
 						}
 						const unused47 = dicts.set_id(
 							status_pool.at(status).heap_nested_array_types,
@@ -3504,7 +3504,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 				// scope-exit destroy must free each slot before the buffer.
 				if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && !nested_slots && !declaration_node_pool.at(node).transferred_to_outer {
 					if status_pool.at(status).heap_owned_string_arrays == 0 {
-						status_pool.edit(status).heap_owned_string_arrays = dicts.new() as int32
+						status_pool.edit(status).heap_owned_string_arrays = dicts.brief(dicts.new()) as int32
 					}
 					const unused48 = dicts.add_id(
 						status_pool.at(status).heap_owned_string_arrays,
@@ -3517,7 +3517,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 				))
 				if class_element != 0 && !nested_slots && !declaration_node_pool.at(node).transferred_to_outer {
 					if status_pool.at(status).heap_class_arrays == 0 {
-						status_pool.edit(status).heap_class_arrays = dicts.new() as int32
+						status_pool.edit(status).heap_class_arrays = dicts.brief(dicts.new()) as int32
 					}
 					const unused49 = dicts.set_id(
 						status_pool.at(status).heap_class_arrays,
@@ -3538,7 +3538,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					status,
 				) && !declaration_node_pool.at(node).transferred_to_outer {
 					if status_pool.at(status).heap_struct_arrays == 0 {
-						status_pool.edit(status).heap_struct_arrays = dicts.new() as int32
+						status_pool.edit(status).heap_struct_arrays = dicts.brief(dicts.new()) as int32
 					}
 					const unused50 = dicts.set_id(
 						status_pool.at(status).heap_struct_arrays,
@@ -3976,7 +3976,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 							node_pool.at(node).name,
 						)
 						if status_pool.at(status).heap_nested_array_types == 0 {
-							status_pool.edit(status).heap_nested_array_types = dicts.new() as int32
+							status_pool.edit(status).heap_nested_array_types = dicts.brief(dicts.new()) as int32
 						}
 						const unused56 = dicts.set_id(
 							status_pool.at(status).heap_nested_array_types,
@@ -4408,7 +4408,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 							}
 							if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(node).type_) == TRI_TRUE {
 								if status_pool.at(status).heap_string_arrays == 0 {
-									status_pool.edit(status).heap_string_arrays = dicts.new() as int32
+									status_pool.edit(status).heap_string_arrays = dicts.brief(dicts.new()) as int32
 								}
 								// Negative len = INLINE storage (the elements sit at the
 								// var's frame offset); the destroy walk keys the shape on
@@ -4619,7 +4619,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 										// the INLINE-storage shape so the scope-exit walk
 										// frees each slot's ptr half (negative len = inline).
 										if status_pool.at(status).heap_string_arrays == 0 {
-											status_pool.edit(status).heap_string_arrays = dicts.new() as int32
+											status_pool.edit(status).heap_string_arrays = dicts.brief(dicts.new()) as int32
 										}
 										const unused65 = dicts.set_id(
 											status_pool.at(status).heap_string_arrays,
@@ -4643,7 +4643,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 								const unused67 = dicts.add_id(
 									(if status_pool.at(status).local_data_labels != 0 -> (status_pool.at(status).local_data_labels as int) else -> keep_id(
 										ref status_pool.edit(status).local_data_labels,
-										dicts.new(),
+										dicts.brief(dicts.new()),
 									)),
 									node_pool.at(node).name,
 								)
@@ -4778,7 +4778,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 							const unused69 = dicts.add_id(
 								(if status_pool.at(status).local_data_labels != 0 -> (status_pool.at(status).local_data_labels as int) else -> keep_id(
 									ref status_pool.edit(status).local_data_labels,
-									dicts.new(),
+									dicts.brief(dicts.new()),
 								)),
 								node_pool.at(node).name,
 							)
@@ -4862,7 +4862,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 									const unused71 = dicts.add_id(
 										(if status_pool.at(status).local_data_labels != 0 -> (status_pool.at(status).local_data_labels as int) else -> keep_id(
 											ref status_pool.edit(status).local_data_labels,
-											dicts.new(),
+											dicts.brief(dicts.new()),
 										)),
 										node_pool.at(node).name,
 									)
@@ -4912,7 +4912,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					}
 					if owns && type_pool.at((node_pool.at(node).type_ as int)).elem != 0 {
 						if status_pool.at(status).heap_nested_array_types == 0 {
-							status_pool.edit(status).heap_nested_array_types = dicts.new() as int32
+							status_pool.edit(status).heap_nested_array_types = dicts.brief(dicts.new()) as int32
 						}
 						const unused73 = dicts.set_id(
 							status_pool.at(status).heap_nested_array_types,
@@ -4926,7 +4926,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					// array's slots are row pointers, not owned strings — excluded.
 					if owns && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_pool.at((node_pool.at(node).type_ as int)).elem == 0 {
 						if status_pool.at(status).heap_owned_string_arrays == 0 {
-							status_pool.edit(status).heap_owned_string_arrays = dicts.new() as int32
+							status_pool.edit(status).heap_owned_string_arrays = dicts.brief(dicts.new()) as int32
 						}
 						const unused74 = dicts.add_id(
 							status_pool.at(status).heap_owned_string_arrays,
@@ -4939,7 +4939,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 					))
 					if owns && class_element2 != 0 {
 						if status_pool.at(status).heap_class_arrays == 0 {
-							status_pool.edit(status).heap_class_arrays = dicts.new() as int32
+							status_pool.edit(status).heap_class_arrays = dicts.brief(dicts.new()) as int32
 						}
 						const unused75 = dicts.set_id(
 							status_pool.at(status).heap_class_arrays,
@@ -4961,7 +4961,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 							status,
 						) {
 							if status_pool.at(status).heap_struct_arrays == 0 {
-								status_pool.edit(status).heap_struct_arrays = dicts.new() as int32
+								status_pool.edit(status).heap_struct_arrays = dicts.brief(dicts.new()) as int32
 							}
 							const unused76 = dicts.set_id(
 								status_pool.at(status).heap_struct_arrays,
@@ -5103,7 +5103,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 								node_pool.at(node).name,
 							)
 							if status_pool.at(status).heap_nested_array_types == 0 {
-								status_pool.edit(status).heap_nested_array_types = dicts.new() as int32
+								status_pool.edit(status).heap_nested_array_types = dicts.brief(dicts.new()) as int32
 							}
 							const unused83 = dicts.set_id(
 								status_pool.at(status).heap_nested_array_types,
@@ -5190,7 +5190,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 								// a still-empty slot is null and skipped).
 								if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE {
 									if status_pool.at(status).heap_string_arrays == 0 {
-										status_pool.edit(status).heap_string_arrays = dicts.new() as int32
+										status_pool.edit(status).heap_string_arrays = dicts.brief(dicts.new()) as int32
 									}
 									const unused86 = dicts.set_id(
 										status_pool.at(status).heap_string_arrays,
@@ -5690,7 +5690,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 								const owns_flag_offset = allocate_stack_space(status, 8, 8)
 								emit_asm(status, "str xzr, [x29, #\{owns_flag_offset}]\n")
 								if status_pool.at(status).mv_owns_flag == 0 {
-									status_pool.edit(status).mv_owns_flag = dicts.new() as int32
+									status_pool.edit(status).mv_owns_flag = dicts.brief(dicts.new()) as int32
 								}
 								const unused98 = dicts.set_id(
 									status_pool.at(status).mv_owns_flag,
@@ -6249,7 +6249,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 										)
 									}
 									if status_pool.at(status).string_literal_labels == 0 {
-										status_pool.edit(status).string_literal_labels = dicts.new() as int32
+										status_pool.edit(status).string_literal_labels = dicts.brief(dicts.new()) as int32
 									}
 									const unused103 = dicts.set_id(
 										status_pool.at(status).string_literal_labels,
@@ -6740,7 +6740,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 							}
 							if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(node).type_) == TRI_TRUE {
 								if status_pool.at(status).heap_string_arrays == 0 {
-									status_pool.edit(status).heap_string_arrays = dicts.new() as int32
+									status_pool.edit(status).heap_string_arrays = dicts.brief(dicts.new()) as int32
 								}
 								// Negative len = INLINE storage (the elements sit at the
 								// var's frame offset); the destroy walk keys the shape on
@@ -6784,7 +6784,7 @@ pub func build_declaration__build_aarch64_build_declaration_node = (
 						const unused115 = dicts.add_id(
 							(if status_pool.at(status).local_data_labels != 0 -> (status_pool.at(status).local_data_labels as int) else -> keep_id(
 								ref status_pool.edit(status).local_data_labels,
-								dicts.new(),
+								dicts.brief(dicts.new()),
 							)),
 							node_pool.at(node).name,
 						)
@@ -7283,7 +7283,7 @@ pub func build_declaration__build_aarch64_build_declaration_node__check_heap = (
 				) else -> 0)
 				if len > 0 {
 					if status_pool.at(status).heap_string_arrays == 0 {
-						status_pool.edit(status).heap_string_arrays = dicts.new() as int32
+						status_pool.edit(status).heap_string_arrays = dicts.brief(dicts.new()) as int32
 					}
 					const unused = dicts.set_id(
 						status_pool.at(status).heap_string_arrays,
@@ -7479,7 +7479,7 @@ pub func evaluate_range_const = (int node, out int) {
 pub func register_owned_array_elements = (int name, int type_, int status) {
 	if (type_pool.at(type_).name as int) == N_string {
 		if status_pool.at(status).heap_owned_string_arrays == 0 {
-			status_pool.edit(status).heap_owned_string_arrays = dicts.new() as int32
+			status_pool.edit(status).heap_owned_string_arrays = dicts.brief(dicts.new()) as int32
 		}
 		const unused = dicts.add_id(status_pool.at(status).heap_owned_string_arrays, name)
 		return
@@ -7494,7 +7494,7 @@ pub func register_owned_array_elements = (int name, int type_, int status) {
 	switch {
 		case node_extra_pool.at(element).is_class {
 			if status_pool.at(status).heap_class_arrays == 0 {
-				status_pool.edit(status).heap_class_arrays = dicts.new() as int32
+				status_pool.edit(status).heap_class_arrays = dicts.brief(dicts.new()) as int32
 			}
 			const unused2 = dicts.set_id(status_pool.at(status).heap_class_arrays, name, 0)
 		}
@@ -7503,7 +7503,7 @@ pub func register_owned_array_elements = (int name, int type_, int status) {
 			status,
 		) {
 			if status_pool.at(status).heap_struct_arrays == 0 {
-				status_pool.edit(status).heap_struct_arrays = dicts.new() as int32
+				status_pool.edit(status).heap_struct_arrays = dicts.brief(dicts.new()) as int32
 			}
 			const unused3 = dicts.set_id(
 				status_pool.at(status).heap_struct_arrays,
@@ -7613,7 +7613,7 @@ pub func emit_array_buffer = (int status, int node, int count_, int element_size
 	if declaration_node_pool.at(node).stack_buffer && has_name(status_pool.at(status).function_return_label) {
 		const block_ = allocate_stack_space(status, 8 + (count_ * element_size), 16)
 		if status_pool.at(status).stack_buffer_arrays == 0 {
-			status_pool.edit(status).stack_buffer_arrays = dicts.new() as int32
+			status_pool.edit(status).stack_buffer_arrays = dicts.brief(dicts.new()) as int32
 		}
 		const unused = dicts.add_id(
 			status_pool.at(status).stack_buffer_arrays,

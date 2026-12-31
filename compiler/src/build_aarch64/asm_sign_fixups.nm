@@ -278,9 +278,9 @@ pub func learn = (int f, int left, string right, int cond) {
 
 pub func copy__build_aarch64_asm_sign_fixups = (int f, out int) {
 	return make_facts(
-		positive = dicts.duplicate(facts_pool.at(f).positive),
-		below = dicts.duplicate(facts_pool.at(f).below),
-		even = dicts.duplicate(facts_pool.at(f).even),
+		positive = dicts.brief(dicts.duplicate(facts_pool.at(f).positive)),
+		below = dicts.brief(dicts.duplicate(facts_pool.at(f).below)),
+		even = dicts.brief(dicts.duplicate(facts_pool.at(f).even)),
 	)
 }
 
@@ -325,7 +325,15 @@ pub func facts_at_blocks = (int a, int t, out int) {
 	if ints.length(analysis_pool.at(a).blocks) == 0 {
 		return at_
 	}
-	ints.set(at_, 0, make_facts(positive = dicts.new(), below = dicts.new(), even = dicts.new()))
+	ints.set(
+		at_,
+		0,
+		make_facts(
+			positive = dicts.brief(dicts.new()),
+			below = dicts.brief(dicts.new()),
+			even = dicts.brief(dicts.new()),
+		),
+	)
 	var work = list_of(0)
 	while work.length != 0 {
 		const bi = list_pop_number(ref work)

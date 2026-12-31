@@ -928,7 +928,7 @@ pub func accumulator_tre = (int func_, out int) {
 	const scan_ = make_scan(
 		func_ = func_,
 		params = add_strs(
-			dicts.brief(dicts.new()),
+			dicts.new(),
 			brief1.hold(struct_copy_ctor_args__map(node_shared_pool.at(func_).params)),
 		),
 		declared = dicts.brief(dicts.new()),

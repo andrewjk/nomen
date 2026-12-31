@@ -13,7 +13,7 @@ pub func build_continue_node = (int node, int status) {
 	)
 	if update != 0 {
 		// Each copy of the update declares its own temporaries.
-		const emitted = (if status_pool.at(status).emitted_allocations != 0 -> dicts.duplicate(status_pool.at(status).emitted_allocations) else -> 0)
+		const emitted = (if status_pool.at(status).emitted_allocations != 0 -> dicts.brief(dicts.duplicate(status_pool.at(status).emitted_allocations)) else -> 0)
 		build_node(update, status)
 		status_pool.edit(status).emitted_allocations = emitted as int32
 		status_pool.edit(status).code += ";\n"

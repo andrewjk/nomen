@@ -407,20 +407,20 @@ pub func build_inline_method = (int struct_node, int func_, int status) {
 	const return_label = ".inline_ret_\{bump(ref inline_counter, 1)}"
 	status_pool.edit(status).function_return_label = strs.place(return_label) as int32
 	status_pool.edit(status).scoped_declarations = ints.new() as int32
-	status_pool.edit(status).outer_scope_declarations = ints.new() as int32
+	status_pool.edit(status).outer_scope_declarations = ints.brief(ints.new()) as int32
 	status_pool.edit(status).function_return_type = 0
 	status_pool.edit(status).struct_return_buffer = 0
 	status_pool.edit(status).return_buffer_stack_offset = NO_INT
 	status_pool.edit(status).buffer_data_cache = 0
 	status_pool.edit(status).buffer_fold_cache = 0
 	status_pool.edit(status).array_ptr_cache = 0
-	status_pool.edit(status).heap_cleanup_stack = ints.new() as int32
-	status_pool.edit(status).moved = dicts.new() as int32
+	status_pool.edit(status).heap_cleanup_stack = ints.brief(ints.new()) as int32
+	status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).current_struct = struct_node as int32
 	status_pool.edit(status).current_function_name = ((node_pool.at(func_).name as int)) as int32
 	status_pool.edit(status).return_assign = 0
 	status_pool.edit(status).join_needs_owned_string = false
-	status_pool.edit(status).emitted_allocations = dicts.new() as int32
+	status_pool.edit(status).emitted_allocations = dicts.brief(dicts.new()) as int32
 	// The caller's whole-function/loop promotions must not be visible inside
 	// the inline body: the body's own params and locals can carry the same
 	// names, and a read (emit_var_load checks register_allocations FIRST)
@@ -446,11 +446,11 @@ pub func build_inline_method = (int struct_node, int func_, int status) {
 	// clobbers them. Callee-parked params reload from their register; sp-push
 	// params reload from their push slot (statement-level pushes are
 	// balanced, so the offsets are fixed across the body).
-	const inline_reloads = ints.new()
+	const inline_reloads = ints.brief(ints.new())
 	var inline_push_slots = List<int>()
 	var inline_push_count = (if needs_x19 == TRI_TRUE -> 1 else -> 0)
-	status_pool.edit(status).function_param_regs = dicts.new() as int32
-	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).function_ref_params = dicts.new() as int32
 	status_pool.edit(status).ref_slot_vars = dicts.new() as int32
 	// Inline params live in callee-saved registers / spill slots (never
@@ -460,7 +460,7 @@ pub func build_inline_method = (int struct_node, int func_, int status) {
 	// types: its loop promotion resolves param types through this map, and
 	// a typeless float param falls into the ""→int pool default (the
 	// mandelbrot mbrot ci/cr receipt, re-entering through this door).
-	status_pool.edit(status).function_param_types = dicts.new() as int32
+	status_pool.edit(status).function_param_types = dicts.brief(dicts.new()) as int32
 	const int list = node_shared_pool.at(func_).params
 	var i = 0
 	while i < ints.length(list); i += 1 {
@@ -476,7 +476,7 @@ pub func build_inline_method = (int struct_node, int func_, int status) {
 	// Same isolation for the local-type registry: the body's declares record
 	// into a fresh map so the caller's same-named locals can't gate this
 	// body's loop promotion (and vice versa).
-	status_pool.edit(status).function_local_types = dicts.new() as int32
+	status_pool.edit(status).function_local_types = dicts.brief(dicts.new()) as int32
 	if needs_x19 == TRI_TRUE {
 		const unused2 = dicts.set_id(status_pool.at(status).function_param_regs, N_self, N_x19)
 	}
@@ -837,20 +837,20 @@ pub func build_inline_function = (int func_, int status, out bool) {
 	// return destroys the caller's live locals mid-expression (e.g. an
 	// inlined `base_code(c)` inside main's read loop freeing `data` before
 	// the store into it).
-	status_pool.edit(status).outer_scope_declarations = ints.new() as int32
+	status_pool.edit(status).outer_scope_declarations = ints.brief(ints.new()) as int32
 	status_pool.edit(status).function_return_type = 0
 	status_pool.edit(status).struct_return_buffer = 0
 	status_pool.edit(status).return_buffer_stack_offset = NO_INT
 	status_pool.edit(status).buffer_data_cache = 0
 	status_pool.edit(status).buffer_fold_cache = 0
 	status_pool.edit(status).array_ptr_cache = 0
-	status_pool.edit(status).heap_cleanup_stack = ints.new() as int32
-	status_pool.edit(status).moved = dicts.new() as int32
+	status_pool.edit(status).heap_cleanup_stack = ints.brief(ints.new()) as int32
+	status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).current_struct = 0
 	status_pool.edit(status).current_function_name = ((node_pool.at(func_).name as int)) as int32
 	status_pool.edit(status).return_assign = 0
 	status_pool.edit(status).join_needs_owned_string = false
-	status_pool.edit(status).emitted_allocations = dicts.new() as int32
+	status_pool.edit(status).emitted_allocations = dicts.brief(dicts.new()) as int32
 	// See build_inline_method: the caller's register promotions must not leak
 	// into the inline body (same-named params/locals would read the caller's
 	// register; an inline loop would mutate the caller's map unsaved).
@@ -859,8 +859,8 @@ pub func build_inline_function = (int func_, int status, out bool) {
 	const param_regs = list_of(N_x0, N_x1, N_x2, N_x3, N_x4, N_x5, N_x6, N_x7)
 	const callee_saved = list_of(N_x19, N_x20, N_x21, N_x22)
 	var callee_idx = 0
-	status_pool.edit(status).function_param_regs = dicts.new() as int32
-	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
 	status_pool.edit(status).function_ref_params = dicts.new() as int32
 	status_pool.edit(status).ref_slot_vars = dicts.new() as int32
 	// Inline params live in callee-saved registers / spill slots (never
@@ -870,7 +870,7 @@ pub func build_inline_function = (int func_, int status, out bool) {
 	// types: its loop promotion resolves param types through this map, and
 	// a typeless float param falls into the ""→int pool default (the
 	// mandelbrot mbrot ci/cr receipt, re-entering through this door).
-	status_pool.edit(status).function_param_types = dicts.new() as int32
+	status_pool.edit(status).function_param_types = dicts.brief(dicts.new()) as int32
 	const int list = node_shared_pool.at(func_).params
 	var i = 0
 	while i < ints.length(list); i += 1 {
@@ -884,12 +884,12 @@ pub func build_inline_function = (int func_, int status, out bool) {
 		}
 	}
 	// Same isolation for the local-type registry (see build_inline_method).
-	status_pool.edit(status).function_local_types = dicts.new() as int32
+	status_pool.edit(status).function_local_types = dicts.brief(dicts.new()) as int32
 	var saved_stack_slots = List<int>()
 	// Raw `#arch: aarch64` reload plan for the inline body (see the method
 	// path above): callee-parked params reload from their register, sp-push
 	// params from their fixed push slot.
-	const inline_reloads = ints.new()
+	const inline_reloads = ints.brief(ints.new())
 	var inline_push_slots = List<int>()
 	var inline_push_count = 0
 	// Frame slots homing string/ref params, for the splice-slot marker
@@ -1075,7 +1075,7 @@ pub func build_inline_function = (int func_, int status, out bool) {
 	// with the splice (their values are stored back to the splice's dead
 	// locals): release them so the host's later loops can claim them again
 	// instead of falling back to callee-saved registers.
-	const old_caller_claimed = (if status_pool.at(status).nir_caller_saved_claimed != 0 -> dicts.duplicate(status_pool.at(status).nir_caller_saved_claimed) else -> 0)
+	const old_caller_claimed = (if status_pool.at(status).nir_caller_saved_claimed != 0 -> dicts.brief(dicts.duplicate(status_pool.at(status).nir_caller_saved_claimed)) else -> 0)
 	status_pool.edit(status).free_splice_depth = (if status_pool.at(status).free_splice_depth != NO_INT -> status_pool.at(status).free_splice_depth else -> 0) + 1
 	build_body_with_cursor(func_, status)
 	status_pool.edit(status).free_splice_depth -= 1

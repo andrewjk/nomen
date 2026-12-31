@@ -37,7 +37,7 @@ C
 import re, sys
 HELPERS = r"child_nodes|node_keys|node_children|object_keys|object_values|object_entries|dict_keys|dict_ids|dict_strs|dict_values|text_split|text_chars|Mixed_\w+|Regexes_\w+|(?:Ints|Strs|Dicts|Arrays)_\w+|\w+_keys|nomen_\w+|add_child\w*|(?:make|copy)_(?:stack_value|status)\w*"
 source, to = sys.argv[1:]
-text = open(source).read()
+text = open(source).read().replace("NOMEN_LOCAL ", "")
 text = "void nomen_who(const char *); long long nomen_made(int, long long); void nomen_gone(int, long long);\n" + text
 KIND = {"Ints": 0, "Strs": 1, "Dicts": 2}
 out, inside = [], ""
@@ -71,7 +71,7 @@ P
 	for f in "$FROM"/part*.m; do echo "$f"; done | xargs -P 4 -I{} bash -c 'python3 "$0/count.py" "$1" "$0/$(basename "$1")"' "$A" {}
 	cd "$A" || exit 1
 	# (Only those without an object: after fixing one, compile it alone.)
-	for f in part*.m; do [ -f "${f%.m}.o" ] || echo "$f"; done | bash "$DEV/cap.sh" 5000 xargs -P 4 -I{} clang -O1 -w -Wno-int-conversion -fno-strict-aliasing -c {} 2>&1 | grep error | head
+	for f in part*.m; do [ -f "${f%.m}.o" ] || echo "$f"; done | bash "$DEV/cap.sh" 5000 xargs -P 4 -I{} clang -O1 -w -DNOMEN_LOCAL= -Wno-int-conversion -fno-strict-aliasing -c {} 2>&1 | grep error | head
 	clang -Wl,-stack_size,0x20000000 -o compiler count.c part*.o -framework Foundation -framework AppKit 2>&1 | head; ls -la compiler
 else
 	shift; PATH=$W/pall/stub:$PATH bash "$DEV/cap.sh" "${MAX:-4000}" "$A/compiler" "$@" > "$A/out.txt" 2>&1

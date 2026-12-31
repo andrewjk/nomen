@@ -8,6 +8,8 @@
 import { RUNTIME } from "./lend.mjs";
 
 const HAND_WRITTEN = new Set(["shared", "mixed", "regexes", "text", "big", "regions", "held"]);
+/** Those that copy fields by unknown names: from a node to a node, or from the options in a file. */
+const COPY_NODES = new Set(["enum_methods", "generic_arg_wrap", "cli"]);
 const ESCAPES = "!";
 /** Freed at the end of a block already (`lend.mjs`). */
 const LENT = "lent";
@@ -319,11 +321,37 @@ class Reader {
 const path_of = (e) =>
 	e.e === "name" ? e.name : e.e === "field" ? `${path_of(e.of) ?? "?"}.${e.name}` : undefined;
 
+/** The pools of the records that an untyped value can be: those made into one, and what their fields then give. */
+function untyped_pools(made) {
+	const named = (text) => [...text.matchAll(/\bREC_(\w+)/g)].map((m) => m[1].toLowerCase());
+	const pools = new Set();
+	const work = [];
+	for (const [module, text] of made)
+		if (module !== "records")
+			// (Not a record that is only asked for a field, on the spot.)
+			for (const line of text.split("\n"))
+				if (/\bmixed\.(object|ints)\(/.test(line))
+					work.push(...named(line.replace(/object_[gs]et\(mixed\.object\(\w+, REC_\w+\)/g, "")));
+	const records = made.get("records");
+	while (work.length) {
+		const pool = work.pop();
+		if (pools.has(pool)) continue;
+		pools.add(pool);
+		// A status is asked for fields, but never gone through.
+		const at =
+			pool === "status" ? -1 : records.search(new RegExp(`^(?:pub )?func ${pool}_get = `, "m"));
+		if (at >= 0) work.push(...named(records.slice(at, end_of(records, at))));
+	}
+	pools.delete("status");
+	return pools;
+}
+
 /**
  * Mark what each module makes that nothing lasting can hold. `brief` has the names of the pools whose records
- * go between declarations.
+ * go between declarations, `passing` the fields of a status that are put back between them.
  */
-export function regions(made, brief) {
+export function regions(made, brief, passing) {
+	const passes = (pool, field) => brief.has(pool) || (pool === "status" && passing.has(field));
 	const funcs = new Map();
 	const problems = [];
 	for (const [module, text] of made) {
@@ -364,6 +392,7 @@ export function regions(made, brief) {
 		}
 	}
 
+	const untyped = untyped_pools(made);
 	const edges = new Map(); // from -> the places it goes to
 	const sites = []; // { func, at, end, store, to }
 	const flow = (from, to) => {
@@ -376,6 +405,15 @@ export function regions(made, brief) {
 	const because = (reason) => {
 		flow(`! ${reason}`, ESCAPES);
 		return `! ${reason}`;
+	};
+
+	/** A field of a record that doesn't last. (`.*.name` is a field of that name, of whatever has one.) */
+	const field_place = (pool, name) => {
+		const place = `.${pool}.${name}`;
+		flow(place, `.*.${name}`);
+		flow(place, `.${pool}.*`);
+		if (untyped.has(pool)) flow(place, ".*");
+		return place;
 	};
 
 	for (const func of funcs.values()) {
@@ -399,7 +437,7 @@ export function regions(made, brief) {
 			if (e.e === "name") return names.has(e.name) ? local(e.name) : ESCAPES;
 			if (e.e === "field") {
 				const pools = pools_of(e.of);
-				if (pools?.length === 1 && brief.has(pools[0])) return `.${pools[0]}.${e.name}`;
+				if (pools?.length === 1 && passes(pools[0], e.name)) return field_place(pools[0], e.name);
 				return because(`put in ${pools ?? "?"}.${e.name}`);
 			}
 			return because(`put in ${e.name}`);
@@ -446,7 +484,7 @@ export function regions(made, brief) {
 				case "field": {
 					const pools = pools_of(e.of);
 					if (pools) {
-						for (const p of pools) if (brief.has(p)) flow(`.${p}.${e.name}`, to);
+						for (const p of pools) if (passes(p, e.name)) flow(field_place(p, e.name), to);
 						if (e.of.e === "call") e.of.args.forEach((a) => give(a.value));
 						return;
 					}
@@ -483,7 +521,12 @@ export function regions(made, brief) {
 				args.forEach((a) => give(a.value));
 				return;
 			}
-			if (/^brief\d+\.hold$/.test(path ?? "")) return give(value(0), LENT);
+			if (/^brief\d+\.hold$/.test(path ?? "")) {
+				// (Held only when it is a copy: see `has_items`.)
+				if (value(0).e === "call" && path_of(value(0).to) === "mixed.items_of")
+					return give(value(0).args[0].value);
+				return give(value(0), LENT);
+			}
 			// A function to call later has its captures in lists of its own, which go when it does.
 			if (path === "hold") {
 				args.forEach((a, i) => give(a.value, i ? LENT : undefined));
@@ -495,6 +538,17 @@ export function regions(made, brief) {
 			if (/^(ints|strs|dicts)\.renew$/.test(path ?? "")) {
 				give(value(0), LENT);
 				give(value(1), LENT);
+				return;
+			}
+			// A field asked for by its name, which may not be known.
+			if (path === "object_get" && args.length === 2) {
+				const [of, key] = [value(0), value(1)];
+				args.forEach((a) => give(a.value));
+				const record =
+					of.e === "call" && path_of(of.to) === "mixed.object" && of.args[1]?.value.name;
+				if (key.e === "name" && key.name.startsWith("N_")) flow(`.*.${key.name.slice(2)}`, to);
+				else if (record) flow(`.${record.slice(4).toLowerCase()}.*`, to);
+				else if (!COPY_NODES.has(func.module)) flow(".*", to);
 				return;
 			}
 			if (/_pool\.(at|edit)$/.test(path ?? "")) return args.forEach((a) => give(a.value));
@@ -610,12 +664,20 @@ export function regions(made, brief) {
 		if (had) had.lasts ||= lasts.has(s.to);
 		else seen.set(key, { ...s, lasts: lasts.has(s.to) });
 	}
+	// `KEPT=<function>`: why what it makes lasts.
+	if (process.env.KEPT)
+		for (const x of seen.values()) {
+			if (!x.lasts || !process.env.KEPT.split(",").some((n) => x.func.name.startsWith(n))) continue;
+			const path = [];
+			for (let p = x.to; p && path.length < 12; p = cause.get(p)) path.push(p);
+			console.log(`kept: ${x.store} in ${x.func.name}: ${path.join(" > ")}`);
+		}
 	return { sites: [...seen.values()], problems, why, cause, lasts };
 }
 
 /** Change the text to make what is brief with `brief`. */
-export function make_brief(made, brief) {
-	const found = regions(made, brief);
+export function make_brief(made, brief, passing) {
+	const found = regions(made, brief, passing);
 	const by_module = new Map();
 	for (const site of found.sites) {
 		if (site.lasts) continue;

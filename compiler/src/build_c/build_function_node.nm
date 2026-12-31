@@ -100,7 +100,7 @@ pub func emit_function_node = (int node, int status) {
 	const int old_moved_string_vars = status_pool.at(status).moved_string_vars
 	status_pool.edit(status).moved_string_vars = dicts.new() as int32
 	const int old_heap_strings = status_pool.at(status).heap_strings
-	status_pool.edit(status).heap_strings = dicts.new() as int32
+	status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 	const int old_owned_string_vars = status_pool.at(status).owned_string_vars
 	status_pool.edit(status).owned_string_vars = dicts.new() as int32
 	// Name-keyed too: an owned string join `m` in one function made a later
@@ -128,7 +128,7 @@ pub func emit_function_node = (int node, int status) {
 	const int old_stack_array_vars = status_pool.at(status).stack_array_vars
 	status_pool.edit(status).stack_array_vars = 0
 	const int old_moved = status_pool.at(status).moved
-	status_pool.edit(status).moved = dicts.new() as int32
+	status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 	const int old_pending_mv_owns = status_pool.at(status).pending_mv_owns_sets
 	status_pool.edit(status).pending_mv_owns_sets = 0
 	const int old_moved_heap_arrays = status_pool.at(status).c_moved_heap_arrays
@@ -467,9 +467,9 @@ pub func emit_function_node = (int node, int status) {
 	const int old_ref_trait_param_types = status_pool.at(status).ref_trait_param_types
 	status_pool.edit(status).ref_trait_param_types = dicts.new() as int32
 	const int old_variadic_params = status_pool.at(status).function_variadic_params
-	status_pool.edit(status).function_variadic_params = dicts.new() as int32
+	status_pool.edit(status).function_variadic_params = dicts.brief(dicts.new()) as int32
 	const int old_view_params = status_pool.at(status).function_view_params
-	status_pool.edit(status).function_view_params = dicts.new() as int32
+	status_pool.edit(status).function_view_params = dicts.brief(dicts.new()) as int32
 	const int old_return_type = status_pool.at(status).function_return_type
 	status_pool.edit(status).function_return_type = ((node_shared_pool.at(node).return_type as int)) as int32
 	// variable_types is a per-body NAME→Type map used to recover view-ness and
@@ -480,7 +480,7 @@ pub func emit_function_node = (int node, int status) {
 	// emitted a nomen_view load of a long). Params and locals register into
 	// the fresh map below; the outer map returns on the way out.
 	const int old_variable_types = status_pool.at(status).variable_types
-	status_pool.edit(status).variable_types = dicts.new() as int32
+	status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 	const int old_nullable_ret_has = status_pool.at(status).nullable_ret_has_param
 	if is_nullable_struct_type(
 		node_shared_pool.at(node).return_type,
@@ -566,7 +566,7 @@ pub func emit_function_node = (int node, int status) {
 			)
 			if has_name(type_pool.at((node_pool.at(param).type_ as int)).name) {
 				if status_pool.at(status).variable_types == 0 {
-					status_pool.edit(status).variable_types = dicts.new() as int32
+					status_pool.edit(status).variable_types = dicts.brief(dicts.new()) as int32
 				}
 				const unused5 = dicts.set_id(
 					status_pool.at(status).variable_types,
@@ -594,7 +594,7 @@ pub func emit_function_node = (int node, int status) {
 					),
 				)
 				if status_pool.at(status).owned_array_params == 0 {
-					status_pool.edit(status).owned_array_params = dicts.new() as int32
+					status_pool.edit(status).owned_array_params = dicts.brief(dicts.new()) as int32
 				}
 				const unused7 = dicts.set_id(
 					status_pool.at(status).owned_array_params,
@@ -630,7 +630,7 @@ pub func emit_function_node = (int node, int status) {
 			)
 			ints.push(status_pool.at(status).scoped_declarations, decl2)
 			if status_pool.at(status).heap_strings == 0 {
-				status_pool.edit(status).heap_strings = dicts.new() as int32
+				status_pool.edit(status).heap_strings = dicts.brief(dicts.new()) as int32
 			}
 			const unused8 = dicts.add_id(
 				status_pool.at(status).heap_strings,

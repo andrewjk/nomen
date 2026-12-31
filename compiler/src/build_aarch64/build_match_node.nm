@@ -101,7 +101,7 @@ pub func build_match_node_inner = (int node, int status, int nir = 0) {
 	// (check_match_node): the variable no longer owns it.
 	if match_node_pool.at(node).scrutinee_payload_moved && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
 		if status_pool.at(status).moved == 0 {
-			status_pool.edit(status).moved = dicts.new() as int32
+			status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 		}
 		const unused = dicts.add_id(
 			status_pool.at(status).moved,
@@ -169,11 +169,11 @@ pub func build_match_node_inner = (int node, int status, int nir = 0) {
 	// owns those payloads, so the temp copy must not free them.
 	const scrutinee_borrowed = is_array_element_read_value(node_pool.at(node).value)
 	const exit_reclaim = (if scrutinee_is_temp && enum_with_data != 0 && !scrutinee_borrowed -> make_emit_loop_depth_owner_rec(
-		emit = hold(
+		emit = brief_held(hold(
 			30,
 			ints.list(status, temp_blob_slot, enum_with_data, node),
 			strs.with_place(strs.new(), strs.place(temp_name)),
-		),
+		)),
 		loop_depth = (if keep(
 			ref kept,
 			ints.length_or_none(status_pool.at(status).loop_labels),
@@ -185,7 +185,7 @@ pub func build_match_node_inner = (int node, int status, int nir = 0) {
 		ints.push(
 			(if status_pool.at(status).exit_reclaims != 0 -> (status_pool.at(status).exit_reclaims as int) else -> keep_id(
 				ref status_pool.edit(status).exit_reclaims,
-				ints.new(),
+				ints.brief(ints.new()),
 			)),
 			exit_reclaim,
 		)
@@ -335,8 +335,8 @@ pub func build_match_node_inner = (int node, int status, int nir = 0) {
 			} else {
 				emit_asm(status, "bne end_match_\{label}\n")
 			}
-			status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
-			status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+			status_pool.edit(status).buffer_data_cache = dicts.brief(dicts.duplicate(pre_cache)) as int32
+			status_pool.edit(status).array_ptr_cache = dicts.brief(dicts.duplicate(pre_array_cache)) as int32
 			build_block_with_cursor__build_aarch64_emit_nir(
 				node_extra_pool.at(match_case).branch,
 				nir_arm_pool.at(ints.at(
@@ -355,8 +355,8 @@ pub func build_match_node_inner = (int node, int status, int nir = 0) {
 	}
 	if node_shared_pool.at(node).else_branch != 0 {
 		status_pool.edit(status).scoped_declarations = ints.new() as int32
-		status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
-		status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+		status_pool.edit(status).buffer_data_cache = dicts.brief(dicts.duplicate(pre_cache)) as int32
+		status_pool.edit(status).array_ptr_cache = dicts.brief(dicts.duplicate(pre_array_cache)) as int32
 		build_block_with_cursor__build_aarch64_emit_nir(
 			node_shared_pool.at(node).else_branch,
 			(if keep(

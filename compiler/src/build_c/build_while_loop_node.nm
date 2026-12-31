@@ -199,7 +199,7 @@ pub func build_while_loop_node = (int node, int status, int nir = 0) {
 	// The struct a temp holds by value (a slot alias holds a pointer).
 	{
 		if status_pool.at(status).emitted_allocations == 0 {
-			status_pool.edit(status).emitted_allocations = dicts.new() as int32
+			status_pool.edit(status).emitted_allocations = dicts.brief(dicts.new()) as int32
 		}
 		// The checker promotes the loop's hoisted condition (and update)
 		// temporaries onto the while statement itself; collecting from the

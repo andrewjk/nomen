@@ -98,7 +98,7 @@ pub func emit_capturing_closure_value_a64 = (int fn, int status) {
 		// donor still owns and frees its own buffer.
 		if name_type_is_move_rec_pool.at(cap).is_move && !((type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name as int) == N_string && type_is_view(name_type_is_move_rec_pool.at(cap).type_) != TRI_TRUE && type_is_array(name_type_is_move_rec_pool.at(cap).type_) != TRI_TRUE) {
 			if status_pool.at(status).moved == 0 {
-				status_pool.edit(status).moved = dicts.new() as int32
+				status_pool.edit(status).moved = dicts.brief(dicts.new()) as int32
 			}
 			const unused = dicts.add_id(
 				status_pool.at(status).moved,
@@ -163,7 +163,7 @@ pub func build_node__build_aarch64_build_node = (
 	// we can't clear-as-we-go.
 	if node_shared_pool.at(node).allocations != 0 {
 		if status_pool.at(status).emitted_allocations == 0 {
-			status_pool.edit(status).emitted_allocations = dicts.new() as int32
+			status_pool.edit(status).emitted_allocations = dicts.brief(dicts.new()) as int32
 		}
 		const int list = node_shared_pool.at(node).allocations
 		var i = 0

@@ -1860,8 +1860,8 @@ pub func emit_owning_buffer_destroy_aarch64 = (int node, int status, out bool) {
 	emit_asm(status, "mov x19, x0\n")
 	emit_asm(status, "sub sp, sp, #\{stack_placeholder}\n")
 	emit_asm(status, "mov x29, sp\n")
-	status_pool.edit(status).function_param_regs = dicts.new() as int32
-	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	status_pool.edit(status).function_param_regs = dicts.brief(dicts.new()) as int32
+	status_pool.edit(status).function_param_vars = dicts.brief(dicts.new()) as int32
 	const unused = dicts.set_id(status_pool.at(status).function_param_regs, N_self, N_x19)
 	// if (self->data == 0) goto end
 	emit_asm(status, "ldr x0, [x19, #8]\n")

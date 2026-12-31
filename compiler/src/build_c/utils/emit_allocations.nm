@@ -29,7 +29,7 @@ import runtime
 // build_node's inline emission path also checks.
 pub func emit_allocations = (int node, int status) {
 	if status_pool.at(status).emitted_allocations == 0 {
-		status_pool.edit(status).emitted_allocations = dicts.new() as int32
+		status_pool.edit(status).emitted_allocations = dicts.brief(dicts.new()) as int32
 	}
 	const int emitted = status_pool.at(status).emitted_allocations
 	// Cycle guard for the dependency walk (an allocation's value subtree
