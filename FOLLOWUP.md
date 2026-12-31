@@ -1220,3 +1220,23 @@ method before it in the same struct, so loop promotion avoids registers it could
 Seen in `ConsoleOs.write_error`, which got other registers once the list was cleared between structs
 (`build_common/function_fields.ts`). Clear it at the start of each method in `build_struct_functions`, with the
 other fields saved there.
+
+## A nullable field reset by a call is still taken as not null
+
+This compiles and crashes (segmentation fault, C and aarch64):
+
+```
+if b.top != null {
+	reset(ref b)                      // sets b.top = null
+	Console.write_line(b.top.name)
+}
+```
+
+`top` is a `mv Box<Item>?` field of a `mv struct Bag`. The check for null should end when `b` is passed by `ref`.
+The fast compiler rejects it (`compiler/fast/dev/unsafe/nullable_call_reset.nm`).
+
+## Two `Uuid.v7` ids made in the same millisecond aren't in order
+
+`dead_library.test.ts` prints `a < b` for two ids made one after the other, and the answer differs between runs. The
+test only needs it to compile, but its output can't be compared between two compilers. Either the ids should count up
+within a millisecond (RFC 9562 allows that), or the test should print something fixed.

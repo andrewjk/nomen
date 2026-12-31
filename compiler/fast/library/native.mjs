@@ -60,7 +60,10 @@ export default function natives(core) {
 			const label = `fast_c_${file.replace(/.*\//, "")}_${name}`;
 			let result = "";
 			const [given, taken, passed, made] = [[], [], [], []];
-			for (const param of params.split(",").map((it) => it.trim()).filter(Boolean)) {
+			for (const param of params
+				.split(",")
+				.map((it) => it.trim())
+				.filter(Boolean)) {
 				const [type, what] = param.replace(/\b(mv|view|internal) /g, "").split(" ");
 				if (type === "out") result = what;
 				else if (type === "string") {

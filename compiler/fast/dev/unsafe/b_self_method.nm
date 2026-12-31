@@ -1,0 +1,44 @@
+import System
+mv struct Item {
+	mv string name
+	var int n = 0
+	func shown = (self, out view string) {
+		return self.name.slice(0, self.name.length)
+	}
+	func rename = (ref self, string to) {
+		self.name = "\{to}!"
+	}
+}
+mv struct Bag {
+	mv items = List<Item>()
+	mv Box<Item>? top = null
+	mv string label = ""
+	func first = (ref self: self.items.length > 0, ref out Item) {
+		return self.items.at(0)
+	}
+}
+func make = (int n, out Item) {
+	return Item("item \{n}")
+}
+func bag = (out Bag) {
+	var b = Bag()
+	b.items.push(make(1))
+	b.items.push(make(2))
+	return b
+}
+mv struct Tree {
+	mv Item root
+	mv List<Item> rest
+	func go = (ref self) {
+		ref r = self.root
+		self.drop()
+		Console.write_line(r.name)
+	}
+	func drop = (ref self) {
+		self.root = make(2)
+	}
+}
+pub func main = () {
+	var b = Tree(make(1), List<Item>())
+	b.go()
+}

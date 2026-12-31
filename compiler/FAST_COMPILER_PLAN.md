@@ -1,7 +1,10 @@
 # A fast compiler: plan
 
-Not started. It begins once the port of the TypeScript compiler is finished, and that port is what it is checked
-against. The target, on one core of an M-series Mac, is the port's own source (422,000 lines, 15 MB) in under
+**Built, in [`fast/`](./fast/README.md): the port compiles in under 1 s and 131 MB.** This is the plan as it was
+written before. It went another way in three places: no intermediate form (each function goes straight to machine
+code), no C step, and no workers or cache, as one core was enough.
+
+The port of the TypeScript compiler is what it is checked against. The target, on one core of an M-series Mac, is the port's own source (422,000 lines, 15 MB) in under
 10 s and under 1 GB without optimising, and an edit to one function in well under a second.
 
 ## Where the time and memory go now
@@ -15,13 +18,13 @@ against. The target, on one core of an M-series Mac, is the port's own source (4
 
 ## What stands in the way: signatures don't say everything
 
-These are read from the bodies of the functions a call can reach:
+These are read from the bodies of the functions a call can reach. (Whether a returned string is owned was listed
+here too, but the signature does say that.)
 
 | Fact                                                      | Where                                                                  |
 | --------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Globals written, locks taken, `view` fields read          | `check/utils/callee_effects.ts`                                        |
 | Whether a call may wait                                   | `check/utils/library_waits.ts`                                         |
-| Whether a returned string is owned by the caller          | `build_common/string_return_analysis.ts`                               |
 | String fields written through `ref` parameters and `self` | `build_common/scan_ref_string_writes.ts`, `scan_self_string_writes.ts` |
 | Whether a `mv` parameter is consumed                      | `build_common/scan_moved_param_consumed.ts`                            |
 
