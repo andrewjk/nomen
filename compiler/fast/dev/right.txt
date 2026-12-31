@@ -38,3 +38,71 @@ pub func main = () {
 	s.hits = 8
 	Console.write("\{s.hits} \{item.stats.hits}")
 }
+== generic_trait: 5 5
+trait Holds<T> {
+	func get = (self, out T)
+	func put = (ref self, int i, mv T value)
+}
+mv struct A : Holds<int> { var int n
+	func get = (self, out int) => self.n
+	func put = (ref self, int i, mv int value) { self.n = value + i }
+}
+func f = (ref Holds<int> xs) { xs.put(4, 1) }
+func g = (Holds<int> xs, out int) => xs.get()
+pub func main = () { var a = A(0)
+	f(ref a)
+	Console.write("\{a.n} \{g(a)}")
+}
+== switch_arrows: arm
+pub func main = () {
+	#switch {
+		case META.arch == "c" -> Console.write("c")
+		case META.arch == "aarch64" -> Console.write("arm")
+		case _ -> Console.write("other")
+	}
+}
+== null_chain: 2 -1 0
+mv struct H { mv name = "nm".copy()
+	mv items = List<string>() }
+func find = (int k, out H?) {
+	if k > 0 { return H() }
+	return null
+}
+pub func main = () {
+	const a = find(1)?.name.length
+	const b = find(0)?.name.length
+	const c = find(1)?.items.length
+	Console.write("\{a ?? -1} \{b ?? -1} \{c ?? -1}")
+}
+== lambda_in_field: 4 8
+struct H { var func (int, out int) cb = (x) => x * 4 }
+var func (int, out int) q = func (x, out int) { return x * 8 }
+pub func main = () { var h = H()
+	Console.write("\{h.cb(1)} \{q(1)}") }
+== fields_on_one_line: 1 2
+struct Move { var int a  var int b }
+pub func main = () { const x = Move(1, 2)
+	Console.write("\{x.a} \{x.b}") }
+== views_of_strings: 3 2
+func count = (view string[] words, out int) {
+	var t = 0
+	for w of words { t += w.length }
+	return t
+}
+pub func main = () { const words = ["a", "bb", "ccc"]
+	Console.write("\{count(words.slice(0, 2))} \{words.slice(1, 3).length}") }
+== missing_enum: true
+enum Color : Hashable, Equatable { case red
+	case blue }
+pub func main = () { const c = Map<string, Color>()
+	Console.write("\{c.get("a") == .red}") }
+== returned_parts: 1 2
+func make = (out [List<int>, List<int>]) {
+	var a = List<int>()
+	a.push(1)
+	var b = List<int>()
+	b.push(2)
+	return [a, b]
+}
+pub func main = () { const [a, b] = make()
+	Console.write("\{a.at_or(0, 0)} \{b.at_or(0, 0)}") }

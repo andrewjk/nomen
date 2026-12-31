@@ -319,6 +319,24 @@ func patterns_of = (int first, out int) {
 // ---- `a.b.c ?? d`, where a or a.b can be null
 
 /** Check a chain of members, any of which can be null: then so is the whole. **/
+/** Whether there is a `?.` in the chain that this ends. **/
+func has_null_link = (int n, out bool) {
+	var i = n
+	while true {
+		if n_kind.at(i) == N_NULL_FIELD && n_type.at(i) == 0 {
+			return true
+		}
+		if n_kind.at(i) != N_FIELD && n_kind.at(i) != N_CALL || n_type.at(i) != 0 {
+			return false
+		}
+		i = n_a.at(i)
+		if i < 0 {
+			return false
+		}
+	}
+	return false
+}
+
 func check_chain = (int n, out int) {
 	const base = fill_stack.length
 	var i = n

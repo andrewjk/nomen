@@ -383,10 +383,13 @@ func has_self = (int i, out bool) {
 }
 
 /** `[type] name [: rule] [= value]`: notes where each is, in a field. Gives the token after it. **/
+/** Whether another field starts here, on the same line. **/
+func starts_field = (int i, out bool) => kind_of(i) == T_NAME && kind_of(i - 1) == T_NAME && value_of(i - 1) > K_LAST && (value_of(i) == K_var || value_of(i) == K_const || value_of(i) == K_mv || value_of(i) == K_pub || value_of(i) == K_readonly || value_of(i) == K_internal)
+
 func scan_slot = (int at, int flags, out int) {
 	var i = at
 	var name = i
-	while kind_of(i) != T_SET && kind_of(i) != T_COLON && kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && (i == at || !begins(i)) {
+	while kind_of(i) != T_SET && kind_of(i) != T_COLON && kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && (i == at || !begins(i) && !starts_field(i)) {
 		if kind_of(i) == T_NAME {
 			name = i
 		}
@@ -412,7 +415,7 @@ func scan_slot = (int at, int flags, out int) {
 		return skip_to_decl(i + 1)
 	}
 	fd_value.push(-1)
-	if begins(i) && kind_of(i) == T_NAME {
+	if kind_of(i) == T_NAME && (begins(i) || starts_field(i)) {
 		return i
 	}
 	return skip_to_decl(i)
@@ -438,7 +441,7 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 			const word = value_of(i)
 			if word == K_if || word == K_switch {
 				const body = chosen_part(i)
-				if body >= 0 {
+				if body >= 0 && kind_of(body) == T_LBRACE {
 					scan_members(body + 1, value_of(body), decl, file, is_extend)
 				}
 				i = after_choice(i)
@@ -668,12 +671,18 @@ pub func chosen_part = (int at, out int) {
 	i += 1
 	while i < end {
 		const from = i + 1
-		while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+		while kind_of(i) != T_LBRACE && kind_of(i) != T_ARROW && kind_of(i) != T_EOF; i += 1 {}
 		if is_true_here(from, i) {
-			if kind_of(i + 1) != T_RAW {
+			if kind_of(i) == T_ARROW || kind_of(i + 1) != T_RAW {
 				return i
 			}
 			raw = i
+		}
+		if kind_of(i) == T_ARROW {
+			while i < end && !(kind_of(i) == T_NAME && value_of(i) == K_case) {
+				i = skip_one(i)
+			}
+			continue
 		}
 		i = value_of(i) + 1
 	}

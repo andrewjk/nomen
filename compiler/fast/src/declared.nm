@@ -231,7 +231,7 @@ pub func check_param_defaults = (int inst) {
 	var i = 0
 	while i < fi_count.at(inst); i += 1 {
 		const at = fi_params.at(inst) + i
-		if p_how.at(at) == BY_MOVE && p_type.at(at) > 0 && !owns(p_type.at(at)) && !is_moved_only(p_type.at(at)) && !is_trait(not_null(p_type.at(at))) && fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0 && fi_list.at(inst) == 0 && fi_owner.at(inst) >= 0 && (fi_owner.at(inst) == 0 || ty_b.at(fi_owner.at(inst)) == 0) {
+		if p_how.at(at) == BY_MOVE && p_type.at(at) > 0 && !owns(p_type.at(at)) && !is_moved_only(p_type.at(at)) && !is_trait(not_null(p_type.at(at))) && fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0 && d_trait_count.at(d_parent.at(fi_decl.at(inst))) == 0 && fi_list.at(inst) == 0 && fi_owner.at(inst) >= 0 && (fi_owner.at(inst) == 0 || ty_b.at(fi_owner.at(inst)) == 0) {
 			error_tok(d_tok.at(fi_decl.at(inst)), "'\{name_text(p_name.at(at))}' is a \{type_text(p_type.at(at))}, which is copied: leave out the 'mv'")
 		}
 		if p_value.at(at) >= 0 && p_type.at(at) > 0 {

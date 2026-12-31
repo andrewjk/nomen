@@ -1204,7 +1204,12 @@ func parse_statement = (out int) {
 		var made = -1
 		if body >= 0 {
 			p = body
-			made = parse_statements(true)
+			if at_kind(T_ARROW) {
+				p += 1
+				made = parse_statement()
+			} else {
+				made = parse_statements(true)
+			}
 		}
 		p = after
 		return made

@@ -209,6 +209,9 @@ func check_nameless = (int n, out int) {
 		toks.push(T_EOF)
 		tok_pos.push(0)
 		anon_decls.push(found_)
+		if owns(declared_type(found_, 0)) {
+			d_flags.set(found_, d_flags.at(found_) | DF_MV)
+		}
 	}
 	return check_make(n, declared_type(found_, 0), n_a.at(n))
 }

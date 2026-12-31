@@ -1020,6 +1020,11 @@ pub func parse_type = (out int) {
 	if kind_of(p) == T_NAME && value_of(p) == K_view && kind_of(p + 1) != T_COMMA && kind_of(p + 1) != T_RPAREN {
 		// `view int[]`: what an array has, without having it.
 		p += 1
+		if is_trusted() && kind_of(p) == T_NAME && value_of(p + 1) >= 0 && kind_of(p + 1) != T_LBRACK && bound_type(value_of(p)) > 0 {
+			// (`view T`: some of the things of this type, whatever that is.)
+			const item = parse_type()
+			return if is_nullable(item) -> nullable(span_of(ty_a.at(item))) else -> span_of(item)
+		}
 		const inner = parse_type()
 		if is_nullable(inner) {
 			return nullable(shown_as(ty_a.at(inner)))

@@ -34,7 +34,7 @@ func take_all = (int first, out bool) {
 }
 
 /** Check that one of the arms takes any value there is. **/
-pub func check_covers = (int n, int type_) {
+pub func check_covers = (int n, int type_, bool is_value) {
 	if is_trusted() || type_ == 0 {
 		return
 	}
@@ -97,13 +97,19 @@ pub func check_covers = (int n, int type_) {
 			}
 		}
 		case _ {
-			missing = "\{missing} _"
+			// (SPEC: what is done for a text can be nothing.)
+			if is_value || inner != TY_STRING && inner != TY_TEXT {
+				missing = "\{missing} _"
+			}
 		}
 	}
 	if missing != "" {
 		error_tok(n_tok.at(n), "This match doesn't cover every value: it needs a 'case' for\{missing}")
 	}
 }
+
+/** Whether it is a struct of the program that can be copied (it may have arrays of a certain length). **/
+pub func is_plain_struct = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && !is_array(type_) && !is_trait(type_) && (d_flags.at(ty_a.at(type_)) & (DF_MV | DF_LIBRARY)) == 0 && lists.at(ty_b.at(type_)) == 0
 
 /** Whether a field of this type has to say `mv`. **/
 func needs_mv = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && !is_array(type_) && owns(type_)
@@ -124,11 +130,11 @@ pub func check_type_decl = (int decl) {
 				continue
 			}
 			const at = ty_first.at(type_) + i
-			if !says_mv && owns(field) && ty_kind.at(field) != TK_FUNC && ty_kind.at(field) != TK_TUPLE && ty_kind.at(field) != TK_ENUM && !(is_array(field) && at < f_size.length && f_size.at(at) > 0) {
+			if !says_mv && owns(field) && ty_kind.at(field) != TK_FUNC && ty_kind.at(field) != TK_TUPLE && ty_kind.at(field) != TK_ENUM && !(is_nullable(field) && ty_kind.at(ty_a.at(field)) == TK_FUNC) && !is_plain_struct(field) && !(is_array(field) && at < f_size.length && f_size.at(at) > 0) {
 				error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' can't be copied, as its field '\{name_text(fd_name.at(from + i))}' owns memory: declare it as a 'mv struct'")
 				break
 			}
-			if (flags & DF_MV) == 0 && needs_mv(field) {
+			if (flags & DF_MV) == 0 && needs_mv(field) && !is_plain_struct(field) {
 				error_tok(d_tok.at(decl), "The field '\{name_text(fd_name.at(from + i))}' of '\{name_text(d_name.at(decl))}' owns memory: declare it with 'mv'")
 			}
 		}

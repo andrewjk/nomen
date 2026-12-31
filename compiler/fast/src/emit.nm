@@ -811,7 +811,7 @@ func check_copy = (int n, int type_) {
 	if n < 0 {
 		return
 	}
-	if shows_copies || (fn_is_ours && is_single(type_)) {
+	if shows_copies || (fn_is_ours && is_single(type_) && !is_plain_struct(type_)) {
 		error_tok(n_tok.at(n), "This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'")
 	}
 }

@@ -408,6 +408,35 @@ func take_types = (int n, int decl, int first, out int) {
 	return list_of(ref fill_stack, fill_stack.length - base)
 }
 
+/** The first case of an enum, with zeros in it. **/
+func first_case = (int tok, int type_, out int) {
+	lay_out(type_)
+	const case_ = ty_first.at(type_)
+	const count = c_count.at(case_)
+	const made = node(N_CALL, tok, -1, 0, 0)
+	if count == 0 {
+		return make_case(made, type_, case_)
+	}
+	var i = 0
+	const base = fill_stack.length
+	while i < count; i += 1 {
+		fill_stack.push(zero_value(tok, f_type.at(c_first.at(case_) + i)))
+	}
+	n_b.set(made, args.length)
+	n_c.set(made, count)
+	i = 0
+	while i < count; i += 1 {
+		args.push(fill_stack.at(base + i))
+	}
+	fill_stack.cut(base)
+	n_x.set(made, C_CASE)
+	n_d.set(made, case_)
+	return set_type(made, whole_enum(type_))
+}
+
+/** The library makes a value of zeros: a field without a value of its own has zeros too. **/
+var makes_zeros = false
+
 /** A value of zeros. **/
 func zero_value = (int tok, int type_, out int) {
 	const made = node(N_INT, tok, 0, 0, 0)
@@ -434,7 +463,14 @@ func zero_value = (int tok, int type_, out int) {
 			n_a.set(made, -1)
 		}
 		case ty_kind.at(type_) == TK_STRUCT {
-			return check_make(made, type_, -1)
+			const was = makes_zeros
+			makes_zeros = true
+			const whole = check_make(made, type_, -1)
+			makes_zeros = was
+			return whole
+		}
+		case ty_kind.at(type_) == TK_ENUM && (d_flags.at(ty_a.at(type_)) & DF_BITSET) == 0 {
+			return first_case(tok, type_)
 		}
 		case _ {
 			error_tok(tok, "\{type_text(type_)} has no value of zeros")
@@ -739,7 +775,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 				bound.set(base + i, default_node(value, context, f_type.at(from + i)))
 			} else {
 				bound.set(base + i, fixed_node(from + i, type_context(type_)))
-				if bound.at(base + i) < 0 && cx_func.at(cx) != 0 && (d_flags.at(cx_func.at(cx)) & DF_TYPES) != 0 {
+				if bound.at(base + i) < 0 && (makes_zeros || cx_func.at(cx) != 0 && (d_flags.at(cx_func.at(cx)) & DF_TYPES) != 0) {
 					bound.set(base + i, zero_value(n_tok.at(n), f_type.at(from + i)))
 				}
 				if bound.at(base + i) < 0 && !is_nullable(f_type.at(from + i)) {
@@ -1081,10 +1117,16 @@ func call_on_value = (int n, int value, int first, out int) {
 	return call_value(n, target, first)
 }
 
+/** Whether the variable of this name can be called. (If not, a call means the function that has its name too.) **/
+func is_callable = (int name, out bool) {
+	const type_ = not_null(l_type.at(name_local.at(name) - 1))
+	return ty_kind.at(type_) == TK_FUNC || is_box(type_) || type_ == 0
+}
+
 /** A name that is called: for a function, n_d is its declaration. **/
 func check_callee = (int n, int want, out int) {
 	const name = n_a.at(n)
-	if n_b.at(n) == -1 && !has_local(name) || n_b.at(n) >= 0 {
+	if n_b.at(n) == -1 && (!has_local(name) || !is_callable(name)) || n_b.at(n) >= 0 {
 		const decl = if n_b.at(n) >= 0 -> find_in(n_b.at(n), name) else -> find_name(cx_file.at(cx), name)
 		if decl != 0 && d_kind.at(decl) == D_FUNC {
 			note_access(n_tok.at(n), cx_file.at(cx), decl)

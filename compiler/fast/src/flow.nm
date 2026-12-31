@@ -862,6 +862,11 @@ func assume = (int n, bool truth) {
 	}
 }
 
+func shows_field = (int type_, int name, out bool) {
+	const field = find_field(not_null(type_), name)
+	return field == 0 || has_view(f_type.at(field)) || !is_scalar(f_type.at(field))
+}
+
 func use_local = (int n, int field) {
 	const local = n_d.at(n)
 	if local >= now_.length {
@@ -882,6 +887,10 @@ func use_local = (int n, int field) {
 		if (bits & V_STALE) != 0 && (l_flags.at(local) & LF_READ) != 0 {
 			l_flags.set(local, l_flags.at(local) | LF_COPY)
 			set_bits(local, bits & V_NULL)
+			return
+		}
+		if (bits & (V_MOVED | V_UNSET | V_STALE)) == V_STALE && field != 0 && (l_flags.at(local) & LF_OWN) != 0 && !shows_field(l_type.at(local), field) {
+			// (Only its views don't hold any more.)
 			return
 		}
 		if (bits & V_STALE) != 0 {

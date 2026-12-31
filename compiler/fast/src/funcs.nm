@@ -86,10 +86,21 @@ func trait_list = (int owner, int trait_, out int) {
 		return 0
 	}
 	const decl = ty_a.at(owner)
+	if decl == trait_ {
+		return ty_b.at(owner)
+	}
 	const from = d_traits.at(decl)
 	var i = 0
 	while i < d_trait_count.at(decl); i += 1 {
 		const tok = trait_toks.at(from + i)
+		const has = trait_at(decl, tok)
+		if has != 0 && has != trait_ && has != decl && d_trait_count.at(has) > 0 {
+			// (A trait can have others.)
+			const list = trait_list(type_of(TK_STRUCT, has, trait_list(owner, has)), trait_)
+			if list != 0 {
+				return list
+			}
+		}
 		if trait_at(decl, tok) == trait_ {
 			const was_cx = cx
 			const was_p = p

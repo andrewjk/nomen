@@ -159,8 +159,8 @@ func read_path = (int at, out int) {
 			case what == "args" && r_kind == B_TYPE && kind_of(i) == T_LBRACK && kind_of(i + 1) == T_INT {
 				const n = consts.at(value_of(i + 1))
 				if n >= count_args(a) {
-					error_tok(tok, "args[\{n}] is out of range: \{type_text(a)} has \{count_args(a)}")
-					found(B_NONE, 0, 0)
+					// (That is only wrong where it is used.)
+					found(B_MISSING, name_of("args[\{n}] of \{type_text(a)}, which has \{count_args(a)}"), 0)
 				} else {
 					found(B_TYPE, arg_of(not_null(a), n), 0)
 				}
@@ -172,8 +172,7 @@ func read_path = (int at, out int) {
 			case what == "params" && r_kind == B_CASE && kind_of(i) == T_LBRACK && kind_of(i + 1) == T_INT {
 				const n = consts.at(value_of(i + 1))
 				if n >= c_count.at(b) {
-					error_tok(tok, "params[\{n}] is out of range: '\{name_text(c_name.at(b))}' has \{c_count.at(b)}")
-					found(B_NONE, 0, 0)
+					found(B_MISSING, name_of("params[\{n}] of '\{name_text(c_name.at(b))}', which has \{c_count.at(b)}"), 0)
 				} else {
 					found(B_PARAM, a, c_first.at(b) + n)
 				}
