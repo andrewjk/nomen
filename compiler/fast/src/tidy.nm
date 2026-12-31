@@ -150,8 +150,11 @@ func join_address = (int i) {
 			return
 		}
 		const j = v_def_at.at(n - FIRST_V)
-		if j >= i || i_how.at(j) != D_DEF {
+		if j >= i || (i_how.at(j) & (IS_ITEM - 1)) != D_DEF {
 			return
+		}
+		if (i_how.at(j) & IS_ITEM) != 0 {
+			i_how.set(i, i_how.at(i) | IS_ITEM)
 		}
 		const made = i_word.at(j)
 		const word = i_word.at(i)
@@ -179,10 +182,40 @@ func join_address = (int i) {
 	}
 }
 
+/** Where the instructions start that always run one after the other. **/
+var straight_from = 0
+
+/** For a move of a number that was just loaded to a float register: load it there. **/
+func load_float = (int i, int n, int d, out bool) {
+	if n < FIRST_V || d < FIRST_V || !is_float_reg(d) || is_float_reg(n) || v_defs.at(d - FIRST_V) != 1 || v_defs.at(n - FIRST_V) != 1 || v_uses.at(n - FIRST_V) != 1 {
+		return false
+	}
+	const j = v_def_at.at(n - FIRST_V)
+	const word = i_word.at(j) & 0xFFFFFFFF
+	if j < straight_from || j >= i || i_d.at(j) != n || ((word & 0xFFC00000) != 0xF9400000 && (word & 0xFFE00000) != 0xF8600000) {
+		return false
+	}
+	i_word.set(j, word | 0x04000000)
+	i_d.set(j, d)
+	v_def_at.set(d - FIRST_V, j)
+	i_how.set(i, IS_GONE)
+	i_d.set(i, -1)
+	i_n.set(i, -1)
+	var k = 0
+	while k < loads.length; k += 5 {
+		if loads.at(k + 3) == n {
+			loads.set(k + 3, d)
+			loads.set(k, loads.at(k) | 0x04000000)
+		}
+	}
+	return true
+}
+
 func tidy_code = () {
 	loads.cut(0)
 	facts.cut(0)
 	block += 1
+	straight_from = 0
 	sh_at.fill_to(64)
 	sh_block.fill_to(64)
 	sh_version.fill_to(64)
@@ -196,6 +229,7 @@ func tidy_code = () {
 			loads.cut(0)
 			facts.cut(0)
 			block += 1
+			straight_from = i
 		}
 		const is_move = (how & IS_MOVE) != 0
 		var n = i_n.at(i)
@@ -234,6 +268,9 @@ func tidy_code = () {
 		}
 		if is_move {
 			forget_loads_of(d)
+			if load_float(i, n, d) {
+				continue
+			}
 			if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && n >= FIRST_V {
 				if stays_for(n, i, d) {
 					v_same.set(d - FIRST_V, n)
@@ -282,7 +319,7 @@ func tidy_code = () {
 		if m >= 0 && n >= 0 {
 			tidy_two(i)
 		}
-		if how == D_DEF && d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && i_how.at(i) == D_DEF && i_n.at(i) >= 0 {
+		if (how & (IS_ITEM - 1)) == D_DEF && d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && i_how.at(i) == how && i_n.at(i) >= 0 {
 			share(i)
 		}
 	}
@@ -389,8 +426,8 @@ func forget_loads_of = (int reg) {
 	if loads.length == 0 || reg < FIRST_V || v_defs.at(reg - FIRST_V) == 1 {
 		return
 	}
-	var i = loads.length - 4
-	while i >= 0; i -= 4 {
+	var i = loads.length - 5
+	while i >= 0; i -= 5 {
 		if loads.at(i + 1) == reg || loads.at(i + 2) == reg || loads.at(i + 3) == reg {
 			drop_load(i)
 		}
@@ -398,11 +435,12 @@ func forget_loads_of = (int reg) {
 }
 
 func drop_load = (int i) {
-	const last = loads.length - 4
+	const last = loads.length - 5
 	loads.set(i, loads.at(last))
 	loads.set(i + 1, loads.at(last + 1))
 	loads.set(i + 2, loads.at(last + 2))
 	loads.set(i + 3, loads.at(last + 3))
+	loads.set(i + 4, loads.at(last + 4))
 	loads.cut(last)
 }
 
@@ -418,14 +456,15 @@ func know_load = (int i) {
 	const is_plain = m < 0
 	if (how & D_DEF) != 0 {
 		var k = 0
-		while k < loads.length; k += 4 {
-			if loads.at(k) == word && loads.at(k + 1) == n && loads.at(k + 2) == m && is_float_reg(d) == is_float_reg(loads.at(k + 3)) {
+		while k < loads.length; k += 5 {
+			if ((loads.at(k) ^ word) & 0xFBFFFFFF) == 0 && loads.at(k + 1) == n && loads.at(k + 2) == m && (is_float_reg(d) == is_float_reg(loads.at(k + 3)) || size_shift(word) == 3) {
 				const known = loads.at(k + 3)
 				i_word.set(i, 0)
 				i_how.set(i, D_DEF | IS_MOVE)
 				i_n.set(i, known)
 				i_m.set(i, -1)
 				forget_loads_of(d)
+				v_uses.set(known - FIRST_V, v_uses.at(known - FIRST_V) + 1)
 				if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 {
 					v_same.set(d - FIRST_V, known)
 					if v_use_at.at(d - FIRST_V) > v_use_at.at(known - FIRST_V) {
@@ -439,34 +478,35 @@ func know_load = (int i) {
 		if d < FIRST_V || v_defs.at(d - FIRST_V) != 1 || (n < FIRST_V && n != 31) || n == d {
 			return
 		}
-		add_load(word, n, m, d)
+		add_load(word, n, m, d, how & IS_HEAD)
 		return
 	}
 	// A store: what it may change isn't known any more.
 	const from = start_byte(word)
 	const size = 1 << size_shift(word)
-	var k = loads.length - 4
-	while k >= 0; k -= 4 {
+	var k = loads.length - 5
+	while k >= 0; k -= 5 {
 		const other = loads.at(k)
 		const apart = is_plain && loads.at(k + 2) < 0 && loads.at(k + 1) == n && (start_byte(other) + (1 << size_shift(other)) <= from || start_byte(other) >= from + size)
-		if !apart {
+		if !apart && ((i_how.at(i) & IS_ITEM) == 0 || loads.at(k + 4) == 0) {
 			drop_load(k)
 		}
 	}
 	if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && size == 8 && (n >= FIRST_V || n == 31) {
 		// (The same with the bit that makes it a load.)
-		add_load(word | 0x400000, n, m, d)
+		add_load(word | 0x400000, n, m, d, 0)
 	}
 }
 
-func add_load = (int word, int n, int m, int d) {
-	if loads.length >= 48 {
+func add_load = (int word, int n, int m, int d, int flag) {
+	if loads.length >= 80 {
 		drop_load(0)
 	}
 	loads.push(word)
 	loads.push(n)
 	loads.push(m)
 	loads.push(d)
+	loads.push(flag)
 }
 
 const OP_AND = 0x8A000000
@@ -506,7 +546,7 @@ func tidy_two = (int i) {
 				i_m.set(i, -1)
 			}
 		}
-		case (word & 0xBFE00000) == 0x8B000000 && i_how.at(i) == D_DEF {
+		case (word & 0xBFE00000) == 0x8B000000 && (i_how.at(i) & (IS_ITEM - 1)) == D_DEF {
 			const shift = (word >> 10) & 63
 			var by = if shift < 32 && value > -65536 && value < 65536 -> value << shift else -> 1 << 40
 			if by == 0 {
@@ -571,7 +611,7 @@ func try_join = (int i, int op, int n, int m, out bool) {
 		return false
 	}
 	const j = v_def_at.at(m - FIRST_V)
-	if j >= i || i_how.at(j) != D_DEF || i_n.at(j) < FIRST_V || !is_same_at(i_n.at(j), j, i) {
+	if j >= i || (i_how.at(j) & (IS_ITEM - 1)) != D_DEF || i_n.at(j) < FIRST_V || !is_same_at(i_n.at(j), j, i) {
 		return false
 	}
 	const made = i_word.at(j) & 0xFFFFFFFF

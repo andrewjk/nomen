@@ -556,6 +556,7 @@ func gen_index = (int n, int type_) {
 	pop_value()
 	const reg = take_temp()
 	add_scaled(reg, base, index, size)
+	mark_item(type_)
 	const made = push_value(S_MEM, reg, 0, 1)
 }
 
@@ -567,14 +568,25 @@ func gen_safe_index = (int n, int type_, int tok) {
 	const base = reg_of(i)
 	const reg = take_temp()
 	load_word(reg, base, s_off.at(i) + 8)
+	mark_last(IS_HEAD)
 	compare(index, reg)
 	jump_if(HS, fail_label(FAIL_INDEX, 0, tok))
-	load_word(X16, base, s_off.at(i))
+	const data = new_reg(false)
+	load_word(data, base, s_off.at(i))
+	mark_last(IS_HEAD)
 	pop_value()
 	pop_value()
 	const at = take_temp()
-	add_scaled(at, X16, index, size_of(type_))
+	add_scaled(at, data, index, size_of(type_))
+	mark_item(type_)
 	const made = push_value(S_MEM, at, 0, 1)
+}
+
+/** After working out where an item is: say if it is one number, so that storing it can't change a list's length. **/
+inline func mark_item = (int type_) {
+	if type_ < FIRST_MADE && is_scalar(type_) {
+		mark_last(IS_ITEM)
+	}
 }
 
 /** `to = base + index * size`. **/
@@ -1697,6 +1709,20 @@ func is_in_range = (int n, out bool) {
 	return is_length(length)
 }
 
+/** Whether a field says how many items something has, or where they are. **/
+func is_head = (int n, out bool) {
+	const field = n_d.at(n)
+	if field < 0 {
+		return true
+	}
+	const type_ = n_type.at(n_a.at(n))
+	if ty_kind.at(type_) != TK_STRUCT || (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 {
+		return false
+	}
+	const name = f_name.at(field)
+	return name == K_length || name == K_data || name == K_cap
+}
+
 /** Whether a value is a length: those of the library are never below zero. **/
 func is_length = (int n, out bool) {
 	if n_kind.at(n) != N_FIELD {
@@ -1810,6 +1836,9 @@ func gen = (int n) {
 		case N_FIELD, N_INDEX {
 			gen_place(n)
 			load_top(type_)
+			if n_kind.at(n) == N_FIELD && is_head(n) {
+				mark_last(IS_HEAD)
+			}
 		}
 		case N_NOT {
 			gen(n_a.at(n))

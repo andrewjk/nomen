@@ -28,6 +28,18 @@ const IS_GONE = 128
 pub const IS_RAW = 256
 /** A number: its two halves are where the word and the second word would be. **/
 pub const IS_NUMBER = 512
+/** Loads a length or where the items are, which storing an item doesn't change. **/
+pub const IS_HEAD = 1024
+/** Works out where an item is that is one number, or stores one there. **/
+pub const IS_ITEM = 2048
+
+/** Say more about the instruction that was added last. **/
+pub func mark_last = (int flag) {
+	const i = i_how.length - 1
+	if i >= 0 {
+		i_how.set(i, i_how.at(i) | flag)
+	}
+}
 
 var i_word = Vec()
 var i_how = Vec()

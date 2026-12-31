@@ -92,6 +92,8 @@ files.set(
 	read("Buffer").replace(
 		/(inline func (?:store|store_take|replace) = \([^)]*?), T val\)/g,
 		"$1, mv T val)",
+	).replace(/(internal func store_in_slab = \([^)]*?)\tT val,([^{]*\{)([\s\S]*?\n\t\})/, (_, before, after, body) =>
+		`${before}\tmv T val,${after}${body.replace(/\(slot, val\)/g, "(slot, mv val)")}`,
 	),
 );
 for (const [name, text] of files) fs.writeFileSync(path.join(to, `System/${name}.nm`), text);
@@ -100,10 +102,22 @@ for (const name of fs.readdirSync(path.join(to, "System"))) {
 	if (!name.endsWith(".nm")) continue;
 	const at = path.join(to, "System", name);
 	const text = fs.readFileSync(at, "utf8");
-	const next = text.replace(/= nomen_is_static_lit\(/g, "= fast_is_static(").replace(
+	const next = text.replace(/= nomen_is_static_lit\(/g, "= fast_is_static(").replace(/(self\.chunk_slot\(self\.length, slots\),\n\t*)value\n/, "$1mv value\n").replace(/dst\.push\(copied\)/g, "dst.push(mv copied)").replace(
 		/\.(store_take|replace|set)\(([^()]*|[^()]*\([^()]*\)), (value|key|priority|copied)\)/g,
 		(all, call, place, value) =>
 			name === "Buffer.nm" && call === "set" ? all : `.${call}(${place}, mv ${value})`,
 	);
-	if (next !== text) fs.writeFileSync(at, next);
+	// (`store` takes values that are only lent too, so there it depends on the function.)
+	let given = new Set();
+	const lines = next.split("\n").map((line) => {
+		if (/^\t(?:pub |internal |inline |final )*func /.test(line)) {
+			given = new Set([...line.matchAll(/\bmv [\w<>]+ (value|key|priority)\b/g)].map((m) => m[1]));
+		}
+		return line.replace(
+			/\.store\(([^()]*|[^()]*\([^()]*\)), (value|key|priority)\)/g,
+			(all, place, value) => (given.has(value) ? `.store(${place}, mv ${value})` : all),
+		);
+	});
+	const last = lines.join("\n");
+	if (last !== text) fs.writeFileSync(at, last);
 }
