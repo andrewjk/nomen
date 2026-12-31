@@ -1,0 +1,417 @@
+import System
+
+// Small loops with a number of turns that is known are written out, turn by turn (`--release` only).
+//
+// The counter is a plain number in each turn, so where things are is known too: what one turn stores the next one
+// needn't load, and what is stored again before anyone looks at it needn't be stored.
+
+const MOST_TURNS = 6
+const MOST_UNROLLED = 500
+
+/** For each place: how many branches go there. **/
+var un_goes = Vec()
+/** For each register: the first and the last instruction that has it, + 1. **/
+var un_first = Vec()
+var un_last = Vec()
+/** For each register: what it is in the turn that is being written. **/
+var un_reg = Vec()
+/** For each label: the same. **/
+var un_label = Vec()
+
+/** The loop that was found: its start, its first own instruction, where it counts, its end. **/
+var un_top = 0
+var un_body = 0
+var un_count = 0
+var un_end = 0
+var un_out = 0
+var un_by = 0
+var un_turns = 0
+var un_step = 0
+var un_start = 0
+
+func seen_at = (int reg, int i) {
+	if reg >= FIRST_V {
+		if un_first.at(reg - FIRST_V) == 0 {
+			un_first.set(reg - FIRST_V, i + 1)
+		}
+		un_last.set(reg - FIRST_V, i + 1)
+	}
+}
+
+/** The number that a register has at `at`, where only one way goes: gives whether that is known. **/
+func number_before = (int reg, int at, out bool) {
+	var i = at - 1
+	while i >= 0; i -= 1 {
+		if i_d.at(i) == reg && (i_how.at(i) & D_DEF) != 0 {
+			if (i_how.at(i) & IS_NUMBER) != 0 {
+				un_start = (i_more.at(i) << 32) | (i_word.at(i) & 0xFFFFFFFF)
+				return true
+			}
+			if (i_how.at(i) & IS_MOVE) != 0 && is_const_reg(i_n.at(i)) {
+				un_start = v_const.at(i_n.at(i) - FIRST_V)
+				return true
+			}
+			return false
+		}
+		if un_goes.at(i) > 0 {
+			return false
+		}
+	}
+	return false
+}
+
+func last_before = (int at, out int) {
+	var i = at - 1
+	while i > 0 && (i_how.at(i) & IS_GONE) != 0; i -= 1 {}
+	return i
+}
+
+/** Whether the start of a loop inside, whose counter is `reg`, depends on `by`. **/
+func starts_from = (int reg, int at, int by, out bool) {
+	var i = at - 1
+	while i > un_top; i -= 1 {
+		if i_d.at(i) == reg && (i_how.at(i) & D_DEF) != 0 {
+			const from = i_n.at(i)
+			if from == by {
+				return true
+			}
+			const made = def_of(from)
+			return (i_how.at(i) & IS_MOVE) != 0 && made >= 0 && i_n.at(made) == by
+		}
+	}
+	return false
+}
+
+/** Whether the loop from `top_` to `end` can be written out. **/
+func can_unroll = (int top_, int end, out bool) {
+	const at = skip_gone(top_)
+	const branch = skip_gone(at + 1)
+	if branch >= end || un_goes.at(top_) != 1 || i_how.at(at) != 0 || (i_word.at(at) & 0xFFC0001F) != 0xF100001F || (i_how.at(branch) & IS_BRANCH) == 0 || (i_word.at(branch) & 0xFFFFFFFF) != 0x5400000A {
+		return false
+	}
+	const by = i_n.at(at)
+	const fix = fix_index(branch)
+	if by < FIRST_V || fix < 0 || lab_pos.at(fix_label.at(fix)) <= end {
+		return false
+	}
+	// It counts at the end.
+	var count_at = last_before(end)
+	if (i_how.at(count_at) & IS_MOVE) != 0 && i_d.at(count_at) == by {
+		const from = i_n.at(count_at)
+		count_at = last_before(count_at)
+		if i_d.at(count_at) != from {
+			return false
+		}
+	} else {
+		if i_d.at(count_at) != by {
+			return false
+		}
+	}
+	const word = i_word.at(count_at) & 0xFFFFFFFF
+	if (word & 0xFFC00000) != 0x91000000 || i_n.at(count_at) != by || i_how.at(count_at) != D_DEF || count_at <= branch {
+		return false
+	}
+	un_step = (word >> 10) & 4095
+	if un_step == 0 || !number_before(by, top_) {
+		return false
+	}
+	const most = (i_word.at(at) >> 10) & 4095
+	un_turns = 0
+	var value = un_start
+	while value < most && un_turns <= MOST_TURNS; value += un_step {
+		un_turns += 1
+	}
+	if un_turns > MOST_TURNS {
+		return false
+	}
+	un_top = top_
+	un_body = branch + 1
+	un_count = count_at
+	un_end = end
+	un_out = fix_label.at(fix)
+	un_by = by
+	// Nothing in it is a call, or gives the counter another value.
+	var size = 0
+	var i = un_body
+	while i < un_count; i += 1 {
+		const how = i_how.at(i)
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		if (how & (IS_CALL | IS_RAW | IS_END)) != 0 || (i_d.at(i) == by && (how & D_DEF) != 0) || (i_d.at(i) >= 0 && i_d.at(i) < 31 && (how & D_DEF) != 0) {
+			return false
+		}
+		size += 1
+	}
+	if size * un_turns > MOST_UNROLLED {
+		return false
+	}
+	// Nothing comes in from elsewhere, and loops inside are there to be written out too.
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const from = fix_at.at(f)
+		const to = lab_pos.at(fix_label.at(f))
+		const is_inside = from > top_ && from < end
+		if to > top_ && to <= end && !is_inside {
+			return false
+		}
+		if is_inside && to <= from {
+			const look = skip_gone(to)
+			if to <= top_ || !starts_from(i_n.at(look), to, by) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func now_reg = (int reg, out int) => if reg < FIRST_V -> reg else -> (if un_reg.at(reg - FIRST_V) != 0 -> un_reg.at(reg - FIRST_V) else -> reg)
+
+/** Write out one small loop: gives whether there was one. **/
+func unroll_one = (out bool) {
+	const count = i_word.length
+	un_goes.cut(0)
+	un_goes.fill_to(count + 1)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to >= 0 {
+			un_goes.set(to, un_goes.at(to) + 1)
+		}
+	}
+	// (Those around others come first, as they start first.)
+	var found = -1
+	var start = count
+	f = 0
+	while f < fix_at.length; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to >= 0 && to <= fix_at.at(f) && to < start && is_jump(fix_at.at(f)) && can_unroll(to, fix_at.at(f)) {
+			found = f
+			start = to
+		}
+	}
+	if found < 0 || !can_unroll(start, fix_at.at(found)) {
+		return false
+	}
+	const regs = v_float.length
+	un_first.cut(0)
+	un_first.fill_to(regs)
+	un_last.cut(0)
+	un_last.fill_to(regs)
+	var i = 0
+	while i < count; i += 1 {
+		seen_at(i_d.at(i), i)
+		seen_at(i_n.at(i), i)
+		seen_at(i_m.at(i), i)
+		seen_at(i_a.at(i), i)
+	}
+	const labels = lab_pos.length
+	var new_refs = Vec()
+	up_new.cut(0)
+	up_fix_at.cut(0)
+	up_fix_label.cut(0)
+	var fix = 0
+	i = 0
+	while i < count {
+		up_new.push(up_word.length)
+		if i == un_top {
+			const first_fix = fix
+			var turn = 0
+			while turn < un_turns; turn += 1 {
+				write_turn(turn, first_fix, labels, ref new_refs)
+			}
+			const last = new_reg(false)
+			add_number(last, un_start + un_turns * un_step)
+			add_new(0, D_DEF | IS_MOVE, un_by, last, -1)
+			if skip_gone(un_end + 1) < lab_pos.at(un_out) {
+				add_new_branch(0x14000000, un_out)
+			}
+			while fix < fix_at.length && fix_at.at(fix) <= un_end; fix += 1 {}
+			i += 1
+			while i <= un_end; i += 1 {
+				up_new.push(up_word.length)
+			}
+			continue
+		}
+		if fix < fix_at.length && fix_at.at(fix) == i {
+			up_fix_at.push(up_word.length)
+			up_fix_label.push(fix_label.at(fix))
+			fix += 1
+		}
+		copy_ref(i, ref new_refs)
+		copy_one(i)
+		i += 1
+	}
+	up_new.push(up_word.length)
+	i = 0
+	while i < labels; i += 1 {
+		const at = lab_pos.at(i)
+		if at >= 0 {
+			lab_pos.set(i, up_new.at(at))
+		}
+	}
+	i = first_call
+	while i < call_at.length; i += 1 {
+		call_at.set(i, up_new.at(call_at.at(i)))
+	}
+	ref_at.cut(first_ref)
+	ref_kind.cut(first_ref)
+	ref_value.cut(first_ref)
+	i = 0
+	while i < new_refs.length; i += 3 {
+		ref_at.push(new_refs.at(i))
+		ref_kind.push(new_refs.at(i + 1))
+		ref_value.push(new_refs.at(i + 2))
+	}
+	copy_back(ref up_word, ref i_word)
+	copy_back(ref up_how, ref i_how)
+	copy_back(ref up_d, ref i_d)
+	copy_back(ref up_n, ref i_n)
+	copy_back(ref up_m, ref i_m)
+	copy_back(ref up_a, ref i_a)
+	copy_back(ref up_more, ref i_more)
+	copy_back(ref up_fix_at, ref fix_at)
+	copy_back(ref up_fix_label, ref fix_label)
+	return true
+}
+
+func add_number = (int reg, int value) {
+	add_new(value, D_DEF | IS_NUMBER, reg, -1, -1)
+	up_more.set(up_more.length - 1, value >> 32)
+}
+
+/** The address that an instruction makes goes with its copy. **/
+func copy_ref = (int i, ref Vec new_refs) {
+	if (i_how.at(i) & (IS_PAIR | IS_GONE)) != IS_PAIR {
+		return
+	}
+	const at = ref_of(i)
+	if at >= 0 {
+		new_refs.push(up_word.length)
+		new_refs.push(ref_kind.at(at))
+		new_refs.push(ref_value.at(at))
+	}
+}
+
+func write_turn = (int turn, int first_fix, int labels, ref Vec new_refs) {
+	// Registers that are only in the loop are others in each turn.
+	const regs = v_float.length
+	un_reg.cut(0)
+	un_reg.fill_to(regs)
+	var r = 0
+	while r < un_first.length; r += 1 {
+		if un_first.at(r) > un_body && un_last.at(r) <= un_count && r + FIRST_V != un_by {
+			const made = new_reg(v_float.at(r) != 0)
+			v_float.set(made - FIRST_V, v_float.at(r))
+			un_reg.set(r, made)
+		}
+	}
+	const by = new_reg(false)
+	add_number(by, un_start + turn * un_step)
+	add_new(0, D_DEF | IS_MOVE, un_by, by, -1)
+	un_reg.set(un_by - FIRST_V, by)
+	un_label.cut(0)
+	un_label.fill_to(labels)
+	var l = 0
+	while l < labels; l += 1 {
+		if lab_pos.at(l) > un_top && lab_pos.at(l) <= un_end {
+			const made = new_label()
+			un_label.set(l, made)
+		}
+	}
+	const from = up_word.length
+	var fix = first_fix
+	var starts = Vec()
+	var i = un_body
+	while i < un_count; i += 1 {
+		starts.push(up_word.length)
+		while fix < fix_at.length && fix_at.at(fix) < i; fix += 1 {}
+		if (i_how.at(i) & IS_GONE) != 0 {
+			continue
+		}
+		if fix < fix_at.length && fix_at.at(fix) == i {
+			const label = fix_label.at(fix)
+			const own = if label < labels && un_label.at(label) != 0 -> un_label.at(label) else -> label
+			up_fix_at.push(up_word.length)
+			up_fix_label.push(own)
+			lab_uses.set(own, 1)
+		}
+		copy_ref(i, ref new_refs)
+		up_word.push(i_word.at(i))
+		up_how.push(i_how.at(i))
+		up_d.push(now_reg(i_d.at(i)))
+		up_n.push(now_reg(i_n.at(i)))
+		up_m.push(now_reg(i_m.at(i)))
+		up_a.push(now_reg(i_a.at(i)))
+		up_more.push(i_more.at(i))
+	}
+	l = 0
+	while l < labels; l += 1 {
+		if un_label.at(l) != 0 {
+			const at = lab_pos.at(l)
+			lab_pos.set(un_label.at(l), if at >= un_count -> up_word.length else -> (if at < un_body -> from else -> starts.at(at - un_body)))
+		}
+	}
+}
+
+/** Leave out what is stored where something else is stored before anyone looks. **/
+func drop_stores = () {
+	var waits = Vec()
+	un_goes.cut(0)
+	un_goes.fill_to(i_word.length + 1)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to >= 0 {
+			un_goes.set(to, 1)
+		}
+	}
+	var i = 0
+	while i < i_word.length; i += 1 {
+		const how = i_how.at(i)
+		if un_goes.at(i) != 0 || (how & (IS_BRANCH | IS_CALL | IS_RAW | IS_END)) != 0 {
+			waits.cut(0)
+		}
+		if (how & (IS_GONE | IS_BRANCH | IS_CALL | IS_RAW | IS_END)) != 0 {
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		const is_memory = (how & (IS_MOVE | IS_NUMBER | IS_PAIR)) == 0 && ((word >> 25) & 5) == 4
+		if is_memory && !is_plain_reach(word) {
+			waits.cut(0)
+			continue
+		}
+		const is_store = is_memory && (how & D_DEF) == 0
+		var left = 0
+		var k = 0
+		while k < waits.length; k += 1 {
+			const j = waits.at(k)
+			var stays = true
+			if is_store {
+				if is_same_place(i, j) {
+					i_how.set(j, IS_GONE)
+					i_d.set(j, -1)
+					i_n.set(j, -1)
+					i_m.set(j, -1)
+					stays = false
+				}
+			} else {
+				if is_memory {
+					stays = are_apart(i, j)
+				}
+				const d = i_d.at(i)
+				if (how & D_DEF) != 0 && (i_n.at(j) == d || i_m.at(j) == d) {
+					stays = false
+				}
+			}
+			if stays {
+				waits.set(left, j)
+				left += 1
+			}
+		}
+		waits.cut(left)
+		if is_store && waits.length < 40 {
+			waits.push(i)
+		}
+	}
+}

@@ -97,6 +97,8 @@ func lift_all = () {
 			lp_end.set(to, fix_at.at(f))
 		}
 	}
+	// (A loop that ends in the middle of another stays as it is: no branch is at its end then.)
+	stretch_loops(ref lp_end)
 	up_any = false
 	up_loop = 0
 	// (Inner loops end first.)
@@ -781,6 +783,10 @@ func points_at = (int reg, out int) {
 func def_of = (int reg, out int) {
 	if reg < FIRST_V || v_defs.at(reg - FIRST_V) != 1 {
 		return -1
+	}
+	const known = v_def_at.at(reg - FIRST_V)
+	if known < i_word.length && i_d.at(known) == reg && (i_how.at(known) & D_DEF) != 0 {
+		return known
 	}
 	var i = 0
 	while i < i_word.length; i += 1 {

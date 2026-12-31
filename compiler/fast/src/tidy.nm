@@ -16,6 +16,35 @@ var v_uses = Vec()
 /** For each instruction: 1 if a branch goes there; for a loop, where it ends. **/
 var goes_here = Vec()
 
+/** Starts and ends of the loops that `stretch_loops` has seen, the nearest last. **/
+var st_from = Vec()
+var st_to = Vec()
+
+/** A loop goes on until the end of every loop that starts in it: the last branch back may be in the middle of one. **/
+func stretch_loops = (ref Vec ends) {
+	st_from.cut(0)
+	st_to.cut(0)
+	var i = ends.length - 1
+	while i >= 0; i -= 1 {
+		var end = ends.at(i)
+		if end < i || end == 0 {
+			continue
+		}
+		const own = end
+		while st_from.length > 0 && st_from.at(st_from.length - 1) <= end {
+			const other = st_to.at(st_to.length - 1)
+			end = if other > end -> other else -> end
+			st_from.cut(st_from.length - 1)
+			st_to.cut(st_to.length - 1)
+		}
+		if end != own {
+			ends.set(i, end)
+		}
+		st_from.push(i)
+		st_to.push(end)
+	}
+}
+
 func count_defs = () {
 	const count = i_word.length
 	const regs = v_float.length
@@ -38,17 +67,22 @@ func count_defs = () {
 	goes_here.cut(0)
 	goes_here.fill_to(count + 1)
 	var i = 0
+	var loops = 0
 	while i < fix_at.length; i += 1 {
 		const to = lab_pos.at(fix_label.at(i))
 		if to >= 0 {
 			const at = fix_at.at(i)
 			if to <= at && at > goes_here.at(to) {
 				goes_here.set(to, at)
+				loops += 1
 			}
 			if goes_here.at(to) == 0 {
 				goes_here.set(to, 1)
 			}
 		}
+	}
+	if loops > 1 {
+		stretch_loops(ref goes_here)
 	}
 	i = 0
 	while i < count; i += 1 {
@@ -334,6 +368,30 @@ func tidy_code = () {
 			block += 1
 			straight_from = i
 		}
+		if no_way_here && (how & (IS_GONE | IS_END)) == 0 {
+			// (Nothing gets here.)
+			if (how & IS_BRANCH) != 0 {
+				while fix_at.at(fix) != i; fix += 1 {}
+				fix += 1
+				if is_jump(i) && lab_pos.at(fix_label.at(fix - 1)) <= i {
+					// (It shows where a loop ends.)
+					continue
+				}
+				fix_at.set(fix - 1, -1)
+			}
+			if (how & IS_PAIR) != 0 {
+				drop_ref(i)
+			}
+			if (how & IS_CALL) != 0 {
+				drop_call(i)
+			}
+			i_how.set(i, IS_GONE)
+			i_d.set(i, -1)
+			i_n.set(i, -1)
+			i_m.set(i, -1)
+			i_a.set(i, -1)
+			continue
+		}
 		const is_move = (how & IS_MOVE) != 0
 		var n = i_n.at(i)
 		if n >= FIRST_V {
@@ -435,6 +493,9 @@ func tidy_code = () {
 			continue
 		}
 		forget_loads_of(d)
+		if how == D_DEF && is_const_reg(n) && work_out(i) {
+			continue
+		}
 		if m >= 0 && n >= 0 {
 			tidy_two(i)
 		}
@@ -530,6 +591,29 @@ func know_branch = (int i, int fix) {
 		return
 	}
 	const condition = word & 15
+	if (compares & 0xFFC0001F) == 0xF100001F && is_const_reg(i_n.at(j)) {
+		// Which way it goes is known.
+		const value = v_const.at(i_n.at(j) - FIRST_V)
+		const to = (compares >> 10) & 4095
+		const goes = match condition {
+			case 0 -> value == to
+			case 1 -> value != to
+			case 10 -> value >= to
+			case 11 -> value < to
+			case 12 -> value > to
+			case 13 -> value <= to
+			case _ -> false
+		}
+		if goes {
+			i_word.set(i, 0x14000000)
+			return
+		}
+		if condition < 2 || condition >= 10 {
+			i_how.set(i, IS_GONE)
+			fix_at.set(fix, -1)
+			return
+		}
+	}
 	var k = 0
 	while k < facts.length; k += 4 {
 		if facts.at(k) == i_word.at(j) && facts.at(k + 1) == i_n.at(j) && facts.at(k + 2) == i_m.at(j) && facts.at(k + 3) == condition {
@@ -676,7 +760,7 @@ func are_own = (int one, int other, out bool) {
 }
 
 func add_load = (int word, int n, int m, int d, int flag) {
-	if loads.length >= 80 {
+	if loads.length >= (if for_release -> 100 else -> 80) {
 		drop_load(0)
 	}
 	loads.push(word)
@@ -684,6 +768,55 @@ func add_load = (int word, int n, int m, int d, int flag) {
 	loads.push(m)
 	loads.push(d)
 	loads.push(flag)
+}
+
+/** An addition to a number that is known, or of a product that is: gives whether it is a number now. **/
+func work_out = (int i, out bool) {
+	const word = i_word.at(i) & 0xFFFFFFFF
+	const value = v_const.at(i_n.at(i) - FIRST_V)
+	const d = i_d.at(i)
+	if (word & 0xFFE08000) == 0x9B000000 && is_const_reg(i_m.at(i)) && i_a.at(i) >= FIRST_V {
+		const by = value * v_const.at(i_m.at(i) - FIRST_V)
+		if by >= 0 && by < 4096 {
+			i_word.set(i, 0x91000000 | (by << 10))
+			i_n.set(i, i_a.at(i))
+			i_m.set(i, -1)
+			i_a.set(i, -1)
+			if by == 0 {
+				be_move(i)
+			}
+		}
+		return false
+	}
+	const adds = (word & 0xFFC00000) == 0x91000000
+	if (!adds && (word & 0xFFC00000) != 0xD1000000) || d < FIRST_V || i_m.at(i) >= 0 {
+		return false
+	}
+	const more = (word >> 10) & 4095
+	const made = if adds -> value + more else -> value - more
+	i_word.set(i, made)
+	i_more.set(i, made >> 32)
+	i_how.set(i, D_DEF | IS_NUMBER)
+	i_n.set(i, -1)
+	if v_defs.at(d - FIRST_V) == 1 {
+		v_is_const.set(d - FIRST_V, 1)
+		v_const.set(d - FIRST_V, made)
+	}
+	return true
+}
+
+func drop_call = (int at) {
+	var left = first_call
+	var i = first_call
+	while i < call_at.length; i += 1 {
+		if call_at.at(i) != at {
+			call_at.set(left, call_at.at(i))
+			call_to.set(left, call_to.at(i))
+			left += 1
+		}
+	}
+	call_at.cut(left)
+	call_to.cut(left)
 }
 
 /** Whether the upper half of a register is surely zero at `at`, as what made it shows. **/
@@ -942,6 +1075,29 @@ func are_flags_read = (int from, out bool) {
 	return false
 }
 
+/** Leave the branches that are gone out of the list. **/
+func drop_fixes = () {
+	var f = 0
+	var kept_ = 0
+	while f < fix_at.length; f += 1 {
+		if fix_at.at(f) >= 0 {
+			fix_at.set(kept_, fix_at.at(f))
+			fix_label.set(kept_, fix_label.at(f))
+			kept_ += 1
+		}
+	}
+	fix_at.cut(kept_)
+	fix_label.cut(kept_)
+	f = 0
+	while f < lab_uses.length; f += 1 {
+		lab_uses.set(f, 0)
+	}
+	f = 0
+	while f < kept_; f += 1 {
+		lab_uses.set(fix_label.at(f), 1)
+	}
+}
+
 /** Leave out branches whose way is known, and those to other branches: gives whether anything changed. **/
 func thread_jumps = (out bool) {
 	const count = i_word.length
@@ -1064,25 +1220,6 @@ func thread_jumps = (out bool) {
 			i_n.set(before, -1)
 		}
 	}
-	// Without the ones that are gone.
-	var kept_ = 0
-	f = 0
-	while f < fix_at.length; f += 1 {
-		if fix_at.at(f) >= 0 {
-			fix_at.set(kept_, fix_at.at(f))
-			fix_label.set(kept_, fix_label.at(f))
-			kept_ += 1
-		}
-	}
-	fix_at.cut(kept_)
-	fix_label.cut(kept_)
-	f = 0
-	while f < lab_uses.length; f += 1 {
-		lab_uses.set(f, 0)
-	}
-	f = 0
-	while f < kept_; f += 1 {
-		lab_uses.set(fix_label.at(f), 1)
-	}
+	drop_fixes()
 	return changed
 }

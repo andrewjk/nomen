@@ -79,7 +79,6 @@ pub func start_code = () {
 	cold.cut(0)
 	spots.cut(0)
 	slot_list.cut(0)
-	has_copies = false
 	fix_at.cut(0)
 	fix_label.cut(0)
 	lab_pos.cut(0)
@@ -215,11 +214,16 @@ func scan_code = (int exit) {
 	loop_end.cut(0)
 	loop_end.fill_to(count + 1)
 	i = 0
+	var loops = 0
 	while i < fix_at.length; i += 1 {
 		const to = lab_pos.at(fix_label.at(i))
 		if to <= fix_at.at(i) && to >= 0 && loop_end.at(to) < fix_at.at(i) {
 			loop_end.set(to, fix_at.at(i))
+			loops += 1
 		}
+	}
+	if loops > 1 {
+		stretch_loops(ref loop_end)
 	}
 	lo_from.cut(0)
 	lo_to.cut(0)
@@ -321,8 +325,6 @@ func use_results = (int i) {
 	}
 }
 
-/** Whether other functions were put into this one. **/
-var has_copies = false
 var has_dropped = false
 
 func count_uses = () {
@@ -698,6 +700,23 @@ func goes_round = (out bool) {
 	return false
 }
 
+/** Registers that nothing uses any more needn't be kept for a loop. **/
+func drop_kept = () {
+	var left = 0
+	var k = 0
+	while k < kept_reg.length; k += 1 {
+		if v_count.at(kept_reg.at(k) - FIRST_V) > 0 {
+			kept_reg.set(left, kept_reg.at(k))
+			kept_from.set(left, kept_from.at(k))
+			kept_to.set(left, kept_to.at(k))
+			left += 1
+		}
+	}
+	kept_reg.cut(left)
+	kept_from.cut(left)
+	kept_to.cut(left)
+}
+
 func clean_up = () {
 	tidy_code()
 	drop_unused()
@@ -719,10 +738,19 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 	// (The rest is worth its time where the program spends its own.)
 	const is_hot = for_release || goes_round() || i_word.length < 30
 	// (What was put in here may have taken addresses, and only now it shows that they aren't needed.)
-	var is_changed = is_hot && has_copies && lift_slots(frame_size)
+	var is_changed = is_hot && some_stay && lift_slots(frame_size)
 	if is_hot && lift_refs() {
 		clean_up()
 		is_changed = false
+	}
+	if for_release && goes_round() {
+		var some = 0
+		while some < 12 && unroll_one(); some += 1 {
+			clean_up()
+		}
+		if some > 0 {
+			drop_stores()
+		}
 	}
 	give_early(exit)
 	if is_hot && narrow_code() {
@@ -732,6 +760,12 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 		clean_up()
 	}
 	lift_loops()
+	if for_release && goes_round() {
+		tidy_code()
+		drop_fixes()
+		drop_unused()
+		drop_kept()
+	}
 	scan_code(exit)
 	join_moves()
 	// What is made before a loop and used in it stays until its end.

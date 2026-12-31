@@ -112,8 +112,11 @@ func find_slots = (int size, out bool) {
 }
 
 /** Put what is only loaded and stored in registers: gives whether there was any. **/
+var some_stay = false
+
 func lift_slots = (int size, out bool) {
 	w_joined.cut(0)
+	some_stay = false
 	if size == 0 || size > MOST_FRAME || !find_slots(size) {
 		return false
 	}
@@ -123,6 +126,7 @@ func lift_slots = (int size, out bool) {
 	while w < w_count.length; w += 1 {
 		const count = w_count.at(w)
 		if count == 0 || w_stays.at(w) != 0 {
+			some_stay = some_stay || count != 0
 			w_reg.push(-1)
 			continue
 		}
