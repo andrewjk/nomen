@@ -683,16 +683,6 @@ relates to `Stringable.to_string`); whether it carries a cause chain
 (`source()` in Rust's terms); and whether `HttpError`, `FileError` etc. in
 `core/` should adopt it in the same change.
 
-## An `mv struct` with only plain fields has no copy
-
-`mv struct Item { var n = 0 }` owns nothing, so no `copy` is made for it, and because it
-is declared `mv`, `List<Item>.copy()` and `.to_array()` are errors that warn of a double
-free that can't happen. JSON can't decode an `Array<Item>` field either: it reads the
-elements into a list and calls `to_array()`, and the error points into `Json.nm`. Declaring
-it `struct Item` works, and so does a `List<Item>` field. Either give such a struct a
-byte copy (but not one that has to be finished), or have `json_decode_array` move the
-elements out of its list.
-
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 
 `is_headerless` drops the vtable word from non-owning nullable wrappers whose

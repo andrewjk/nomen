@@ -949,7 +949,10 @@ Console.write("\\{a.length} \\{b.length}")
 
 		test("List<class>.copy is rejected (would share instances)", () => {
 			const input = `
-mv struct Animal { var char letter }
+mv struct Animal {
+	var char letter
+	func #destroy = (self) { Console.write(self.letter) }
+}
 var List<Animal> l = List<Animal>()
 l.push(mv Animal('X'))
 var List<Animal> c = l.copy()

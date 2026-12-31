@@ -112,9 +112,10 @@ export function synthesize_copy_methods(status: CheckStatus): void {
  * through their own `copy`). Class fields, enum-with-data fields (their
  * stores transfer payload ownership), class/trait-carrying `List` elements,
  * and resource-releasing `#destroy`s cannot be deep-copied by synthesis —
- * the copy stays unwritten (mv/swap remains the escape hatch) — and a
+ * the copy stays unwritten (mv/swap remains the escape hatch). A plain
  * struct with nothing to deep-copy (no string, `List`, or nested-copyable
- * field) is already soundly byte-copyable, so it needs no method.
+ * field) is already soundly byte-copyable, so it needs no method; one
+ * declared `mv` gets it anyway (is_plain_struct).
  */
 export function struct_is_copyable(
 	struct: StructNode,
@@ -129,9 +130,39 @@ export function struct_is_copyable(
 	// inline field (illegal per B2's cycle detector, but the synthesis
 	// pre-pass runs BEFORE that detector) would otherwise recurse forever.
 	const seen = visited ?? new Set<string>();
+	if (struct.is_owning && !struct.is_synthetic && is_plain_struct(struct, status)) {
+		return struct_copy_ctor_args(struct) !== null;
+	}
 	if (struct_owns_resource(struct, status, seen)) return false;
 	if (!struct_needs_copy(struct, status, seen)) return false;
 	return struct_copy_ctor_args(struct) !== null;
+}
+
+/**
+ * Whether `struct` holds only plain values: numbers, payload-free enums, bitsets,
+ * and structs of those. Declared `mv`, it moves because of how it's declared, so
+ * only a `copy()` can duplicate it. One with a `#destroy` or finishers has an
+ * ending that must happen once (a file descriptor, a transaction), so it isn't
+ * plain. Stricter than `struct_owns_resource`, whose cycle guard answers "owns
+ * nothing" for a struct it is already inside.
+ */
+function is_plain_struct(struct: StructNode, status: CheckStatus, outer: string[] = []): boolean {
+	if (struct.is_class || struct.is_generic || outer.includes(struct.name)) return false;
+	// Its fields aren't known until its `#for`s expand.
+	if (struct.member_pragmas?.length) return false;
+	if (struct.functions.some((f) => f.name === "#destroy" || f.is_final)) return false;
+	return struct.fields.every(({ type, func_params }) => {
+		if (func_params || !type.name || type.name === "string" || type.type_args?.length) return false;
+		if (type.is_array || type.is_ref || type.is_view || type.is_nullable) return false;
+		if (type.storage_kind === "heap_array") return false;
+		const nested = status.structs.find((s) => s.name === type.name);
+		if (nested) {
+			return nested.is_simple_type || is_plain_struct(nested, status, [...outer, struct.name]);
+		}
+		const en = status.enums.find((e) => e.name === type.name);
+		if (en) return !en.has_associated_data && !en.is_owning;
+		return has_plain_copy(type.name, status);
+	});
 }
 
 /** Whether any field of `struct` actually needs the synthesized deep copy:
@@ -290,7 +321,7 @@ function field_copyable(type: Type, status: CheckStatus, visited?: Set<string>):
 	const nested_struct = status.structs.find((s) => s.name === type.name);
 	if (nested_struct) {
 		// A simple type (int/float/bool/char-sized) is a flat value.
-		if (nested_struct.is_simple_type) return true;
+		if (nested_struct.is_simple_type || is_plain_struct(nested_struct, status)) return true;
 		const seen = visited ?? new Set<string>();
 		if (seen.has(type.name)) return false;
 		seen.add(type.name);
@@ -318,7 +349,7 @@ function element_copyable(
 	if (elem_args) return elem_args.every((arg) => element_copyable(arg, status, visited));
 	const nested = status.structs.find((s) => s.name === type.name);
 	if (nested) {
-		if (nested.is_simple_type) return true;
+		if (nested.is_simple_type || is_plain_struct(nested, status)) return true;
 		if (nested.is_class) return false;
 		// A struct reached again through a container (`mv struct Value {
 		// mv items = List<Value>() }`) is the one being decided: its elements

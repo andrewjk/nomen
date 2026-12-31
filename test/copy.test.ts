@@ -13,7 +13,7 @@ import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import check_output from "./check_output.ts";
 import { output_batch } from "./output_batch";
-import parse_with_imports from "./parse_with_imports";
+import parse_with_imports, { parse_program } from "./parse_with_imports";
 
 describe("copy_blocking", () => {
 	const batch = output_batch("copy_blocking");
@@ -767,4 +767,195 @@ pub func main = () {
 			{ raw: true, arches: [arch], audit: true },
 		);
 	}
+});
+
+describe("mv structs with only plain fields", () => {
+	const batch = output_batch("mv_plain_copy");
+
+	batch.test(
+		"they copy, alone and in containers, and JSON decodes arrays of them",
+		`
+import System
+import System::Text
+
+mv struct Item {
+	var n = 0
+	var on = false
+}
+
+mv struct Point {
+	var int x
+	var float y
+}
+
+mv struct Outer {
+	mv Point p
+	mv item = Item()
+	var k = 0
+}
+
+mv struct Cell<T> {
+	mv T value
+}
+
+mv struct Order {
+	pub mv Array<Item> items = []
+	pub mv rows = List<Array<Item>>()
+	pub mv grid = StableList<Array<Item>>()
+	pub mv Array<Array<Item>> deep = []
+	pub mv list = List<Item>()
+	pub mv one = Item()
+}
+
+func twice<T: Copyable> = (T v, out List<T>) {
+	var l = List<T>()
+	l.push(v.copy())
+	l.push(v.copy())
+	return l
+}
+
+pub func main = () {
+	var a = Item()
+	a.n = 3
+	a.on = true
+	const b = a.copy()
+	a.n = 4
+	Console.write_line("\\{a.n} \\{b.n} \\{b.on}")
+	const p = Point(1, 2.5)
+	const q = p.copy()
+	Console.write_line("\\{q.x} \\{q.y} \\{p.x}")
+	var o = Outer(Point(7, 1.5))
+	o.item.n = 5
+	o.k = 2
+	const o2 = o.copy()
+	o.item.n = 6
+	Console.write_line("\\{o2.p.x} \\{o2.item.n} \\{o2.k}")
+	const c = Cell<int>(8)
+	const c2 = c.copy()
+	Console.write_line("\\{c.value + c2.value}")
+	var l = List<Point>()
+	l.push(Point(1, 0.5))
+	l.push(Point(2, 1.5))
+	const m = l.copy()
+	const arr = l.to_array()
+	const arr2 = arr.copy()
+	l.clear()
+	Console.write_line("\\{l.length} \\{m.length} \\{arr.length} \\{arr2.length}")
+	for i of arr2 {
+		Console.write_line("\\{i.x} \\{i.y}")
+	}
+	var mp = Map<string, Point>()
+	mp.set("k", Point(9, 9.5))
+	const mp2 = mp.copy()
+	Console.write_line("\\{mp2.length} \\{twice(p).length}")
+	var d = Order()
+	const text = "{\\"items\\":[{\\"n\\":1,\\"on\\":true},{\\"n\\":2}],\\"rows\\":[[{\\"n\\":3}],[]],\\"grid\\":[[{\\"n\\":4},{\\"on\\":true}]],\\"deep\\":[[],[{\\"n\\":5}]],\\"list\\":[{\\"n\\":6}],\\"one\\":{\\"n\\":7}}"
+	json_decode_into(text, ref d)
+	json_decode_into(text, ref d)
+	Console.write_line(json_encode(ref d))
+}
+`,
+		"mv_plain_copy",
+		[
+			"4 3 true",
+			"1 2.5 1",
+			"7 5 2",
+			"16",
+			"0 2 2 2",
+			"1 0.5",
+			"2 1.5",
+			"1 2",
+			'{"items":[{"n":1,"on":true},{"n":2,"on":false}],"rows":[[{"n":3,"on":false}],[]],"grid":[[{"n":4,"on":false},{"n":0,"on":true}]],"deep":[[],[{"n":5,"on":false}]],"list":[{"n":6,"on":false}],"one":{"n":7,"on":false}}',
+		].join("\n") + "\n",
+		{ raw: true, js: true, audit: true },
+	);
+
+	batch.test(
+		"a struct copies when it holds a plain struct, alone or in a list",
+		`
+import System
+enum Kind {
+	case a
+	case b
+}
+struct Point {
+	var int x
+	var int y
+}
+mv struct Item {
+	var Point p
+	var kind = Kind.a
+	var char c = 'z'
+}
+mv struct Mixed {
+	mv string s
+	var Point p
+	mv ps = List<Point>()
+	mv items = List<Item>()
+}
+pub func main = () {
+	var i = Item(Point(1, 2))
+	i.kind = Kind.b
+	const j = i.copy()
+	i.p.x = 9
+	Console.write_line("\\{j.p.x} \\{j.p.y} \\{j.kind == Kind.b} \\{j.c} \\{i.p.x}")
+	var m = Mixed("a", Point(3, 4))
+	m.ps.push(Point(5, 6))
+	m.items.push(mv i)
+	const n = m.copy()
+	m.p.y = 0
+	m.ps.clear()
+	m.items.clear()
+	Console.write("\\{n.s} \\{n.p.y} \\{m.ps.length}")
+	for p of n.ps {
+		Console.write(" \\{p.x}")
+	}
+	for k of n.items {
+		Console.write(" \\{k.p.x}")
+	}
+}
+`,
+		"mv_plain_nested",
+		"1 2 true z 9\na 4 0 5 9",
+		{ raw: true, js: true, audit: true },
+	);
+
+	// Copying one would end the same handle twice, or leave two values to finish.
+	test("one with a #destroy or a finisher has no copy", () => {
+		const errors = parse_program(`
+import System
+mv struct Handle {
+	var int fd
+	func #destroy = (self) {
+		Console.write_line("close \\{self.fd}")
+	}
+}
+mv struct Holder {
+	mv Handle h
+}
+mv struct Order {
+	var int id
+	final func commit = (self) {
+	}
+}
+pub func main = () {
+	const a = Handle(1)
+	const _b = a.copy()
+	const c = Holder(Handle(2))
+	const _d = c.copy()
+	const e = Order(3)
+	const _f = e.copy()
+	e.commit()
+	var l = List<Handle>()
+	l.push(Handle(4))
+	const _m = l.to_array()
+}
+`).errors.map((e) => e.message.split(" would ")[0]);
+		expect(errors).toEqual([
+			"Function not found: Handle.copy",
+			"Function not found: Holder.copy",
+			"Function not found: Order.copy",
+			"List<Handle>.to_array()",
+		]);
+	});
 });

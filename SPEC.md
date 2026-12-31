@@ -1892,6 +1892,10 @@ var c3 = c.copy()  // deep copy: c stays valid
 var c4 = c         // Error: cannot copy 'Config' by value — use 'mv' or .copy()
 ```
 
+An `mv struct` has a `copy()` when each of its fields can be copied. One whose
+fields are all plain values (`var int id`) has one too, unless it has a `#destroy`
+or a [finisher](#finishers-final-func): ending the same thing twice would be a bug.
+
 Construction, methods (`ref self` for mutation), and `#destroy` follow the usual
 struct rules.
 
