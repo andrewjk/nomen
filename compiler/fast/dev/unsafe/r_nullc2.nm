@@ -1,0 +1,4 @@
+import System
+pub func main = () { var int? x: x > 5 = null
+ x = 3
+ Console.write("\{x ?? 1}") }

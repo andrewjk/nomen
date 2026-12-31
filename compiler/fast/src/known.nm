@@ -522,6 +522,8 @@ pub func clear_known = () {
 	last_version = 1
 	shared_version = 0
 	raw_self = 0
+	nulled_place.cut(0)
+	nulled_version.cut(0)
 	is_doubted = false
 	env_name.cut(0)
 	env_node.cut(0)
@@ -722,6 +724,28 @@ pub func add_value = (int place, int version, int sum) {
 	va_sum.push(sum)
 	va_next.push(pl_value.at(place))
 	pl_value.set(place, va_version.length - 1)
+}
+
+/** Places that were given `null`, and how old that is. **/
+var nulled_place = Vec()
+var nulled_version = Vec()
+
+pub func put_null = (int place) {
+	forget_value(place)
+	nulled_place.push(place)
+	nulled_version.push(place_version(place))
+}
+
+/** Whether a place surely has no value now: then its rule says nothing. **/
+pub func is_null_now = (int place, out bool) {
+	const version = place_version(place)
+	var i = 0
+	while i < nulled_place.length; i += 1 {
+		if nulled_place.at(i) == place && nulled_version.at(i) == version {
+			return true
+		}
+	}
+	return false
 }
 
 /** A place has a new value. **/
