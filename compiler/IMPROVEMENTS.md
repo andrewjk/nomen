@@ -67,6 +67,10 @@ the original, so these are for later. "Kept" means the port does the same.
   most of an aarch64 build in both versions. Run them a function at a time: less
   memory, and several functions at once. The few that need the whole program
   (tail targets, calls to small functions) can come first or last.
+- **Known limit: the port can't build itself for aarch64** on a 16 GB machine. It is stopped at 7.8 GB, where the
+  TypeScript version finishes in 27 minutes with 6.8 GB. The passes above hold the whole program's text while its
+  tree is still in memory. It builds itself to C, and smaller programs build for aarch64 as before. Left for
+  `FAST_COMPILER_PLAN.md`, which replaces that code.
 - **Compiled patterns** made for one name (`OVERFLOW_BASE_<label>_`) are kept, up
   to 4,096 of them (88 MB). Search for the text instead.
 - **Sorting** (`ints.sort`, `strs.sort`, sorts with a comparison) is by
