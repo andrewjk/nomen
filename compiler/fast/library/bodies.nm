@@ -346,6 +346,32 @@
 		table[dir_index] = calloc(self.items.cap << dir_index, T_SIZE)
 	}
 
+== StableList destroy_tails
+	const table = self.chunks.data as ptr uint64
+	if self.chunks.data == 0 {
+		return
+	}
+	var c = 0
+	while c < self.chunks.cap; c += 1 {
+		const slab = table[c]
+		if slab != 0 {
+			const slots = self.items.cap << c
+			var filled = self.length - slots
+			if filled > slots {
+				filled = slots
+			}
+			var i = 0
+			while i < filled && !T_IS_PLAIN; i += 1 {
+				slot_drop(slab as ptr T, i)
+			}
+			free(slab)
+			table[c] = 0
+		}
+	}
+
+== Format float_printf
+	return fast_float_text(value, spec)
+
 == StableList load_tail
 	const c = asm_clz(self.items.cap as uint64) - asm_clz(i as uint64)
 	const slots = self.items.cap << c

@@ -15,6 +15,22 @@ func default_node = (int tok, int context, int type_, out int) {
 	return check_as(made, type_)
 }
 
+/** The value of a field without one: zeros, for an array of a certain length. **/
+func fixed_node = (int field, int context, out int) {
+	if field >= f_size.length || f_size.at(field) <= 0 || !is_array(f_type.at(field)) {
+		return -1
+	}
+	const was_cx = cx
+	const was_p = p
+	cx = context
+	p = f_size.at(field)
+	const value = node(N_ZEROS, p, parse_expression(), 0, 0)
+	const made = node(N_IN, p, value, context, 0)
+	cx = was_cx
+	p = was_p
+	return check_as(made, f_type.at(field))
+}
+
 var bound = Vec()
 
 /** Give each parameter of `inst` its argument. `object` is a method's own, or -1. **/
@@ -398,7 +414,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 		while i < ty_count.at(type_); i += 1 {
 			const field = ty_first.at(type_) + i
 			const value = fd_value.at(f_decl.at(field))
-			bound.push(if value >= 0 -> default_node(value, context, f_type.at(field)) else -> -1)
+			bound.push(if value >= 0 -> default_node(value, context, f_type.at(field)) else -> fixed_node(field, context))
 		}
 		n_a.set(n, args.length)
 		i = base
@@ -454,7 +470,8 @@ pub func check_make = (int n, int type_, int first, out int) {
 				}
 				bound.set(base + i, default_node(value, context, f_type.at(from + i)))
 			} else {
-				if !is_nullable(f_type.at(from + i)) {
+				bound.set(base + i, fixed_node(from + i, type_context(type_)))
+				if bound.at(base + i) < 0 && !is_nullable(f_type.at(from + i)) {
 					error_tok(n_tok.at(n), "'\{name_text(f_name.at(from + i))}' has no value")
 				}
 			}

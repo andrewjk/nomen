@@ -95,6 +95,8 @@ pub const N_IN = 55
 /** `a swap b`: the value of a, which gets b. **/
 pub const N_SWAP = 56
 pub const N_ASYNC = 57
+/** An array of n_a zeros. **/
+pub const N_ZEROS = 58
 
 pub var n_kind = Vec()
 pub var n_tok = Vec()
@@ -949,8 +951,11 @@ func parse_declaration = (out int) {
 		return node(N_UNPACK, at, first, parse_expression(), 0)
 	}
 	var type_ = 0
+	var size_at = -1
 	if !(at_kind(T_NAME) && (kind_of(p + 1) == T_SET || kind_of(p + 1) == T_COLON)) {
+		array_size = -1
 		type_ = parse_type()
+		size_at = array_size
 	}
 	const name_at_ = p
 	const name = parse_name()
@@ -970,6 +975,12 @@ func parse_declaration = (out int) {
 			note_in_memory(value_of(p))
 		}
 		value = parse_expression()
+	}
+	if value < 0 && size_at >= 0 && is_array(type_) {
+		const was_p = p
+		p = size_at
+		value = node(N_ZEROS, size_at, parse_expression(), 0, 0)
+		p = was_p
 	}
 	const made = node(N_DECL, name_at_, value, name, type_)
 	n_x.set(made, word)

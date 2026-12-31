@@ -91,6 +91,7 @@ func compile = (string path) {
 	rt_copy_text = runtime("fast_copy_text")
 	rt_panic = runtime("fast_panic")
 	rt_malloc = runtime("malloc")
+	rt_calloc = runtime("calloc")
 	rt_free = runtime("free")
 	rt_memcpy = runtime("memcpy")
 	rt_memset = runtime("memset")

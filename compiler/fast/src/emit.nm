@@ -484,7 +484,7 @@ func is_new = (int n, out bool) {
 				}
 			}
 		}
-		case N_INTERP, N_ARRAY, N_MV, N_SWAP, N_BINARY {
+		case N_INTERP, N_ARRAY, N_ZEROS, N_MV, N_SWAP, N_BINARY {
 			return true
 		}
 		case N_AS, N_IN, N_TRY {
@@ -594,7 +594,7 @@ func gen_place = (int n) {
 				case AS_KNOWN {
 					gen_addr(n_a.at(n))
 					const i = top()
-					s_off.set(i, s_off.at(i) + 8)
+					s_off.set(i, s_off.at(i) + after_null(n_type.at(n_a.at(n))))
 				}
 				case AS_INSIDE {
 					gen_kept(n_a.at(n))
@@ -743,6 +743,16 @@ func put = (int n, int dest, int off, bool own) {
 		case N_ARRAY {
 			put_array(n, dest, off)
 		}
+		case N_ZEROS {
+			gen(n_a.at(n))
+			store_word(reg_of(top()), reg_of(dest), s_off.at(dest) + off + 8)
+			spill_all()
+			move_to(top(), 0)
+			pop_value()
+			move_int(1, size_of(arg_of(type_, 0)))
+			write_call(rt_calloc)
+			store_word(0, reg_of(dest), s_off.at(dest) + off)
+		}
 		case N_LAMBDA {
 			const inst = push_inst(0, n, G_LAMBDA)
 			waiting.push(n)
@@ -874,8 +884,10 @@ func put_as = (int n, int dest, int off, bool own) {
 	const type_ = n_type.at(n)
 	match n_x.at(n) {
 		case AS_SOME {
-			put(inner, dest, off + 8, own)
-			put_word(1, dest, off)
+			put(inner, dest, off + after_null(type_), own)
+			if after_null(type_) > 0 {
+				put_word(1, dest, off)
+			}
 		}
 		case AS_OK, AS_FAIL {
 			const found = find_case(type_, if n_x.at(n) == AS_OK -> K_ok else -> K_fail)
@@ -2168,7 +2180,7 @@ func gen_else = (int n, int mode, int dest, int off, bool own, int end) {
 	if is_nullable(type_) {
 		give_payload(type_, mode, dest, off, own, was_new)
 	} else {
-		s_off.set(at, s_off.at(at) + 8)
+		s_off.set(at, s_off.at(at) + after_null(n_type.at(left)))
 		give_payload(type_, mode, dest, off, own, was_new)
 	}
 	jump(end)
@@ -2253,7 +2265,7 @@ func gen_pattern = (int n, int at, int type_, int no) {
 				load_word(reg, reg_of(at), off)
 				jump_if_zero(reg, no)
 				free_temp(reg)
-				off += 8
+				off += after_null(type_)
 			}
 			const found = n_d.at(n)
 			if s_kind.at(at) == S_MEM {
@@ -2344,7 +2356,7 @@ func gen_value_pattern = (int value, int at, int type_, int no) {
 		load_word(reg, reg_of(at), off)
 		jump_if_zero(reg, no)
 		free_temp(reg)
-		off += 8
+		off += after_null(type_)
 	}
 	if is_scalar(inner) {
 		if s_kind.at(at) == S_MEM {
@@ -3711,7 +3723,7 @@ func drop_value = (int type_, int a) {
 		case kind == TK_NULLABLE {
 			load_word(0, a, 0)
 			jump_if_zero(0, fn_exit)
-			drop_part(ty_a.at(type_), a, 8)
+			drop_part(ty_a.at(type_), a, after_null(type_))
 		}
 		case kind == TK_ENUM || kind == TK_NAMED {
 			lay_out(type_)
@@ -3849,7 +3861,7 @@ func copy_value = (int type_, int a, int b) {
 			load_word(X16, b, 0)
 			store_word(X16, a, 0)
 			jump_if_zero(X16, fn_exit)
-			copy_part(ty_a.at(type_), a, b, 8)
+			copy_part(ty_a.at(type_), a, b, after_null(type_))
 		}
 		case kind == TK_ENUM || kind == TK_NAMED {
 			lay_out(type_)
@@ -3924,6 +3936,12 @@ func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
 		case kind == TK_NULLABLE {
 			load_word(0, a, 0)
 			load_word(1, b, 0)
+			if after_null(type_) == 0 {
+				compare(0, ZR)
+				set_if(0, NE)
+				compare(1, ZR)
+				set_if(1, NE)
+			}
 			compare(0, 1)
 			jump_if(NE, no)
 			const both = new_label()
@@ -3931,7 +3949,7 @@ func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
 			move_int(0, 1)
 			jump(fn_exit)
 			meet(both)
-			compare_parts(ty_a.at(type_), a, 8, b, 8, no)
+			compare_parts(ty_a.at(type_), a, after_null(type_), b, after_null(type_), no)
 		}
 		case is_box(type_) {
 			load_word(a, a, 0)

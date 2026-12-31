@@ -66,6 +66,8 @@ pub var f_type = Vec()
 pub var f_offset = Vec()
 /** The declared field. **/
 pub var f_decl = Vec()
+/** Where the length of a field's array is, or 0 (or -1). **/
+pub var f_size = Vec()
 
 /** The cases of enums: a name, a number and its fields. **/
 pub var c_name = Vec()
@@ -285,6 +287,10 @@ pub func has_payload = (int type_, out bool) {
 
 pub func round_up = (int n, int to: to > 0, out int) => (n + to - 1) / to * to
 
+/** Where the value in a `T?` is, after the word that says whether there is one. A Box is never 0, so that
+an optional one needs no such word. **/
+pub func after_null = (int type_, out int) => if is_box(ty_a.at(type_)) -> 0 else -> 8
+
 pub func size_of = (int type_, out int) {
 	const had = ty_size.at(type_)
 	if had >= 0 {
@@ -301,7 +307,7 @@ pub func size_of = (int type_, out int) {
 			ty_align.set(type_, 8)
 		}
 		case kind == TK_NULLABLE {
-			ty_size.set(type_, 8 + round_up(size_of(ty_a.at(type_)), 8))
+			ty_size.set(type_, after_null(type_) + round_up(size_of(ty_a.at(type_)), 8))
 			ty_align.set(type_, 8)
 		}
 		case is_box(type_) {
@@ -459,6 +465,11 @@ func place_fields = (int type_, int from) {
 		ty_b_live.set(type_, at)
 		at += 1
 	}
+	if is_box(type_) || is_array(type_) {
+		ty_align.set(type_, 8)
+		ty_size.set(type_, if is_box(type_) -> 8 else -> 16)
+		return
+	}
 	ty_align.set(type_, align)
 	ty_size.set(type_, if align > 0 -> round_up(at, align) else -> at)
 }
@@ -487,7 +498,10 @@ func lay_out_struct = (int type_) {
 		var made = TY_NONE
 		if fd_type.at(from + i) >= 0 {
 			p = fd_type.at(from + i)
+			array_size = -1
 			made = parse_type()
+			f_size.fill_to(first + i + 1)
+			f_size.set(first + i, array_size)
 		} else {
 			made = type_of_value(fd_value.at(from + i))
 		}
@@ -855,6 +869,9 @@ func parse_type_name = (out int) {
 	return declared_type(decl, list)
 }
 
+/** The token of the length in the last array type read, or -1. **/
+pub var array_size = -1
+
 pub func parse_type = (out int) {
 	var made = parse_type_name()
 	while true {
@@ -868,6 +885,7 @@ pub func parse_type = (out int) {
 			// `T[]`, and `T[4]`, whose length only matters where it is made.
 			const end = value_of(p)
 			if end == p + 1 || kind_of(p + 1) == T_INT || kind_of(p + 1) == T_NAME {
+				array_size = if end == p + 1 -> -1 else -> p + 1
 				p = end + 1
 				made = array_of(made)
 				continue

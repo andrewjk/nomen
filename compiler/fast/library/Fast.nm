@@ -13,6 +13,15 @@ foreign func __udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, ou
 foreign func posix_spawn_file_actions_addinherit_np = (uint64 actions, int32 fd, out int)
 foreign func posix_spawn_file_actions_addchdir_np = (uint64 actions, string path, out int)
 
+foreign func snprintf = (uint64 to, int size, string spec, float value, out int32)
+
+internal func fast_float_text = (float value, string spec, out string) {
+	const count = snprintf(0, 0, spec, value) as int
+	const to = malloc(count + 1)
+	const _ = snprintf(to, count + 1, spec, value)
+	return asm_text(to, count)
+}
+
 internal func fast_malloc = (int bytes, out uint64) => malloc(bytes)
 internal func fast_realloc = (uint64 address, int bytes, out uint64) => realloc(address, bytes)
 internal func fast_memcpy = (uint64 dst, uint64 src, int bytes, out uint64) => memcpy(dst, src, bytes)
