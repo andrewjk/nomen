@@ -1610,7 +1610,26 @@ func text_node = (int n, string what, out int) {
 	// (A string made up here has its text in a token of its own.)
 	const from = text.length
 	text.push(34)
-	text.push_text(what)
+	var i = 0
+	while i < what.length; i += 1 {
+		const c = what.at_or_panic(i) as int
+		match c {
+			case 34, 92 {
+				text.push(92)
+				text.push(c)
+			}
+			case 10 {
+				text.push(92)
+				text.push(110)
+			}
+			case 0 {
+				text.push_text("\\x00")
+			}
+			case _ {
+				text.push(c)
+			}
+		}
+	}
 	text.push(34)
 	text.push(0)
 	toks.push(T_STR)
