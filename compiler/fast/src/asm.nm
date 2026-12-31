@@ -193,12 +193,24 @@ pub func move_int = (int to, int value) {
 		move_float(to, value)
 		return
 	}
+	put_ins(value, D_DEF | IS_NUMBER, to, -1, -1)
+	i_more.set(i_more.length - 1, value >> 32)
+}
+
+/** Write the instructions that make a number. **/
+pub func write_number = (int r, int value) {
 	if value >= 0 && value < 65536 {
-		put_ins(0xD2800000 | (value << 5), D_DEF, to, -1, -1)
+		code.push(0xD2800000 | (value << 5) | r)
 		return
 	}
 	if value < 0 && value >= -65536 {
-		put_ins(0x92800000 | (((value ^ -1) & 0xFFFF) << 5), D_DEF, to, -1, -1)
+		code.push(0x92800000 | (((value ^ -1) & 0xFFFF) << 5) | r)
+		return
+	}
+	const mask = mask_bits(value)
+	if mask >= 0 {
+		// orr r, xzr, #value
+		code.push(0xB20003E0 | mask | r)
 		return
 	}
 	var zeros = 0
@@ -218,12 +230,60 @@ pub func move_int = (int to, int value) {
 			continue
 		}
 		if is_first {
-			put_ins((if fill == 0 -> 0xD2800000 | (part << 5) else -> 0x92800000 | ((part ^ 0xFFFF) << 5)) | (i << 21), D_DEF, to, -1, -1)
+			code.push((if fill == 0 -> 0xD2800000 | (part << 5) else -> 0x92800000 | ((part ^ 0xFFFF) << 5)) | (i << 21) | r)
 			is_first = false
 		} else {
-			put_ins(0xF2800000 | (i << 21) | (part << 5), D_DEF | D_USE, to, -1, -1)
+			code.push(0xF2800000 | (i << 21) | (part << 5) | r)
 		}
 	}
+}
+
+/** A number as the bits that AND, ORR and EOR take it in, or -1 if they can't. **/
+pub func mask_bits = (int value, out int) {
+	if value == 0 || value == -1 {
+		return -1
+	}
+	var size = 64
+	while size > 2 {
+		const half = size >> 1
+		const low = (1 << half) - 1
+		if (value & low) != ((value >> half) & low) {
+			break
+		}
+		size = half
+	}
+	const all = if size == 64 -> -1 else -> (1 << size) - 1
+	const part = value & all
+	// How many ones there are at the bottom, and at the top.
+	var bottom = 0
+	while bottom < size && ((part >> bottom) & 1) == 1; bottom += 1 {}
+	var turn = 0
+	var ones = 0
+	if bottom > 0 {
+		var top_ = 0
+		while top_ < size && ((part >> (size - 1 - top_)) & 1) == 1; top_ += 1 {}
+		ones = bottom + top_
+		turn = top_
+		var i = bottom
+		while i < size - top_; i += 1 {
+			if ((part >> i) & 1) == 1 {
+				return -1
+			}
+		}
+	} else {
+		var from = 0
+		while from < size && ((part >> from) & 1) == 0; from += 1 {}
+		while from + ones < size && ((part >> (from + ones)) & 1) == 1; ones += 1 {}
+		var i = from + ones
+		while i < size; i += 1 {
+			if ((part >> i) & 1) == 1 {
+				return -1
+			}
+		}
+		turn = size - from
+	}
+	const sizes = if size == 64 -> 0 else -> 63 & ((2 * size - 1) ^ -1)
+	return (if size == 64 -> 1 << 22 else -> 0) | ((turn & (size - 1)) << 16) | ((sizes | (ones - 1)) << 10)
 }
 
 /** `to = from + value`; either can be SP. **/

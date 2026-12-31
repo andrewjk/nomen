@@ -591,7 +591,9 @@ func close_function = (int inst) {
 pub func write_function = (int inst) {
 	write_cold()
 	fi_code.set(inst, finish_code(fn_exit, frame_most, fn_calls))
-	set_state(inst, IR_DONE)
+	if state_of(inst) != IR_KEPT {
+		set_state(inst, IR_DONE)
+	}
 	fi_queued.set(inst, 1)
 }
 

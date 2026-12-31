@@ -9,8 +9,10 @@ var v_def_at = Vec()
 var v_use_at = Vec()
 /** Another register with the same value, or 0. **/
 var v_same = Vec()
-/** The number that it is, + 1, or 0. **/
-var v_const = Vec()
+/** The number that it is, if v_is_const. **/
+var v_const = Wide()
+var v_is_const = Vec()
+var v_uses = Vec()
 /** For each instruction: 1 if a branch goes there; for a loop, where it ends. **/
 var goes_here = Vec()
 
@@ -22,11 +24,15 @@ func count_defs = () {
 	v_use_at.cut(0)
 	v_same.cut(0)
 	v_const.cut(0)
+	v_is_const.cut(0)
+	v_uses.cut(0)
 	v_defs.fill_to(regs)
 	v_def_at.fill_to(regs)
 	v_use_at.fill_to(regs)
 	v_same.fill_to(regs)
 	v_const.fill_to(regs)
+	v_is_const.fill_to(regs)
+	v_uses.fill_to(regs)
 	goes_here.cut(0)
 	goes_here.fill_to(count + 1)
 	var i = 0
@@ -52,19 +58,23 @@ func count_defs = () {
 			}
 			if (i_how.at(i) & D_USE) != 0 {
 				v_use_at.set(d, i)
+				v_uses.set(d, v_uses.at(d) + 1)
 			}
 		}
 		const n = i_n.at(i) - FIRST_V
 		if n >= 0 {
 			v_use_at.set(n, i)
+			v_uses.set(n, v_uses.at(n) + 1)
 		}
 		const m = i_m.at(i) - FIRST_V
 		if m >= 0 {
 			v_use_at.set(m, i)
+			v_uses.set(m, v_uses.at(m) + 1)
 		}
 		const a = i_a.at(i) - FIRST_V
 		if a >= 0 {
 			v_use_at.set(a, i)
+			v_uses.set(a, v_uses.at(a) + 1)
 		}
 	}
 }
@@ -124,7 +134,7 @@ func is_same_at = (int reg, int from, int to, out bool) {
 
 inline func resolve = (int reg, out int) => if reg >= FIRST_V && v_same.at(reg - FIRST_V) != 0 -> v_same.at(reg - FIRST_V) else -> reg
 
-inline func const_of = (int reg, out int) => if reg >= FIRST_V -> v_const.at(reg - FIRST_V) - 1 else -> -1
+inline func is_const_reg = (int reg, out bool) => reg >= FIRST_V && v_is_const.at(reg - FIRST_V) != 0
 
 /** How many bytes a load or store works on, as a power of two. **/
 func size_shift = (int word, out int) => if (word & 0x04800000) == 0x04800000 -> 4 else -> (word >> 30) & 3
@@ -168,11 +178,15 @@ func join_address = (int i) {
 }
 
 func tidy_code = () {
+	loads.cut(0)
 	count_defs()
 	const count = i_word.length
 	var i = 0
 	while i < count; i += 1 {
 		const how = i_how.at(i)
+		if goes_here.at(i) > 0 {
+			loads.cut(0)
+		}
 		const is_move = (how & IS_MOVE) != 0
 		var n = i_n.at(i)
 		if n >= FIRST_V {
@@ -205,10 +219,12 @@ func tidy_code = () {
 			}
 		}
 		if is_move {
+			forget_loads_of(d)
 			if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && n >= FIRST_V {
 				if stays_for(n, i, d) {
 					v_same.set(d - FIRST_V, n)
-					if v_defs.at(n - FIRST_V) == 1 {
+					if v_is_const.at(n - FIRST_V) != 0 {
+						v_is_const.set(d - FIRST_V, 1)
 						v_const.set(d - FIRST_V, v_const.at(n - FIRST_V))
 					}
 					if v_use_at.at(d - FIRST_V) > v_use_at.at(n - FIRST_V) {
@@ -218,44 +234,448 @@ func tidy_code = () {
 			}
 			continue
 		}
+		if (how & IS_NUMBER) != 0 {
+			if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 {
+				v_is_const.set(d - FIRST_V, 1)
+				v_const.set(d - FIRST_V, (i_more.at(i) << 32) | (i_word.at(i) & 0xFFFFFFFF))
+			}
+			forget_loads_of(d)
+			continue
+		}
+		if (how & (IS_CALL | IS_RAW)) != 0 {
+			loads.cut(0)
+		}
+		if (how & (IS_BRANCH | IS_PAIR | IS_CALL)) != 0 {
+			continue
+		}
 		const word = i_word.at(i)
-		if (word & 0x3B000000) == 0x39000000 && n >= 0 && m < 0 && (how & (IS_BRANCH | IS_PAIR | IS_CALL)) == 0 {
-			join_address(i)
-			continue
-		}
-		if (word & 0xFFE00000) == 0xD2800000 && how == D_DEF && d >= FIRST_V {
-			if v_defs.at(d - FIRST_V) == 1 {
-				v_const.set(d - FIRST_V, ((word >> 5) & 0xFFFF) + 1)
+		if ((word >> 25) & 5) == 4 {
+			if (word & 0x3B000000) == 0x39000000 && n >= 0 && m < 0 {
+				join_address(i)
+				know_load(i)
+			} else {
+				loads.cut(0)
 			}
 			continue
 		}
-		if m < FIRST_V || n == 31 {
-			continue
-		}
-		const value = const_of(m)
-		if value < 0 {
-			continue
-		}
-		switch {
-			case (word & 0xFFFFFFFF) == 0xEB00001F {
-				if value < 4096 {
-					i_word.set(i, 0xF100001F | (value << 10))
-					i_m.set(i, -1)
-				}
-			}
-			case (word & 0xBFE00000) == 0x8B000000 && how == D_DEF {
-				const by = value << ((word >> 10) & 63)
-				if by == 0 {
-					i_word.set(i, 0)
-					i_how.set(i, D_DEF | IS_MOVE)
-					i_m.set(i, -1)
-				}
-				if by > 0 && by < 4096 {
-					i_word.set(i, (if (word & 0x40000000) == 0 -> 0x91000000 else -> 0xD1000000) | (by << 10))
-					i_m.set(i, -1)
-				}
-			}
-			case _ {}
+		forget_loads_of(d)
+		if m >= 0 && n >= 0 {
+			tidy_two(i)
 		}
 	}
+}
+
+// ---- What is known to be in memory: for each load or store, its form, base, index and register
+
+var loads = Vec()
+
+func forget_loads_of = (int reg) {
+	if loads.length == 0 || reg < FIRST_V || v_defs.at(reg - FIRST_V) == 1 {
+		return
+	}
+	var i = loads.length - 4
+	while i >= 0; i -= 4 {
+		if loads.at(i + 1) == reg || loads.at(i + 2) == reg || loads.at(i + 3) == reg {
+			drop_load(i)
+		}
+	}
+}
+
+func drop_load = (int i) {
+	const last = loads.length - 4
+	loads.set(i, loads.at(last))
+	loads.set(i + 1, loads.at(last + 1))
+	loads.set(i + 2, loads.at(last + 2))
+	loads.set(i + 3, loads.at(last + 3))
+	loads.cut(last)
+}
+
+/** The bytes that a load or store with a fixed place is from. **/
+inline func start_byte = (int word, out int) => ((word >> 10) & 4095) << size_shift(word)
+
+func know_load = (int i) {
+	const how = i_how.at(i)
+	const word = i_word.at(i)
+	const n = i_n.at(i)
+	const m = i_m.at(i)
+	const d = i_d.at(i)
+	const is_plain = m < 0
+	if (how & D_DEF) != 0 {
+		var k = 0
+		while k < loads.length; k += 4 {
+			if loads.at(k) == word && loads.at(k + 1) == n && loads.at(k + 2) == m && is_float_reg(d) == is_float_reg(loads.at(k + 3)) {
+				const known = loads.at(k + 3)
+				i_word.set(i, 0)
+				i_how.set(i, D_DEF | IS_MOVE)
+				i_n.set(i, known)
+				i_m.set(i, -1)
+				forget_loads_of(d)
+				if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 {
+					v_same.set(d - FIRST_V, known)
+					if v_use_at.at(d - FIRST_V) > v_use_at.at(known - FIRST_V) {
+						v_use_at.set(known - FIRST_V, v_use_at.at(d - FIRST_V))
+					}
+				}
+				return
+			}
+		}
+		forget_loads_of(d)
+		if d < FIRST_V || v_defs.at(d - FIRST_V) != 1 || (n < FIRST_V && n != 31) || n == d {
+			return
+		}
+		add_load(word, n, m, d)
+		return
+	}
+	// A store: what it may change isn't known any more.
+	const from = start_byte(word)
+	const size = 1 << size_shift(word)
+	var k = loads.length - 4
+	while k >= 0; k -= 4 {
+		const other = loads.at(k)
+		const apart = is_plain && loads.at(k + 2) < 0 && loads.at(k + 1) == n && (start_byte(other) + (1 << size_shift(other)) <= from || start_byte(other) >= from + size)
+		if !apart {
+			drop_load(k)
+		}
+	}
+	if d >= FIRST_V && v_defs.at(d - FIRST_V) == 1 && size == 8 && (n >= FIRST_V || n == 31) {
+		// (The same with the bit that makes it a load.)
+		add_load(word | 0x400000, n, m, d)
+	}
+}
+
+func add_load = (int word, int n, int m, int d) {
+	if loads.length >= 48 {
+		drop_load(0)
+	}
+	loads.push(word)
+	loads.push(n)
+	loads.push(m)
+	loads.push(d)
+}
+
+const OP_AND = 0x8A000000
+const OP_ORR = 0xAA000000
+const OP_EOR = 0xCA000000
+
+/** An operation on two registers, where one may be a number, or the result of a shift or multiplication. **/
+func tidy_two = (int i) {
+	const word = i_word.at(i) & 0xFFFFFFFF
+	const op = word & 0xFFE0FC00
+	const is_plain = op == ADD || op == OP_AND || op == OP_ORR || op == OP_EOR || op == MUL
+	if is_plain && is_const_reg(i_n.at(i)) && !is_const_reg(i_m.at(i)) && i_m.at(i) != 31 {
+		const n = i_n.at(i)
+		i_n.set(i, i_m.at(i))
+		i_m.set(i, n)
+	}
+	const n = i_n.at(i)
+	const m = i_m.at(i)
+	if n == 31 || m < FIRST_V {
+		return
+	}
+	if !is_const_reg(m) {
+		if op == ADD || op == SUB || op == OP_AND || op == OP_ORR || op == OP_EOR {
+			join_shift(i, op, n, m)
+		}
+		return
+	}
+	const value = v_const.at(m - FIRST_V)
+	switch {
+		case word == 0xEB00001F {
+			if value >= 0 && value < 4096 {
+				i_word.set(i, 0xF100001F | (value << 10))
+				i_m.set(i, -1)
+			}
+			if value < 0 && value > -4096 {
+				i_word.set(i, 0xB100001F | ((0 - value) << 10))
+				i_m.set(i, -1)
+			}
+		}
+		case (word & 0xBFE00000) == 0x8B000000 && i_how.at(i) == D_DEF {
+			const shift = (word >> 10) & 63
+			var by = if shift < 32 && value > -65536 && value < 65536 -> value << shift else -> 1 << 40
+			if by == 0 {
+				be_move(i)
+				return
+			}
+			var takes = (word & 0x40000000) != 0
+			if by < 0 {
+				by = 0 - by
+				takes = !takes
+			}
+			if by < 4096 {
+				i_word.set(i, (if takes -> 0xD1000000 else -> 0x91000000) | (by << 10))
+				i_m.set(i, -1)
+			}
+		}
+		case op == MUL {
+			if value == 1 {
+				be_move(i)
+				return
+			}
+			if value > 1 && (value & (value - 1)) == 0 {
+				var by = 0
+				while (value >> by) != 1 && by < 63; by += 1 {}
+				i_word.set(i, 0xD3400000 | (((0 - by) & 63) << 16) | ((63 - by) << 10))
+				i_m.set(i, -1)
+			}
+		}
+		case op == OP_AND || op == OP_ORR || op == OP_EOR {
+			if value == -1 && op == OP_AND {
+				be_move(i)
+				return
+			}
+			const bits = mask_bits(value)
+			if bits >= 0 {
+				i_word.set(i, (if op == OP_AND -> 0x92000000 else -> (if op == OP_ORR -> 0xB2000000 else -> 0xD2000000)) | bits)
+				i_m.set(i, -1)
+			}
+		}
+		case _ {}
+	}
+}
+
+func be_move = (int i) {
+	i_word.set(i, 0)
+	i_how.set(i, D_DEF | IS_MOVE)
+	i_m.set(i, -1)
+}
+
+/** `a + (b << 3)` and `a + b * c` in one. **/
+func join_shift = (int i, int op, int n, int m) {
+	if try_join(i, op, n, m) {
+		return
+	}
+	if op != SUB && n >= FIRST_V && !is_const_reg(n) {
+		const done = try_join(i, op, m, n)
+	}
+}
+
+func try_join = (int i, int op, int n, int m, out bool) {
+	if v_defs.at(m - FIRST_V) != 1 || v_uses.at(m - FIRST_V) != 1 {
+		return false
+	}
+	const j = v_def_at.at(m - FIRST_V)
+	if j >= i || i_how.at(j) != D_DEF || i_n.at(j) < FIRST_V || !is_same_at(i_n.at(j), j, i) {
+		return false
+	}
+	const made = i_word.at(j) & 0xFFFFFFFF
+	if (made & 0xFFC00000) == 0xD3400000 {
+		const ends = (made >> 10) & 63
+		const by = 63 - ends
+		if by > 0 && ((made >> 16) & 63) == ((0 - by) & 63) {
+			i_word.set(i, op | (by << 10))
+			i_n.set(i, n)
+			i_m.set(i, i_n.at(j))
+			return true
+		}
+		if ends == 63 && ((made >> 16) & 63) > 0 {
+			// lsr
+			i_word.set(i, op | 0x400000 | (((made >> 16) & 63) << 10))
+			i_n.set(i, n)
+			i_m.set(i, i_n.at(j))
+			return true
+		}
+		return false
+	}
+	if (made & 0xFFE0FC00) == MUL && (op == ADD || op == SUB) && i_m.at(j) >= FIRST_V && is_same_at(i_m.at(j), j, i) {
+		i_word.set(i, if op == ADD -> 0x9B000000 else -> 0x9B008000)
+		i_n.set(i, i_n.at(j))
+		i_m.set(i, i_m.at(j))
+		i_a.set(i, n)
+		return true
+	}
+	return false
+}
+
+// ---- Branches
+
+/** How many branches go to each instruction. **/
+var goes_to = Vec()
+
+inline func skip_gone = (int from, out int) {
+	var i = from
+	while i < i_word.length && (i_how.at(i) & IS_GONE) != 0; i += 1 {}
+	return i
+}
+
+/** The instruction before `i` if it always comes right before it, or -1. **/
+func just_before = (int i, out int) {
+	var k = i
+	while k > 0 {
+		if goes_to.at(k) > 0 {
+			return -1
+		}
+		k -= 1
+		if (i_how.at(k) & IS_GONE) == 0 {
+			return k
+		}
+	}
+	return -1
+}
+
+inline func is_jump = (int i, out bool) => (i_how.at(i) & (IS_BRANCH | IS_GONE)) == IS_BRANCH && (i_word.at(i) & 0x7C000000) == 0x14000000
+
+/** 1 for `cbz`, 2 for `cbnz`, or 0. **/
+inline func zero_kind = (int i, out int) {
+	if (i_how.at(i) & (IS_BRANCH | IS_GONE)) != IS_BRANCH {
+		return 0
+	}
+	const top_ = i_word.at(i) & 0xFF000000
+	return if top_ == 0xB4000000 -> 1 else -> (if top_ == 0xB5000000 -> 2 else -> 0)
+}
+
+func aim = (int fix, int label) {
+	const from = lab_pos.at(fix_label.at(fix))
+	goes_to.set(from, goes_to.at(from) - 1)
+	fix_label.set(fix, label)
+	const to = lab_pos.at(label)
+	goes_to.set(to, goes_to.at(to) + 1)
+}
+
+func drop_branch = (int i) {
+	const fix = i_more.at(i)
+	const to = lab_pos.at(fix_label.at(fix))
+	goes_to.set(to, goes_to.at(to) - 1)
+	i_how.set(i, IS_GONE)
+	i_d.set(i, -1)
+	fix_at.set(fix, -1)
+}
+
+/** Whether an instruction looks at the flags. **/
+func reads_flags = (int i, out bool) {
+	if i >= i_word.length {
+		return false
+	}
+	const word = i_word.at(i) & 0xFFFFFFFF
+	return ((i_how.at(i) & IS_BRANCH) != 0 && (word & 0xFF000000) == 0x54000000) || (word & 0xFFE00000) == 0x9A800000 || (word & 0xFFE00000) == 0xFA400000
+}
+
+/** Leave out branches whose way is known, and those to other branches: gives whether anything changed. **/
+func thread_jumps = (out bool) {
+	const count = i_word.length
+	if fix_at.length == 0 {
+		return false
+	}
+	goes_to.cut(0)
+	goes_to.fill_to(count + 1)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		goes_to.set(to, goes_to.at(to) + 1)
+		i_more.set(fix_at.at(f), f)
+	}
+	var changed = false
+	f = 0
+	while f < fix_at.length; f += 1 {
+		const i = fix_at.at(f)
+		if i < 0 {
+			continue
+		}
+		var tries = 0
+		while tries < 4; tries += 1 {
+			const q = skip_gone(lab_pos.at(fix_label.at(f)))
+			if q >= count || q == i {
+				break
+			}
+			if is_jump(q) {
+				aim(f, fix_label.at(i_more.at(q)))
+				changed = true
+				continue
+			}
+			const kind = zero_kind(q)
+			if kind == 0 || !is_jump(i) {
+				break
+			}
+			const before = just_before(i)
+			if before < 0 || (i_how.at(before) & IS_NUMBER) == 0 || i_d.at(before) != i_d.at(q) {
+				break
+			}
+			const is_zero = i_word.at(before) == 0 && i_more.at(before) == 0
+			changed = true
+			if is_zero == (kind == 1) {
+				aim(f, fix_label.at(i_more.at(q)))
+			} else {
+				const label = new_label()
+				lab_pos.set(label, q + 1)
+				aim(f, label)
+			}
+		}
+		if is_jump(i) {
+			continue
+		}
+		// Over a jump to elsewhere: go there if the opposite is so.
+		const k = skip_gone(i + 1)
+		if k < count && is_jump(k) && goes_to.at(k) == 0 && skip_gone(k + 1) == skip_gone(lab_pos.at(fix_label.at(f))) {
+			aim(f, fix_label.at(i_more.at(k)))
+			drop_branch(k)
+			i_word.set(i, if (i_word.at(i) & 0x7E000000) == 0x54000000 -> i_word.at(i) ^ 1 else -> i_word.at(i) ^ 0x01000000)
+			changed = true
+		}
+	}
+	f = 0
+	while f < fix_at.length; f += 1 {
+		const i = fix_at.at(f)
+		if i < 0 {
+			continue
+		}
+		const before = just_before(i)
+		if before < 0 {
+			continue
+		}
+		const kind = zero_kind(i)
+		if kind > 0 && i_d.at(before) == i_d.at(i) && i_d.at(i) >= FIRST_V {
+			if (i_how.at(before) & IS_NUMBER) != 0 {
+				const is_zero = i_word.at(before) == 0 && i_more.at(before) == 0
+				changed = true
+				if is_zero == (kind == 1) {
+					i_word.set(i, 0x14000000)
+					i_how.set(i, IS_BRANCH)
+					i_d.set(i, -1)
+				} else {
+					drop_branch(i)
+				}
+				continue
+			}
+			if (i_word.at(before) & 0xFFFF0FE0) == 0x9A9F07E0 && i_how.at(before) == D_DEF && v_count.at(i_d.at(i) - FIRST_V) == 2 {
+				// cset, then a look at it.
+				const condition = ((i_word.at(before) >> 12) & 15) ^ 1
+				i_word.set(i, 0x54000000 | (if kind == 2 -> condition else -> condition ^ 1))
+				i_how.set(i, IS_BRANCH)
+				i_d.set(i, -1)
+				i_how.set(before, IS_GONE)
+				i_d.set(before, -1)
+				changed = true
+				continue
+			}
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		if (word == 0x54000000 || word == 0x54000001) && (i_word.at(before) & 0xFFFFFFFF) == 0xF100001F && i_how.at(before) == 0 && i_n.at(before) >= 0 && i_n.at(before) != 31 && !is_float_reg(i_n.at(before)) && !reads_flags(skip_gone(i + 1)) {
+			i_word.set(i, if word == 0x54000000 -> 0xB4000000 else -> 0xB5000000)
+			i_how.set(i, IS_BRANCH | D_USE)
+			i_d.set(i, i_n.at(before))
+			i_how.set(before, IS_GONE)
+			i_n.set(before, -1)
+		}
+	}
+	// Without the ones that are gone.
+	var kept_ = 0
+	f = 0
+	while f < fix_at.length; f += 1 {
+		if fix_at.at(f) >= 0 {
+			fix_at.set(kept_, fix_at.at(f))
+			fix_label.set(kept_, fix_label.at(f))
+			kept_ += 1
+		}
+	}
+	fix_at.cut(kept_)
+	fix_label.cut(kept_)
+	f = 0
+	while f < lab_uses.length; f += 1 {
+		lab_uses.set(f, 0)
+	}
+	f = 0
+	while f < kept_; f += 1 {
+		lab_uses.set(fix_label.at(f), 1)
+	}
+	return changed
 }

@@ -103,6 +103,12 @@ pub mv struct Wide {
 		self.length += 1
 	}
 
+	pub func fill_to = (ref self {}, int to) {
+		while self.length < to {
+			self.push(0)
+		}
+	}
+
 	pub func cut = (ref self {}, int to) {
 		self.length = to
 	}

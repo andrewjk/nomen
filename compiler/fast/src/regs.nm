@@ -26,6 +26,8 @@ pub const IS_END = 64
 const IS_GONE = 128
 /** It may work on registers that aren't given with it. **/
 pub const IS_RAW = 256
+/** A number: its two halves are where the word and the second word would be. **/
+pub const IS_NUMBER = 512
 
 var i_word = Vec()
 var i_how = Vec()
@@ -305,8 +307,35 @@ func use_results = (int i) {
 	}
 }
 
+var has_dropped = false
+
+func count_uses = () {
+	v_count.cut(0)
+	v_count.fill_to(v_float.length)
+	var i = 0
+	while i < i_word.length; i += 1 {
+		const d = i_d.at(i) - FIRST_V
+		if d >= 0 {
+			v_count.set(d, v_count.at(d) + 1)
+		}
+		const n = i_n.at(i) - FIRST_V
+		if n >= 0 {
+			v_count.set(n, v_count.at(n) + 1)
+		}
+		const m = i_m.at(i) - FIRST_V
+		if m >= 0 {
+			v_count.set(m, v_count.at(m) + 1)
+		}
+		const a = i_a.at(i) - FIRST_V
+		if a >= 0 {
+			v_count.set(a, v_count.at(a) + 1)
+		}
+	}
+}
+
 /** Leave out what makes a value that nothing uses. **/
 func drop_unused = () {
+	count_uses()
 	var i = i_word.length - 1
 	while i >= 0; i -= 1 {
 		const d = i_d.at(i)
@@ -320,6 +349,7 @@ func drop_unused = () {
 			continue
 		}
 		v_count.set(d - FIRST_V, 0)
+		has_dropped = true
 		unuse(i_n.at(i))
 		unuse(i_m.at(i))
 		unuse(i_a.at(i))
@@ -543,7 +573,7 @@ func take_spill = (out int) {
 }
 
 func cost_of = (int v, out int) {
-	const size = v_last.at(v) - v_first.at(v) + 4
+	const size = (v_last.at(v) - v_first.at(v) + 4) * (if v_is_const.at(v) != 0 && v_defs.at(v) == 1 -> 4 else -> 1)
 	return if size > 0 -> v_weight.at(v) * 256 / size else -> 0
 }
 
@@ -600,6 +630,9 @@ func reach_slot = (bool stores, int r, int slot) {
 	code.push(op | ((slot & 511) << 10) | (15 << 5) | (r & 31))
 }
 
+/** Whether a register is always the same number, which needn't be kept in the frame. **/
+func is_number_reg = (int reg, out bool) => reg >= FIRST_V && v_is_const.at(reg - FIRST_V) != 0 && v_defs.at(reg - FIRST_V) == 1
+
 /** The register that has `reg` for this instruction. **/
 func take_in = (int reg, int spare, out int) {
 	if reg < FIRST_V {
@@ -610,6 +643,10 @@ func take_in = (int reg, int spare, out int) {
 		return at
 	}
 	const r = if v_float.at(reg - FIRST_V) == 1 -> F0 + 29 + spare else -> 13 + spare
+	if is_number_reg(reg) {
+		write_number(r, v_const.at(reg - FIRST_V))
+		return r
+	}
 	reach_slot(false, r, -2 - at)
 	return r
 }
@@ -617,8 +654,11 @@ func take_in = (int reg, int spare, out int) {
 /** Give everything its register, and write the function: gives where it starts. **/
 pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 	tidy_code()
-	scan_code(exit)
 	drop_unused()
+	if thread_jumps() {
+		drop_unused()
+	}
+	scan_code(exit)
 	join_moves()
 	// What is made before a loop and used in it stays until its end.
 	var v = 0
@@ -730,6 +770,19 @@ func write_ins = (int i) {
 		write_move(d, i_n.at(i))
 		return
 	}
+	if (how & IS_NUMBER) != 0 {
+		const value = (i_more.at(i) << 32) | (i_word.at(i) & 0xFFFFFFFF)
+		const at = if d >= FIRST_V -> v_at.at(d - FIRST_V) else -> d
+		if at >= 0 {
+			write_number(at, value)
+			return
+		}
+		if !is_number_reg(d) {
+			write_number(14, value)
+			reach_slot(true, 14, -2 - at)
+		}
+		return
+	}
 	var word = i_word.at(i)
 	if i_n.at(i) >= 0 {
 		word = word | ((take_in(i_n.at(i), 0) & 31) << 5)
@@ -755,7 +808,11 @@ func write_ins = (int i) {
 				if i_m.at(i) >= FIRST_V {
 					r = 15
 				}
-				reach_slot(false, r, slot)
+				if is_number_reg(d) {
+					write_number(r, v_const.at(d - FIRST_V))
+				} else {
+					reach_slot(false, r, slot)
+				}
 			}
 		}
 	}
@@ -785,6 +842,21 @@ func write_ins = (int i) {
 }
 
 func write_move = (int to, int from) {
+	if is_number_reg(from) && v_at.at(from - FIRST_V) < 0 {
+		const at = if to >= FIRST_V -> v_at.at(to - FIRST_V) else -> to
+		if at < 0 {
+			write_number(14, v_const.at(from - FIRST_V))
+			reach_slot(true, 14, -2 - at)
+			return
+		}
+		if at < F0 {
+			write_number(at, v_const.at(from - FIRST_V))
+			return
+		}
+		write_number(14, v_const.at(from - FIRST_V))
+		code.push(0x9E670000 | (14 << 5) | (at & 31))
+		return
+	}
 	const a = if to >= FIRST_V -> v_at.at(to - FIRST_V) else -> to
 	const b = if from >= FIRST_V -> v_at.at(from - FIRST_V) else -> from
 	if a == b {
