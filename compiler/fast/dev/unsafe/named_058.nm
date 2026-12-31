@@ -1,0 +1,17 @@
+// a value nothing set: a loop with a way out that may not return
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (int n, out Month) {
+	while true {
+		if n > 3 {
+			break
+		}
+	}
+	if n > 9 {
+		return 3
+	}
+}
+
+pub func main = () {
+}

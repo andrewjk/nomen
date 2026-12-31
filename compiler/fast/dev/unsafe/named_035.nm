@@ -1,0 +1,10 @@
+// an unproved value is rejected: a field's default
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+struct P {
+	var Month m = 0
+}
+
+pub func main = () {
+}

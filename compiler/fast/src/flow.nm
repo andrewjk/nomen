@@ -1346,7 +1346,7 @@ func walk_spawn = (int n) {
 	var i = 0
 	while i < n_c.at(inner); i += 1 {
 		const arg = args.at(n_b.at(inner) + i)
-		const type_ = if by_value -> lists.at(list + 3 + i * 2) else -> p_type.at(params + i)
+		const type_ = if by_value -> bare(lists.at(list + 3 + i * 2)) else -> p_type.at(params + i)
 		const how = if by_value -> lists.at(list + 4 + i * 2) else -> p_how.at(params + i)
 		const along = how == BY_MOVE || how != BY_REF && (is_scalar(type_) && !owns(type_) || type_ == TY_STRING || type_ == TY_TEXT || is_new(arg) && owns(type_) || !owns(type_) && !has_view(type_))
 		if along {

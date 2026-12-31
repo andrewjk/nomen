@@ -1,0 +1,11 @@
+// declaring a named type: one declared wrongly, used as a field, is reported once
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+type Bad = int: self > 3 && self < 3
+struct S {
+	var Bad b
+}
+
+pub func main = () {
+}

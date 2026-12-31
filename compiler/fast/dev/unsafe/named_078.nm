@@ -1,0 +1,10 @@
+// an element of a named type: in a nested literal has to be proved
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = () {
+	const Array<Array<Month>> ms = [[1], [0]]
+}
+
+pub func main = () {
+}

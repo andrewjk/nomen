@@ -1,0 +1,12 @@
+// an unproved value is rejected: a function that would lose it
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func need = (Month m) {
+}
+func f = () {
+	const g = need
+}
+
+pub func main = () {
+}

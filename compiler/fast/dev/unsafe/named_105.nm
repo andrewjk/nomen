@@ -1,0 +1,9 @@
+// where a named type can't be used: a function type
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (func (Month) g) {
+}
+
+pub func main = () {
+}

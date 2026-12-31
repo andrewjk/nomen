@@ -130,6 +130,7 @@ pub func clear_nodes = () {
 	n_x.cut(0)
 	n_d.cut(0)
 	n_v.cut(0)
+	clear_ruled()
 }
 
 pub func node = (int kind, int tok, int a, int b, int c, out int) {
@@ -346,7 +347,9 @@ func parse_casts = (int from, out int) {
 	while at_word(K_as) {
 		const at = p
 		p += 1
-		left = node(N_CAST, at, left, 0, parse_type())
+		const to = parse_type()
+		check_not_named(at, to)
+		left = node(N_CAST, at, left, 0, bare(to))
 		left = parse_postfix(left)
 	}
 	return left
@@ -1169,6 +1172,9 @@ pub var skipped_raw = false
 func parse_statement = (out int) {
 	const at = p
 	if (at_kind(T_NAME) || at_kind(T_AT)) && starts_local(p) {
+		if value_of(p) == K_type && kind_of(p + 1) == T_NAME && kind_of(p + 2) == T_SET {
+			error_tok(p, "A named type can only be declared at the top level of a file: \{name_text(value_of(p + 1))}")
+		}
 		var after = after_local(p)
 		if after < 0 {
 			var end = p

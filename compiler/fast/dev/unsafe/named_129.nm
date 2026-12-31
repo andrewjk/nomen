@@ -1,0 +1,13 @@
+// a match on every value: one behind a guard
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+type Q = int: self >= 1 && self <= 3
+func f = (Q q, int k, out int) => match q {
+	case 1 -> 1
+	case 2 && k > 5 -> 2
+	case 3 -> 3
+}
+
+pub func main = () {
+}

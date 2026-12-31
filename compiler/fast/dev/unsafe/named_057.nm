@@ -1,0 +1,12 @@
+// a value nothing set: a loop that may not return
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (int n, out Month) {
+	while n > 3 {
+		return 3
+	}
+}
+
+pub func main = () {
+}

@@ -1,0 +1,11 @@
+// declaring a named type: a struct's name
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+struct A {
+	var int x
+}
+type A = int: self > 1
+
+pub func main = () {
+}

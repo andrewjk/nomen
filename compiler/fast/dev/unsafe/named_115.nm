@@ -1,0 +1,8 @@
+// declaring a named type: `||`
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+type A = int: self > 5 || self < 3
+
+pub func main = () {
+}

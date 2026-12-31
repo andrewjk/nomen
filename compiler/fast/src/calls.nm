@@ -118,6 +118,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
 			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
 			check_can_change(value)
+			check_not_part(value)
 			if !is_trusted() && (n_kind.at(value) == N_INT || n_kind.at(value) == N_FLOAT || n_kind.at(value) == N_BOOL || n_kind.at(value) == N_STR) {
 				error_node(n_a.at(arg), "This is a const: it can't be changed, so it can't be given with 'ref'")
 			}
@@ -438,7 +439,9 @@ func first_case = (int tok, int type_, out int) {
 var makes_zeros = false
 
 /** A value of zeros. **/
-func zero_value = (int tok, int type_, out int) {
+func zero_value = (int tok, int from, out int) {
+	check_zeros(tok, from)
+	const type_ = bare(from)
 	const made = node(N_INT, tok, 0, 0, 0)
 	n_type.set(made, type_)
 	switch {
@@ -534,17 +537,20 @@ func finish_call = (int n, int inst, int owner, int decl, int object, int first,
 		n_x.set(n, C_TRAIT)
 		n_a.set(n, method_slot(ty_a.at(owner), decl))
 		n_d.set(n, inst)
-		n_type.set(n, fi_result.at(inst))
+		const nothing = set_type(n, if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst))
 		return n
 	}
 	if fi_queued.at(inst) == 0 {
 		check_elements(n_tok.at(n), inst, owner, decl)
 	}
+	if (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 {
+		note_asked(inst, n_tok.at(n))
+	}
 	bind_args(n, inst, object, first, is_checked)
 	need(inst)
 	n_x.set(n, C_FUNC)
 	n_d.set(n, inst)
-	n_type.set(n, fi_result.at(inst))
+	const nothing = set_type(n, if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst))
 	return n
 }
 
@@ -553,6 +559,9 @@ func unify = (int pattern, int has, int base) {
 	const kind = ty_kind.at(pattern)
 	if kind == TK_PARAM {
 		const slot = base + ty_a.at(pattern)
+		if bound.at(slot) != 0 && ruled(has) != 0 && bare(has) == bound.at(slot) {
+			bound.set(slot, has)
+		}
 		if bound.at(slot) == 0 && has != TY_NULL && has != TY_NEVER && has != TY_EMPTY {
 			bound.set(slot, has)
 		}
@@ -710,7 +719,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 		while i < ty_count.at(type_); i += 1 {
 			const field = ty_first.at(type_) + i
 			const value = fd_value.at(f_decl.at(field))
-			bound.push(if value >= 0 -> default_node(value, context, f_type.at(field)) else -> fixed_node(field, context))
+			bound.push(if value >= 0 -> default_node(value, context, field_type(field)) else -> fixed_node(field, context))
 		}
 		n_a.set(n, args.length)
 		i = base
@@ -757,7 +766,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 			check_whole(value, 0, f_name.at(from + place))
 		}
 		check_not_copied(value, true)
-		bound.set(base + place, coerce(value, f_type.at(from + place)))
+		bound.set(base + place, coerce(value, field_type(from + place)))
 		if name == 0 {
 			at += 1
 		}
@@ -772,7 +781,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 				if context == 0 {
 					context = type_context(type_)
 				}
-				bound.set(base + i, default_node(value, context, f_type.at(from + i)))
+				bound.set(base + i, default_node(value, context, field_type(from + i)))
 			} else {
 				bound.set(base + i, fixed_node(from + i, type_context(type_)))
 				if bound.at(base + i) < 0 && (makes_zeros || cx_func.at(cx) != 0 && (d_flags.at(cx_func.at(cx)) & DF_TYPES) != 0) {
@@ -888,7 +897,7 @@ func check_case_call = (int n, int type_, int found, int first, out int) {
 			n_type.set(moved, n_type.at(value))
 			value = moved
 		}
-		bound.set(base + place, coerce(value, f_type.at(from + place)))
+		bound.set(base + place, coerce(value, field_type(from + place)))
 		at += 1
 	}
 	n_b.set(n, args.length)
@@ -923,7 +932,7 @@ func check_slot_call = (int n, int name, int first, out int) {
 		value = check_as(n_a.at(third), elem)
 		if n_c.at(third) == BY_MOVE && n_kind.at(value) != N_MV {
 			const moved = node(N_MV, n_tok.at(third), value, 0, 0)
-			n_type.set(moved, elem)
+			n_type.set(moved, bare(elem))
 			value = moved
 		}
 	}
@@ -936,7 +945,7 @@ func check_slot_call = (int n, int name, int first, out int) {
 	if value >= 0 {
 		args.push(value)
 	}
-	n_type.set(n, if name == K_slot_take || name == K_slot_ref -> elem else -> TY_VOID)
+	n_type.set(n, if name == K_slot_take || name == K_slot_ref -> bare(elem) else -> TY_VOID)
 	return n
 }
 
@@ -1003,8 +1012,7 @@ func call_value = (int n, int callee, int first, out int) {
 	}
 	bound.cut(base)
 	n_x.set(n, C_VALUE)
-	n_type.set(n, lists.at(list + 1))
-	return n
+	return set_type(n, lists.at(list + 1))
 }
 
 pub func check_call = (int n, int want, out int) {
@@ -1044,9 +1052,18 @@ pub func check_call = (int n, int want, out int) {
 				n_a.set(n, first)
 				return check(n, if list > 0 -> array_of(lists.at(list + 1)) else -> want)
 			}
+			if any_named && named_decl(callee) != 0 {
+				error_tok(n_tok.at(callee), "\{name_text(name)} can't be made like this: '\{name_text(name)}.check(…)' gives one, or null if the value isn't one")
+				return n
+			}
 			const target = check_callee(callee, want)
 			const what = n_x.at(target)
 			if what == R_TYPE {
+				if is_trusted() && ruled(node_type(target)) != 0 && first >= 0 {
+					// (`E(value)`, in what goes over fields.)
+					const only = check(n_a.at(first), n_type.at(target))
+					return coerce(only, n_type.at(target))
+				}
 				var type_ = n_type.at(target)
 				const made = if type_ != 0 -> ty_a.at(type_) else -> n_d.at(target)
 				if (d_name.at(made) == K_Thread || d_name.at(made) == K_Coroutine) && (d_flags.at(made) & DF_LIBRARY) != 0 && first >= 0 {
@@ -1138,10 +1155,25 @@ func check_callee = (int n, int want, out int) {
 	return check(n, want)
 }
 
+/** The named type with a rule that a name is, or 0. **/
+func named_decl = (int n, out int) {
+	if n_kind.at(n) != N_NAME || n_b.at(n) == -2 || n_b.at(n) == -1 && (has_local(n_a.at(n)) || bound_type(n_a.at(n)) >= 0) {
+		return 0
+	}
+	const decl = if n_b.at(n) >= 0 -> find_in(n_b.at(n), n_a.at(n)) else -> find_name(cx_file.at(cx), n_a.at(n))
+	return if decl != 0 && d_kind.at(decl) == D_TYPE -> decl else -> 0
+}
+
 /** `a.b(…)`. **/
 func check_method_call = (int n, int callee, int first, int want, out int) {
 	const name = n_b.at(callee)
 	const list = n_c.at(callee)
+	if any_named {
+		const named = named_decl(n_a.at(callee))
+		if named != 0 {
+			return check_named_call(n, named, name, first)
+		}
+	}
 	var object = check(n_a.at(callee), 0)
 	if n_kind.at(object) == N_NAME && n_x.at(object) == R_TYPE {
 		var type_ = n_type.at(object)

@@ -1,0 +1,12 @@
+// an element of a named type: can't be borrowed to write to: a list
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (ref List<Month> ms) {
+	for ref m of ms {
+	m = 0
+	}
+}
+
+pub func main = () {
+}

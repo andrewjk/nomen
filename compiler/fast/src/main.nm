@@ -98,6 +98,63 @@ func visit_global = (int decl) {
 	}
 }
 
+/** The search that last came by each function and each global. **/
+var by_inst = Vec()
+var by_global = Vec()
+var which_search = 0
+
+/** Whether code can read a global that isn't set yet when it runs. **/
+func needs_global = (int inst, int wanted, out bool) {
+	by_inst.fill_to(inst + 1)
+	if by_inst.at(inst) == which_search || inst >= uses_from.length {
+		return false
+	}
+	by_inst.set(inst, which_search)
+	var i = uses_from.at(inst)
+	while i < uses_to.at(inst); i += 1 {
+		const what = use_what.at(i)
+		if what > 0 && needs_global(what, wanted) {
+			return true
+		}
+		if what > 0 {
+			continue
+		}
+		const decl = 0 - what
+		if decl == wanted {
+			return true
+		}
+		by_global.fill_to(decl + 1)
+		if decl > 0 && by_global.at(decl) != which_search && g_inst.at(decl) != 0 {
+			by_global.set(decl, which_search)
+			if needs_global(g_inst.at(decl), wanted) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+/** A global whose own value is worked out from it. **/
+func check_start = () {
+	var i = 0
+	while i < in_order.length; i += 1 {
+		const decl = in_order.at(i)
+		const at = fd_value.at(d_first.at(decl))
+		if (d_flags.at(decl) & DF_LIBRARY) != 0 || at < 0 || starts_lambda(at) {
+			continue
+		}
+		which_search += 1
+		if needs_global(g_inst.at(decl), decl) {
+			error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' is used to work out its own value, when it isn't set yet")
+		}
+	}
+}
+
+/** A lambda isn't called where it is made. **/
+func starts_lambda = (int at, out bool) {
+	return kind_of(at) == T_NAME && value_of(at) == K_func || kind_of(at) == T_LPAREN && kind_of(value_of(at) + 1) == T_FAT
+}
+
 func runtime = (string name, out int) {
 	const decl = find_in(NS_SYSTEM, name_of(name))
 	if decl == 0 {
@@ -247,6 +304,10 @@ func compile = (string path) {
 	g = 0
 	while g < g_used.length; g += 1 {
 		visit_global(g_used.at(g))
+	}
+	check_start()
+	if error_count > 0 {
+		return
 	}
 	if uses_runtime() {
 		bind_foreign(rt_main_done)

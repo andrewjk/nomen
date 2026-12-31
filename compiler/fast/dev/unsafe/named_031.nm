@@ -1,0 +1,11 @@
+// an unproved value is rejected: an update
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = () {
+	var Month m = 12
+	m += 1
+}
+
+pub func main = () {
+}

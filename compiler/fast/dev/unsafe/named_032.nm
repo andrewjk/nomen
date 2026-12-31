@@ -1,0 +1,10 @@
+// an unproved value is rejected: a result
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (uint8 n, out Month) {
+	return n
+}
+
+pub func main = () {
+}

@@ -715,7 +715,7 @@ func put = (int n, int dest, int off, bool own) {
 			store_word(reg_of(top()), reg_of(dest), s_off.at(dest) + off + 8)
 			move_to(top(), 0)
 			pop_value()
-			move_int(1, size_of(arg_of(type_, 0)))
+			move_int(1, size_of(bare_arg(type_, 0)))
 			write_call(rt_calloc)
 			store_word(0, reg_of(dest), s_off.at(dest) + off)
 		}
@@ -1070,7 +1070,7 @@ func put_join = (int n, int dest, int off) {
 }
 
 func put_array = (int n, int dest, int off) {
-	const elem = arg_of(n_type.at(n), 0)
+	const elem = bare_arg(n_type.at(n), 0)
 	const size = size_of(elem)
 	var count = 0
 	var i = n_a.at(n)
@@ -1288,7 +1288,7 @@ func gen_call = (int n, int dest, int off) {
 		const list = ty_a.at(n_type.at(n_a.at(n)))
 		var i = 0
 		while i < count; i += 1 {
-			gen_arg(args.at(first + i), lists.at(list + 3 + i * 2), lists.at(list + 4 + i * 2))
+			gen_arg(args.at(first + i), bare(lists.at(list + 3 + i * 2)), lists.at(list + 4 + i * 2))
 		}
 		pass_args(base + 1, count)
 		if dest >= 0 {
@@ -2206,7 +2206,7 @@ func gen_scalar_call = (int n) {
 		}
 		case C_MAKE {
 			// A Box.
-			const inner = arg_of(type_, 0)
+			const inner = bare_arg(type_, 0)
 			move_int(0, size_of(inner))
 			write_call(rt_malloc)
 			const reg = take_temp()
@@ -2227,7 +2227,7 @@ func gen_scalar_call = (int n) {
 		case C_SLOT {
 			gen(args.at(first))
 			const name = n_d.at(n)
-			const inner = if type_ == TY_VOID -> ty_a.at(n_type.at(args.at(first))) else -> type_
+			const inner = if type_ == TY_VOID -> bare(ty_a.at(n_type.at(args.at(first)))) else -> type_
 			gen_index(args.at(first + 1), inner)
 			match name {
 				case K_slot_put {
@@ -2499,7 +2499,7 @@ func put_spawn = (int n, int dest, int off) {
 	var more = if what == C_VALUE -> 16 else -> 0
 	var i = 0
 	while i < count; i += 1 {
-		const type_ = if what == C_VALUE -> lists.at(list + 3 + i * 2) else -> p_type.at(params + i)
+		const type_ = if what == C_VALUE -> bare(lists.at(list + 3 + i * 2)) else -> p_type.at(params + i)
 		const how = if what == C_VALUE -> lists.at(list + 4 + i * 2) else -> p_how.at(params + i)
 		if goes_along(args.at(first + i), type_, how) {
 			more += round_up(size_of(type_), 8)
@@ -2542,7 +2542,7 @@ func put_spawn = (int n, int dest, int off) {
 	}
 	i = 0
 	while i < count; i += 1 {
-		const type_ = if what == C_VALUE -> lists.at(list + 3 + i * 2) else -> p_type.at(params + i)
+		const type_ = if what == C_VALUE -> bare(lists.at(list + 3 + i * 2)) else -> p_type.at(params + i)
 		const how = if what == C_VALUE -> lists.at(list + 4 + i * 2) else -> p_how.at(params + i)
 		const word = 64 + i * 8
 		const value = args.at(first + i)
@@ -2590,7 +2590,7 @@ func put_spawn = (int n, int dest, int off) {
 		place += round_up(size_of(type_), 8)
 	}
 	const type_ = n_type.at(n)
-	const given = arg_of(type_, 0)
+	const given = bare_arg(type_, 0)
 	address_of(4, REF_TEXT, name_place(if what == C_FUNC -> d_name.at(fi_decl.at(inst)) else -> K_Task))
 	if owns(given) {
 		address_of(3, REF_CODE, glue_of(G_DROP, given))
@@ -3679,7 +3679,7 @@ func put_near = (int value, int local, int type_, out bool) {
 	if (n_kind.at(value) != N_ARRAY && n_kind.at(value) != N_ZEROS) || !is_array(type_) || (l_flags.at(local) & LF_SET) != 0 || fn_depth > 0 {
 		return false
 	}
-	const elem = arg_of(type_, 0)
+	const elem = bare_arg(type_, 0)
 	const size = size_of(elem)
 	var count = 0
 	if n_kind.at(value) == N_ZEROS {
@@ -4699,7 +4699,7 @@ func drop_value = (int type_, int a) {
 			drop_env(a)
 		}
 		case is_box(type_) {
-			const inner = arg_of(type_, 0)
+			const inner = bare_arg(type_, 0)
 			load_word(0, a, 0)
 			jump_if_zero(0, fn_exit)
 			if owns(inner) {
@@ -4709,7 +4709,7 @@ func drop_value = (int type_, int a) {
 			write_call(rt_free)
 		}
 		case is_array(type_) {
-			const inner = arg_of(type_, 0)
+			const inner = bare_arg(type_, 0)
 			if owns(inner) {
 				each_item(a, size_of(inner))
 				const item = home_regs.top()
@@ -4723,7 +4723,7 @@ func drop_value = (int type_, int a) {
 		case kind == TK_NULLABLE {
 			load_word(0, a, 0)
 			jump_if_zero(0, fn_exit)
-			drop_part(ty_a.at(type_), a, after_null(type_))
+			drop_part(bare(ty_a.at(type_)), a, after_null(type_))
 		}
 		case kind == TK_ENUM || kind == TK_NAMED {
 			lay_out(type_)
@@ -4827,7 +4827,7 @@ func copy_value = (int type_, int a, int b) {
 			copy_env(a, b)
 		}
 		case is_box(type_) {
-			const inner = arg_of(type_, 0)
+			const inner = bare_arg(type_, 0)
 			load_word(X16, b, 0)
 			store_word(X16, a, 0)
 			jump_if_zero(X16, fn_exit)
@@ -4840,7 +4840,7 @@ func copy_value = (int type_, int a, int b) {
 			copy_part(inner, to, b, 0)
 		}
 		case is_array(type_) {
-			const inner = arg_of(type_, 0)
+			const inner = bare_arg(type_, 0)
 			const size = size_of(inner)
 			copy_block(a, 0, b, 0, 16)
 			load_word(X16, b, 8)
@@ -4871,7 +4871,7 @@ func copy_value = (int type_, int a, int b) {
 			load_word(X16, b, 0)
 			store_word(X16, a, 0)
 			jump_if_zero(X16, fn_exit)
-			copy_part(ty_a.at(type_), a, b, after_null(type_))
+			copy_part(bare(ty_a.at(type_)), a, b, after_null(type_))
 		}
 		case kind == TK_ENUM || kind == TK_NAMED {
 			lay_out(type_)
@@ -4959,12 +4959,12 @@ func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
 			move_int(0, 1)
 			jump(fn_exit)
 			meet(both)
-			compare_parts(ty_a.at(type_), a, after_null(type_), b, after_null(type_), no)
+			compare_parts(bare(ty_a.at(type_)), a, after_null(type_), b, after_null(type_), no)
 		}
 		case is_box(type_) {
 			load_word(a, a, 0)
 			load_word(b, b, 0)
-			compare_inner(arg_of(type_, 0), a, b, no)
+			compare_inner(bare_arg(type_, 0), a, b, no)
 		}
 		case kind == TK_ENUM || kind == TK_NAMED {
 			lay_out(type_)

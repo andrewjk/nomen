@@ -1,0 +1,13 @@
+// where a named type can't be used: a type argument
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func z = (type T, out T) {
+	return T()
+}
+func f = () {
+	const m = z(Month)
+}
+
+pub func main = () {
+}

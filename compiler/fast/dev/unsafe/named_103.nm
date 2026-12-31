@@ -1,0 +1,10 @@
+// an element of a named type: a cast can't make a List<uint8?>
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (List<uint8> b) {
+	const c = b as List<uint8?>
+}
+
+pub func main = () {
+}

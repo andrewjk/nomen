@@ -1,0 +1,9 @@
+// where a named type can't be used: a variadic parameter
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (...Month ms) {
+}
+
+pub func main = () {
+}

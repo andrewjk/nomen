@@ -1,0 +1,12 @@
+// an unproved value is rejected: a literal out of range
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func need = (Month m) {
+}
+func f = () {
+	need(13)
+}
+
+pub func main = () {
+}

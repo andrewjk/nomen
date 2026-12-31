@@ -1,0 +1,5 @@
+import System
+const int[] xs = f()
+func f = (out int[]) { if xs.length > 0 { return [1] }
+ return [2] }
+pub func main = () { Console.write("\{xs.length}") }

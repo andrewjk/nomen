@@ -1,0 +1,13 @@
+// an unproved value is rejected: a field write
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+struct P {
+	var Month m
+}
+func f = (ref P p, uint8 n) {
+	p.m = n
+}
+
+pub func main = () {
+}

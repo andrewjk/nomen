@@ -43,6 +43,18 @@ pub const TK_TUPLE = 26
 pub const TK_NAMED = 27
 /** Type parameter a of what is being worked out. **/
 pub const TK_PARAM = 28
+/** `type Month = uint8: …`: a = the declaration, b = the type it is for. **/
+pub const TK_RULED = 29
+
+/** For each type: it without a named type that has a rule (`uint8` for a `Month`, `uint8?` for a `Month?`), and that named type or 0. **/
+pub var ty_bare = Vec()
+var ty_ruled = Vec()
+
+pub inline func bare = (int type_, out int) => if any_ruled && type_ > 0 -> ty_bare.at(type_) else -> type_
+pub inline func ruled = (int type_, out int) => if any_ruled && type_ > 0 -> ty_ruled.at(type_) else -> 0
+
+/** For each field: its type with such a name, or 0. **/
+pub var f_full = Vec()
 
 pub var ty_kind = Vec()
 pub var ty_a = Vec()
@@ -136,6 +148,8 @@ func push_type = (int kind, int a, int b, out int) {
 	ty_first.push(-1)
 	ty_count.push(0)
 	ty_case.push(0)
+	ty_bare.push(ty_kind.length - 1)
+	ty_ruled.push(0)
 	return ty_kind.length - 1
 }
 
@@ -184,7 +198,40 @@ pub func type_of = (int kind, int a, int b, out int) {
 	if ty_kind.length * 2 > ty_slots.length {
 		panic("too many types")
 	}
+	if any_ruled {
+		note_ruled(made)
+	}
 	return made
+}
+
+func note_ruled = (int made) {
+	const a = ty_a.at(made)
+	match ty_kind.at(made) {
+		case TK_RULED {
+			const base = ty_b.at(made)
+			ty_bare.set(made, base)
+			ty_ruled.set(made, made)
+			ty_size.set(made, ty_size.at(base))
+			ty_align.set(made, ty_align.at(base))
+			ty_owns.set(made, ty_owns.at(base))
+		}
+		case TK_NULLABLE {
+			if ty_ruled.at(a) != 0 {
+				ty_ruled.set(made, ty_ruled.at(a))
+				ty_bare.set(made, nullable(ty_bare.at(a)))
+			}
+		}
+		case TK_ENUM {
+			const value = if a == result_decl -> arg_of(made, 0) else -> 0
+			if ty_ruled.at(value) != 0 {
+				type_stack.push(ty_bare.at(value))
+				type_stack.push(arg_of(made, 1))
+				ty_ruled.set(made, ty_ruled.at(value))
+				ty_bare.set(made, type_of(TK_ENUM, result_decl, list_of(ref type_stack, 2)))
+			}
+		}
+		case _ {}
+	}
 }
 
 /** The list of the last `count` types of `stack`, which it takes off. **/
@@ -258,6 +305,9 @@ pub func arg_of = (int type_, int i, out int) {
 	return if i < lists.at(list) -> lists.at(list + 1 + i) else -> TY_NONE
 }
 
+/** The same, as the type that a value of it has. **/
+pub func bare_arg = (int type_, int i, out int) => bare(arg_of(type_, i))
+
 // Library types that the language itself makes.
 pub var box_decl = 0
 pub var array_decl = 0
@@ -297,6 +347,9 @@ pub func is_scalar = (int type_, out bool) {
 	const kind = ty_kind.at(type_)
 	if kind == TK_PTR || is_box(type_) {
 		return true
+	}
+	if kind == TK_RULED {
+		return ty_b.at(type_) != TY_STRING
 	}
 	if kind == TK_ENUM || kind == TK_NAMED {
 		return size_of(type_) <= 8 && !has_payload(type_)
@@ -484,7 +537,8 @@ pub func lay_out = (int type_) {
 			var i = 0
 			while i < lists.at(list); i += 1 {
 				f_name.push(name_of("_\{i}"))
-				f_type.push(lists.at(list + 1 + i))
+				put_full(ref f_full, f_type.length, lists.at(list + 1 + i))
+				f_type.push(bare(lists.at(list + 1 + i)))
 				f_offset.push(0)
 				f_decl.push(0)
 			}
@@ -494,6 +548,16 @@ pub func lay_out = (int type_) {
 		}
 		case kind == TK_NAMED {
 			lay_out_named(type_)
+		}
+		case kind == TK_RULED {
+			// (For what goes over its fields, it has one.)
+			ty_first.set(type_, f_name.length)
+			ty_count.set(type_, 1)
+			put_full(ref f_full, f_type.length, type_)
+			f_name.push(name_of(ITSELF))
+			f_type.push(ty_b.at(type_))
+			f_offset.push(0)
+			f_decl.push(0)
 		}
 		case _ {
 			ty_first.set(type_, 0)
@@ -566,7 +630,7 @@ func lay_out_trait = (int type_) {
 		var k = 0
 		while k < ty_count.at(from_); k += 1 {
 			type_stack.push(f_decl.at(ty_first.at(from_) + k))
-			type_stack.push(f_type.at(ty_first.at(from_) + k))
+			type_stack.push(field_type(ty_first.at(from_) + k))
 		}
 	}
 	ty_first.set(type_, f_name.length)
@@ -574,7 +638,8 @@ func lay_out_trait = (int type_) {
 	i = base
 	while i < type_stack.length; i += 2 {
 		f_name.push(fd_name.at(type_stack.at(i)))
-		f_type.push(type_stack.at(i + 1))
+		put_full(ref f_full, f_type.length, type_stack.at(i + 1))
+		f_type.push(bare(type_stack.at(i + 1)))
 		f_offset.push((i - base) / 2)
 		f_decl.push(type_stack.at(i))
 	}
@@ -621,7 +686,8 @@ func lay_out_struct = (int type_) {
 		if (fd_flags.at(from + i) & DF_REF) != 0 {
 			made = type_of(TK_PTR, made, 0)
 		}
-		f_type.set(first + i, made)
+		put_full(ref f_full, first + i, made)
+		f_type.set(first + i, bare(made))
 	}
 	place_fields(type_, 0)
 }
@@ -680,7 +746,8 @@ func lay_out_case = (int case_, int at) {
 	c_count.set(case_, count)
 	var i = 0
 	while i < count; i += 1 {
-		f_type.push(type_stack.at(base + i * 2))
+		put_full(ref f_full, f_type.length, type_stack.at(base + i * 2))
+		f_type.push(bare(type_stack.at(base + i * 2)))
 		f_name.push(type_stack.at(base + i * 2 + 1))
 		f_offset.push(0)
 		f_decl.push(0)
@@ -827,17 +894,7 @@ pub func declared_type = (int decl, int list, out int) {
 			return type_of(TK_ENUM, decl, list)
 		}
 		case D_TYPE {
-			const was_cx = cx
-			const was_p = p
-			cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
-			p = d_tok.at(decl)
-			const made = parse_type()
-			if kind_of(p) == T_COLON {
-				error_tok(was_p - 1, "'\{name_text(d_name.at(decl))}' has a constraint, and this compiler can't prove those of a named type yet: put it on each parameter, field and variable instead")
-			}
-			cx = was_cx
-			p = was_p
-			return made
+			return named_type(decl)
 		}
 		case D_TRAIT {
 			return type_of(TK_STRUCT, decl, list)
@@ -891,7 +948,11 @@ func parse_func_type = (out int) {
 			is_out = true
 			p += 1
 		}
+		const at = p
 		const made = parse_type()
+		if kind_of(at) == T_NAME && bound_type(value_of(at)) < 0 {
+			check_not_named(at, made)
+		}
 		if is_out {
 			type_stack.set(base, made)
 			type_stack.set(base + 1, if mode == 2 -> 1 else -> 0)
@@ -1200,6 +1261,9 @@ pub func type_text = (int type_, out string) {
 		}
 		case TK_NAMED {
 			return "[...]"
+		}
+		case TK_RULED {
+			return name_text(d_name.at(a)).copy()
 		}
 		case TK_STRUCT, TK_ENUM, TK_TUPLE {
 			const name = if kind == TK_TUPLE -> "" else -> name_text(d_name.at(a))

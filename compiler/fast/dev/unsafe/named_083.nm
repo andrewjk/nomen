@@ -1,0 +1,10 @@
+// an element of a named type: a map's value has to be proved
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (ref Map<string, Month> ms, uint8 k) {
+	ms.set("a", k)
+}
+
+pub func main = () {
+}

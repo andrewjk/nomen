@@ -1,0 +1,14 @@
+// an element of a named type: a generic struct's field has to be proved
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+struct Pair<A, B> {
+	var A a
+	var B b
+}
+func f = (ref Pair<Month, int> p, uint8 k) {
+	p.a = k
+}
+
+pub func main = () {
+}

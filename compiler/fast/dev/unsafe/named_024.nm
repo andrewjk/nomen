@@ -1,0 +1,12 @@
+// an unproved value is rejected: arithmetic on one
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func need = (Month m) {
+}
+func f = (Month m) {
+	need(m + 1)
+}
+
+pub func main = () {
+}

@@ -90,8 +90,51 @@ func say_all = () {
 	}
 }
 
+/** A trait's method says more of what it gives than the type's own does: what calls through the trait know wouldn't be so. **/
+func check_looser = (int mine, int theirs, int trait_) {
+	if (d_flags.at(fi_decl.at(mine)) & DF_LIBRARY) != 0 || fi_count.at(mine) != fi_count.at(theirs) {
+		return
+	}
+	read_out(theirs)
+	const wanted = out_read.at(theirs)
+	if wanted <= 0 {
+		return
+	}
+	read_out(mine)
+	start_proofs()
+	now_inst = mine
+	const values = pl_parent.length
+	var i = 0
+	while i < fi_count.at(mine); i += 1 {
+		const made = new_root(p_type.at(fi_params.at(mine) + i), false)
+	}
+	const result = new_root(fi_result.at(mine), false)
+	const sum = if is_counted(result_value(fi_result.at(mine))) -> number_of(result_value(fi_result.at(mine))) else -> 0
+	const had = start_env()
+	i = 0
+	while i < fi_count.at(mine); i += 1 {
+		name_value(p_name.at(fi_params.at(mine) + i), -1, read_number(values + i), values + i)
+	}
+	name_value(K_out, -1, sum, result)
+	if out_read.at(mine) > 0 {
+		assume_rule(out_read.at(mine), true)
+	}
+	end_env(had)
+	const had_ = start_env()
+	i = 0
+	while i < fi_count.at(mine); i += 1 {
+		name_value(p_name.at(fi_params.at(theirs) + i), -1, read_number(values + i), values + i)
+	}
+	name_value(K_out, -1, sum, result)
+	if !rule_holds(wanted, true) {
+		error_tok(d_tok.at(fi_decl.at(mine)), "The trait '\{name_text(d_name.at(trait_))}' says more of what '\{name_text(d_name.at(fi_decl.at(mine)))}' gives than this does, so a call through the trait couldn't rely on it: put the same constraint after 'out'")
+	}
+	end_env(had_)
+}
+
 /** A trait's method says less of what it is given than the type's own: calls through the trait wouldn't be checked. **/
 pub func check_stricter = (int mine, int theirs, int trait_) {
+	check_looser(mine, theirs, trait_)
 	if !has_rules(mine) || (d_flags.at(fi_decl.at(mine)) & DF_LIBRARY) != 0 || fi_count.at(mine) != fi_count.at(theirs) {
 		return
 	}
@@ -127,7 +170,7 @@ pub func check_stricter = (int mine, int theirs, int trait_) {
 	while i < count; i += 1 {
 		const rule = rule_of_param(mine, i)
 		if rule > 0 && !rule_holds(rule, true) && !((d_flags.at(trait_) & DF_LIBRARY) != 0 && open_name(trait_, fi_decl.at(theirs)) > 0) {
-			error_tok(d_tok.at(fi_decl.at(mine)), "'\{name_text(d_name.at(fi_decl.at(mine)))}' constrains '\{name_text(p_name.at(from + i))}' (\{rule_source(p_rule.at(from + i))}), but the trait '\{name_text(d_name.at(trait_))}' doesn't, so a call through the trait wouldn't be checked: add the constraint to the trait's method, or handle every value here")
+			error_tok(d_tok.at(fi_decl.at(mine)), "'\{name_text(d_name.at(fi_decl.at(mine)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but the trait '\{name_text(d_name.at(trait_))}' doesn't, so a call through the trait wouldn't be checked: add the constraint to the trait's method, or handle every value here")
 			break
 		}
 	}
@@ -146,11 +189,11 @@ pub func check_field_rules = (int type_, int trait_type) {
 			continue
 		}
 		const mine = f_decl.at(found)
-		if rule_of(mine) == rule_of(theirs) || (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
+		if full_at(f_full, found) == full_at(f_full, ty_first.at(trait_type) + i) && rule_of(mine) == rule_of(theirs) || full_at(f_full, found) == full_at(f_full, ty_first.at(trait_type) + i) && (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
 			continue
 		}
 		const trait_name = name_text(d_name.at(ty_a.at(trait_type)))
-		error_tok(d_tok.at(ty_a.at(type_)), if rule_of(mine) != 0 -> "'\{name_text(name)}' has a constraint that trait '\{trait_name}' doesn't declare, so a write through the trait could break it: give the trait's '\{name_text(name)}' the same constraint" else -> "Trait '\{trait_name}' declares a constraint on '\{name_text(name)}' that '\{name_text(d_name.at(ty_a.at(type_)))}' doesn't, so a read through the trait couldn't rely on it: give '\{name_text(name)}' the same constraint")
+		error_tok(d_tok.at(ty_a.at(type_)), if rule_of(mine) != 0 || full_at(f_full, found) != 0 -> "'\{name_text(name)}' has a constraint that trait '\{trait_name}' doesn't declare, so a write through the trait could break it: give the trait's '\{name_text(name)}' the same constraint" else -> "Trait '\{trait_name}' declares a constraint on '\{name_text(name)}' that '\{name_text(d_name.at(ty_a.at(type_)))}' doesn't, so a read through the trait couldn't rely on it: give '\{name_text(name)}' the same constraint")
 	}
 }
 
@@ -170,7 +213,10 @@ pub func check_defaults = (int type_) {
 		if fd_value.at(field) < 0 {
 			continue
 		}
-		const value = default_node(fd_value.at(field), type_context(type_), f_type.at(from + i))
+		const value = default_node(fd_value.at(field), type_context(type_), field_type(from + i))
+		// (Those are new nodes.)
+		n_sum.fill_to(n_kind.length)
+		n_place.fill_to(n_kind.length)
 		const sum = value_of_node(value)
 		const place = part_place(object, f_name.at(from + i), f_type.at(from + i))
 		put_value(place, value)
@@ -427,7 +473,7 @@ func needs_to_change = (int n, out bool) {
 	while i >= 0 {
 		match n_kind.at(i) {
 			case N_NAME {
-				return n_x.at(i) == R_GLOBAL && (rule_of(d_first.at(n_d.at(i))) != 0 || is_array(not_null(n_type.at(i))))
+				return n_x.at(i) == R_GLOBAL && (rule_of(d_first.at(n_d.at(i))) != 0 || full_at(g_full, n_d.at(i)) != 0 || is_array(not_null(n_type.at(i))))
 			}
 			case N_FIELD {
 				if needs_to_make(not_null(n_type.at(n_a.at(i)))) {
@@ -458,7 +504,7 @@ func needs_at_end = (int inst, out bool) {
 	const from = fi_params.at(inst)
 	var i = 0
 	while i < fi_count.at(inst); i += 1 {
-		if p_how.at(from + i) == BY_REF && (p_fields.at(from + i) != 0 || p_rule.at(from + i) != 0 || is_array(p_type.at(from + i)) || has_steady(p_type.at(from + i)) || (i == 0 && d_name.at(fi_decl.at(inst)) == K_init && is_ruled(p_type.at(from + i)))) {
+		if p_how.at(from + i) == BY_REF && (p_fields.at(from + i) != 0 || p_rule.at(from + i) != 0 || full_at(p_full, from + i) != 0 || is_array(p_type.at(from + i)) || has_steady(p_type.at(from + i)) || (i == 0 && d_name.at(fi_decl.at(inst)) == K_init && is_ruled(p_type.at(from + i)))) {
 			return true
 		}
 	}
@@ -1153,7 +1199,7 @@ func fill_place = (int n) {
 			}
 		}
 		case N_CALL {
-			if n_x.at(n) == C_MAKE && ty_kind.at(type_) == TK_STRUCT {
+			if n_x.at(n) == C_MAKE && (ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_TUPLE) {
 				const from = ty_first.at(type_)
 				var i = 0
 				while i < n_c.at(n) && i < ty_count.at(type_); i += 1 {
@@ -1514,7 +1560,7 @@ func check_given = (int n, int inst, int first, int from) {
 	var has_any = false
 	var i = 0
 	while i < count; i += 1 {
-		has_any = has_any || p_rule.at(params + i) != 0
+		has_any = has_any || p_rule.at(params + i) != 0 || full_at(p_full, params + i) != 0
 	}
 	if !has_any {
 		return
@@ -2220,7 +2266,7 @@ func look_call = (int n) {
 			continue
 		}
 		if !by_ref {
-			if inst != 0 && p_rule.at(params + i) != 0 {
+			if inst != 0 && (p_rule.at(params + i) != 0 || full_at(p_full, params + i) != 0) {
 				touch_length(old_place(arg))
 			}
 			continue
@@ -2837,6 +2883,14 @@ func start_name = (int local, bool is_shared_) {
 	pl_owner.set(made, local + 1)
 	local_places.fill_to(local + 1)
 	local_places.set(local, made)
+	if l_full.at(local) != 0 && local < l_read.length && l_read.at(local) > 0 {
+		const was = names_params
+		const had = start_env()
+		names_params = true
+		assume_rule(l_read.at(local), true)
+		names_params = was
+		end_env(had)
+	}
 }
 
 // ---- The walk
@@ -3309,6 +3363,40 @@ func value_of_node = (int n, out int) {
 	const sum = go_node(n)
 	n_sum.fill_to(n + 1)
 	n_sum.set(n, sum)
+	if any_ruled && is_going && !is_impossible {
+		return go_named(n, sum)
+	}
+	return sum
+}
+
+/** What a named type says of a value: that its rule holds, or that it has to. **/
+func go_named = (int n, int from, out int) {
+	var sum = from
+	const has = full_at(n_full, n)
+	if has != 0 {
+		if sum == 0 && is_counted(n_type.at(n)) {
+			sum = number_of(n_type.at(n))
+			n_sum.set(n, sum)
+		}
+		if !is_counted(n_type.at(n)) && value_place(n) == 0 {
+			make_place(n)
+		}
+		const had = start_env()
+		name_value(K_self, -1, sum, if is_counted(n_type.at(n)) -> 0 else -> value_place(n))
+		assume_rule(rule_named(ruled(has)), true)
+		end_env(had)
+	}
+	const must = full_at(n_must, n)
+	if must != 0 && !(n_kind.at(n) == N_AS && n_x.at(n) == AS_FAIL) {
+		const rule = rule_named(ruled(must))
+		const had = start_env()
+		name_value(K_self, n, sum, if is_counted(n_type.at(n)) -> 0 else -> -1)
+		rule_count += 1
+		if !rule_holds(rule, true) {
+			say_wrong(n_tok.at(n), "This \{if rule_holds(rule, false) -> "isn't" else -> "can't be shown to be"} \{type_text(ruled(must))}")
+		}
+		end_env(had)
+	}
 	return sum
 }
 

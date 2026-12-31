@@ -404,7 +404,7 @@ func field_decl = (int field, out int) => ty_a.at(field_owner(field))
 func field_owner = (int field, out int) {
 	var i = 1
 	while i < ty_first.length; i += 1 {
-		if ty_kind.at(i) == TK_STRUCT && ty_first.at(i) <= field && field < ty_first.at(i) + ty_count.at(i) {
+		if (ty_kind.at(i) == TK_STRUCT || ty_kind.at(i) == TK_RULED) && ty_first.at(i) <= field && field < ty_first.at(i) + ty_count.at(i) {
 			return i
 		}
 	}
@@ -423,6 +423,9 @@ func put_accepts = (int at, int open_, ref Vec opened) {
 	const end = i + ty_count.at(owner)
 	while i < end; i += 1 {
 		const rule = rule_of(f_decl.at(i))
+		if i == field && full_at(f_full, field) != 0 {
+			put_named_rule(ruled(f_full.at(field)), close - 1, at, ref opened)
+		}
 		if rule == 0 || (i != field && !names_field(rule, f_name.at(field))) {
 			continue
 		}
@@ -469,6 +472,9 @@ func put_accepts = (int at, int open_, ref Vec opened) {
 }
 
 func is_constrained = (int field, out bool) {
+	if full_at(f_full, field) != 0 {
+		return true
+	}
 	const owner = field_owner(field)
 	var i = ty_first.at(owner)
 	const end = i + ty_count.at(owner)
@@ -552,6 +558,11 @@ func literal_text = (int n, out string) {
 
 func add_fields = (int type_, int tok) {
 	const inner = not_null(type_)
+	if ty_kind.at(inner) == TK_RULED {
+		lay_out(inner)
+		add_item(B_FIELD, inner, ty_first.at(inner))
+		return
+	}
 	if ty_kind.at(inner) != TK_STRUCT || d_kind.at(ty_a.at(inner)) != D_STRUCT {
 		// (Nothing to go over: this can be code for another kind of type.)
 		return
@@ -880,7 +891,7 @@ func parse_meta = (out int) {
 			made = known_bool(at, is_container(type_))
 		}
 		case "is_named_type" {
-			made = known_bool(at, false)
+			made = known_bool(at, ruled(type_) != 0)
 		}
 		case "info" {
 			const word = name_text(value_of(end + 2)).copy()

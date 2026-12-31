@@ -1,0 +1,14 @@
+// an element of a named type: in a payload has to be proved
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+enum E {
+	case on(Month m)
+	case off
+}
+func f = (uint8 k) {
+	const e = E.on(k)
+}
+
+pub func main = () {
+}

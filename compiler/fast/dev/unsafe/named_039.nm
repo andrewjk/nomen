@@ -1,0 +1,17 @@
+// an unproved value is rejected: an element's field
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+struct P {
+	var Month m
+}
+func f = (uint8 n) {
+	var ps = List<P>()
+	ps.push(P(3))
+	for ref p of ps {
+		p.m = n
+	}
+}
+
+pub func main = () {
+}

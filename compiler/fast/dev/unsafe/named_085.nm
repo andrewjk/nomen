@@ -1,0 +1,10 @@
+// an element of a named type: a fallback has to be proved
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (List<Month> ms, uint8 k) {
+	const m = ms.at_or(0, k)
+}
+
+pub func main = () {
+}

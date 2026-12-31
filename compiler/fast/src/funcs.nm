@@ -32,6 +32,9 @@ pub var p_how = Vec()
 pub var p_value = Vec()
 /** The first token of its rule, or 0. **/
 pub var p_rule = Vec()
+/** For each parameter and each result: its type with the name of a named type, or 0. **/
+pub var p_full = Vec()
+pub var fi_full = Vec()
 /** The `{` before the names of the fields that it may replace, or 0. **/
 pub var p_fields = Vec()
 
@@ -142,9 +145,9 @@ func read_signature = (int made) {
 		p += 1
 	}
 	fi_params.set(made, p_name.length)
-	fi_count.set(made, (sig.length - base) / 7)
+	fi_count.set(made, (sig.length - base) / 8)
 	var i = base
-	while i < sig.length; i += 7 {
+	while i < sig.length; i += 8 {
 		p_name.push(sig.at(i))
 		p_type.push(sig.at(i + 1))
 		p_how.push(sig.at(i + 2))
@@ -152,6 +155,7 @@ func read_signature = (int made) {
 		p_rule.push(sig.at(i + 4))
 		p_fields.push(sig.at(i + 5))
 		p_dims.push(sig.at(i + 6))
+		put_full(ref p_full, p_type.length - 1, sig.at(i + 7))
 	}
 	sig.cut(base)
 	if fi_result.at(made) == TY_VOID && kind_of(value_of(at) + 1) == T_FAT && !has_out(at) {
@@ -237,6 +241,8 @@ func read_parameter = (int made, int end, int owner) {
 			return
 		}
 		sig_type = parse_type()
+		put_full(ref fi_full, made, sig_type)
+		sig_type = bare(sig_type)
 		fi_result.set(made, sig_type)
 		fi_dims.fill_to(made + 1)
 		fi_dims.set(made, dims_before(p))
@@ -262,6 +268,7 @@ func read_parameter = (int made, int end, int owner) {
 		}
 		sig.push(if kind_of(p) == T_COLON -> p + 1 else -> 0)
 		sig.push(fields)
+		sig.push(0)
 		sig.push(0)
 		return
 	}
@@ -301,8 +308,11 @@ func read_parameter = (int made, int end, int owner) {
 		}
 	}
 	if how == BY_REST {
+		check_not_named(at, type_)
 		type_ = array_of(type_)
 	}
+	const full = type_
+	type_ = bare(type_)
 	if type_ == TY_NONE && value < 0 {
 		error_tok(at, "This parameter needs a type")
 	}
@@ -313,6 +323,7 @@ func read_parameter = (int made, int end, int owner) {
 	sig.push(rule)
 	sig.push(0)
 	sig.push(if type_at > 0 -> dims_before(type_at) else -> 0)
+	sig.push(full)
 }
 
 var sig_type = 0

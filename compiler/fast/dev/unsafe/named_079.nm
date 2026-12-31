@@ -1,0 +1,10 @@
+// an element of a named type: in a filled array has to be proved
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (uint8 k) {
+	const ms = Array<Month>.with(k, 3)
+}
+
+pub func main = () {
+}

@@ -1,0 +1,13 @@
+// an element of a named type: written through `ref` has to be proved
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func z = (ref uint8 q) {
+	q = 0
+}
+func f = (ref Month[] ms: ms.length > 0) {
+	z(ref ms.at(0))
+}
+
+pub func main = () {
+}

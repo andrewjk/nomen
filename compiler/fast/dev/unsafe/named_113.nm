@@ -1,0 +1,9 @@
+// declaring a named type: a cycle
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+type A = B: self > 1
+type B = A: self > 1
+
+pub func main = () {
+}

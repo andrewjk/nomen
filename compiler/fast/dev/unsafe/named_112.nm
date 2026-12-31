@@ -1,0 +1,8 @@
+// declaring a named type: itself as its base
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+type A = A: self > 1
+
+pub func main = () {
+}

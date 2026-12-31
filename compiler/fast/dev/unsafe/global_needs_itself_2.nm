@@ -1,0 +1,5 @@
+import System
+struct N { var int v }
+var Box<N> b = f()
+func f = (out Box<N>) { return Box(N(b.v + 1)) }
+pub func main = () { Console.write("\{b.v}") }

@@ -106,3 +106,202 @@ func make = (out [List<int>, List<int>]) {
 }
 pub func main = () { const [a, b] = make()
 	Console.write("\{a.at_or(0, 0)} \{b.at_or(0, 0)}") }
+== named_checked: 0:no 1:31 12:31 13:no 257:no -255:no 12 1 1 back stay on none ann true 0.5
+type Month = uint8: self >= 1 && self <= 12
+type Name = string: self.length > 0
+type Share = float: self >= 0.0 && self <= 1.0
+type Step = int: self >= -1 && self <= 1
+
+struct Date {
+	var Month month
+	var Month? other = null
+	func next = (ref self) {
+		self.month = if self.month < 12 -> self.month + 1 else -> 1
+	}
+}
+
+func days = (Month m, out int) {
+	match m {
+		case 2 {
+			return 28
+		}
+		case 4, 6, 9, 11 {
+			return 30
+		}
+		case 1, 3, 5, 7, 8, 10, 12 {
+			return 31
+		}
+	}
+}
+
+func word = (Step s, out string) => match s {
+	case -1 -> "back"
+	case 0 -> "stay"
+	case 1 -> "on"
+}
+
+func parse_month = (int n, out Month?) {
+	const m = Month.check(n) ?? return null
+	return m
+}
+
+pub func main = () {
+	for n of [0, 1, 12, 13, 257, -255] {
+		const m = parse_month(n)
+		if m == null {
+			Console.write("\{n}:no ")
+		} else {
+			Console.write("\{n}:\{days(m)} ")
+		}
+	}
+	var date = Date(11)
+	date.next()
+	Console.write("\{date.month} ")
+	date.next()
+	date.other = date.month
+	Console.write("\{date.month} \{date.other ?? 9} ")
+	Console.write("\{word(-1)} \{word(Step.check(7) ?? 0)} \{word(1)} ")
+	const empty = ""
+	Console.write("\{Name.check(empty) ?? "none"} \{Name.check("ann") ?? "none"} ")
+	Console.write("\{Share.check(1.5) == null} \{Share.check(0.5) ?? 0.0}")
+}
+== named_elements: 3 8 12 1,7,12, 5 true 2 5 3 2 12 3 2 on 2 9 off mar none 8 1 1 3 4 3abc2de 9 4 2 2 3 0.5
+type Month = uint8: self >= 1 && self <= 12
+type Name = string: self.length > 0
+type Share = float: self >= 0.0 && self <= 1.0
+
+enum Event {
+	case on(Month m, int k)
+	case off
+}
+mv struct Year {
+	mv List<Month> months
+	var Month[3] fixed
+}
+struct Pair<T> {
+	var T a
+	var T b
+}
+func quarter = (Month m, out int) {
+	return (m as int - 1) / 3 + 1
+}
+func both = (out [Month, int]) {
+	return [7, 2]
+}
+func total = (List<Month> ms, out int) {
+	var t = 0
+	for m of ms {
+		t += quarter(m)
+	}
+	return t
+}
+func first_of<T> = (List<T> xs, T other, out T) {
+	return xs.at_or(0, other)
+}
+func describe = (Event e, out string) {
+	match e {
+		case .on(m, k) {
+			return "on \{quarter(m)} \{k}"
+		}
+		case .off {
+			return "off"
+		}
+	}
+}
+
+pub func main = () {
+	var ms = List<Month>()
+	for n of [12, 1, 40, 7] {
+		const m = Month.check(n)
+		if m != null {
+			ms.push(m)
+		}
+	}
+	Console.write("\{ms.length} \{total(ms)} \{ms.at_or(0, 1)} ")
+	ms.sort()
+	for m of ms {
+		Console.write("\{m},")
+	}
+	ms.set_or_panic(0, 5)
+	if ms.length > 1 {
+		ms.set(1, 6)
+	}
+	Console.write(" \{ms.at_or_panic(0)} \{ms.contains(6)} \{ms.index_of(12)} \{first_of(ms, 3)} ")
+	const copy = ms.copy()
+	Console.write("\{copy.length} \{copy.at_or_null(9) ?? 2} \{ms.pop()} ")
+	const [m, k] = both()
+	Console.write("\{quarter(m)} \{k} \{describe(.on(4, 9))} \{describe(.off)} ")
+	var by = Map<Month, string>()
+	by.set(3, "mar")
+	Console.write("\{by.get_or(3, "none")} \{by.get_or(4, "none")} ")
+	var hs = Map<string, Month>()
+	hs.set("a", 8)
+	Console.write("\{hs.get_or("a", 1)} \{hs.get_or("b", 1)} ")
+	var set = Set<Month>()
+	set.add(3)
+	set.add(3)
+	Console.write("\{set.length} ")
+	const Month[] arr = [3, 4]
+	var sum = 0
+	for a of arr {
+		sum += quarter(a)
+	}
+	Console.write("\{sum} \{arr.at(1)} ")
+	var ns = List<Name>()
+	ns.push("abc")
+	ns.push("de")
+	for n of ns {
+		Console.write("\{n.length}\{n}")
+	}
+	var os = List<Month?>()
+	os.push(null)
+	os.push(4)
+	for o of os {
+		Console.write(" \{o ?? 9}")
+	}
+	const p = Pair<Month>(3, 4)
+	Console.write(" \{quarter(p.b)} ")
+	const y = Year(mv ms, [1, 2, 3])
+	Console.write("\{y.months.length} \{y.fixed.at(2)} ")
+	var fs = List<Share>()
+	fs.push(0.5)
+	Console.write("\{fs.at_or(0, 1.0)}")
+}
+== json_named: {"p":{"i":4},"counts":[1,3,5],"labels":["a","c"],"ratios":[0.5,1.0],"spots":[{"i":-7}],"few":[1,2]}~{"p":{"i":4},"counts":[8,9],"labels":[],"ratios":[0.5,1.0],"spots":[{"i":-7}],"few":[1,2]}
+import System::Text
+
+type Count = int: self >= 1
+type Label = string: self.length > 0
+type Ratio = float: self >= 0.0 && self <= 1.0
+
+struct Pos {
+	var int i = 0
+}
+
+mv struct Doc {
+	var Pos p: p.i >= 0
+	mv StableList<Count> counts = StableList<Count>()
+	mv StableList<Label> labels = StableList<Label>()
+	mv StableList<Ratio> ratios = StableList<Ratio>()
+	mv StableList<Pos> spots = StableList<Pos>()
+	mv StableList<int> few: few.length <= 3
+}
+
+func show = (ref Doc d) {
+	Console.write_line(json_encode(ref d))
+}
+
+pub func main = () {
+	const at = Pos()
+	const few = StableList<int>()
+	if at.i < 0 || few.length > 3 { return }
+	var d = Doc(at, mv few)
+	json_decode_into("{\"p\":{\"i\":4},\"counts\":[1,0,3,-2,5],\"labels\":[\"a\",\"\",\"c\"],\"ratios\":[0.5,2,1],\"spots\":[{\"i\":-7}],\"few\":[1,2]}", ref d)
+	show(ref d)
+	json_decode_into("{\"p\":{\"i\":-4},\"counts\":[0,8,9],\"labels\":[],\"few\":[1,2,3,4]}", ref d)
+	show(ref d)
+}
+== list_by_default: 0
+mv struct Doc { mv List<int> few: few.length <= 3 = List<int>() }
+pub func main = () { const d = Doc()
+ Console.write("\{d.few.length}") }

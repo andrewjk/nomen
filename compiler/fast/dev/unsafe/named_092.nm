@@ -1,0 +1,10 @@
+// an element of a named type: a fixed array nobody filled has to be proved
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = () {
+	var Month[3] ms
+}
+
+pub func main = () {
+}

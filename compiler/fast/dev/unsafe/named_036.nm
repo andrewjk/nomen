@@ -1,0 +1,12 @@
+// an unproved value is rejected: a field `#init` forgets
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+struct P {
+	var Month m
+	#init = (ref self) {
+	}
+}
+
+pub func main = () {
+}

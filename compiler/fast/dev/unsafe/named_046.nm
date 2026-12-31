@@ -1,0 +1,18 @@
+// an unproved value is rejected: a trait's field its conformer doesn't constrain
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func need = (Month m) {
+}
+trait T {
+	var Month m
+}
+struct S: T {
+	var uint8 m
+}
+func f = (T t) {
+	need(t.m)
+}
+
+pub func main = () {
+}

@@ -13,6 +13,7 @@ pub func copies = (int type_, int most = 8, out bool) {
 	return switch {
 		case most == 0 || is_trait(type_) -> false
 		case type_ < TY_NULL || type_ == TY_STRING || type_ == TY_TEXT -> true
+		case kind == TK_RULED -> true
 		case kind == TK_NULLABLE -> copies(ty_a.at(type_), most - 1)
 		case is_array(type_) || is_box(type_) -> copies(arg_of(type_, 0), most - 1) && !(is_box(type_) && most < 8)
 		case kind == TK_STRUCT && find_method(type_, K_copy) != 0 -> true
@@ -73,7 +74,7 @@ pub func check_bounds = (int tok, int decl, int list) {
 		if from + i >= param_bound.length || param_bound.at(from + i) == 0 {
 			continue
 		}
-		const type_ = lists.at(list + 1 + i)
+		const type_ = bare(lists.at(list + 1 + i))
 		if type_ <= 0 || type_ == TY_NEVER || ty_kind.at(type_) == TK_PARAM {
 			continue
 		}
@@ -131,7 +132,7 @@ pub func check_elements = (int tok, int inst, int owner, int decl) {
 		}
 		var i = 0
 		while i < d_param_count.at(parent) && i < lists.at(list); i += 1 {
-			const type_ = lists.at(list + 1 + i)
+			const type_ = bare(lists.at(list + 1 + i))
 			const param = name_text(param_names.at(d_params.at(parent) + i))
 			const word = name_text(value_of(at))
 			if word == param + "_HAS_EQ" && !has_equals(type_) {
@@ -146,4 +147,4 @@ pub func check_elements = (int tok, int inst, int owner, int decl) {
 	}
 }
 
-pub func has_order = (int type_, out bool) => is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(type_, K_op_cmp) != 0
+pub func has_order = (int type_, out bool) => ty_kind.at(type_) == TK_RULED || is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(type_, K_op_cmp) != 0

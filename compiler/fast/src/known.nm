@@ -140,19 +140,108 @@ func read_condition = (int tok, out int) {
 
 func rule_of_param = (int inst, int i, out int) {
 	const at = fi_params.at(inst) + i
-	if p_rule.at(at) == 0 {
+	if p_rule.at(at) == 0 && full_at(p_full, at) == 0 {
 		return -1
 	}
 	p_read.fill_to(p_rule.length)
 	if p_read.at(at) == 0 {
-		const had = name_params(inst)
-		const was_cx = cx
-		cx = fi_cx.at(inst)
-		p_read.set(at, read_condition(p_rule.at(at)))
-		cx = was_cx
-		forget(had)
+		var read = -1
+		if p_rule.at(at) != 0 {
+			const was_hidden = scope_hidden
+			const was_keeps = keeps_locals
+			scope_hidden = l_name.length
+			keeps_locals = false
+			const had = name_params(inst)
+			const was_cx = cx
+			cx = fi_cx.at(inst)
+			read = read_condition(p_rule.at(at))
+			cx = was_cx
+			forget(had)
+			scope_hidden = was_hidden
+			keeps_locals = was_keeps
+		}
+		p_read.set(at, with_name(full_at(p_full, at), push_rule(RU_NAME, p_name.at(at), 0, 0, p_type.at(at), 0), read))
 	}
 	return p_read.at(at)
+}
+
+/** The rule of the named type that `type_` has in it, on what rule `on` is, and another. **/
+func with_name = (int type_, int on, int more, out int) {
+	if type_ == 0 {
+		return more
+	}
+	return both_rules(on_other(rule_named(ruled(type_)), on), more)
+}
+
+pub func both_rules = (int a, int b, out int) {
+	return switch {
+		case a <= 0 -> b
+		case b <= 0 -> a
+		case _ -> push_rule(RU_AND, a, b, 0, TY_BOOL, 0)
+	}
+}
+
+/** A rule on `self` as one on something else. **/
+func on_other = (int rule, int on, out int) {
+	if rule <= 0 {
+		return rule
+	}
+	const kind = ru_kind.at(rule)
+	if kind == RU_NAME {
+		return if ru_a.at(rule) == K_self -> on else -> rule
+	}
+	if kind == RU_PART || kind == RU_NOT {
+		return push_rule(kind, on_other(ru_a.at(rule), on), ru_b.at(rule), ru_x.at(rule), ru_type.at(rule), 0)
+	}
+	if kind == RU_MATH || kind == RU_COMPARE || kind == RU_AND || kind == RU_OR {
+		const a = on_other(ru_a.at(rule), on)
+		const b = on_other(ru_b.at(rule), on)
+		return push_rule(kind, a, b, ru_x.at(rule), ru_type.at(rule), 0)
+	}
+	return rule
+}
+
+/** A rule at a token, on a `self` of a type and nothing else around it. **/
+pub func read_rule_of_self = (int tok, int type_, out int) {
+	const was_hidden = scope_hidden
+	const was_keeps = keeps_locals
+	const was_object = rule_object
+	scope_hidden = l_name.length
+	keeps_locals = false
+	rule_object = -1
+	const had = start_scope()
+	const itself = add_local(K_self, type_, K_const, 0)
+	const read = read_condition(tok)
+	forget(had)
+	scope_hidden = was_hidden
+	keeps_locals = was_keeps
+	rule_object = was_object
+	return read
+}
+
+func rule_kind = (int rule, out int) => ru_kind.at(rule)
+func rule_a = (int rule, out int) => ru_a.at(rule)
+func rule_b = (int rule, out int) => ru_b.at(rule)
+func rule_op = (int rule, out int) => ru_x.at(rule)
+func rule_type = (int rule, out int) => ru_type.at(rule)
+
+func is_rule_number = (int rule, out bool) {
+	const kind = ru_kind.at(rule)
+	return kind == RU_NUMBER || kind == RU_MATH && !is_float(ru_type.at(rule)) && is_rule_number(ru_a.at(rule)) && is_rule_number(ru_b.at(rule))
+}
+
+func rule_number = (int rule, out int) {
+	if ru_kind.at(rule) == RU_NUMBER {
+		return ru_v.at(rule)
+	}
+	const a = rule_number(ru_a.at(rule))
+	const b = rule_number(ru_b.at(rule))
+	return match ru_x.at(rule) {
+		case T_PLUS -> a + b
+		case T_MINUS -> a - b
+		case T_STAR -> a * b
+		case _ -> 0
+	}
 }
 
 func name_params = (int inst, out int) {
@@ -167,22 +256,32 @@ func name_params = (int inst, out int) {
 
 func rule_of_field = (int field, int type_, out int) {
 	const rule = rule_of(f_decl.at(field))
-	if rule == 0 {
+	if rule == 0 && full_at(f_full, field) == 0 {
 		return -1
 	}
 	f_read.fill_to(f_decl.length)
 	if f_read.at(field) == 0 {
-		const had = start_scope()
-		const object = add_local(K_self, type_, K_const, 0)
-		const was_cx = cx
-		const was_object = rule_object
-		cx = type_context(type_)
-		rule_object = local_node(rule, object)
-		const read = read_condition(rule)
-		f_read.set(field, read)
-		cx = was_cx
-		rule_object = was_object
-		forget(had)
+		var read = -1
+		if rule != 0 {
+			const was_hidden = scope_hidden
+			const was_keeps = keeps_locals
+			scope_hidden = l_name.length
+			keeps_locals = false
+			const had = start_scope()
+			const object = add_local(K_self, type_, K_const, 0)
+			const was_cx = cx
+			const was_object = rule_object
+			cx = type_context(type_)
+			rule_object = local_node(rule, object)
+			read = read_condition(rule)
+			cx = was_cx
+			rule_object = was_object
+			forget(had)
+			scope_hidden = was_hidden
+			keeps_locals = was_keeps
+		}
+		const whole = push_rule(RU_NAME, K_self, 0, 0, type_, 0)
+		f_read.set(field, with_name(full_at(f_full, field), push_rule(RU_PART, whole, f_name.at(field), 0, f_type.at(field), 0), read))
 	}
 	return f_read.at(field)
 }
@@ -190,10 +289,13 @@ func rule_of_field = (int field, int type_, out int) {
 /** Read the rule of a variable where it is declared. **/
 pub func read_local_rule = (int local) {
 	l_read.fill_to(local + 1)
-	keeps_locals = true
-	const read = read_condition(l_rule.at(local))
-	keeps_locals = false
-	l_read.set(local, read)
+	var read = -1
+	if l_rule.at(local) != 0 {
+		keeps_locals = true
+		read = read_condition(l_rule.at(local))
+		keeps_locals = false
+	}
+	l_read.set(local, with_name(l_full.at(local), push_rule(RU_NAME, l_name.at(local), local + 1, 0, l_type.at(local), 0), read))
 }
 
 pub func cut_local_rules = (int count) {
@@ -214,19 +316,28 @@ func rule_of_local = (int local, out int) {
 
 func rule_of_global = (int decl, out int) {
 	const rule = if d_first.at(decl) < fd_rule.length -> fd_rule.at(d_first.at(decl)) else -> 0
-	if rule == 0 {
+	if rule == 0 && full_at(g_full, decl) == 0 {
 		return -1
 	}
 	g_read.fill_to(d_kind.length)
 	if g_read.at(decl) == 0 {
-		const had = start_scope()
-		const itself = add_local(d_name.at(decl), g_type.at(decl), K_const, 0)
-		const was_cx = cx
-		cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
-		const read = read_condition(rule)
-		g_read.set(decl, read)
-		cx = was_cx
-		forget(had)
+		var read = -1
+		if rule != 0 {
+			const was_hidden = scope_hidden
+			const was_keeps = keeps_locals
+			scope_hidden = l_name.length
+			keeps_locals = false
+			const had = start_scope()
+			const itself = add_local(d_name.at(decl), g_type.at(decl), K_const, 0)
+			const was_cx = cx
+			cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+			read = read_condition(rule)
+			cx = was_cx
+			forget(had)
+			scope_hidden = was_hidden
+			keeps_locals = was_keeps
+		}
+		g_read.set(decl, with_name(full_at(g_full, decl), push_rule(RU_NAME, d_name.at(decl), 0, 0, g_type.at(decl), 0), read))
 	}
 	return g_read.at(decl)
 }
@@ -244,6 +355,9 @@ func read_out = (int inst) {
 	if decl == 0 {
 		return
 	}
+	if full_at(fi_full, inst) != 0 {
+		out_read.set(inst, with_name(fi_full.at(inst), push_rule(RU_NAME, K_out, 0, 0, fi_result.at(inst), 0), -1))
+	}
 	const open_ = d_tok.at(decl)
 	const end = value_of(open_)
 	var i = open_ + 1
@@ -252,6 +366,10 @@ func read_out = (int inst) {
 	if i >= end {
 		return
 	}
+	const was_hidden = scope_hidden
+	const was_keeps = keeps_locals
+	scope_hidden = l_name.length
+	keeps_locals = false
 	const had = name_params(inst)
 	const result_ = result_value(fi_result.at(inst))
 	if result_ != TY_VOID {
@@ -295,11 +413,13 @@ func read_out = (int inst) {
 	cx = was_cx
 	p = was_p
 	forget(had)
+	scope_hidden = was_hidden
+	keeps_locals = was_keeps
 	if rule >= 0 && result_ == TY_VOID && (d_flags.at(decl) & DF_LIBRARY) == 0 {
 		error_tok(i, "This function gives nothing back, so after 'out:' it can only say how it changes something: with '=', '+=' or '-='")
 		rule = -1
 	}
-	out_read.set(inst, rule)
+	out_read.set(inst, both_rules(out_read.at(inst), rule))
 	eff_from.set(inst, from)
 	eff_count.set(inst, (effects_.length - from) / 4)
 }
@@ -327,7 +447,7 @@ func rule_names = (int rule, int name, out bool) {
 
 /** Whether a type's fields have rules. **/
 pub func is_ruled = (int type_, out bool) {
-	if ty_kind.at(type_) != TK_STRUCT || fd_rule.length == 0 {
+	if ty_kind.at(type_) != TK_STRUCT && !(any_ruled && ty_kind.at(type_) == TK_TUPLE) || fd_rule.length == 0 && !any_ruled {
 		return false
 	}
 	ruled_types.fill_to(type_ + 1)
@@ -336,7 +456,7 @@ pub func is_ruled = (int type_, out bool) {
 		lay_out(type_)
 		var i = 0
 		while i < ty_count.at(type_); i += 1 {
-			if rule_of(f_decl.at(ty_first.at(type_) + i)) != 0 {
+			if rule_of(f_decl.at(ty_first.at(type_) + i)) != 0 || full_at(f_full, ty_first.at(type_) + i) != 0 {
 				ruled_types.set(type_, 2)
 			}
 		}
@@ -721,7 +841,7 @@ func attach_rules = (int place, int sum) {
 		const object = pl_parent.at(part)
 		const owner = not_null(pl_type.at(object))
 		if is_ruled(owner) {
-			const is_ours = (d_flags.at(ty_a.at(owner)) & DF_LIBRARY) == 0
+			const is_ours = ty_kind.at(owner) == TK_TUPLE || (d_flags.at(ty_a.at(owner)) & DF_LIBRARY) == 0
 			if !is_ours || !(is_doubted || object == raw_self) {
 				if !is_ours && part == place && rule_of(f_decl.at(find_field(owner, name))) != 0 {
 					add_at_most(sum, fixed_sum(LONGEST), 0)

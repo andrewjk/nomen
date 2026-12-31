@@ -73,6 +73,9 @@ pub func check_covers = (int n, int type_, bool is_value) {
 			}
 		}
 	}
+	if any_ruled && covers_all(node_type_of_name(n_a.at(n)), n_b.at(n)) {
+		return
+	}
 	var missing = ""
 	if !has_null {
 		missing = " null"
@@ -117,6 +120,7 @@ func needs_mv = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && !is_a
 /** Check a type that the program declares. **/
 pub func check_type_decl = (int decl) {
 	const type_ = declared_type(decl, 0)
+	cx = type_context(type_)
 	const size = size_of(type_)
 	const is_struct = d_kind.at(decl) == D_STRUCT
 	const says_mv = (d_flags.at(decl) & DF_MV) != 0

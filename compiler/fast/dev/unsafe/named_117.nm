@@ -1,0 +1,9 @@
+// declaring a named type: a name twice
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+type A = int: self > 1
+type A = int: self > 2
+
+pub func main = () {
+}

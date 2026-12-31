@@ -1,0 +1,13 @@
+// an element of a named type: can't be borrowed to write to: an array
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = () {
+	var Month[2] ms = [1, 2]
+	for ref m of ms {
+	m = 0
+	}
+}
+
+pub func main = () {
+}

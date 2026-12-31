@@ -91,6 +91,10 @@ pub var l_value = Wide()
 pub var l_count = Vec()
 /** The first token of its rule, or 0. **/
 pub var l_rule = Vec()
+/** For each: its type with the name of a named type, or 0. **/
+pub var l_full = Vec()
+/** The same for each global. **/
+pub var g_full = Vec()
 /** In an `#init`: its rules are checked at the end. **/
 pub var in_init = false
 /** The variable each name means now + 1. **/
@@ -137,6 +141,7 @@ func cut_locals = (int count) {
 	l_value.cut(count)
 	l_count.cut(count)
 	l_rule.cut(count)
+	l_full.cut(count)
 	cut_local_rules(count)
 }
 
@@ -157,7 +162,7 @@ pub func add_local = (int name, int type_, int word, int flags, out int) {
 	}
 	const made = l_name.length
 	l_name.push(name)
-	l_type.push(type_)
+	l_type.push(bare(type_))
 	l_word.push(word)
 	l_depth.push(depth)
 	l_flags.push(flags | (if is_in_memory(name) -> LF_MEMORY else -> 0) | (if is_set_later(name) -> LF_SET else -> 0))
@@ -166,10 +171,15 @@ pub func add_local = (int name, int type_, int word, int flags, out int) {
 	l_value.push(0)
 	l_count.push(0)
 	l_rule.push(0)
+	l_full.push(if ruled(type_) != 0 -> type_ else -> 0)
 	if name != K_underscore && name != 0 {
 		name_local.set(name, made + 1)
 	}
 	in_scope.push(made)
+	if ruled(type_) != 0 && !is_trusted() {
+		read_local_rule(made)
+		has_rules_to_prove = true
+	}
 	return made
 }
 
@@ -253,7 +263,13 @@ func case_made = (int n, out int) {
 	return if is_case -> c_name.at(n_d.at(n)) else -> 0
 }
 
-pub func coerce = (int n, int want, out int) {
+pub func coerce = (int n, int wanted, out int) {
+	const want = bare(wanted)
+	if want != wanted {
+		const made = coerce(n, want)
+		must_be(made, wanted)
+		return made
+	}
 	const has = n_type.at(n)
 	if want == TY_NONE || has == want || has == TY_NONE || has == TY_NEVER {
 		return n
@@ -531,7 +547,8 @@ pub func check_statement = (int n) {
 }
 
 func check_decl = (int n) {
-	const declared = n_c.at(n)
+	const declared_full = n_c.at(n)
+	const declared = bare(declared_full)
 	var word = n_x.at(n)
 	var type_ = declared
 	var is_whole_ = false
@@ -549,7 +566,7 @@ func check_decl = (int n) {
 				value = coerce(value, span_of(arg_of(has, 0)))
 			}
 		}
-		value = coerce(value, want)
+		value = coerce(value, if ruled(declared_full) != 0 -> declared_full else -> want)
 		if word == K_mv && !is_new(value) && n_kind.at(value) != N_MV && n_kind.at(value) != N_STR && owns(n_type.at(value)) {
 			const moved = node(N_MV, n_tok.at(n), value, 0, 0)
 			value = set_type(moved, n_type.at(value))
@@ -587,7 +604,7 @@ func check_decl = (int n) {
 	n_type.set(n, type_)
 	check_name_of(n_tok.at(n), n_b.at(n))
 	check_not_here(n_tok.at(n), n_b.at(n))
-	const local = add_local(n_b.at(n), type_, word, 0)
+	const local = add_local(n_b.at(n), if ruled(declared_full) != 0 -> declared_full else -> type_, word, 0)
 	n_d.set(n, local)
 	if is_whole_ {
 		l_flags.set(local, l_flags.at(local) | LF_WHOLE)
@@ -599,6 +616,7 @@ func check_decl = (int n) {
 		l_flags.set(local, l_flags.at(local) | LF_OWN)
 	}
 	if word == K_ref {
+		check_not_part(n_a.at(n))
 		note_fixed(local, n_a.at(n))
 	}
 	const rule = n_v.at(n)
@@ -635,11 +653,11 @@ func bind_parts = (int first, int type_, int word) {
 	const end = part + ty_count.at(type_)
 	var i = first
 	while i >= 0; i = n_next.at(i) {
-		const has = if part < end -> f_type.at(part) else -> 0
+		const has = if part < end -> field_type(part) else -> 0
 		if part >= end && type_ != 0 {
 			error_node(i, "There are more names than parts")
 		}
-		n_type.set(i, has)
+		n_type.set(i, bare(has))
 		n_b.set(i, part)
 		n_d.set(i, add_bound(n_a.at(i), has, word))
 		part += 1
@@ -793,13 +811,16 @@ func check_for_items = (int n, int type_, int word) {
 		const key = check(method_call(tok, local_node(tok, holder), if find_method(type_, name_of("key_at")) != 0 -> name_of("key_at") else -> name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
 		n_next.set(end, key)
 		n_type.set(name, n_type.at(key))
-		n_d.set(name, add_bound(n_a.at(name), n_type.at(key), K_const))
+		n_d.set(name, add_bound(n_a.at(name), node_type(key), K_const))
 		const second = n_next.at(name)
 		if second >= 0 {
 			const value = check(method_call(tok, local_node(tok, holder), name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
 			n_next.set(key, value)
 			n_type.set(second, n_type.at(value))
-			n_d.set(second, add_bound(n_a.at(second), n_type.at(value), if word == K_ref -> K_ref else -> K_const))
+			if word == K_ref {
+				check_not_part(value)
+			}
+			n_d.set(second, add_bound(n_a.at(second), node_type(value), if word == K_ref -> K_ref else -> K_const))
 		}
 		return
 	}
@@ -811,7 +832,7 @@ func check_for_items = (int n, int type_, int word) {
 		n_next.set(n_b.at(n), item)
 		const length = check(if find_field(type_, counted) != 0 -> node(N_FIELD, tok, local_node(tok, holder), counted, 0) else -> method_call(tok, local_node(tok, holder), counted, -1), 0)
 		n_next.set(item, length)
-		bind_item(n, n_type.at(item), word)
+		bind_item(n, node_type(item), word)
 		return
 	}
 	const next = find_method(type_, name_of("next"))
@@ -821,10 +842,10 @@ func check_for_items = (int n, int type_, int word) {
 		n_next.set(n_b.at(n), item)
 		if find_method(type_, name_of("has_next")) != 0 {
 			n_next.set(item, check(method_call(tok, local_node(tok, holder), name_of("has_next"), -1), 0))
-			bind_item(n, n_type.at(item), K_const)
+			bind_item(n, node_type(item), K_const)
 			return
 		}
-		bind_item(n, not_null(n_type.at(item)), K_const)
+		bind_item(n, not_null(node_type(item)), K_const)
 		return
 	}
 	error_node(n_b.at(n), "Can't go over a \{type_text(type_)}")
@@ -842,7 +863,10 @@ func bind_item = (int n, int type_, int word) {
 		bind_parts(name, type_, K_const)
 		return
 	}
-	n_type.set(name, type_)
+	if word == K_ref && ruled(type_) != 0 && !is_trusted() {
+		error_node(name, "These are \{type_text(ruled(type_))}, so they can't be changed in place: use 'set', which checks the new value")
+	}
+	n_type.set(name, bare(type_))
 	n_d.set(name, add_bound(n_a.at(name), type_, word))
 }
 
@@ -1093,7 +1117,7 @@ func check_pattern = (int n, int type_) {
 					error_node(i, "This case has no more fields")
 					return
 				}
-				check_inner_pattern(i, f_type.at(field))
+				check_inner_pattern(i, field_type(field))
 				n_v.set(i, field)
 				field += 1
 			}
@@ -1121,9 +1145,9 @@ func check_pattern = (int n, int type_) {
 				}
 				n_v.set(i, field)
 				if n_b.at(i) >= 0 {
-					check_inner_pattern(n_b.at(i), f_type.at(field))
+					check_inner_pattern(n_b.at(i), field_type(field))
 				} else {
-					n_d.set(i, add_local(n_a.at(i), f_type.at(field), K_const, if match_is_fixed -> LF_CONST else -> 0))
+					n_d.set(i, add_local(n_a.at(i), field_type(field), K_const, if match_is_fixed -> LF_CONST else -> 0))
 				}
 			}
 		}
@@ -1139,12 +1163,12 @@ func check_inner_pattern = (int n, int type_) {
 		const value = n_a.at(n)
 		if n_kind.at(value) == N_NAME && n_b.at(value) == -1 {
 			n_x.set(n, 1)
-			n_type.set(n, type_)
+			n_type.set(n, bare(type_))
 			n_d.set(n, add_local(n_a.at(value), type_, K_const, if match_is_fixed -> LF_CONST else -> 0))
 			return
 		}
 	}
-	check_pattern(n, type_)
+	check_pattern(n, bare(type_))
 }
 
 /** Whether what is matched can't be changed: then its parts can't be either. **/
@@ -1279,7 +1303,13 @@ func has_mv_word = (int type_, out bool) {
 }
 
 func set_type = (int n, int type_, out int) {
-	n_type.set(n, type_)
+	n_type.set(n, bare(type_))
+	if any_ruled {
+		if n < n_full.length {
+			n_full.set(n, 0)
+		}
+		put_full(ref n_full, n, type_)
+	}
 	return n
 }
 
@@ -1291,7 +1321,8 @@ func make_bool = (int n, bool value, out int) {
 }
 
 /** Check a node: gives the one to use for it, with its type. **/
-pub func check = (int n, int want, out int) {
+pub func check = (int n, int wanted, out int) {
+	const want = bare(wanted)
 	const kind = n_kind.at(n)
 	const had = n_type.at(n)
 	if had != 0 && had != TY_EMPTY && kind != N_INT && kind != N_NULL {
@@ -1464,6 +1495,9 @@ pub func check = (int n, int want, out int) {
 		}
 		case N_ZEROS {
 			n_a.set(n, check_as(n_a.at(n), TY_INT))
+			if !is_trusted() && is_array(want) && !zeros_fit(arg_of(want, 0), 0) {
+				error_node(n, "The items of this start as zeros, which breaks a constraint of \{type_text(arg_of(want, 0))}: give it a value")
+			}
 			return set_type(n, want)
 		}
 		case N_ARRAY {
@@ -1755,7 +1789,7 @@ func check_type_fact = (int n, int name, out bool) {
 	if at < 1 {
 		return false
 	}
-	const bound = bound_type(name_of(word.substring(0, at)))
+	const bound = bare(bound_type(name_of(word.substring(0, at))))
 	if bound < 0 {
 		return false
 	}
@@ -1795,6 +1829,7 @@ pub func has_equals = (int type_, out bool) {
 	}
 	const kind = ty_kind.at(type_)
 	return switch {
+		case kind == TK_RULED -> true
 		case kind == TK_NULLABLE -> has_equals(ty_a.at(type_))
 		case kind == TK_ENUM || kind == TK_NAMED -> true
 		case is_box(type_) -> has_equals(arg_of(type_, 0))
@@ -2004,7 +2039,9 @@ pub func settle_global = (int decl) {
 	var type_ = 0
 	if fd_type.at(field) >= 0 {
 		p = fd_type.at(field)
-		type_ = parse_type()
+		const full = parse_type()
+		put_full(ref g_full, decl, full)
+		type_ = bare(full)
 	}
 	g_type.set(decl, type_)
 	const value = fd_value.at(field)
@@ -2192,6 +2229,9 @@ func check_field = (int n, int want, out int) {
 		}
 		n_d.set(n, -1)
 		return set_type(n, TY_INT)
+	}
+	if any_ruled && name == name_of(ITSELF) && is_trusted() {
+		return object
 	}
 	if is_box(type_) && name == K_value_ {
 		return wrap(object, AS_INSIDE, arg_of(type_, 0))
@@ -2436,7 +2476,7 @@ func check_tuple = (int n, int type_, out int) {
 			error_node(i, "This has more parts than \{type_text(type_)}")
 			return n
 		}
-		n_a.set(i, check_as(n_a.at(i), f_type.at(field)))
+		n_a.set(i, check_as(n_a.at(i), field_type(field)))
 		field += 1
 	}
 	if field < end {
@@ -2487,6 +2527,7 @@ func check_assign = (int n, out int) {
 	}
 	n_a.set(n, left)
 	const type_ = n_type.at(left)
+	check_not_part(left)
 	check_is_kept(left)
 	if op != 0 {
 		check_settable(left)
@@ -2507,7 +2548,7 @@ func check_assign = (int n, out int) {
 		n_a.set(n, left)
 	}
 	check_not_copied(right, true)
-	right = coerce(right, n_type.at(left))
+	right = coerce(right, if any_ruled -> node_type_of_name(left) else -> n_type.at(left))
 	n_b.set(n, right)
 	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
 		error_node(left, "This can't be assigned to")
@@ -2933,7 +2974,7 @@ func check_lambda = (int n, int wanted, out int) {
 		if type_ == 0 {
 			error_node(i, "This parameter needs a type")
 		}
-		n_type.set(i, type_)
+		n_type.set(i, bare(type_))
 		n_x.set(i, how)
 		n_d.set(i, add_local(n_a.at(i), type_, 0, LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0)))))
 		func_stack.push(type_)
@@ -2962,7 +3003,7 @@ func check_lambda = (int n, int wanted, out int) {
 	func_stack.set(base, returns)
 	func_stack.set(base + 1, lends)
 	const made = type_of(TK_FUNC, list_of(ref func_stack, func_stack.length - base), 0)
-	n_c.set(n, returns)
+	n_c.set(n, bare(returns))
 	n_x.set(n, lends)
 	n_d.set(n, depth)
 	lambdas.push(n)
@@ -2977,9 +3018,10 @@ func check_lambda = (int n, int wanted, out int) {
 
 /** Check a function's body: gives the node of it. **/
 pub func check_body = (int inst, out int) {
+	now_checked = inst
 	const decl = fi_decl.at(inst)
 	cx = fi_cx.at(inst)
-	returns = fi_result.at(inst)
+	returns = if is_trusted() && full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst)
 	infers_return = false
 	async_depth = 0
 	scope_hidden = 0

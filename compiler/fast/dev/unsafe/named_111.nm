@@ -1,0 +1,8 @@
+// declaring a named type: a base that isn't a number or string
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+type A = bool: self == true
+
+pub func main = () {
+}

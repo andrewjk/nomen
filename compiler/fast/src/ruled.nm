@@ -1,0 +1,518 @@
+import System
+
+// Named types with a rule: `type Month = uint8: self >= 1 && self <= 12`.
+//
+// The name is only in a type as a part of another one (`List<Month>`, `Month[]`, `func (Month)`). A variable, a
+// field, a parameter or a value has the type that the name is for, and the whole type next to it: in `l_full`,
+// `f_full`, `p_full`, `fi_full`, `g_full` and `n_full`. So only `prove.nm` has to know of the rule.
+
+/** Whether there are any. **/
+pub var any_ruled = false
+
+/** The one field that such a type has for code that goes over fields: the value itself. **/
+pub const ITSELF = "fast_self"
+
+/** For each node: the type with the name that its value is known to have, or 0. **/
+pub var n_full = Vec()
+/** For each node: the type with the name that its value has to be shown to have, or 0. **/
+pub var n_must = Vec()
+
+pub func clear_ruled = () {
+	if any_ruled {
+		n_full.cut(0)
+		n_must.cut(0)
+	}
+}
+
+pub func full_at = (Vec list, int i, out int) => if i < list.length -> list.at(i) else -> 0
+
+pub func put_full = (ref Vec list, int i, int type_) {
+	if ruled(type_) != 0 {
+		list.fill_to(i + 1)
+		list.set(i, type_)
+	}
+}
+
+/** A field's type, with its name. **/
+pub func field_type = (int field, out int) => if full_at(f_full, field) != 0 -> f_full.at(field) else -> f_type.at(field)
+
+/** The type of a node, with its name. **/
+pub func node_type = (int n, out int) => if full_at(n_full, n) != 0 -> n_full.at(n) else -> n_type.at(n)
+
+/** For each declaration of a named type: its type once made, or -1 while it is worked out. **/
+var d_named = Vec()
+/** For each: the named type that it adds to, or 0. **/
+var ty_under = Vec()
+/** For each named type: its rule once read, on a `self`. **/
+var named_read = Vec()
+
+pub func named_type = (int decl, out int) {
+	d_named.fill_to(d_kind.length)
+	if d_named.at(decl) > 0 {
+		return d_named.at(decl)
+	}
+	if d_named.at(decl) < 0 {
+		error_tok(d_tok.at(decl), "'\{name_text(d_name.at(decl))}' is made from itself")
+		return TY_NONE
+	}
+	d_named.set(decl, -1)
+	const was_cx = cx
+	const was_p = p
+	cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+	p = d_tok.at(decl)
+	const at = p
+	const from = parse_type()
+	const base = bare(from)
+	const has_rule = kind_of(p) == T_COLON
+	cx = was_cx
+	p = was_p
+	if base == TY_NONE {
+		d_named.set(decl, 0)
+		return TY_NONE
+	}
+	if !((is_whole(base) && base != TY_CHAR) || is_float(base) || base == TY_STRING) || is_nullable(base) {
+		error_tok(at, "A named type is for a number or a string, and this is \{type_text(base)}")
+	}
+	if !has_rule {
+		error_tok(at, "'\{name_text(d_name.at(decl))}' needs a constraint: 'type \{name_text(d_name.at(decl))} = \{type_text(base)}: self >= 1'")
+		d_named.set(decl, base)
+		return base
+	}
+	any_ruled = true
+	const made = type_of(TK_RULED, decl, base)
+	ty_under.fill_to(made + 1)
+	ty_under.set(made, ruled(from))
+	d_named.set(decl, made)
+	return made
+}
+
+/** The rule of a named type, on a `self`. **/
+pub func rule_named = (int type_, out int) {
+	named_read.fill_to(type_ + 1)
+	if named_read.at(type_) == 0 {
+		named_read.set(type_, -1)
+		const decl = ty_a.at(type_)
+		const was_cx = cx
+		const was_p = p
+		cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+		p = d_tok.at(decl)
+		const nothing = parse_type()
+		var read = read_rule_of_self(p + 1, ty_b.at(type_))
+		cx = was_cx
+		p = was_p
+		if ty_under.at(type_) != 0 {
+			read = both_rules(rule_named(ty_under.at(type_)), read)
+		}
+		named_read.set(type_, read)
+	}
+	return named_read.at(type_)
+}
+
+/** What the rule of a named type allows. **/
+var least = 0
+var most = 0
+var bars_zero = false
+var is_odd = false
+
+func limit = (int rule) {
+	if rule_kind(rule) == RU_AND {
+		limit(rule_a(rule))
+		limit(rule_b(rule))
+		return
+	}
+	if rule_kind(rule) != RU_COMPARE {
+		is_odd = true
+		return
+	}
+	const turned = is_rule_number(rule_a(rule))
+	const what = if turned -> rule_b(rule) else -> rule_a(rule)
+	const by = if turned -> rule_a(rule) else -> rule_b(rule)
+	const is_self = rule_kind(what) == RU_NAME && rule_a(what) == K_self
+	const is_length = rule_kind(what) == RU_PART && rule_b(what) == K_length && rule_kind(rule_a(what)) == RU_NAME
+	if !(is_self || is_length) || !is_rule_number(by) {
+		is_odd = true
+		return
+	}
+	const value = rule_number(by)
+	const op = turn_op(rule_op(rule), turned)
+	match op {
+		case T_LT {
+			most = if value - 1 < most -> value - 1 else -> most
+		}
+		case T_LE {
+			most = if value < most -> value else -> most
+		}
+		case T_GT {
+			least = if value + 1 > least -> value + 1 else -> least
+		}
+		case T_GE {
+			least = if value > least -> value else -> least
+		}
+		case T_NE {
+			if value == 0 {
+				bars_zero = true
+			} else {
+				is_odd = true
+			}
+		}
+		case _ {
+			is_odd = true
+		}
+	}
+}
+
+func turn_op = (int op, bool turned, out int) {
+	if !turned {
+		return op
+	}
+	return match op {
+		case T_LT -> T_GT
+		case T_LE -> T_GE
+		case T_GT -> T_LT
+		case T_GE -> T_LE
+		case _ -> op
+	}
+}
+
+func find_limits = (int type_) {
+	const base = ty_b.at(type_)
+	least = LEAST
+	most = MOST
+	bars_zero = false
+	is_odd = false
+	if is_whole(base) {
+		least = low_end(base)
+		most = high_end(base)
+	}
+	if base == TY_STRING {
+		least = 0
+	}
+	const rule = rule_named(type_)
+	if rule > 0 {
+		limit(rule)
+	}
+}
+
+func low_end = (int type_, out int) => match type_ {
+	case TY_INT -> LEAST
+	case TY_INT32 -> -2147483648
+	case TY_INT16 -> -32768
+	case TY_INT8 -> -128
+	case _ -> 0
+}
+
+func high_end = (int type_, out int) => match type_ {
+	case TY_INT, TY_UINT -> MOST
+	case TY_INT32 -> 2147483647
+	case TY_INT16 -> 32767
+	case TY_INT8 -> 127
+	case TY_UINT32 -> 4294967295
+	case TY_UINT16 -> 65535
+	case _ -> 255
+}
+
+/** Check a `type` as it is declared. **/
+pub func check_named_decl = (int decl) {
+	const type_ = named_type(decl)
+	if type_ <= 0 || ty_kind.at(type_) != TK_RULED {
+		return
+	}
+	const at = d_tok.at(decl)
+	find_limits(type_)
+	if is_odd {
+		error_tok(at, "The constraint of a named type compares 'self' (or 'self.length') with constants, by '<', '<=', '>' or '>=', joined by '&&'. A number can also be '!= 0'")
+		return
+	}
+	if least > most || (least == 0 && most == 0 && bars_zero) {
+		error_tok(at, "'\{name_text(d_name.at(decl))}' has no values: nothing is all that its constraint asks")
+	}
+}
+
+/** Whether zero (or no text) is a value of a named type. **/
+pub func zero_fits = (int type_, out bool) {
+	if is_nullable(type_) || ruled(type_) == 0 {
+		return true
+	}
+	return value_fits(ruled(type_), 0)
+}
+
+/** Whether a number is a value of a named type. **/
+pub func value_fits = (int type_, int value, out bool) {
+	find_limits(type_)
+	return least <= value && value <= most && !(bars_zero && value == 0)
+}
+
+/** Whether something of a type that nothing set, all zeros, keeps the rules in it. **/
+pub func zeros_fit = (int type_, int deep, out bool) {
+	if !zero_fits(type_) {
+		return false
+	}
+	if deep > 8 || ty_kind.at(type_) != TK_STRUCT || is_array(type_) || is_box(type_) || is_trait(type_) {
+		return true
+	}
+	lay_out(type_)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		if fd_value_of(i) >= 0 {
+			continue
+		}
+		if !zeros_fit(field_type(i), deep + 1) || (rule_of(f_decl.at(i)) != 0 && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && !rule_takes_zero(rule_of_field(i, type_))) {
+			return false
+		}
+	}
+	return true
+}
+
+func fd_value_of = (int field, out int) => if f_decl.at(field) > 0 -> fd_value.at(f_decl.at(field)) else -> -1
+
+/** Whether a rule on fields holds where they are all 0. **/
+func rule_takes_zero = (int rule, out bool) {
+	const kind = rule_kind(rule)
+	return switch {
+		case kind == RU_AND -> rule_takes_zero(rule_a(rule)) && rule_takes_zero(rule_b(rule))
+		case kind == RU_OR -> rule_takes_zero(rule_a(rule)) || rule_takes_zero(rule_b(rule))
+		case kind == RU_COMPARE -> compare_zeros(rule_op(rule), zero_side(rule_a(rule)), zero_side(rule_b(rule)))
+		case _ -> false
+	}
+}
+
+func zero_side = (int rule, out int) => if is_rule_number(rule) -> rule_number(rule) else -> 0
+
+func compare_zeros = (int op, int a, int b, out bool) => match op {
+	case T_LT -> a < b
+	case T_LE -> a <= b
+	case T_GT -> a > b
+	case T_GE -> a >= b
+	case T_EQ -> a == b
+	case T_NE -> a != b
+	case _ -> false
+}
+
+/** A value that goes where a named type is wanted. **/
+pub func must_be = (int given, int type_) {
+	const name = ruled(type_)
+	var n = given
+	while n_kind.at(n) == N_IN; n = n_a.at(n) {}
+	const kind = n_kind.at(n)
+	if name != 0 && kind == N_NULL {
+		// (Null is always fine: what is said of the value is said of none.)
+		put_full(ref n_full, n, type_)
+		return
+	}
+	if name == 0 || n_type.at(n) == TY_NONE || n_type.at(n) == TY_NEVER {
+		return
+	}
+	if !is_trusted() {
+		n_must.fill_to(n + 1)
+		n_must.set(n, type_)
+		has_rules_to_prove = true
+		return
+	}
+	// (The library only moves such values around: one that it makes has to be right by itself.)
+	if kind == N_INT && !value_fits(name, n_v.at(n)) || (kind == N_FLOAT || kind == N_STR || kind == N_BINARY || kind == N_CAST || kind == N_NEG) && !(kind == N_STR && zero_fits(name)) {
+		error_tok(asked_at(n_tok.at(n)), "This makes a value of its own, which may not be a \{type_text(name)}")
+	}
+}
+
+/** For each function of the library: where the program first called for it. **/
+var fi_asked = Vec()
+
+pub func note_asked = (int inst, int tok) {
+	fi_asked.fill_to(inst + 1)
+	if fi_asked.at(inst) == 0 {
+		fi_asked.set(inst, if is_trusted() -> full_at(fi_asked, now_checked) else -> tok)
+	}
+}
+
+/** Where what the library does here was asked for. **/
+func asked_at = (int tok, out int) => if full_at(fi_asked, now_checked) != 0 -> fi_asked.at(now_checked) else -> tok
+
+/** The library makes a value of zeros here. **/
+pub func check_zeros = (int tok, int type_) {
+	if is_trusted() && !zeros_fit(type_, 0) {
+		error_tok(asked_at(tok), "This gives a \{type_text(bare(type_))} of zeros where there is none, which breaks a constraint of \{type_text(type_)}: use a method that takes the value to give, such as 'get_or'")
+	}
+}
+
+/** `Month.check(n)`: n if it is one, and null if not. **/
+pub func check_named_call = (int n, int decl, int name, int first, out int) {
+	const type_ = named_type(decl)
+	const tok = n_tok.at(n)
+	if type_ <= 0 || ty_kind.at(type_) != TK_RULED {
+		return n
+	}
+	if name_text(name) != "check" || first < 0 || n_next.at(first) >= 0 {
+		error_tok(tok, "A named type only has 'check', which takes a value and gives it back, or null if it isn't one")
+		return n
+	}
+	const base = ty_b.at(type_)
+	const is_wide = is_whole(base) && base != TY_INT && base != TY_UINT
+	const taken = if is_wide -> TY_INT else -> base
+	const value = check_as(n_a.at(first), taken)
+	const hold = node(N_DECL, tok, value, K_self, taken)
+	n_x.set(hold, K_const)
+	var condition = rule_node(rule_named(type_), tok)
+	if is_wide {
+		const low = node(N_BINARY, tok, node(N_NAME, tok, K_self, -1, 0), fixed_int(tok, low_end(base)), 0)
+		n_x.set(low, T_GE)
+		const high = node(N_BINARY, tok, node(N_NAME, tok, K_self, -1, 0), fixed_int(tok, high_end(base)), 0)
+		n_x.set(high, T_LE)
+		condition = node(N_AND, tok, node(N_AND, tok, low, high, 0), condition, 0)
+	}
+	var given = node(N_NAME, tok, K_self, -1, 0)
+	if is_wide {
+		given = node(N_CAST, tok, given, 0, base)
+	}
+	const none = node(N_NULL, tok, 0, 0, 0)
+	const choice = node(N_IF, tok, condition, given, none)
+	n_next.set(hold, node(N_LET, tok, choice, 0, 0))
+	const made = check(node(N_BLOCK, tok, hold, 0, 0), nullable(base))
+	return set_type(made, nullable(type_))
+}
+
+func fixed_int = (int tok, int value, out int) {
+	const made = node(N_INT, tok, 0, 0, 0)
+	n_v.set(made, value)
+	return made
+}
+
+/** A rule as a condition on a variable called `self`. **/
+func rule_node = (int rule, int tok, out int) {
+	const kind = rule_kind(rule)
+	if is_rule_number(rule) {
+		if is_float(rule_type(rule)) {
+			const made = node(N_FLOAT, tok, 0, 0, 0)
+			const rank = rule_number(rule)
+			n_v.set(made, if rank < 0 -> (0 - rank) | (1 << 63) else -> rank)
+			return made
+		}
+		return fixed_int(tok, rule_number(rule))
+	}
+	match kind {
+		case RU_AND {
+			return node(N_AND, tok, rule_node(rule_a(rule), tok), rule_node(rule_b(rule), tok), 0)
+		}
+		case RU_COMPARE {
+			const made = node(N_BINARY, tok, rule_node(rule_a(rule), tok), rule_node(rule_b(rule), tok), 0)
+			n_x.set(made, rule_op(rule))
+			return made
+		}
+		case RU_PART {
+			return node(N_FIELD, tok, node(N_NAME, tok, K_self, -1, 0), K_length, 0)
+		}
+		case _ {
+			return node(N_NAME, tok, K_self, -1, 0)
+		}
+	}
+}
+
+/** A part of something, that can only be put there by what proves it: not changed in place. **/
+pub func check_not_part = (int n) {
+	if any_ruled && !is_trusted() && n >= 0 && ruled(node_type(n)) != 0 {
+		error_node(n, "This is \{type_text(ruled(node_type(n)))}, so it can't be changed in place: use 'set', which checks the new value")
+	}
+}
+
+/** Where a named type can't be: a cast, or a function's type. **/
+pub func check_not_named = (int tok, int type_) {
+	if any_ruled && type_ > 0 && ruled(type_) != 0 && !is_trusted() {
+		error_tok(tok, "\{type_text(ruled(type_))} can't be used here: nothing would check that the value is one")
+	}
+}
+
+/** Whether the arms of a match on a named type have every number that it can be. **/
+pub func covers_all = (int type_, int first, out bool) {
+	const name = ruled(type_)
+	if name == 0 || !is_whole(ty_b.at(name)) || is_nullable(type_) {
+		return false
+	}
+	find_limits(name)
+	const low = least
+	const high = most
+	const skips = bars_zero
+	if low < -100000 || high > 100000 {
+		return false
+	}
+	var at = low
+	while at <= high {
+		var next = if skips && at == 0 -> 1 else -> at
+		var i = first
+		while i >= 0; i = n_next.at(i) {
+			if n_c.at(i) >= 0 && !(n_kind.at(n_c.at(i)) == N_BOOL && n_v.at(n_c.at(i)) == 1) {
+				continue
+			}
+			var pattern = n_a.at(i)
+			while pattern >= 0; pattern = n_next.at(pattern) {
+				switch {
+					case n_kind.at(pattern) == N_P_VALUE && n_kind.at(n_a.at(pattern)) == N_INT && n_v.at(n_a.at(pattern)) == next {
+						next += 1
+					}
+					case n_kind.at(pattern) == N_P_RANGE && is_fixed(n_a.at(pattern)) && is_fixed(n_b.at(pattern)) && n_v.at(n_a.at(pattern)) <= next {
+						const to = n_v.at(n_b.at(pattern)) + (if n_x.at(pattern) == 1 -> 1 else -> 0)
+						next = if to > next -> to else -> next
+					}
+					case _ {}
+				}
+			}
+		}
+		if next == at {
+			return false
+		}
+		at = next
+	}
+	return true
+}
+
+/** The type of what is matched, with its name: also that of a variable or a field. **/
+pub func node_type_of_name = (int n, out int) {
+	return switch {
+		case n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && l_full.at(n_d.at(n)) != 0 -> l_full.at(n_d.at(n))
+		case n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && n_d.at(n) < fi_count.at(now_checked) && full_at(p_full, fi_params.at(now_checked) + n_d.at(n)) != 0 -> p_full.at(fi_params.at(now_checked) + n_d.at(n))
+		case n_kind.at(n) == N_NAME && n_x.at(n) == R_GLOBAL && full_at(g_full, n_d.at(n)) != 0 -> g_full.at(n_d.at(n))
+		case n_kind.at(n) == N_FIELD && n_d.at(n) > 0 -> field_type(n_d.at(n))
+		case _ -> node_type(n)
+	}
+}
+
+/** The function being checked. **/
+pub var now_checked = 0
+
+/** Put the rule of a named type here, on the value at a token: for what checks it when the program runs. **/
+pub func put_named_rule = (int type_, int value, int at, ref Vec opened) {
+	if ty_under.at(type_) != 0 {
+		put_named_rule(ty_under.at(type_), value, at, ref opened)
+	}
+	const was_p = p
+	p = d_tok.at(ty_a.at(type_))
+	const nothing = parse_type()
+	const rule = p + 1
+	p = was_p
+	put_token(T_ANDS, 0, at)
+	const inner = toks.length
+	put_token(T_LPAREN, 0, at)
+	var tok = rule
+	const last = rule_end(rule)
+	while tok < last; tok += 1 {
+		const kind = kind_of(tok)
+		switch {
+			case kind == T_NAME && value_of(tok) == K_self {
+				put_token(kind_of(value), value_of(value), at)
+			}
+			case kind == T_LPAREN {
+				opened.push(toks.length)
+				put_token(kind, 0, at)
+			}
+			case kind == T_RPAREN {
+				const from = opened.pop()
+				toks.set(from, kind_of(from) | (toks.length << 6))
+				put_token(kind, from, at)
+			}
+			case _ {
+				put_token(kind, value_of(tok), at)
+			}
+		}
+	}
+	toks.set(inner, T_LPAREN | (toks.length << 6))
+	put_token(T_RPAREN, inner, at)
+}

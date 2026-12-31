@@ -1,0 +1,11 @@
+// an unproved value is rejected: an assignment
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func f = (uint8 n) {
+	var Month m = 1
+	m = n
+}
+
+pub func main = () {
+}

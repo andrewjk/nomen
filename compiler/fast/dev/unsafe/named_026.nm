@@ -1,0 +1,14 @@
+// an unproved value is rejected: a narrowing cast
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+func need = (Month m) {
+}
+func f = (int n) {
+	if n > 0 {
+		need(n as uint8)
+	}
+}
+
+pub func main = () {
+}

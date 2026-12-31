@@ -1,0 +1,10 @@
+// declaring a named type: one declared wrongly, used as a parameter, is reported once
+import System
+
+type Month = uint8: self >= 1 && self <= 12
+type Bad = int: self > 3 && self < 3
+func f = (Bad b) {
+}
+
+pub func main = () {
+}

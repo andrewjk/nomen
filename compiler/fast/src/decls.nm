@@ -10,6 +10,8 @@ pub const D_ENUM = 3
 pub const D_TRAIT = 4
 pub const D_GLOBAL = 5
 pub const D_TYPE = 6
+/** Whether there is a `type` anywhere. **/
+pub var any_named = false
 
 pub const DF_FOREIGN = 1
 pub const DF_STATIC = 2
@@ -884,6 +886,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 				file_import_count.set(file, file_import_count.at(file) + 1)
 			}
 			case word == K_type && !is_slot && kind_of(i + 1) == T_NAME {
+				any_named = true
 				const decl = add_decl(D_TYPE, value_of(i + 1), file, i + 3, flags, 0)
 				add_symbol(scope, value_of(i + 1), decl)
 				i = skip_to_decl(i + 3)
