@@ -22,6 +22,20 @@ internal func fast_float_text = (float value, string spec, out string) {
 	return asm_text(to, count)
 }
 
+foreign func fcntl = (int fd, int what, int value, out int32)
+foreign func posix_spawnattr_setflags = (uint64 attrs, int flags, out int32)
+
+internal func fast_fcntl = (int fd, int what, int value, out int32) => fcntl(fd, what, value)
+internal func fast_setflags = (uint64 attrs, int flags, out int32) => posix_spawnattr_setflags(attrs, flags)
+
+foreign func __error = (out uint64)
+foreign func _NSGetEnviron = (out uint64)
+
+internal func fast_errno = (out int) => (__error() as ptr int32)[0] as int
+internal func fast_environ = (out uint64) => (_NSGetEnviron() as ptr uint64)[0]
+
+internal func fast_is_static = (uint64 address, out bool) => asm_static(address)
+
 internal func fast_malloc = (int bytes, out uint64) => malloc(bytes)
 internal func fast_realloc = (uint64 address, int bytes, out uint64) => realloc(address, bytes)
 internal func fast_memcpy = (uint64 dst, uint64 src, int bytes, out uint64) => memcpy(dst, src, bytes)
@@ -70,7 +84,7 @@ internal func fast_int_text = (int n, out string) {
 
 /** How long the parts of a string will be: each is where its text is and its length, or a number and -1,
 or a character and -2. **/
-func parts_length = (ptr int parts, int count, out int) {
+func fast_parts_length = (ptr int parts, int count, out int) {
 	var total = 0
 	var i = 0
 	while i < count; i += 1 {
@@ -90,7 +104,7 @@ func parts_length = (ptr int parts, int count, out int) {
 	return total
 }
 
-func put_parts = (uint64 start, ptr int parts, int count) {
+func fast_put_parts = (uint64 start, ptr int parts, int count) {
 	var to = start
 	var i = 0
 	while i < count; i += 1 {
@@ -115,9 +129,9 @@ func put_parts = (uint64 start, ptr int parts, int count) {
 }
 
 internal func fast_join = (ptr int parts, int count, out string) {
-	const total = parts_length(parts, count)
+	const total = fast_parts_length(parts, count)
 	const to = malloc(total + 1)
-	put_parts(to, parts, count)
+	fast_put_parts(to, parts, count)
 	return asm_text(to, total)
 }
 
@@ -125,7 +139,7 @@ internal func fast_join = (ptr int parts, int count, out string) {
 internal func fast_append = (ptr int target, ptr int parts, int count) {
 	const old = target[0] as uint64
 	const had = target[1]
-	const more = parts_length(parts, count)
+	const more = fast_parts_length(parts, count)
 	if more == 0 {
 		return
 	}
@@ -133,7 +147,7 @@ internal func fast_append = (ptr int target, ptr int parts, int count) {
 	if old == 0 || asm_static(old) {
 		const to = malloc(if had == 0 -> total + 1 else -> total * 2 + 1)
 		memcpy(to, old, had)
-		put_parts(to + had as uint64, parts, count)
+		fast_put_parts(to + had as uint64, parts, count)
 		target[0] = to as int
 		target[1] = total
 		return
@@ -149,7 +163,7 @@ internal func fast_append = (ptr int target, ptr int parts, int count) {
 	if is_inside {
 		const to = malloc(total + 1)
 		memcpy(to, old, had)
-		put_parts(to + had as uint64, parts, count)
+		fast_put_parts(to + had as uint64, parts, count)
 		free(old)
 		target[0] = to as int
 		target[1] = total
@@ -160,7 +174,7 @@ internal func fast_append = (ptr int target, ptr int parts, int count) {
 		at = realloc(old, total + total / 2 + 1)
 		target[0] = at as int
 	}
-	put_parts(at + had as uint64, parts, count)
+	fast_put_parts(at + had as uint64, parts, count)
 	target[1] = total
 }
 
@@ -202,7 +216,14 @@ internal func fast_panic = (string message, string file, int line) {
 	exit(1)
 }
 
-func text_at = (uint64 address, out string) {
+internal func fast_text_of = (uint64 address, out string) {
+	if address == 0 {
+		return ""
+	}
+	return asm_text(address, strlen(address))
+}
+
+internal func fast_text_at = (uint64 address, out string) {
 	const count = if address == 0 -> 0 else -> strlen(address)
 	const to = malloc(count + 1)
 	memcpy(to, address, count)
@@ -217,11 +238,11 @@ internal func fast_init = (int count, uint64 values, out Init) {
 	const few = malloc(16 * 16)
 	var i = 0
 	while i < count; i += 1 {
-		slot_put(all as ptr string, i, text_at(from[i]))
+		slot_put(all as ptr string, i, fast_text_at(from[i]))
 	}
 	i = 0
 	while i < 16; i += 1 {
-		slot_put(few as ptr string, i, if i < count -> text_at(from[i]) else -> "")
+		slot_put(few as ptr string, i, if i < count -> fast_text_at(from[i]) else -> "")
 	}
 	return Init(argc = count, args = asm_array(few as ptr string, 16), argv = asm_array(all as ptr string, count), is_tty = isatty(1) != 0)
 }

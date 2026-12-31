@@ -353,7 +353,7 @@ pub func check_statement = (int n) {
 			}
 		}
 		case N_RAW {
-			error_node(n, "Raw code isn't supported here")
+			// (`check_body` says so when it matters.)
 		}
 		case _ {
 			const made = check(n, 0)
@@ -2018,6 +2018,7 @@ pub func check_body = (int inst, out int) {
 	scope_hidden = 0
 	p = value_of(d_tok.at(decl)) + 1
 	const is_arrow = kind_of(p) == T_FAT
+	skipped_raw = false
 	var body = 0
 	if is_arrow {
 		p += 1
@@ -2029,7 +2030,7 @@ pub func check_body = (int inst, out int) {
 	} else {
 		body = parse_block()
 	}
-	if n_kind.at(body) == N_BLOCK && n_a.at(body) == -1 && kind_of(value_of(d_tok.at(decl)) + 2) == T_HASH {
+	if skipped_raw {
 		error_plain("not here: \{inst_name(inst)}")
 	}
 	const from = fi_params.at(inst)

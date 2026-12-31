@@ -537,15 +537,20 @@ func open_ns = (int parent, int tok, out int) {
 	return add_ns(parent, name, folder)
 }
 
-/** The braces a `#if` or `#switch` selects, or -1 for none. **/
+/** The braces a `#if` or `#switch` selects, or -1 for none. One that has assembly is the last choice: this
+compiler has none. **/
 pub func chosen_part = (int at, out int) {
 	var i = at + 1
+	var raw = -1
 	if value_of(at) == K_if {
 		while true {
 			const from = i
 			while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
 			if is_true_here(from, i) {
-				return i
+				if kind_of(i + 1) != T_RAW {
+					return i
+				}
+				raw = i
 			}
 			i = value_of(i) + 1
 			if kind_of(i) == T_NAME && value_of(i) == K_else {
@@ -556,7 +561,7 @@ pub func chosen_part = (int at, out int) {
 				i += 1
 				continue
 			}
-			return -1
+			return raw
 		}
 	}
 	const end = value_of(i)
@@ -565,11 +570,14 @@ pub func chosen_part = (int at, out int) {
 		const from = i + 1
 		while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
 		if is_true_here(from, i) {
-			return i
+			if kind_of(i + 1) != T_RAW {
+				return i
+			}
+			raw = i
 		}
 		i = value_of(i) + 1
 	}
-	return -1
+	return raw
 }
 
 pub func after_choice = (int at, out int) {
@@ -599,7 +607,7 @@ func is_true_here = (int from, int end, out bool) {
 		if kind_of(i) == T_NAME && value_of(i) == K_META {
 			const what = value_of(i + 2)
 			const wanted = string_text(i + 4)
-			const has = if what == K_arch -> "fast" else -> "macos"
+			const has = if what == K_arch -> "aarch64" else -> "macos"
 			one = (wanted == has) == (kind_of(i + 3) == T_EQ)
 			i += 5
 		} else {

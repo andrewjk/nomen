@@ -418,6 +418,8 @@ pub var rt_same = 0
 pub var rt_copy_text = 0
 pub var rt_panic = 0
 pub var rt_malloc = 0
+pub var rt_text_of = 0
+pub var rt_text_at = 0
 pub var rt_calloc = 0
 pub var rt_free = 0
 pub var rt_memcpy = 0
@@ -1244,7 +1246,7 @@ func gen_call = (int n, int dest, int off) {
 		gen_arg(args.at(first + i), p_type.at(params + i), p_how.at(params + i))
 	}
 	if (d_flags.at(fi_decl.at(inst)) & DF_FOREIGN) != 0 {
-		pass_foreign(inst, base, count)
+		pass_foreign(inst, base, count, dest, off)
 		return
 	}
 	pass_args(base, count)
@@ -1301,7 +1303,19 @@ func fixed_args = (int name, out int) {
 	}
 }
 
-func pass_foreign = (int inst, int base, int count) {
+/** Whether what a C function returns is the caller's to free: `mv out`. **/
+func gives_away = (int decl, out bool) {
+	var i = d_tok.at(decl)
+	const end = value_of(i)
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == K_mv && value_of(i + 1) == K_out {
+			return true
+		}
+	}
+	return false
+}
+
+func pass_foreign = (int inst, int base, int count, int dest, int off) {
 	const params = fi_params.at(inst)
 	const name = d_name.at(fi_decl.at(inst))
 	const fixed = fixed_args(name)
@@ -1349,6 +1363,12 @@ func pass_foreign = (int inst, int base, int count) {
 		add_int(SP, SP, loose)
 	}
 	const result = fi_result.at(inst)
+	if result == TY_STRING {
+		// (C gives where the text is.)
+		add_int(X8, reg_of(dest), s_off.at(dest) + off)
+		write_call(if gives_away(fi_decl.at(inst)) -> rt_text_of else -> rt_text_at)
+		return
+	}
 	if is_float(result) {
 		from_float_reg(0, 0, result == TY_FLOAT32)
 		return

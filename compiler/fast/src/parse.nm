@@ -1043,9 +1043,18 @@ func parse_while = (out int) {
 	return node(N_WHILE, at, condition, parse_block(), after)
 }
 
+/** Whether code only written in assembly or C was left out. **/
+pub var skipped_raw = false
+
 func parse_statement = (out int) {
 	const at = p
 	if at_kind(T_RAW) {
+		// (`#raw("file")` is only declarations.)
+		var i = start_of(at)
+		while byte_at(i) != 123 && byte_at(i) != 102; i += 1 {}
+		if byte_at(i) == 123 {
+			skipped_raw = true
+		}
 		p += 1
 		return node(N_RAW, at, 0, 0, 0)
 	}

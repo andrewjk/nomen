@@ -486,13 +486,22 @@
 	return self.addmul_row(dst + 8, src, n, m1)
 
 == ProcessOs set_nonblocking
-	const _ = ProcessOs.fcntl(fd, 4, 4)
+	const _ = fast_fcntl(fd, 4, 4)
 
 == ProcessOs inherit_fd
 	const _ = fast_inherit(actions, fd as int32)
 
 == ProcessOs close_other_fds
-	const _ = ProcessOs.posix_spawnattr_setflags(attrs, 16384)
+	const _ = fast_setflags(attrs, 16384)
 
 == ProcessOs add_chdir
 	const _ = fast_chdir(actions, path)
+
+== ProcessOs errno
+	return fast_errno()
+
+== ProcessOs environ_block
+	return fast_environ()
+
+== ProcessOs io_wait
+	return 1

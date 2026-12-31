@@ -75,7 +75,7 @@ for (const name of fs.readdirSync(path.join(to, "System"))) {
 	if (!name.endsWith(".nm")) continue;
 	const at = path.join(to, "System", name);
 	const text = fs.readFileSync(at, "utf8");
-	const next = text.replace(
+	const next = text.replace(/= nomen_is_static_lit\(/g, "= fast_is_static(").replace(
 		/\.(store_take|replace|set)\(([^()]*|[^()]*\([^()]*\)), (value|key|priority|copied)\)/g,
 		(all, call, place, value) =>
 			name === "Buffer.nm" && call === "set" ? all : `.${call}(${place}, mv ${value})`,

@@ -92,6 +92,8 @@ func compile = (string path) {
 	rt_panic = runtime("fast_panic")
 	rt_malloc = runtime("malloc")
 	rt_calloc = runtime("calloc")
+	rt_text_of = runtime("fast_text_of")
+	rt_text_at = runtime("fast_text_at")
 	rt_free = runtime("free")
 	rt_memcpy = runtime("memcpy")
 	rt_memset = runtime("memset")
@@ -153,6 +155,9 @@ var link_time = 0
 
 func bind_foreign = (int inst) {
 	const name = name_text(d_name.at(fi_decl.at(inst))).copy()
+	if name.starts_with("nomen_") || name.starts_with("__nomen_") {
+		error_plain("not here: \{name}")
+	}
 	var place = 0
 	while place < bound_names.length && bound_names.at_or_panic(place) != name; place += 1 {}
 	if place == bound_names.length {
