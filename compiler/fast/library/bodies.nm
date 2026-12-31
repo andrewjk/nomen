@@ -262,7 +262,7 @@
 	}
 	const count = self.len - start
 	const to = fast_malloc(count + 1)
-	fast_memcpy(to, self.data + start as uint64, count)
+	fast_copy(to, self.data + start as uint64, count)
 	(to as ptr uint8)[count] = 0
 	self.len = start
 	return asm_text(to, count)
@@ -281,19 +281,14 @@
 
 == String #op_cmp
 	const shorter = if self.length < other.length -> self.length else -> other.length
-	const c = fast_memcmp((self as ptr uint8) as uint64, (other as ptr uint8) as uint64, shorter)
+	const c = fast_order((self as ptr uint8) as uint64, (other as ptr uint8) as uint64, shorter)
 	if c != 0 {
 		return if c < 0 -> -1 else -> 1
 	}
 	return if self.length < other.length -> -1 else -> (if self.length > other.length -> 1 else -> 0)
 
 == String find_byte
-	if from >= text.length {
-		return -1
-	}
-	const start = (text as ptr uint8) as uint64
-	const found = fast_memchr(start + from as uint64, byte as int, text.length - from)
-	return if found == 0 -> -1 else -> (found - start) as int
+	return fast_find((text as ptr uint8) as uint64, text.length, byte as int, from)
 
 == int to_string
 	return fast_int_text(self)

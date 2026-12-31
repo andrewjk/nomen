@@ -47,6 +47,119 @@ pub func fast_udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out
 pub func fast_inherit = (uint64 actions, int32 fd, out int) => posix_spawn_file_actions_addinherit_np(actions, fd)
 pub func fast_chdir = (uint64 actions, string path, out int) => posix_spawn_file_actions_addchdir_np(actions, path)
 
+/** Copy bytes: a few of them without a call, first and last ones that may be partly the same. **/
+pub func fast_copy = (uint64 to, uint64 from, int count) {
+	if count > 32 {
+		memcpy(to, from, count)
+		return
+	}
+	if count >= 8 {
+		const a = (from as ptr uint64)[0]
+		const last = (count - 8) as uint64
+		const b = ((from + last) as ptr uint64)[0]
+		if count > 16 {
+			const c = (from as ptr uint64)[1]
+			const d = ((from + last - 8 as uint64) as ptr uint64)[0]
+			(to as ptr uint64)[1] = c
+			((to + last - 8 as uint64) as ptr uint64)[0] = d
+		}
+		(to as ptr uint64)[0] = a
+		((to + last) as ptr uint64)[0] = b
+		return
+	}
+	if count >= 4 {
+		const a = (from as ptr uint32)[0]
+		const last = (count - 4) as uint64
+		const b = ((from + last) as ptr uint32)[0]
+		(to as ptr uint32)[0] = a
+		((to + last) as ptr uint32)[0] = b
+		return
+	}
+	if count > 0 {
+		const a = (from as ptr uint8)[0]
+		const b = (from as ptr uint8)[count / 2]
+		const c = (from as ptr uint8)[count - 1]
+		(to as ptr uint8)[0] = a
+		(to as ptr uint8)[count / 2] = b
+		(to as ptr uint8)[count - 1] = c
+	}
+}
+
+/** Whether `count` bytes are the same. **/
+pub func fast_equal = (uint64 a, uint64 b, int count, out bool) {
+	if count > 64 {
+		return memcmp(a, b, count) == 0
+	}
+	if count >= 8 {
+		var at = 0
+		while at + 8 <= count; at += 8 {
+			if ((a + at as uint64) as ptr uint64)[0] != ((b + at as uint64) as ptr uint64)[0] {
+				return false
+			}
+		}
+		const last = (count - 8) as uint64
+		return ((a + last) as ptr uint64)[0] == ((b + last) as ptr uint64)[0]
+	}
+	if count >= 4 {
+		const last = (count - 4) as uint64
+		return (a as ptr uint32)[0] == (b as ptr uint32)[0] && ((a + last) as ptr uint32)[0] == ((b + last) as ptr uint32)[0]
+	}
+	var i = 0
+	while i < count; i += 1 {
+		if (a as ptr uint8)[i] != (b as ptr uint8)[i] {
+			return false
+		}
+	}
+	return true
+}
+
+/** Below, at or above zero for which of `count` bytes come first. **/
+pub func fast_order = (uint64 a, uint64 b, int count, out int) {
+	var at = 0
+	while at + 8 <= count; at += 8 {
+		const x = ((a + at as uint64) as ptr uint64)[0]
+		const y = ((b + at as uint64) as ptr uint64)[0]
+		if x != y {
+			const by = asm_ctz(x ^ y) / 8 * 8
+			return ((x >> by) & 255) as int - ((y >> by) & 255) as int
+		}
+	}
+	while at < count; at += 1 {
+		const x = (a as ptr uint8)[at] as int
+		const y = (b as ptr uint8)[at] as int
+		if x != y {
+			return x - y
+		}
+	}
+	return 0
+}
+
+/** Where a byte is from `from` on, or -1. The next one is mostly close: eight at a time first. **/
+pub func fast_find = (uint64 text, int length, int byte, int from, out int) {
+	const ones = 0x0101010101010101 as uint64
+	const pattern = ones * byte as uint64
+	var at = from
+	var tries = 0
+	while tries < 4 && at + 8 <= length; tries += 1 {
+		const word = ((text + at as uint64) as ptr uint64)[0] ^ pattern
+		const hits = (word - ones) & (word ^ 0xFFFFFFFFFFFFFFFF as uint64) & (ones << 7)
+		if hits != 0 {
+			return at + asm_ctz(hits) / 8
+		}
+		at += 8
+	}
+	if length - at < 8 {
+		while at < length; at += 1 {
+			if (text as ptr uint8)[at] as int == byte {
+				return at
+			}
+		}
+		return -1
+	}
+	const found = memchr(text + at as uint64, byte, length - at)
+	return if found == 0 -> -1 else -> (found - text) as int
+}
+
 /** How many characters a number is as text. **/
 pub func fast_digits = (int n, out int) {
 	var count = if n < 0 -> 2 else -> 1
@@ -113,7 +226,7 @@ func fast_put_parts = (uint64 start, ptr int parts, int count) {
 		const length = parts[i * 2 + 1]
 		switch {
 			case length >= 0 {
-				memcpy(to, parts[i * 2] as uint64, length)
+				fast_copy(to, parts[i * 2] as uint64, length)
 				to += length as uint64
 			}
 			case length == -1 {
@@ -148,7 +261,7 @@ pub func fast_append = (ptr int target, ptr int parts, int count) {
 	const total = had + more
 	if old == 0 || asm_static(old) {
 		const to = malloc(if had == 0 -> total + 1 else -> total * 2 + 1)
-		memcpy(to, old, had)
+		fast_copy(to, old, had)
 		fast_put_parts(to + had as uint64, parts, count)
 		target[0] = to as int
 		target[1] = total
@@ -164,7 +277,7 @@ pub func fast_append = (ptr int target, ptr int parts, int count) {
 	}
 	if is_inside {
 		const to = malloc(total + 1)
-		memcpy(to, old, had)
+		fast_copy(to, old, had)
 		fast_put_parts(to + had as uint64, parts, count)
 		free(old)
 		target[0] = to as int
@@ -183,8 +296,8 @@ pub func fast_append = (ptr int target, ptr int parts, int count) {
 pub func fast_join_two = (string a, string b, out string) {
 	const total = a.length + b.length
 	const to = malloc(total + 1)
-	memcpy(to, (a as ptr uint8) as uint64, a.length)
-	memcpy(to + a.length as uint64, (b as ptr uint8) as uint64, b.length)
+	fast_copy(to, (a as ptr uint8) as uint64, a.length)
+	fast_copy(to + a.length as uint64, (b as ptr uint8) as uint64, b.length)
 	(to as ptr uint8)[total] = 0
 	return asm_text(to, total)
 }
@@ -195,7 +308,7 @@ pub func fast_copy_text = (string a, out string) {
 		return ""
 	}
 	const to = malloc(a.length + 1)
-	memcpy(to, from, a.length)
+	fast_copy(to, from, a.length)
 	(to as ptr uint8)[a.length] = 0
 	return asm_text(to, a.length)
 }
@@ -204,7 +317,7 @@ pub func fast_same = (string a, string b, out bool) {
 	if a.length != b.length {
 		return false
 	}
-	return memcmp((a as ptr uint8) as uint64, (b as ptr uint8) as uint64, a.length) == 0
+	return fast_equal((a as ptr uint8) as uint64, (b as ptr uint8) as uint64, a.length)
 }
 
 pub func fast_write = (string text) {
@@ -242,7 +355,7 @@ pub func fast_take_text = (uint64 at, out string) {
 pub func fast_text_at = (uint64 address, out string) {
 	const count = if address == 0 -> 0 else -> strlen(address)
 	const to = malloc(count + 1)
-	memcpy(to, address, count)
+	fast_copy(to, address, count)
 	(to as ptr uint8)[count] = 0
 	return asm_text(to, count)
 }

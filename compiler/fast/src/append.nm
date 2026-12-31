@@ -1,0 +1,128 @@
+// `sb.append("\{id}: \{name:>8}\n")` puts each part into the builder by itself, instead of making a string of the
+// whole (and one for each part with a format) that is freed once its bytes are copied. As
+// `src/check/utils/split_append.ts` does.
+
+/** The builder that a formatted value goes into, or -1. **/
+pub var append_to = -1
+var piece = Bytes()
+
+/** The variable that a name or a chain of fields starts from, or -1. **/
+func first_name = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_FIELD {
+		i = n_a.at(i)
+	}
+	return if n_kind.at(i) == N_NAME -> n_a.at(i) else -> -1
+}
+
+/** Whether something only reads variables other than the builder, and does arithmetic. **/
+func reads_only = (int n, int builder, out bool) {
+	return match n_kind.at(n) {
+		case N_NAME -> n_a.at(n) != builder
+		case N_INT, N_FLOAT, N_CHAR -> true
+		case N_FIELD -> first_name(n) >= 0 && first_name(n) != builder
+		case N_BINARY -> n_x.at(n) != T_ANDS && n_x.at(n) != T_ORS && reads_only(n_a.at(n), builder) && reads_only(n_b.at(n), builder)
+		case _ -> false
+	}
+}
+
+func copy_path = (int n, out int) {
+	const inner = if n_kind.at(n) == N_FIELD -> copy_path(n_a.at(n)) else -> n_a.at(n)
+	const made = node(n_kind.at(n), n_tok.at(n), inner, n_b.at(n), n_c.at(n))
+	n_x.set(made, n_x.at(n))
+	n_d.set(made, n_d.at(n))
+	return made
+}
+
+func append_call = (int object, string name, int value, out int) {
+	const tok = n_tok.at(object)
+	return method_call(tok, copy_path(object), name_of(name), node(N_ARG, tok, value, 0, 0))
+}
+
+/** A call that puts one value into the builder, or -1 if it has to be done before the rest. **/
+func append_part = (int object, int value, int spec, out int) {
+	const made = check(value, 0)
+	const type_ = n_type.at(made)
+	const is_text = type_ == TY_STRING || type_ == TY_TEXT
+	const is_small = is_whole(type_) && type_ != TY_UINT
+	if !is_text && !is_small && type_ != TY_FLOAT && type_ != TY_CHAR {
+		return -1
+	}
+	const tok = n_tok.at(value)
+	const shown = if is_small && type_ != TY_INT -> node(N_CAST, tok, made, 0, TY_INT) else -> made
+	if spec >= 0 {
+		append_to = object
+		const done = format_call(shown, spec)
+		append_to = -1
+		return if n_type.at(done) == TY_VOID -> done else -> append_call(object, "append_string_view", done)
+	}
+	return append_call(object, if is_text -> "append_string_view" else -> (if type_ == TY_FLOAT -> "append_float" else -> (if type_ == TY_CHAR -> "append_char" else -> "append_int")), shown)
+}
+
+/** Make a block of a call of `append` that is given parts, if they can go in one by one. **/
+pub func split_append = (int n, out bool) {
+	const callee = n_a.at(n)
+	const arg = n_b.at(n)
+	if n_kind.at(callee) != N_FIELD || arg < 0 || n_next.at(arg) >= 0 || n_b.at(arg) != 0 || n_kind.at(n_a.at(arg)) != N_INTERP {
+		return false
+	}
+	const object = n_a.at(callee)
+	const builder = first_name(object)
+	if builder < 0 || name_text(n_b.at(callee)) != "append" {
+		return false
+	}
+	const parts = n_a.at(n_a.at(arg))
+	var i = parts
+	while i >= 0; i = n_next.at(i) {
+		if n_a.at(i) >= 0 && !reads_only(n_a.at(i), builder) {
+			return false
+		}
+	}
+	const path = copy_path(object)
+	const type_ = n_type.at(check(path, 0))
+	if ty_kind.at(type_) != TK_STRUCT || name_text(d_name.at(ty_a.at(type_))) != "StringBuilder" || (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 {
+		return false
+	}
+	var first = -1
+	var last = -1
+	i = parts
+	while i >= 0; i = n_next.at(i) {
+		const tok = n_tok.at(i)
+		var made = -1
+		if n_a.at(i) < 0 {
+			piece.cut(0)
+			decode_string(tok, ref piece)
+			if piece.length == 0 {
+				continue
+			}
+			if piece.length == 1 {
+				const only = node(N_CHAR, tok, 0, 0, 0)
+				n_v.set(only, piece.at(0))
+				made = append_call(object, "append_char", only)
+			} else {
+				made = append_call(object, "append_string_view", node(N_STR, tok, 0, 0, 0))
+			}
+		} else {
+			made = append_part(object, n_a.at(i), n_b.at(i))
+			if made < 0 {
+				return false
+			}
+		}
+		if first < 0 {
+			first = made
+		} else {
+			n_next.set(last, made)
+		}
+		last = made
+	}
+	if first < 0 {
+		return false
+	}
+	n_kind.set(n, N_BLOCK)
+	n_a.set(n, first)
+	n_b.set(n, 0)
+	n_c.set(n, 0)
+	n_x.set(n, 0)
+	check_statement(n)
+	return true
+}
