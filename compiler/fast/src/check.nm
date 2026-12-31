@@ -71,6 +71,9 @@ pub const LF_REF = 8
 pub const LF_SET = 16
 /** A `const` that has its value. **/
 pub const LF_CONST = 32
+/** Text read from somewhere (`const name = people.at(i).name`), and whether it needs a copy, as that place changes while it is used. **/
+pub const LF_READ = 64
+pub const LF_COPY = 128
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
 /** Its value, if it keeps one that is known. **/

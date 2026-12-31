@@ -159,6 +159,9 @@
 	self.data = 0
 	self.cap = 0
 
+== List copy_at
+	return self.items.load(i).copy()
+
 == List append_slot_ptr
 	return self.items.slot_ptr(self.length)
 

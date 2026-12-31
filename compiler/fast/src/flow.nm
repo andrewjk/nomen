@@ -278,11 +278,16 @@ func borrow_from = (int local, int base, int is_loop) {
 }
 
 /** What borrows from a variable (or from one of its fields) doesn't hold any more. **/
+var only_small = false
+
 func change = (int local, int field, bool is_inside) {
 	var i = first_loan.at(local)
 	while i != 0; i = e_other.at(i) {
 		if (field == 0 || e_field.at(i) == 0 || e_field.at(i) == field) && !(is_inside && e_loop.at(i) == 1) {
 			const by = e_from.at(i)
+			if only_small && (by >= l_type.length || l_word.at(by) == K_ref || (l_flags.at(by) & LF_READ) == 0 && !is_box(not_null(l_type.at(by)))) {
+				continue
+			}
 			set_bits(by, now_.at(by) | V_STALE)
 		}
 	}
@@ -711,6 +716,11 @@ func use_local = (int n, int field) {
 	const bits = now_.at(local)
 	const name = l_name.at(local)
 	if (bits & (V_MOVED | V_UNSET | V_STALE)) != 0 {
+		if (bits & V_STALE) != 0 && (l_flags.at(local) & LF_READ) != 0 {
+			l_flags.set(local, l_flags.at(local) | LF_COPY)
+			set_bits(local, bits & V_NULL)
+			return
+		}
 		if (bits & V_STALE) != 0 {
 			report(n_tok.at(n), if name == 0 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(name)}' was invalidated: what it borrows from has changed since")
 		} else {
@@ -841,9 +851,12 @@ func walk_decl = (int n) {
 		case word != K_var {
 			find_lenders(value)
 		}
-		case n_kind.at(value) == N_CALL && not_null(type_) != TY_STRING && ty_kind.at(type_) != TK_FUNC && (l_flags.at(local) & LF_SET) == 0 {
+		case n_kind.at(value) == N_CALL && not_null(type_) != TY_STRING && ty_kind.at(type_) != TK_FUNC && (l_flags.at(local) & LF_SET) == 0 && !is_nullable(type_) {
 			find_lenders(value)
 		}
+	}
+	if word != K_ref && lender.length > base && (type_ == TY_STRING || is_nullable(type_) && !is_box(ty_a.at(type_))) {
+		l_flags.set(local, l_flags.at(local) | LF_READ)
 	}
 	borrow_from(local, base, 0)
 	if n_v.at(n) > 0 {
@@ -1022,7 +1035,13 @@ func walk_call = (int n) {
 		if inst != 0 && leaves_places(inst) {
 			continue
 		}
-		change_place(arg, if inst != 0 -> p_fields.at(params + i) else -> 0)
+		change_place(arg, effects)
+		if effects > 0 && value_of(effects) == effects + 1 && is_array(n_type.at(arg)) {
+			// (An element that is replaced: names for its place still hold, but not the values read from it.)
+			only_small = true
+			change_place(arg, 0)
+			only_small = false
+		}
 		if has_view(n_type.at(arg)) {
 			const base = lender.length
 			var k = from

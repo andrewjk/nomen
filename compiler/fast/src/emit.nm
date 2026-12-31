@@ -971,16 +971,102 @@ func put_part = (int n, int at) {
 		return
 	}
 	put_frame(n, at, false)
+	if join_node > 0 && is_altered(n) {
+		add_int(0, SP, at)
+		add_int(1, SP, at)
+		fn_calls = true
+		call(glue_of(G_COPY, TY_STRING))
+		add_cleanup(at, -1, TY_STRING)
+	}
+}
+
+/** The expression whose parts are being put together, for `is_altered`. **/
+var join_node = 0
+
+/** Whether something later in the join can change or free the text that a part names. **/
+func is_altered = (int n, out bool) {
+	var i = n
+	var first = n
+	var local = -1
+	while local < 0 {
+		match n_kind.at(i) {
+			case N_AS, N_IN, N_MV, N_CAST, N_FIELD, N_INDEX {
+				i = n_a.at(i)
+			}
+			case N_CALL {
+				if n_x.at(i) != C_FUNC && n_x.at(i) != C_TRAIT || n_c.at(i) == 0 || fi_lends.at(n_d.at(i)) == 0 {
+					return false
+				}
+				first = i
+				i = args.at(n_b.at(i))
+			}
+			case N_NAME {
+				if n_x.at(i) == R_LOCAL {
+					local = n_d.at(i)
+				} else {
+					if n_x.at(i) != R_GLOBAL || (d_flags.at(n_d.at(i)) & DF_CONST) != 0 {
+						return false
+					}
+					local = 1 << 28
+				}
+			}
+			case _ {
+				return false
+			}
+		}
+	}
+	var k = if n < join_node -> n else -> (if first < join_node -> first else -> i)
+	while k < join_node; k += 1 {
+		if n_kind.at(k) != N_CALL {
+			continue
+		}
+		const how = n_x.at(k)
+		if how == C_VALUE || (how == C_TRAIT || how == C_FUNC && (d_flags.at(fi_decl.at(n_d.at(k))) & DF_LIBRARY) == 0) && local == 1 << 28 {
+			return true
+		}
+		if how == C_FUNC || how == C_TRAIT {
+			const params = fi_params.at(n_d.at(k))
+			var j = 0
+			while j < n_c.at(k); j += 1 {
+				const arg = args.at(n_b.at(k) + j)
+				if arg >= 0 && p_how.at(params + j) == BY_REF && is_part_of(arg, local) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func is_part_of = (int n, int local, out bool) {
+	var i = n
+	while true {
+		match n_kind.at(i) {
+			case N_AS, N_IN, N_MV, N_CAST, N_FIELD, N_INDEX {
+				i = n_a.at(i)
+			}
+			case N_NAME {
+				return if n_x.at(i) == R_LOCAL -> n_d.at(i) == local else -> local == 1 << 28
+			}
+			case _ {
+				return true
+			}
+		}
+	}
+	return true
 }
 
 func put_join = (int n, int dest, int off) {
 	const count = count_parts(n)
 	const slot = take_slot(count * 16)
+	const outer_join = join_node
+	join_node = n
 	const end = put_parts(n, slot)
 	add_int(X8, reg_of(dest), s_off.at(dest) + off)
 	add_int(0, SP, slot)
 	move_int(1, count)
 	write_call(rt_join)
+	join_node = outer_join
 }
 
 func put_array = (int n, int dest, int off) {
@@ -1017,6 +1103,18 @@ func put_call = (int n, int dest, int off, bool own) {
 	const count = n_c.at(n)
 	match n_x.at(n) {
 		case C_FUNC, C_VALUE, C_TRAIT {
+			if own && owns(type_) && !is_new(n) {
+				// (What it lent is still someone's.)
+				const slot = take_slot(size_of(type_))
+				push_frame(slot)
+				gen_call(n, top(), 0)
+				pop_value()
+				add_int(1, SP, slot)
+				add_int(0, reg_of(dest), s_off.at(dest) + off)
+				fn_calls = true
+				call(glue_of(G_COPY, type_))
+				return
+			}
 			gen_call(n, dest, off)
 		}
 		case C_MAKE {
@@ -2612,6 +2710,7 @@ func give_payload = (int type_, int mode, int dest, int off, bool own, bool was_
 func gen_else = (int n, int mode, int dest, int off, bool own, int end) {
 	const left = n_a.at(n)
 	const left_type = n_type.at(left)
+	const had = cl_slot.length
 	const had_top = frame_top
 	const was_new = is_new(left) && !is_place(left)
 	if was_new {
@@ -2637,7 +2736,9 @@ func gen_else = (int n, int mode, int dest, int off, bool own, int end) {
 	jump(end)
 	meet(no)
 	gen_arm(n_b.at(n), mode, dest, off, own)
-	frame_top = had_top
+	if cl_slot.length == had {
+		frame_top = had_top
+	}
 }
 
 /** `a !! b` and `a!`. **/
@@ -3294,7 +3395,10 @@ func gen_set = (int n) {
 		// `s += …`: put the rest after it.
 		const count = count_parts(right) - 1
 		const slot = take_slot(count * 16)
+		const outer_join = join_node
+		join_node = right
 		const end = put_rest(right, left, slot)
+		join_node = outer_join
 		gen_place(left)
 		move_to(top(), 0)
 		pop_value()
@@ -3388,13 +3492,13 @@ func gen_decl = (int n) {
 		settle_top(local, false)
 		return
 	}
-	if word == K_var && owns(type_) && !new_ && n_kind.at(value) == N_CALL && not_null(type_) != TY_STRING && ty_kind.at(type_) != TK_FUNC && (l_flags.at(local) & LF_SET) == 0 {
+	if word == K_var && owns(type_) && !new_ && n_kind.at(value) == N_CALL && not_null(type_) != TY_STRING && ty_kind.at(type_) != TK_FUNC && (l_flags.at(local) & LF_SET) == 0 && !is_nullable(type_) {
 		// (What it is in still has it.)
 		gen_place(value)
 		settle_top(local, true)
 		return
 	}
-	if !owns(type_) || new_ || word == K_var || word == K_mv || ty_kind.at(type_) == TK_FUNC || n_kind.at(value) == N_STR || n_kind.at(value) == N_NULL {
+	if !owns(type_) || new_ || word == K_var || (l_flags.at(local) & LF_COPY) != 0 || word == K_mv || ty_kind.at(type_) == TK_FUNC || n_kind.at(value) == N_STR || n_kind.at(value) == N_NULL {
 		const slot = take_slot(size_of(type_))
 		const after = frame_top
 		put_frame(value, slot, owns(type_))
