@@ -6,4 +6,8 @@ R=build/runtime.bin
 if [ ! -s $R ] || [ -n "$(find library/runtime.c library/runtime.mts ../../src/build_c/build_spawn_node.ts ../../src/build_common -newer $R -print -quit)" ]; then
 	npx tsx library/runtime.mts "$PWD/$R" || exit 1
 fi
-node library.mjs ../../core build/target && cp $R build/target/runtime.bin
+N=build/native.bin
+if [ ! -s $N ] || [ $R -nt $N ] || [ library/native.mjs -nt $N ] || [ -n "$(find ../../core/System/Net/Tls.nm ../../core/System/Crypto/CryptoOs.nm ../../core/System/ConsoleOs.nm -newer $N -print -quit)" ]; then
+	npx tsx library/runtime.mts "$PWD/$N" --native || exit 1
+fi
+node library.mjs ../../core build/target && cp $R build/target/runtime.bin && cp $N build/target/native.bin

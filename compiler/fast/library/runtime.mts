@@ -1,16 +1,18 @@
 // runtime.mts: compile the task runtime and library/runtime.c into one file that the fast compiler links programs
-// with. Usage: tsx runtime.mts <to>
+// with. Usage: tsx runtime.mts <to> [--native], which adds the library's functions that are written in C.
 //
 // The file: "NRT1", then 32-bit numbers: the sizes of code, data, zeros, imports (count), exports (count),
 // places to fill in (count) and names (bytes); then the code, the data, the places (4 numbers each: where it is,
-// what kind, what it is of, and which place in that), the exports (name length, place in the code), the imports
+// what kind (5 is an address that the system fills in), what it is of, and which place in that), the exports (name length, place in the code), the imports
 // (name length) and all their names.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { FIBER_HEADER, POOL_HEADER, WEAK_HEADER } from "../../../src/build_c/build_spawn_node.ts";
+import natives from "./native.mjs";
 const to = process.argv[2];
+const with_native = process.argv.includes("--native");
 const here = path.dirname(new URL(import.meta.url).pathname);
 const base = (POOL_HEADER + FIBER_HEADER + WEAK_HEADER)
 	.replace(/^static (?!inline)/gm, "")
@@ -24,7 +26,8 @@ const source = `#define _DARWIN_C_SOURCE 1
 #include <unistd.h>
 typedef struct { char *ptr; long long len; } nomen_string;
 ${base}
-${fs.readFileSync(path.join(here, "runtime.c"), "utf8")}`;
+${fs.readFileSync(path.join(here, "runtime.c"), "utf8")}
+${with_native ? natives(path.join(here, "../../../core")).c : ""}`;
 fs.writeFileSync(`${to}.c`, source);
 execFileSync(
 	"clang",
@@ -146,8 +149,7 @@ for (const s of sections) {
 		more = 0;
 		if (kind === 0) {
 			if ((info >>> 27) & 1) place += Number(data.readBigInt64LE(here_));
-			if (part === Part.bound) throw new Error("the address of a system function in data");
-			places.push([here_, 4, part, place]);
+			places.push([here_, part === Part.bound ? 5 : 4, part, place]);
 		} else if (kind === 2) {
 			if (part === Part.code) {
 				code.writeUInt32LE(

@@ -3,11 +3,17 @@ import { execFileSync } from "node:child_process";
 // in place of assembly and C. Usage: node library.mjs <core> <to>
 import fs from "node:fs";
 import path from "node:path";
+
+import natives from "./library/native.mjs";
 const [from, to] = process.argv.slice(2);
 const here = path.dirname(new URL(import.meta.url).pathname);
 fs.rmSync(to, { recursive: true, force: true });
 fs.cpSync(from, to, { recursive: true });
-fs.copyFileSync(path.join(here, "library/Fast.nm"), path.join(to, "System/Fast.nm"));
+const native = natives(from);
+fs.writeFileSync(
+	path.join(to, "System/Fast.nm"),
+	`${fs.readFileSync(path.join(here, "library/Fast.nm"), "utf8")}\n${native.foreign}`,
+);
 fs.copyFileSync(path.join(here, "core/System/Memory.nm"), path.join(to, "System/Memory.nm"));
 
 /** The index after the bracket that closes the one before `at`. */
@@ -68,6 +74,7 @@ const read = (name) => {
 	return files.get(name);
 };
 const parts = fs.readFileSync(path.join(here, "library/bodies.nm"), "utf8").split(/^== /m).slice(1);
+for (const [name, body] of Object.entries(native.bodies)) parts.push(`${name}\n${body}\n`);
 const added = {
 	"Buffer drop_all": "\tinternal func drop_all = (ref self {}) {",
 	"Buffer malloc": "",
@@ -116,6 +123,19 @@ files.set(
 				`${before}\tmv T val,${after}${body.replace(/\(slot, val\)/g, "(slot, mv val)")}`,
 		),
 );
+// (Signal has two functions of each name: those that do the work come second.)
+{
+	const text = read("Signal");
+	const at = text.indexOf("internal struct SignalOs");
+	files.set(
+		"Signal",
+		`${text.slice(0, at)}internal struct SignalOs {
+	internal func catch_interrupt = () { fast_catch_interrupt() }
+	internal func take_interrupt = (out int) => fast_take_interrupt()
+}
+`,
+	);
+}
 for (const [name, text] of files) fs.writeFileSync(path.join(to, `System/${name}.nm`), text);
 // A value that a container was given goes into its place: it needn't be copied.
 for (const name of fs.readdirSync(path.join(to, "System"))) {

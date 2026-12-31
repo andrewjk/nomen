@@ -250,6 +250,15 @@ pub func fast_text_of = (uint64 address, out string) {
 	return asm_text(address, strlen(address))
 }
 
+/** The text that C wrote the address and length of, in memory that is then freed. **/
+pub func fast_take_text = (uint64 at, out string) {
+	const from = at as ptr uint64
+	const text = from[0]
+	const count = from[1] as int
+	free(at)
+	return if text == 0 -> "" else -> asm_text(text, count)
+}
+
 pub func fast_text_at = (uint64 address, out string) {
 	const count = if address == 0 -> 0 else -> strlen(address)
 	const to = malloc(count + 1)
@@ -401,3 +410,7 @@ extend struct Locked<T> {
 	pub func fast_hold = (self, mv out MutexHold) => self.hold()
 	pub func fast_slot = (self, out ptr T) => self.cell.data as ptr T
 }
+foreign func fast_winsize = (int fd, out int)
+foreign func fast_set_winsize = (int fd, int cols, int rows)
+foreign func fast_catch_interrupt = ()
+foreign func fast_take_interrupt = (out int)

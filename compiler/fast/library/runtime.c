@@ -1,6 +1,9 @@
 // What the fast compiler's programs call for tasks, channels and such, added to the task runtime in
 // `src/build_c/build_spawn_node.ts`. `runtime.mts` compiles both, once, into a file that programs are linked with.
 
+#include <signal.h>
+#include <sys/ioctl.h>
+
 typedef unsigned long long u64;
 
 // ---- Values for each thread (what clang calls for `__thread` with -femulated-tls)
@@ -315,3 +318,20 @@ u64 fast_atomic_add(u64 *at, u64 v) { return __atomic_fetch_add(at, v, __ATOMIC_
 u64 fast_atomic_swap(u64 *at, u64 v) { return __atomic_exchange_n(at, v, __ATOMIC_SEQ_CST); }
 long long fast_io_wait(long long fd, long long want_write) { return __nomen_io_wait((int)fd, (int)want_write); }
 void fast_sleep(long long ms) { __nomen_sleep_ms(ms); }
+
+long long fast_winsize(long long fd) {
+	struct winsize ws;
+	if (ioctl((int)fd, TIOCGWINSZ, &ws) != 0) return -1;
+	return (long long)ws.ws_row | ((long long)ws.ws_col << 16);
+}
+void fast_set_winsize(long long fd, long long cols, long long rows) {
+	struct winsize ws;
+	memset(&ws, 0, sizeof ws);
+	ws.ws_row = (unsigned short)rows;
+	ws.ws_col = (unsigned short)cols;
+	ioctl((int)fd, TIOCSWINSZ, &ws);
+}
+static volatile long long fast_interrupted;
+static void fast_on_interrupt(int sig) { fast_interrupted = 1; }
+void fast_catch_interrupt(void) { signal(SIGINT, fast_on_interrupt); }
+long long fast_take_interrupt(void) { return __atomic_exchange_n(&fast_interrupted, 0, __ATOMIC_SEQ_CST); }

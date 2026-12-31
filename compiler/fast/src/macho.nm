@@ -181,7 +181,8 @@ pub func write_program = (string path, int entry) {
 	// What the system has to fill in.
 	var link = Bytes()
 	var i = 0
-	link.push(0x11)
+	// (From the system's library, or from whichever has it.)
+	link.push(if rt_is_native -> 0x3E else -> 0x11)
 	link.push(0x51)
 	link.push(0x72)
 	uleb(ref link, 0)
@@ -190,6 +191,15 @@ pub func write_program = (string path, int entry) {
 		link.push(95)
 		link.push_text(name)
 		link.push(0)
+		link.push(0x90)
+	}
+	while i < rt_filled.length; i += 2 {
+		link.push(0x40)
+		link.push(95)
+		link.push_text(bound_names.at_or_panic(rt_filled.at(i + 1)))
+		link.push(0)
+		link.push(0x72)
+		uleb(ref link, names_size_ + rt_filled.at(i))
 		link.push(0x90)
 	}
 	link.push(0)
@@ -326,6 +336,18 @@ pub func write_program = (string path, int entry) {
 	head.push32(0x00010000)
 	push_name(ref head, "/usr/lib/libSystem.B.dylib", 32)
 	count += 1
+	if rt_is_native {
+		for name of ["Network", "Security", "CoreFoundation"] {
+			head.push32(12)
+			head.push32(104)
+			head.push32(24)
+			head.push32(2)
+			head.push32(0x00010000)
+			head.push32(0x00010000)
+			push_name(ref head, "/System/Library/Frameworks/\{name}.framework/\{name}", 80)
+			count += 1
+		}
+	}
 	// LC_CODE_SIGNATURE
 	head.push32(29)
 	head.push32(16)

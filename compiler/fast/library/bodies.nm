@@ -642,3 +642,9 @@
 			return Result<T, Cancelled>.ok(self.take())
 		}
 	}
+
+== TtyOs winsize_word
+	return fast_winsize(fd)
+
+== ProcessOs set_winsize
+	fast_set_winsize(fd, cols, rows)

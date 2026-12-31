@@ -4,9 +4,15 @@ import System::IO
 // The runtime for tasks, channels and such: compiled once with the library (library/runtime.mts), and put in the
 // programs that use it.
 
+// There are two of these files: one more has what the library does in C for TLS and such, for the programs that need it.
+
 /** The file it is in; empty if there is none. **/
 var rt_file = Bytes()
 var rt_was_read = false
+/** Whether it is the one with everything. **/
+pub var rt_is_native = false
+/** What is called in it: the names. **/
+var rt_names = List<string>()
 /** Where the runtime's code is among the words of the program's, or -1 if it isn't used. **/
 var rt_code = -1
 /** Where in the program's code to go to it, and to which place in it. **/
@@ -22,12 +28,10 @@ func rt_word = (int at, out int) => rt_file.at(at) | (rt_file.at(at + 1) << 8) |
 
 inline func rt_size = (int which, out int) => rt_word(4 + which * 4)
 
-func read_runtime = () {
-	if rt_was_read {
-		return
-	}
+func read_runtime = (string name) {
 	rt_was_read = true
-	const path = "\{library_folder}/runtime.bin"
+	rt_file.cut(0)
+	const path = "\{library_folder}/\{name}"
 	var file = File()
 	match file.open(path, "r") {
 		case .ok(_) {
@@ -44,9 +48,35 @@ func read_runtime = () {
 
 /** Whether the runtime has a function: then make the code that goes to it. **/
 func bind_runtime = (int inst, string name, out bool) {
-	read_runtime()
-	if rt_file.length < RT_HEAD {
+	if !rt_was_read {
+		read_runtime("runtime.bin")
+	}
+	var place = runtime_place(name)
+	if place < 0 && !rt_is_native {
+		rt_is_native = true
+		read_runtime("native.bin")
+		var i = 0
+		for had of rt_names {
+			rt_calls.set(i * 2 + 1, runtime_place(had))
+			i += 1
+		}
+		place = runtime_place(name)
+	}
+	if place < 0 {
 		return false
+	}
+	fi_code.set(inst, code.length)
+	rt_calls.push(code.length)
+	rt_calls.push(place)
+	rt_names.push(name.copy())
+	emit_data(0x14000000)
+	return true
+}
+
+/** Where a function is in the runtime's code, or -1. **/
+func runtime_place = (string name, out int) {
+	if rt_file.length < RT_HEAD {
+		return -1
 	}
 	const places = RT_HEAD + rt_size(0) + rt_size(1)
 	var entry = places + rt_size(5) * 16
@@ -59,17 +89,13 @@ func bind_runtime = (int inst, string name, out bool) {
 			var k = 0
 			while k < size && rt_file.at(at + k) == name.at(k) as int; k += 1 {}
 			if k == size {
-				fi_code.set(inst, code.length)
-				rt_calls.push(code.length)
-				rt_calls.push(rt_word(entry + 4))
-				emit_data(0x14000000)
-				return true
+				return rt_word(entry + 4)
 			}
 		}
 		at += size
 		entry += 8
 	}
-	return false
+	return -1
 }
 
 pub func uses_runtime = (out bool) => rt_calls.length > 0
@@ -147,6 +173,8 @@ func bound_place = (string name, out int) {
 var rt_data = Bytes()
 /** Where in them there are addresses, which the system has to change. **/
 var rt_moved = Vec()
+/** Where in them the system has to put an address, each before which name's. **/
+pub var rt_filled = Vec()
 
 pub func runtime_data = (out int) {
 	if rt_code < 0 {
@@ -176,6 +204,11 @@ func settle_runtime = (int code_from, int data_from, int zero_from, int bound_fr
 			case _ -> bound_from + (if off >= 0 && off < rt_bound.length -> rt_bound.at(off) else -> 0) * 8
 		}
 		const at = rt_word(place)
+		if kind == 5 {
+			rt_filled.push(at)
+			rt_filled.push(if off >= 0 && off < rt_bound.length -> rt_bound.at(off) else -> 0)
+			continue
+		}
 		if kind == 4 {
 			rt_data.set64(at, to)
 			rt_moved.push(at)
