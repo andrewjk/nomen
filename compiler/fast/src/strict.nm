@@ -35,7 +35,7 @@ func take_all = (int first, out bool) {
 
 /** Check that one of the arms takes any value there is. **/
 pub func check_covers = (int n, int type_) {
-	if is_trusted() || type_ == 0 || names_cases {
+	if is_trusted() || type_ == 0 {
 		return
 	}
 	const inner = not_null(type_)
@@ -83,7 +83,7 @@ pub func check_covers = (int n, int type_) {
 			i = ty_first.at(inner)
 			const end = i + ty_count.at(inner)
 			while i < end; i += 1 {
-				if !seen.has(c_name.at(i)) {
+				if !seen.has(c_name.at(i)) && (ty_case.at(inner) == 0 || ty_case.at(inner) == c_name.at(i)) {
 					missing = "\{missing} \{name_text(c_name.at(i))}"
 				}
 			}

@@ -297,7 +297,7 @@ func check_same_place = (int value, int want, int decl, int name) {
 		error_node(value, "This is a copy, so changes to it would be lost: put it in a 'var', and store that afterwards")
 		return
 	}
-	if has != want && has != not_null(want) && is_scalar(has) && is_scalar(want) {
+	if has != want && has != not_null(want) && ((is_scalar(has) && is_scalar(want)) || ty_case.at(has) != ty_case.at(not_null(want))) {
 		error_node(value, "Expected \{type_text(want)}, not \{type_text(has)}")
 	}
 }
@@ -828,7 +828,7 @@ func check_case_call = (int n, int type_, int found, int first, out int) {
 	bound.cut(base)
 	n_x.set(n, C_CASE)
 	n_d.set(n, found)
-	n_type.set(n, type_)
+	n_type.set(n, if ty_case.at(type_) == c_name.at(found) -> type_ else -> whole_enum(type_))
 	return n
 }
 

@@ -100,6 +100,32 @@ pub func add_context = (int file, int decl, int list, int func_, int func_list, 
 	return cx_file.length - 1
 }
 
+/** For `Shape.circle`: the case that a value of it is known to be, or 0. Everything else is as in the enum. **/
+pub var ty_case = Vec()
+/** All types with a case. **/
+var case_types = Vec()
+
+/** An enum where it is known to be a case. **/
+pub func case_type = (int base, int name, out int) {
+	if ty_kind.at(base) != TK_ENUM {
+		return base
+	}
+	var i = 0
+	while i < case_types.length; i += 1 {
+		const type_ = case_types.at(i)
+		if ty_a.at(type_) == ty_a.at(base) && ty_b.at(type_) == ty_b.at(base) && ty_case.at(type_) == name {
+			return type_
+		}
+	}
+	const made = push_type(TK_ENUM, ty_a.at(base), ty_b.at(base))
+	ty_case.set(made, name)
+	case_types.push(made)
+	return made
+}
+
+/** The enum itself, for a type that names a case. **/
+pub func whole_enum = (int type_, out int) => if ty_case.at(type_) == 0 -> type_ else -> type_of(TK_ENUM, ty_a.at(type_), ty_b.at(type_))
+
 func push_type = (int kind, int a, int b, out int) {
 	ty_kind.push(kind)
 	ty_a.push(a)
@@ -109,6 +135,7 @@ func push_type = (int kind, int a, int b, out int) {
 	ty_owns.push(-1)
 	ty_first.push(-1)
 	ty_count.push(0)
+	ty_case.push(0)
 	return ty_kind.length - 1
 }
 
@@ -413,7 +440,7 @@ pub func is_single = (int type_, out bool) {
 	return switch {
 		case kind == TK_NULLABLE -> is_single(ty_a.at(type_))
 		case kind == TK_FUNC || is_array(type_) -> false
-		case kind == TK_ENUM -> (d_flags.at(ty_a.at(type_)) & DF_CHECKED) == 0 && !names_cases
+		case kind == TK_ENUM -> (d_flags.at(ty_a.at(type_)) & DF_CHECKED) == 0 && ty_case.at(type_) == 0
 		case kind == TK_NAMED -> false
 		case kind == TK_TUPLE -> single_part(ty_b.at(type_))
 		case _ -> true
@@ -968,18 +995,11 @@ func parse_type_name = (out int) {
 	}
 	if kind_of(p) == T_DOT && kind_of(p + 1) == T_NAME && d_kind.at(decl) == D_ENUM {
 		// `Shape.circle`: the enum, where it is known to be that case.
-		narrow_case = value_of(p + 1)
-		names_cases = true
 		p += 2
+		return case_type(declared_type(decl, list), value_of(p - 1))
 	}
 	return declared_type(decl, list)
 }
-
-/** Whether any type names a case: then a match may leave out others. **/
-pub var names_cases = false
-
-/** The case in the last type that named one. **/
-pub var narrow_case = 0
 
 /** The token of the length in the last array type read, or -1. **/
 pub var array_size = -1
@@ -1163,15 +1183,18 @@ pub func type_text = (int type_, out string) {
 		case TK_STRUCT, TK_ENUM, TK_TUPLE {
 			const name = if kind == TK_TUPLE -> "" else -> name_text(d_name.at(a))
 			const list = ty_b.at(type_)
+			if ty_case.at(type_) != 0 {
+				return "\{type_text(whole_enum(type_))}.\{name_text(ty_case.at(type_))}"
+			}
 			if list == 0 {
 				return name.copy()
 			}
-			var made = "\{name}<"
+			var made = if kind == TK_TUPLE -> "[".copy() else -> "\{name}<"
 			var i = 0
 			while i < lists.at(list); i += 1 {
 				made = "\{made}\{if i > 0 -> ", " else -> ""}\{type_text(lists.at(list + 1 + i))}"
 			}
-			return "\{made}>"
+			return if kind == TK_TUPLE -> "\{made}]" else -> "\{made}>"
 		}
 		case _ {
 			return name_text(type_ - TY_VOID + K_void)

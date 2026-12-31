@@ -242,6 +242,12 @@ func same_func = (int a, int b, out bool) {
 }
 
 /** `n` as a value of type `want`, or an error. **/
+/** The case that is made right here, or 0. **/
+func case_made = (int n, out int) {
+	const is_case = (n_kind.at(n) == N_CALL && n_x.at(n) == C_CASE) || (n_kind.at(n) == N_NAME && n_x.at(n) == R_CASE)
+	return if is_case -> c_name.at(n_d.at(n)) else -> 0
+}
+
 pub func coerce = (int n, int want, out int) {
 	const has = n_type.at(n)
 	if want == TY_NONE || has == want || has == TY_NONE || has == TY_NEVER {
@@ -291,6 +297,10 @@ pub func coerce = (int n, int want, out int) {
 			return wrap(n, AS_NUMBER, want)
 		}
 		if is_fixed(n) && !is_float(has) {
+			if want == TY_UINT && has == TY_INT && n_v.at(n) < 0 && kind_of(n_tok.at(n)) != T_INT && !is_trusted() {
+				error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(want)}")
+				return n
+			}
 			if fits_value(n_v.at(n), want) || (want == TY_UINT32 && has == TY_INT32) {
 				n_type.set(n, want)
 				return n
@@ -325,6 +335,20 @@ pub func coerce = (int n, int want, out int) {
 	}
 	if is_trait(want) && conforms(has, want) {
 		return wrap(n, AS_TRAIT, want)
+	}
+	if kind == TK_ENUM && ty_kind.at(has) == TK_ENUM && ty_a.at(has) == ty_a.at(want) && ty_b.at(has) == ty_b.at(want) {
+		if ty_case.at(want) == 0 {
+			if owns(has) && n_kind.at(n) != N_MV && !is_new(n) {
+				const copied = node(N_CALL, n_tok.at(n), 0, args.length, 1)
+				n_x.set(copied, C_COPY)
+				args.push(n)
+				return wrap(set_type(copied, has), AS_SAME, want)
+			}
+			return wrap(n, AS_SAME, want)
+		}
+		if ty_case.at(has) == 0 && case_made(n) == ty_case.at(want) {
+			return set_type(n, want)
+		}
 	}
 	if is_box(has) && !is_box(want) {
 		return coerce(wrap(n, AS_INSIDE, arg_of(has, 0)), want)
@@ -582,7 +606,7 @@ func bind_parts = (int first, int type_, int word) {
 		}
 		n_type.set(i, has)
 		n_b.set(i, part)
-		n_d.set(i, add_local(n_a.at(i), has, word, 0))
+		n_d.set(i, add_bound(n_a.at(i), has, word))
 		part += 1
 	}
 }
@@ -617,7 +641,7 @@ func check_for = (int n) {
 		n_b.set(list, coerce(high, type_))
 		n_type.set(name, type_)
 		n_v.set(n, OVER_RANGE)
-		n_d.set(name, add_local(n_a.at(name), type_, K_const, 0))
+		n_d.set(name, add_bound(n_a.at(name), type_, K_const))
 	} else {
 		var value = check(list, 0)
 		var type_ = n_type.at(value)
@@ -709,13 +733,13 @@ func check_for_items = (int n, int type_, int word) {
 		const key = check(method_call(tok, local_node(tok, holder), if find_method(type_, name_of("key_at")) != 0 -> name_of("key_at") else -> name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
 		n_next.set(end, key)
 		n_type.set(name, n_type.at(key))
-		n_d.set(name, add_local(n_a.at(name), n_type.at(key), K_const, 0))
+		n_d.set(name, add_bound(n_a.at(name), n_type.at(key), K_const))
 		const second = n_next.at(name)
 		if second >= 0 {
 			const value = check(method_call(tok, local_node(tok, holder), name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
 			n_next.set(key, value)
 			n_type.set(second, n_type.at(value))
-			n_d.set(second, add_local(n_a.at(second), n_type.at(value), if word == K_ref -> K_ref else -> K_const, 0))
+			n_d.set(second, add_bound(n_a.at(second), n_type.at(value), if word == K_ref -> K_ref else -> K_const))
 		}
 		return
 	}
@@ -746,6 +770,9 @@ func check_for_items = (int n, int type_, int word) {
 	error_node(n_b.at(n), "Can't go over a \{type_text(type_)}")
 }
 
+/** A name of a loop or pattern: it has its value, so without `ref` or `var` it can't get another. **/
+func add_bound = (int name, int type_, int word, out int) => add_local(name, type_, word, if word == K_const -> LF_CONST else -> 0)
+
 func bind_item = (int n, int type_, int word) {
 	const name = n_a.at(n)
 	if n_next.at(name) >= 0 {
@@ -756,7 +783,7 @@ func bind_item = (int n, int type_, int word) {
 		return
 	}
 	n_type.set(name, type_)
-	n_d.set(name, add_local(n_a.at(name), type_, word, 0))
+	n_d.set(name, add_bound(n_a.at(name), type_, word))
 }
 
 
@@ -1036,7 +1063,7 @@ func check_pattern = (int n, int type_) {
 				if n_b.at(i) >= 0 {
 					check_inner_pattern(n_b.at(i), f_type.at(field))
 				} else {
-					n_d.set(i, add_local(n_a.at(i), f_type.at(field), K_const, 0))
+					n_d.set(i, add_local(n_a.at(i), f_type.at(field), K_const, if match_is_fixed -> LF_CONST else -> 0))
 				}
 			}
 		}
@@ -1053,11 +1080,33 @@ func check_inner_pattern = (int n, int type_) {
 		if n_kind.at(value) == N_NAME && n_b.at(value) == -1 {
 			n_x.set(n, 1)
 			n_type.set(n, type_)
-			n_d.set(n, add_local(n_a.at(value), type_, K_const, 0))
+			n_d.set(n, add_local(n_a.at(value), type_, K_const, if match_is_fixed -> LF_CONST else -> 0))
 			return
 		}
 	}
 	check_pattern(n, type_)
+}
+
+/** Whether what is matched can't be changed: then its parts can't be either. **/
+var match_is_fixed = false
+
+/** Whether a value is, or is in, a `const` or a parameter that is only lent. **/
+func is_fixed_place = (int n, out bool) {
+	var i = n
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	if is_trusted() || n_kind.at(i) != N_NAME {
+		return false
+	}
+	if n_x.at(i) == R_GLOBAL {
+		return (d_flags.at(n_d.at(i)) & DF_CONST) != 0
+	}
+	if n_x.at(i) != R_LOCAL {
+		return false
+	}
+	const flags = l_flags.at(n_d.at(i))
+	return (l_word.at(n_d.at(i)) == K_const && (flags & LF_CONST) != 0) || ((flags & LF_PARAM) != 0 && (flags & (LF_REF | LF_TAKEN | LF_REST)) == 0)
 }
 
 func check_match = (int n, int want, bool is_value) {
@@ -1067,6 +1116,7 @@ func check_match = (int n, int want, bool is_value) {
 	}
 	n_a.set(n, subject)
 	const type_ = n_type.at(subject)
+	const is_lent = is_fixed_place(subject)
 	var made = want
 	var i = n_b.at(n)
 	while i >= 0; i = n_next.at(i) {
@@ -1077,7 +1127,9 @@ func check_match = (int n, int want, bool is_value) {
 			if count == 1 {
 				end_scope(had)
 			}
+			match_is_fixed = is_lent
 			check_pattern(pattern, type_)
+			match_is_fixed = false
 		}
 		if n_c.at(i) >= 0 {
 			n_c.set(i, check_as(n_c.at(i), TY_BOOL))
@@ -1210,6 +1262,9 @@ pub func check = (int n, int want, out int) {
 			if n_kind.at(inner) == N_INT || (is_fixed(inner) && is_whole(type_)) {
 				n_kind.set(n, N_INT)
 				n_v.set(n, 0 - n_v.at(inner))
+				if n_v.at(n) != 0 && (type_ == TY_UINT || type_ == TY_UINT8 || type_ == TY_UINT16 || type_ == TY_UINT32) && is_written_number(inner) && !is_trusted() {
+					error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(type_)}")
+				}
 			}
 			return set_type(n, type_)
 		}
@@ -1327,6 +1382,7 @@ pub func check = (int n, int want, out int) {
 		case N_SWAP {
 			const left = check(n_a.at(n), 0)
 			n_a.set(n, left)
+			check_settable(if n_kind.at(left) == N_MV -> n_a.at(left) else -> left)
 			n_b.set(n, check_as(n_b.at(n), n_type.at(left)))
 			return set_type(n, n_type.at(left))
 		}
@@ -1912,7 +1968,7 @@ func make_case = (int n, int type_, int found, out int) {
 	n_d.set(n, found)
 	n_c.set(n, -1)
 	n_v.set(n, c_value.at(found))
-	return set_type(n, type_)
+	return set_type(n, if ty_case.at(type_) == c_name.at(found) -> type_ else -> whole_enum(type_))
 }
 
 func text_node = (int n, string what, out int) {
@@ -2087,6 +2143,53 @@ func cast_method = (int from, int to, out int) {
 	return 0
 }
 
+/** `r as Res.ok` looks which case it is, and `ok as Res` doesn't have to: both copy. **/
+func cast_case = (int n, int value, int to, out int) {
+	const tok = n_tok.at(n)
+	if ty_case.at(to) != 0 && n_kind.at(value) != N_NAME {
+		error_node(n, "Give this a name before the cast: it is looked at twice")
+		return set_type(n, to)
+	}
+	var again = value
+	if ty_case.at(to) != 0 {
+		again = node(N_NAME, n_tok.at(value), n_a.at(value), n_b.at(value), n_c.at(value))
+		n_x.set(again, n_x.at(value))
+		n_d.set(again, n_d.at(value))
+		n_v.set(again, n_v.at(value))
+		n_type.set(again, n_type.at(value))
+	}
+	var made = again
+	if owns(to) {
+		made = node(N_CALL, tok, 0, args.length, 1)
+		n_x.set(made, C_COPY)
+		args.push(again)
+		n_type.set(made, n_type.at(value))
+	}
+	const whole = node(N_AS, tok, made, 0, 0)
+	n_x.set(whole, AS_SAME)
+	n_type.set(whole, to)
+	if ty_case.at(to) == 0 {
+		return whole
+	}
+	const type_ = n_type.at(value)
+	const found = find_case(type_, ty_case.at(to))
+	if found < 0 {
+		error_node(n, "\{type_text(whole_enum(to))} has no case '\{name_text(ty_case.at(to))}'")
+		return set_type(n, to)
+	}
+	const pattern = node(N_P_CASE, tok, ty_case.at(to), -1, 0)
+	n_d.set(pattern, found)
+	n_type.set(pattern, type_)
+	const other = node(N_P_ANY, tok, 0, 0, 0)
+	n_type.set(other, type_)
+	const stop = node(N_PANIC, tok, check_as(text_node(node(N_INT, tok, 0, 0, 0), "base to case conversion: the value carries a different variant"), TY_STRING), 0, 0)
+	n_type.set(stop, TY_NEVER)
+	const first = node(N_CASE, tok, pattern, whole, -1)
+	n_next.set(first, node(N_CASE, tok, other, stop, -1))
+	const all = node(N_MATCH, tok, value, first, 0)
+	return set_type(all, to)
+}
+
 func check_cast = (int n, out int) {
 	const to = n_c.at(n)
 	const value = check(n_a.at(n), if is_float(to) || is_whole(to) -> 0 else -> to)
@@ -2100,6 +2203,9 @@ func check_cast = (int n, out int) {
 		return set_type(n, to)
 	}
 	const from_kind = ty_kind.at(from)
+	if from_kind == TK_ENUM && ty_kind.at(to) == TK_ENUM && from != to && whole_enum(from) == whole_enum(to) {
+		return cast_case(n, value, to)
+	}
 	const plain_from = is_number(from) || from == TY_BOOL || from_kind == TK_PTR || (from_kind == TK_ENUM && is_scalar(from))
 	const plain_to = is_number(to) || ty_kind.at(to) == TK_PTR || to == TY_BOOL || (ty_kind.at(to) == TK_ENUM && is_scalar(to))
 	if plain_from && plain_to {
@@ -2187,6 +2293,10 @@ func check_tuple = (int n, int type_, out int) {
 		}
 		n_a.set(i, check_as(n_a.at(i), f_type.at(field)))
 		field += 1
+	}
+	if field < end {
+		error_node(n, "\{type_text(type_)} has more parts than this")
+		return n
 	}
 	const start = args.length
 	i = n_a.at(n)
@@ -2289,6 +2399,9 @@ func check_not_readonly = (int n) {
 		return
 	}
 	const at = find_field(owner, n_b.at(n))
+	if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_CONST) != 0 {
+		error_node(n, "'\{name_text(n_b.at(n))}' is a const field: it can't be changed")
+	}
 	if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_READONLY) != 0 {
 		error_node(n, "'\{name_text(n_b.at(n))}' is readonly: only \{type_text(owner)} can change it")
 	}
@@ -2552,10 +2665,16 @@ func fold = (int n, out int) {
 			return n
 		}
 	}
+	if narrow(made, type_) != made && is_written_number(left) && is_written_number(right) {
+		error_node(n, "\{made} doesn't fit in \{type_text(type_)}")
+	}
 	n_kind.set(n, N_INT)
 	n_v.set(n, narrow(made, type_))
 	return n
 }
+
+/** A number as it is in the source, or sums of those: not a cast, or a const with a type. **/
+func is_written_number = (int n, out bool) => n_kind.at(n) == N_INT && kind_of(n_tok.at(n)) != T_NAME
 
 func check_lambda = (int n, int wanted, out int) {
 	const want = not_null(wanted)
