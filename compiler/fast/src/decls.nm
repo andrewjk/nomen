@@ -225,10 +225,19 @@ func starts_decl = (int i, out bool) {
 
 pub func skip_to_decl = (int from, out int) {
 	var i = from
-	while kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && !starts_decl(i) {
+	while kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && !starts_decl(i) && !(i > from && starts_beside(i)) {
 		i = skip_one(i)
 	}
 	return i
+}
+
+/** Whether a member starts on the same line as the one before. **/
+func starts_beside = (int i, out bool) {
+	if kind_of(i) != T_NAME {
+		return false
+	}
+	const name = value_of(i)
+	return name == K_var || name == K_const || name == K_pub || name == K_internal || name == K_readonly || (name == K_func && kind_of(i + 1) == T_NAME) || (name == K_mv && kind_of(i + 1) == T_NAME && kind_of(i + 2) == T_NAME)
 }
 
 /** `<T, U: Trait>` at `i`: note its names on `decl`. Gives the token after it. **/
@@ -319,10 +328,26 @@ func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 			return value_of(i) + 1
 		}
 		case kind_of(i) == T_FAT {
-			return skip_to_decl(i + 1)
+			return if in_function -> expression_end(i + 1) else -> skip_to_decl(i + 1)
 		}
 	}
 	return i
+}
+
+/** Whether declarations inside a function are being read. **/
+var in_function = false
+
+/** Where the expression at a token ends: it is read only for that. **/
+func expression_end = (int at, out int) {
+	const was_p = p
+	const was_quiet = is_quiet
+	is_quiet = true
+	p = at
+	const made = parse_expression()
+	const end = p
+	is_quiet = was_quiet
+	p = was_p
+	return end
 }
 
 func has_self = (int i, out bool) {
@@ -452,7 +477,7 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 			case kind_of(i) == T_HASH {
 				i = scan_func(i, scope, file, flags, decl)
 			}
-			case kind_of(i) == T_NAME && value_of(i) == K_func && kind_of(i + 1) != T_LPAREN {
+			case kind_of(i) == T_NAME && value_of(i) == K_func && kind_of(i + 1) != T_LPAREN && kind_of(i + 1) != T_QUEST {
 				i = scan_func(i + 1, scope, file, flags, decl)
 			}
 			case kind_of(i) == T_NAME && value_of(i) == K_case {
@@ -779,7 +804,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 		}
 		const word = value_of(i)
 		switch {
-			case word == K_func && kind_of(i + 1) != T_LPAREN {
+			case word == K_func && kind_of(i + 1) != T_LPAREN && kind_of(i + 1) != T_QUEST {
 				i = scan_func(i + 1, scope, file, flags | DF_STATIC, 0)
 			}
 			case word == K_struct {
@@ -908,6 +933,7 @@ pub func load_program = (string path) {
 pub func finish_decls = () {
 	finish_all_loops()
 	derive_enums()
+	add_trait_fields()
 	while extends_done < extends.length {
 		const at = extends_done
 		extends_done += 2
@@ -916,6 +942,65 @@ pub func finish_decls = () {
 }
 
 var extends_done = 0
+
+var fields_done = 1
+
+/** A trait's fields with values are its types' too. **/
+func add_trait_fields = () {
+	const end = d_kind.length
+	while fields_done < end; fields_done += 1 {
+		const decl = fields_done
+		if d_kind.at(decl) != D_STRUCT || d_trait_count.at(decl) == 0 {
+			continue
+		}
+		var i = 0
+		while i < d_trait_count.at(decl); i += 1 {
+			const trait_ = trait_at(decl, trait_toks.at(d_traits.at(decl) + i))
+			if trait_ != 0 && d_kind.at(trait_) == D_TRAIT && d_param_count.at(trait_) == 0 {
+				add_fields_of(decl, trait_)
+			}
+		}
+	}
+}
+
+func add_fields_of = (int decl, int trait_) {
+	const from = d_first.at(trait_)
+	var i = 0
+	while i < d_count.at(trait_); i += 1 {
+		const name = fd_name.at(from + i)
+		const first = d_first.at(decl)
+		const count = d_count.at(decl)
+		var has = false
+		var k = 0
+		while k < count; k += 1 {
+			has = has || fd_name.at(first + k) == name
+		}
+		if has {
+			continue
+		}
+		// (A type's fields are side by side.)
+		if first + count != fd_name.length {
+			d_first.set(decl, fd_name.length)
+			k = 0
+			while k < count; k += 1 {
+				copy_field(first + k)
+			}
+		}
+		copy_field(from + i)
+		d_count.set(decl, count + 1)
+	}
+}
+
+func copy_field = (int from) {
+	fd_name.push(fd_name.at(from))
+	fd_type.push(fd_type.at(from))
+	fd_value.push(fd_value.at(from))
+	fd_flags.push(fd_flags.at(from))
+	if from < fd_attr.length && fd_attr.at(from) != 0 {
+		fd_attr.fill_to(fd_name.length)
+		fd_attr.set(fd_name.length - 1, fd_attr.at(from))
+	}
+}
 
 func add_extend = (int tok, int file) {
 	var i = tok
@@ -959,7 +1044,7 @@ pub func starts_local = (int at, out bool) {
 	while kind_of(i) == T_AT {
 		i = after_attr(i)
 	}
-	while kind_of(i) == T_NAME && (value_of(i) == K_pub || value_of(i) == K_internal || value_of(i) == K_checked || value_of(i) == K_unsafe || value_of(i) == K_inline || value_of(i) == K_mv || value_of(i) == K_readonly); i += 1 {}
+	while kind_of(i) == T_NAME && (value_of(i) == K_pub || value_of(i) == K_internal || value_of(i) == K_checked || value_of(i) == K_unsafe || value_of(i) == K_inline || value_of(i) == K_mv || value_of(i) == K_readonly || value_of(i) == K_foreign); i += 1 {}
 	if kind_of(i) != T_NAME || kind_of(i + 1) != T_NAME {
 		return false
 	}
@@ -968,7 +1053,7 @@ pub func starts_local = (int at, out bool) {
 		case K_enum, K_error, K_bitset -> kind_of(i + 2) == T_LBRACE || kind_of(i + 2) == T_COLON || kind_of(i + 2) == T_LT
 		case K_func -> kind_of(i + 2) == T_SET || kind_of(i + 2) == T_LT
 		case K_type -> kind_of(i + 2) == T_SET
-		case K_extend -> kind_of(i + 2) == T_LBRACE || kind_of(i + 2) == T_LT || kind_of(i + 2) == T_COLON
+		case K_extend -> true
 		case _ -> false
 	}
 }
@@ -992,6 +1077,8 @@ pub func local_scope = (int from, int to, int file, out int) {
 	file_import_count.push(file_import_count.at(file))
 	local_at.push(from)
 	local_file.push(made)
+	const was_in = in_function
+	in_function = true
 	var i = from
 	while i < to {
 		if starts_local(i) {
@@ -1008,6 +1095,7 @@ pub func local_scope = (int from, int to, int file, out int) {
 		}
 		i = skip_one(i)
 	}
+	in_function = was_in
 	finish_decls()
 	return made
 }

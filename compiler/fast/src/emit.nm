@@ -27,6 +27,8 @@ var frame_most = 0
 // Homes of variables.
 const H_REG = 1
 const H_FRAME = 2
+/** In what a lambda took with it, whose address is first in its frame. **/
+const H_ENV = 7
 /** The home holds its address. **/
 const H_PTR_REG = 3
 const H_PTR_FRAME = 4
@@ -306,26 +308,12 @@ func settle_top = (int local, bool is_pointer) {
 func push_local = (int local) {
 	const kind = h_kind.at(local)
 	const at = h_at.at(local)
-	var levels = fn_depth - l_depth.at(local)
-	if levels > 0 {
-		// In a function around this one, whose frame this one was given.
-		const reg = take_temp()
-		load_word(reg, SP, 0)
-		while levels > 1; levels -= 1 {
-			load_word(reg, reg, 0)
-		}
-		if kind == H_PTR_FRAME {
-			load_word(reg, reg, at)
-			const made = push_value(S_MEM, reg, 0, 1)
-			return
-		}
-		if kind != H_FRAME {
-			error_plain("internal: \{name_text(l_name.at(local))} isn't in memory")
-		}
-		const made = push_value(S_MEM, reg, at, 1)
-		return
-	}
 	match kind {
+		case H_ENV {
+			const reg = take_temp()
+			load_word(reg, SP, 0)
+			const made = push_value(S_MEM, reg, at, 1)
+		}
 		case H_FRAME {
 			push_frame(at)
 		}
@@ -392,6 +380,8 @@ pub const G_EQ = 3
 pub const G_LAMBDA = 4
 pub const G_START = 5
 pub const G_GLOBAL = 6
+/** The table for what a lambda took with it. **/
+pub const G_ENV = 7
 
 /** The function that frees, copies or compares values of a type. **/
 pub func glue_of = (int kind, int type_, out int) {
@@ -578,8 +568,12 @@ func gen_place = (int n) {
 		}
 		case N_FIELD {
 			gen_addr(n_a.at(n))
-			const i = top()
 			const field = n_d.at(n)
+			if field > 0 && is_trait(n_type.at(n_a.at(n))) {
+				point_at_field(n_type.at(n_a.at(n)), field)
+				return
+			}
+			const i = top()
 			s_off.set(i, s_off.at(i) + (if field < 0 -> 8 else -> f_offset.at(field)))
 		}
 		case N_INDEX {
@@ -735,6 +729,10 @@ func put = (int n, int dest, int off, bool own) {
 			put_text(string_place(n_tok.at(n)), dest, off)
 		}
 		case N_NAME {
+			if n_x.at(n) == R_CASE {
+				put_word(n_v.at(n), dest, off)
+				return
+			}
 			// A function as a value.
 			const reg = take_temp()
 			const base = reg_of(dest)
@@ -774,16 +772,7 @@ func put = (int n, int dest, int off, bool own) {
 			}
 		}
 		case N_LAMBDA {
-			const inst = push_inst(0, n, G_LAMBDA)
-			waiting.push(n)
-			waiting.push(inst)
-			const reg = take_temp()
-			const base = reg_of(dest)
-			address_of(reg, REF_CODE, inst)
-			store_word(reg, base, s_off.at(dest) + off)
-			add_int(reg, SP, 0)
-			store_word(reg, base, s_off.at(dest) + off + 8)
-			free_temp(reg)
+			put_lambda(n, dest, off, own)
 		}
 		case N_AS {
 			put_as(n, dest, off, own)
@@ -1787,6 +1776,10 @@ func gen = (int n) {
 				case AS_NUMBER {
 					gen(n_a.at(n))
 					convert_top(n_type.at(n_a.at(n)), type_)
+				}
+				case AS_TAG {
+					gen_addr(n_a.at(n))
+					load_top(TY_INT32)
 				}
 				case AS_SAME {
 					if is_scalar(n_type.at(n_a.at(n))) {
@@ -2939,7 +2932,13 @@ func gen_decl = (int n) {
 		settle_top(local, false)
 		return
 	}
-	if !owns(type_) || new_ || word == K_var || word == K_mv || n_kind.at(value) == N_STR || n_kind.at(value) == N_NULL {
+	if word == K_var && owns(type_) && !new_ && n_kind.at(value) == N_CALL && not_null(type_) != TY_STRING && ty_kind.at(type_) != TK_FUNC && (l_flags.at(local) & LF_SET) == 0 {
+		// (What it is in still has it.)
+		gen_place(value)
+		settle_top(local, true)
+		return
+	}
+	if !owns(type_) || new_ || word == K_var || word == K_mv || ty_kind.at(type_) == TK_FUNC || n_kind.at(value) == N_STR || n_kind.at(value) == N_NULL {
 		const slot = take_slot(size_of(type_))
 		const after = frame_top
 		put_frame(value, slot, owns(type_))
@@ -3075,6 +3074,14 @@ func end_loop = () {
 	lp_clean.cut(i)
 }
 
+/** What a loop does after each time round. **/
+func gen_step = (int n) {
+	const step = n_next.at(n_c.at(n))
+	if step >= 0 && !is_dead {
+		gen_statement(step)
+	}
+}
+
 func gen_while = (int n) {
 	const start = new_label()
 	const end = new_label()
@@ -3163,6 +3170,7 @@ func gen_for = (int n) {
 			gen_statement(n_c.at(n))
 			end_loop()
 			meet(next)
+			gen_step(n)
 			if !is_dead {
 				if h_kind.at(local) == H_REG {
 					add_int(h_at.at(local), h_at.at(local), 1)
@@ -3266,6 +3274,7 @@ func gen_span = (int n, int start, int end, int next) {
 	frame_top = had_top
 	home_regs.cut(had_homes)
 	meet(next)
+	gen_step(n)
 	if !is_dead {
 		const reg = reg_of(now)
 		add_int(reg, reg, size)
@@ -3324,6 +3333,7 @@ func gen_items = (int n, int start, int end, int next) {
 		bind_item_at(n, if more < 0 -> slot + after_null(item_type) else -> slot)
 		loop_body(n, end, next, had)
 		meet(next)
+	gen_step(n)
 		if !is_dead {
 			frame_top = had_top
 		}
@@ -3356,6 +3366,7 @@ func gen_items = (int n, int start, int end, int next) {
 		frame_top = had_top
 		home_regs.cut(had_homes)
 		meet(next)
+	gen_step(n)
 		step_local(at)
 		jump(start)
 		meet(end)
@@ -3394,6 +3405,7 @@ func gen_items = (int n, int start, int end, int next) {
 	frame_top = had_top
 	home_regs.cut(had_homes)
 	meet(next)
+	gen_step(n)
 	step_local(seen)
 	jump(start)
 	meet(end)
@@ -3616,7 +3628,7 @@ pub func write_body = (int inst, int body) {
 	finish_function(inst, body)
 	var i = 0
 	while i < waiting.length; i += 2 {
-		write_lambda(waiting.at(i), waiting.at(i + 1))
+		write_waiting(waiting.at(i), waiting.at(i + 1))
 	}
 }
 
@@ -3648,15 +3660,180 @@ func gen_statement_open = (int body) {
 	cut_cleanups(had)
 }
 
+/** A function's value: where its code is, and what it took with it. **/
+func put_lambda = (int n, int dest, int off, bool own) {
+	const inst = push_inst(0, n, G_LAMBDA)
+	waiting.push(n)
+	waiting.push(inst)
+	const list = n_v.at(n)
+	const count = lists.at(list)
+	if count == 0 {
+		const reg = take_temp()
+		const base = reg_of(dest)
+		address_of(reg, REF_CODE, inst)
+		store_word(reg, base, s_off.at(dest) + off)
+		store_word(ZR, base, s_off.at(dest) + off + 8)
+		free_temp(reg)
+		return
+	}
+	var size = 8
+	var i = 0
+	while i < count; i += 1 {
+		const type_ = l_type.at(lists.at(list + 1 + i))
+		size = round_up(size, align_of(type_)) + size_of(type_)
+	}
+	var at = 0
+	if own {
+		spill_all()
+		move_int(0, size)
+		write_call(rt_malloc)
+		const reg = take_temp()
+		move_reg(reg, 0)
+		at = push_value(S_MEM, reg, 0, 1)
+	} else {
+		push_frame(take_slot(size))
+		at = top()
+	}
+	size = 8
+	i = 0
+	while i < count; i += 1 {
+		const local = lists.at(list + 1 + i)
+		const type_ = l_type.at(local)
+		size = round_up(size, align_of(type_))
+		var value = local_node(n_tok.at(n), local)
+		if own && moved_local(value) >= 0 {
+			value = node(N_MV, n_tok.at(n), value, 0, 0)
+			n_type.set(value, type_)
+		}
+		put(value, at, size, own)
+		size += size_of(type_)
+	}
+	const table = push_inst(0, n, G_ENV)
+	waiting.push(n)
+	waiting.push(table)
+	const reg = take_temp()
+	address_of(reg, REF_CODE, table)
+	store_word(reg, reg_of(at), s_off.at(at))
+	const from = reg_of(at)
+	add_int(reg, from, s_off.at(at))
+	const base = reg_of(dest)
+	store_word(reg, base, s_off.at(dest) + off + 8)
+	address_of(reg, REF_CODE, inst)
+	store_word(reg, base, s_off.at(dest) + off)
+	free_temp(reg)
+	pop_value()
+}
+
+/** The table for what a lambda took: how to free and copy it, and its size. **/
+func write_env = (int n, int inst) {
+	const list = n_v.at(n)
+	const count = lists.at(list)
+	var any = false
+	var size = 8
+	var i = 0
+	while i < count; i += 1 {
+		const type_ = l_type.at(lists.at(list + 1 + i))
+		any = any || owns(type_)
+		size = round_up(size, align_of(type_)) + size_of(type_)
+	}
+	var drops = 0
+	var copies = 0
+	if any {
+		drops = push_inst(0, n, G_ENV)
+		copies = push_inst(0, n, G_ENV)
+		write_env_part(list, drops, false)
+		write_env_part(list, copies, true)
+	}
+	const start = code.length
+	fi_code.set(inst, start)
+	put_entry(start, drops)
+	put_entry(start, copies)
+	emit(size)
+}
+
+func write_env_part = (int list, int inst, bool is_copy) {
+	fn_result = TY_VOID
+	fn_lends = false
+	fn_depth = 0
+	begin_function()
+	const a = take_home()
+	const b = take_home()
+	move_reg(a, 0)
+	move_reg(b, 1)
+	var at = 8
+	var i = 0
+	while i < lists.at(list); i += 1 {
+		const type_ = l_type.at(lists.at(list + 1 + i))
+		at = round_up(at, align_of(type_))
+		if is_copy {
+			copy_part(type_, a, b, at)
+		} else {
+			drop_part(type_, a, at)
+		}
+		at += size_of(type_)
+	}
+	is_dead = false
+	fi_code.set(inst, end_function())
+}
+
+/** Free what a function's value took with it. **/
+func drop_env = (int a) {
+	load_word(0, a, 8)
+	jump_if_zero(0, fn_exit)
+	load_word(X16, 0, 0)
+	const none = new_label()
+	call_entry(TABLE_DROP, none)
+	meet(none)
+	load_word(0, a, 8)
+	write_call(rt_free)
+}
+
+func copy_env = (int a, int b) {
+	copy_block(a, 0, b, 0, 16)
+	load_word(X16, b, 8)
+	jump_if_zero(X16, fn_exit)
+	load_word(X16, X16, 0)
+	const size = take_home()
+	emit(0xB9800000 | (TABLE_SIZE << 10) | (X16 << 5) | size)
+	move_reg(0, size)
+	write_call(rt_malloc)
+	store_word(0, a, 8)
+	load_word(1, b, 8)
+	move_reg(2, size)
+	write_call(rt_memcpy)
+	load_word(0, a, 8)
+	load_word(1, b, 8)
+	load_word(X16, 1, 0)
+	call_entry(TABLE_COPY, fn_exit)
+}
+
+func write_waiting = (int n, int inst) {
+	if fi_list.at(inst) == G_ENV {
+		write_env(n, inst)
+		return
+	}
+	write_lambda(n, inst)
+}
+
 func write_lambda = (int n, int inst) {
 	fn_result = n_c.at(n)
 	fn_lends = n_x.at(n) != 0
 	fn_depth = n_d.at(n)
 	begin_function()
-	// Where the function around it has its variables.
+	// What it took with it.
 	const slot = take_slot(8)
 	store_word(X15, SP, slot)
 	take_result_place()
+	const taken = n_v.at(n)
+	var place = 8
+	var k = 0
+	while k < lists.at(taken); k += 1 {
+		const local = lists.at(taken + 1 + k)
+		place = round_up(place, align_of(l_type.at(local)))
+		h_kind.set(local, H_ENV)
+		h_at.set(local, place)
+		place += size_of(l_type.at(local))
+	}
 	const first = n_a.at(n)
 	var count = 0
 	var i = first
@@ -3766,6 +3943,9 @@ func drop_value = (int type_, int a) {
 		}
 		case is_trait(type_) {
 			drop_trait(a)
+		}
+		case kind == TK_FUNC {
+			drop_env(a)
 		}
 		case is_box(type_) {
 			const inner = arg_of(type_, 0)
@@ -3887,6 +4067,9 @@ func copy_value = (int type_, int a, int b) {
 		}
 		case is_trait(type_) {
 			copy_trait(a, b)
+		}
+		case kind == TK_FUNC {
+			copy_env(a, b)
 		}
 		case is_box(type_) {
 			const inner = arg_of(type_, 0)
@@ -4153,7 +4336,7 @@ pub func write_global = (int inst, int decl, int value) {
 	fi_code.set(inst, end_function())
 	var i = 0
 	while i < waiting.length; i += 2 {
-		write_lambda(waiting.at(i), waiting.at(i + 1))
+		write_waiting(waiting.at(i), waiting.at(i + 1))
 	}
 }
 

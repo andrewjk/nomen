@@ -5,8 +5,13 @@ pub var error_count = 0
 var last_at = -1
 const MOST_ERRORS = 20
 pub var is_trial = false
+/** Something is only being read, to find out where it ends. **/
+pub var is_quiet = false
 
 pub func error_plain = (string message) {
+	if is_quiet {
+		return
+	}
 	error_count += 1
 	Console.write_line("Error: \{message}")
 }
@@ -25,7 +30,7 @@ pub func line_of = (int at, out int) {
 
 /** Report what is wrong at a place in the text. **/
 pub func error_at = (int at, string message) {
-	if at == last_at {
+	if at == last_at || is_quiet {
 		return
 	}
 	last_at = at

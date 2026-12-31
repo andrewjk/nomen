@@ -132,6 +132,21 @@ func put_entry = (int start, int inst) {
 	emit((code.length - start) * 4)
 }
 
+/** The address of a trait's field, with where the trait's value is on top. **/
+pub func point_at_field = (int type_, int field) {
+	list_methods(ty_a.at(type_))
+	const i = top()
+	const from = reg_of(i)
+	const off = s_off.at(i)
+	const at = take_temp()
+	load_word(X16, from, off + 8)
+	load_word(at, from, off)
+	emit(0xB9800000 | ((TABLE_METHODS + tm_count.at(ty_a.at(type_)) + f_offset.at(field)) << 10) | (X16 << 5) | X17)
+	three(ADD, at, at, X17)
+	pop_value()
+	const made = push_value(S_MEM, at, 0, 1)
+}
+
 pub func write_table = (int inst) {
 	const type_ = fi_owner.at(inst)
 	const trait_ = ty_a.at(fi_list.at(inst) - G_TABLE)
@@ -151,6 +166,14 @@ pub func write_table = (int inst) {
 		}
 		need(made)
 		put_entry(start, if is_scalar(type_) && p_how.at(fi_params.at(made)) != BY_REF -> glue_of(G_THUNK - made, type_) else -> made)
+	}
+	// Where the trait's fields are.
+	const want = fi_list.at(inst) - G_TABLE
+	lay_out(want)
+	i = 0
+	while i < ty_count.at(want); i += 1 {
+		const field = find_field(type_, f_name.at(ty_first.at(want) + i))
+		emit(if field == 0 -> 0 else -> f_offset.at(field))
 	}
 }
 

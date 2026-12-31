@@ -200,7 +200,7 @@
 	const items = malloc(self.length * T_SIZE)
 	var i = 0
 	while i < self.length; i += 1 {
-		slot_put(items as ptr T, i, self[i])
+		slot_put(items as ptr T, i, self[i].copy())
 	}
 	return asm_array(items as ptr T, self.length)
 
@@ -209,10 +209,10 @@
 	const items = malloc(count * T_SIZE)
 	var i = 0
 	while i < self.length; i += 1 {
-		slot_put(items as ptr T, i, self[i])
+		slot_put(items as ptr T, i, self[i].copy())
 	}
 	while i < count; i += 1 {
-		slot_put(items as ptr T, i, other[i - self.length])
+		slot_put(items as ptr T, i, other[i - self.length].copy())
 	}
 	return asm_array(items as ptr T, count)
 
@@ -506,23 +506,41 @@
 == ProcessOs io_wait
 	return 1
 
-== Array add
-	const count = self.length + other.length
-	const made = malloc(total * META.size_of(T) + 1) as ptr T
+== String #op_mul
+	const times = if count > 0 -> count else -> 0
+	const total = self.length * times
+	const made = fast_malloc(total + 1)
+	const from = (self as ptr uint8) as uint64
 	var i = 0
-	while i < self.length; i += 1 {
-		slot_put(made, i, self[i].copy())
+	while i < times; i += 1 {
+		fast_memcpy(made + (i * self.length) as uint64, from, self.length)
 	}
-	while i < total; i += 1 {
-		slot_put(made, i, other[i - self.length].copy())
-	}
-	return asm_array(made, total)
+	(made as ptr uint8)[total] = 0
+	return asm_text(made, total)
 
-== Array mul
-	const total = if count > 0 -> self.length * count else -> 0
-	const made = malloc(total * META.size_of(T) + 1) as ptr T
+== List to_array
+	const count = self.length
+	const made = malloc(count * META.size_of(T) + 1) as ptr T
 	var i = 0
-	while i < total; i += 1 {
-		slot_put(made, i, self[i % self.length].copy())
+	while i < count; i += 1 {
+		slot_put(made, i, self.at_or_panic(i).copy())
 	}
-	return asm_array(made, total)
+	return asm_array(made, count)
+
+== Time sleep_ms
+	const _ = usleep((ms * 1000) as int)
+
+== Crypto/CryptoOs random
+	if n <= 0 {
+		return ""
+	}
+	const made = fast_malloc(n + 1)
+	arc4random_buf(made, n)
+	(made as ptr uint8)[n] = 0
+	return asm_text(made, n)
+
+== Float32 bits_of
+	return fast_float32_bits(x)
+
+== Float32 from_bits
+	return fast_float32_of(bits)

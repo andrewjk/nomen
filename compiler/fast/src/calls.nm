@@ -164,6 +164,9 @@ func match_score = (int inst, int first, bool has_object, out int) {
 					return -1
 				}
 			}
+			case has == TY_EMPTY && (is_array(want) || ty_kind.at(want) == TK_VIEW) {
+				score += 1
+			}
 			case is_number(has) && is_number(want) {
 				const literal = n_kind.at(n_a.at(arg)) == N_INT && want != TY_CHAR
 				if !fits_type(has, want) && !literal {
@@ -351,6 +354,14 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 			inst = inst_of(decl, owner, list)
 		}
 	}
+	if object >= 0 && fi_count.at(inst) > 0 && p_how.at(fi_params.at(inst)) == BY_MOVE && !is_new(object) && n_kind.at(object) != N_MV && (owner == 0 || !is_trait(owner)) {
+		const moved = node(N_MV, n_tok.at(object), object, 0, 0)
+		return finish_call(n, inst, owner, decl, set_type(moved, n_type.at(object)), first, is_checked)
+	}
+	return finish_call(n, inst, owner, decl, object, first, is_checked)
+}
+
+func finish_call = (int n, int inst, int owner, int decl, int object, int first, bool is_checked, out int) {
 	if owner != 0 && is_trait(owner) && object >= 0 {
 		bind_args(n, inst, object, first, is_checked)
 		n_x.set(n, C_TRAIT)
@@ -425,7 +436,7 @@ func fill_in = (int pattern, int base, out int) {
 		return switch {
 			case inner == 0 -> 0
 			case kind == TK_NULLABLE -> nullable(inner)
-			case kind == TK_VIEW -> view_of(inner)
+			case kind == TK_VIEW -> span_of(inner)
 			case _ -> type_of(kind, inner, 0)
 		}
 	}
@@ -543,6 +554,10 @@ pub func check_make = (int n, int type_, int first, out int) {
 	while arg >= 0 {
 		const next = n_next.at(arg)
 		const name = n_b.at(arg)
+		if name == 0 {
+			// (A field with a value of its own is only given by name.)
+			while at < count && f_decl.at(from + at) > 0 && fd_value.at(f_decl.at(from + at)) >= 0; at += 1 {}
+		}
 		var place = at
 		if name != 0 {
 			place = 0
@@ -763,7 +778,7 @@ func check_asm_call = (int n, int name, int first, out int) {
 		case K_asm_umulh, K_asm_bits -> TY_UINT
 		case K_asm_sqrt, K_asm_float -> TY_FLOAT
 		case K_asm_text -> TY_STRING
-		case K_asm_view -> view_of(elem)
+		case K_asm_view -> span_of(elem)
 		case K_asm_array -> array_of(elem)
 		case _ -> TY_BOOL
 	})
@@ -807,7 +822,7 @@ pub func check_call = (int n, int want, out int) {
 	const kind = n_kind.at(callee)
 	switch {
 		case kind == N_DOT_CASE {
-			const type_ = if is_result(want) && find_case(want, n_a.at(callee)) < 0 -> arg_of(want, 1) else -> not_null(want)
+			const type_ = enum_with(want, n_a.at(callee))
 			const found = find_case(type_, n_a.at(callee))
 			if found < 0 {
 				error_tok(n_tok.at(n), if type_ == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(callee))}'")
@@ -989,6 +1004,14 @@ func infer_static = (int n, int decl, int name, int first, out int) {
 	i = 0
 	while i < count; i += 1 {
 		if bound.at(base + i) == 0 {
+			if cx_decl.at(cx) == decl {
+				bound.set(base + i, arg_of(cx_self.at(cx), i))
+			}
+			if bound.at(base + i) == 0 && !is_param_used(found, i) {
+				bound.set(base + i, TY_VOID)
+			}
+		}
+		if bound.at(base + i) == 0 {
 			error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
 			bound.cut(base)
 			fill_stack.cut(start)
@@ -998,4 +1021,17 @@ func infer_static = (int n, int decl, int name, int first, out int) {
 	}
 	bound.cut(base)
 	return declared_type(decl, list_of(ref fill_stack, count))
+}
+
+/** Whether a method's signature or body says anything about type parameter `i` of what it is in. **/
+func is_param_used = (int decl, int i, out bool) {
+	const name = param_names.at(d_params.at(d_parent.at(decl)) + i)
+	var at = d_tok.at(decl)
+	const end = value_of(at)
+	while at < end; at += 1 {
+		if kind_of(at) == T_NAME && value_of(at) == name {
+			return true
+		}
+	}
+	return false
 }

@@ -48,6 +48,8 @@ pub const AS_SAME = 6
 pub const AS_INSIDE = 7
 /** As a value of a trait that it has. **/
 pub const AS_TRAIT = 8
+/** Which case an enum is, as a number. **/
+pub const AS_TAG = 9
 
 // Local variables.
 pub var l_name = Vec()
@@ -63,6 +65,8 @@ pub const LF_MEMORY = 1
 pub const LF_TAKEN = 2
 pub const LF_PARAM = 4
 pub const LF_REF = 8
+/** It gets another value later. **/
+pub const LF_SET = 16
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
 /** The variable each name means now + 1. **/
@@ -120,7 +124,7 @@ pub func add_local = (int name, int type_, int word, int flags, out int) {
 	l_type.push(type_)
 	l_word.push(word)
 	l_depth.push(depth)
-	l_flags.push(flags | (if is_in_memory(name) -> LF_MEMORY else -> 0))
+	l_flags.push(flags | (if is_in_memory(name) -> LF_MEMORY else -> 0) | (if is_set_later(name) -> LF_SET else -> 0))
 	l_before.push(name_local.at(name))
 	if name != K_underscore && name != 0 {
 		name_local.set(name, made + 1)
@@ -208,13 +212,19 @@ pub func coerce = (int n, int want, out int) {
 	}
 	if is_result(want) && !(is_result(has) && ty_a.at(has) == ty_a.at(want)) {
 		const is_unit = ty_a.at(want) == unit_result_decl
-		const err = arg_of(want, if is_unit -> 0 else -> 1)
+		const err = error_of(want)
 		if has == err {
 			return wrap(n, AS_FAIL, want)
+		}
+		if is_in_set(has, err) {
+			return wrap(into_set(n, err), AS_FAIL, want)
 		}
 		if !is_unit {
 			return wrap(coerce(n, arg_of(want, 0)), AS_OK, want)
 		}
+	}
+	if is_in_set(has, want) {
+		return into_set(n, want)
 	}
 	if is_nullable(has) {
 		return coerce(wrap(n, AS_KNOWN, ty_a.at(has)), want)
@@ -243,6 +253,10 @@ pub func coerce = (int n, int want, out int) {
 	}
 	if (has == TY_STRING && want == TY_TEXT) || (has == TY_TEXT && want == TY_STRING) {
 		return wrap(n, AS_SAME, want)
+	}
+	if n_kind.at(n) == N_INT && n_v.at(n) == 0 && !is_scalar(want) && in_library() {
+		// (`return 0` in a generic function: a value of zeros.)
+		return zero_value(n_tok.at(n), want)
 	}
 	if kind == TK_VIEW && is_array(has) && arg_of(has, 0) == ty_a.at(want) {
 		return wrap(n, AS_SAME, want)
@@ -340,6 +354,9 @@ pub func check_statement = (int n) {
 		case N_MATCH {
 			check_match(n, 0, false)
 		}
+		case N_CATCH {
+			lower_catch(n, 0, false)
+		}
 		case N_WHILE {
 			const had = in_scope.length
 			n_a.set(n, check_as(n_a.at(n), TY_BOOL))
@@ -386,17 +403,25 @@ func check_decl = (int n) {
 				value = coerce(value, TY_TEXT)
 			}
 			if is_array(has) {
-				value = coerce(value, view_of(arg_of(has, 0)))
+				value = coerce(value, span_of(arg_of(has, 0)))
 			}
 		}
 		value = coerce(value, want)
+		if word == K_mv && !is_new(value) && n_kind.at(value) != N_MV && n_kind.at(value) != N_STR && owns(n_type.at(value)) {
+			const moved = node(N_MV, n_tok.at(n), value, 0, 0)
+			value = set_type(moved, n_type.at(value))
+		}
 		n_a.set(n, value)
 		type_ = n_type.at(value)
 		if type_ == TY_NULL {
 			error_node(n, "This needs a type: null alone has none")
 		}
 		if type_ == TY_VOID {
-			error_node(n, "There is no value here")
+			if n_b.at(n) == K_underscore {
+				type_ = TY_NEVER
+			} else {
+				error_node(n, "There is no value here")
+			}
 		}
 		if type_ == TY_EMPTY {
 			error_node(n, "This needs a type: an empty array has none")
@@ -483,10 +508,18 @@ func check_for = (int n) {
 			type_ = if is_box(type_) -> arg_of(type_, 0) else -> ty_a.at(type_)
 			value = coerce(value, type_)
 		}
+		if word == K_mv && !is_new(value) && n_kind.at(value) != N_MV {
+			const moved = node(N_MV, n_tok.at(list), value, 0, 0)
+			value = set_type(moved, type_)
+		}
 		n_b.set(n, value)
 		check_for_items(n, type_, word)
 	}
 	check_statement(n_c.at(n))
+	const step = n_next.at(n_c.at(n))
+	if step >= 0 {
+		check_statement(step)
+	}
 	end_scope(had)
 }
 
@@ -531,7 +564,7 @@ func check_for_items = (int n, int type_, int word) {
 		n_next.set(n_b.at(n), step)
 		const end = check(node(N_FIELD, tok, local_node(tok, holder), K_length, 0), 0)
 		n_next.set(step, end)
-		const key = check(method_call(tok, local_node(tok, holder), name_of("key_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+		const key = check(method_call(tok, local_node(tok, holder), if find_method(type_, name_of("key_at")) != 0 -> name_of("key_at") else -> name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
 		n_next.set(end, key)
 		n_type.set(name, n_type.at(key))
 		n_d.set(name, add_local(n_a.at(name), n_type.at(key), K_const, 0))
@@ -689,6 +722,9 @@ func check_switch = (int n, int want, out int) {
 /** Check a pattern against a value of a type, and declare its names. **/
 func check_pattern = (int n, int type_) {
 	n_type.set(n, type_)
+	if n_kind.at(n) == N_P_CASE || n_kind.at(n) == N_P_VALUE {
+		settle_pattern(n, type_)
+	}
 	match n_kind.at(n) {
 		case N_P_CASE {
 			const inner = not_null(type_)
@@ -922,7 +958,7 @@ pub func check = (int n, int want, out int) {
 			return set_type(n, TY_BOOL)
 		}
 		case N_ELSE {
-			const left = check(n_a.at(n), 0)
+			const left = check_chain(n_a.at(n))
 			n_a.set(n, left)
 			var type_ = n_type.at(left)
 			const inner = not_null(type_)
@@ -960,6 +996,10 @@ pub func check = (int n, int want, out int) {
 				}
 				return n
 			}
+			if error_of(n_type.at(left)) != error_of(returns) {
+				lower_try(n, left)
+				return n
+			}
 			n_d.set(n, returns)
 			return set_type(n, if ty_a.at(n_type.at(left)) == unit_result_decl -> TY_VOID else -> arg_of(n_type.at(left), 0))
 		}
@@ -995,6 +1035,10 @@ pub func check = (int n, int want, out int) {
 		}
 		case N_MATCH {
 			check_match(n, want, true)
+			return n
+		}
+		case N_CATCH {
+			lower_catch(n, want, true)
 			return n
 		}
 		case N_ASSIGN {
@@ -1082,6 +1126,10 @@ func check_interpolation = (int n, out int) {
 				const shown = node(N_CAST, n_tok.at(i), value, 0, TY_INT)
 				value = check(shown, 0)
 			} else {
+				if (ty_kind.at(type_) == TK_ENUM || ty_kind.at(type_) == TK_NAMED) && find_method(type_, K_to_string) == 0 {
+					n_a.set(i, wrap(value, AS_TAG, TY_INT))
+					continue
+				}
 				value = check(method_call(n_tok.at(i), value, K_to_string, -1), 0)
 			}
 		}
@@ -1272,6 +1320,42 @@ pub func has_trait = (int type_, string trait_, out bool) {
 	return false
 }
 
+/** What the lambdas being checked take with them: the depth of each, and what. **/
+var captures = Vec()
+
+func note_capture = (int local) {
+	var at = l_depth.at(local) + 1
+	while at <= depth; at += 1 {
+		var has = false
+		var i = 0
+		while i < captures.length; i += 2 {
+			has = has || (captures.at(i) == at && captures.at(i + 1) == local)
+		}
+		if !has {
+			captures.push(at)
+			captures.push(local)
+		}
+	}
+}
+
+/** The list of what the lambda at this depth takes. **/
+func take_captures = (int from, out int) {
+	const base = func_stack.length
+	var kept = from
+	var i = from
+	while i < captures.length; i += 2 {
+		if captures.at(i) == depth {
+			func_stack.push(captures.at(i + 1))
+			continue
+		}
+		captures.set(kept, captures.at(i))
+		captures.set(kept + 1, captures.at(i + 1))
+		kept += 2
+	}
+	captures.cut(kept)
+	return list_of(ref func_stack, func_stack.length - base)
+}
+
 func check_name = (int n, int want, out int) {
 	const name = n_a.at(n)
 	const ns = n_b.at(n)
@@ -1286,7 +1370,7 @@ func check_name = (int n, int want, out int) {
 			n_x.set(n, R_LOCAL)
 			n_d.set(n, local)
 			if l_depth.at(local) != depth {
-				l_flags.set(local, l_flags.at(local) | LF_MEMORY)
+				note_capture(local)
 			}
 			return set_type(n, l_type.at(local))
 		}
@@ -1463,7 +1547,7 @@ pub func type_of_value = (int tok, out int) {
 }
 
 func check_dot_case = (int n, int want, out int) {
-	const type_ = if is_result(want) && find_case(want, n_a.at(n)) < 0 -> arg_of(want, 1) else -> not_null(want)
+	const type_ = enum_with(want, n_a.at(n))
 	const found = find_case(type_, n_a.at(n))
 	if found < 0 {
 		error_node(n, if want == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'")
@@ -1510,6 +1594,22 @@ func check_field = (int n, int want, out int) {
 		if found >= 0 {
 			return make_case(n, type_, found)
 		}
+		var own = if type_ == 0 -> 0 else -> find_method(type_, name)
+		while own != 0; own = d_next.at(own) {
+			if !is_static(own) {
+				continue
+			}
+			const inst = inst_of(own, type_, 0)
+			const made = func_type(inst)
+			if made == not_null(want) || ty_kind.at(not_null(want)) != TK_FUNC || d_next.at(own) == 0 {
+				need(inst)
+				n_kind.set(n, N_NAME)
+				n_x.set(n, R_FUNC)
+				n_d.set(n, inst)
+				n_c.set(n, -1)
+				return set_type(n, made)
+			}
+		}
 		error_node(n, "\{type_text(type_)} has no '\{name_text(name)}' without a value of it")
 		return n
 	}
@@ -1523,7 +1623,7 @@ func check_field = (int n, int want, out int) {
 		n_d.set(n, -1)
 		return set_type(n, TY_INT)
 	}
-	const field = if ty_kind.at(type_) == TK_STRUCT -> find_field(type_, name) else -> 0
+	const field = if ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_TUPLE -> find_field(type_, name) else -> 0
 	if field == 0 {
 		error_node(n, "\{type_text(type_)} has no field '\{name_text(name)}'")
 		return n
@@ -1629,6 +1729,7 @@ func check_cast = (int n, out int) {
 	}
 	const own = if from == to || is_box(from) -> 0 else -> cast_method(from, to)
 	if own != 0 {
+		n_kind.set(n, N_CALL)
 		return call_decl(n, own, from, 0, value, -1)
 	}
 	n_a.set(n, coerce(value, to))
@@ -1788,7 +1889,7 @@ func check_binary = (int n, int want, out int) {
 	const op = n_x.at(n)
 	const compares = is_compare(op)
 	var left = check(n_a.at(n), if compares -> 0 else -> want)
-	var right = check(n_b.at(n), if compares || op == T_SHL || op == T_SHR -> (if compares -> not_null(n_type.at(left)) else -> 0) else -> want)
+	var right = check(n_b.at(n), if compares || op == T_SHL || op == T_SHR -> (if compares -> not_null(n_type.at(left)) else -> 0) else -> (if want == 0 && ty_kind.at(n_type.at(left)) == TK_ENUM -> n_type.at(left) else -> want))
 	var a = n_type.at(left)
 	var b = n_type.at(right)
 	n_a.set(n, left)
@@ -1905,6 +2006,11 @@ func check_operator = (int n, int op, out int) {
 		}
 		return set_type(n, TY_BOOL)
 	}
+	if is_compare(op) && (is_nullable(a) || is_nullable(n_type.at(right))) {
+		n_a.set(n, coerce(left, not_null(a)))
+		n_b.set(n, coerce(right, not_null(n_type.at(right))))
+		return check_binary(n, 0)
+	}
 	const arg = node(N_ARG, tok, right, 0, 0)
 	if is_compare(op) {
 		if find_method(a, K_op_cmp) == 0 {
@@ -1995,6 +2101,7 @@ func check_lambda = (int n, int wanted, out int) {
 	const was_returns = returns
 	const was_infers = infers_return
 	depth += 1
+	const had_captures = captures.length
 	const base = func_stack.length
 	func_stack.push(0)
 	func_stack.push(0)
@@ -2045,6 +2152,7 @@ func check_lambda = (int n, int wanted, out int) {
 	n_x.set(n, lends)
 	n_d.set(n, depth)
 	lambdas.push(n)
+	n_v.set(n, take_captures(had_captures))
 	depth -= 1
 	end_scope(had)
 	returns = was_returns

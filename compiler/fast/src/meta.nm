@@ -453,9 +453,7 @@ func literal_text = (int n, out string) {
 func add_fields = (int type_, int tok) {
 	const inner = not_null(type_)
 	if ty_kind.at(inner) != TK_STRUCT || d_kind.at(ty_a.at(inner)) != D_STRUCT {
-		if type_ != 0 {
-			error_tok(tok, "META.info: \{type_text(type_)} isn't a struct")
-		}
+		// (Nothing to go over: this can be code for another kind of type.)
 		return
 	}
 	finish_loops(ty_a.at(inner))
@@ -770,6 +768,10 @@ func parse_meta = (out int) {
 				error_tok(at, "META.offset_of: \{type_text(type_)} has no field '\{name_text(name)}'")
 			}
 			made = known_int(at, if field == 0 -> 0 else -> f_offset.at(field))
+		}
+		case "name" {
+			p = end + 1
+			return text_node(node(N_STR, at, 0, 0, 0), type_text(type_))
 		}
 		case "is_struct" {
 			made = known_bool(at, is_user_struct(type_))

@@ -250,6 +250,9 @@ pub func made_of = (int decl, int arg, out int) {
 
 pub func array_of = (int elem, out int) => made_of(array_decl, elem)
 
+/** A view of an array's items. **/
+pub func span_of = (int elem, out int) => type_of(TK_VIEW, elem, 0)
+
 pub func view_of = (int elem, out int) => if elem == TY_STRING -> TY_TEXT else -> type_of(TK_VIEW, elem, 0)
 
 pub inline func is_whole = (int type_, out bool) => type_ >= TY_CHAR && type_ <= TY_UINT
@@ -368,6 +371,9 @@ pub func owns = (int type_, out bool) {
 		case kind == TK_NULLABLE {
 			does = owns(ty_a.at(type_))
 		}
+		case kind == TK_FUNC {
+			does = true
+		}
 		case kind == TK_STRUCT && (is_trait(type_) || is_box(type_) || is_array(type_) || destroyer(type_) != 0) {
 			does = true
 		}
@@ -422,7 +428,7 @@ pub func lay_out = (int type_) {
 			const list = ty_b.at(type_)
 			var i = 0
 			while i < lists.at(list); i += 1 {
-				f_name.push(0)
+				f_name.push(name_of("_\{i}"))
 				f_type.push(lists.at(list + 1 + i))
 				f_offset.push(0)
 				f_decl.push(0)
@@ -477,13 +483,55 @@ func place_fields = (int type_, int from) {
 /** Where a type with a `#destroy` has its mark. **/
 pub var ty_b_live = Vec()
 
+/** A trait's fields: where each is, is in the table of the value's type, in the same order. **/
+func lay_out_trait = (int type_) {
+	const decl = ty_a.at(type_)
+	const inner = type_context(type_)
+	const base = type_stack.length
+	const from = d_first.at(decl)
+	var i = 0
+	while i < d_count.at(decl); i += 1 {
+		cx = inner
+		p = fd_type.at(from + i)
+		if p < 0 {
+			continue
+		}
+		const made = parse_type()
+		type_stack.push(from + i)
+		type_stack.push(made)
+	}
+	i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		const above = trait_at(decl, trait_toks.at(d_traits.at(decl) + i))
+		if above == 0 {
+			continue
+		}
+		const from_ = type_of(TK_STRUCT, above, trait_list(type_, above))
+		lay_out(from_)
+		var k = 0
+		while k < ty_count.at(from_); k += 1 {
+			type_stack.push(f_decl.at(ty_first.at(from_) + k))
+			type_stack.push(f_type.at(ty_first.at(from_) + k))
+		}
+	}
+	ty_first.set(type_, f_name.length)
+	ty_count.set(type_, (type_stack.length - base) / 2)
+	i = base
+	while i < type_stack.length; i += 2 {
+		f_name.push(fd_name.at(type_stack.at(i)))
+		f_type.push(type_stack.at(i + 1))
+		f_offset.push((i - base) / 2)
+		f_decl.push(type_stack.at(i))
+	}
+	type_stack.cut(base)
+	ty_size.set(type_, 16)
+	ty_align.set(type_, 8)
+}
+
 func lay_out_struct = (int type_) {
 	const decl = ty_a.at(type_)
 	if d_kind.at(decl) == D_TRAIT {
-		ty_first.set(type_, f_name.length)
-		ty_count.set(type_, 0)
-		ty_size.set(type_, 16)
-		ty_align.set(type_, 8)
+		lay_out_trait(type_)
 		return
 	}
 	const count = d_count.at(decl)
@@ -802,7 +850,7 @@ func parse_type_name = (out int) {
 		p = value_of(p) + 1
 		const after = p
 		if kind_of(at + 1) == T_DOT {
-			return type_of(TK_NAMED, at, cx)
+			return one_named(type_of(TK_NAMED, at, cx))
 		}
 		const base = type_stack.length
 		p = at + 1
@@ -836,6 +884,10 @@ func parse_type_name = (out int) {
 	}
 	if name == K_ptr && kind_of(p) == T_NAME {
 		return type_of(TK_PTR, parse_type_name(), 0)
+	}
+	if name == K_func && kind_of(p) == T_QUEST && kind_of(p + 1) == T_LPAREN {
+		p += 1
+		return nullable(parse_func_type())
 	}
 	if name == K_func && kind_of(p) == T_LPAREN {
 		return parse_func_type()
@@ -874,16 +926,36 @@ func parse_type_name = (out int) {
 			// Its own name inside a generic type.
 			return cx_self.at(cx)
 		}
+		if list == 0 && d_kind.at(decl) == D_TRAIT {
+			return declared_type(decl, 0)
+		}
 		error_tok(at, "'\{name_text(name)}' needs \{d_param_count.at(decl)} type arguments")
 		return TY_NONE
 	}
+	if kind_of(p) == T_DOT && kind_of(p + 1) == T_NAME && d_kind.at(decl) == D_ENUM {
+		// `Shape.circle`: the enum, where it is known to be that case.
+		narrow_case = value_of(p + 1)
+		p += 2
+	}
 	return declared_type(decl, list)
 }
+
+/** The case in the last type that named one. **/
+pub var narrow_case = 0
 
 /** The token of the length in the last array type read, or -1. **/
 pub var array_size = -1
 
 pub func parse_type = (out int) {
+	if kind_of(p) == T_NAME && value_of(p) == K_view && kind_of(p + 1) != T_COMMA && kind_of(p + 1) != T_RPAREN {
+		// `view int[]`: what an array has, without having it.
+		p += 1
+		const inner = parse_type()
+		if is_nullable(inner) {
+			return nullable(shown_as(ty_a.at(inner)))
+		}
+		return shown_as(inner)
+	}
 	var made = parse_type_name()
 	while true {
 		const kind = kind_of(p)
@@ -914,18 +986,25 @@ pub func parse_type = (out int) {
 	return made
 }
 
-/** The error of `T ! E`. (Sets of several, `A | B`, aren't supported yet.) **/
+func shown_as = (int type_, out int) => if is_array(type_) -> span_of(arg_of(type_, 0)) else -> view_of(type_)
+
+/** The error of `T ! E`, or the set of `T ! A, B`. **/
 pub func parse_error_type = (out int) {
-	const at = p
 	const made = parse_type_name()
-	if kind_of(p) == T_OR || kind_of(p) == T_PLUS {
-		error_tok(at, "A set of several error types isn't supported yet")
-		while kind_of(p) == T_OR || kind_of(p) == T_PLUS {
-			p += 1
-			const more = parse_type_name()
+	const base = type_stack.length
+	while kind_of(p) == T_COMMA && kind_of(p + 1) == T_NAME && (kind_of(p + 2) == T_COMMA || kind_of(p + 2) == T_RPAREN) {
+		const decl = find_name(cx_file.at(cx), value_of(p + 1))
+		if decl == 0 || d_kind.at(decl) != D_ENUM {
+			break
 		}
+		p += 1
+		type_stack.push(parse_type_name())
 	}
-	return made
+	if type_stack.length == base {
+		return made
+	}
+	type_stack.push(made)
+	return set_of(base)
 }
 
 /** Whether `<` at `at` opens type arguments: gives the token after the `>`, or -1. **/
@@ -946,7 +1025,7 @@ pub func angle_end = (int at, out int) {
 					return i
 				}
 			}
-			case T_NAME, T_COMMA, T_QUEST, T_PATH, T_TYPE {
+			case T_NAME, T_COMMA, T_QUEST, T_PATH, T_TYPE, T_DOT, T_BANG {
 				i += 1
 			}
 			case T_LBRACK {

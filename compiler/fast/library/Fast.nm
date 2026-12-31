@@ -1,6 +1,8 @@
 // What the compiler in `compiler/fast` calls for things that the language itself does.
 
 foreign func memchr = (uint64 address, int value, int bytes, out uint64)
+foreign func usleep = (int us, out int32)
+foreign func arc4random_buf = (uint64 to, int count)
 foreign func strlen = (uint64 address, out int)
 foreign func malloc_size = (uint64 address, out int)
 foreign func fwrite = (uint64 data, int size, int count, uint64 stream, out int)
@@ -255,4 +257,37 @@ internal func fast_range = (int from, int to, out Array<int>) {
 		made[i] = from + i
 	}
 	return asm_array(made, count)
+}
+
+extend struct List<T> {
+	internal func take_at = (ref self, int i, out T) {
+		return slot_take(self.items.data as ptr T, i)
+	}
+}
+
+extend struct Array<T> {
+	func to_string = (self, out string) {
+		var made = ""
+		var i = 0
+		while i < self.length; i += 1 {
+			made = made + "\{self[i]}"
+		}
+		return made
+	}
+}
+
+internal func fast_float32_bits = (float32 x, out uint32) {
+	const at = fast_malloc(8)
+	(at as ptr float32)[0] = x
+	const bits = (at as ptr uint32)[0]
+	free(at)
+	return bits
+}
+
+internal func fast_float32_of = (uint32 bits, out float32) {
+	const at = fast_malloc(8)
+	(at as ptr uint32)[0] = bits
+	const x = (at as ptr float32)[0]
+	free(at)
+	return x
 }

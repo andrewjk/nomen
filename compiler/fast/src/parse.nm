@@ -99,6 +99,8 @@ pub const N_ASYNC = 57
 pub const N_ZEROS = 58
 /** `[ .. a, x = 1 ]`: b is the base, and a the fields that differ. **/
 pub const N_SPREAD = 59
+/** `try a catch { … }`: b is the first arm. **/
+pub const N_CATCH = 60
 
 pub var n_kind = Vec()
 pub var n_tok = Vec()
@@ -150,6 +152,18 @@ func note_in_memory = (int name) {
 	}
 	name_marks.set(name, mark)
 }
+
+var set_marks = Vec()
+
+/** Note that a variable with this name gets another value, or is moved. **/
+func note_set = (int name) {
+	if name >= set_marks.length {
+		set_marks.fill_to(name + 1024)
+	}
+	set_marks.set(name, mark)
+}
+
+pub func is_set_later = (int name, out bool) => name < set_marks.length && set_marks.at(name) == mark
 
 pub func is_in_memory = (int name, out bool) => name < name_marks.length && name_marks.at(name) == mark
 
@@ -220,6 +234,9 @@ pub func parse_expression = (out int) {
 	if kind == T_SET || (kind >= T_ADD_SET && kind <= T_MOD_SET) {
 		p += 1
 		const right = parse_swap()
+		if n_kind.at(left) == N_NAME {
+			note_set(n_a.at(left))
+		}
 		const made = node(N_ASSIGN, at, left, right, 0)
 		n_x.set(made, if kind == T_SET -> 0 else -> kind - T_ADD_SET + T_PLUS)
 		return made
@@ -527,6 +544,9 @@ func parse_word = (out int) {
 		case K_match {
 			return parse_match()
 		}
+		case K_try {
+			return parse_try()
+		}
 		case K_func {
 			if kind_of(p + 1) == T_LPAREN {
 				p += 1
@@ -545,7 +565,7 @@ func parse_word = (out int) {
 			return node(N_ASYNC, at, parse_block(), 0, 0)
 		}
 	}
-	if name <= K_LAST && name != K_self && name != K_error {
+	if name <= K_LAST && name != K_self && name != K_error && !(name == K_swap || name == K_out || name == K_view || name == K_foreign || name == K_unsafe || name == K_as) {
 		error_tok(p, "Expected a value")
 	}
 	p += 1
@@ -844,6 +864,24 @@ func parse_match = (out int) {
 	const at = p
 	p += 1
 	const subject = parse_expression()
+	return node(N_MATCH, at, subject, parse_cases(), 0)
+}
+
+/** `try a catch { … }`. **/
+func parse_try = (out int) {
+	const at = p
+	p += 1
+	const value = parse_expression()
+	if !at_word(K_catch) {
+		error_tok(p, "Expected 'catch'")
+		return value
+	}
+	p += 1
+	return node(N_CATCH, at, value, parse_cases(), 0)
+}
+
+/** `{ case … }`: gives the first. **/
+func parse_cases = (out int) {
 	const end = value_of(p)
 	expect(T_LBRACE, "'{'")
 	var first = -1
@@ -879,7 +917,7 @@ func parse_match = (out int) {
 		error_tok(p, "Expected 'case' or '}'")
 	}
 	p = end + 1
-	return node(N_MATCH, at, subject, first, 0)
+	return first
 }
 
 /** `{ … }`. **/
@@ -935,6 +973,10 @@ func parse_declaration = (out int) {
 	const at = p
 	var word = value_of(p)
 	p += 1
+	if (at_word(K_mv) || at_word(K_ref)) && word == K_var && kind_of(p + 1) == T_NAME {
+		word = if at_word(K_ref) -> K_ref else -> K_var
+		p += 1
+	}
 	if (at_word(K_view) || at_word(K_ref)) && kind_of(p + 1) == T_NAME && kind_of(p + 2) == T_SET {
 		word = value_of(p)
 		p += 1
@@ -1053,7 +1095,14 @@ func parse_for = (out int) {
 	}
 	const list = parse_expression()
 	const made = node(N_FOR, at, first, list, 0)
-	n_c.set(made, parse_block())
+	var step = -1
+	if at_kind(T_SEMI) {
+		p += 1
+		step = parse_expression()
+	}
+	const body = parse_block()
+	n_next.set(body, step)
+	n_c.set(made, body)
 	n_x.set(made, how)
 	return made
 }

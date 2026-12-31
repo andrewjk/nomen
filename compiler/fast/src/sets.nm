@@ -1,0 +1,388 @@
+import System
+
+// Errors: sets of several error types, and `try … catch`.
+
+/** For the types written `[.a, .b(int)]`: those so far, to find the one that is the same. **/
+var named_types = Vec()
+
+/** The one type for all that have the same cases. **/
+func one_named = (int made, out int) {
+	var i = 0
+	while i < named_types.length; i += 1 {
+		if named_types.at(i) == made {
+			return made
+		}
+	}
+	lay_out(made)
+	i = 0
+	while i < named_types.length; i += 1 {
+		if has_same_cases(named_types.at(i), made) {
+			return named_types.at(i)
+		}
+	}
+	named_types.push(made)
+	return made
+}
+
+func has_same_cases = (int a, int b, out bool) {
+	if ty_count.at(a) != ty_count.at(b) || is_set(a) != is_set(b) {
+		return false
+	}
+	var i = ty_first.at(b)
+	const end = i + ty_count.at(b)
+	while i < end; i += 1 {
+		const other = find_case(a, c_name.at(i))
+		if other < 0 || c_count.at(other) != c_count.at(i) {
+			return false
+		}
+		var k = 0
+		while k < c_count.at(i); k += 1 {
+			if f_type.at(c_first.at(i) + k) != f_type.at(c_first.at(other) + k) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+/** Whether a type is a set of error types: a case for each, that holds it. **/
+pub func is_set = (int type_, out bool) => ty_kind.at(type_) == TK_NAMED && toks.at(ty_a.at(type_) - 1) == T_TYPE
+
+/** The set of the types from `base` on in `type_stack`. **/
+pub func set_of = (int base, out int) {
+	// (The same whatever their order.)
+	var i = base + 1
+	while i < type_stack.length; i += 1 {
+		var k = i
+		while k > base && type_stack.at(k - 1) > type_stack.at(k); k -= 1 {
+			const was = type_stack.at(k)
+			type_stack.set(k, type_stack.at(k - 1))
+			type_stack.set(k - 1, was)
+		}
+	}
+	toks.push(T_TYPE)
+	tok_pos.push(0)
+	const at = toks.length
+	const count = type_stack.length - base
+	toks.push(T_LBRACK | ((at + 1 + count * 6) << 6))
+	tok_pos.push(0)
+	i = 0
+	while i < count; i += 1 {
+		const type_ = type_stack.at(base + i)
+		const open_ = toks.length + 2
+		toks.push(T_DOT)
+		toks.push(T_NAME | (d_name.at(ty_a.at(type_)) << 6))
+		toks.push(T_LPAREN | ((open_ + 2) << 6))
+		toks.push(T_TYPE | (type_ << 6))
+		toks.push(T_RPAREN)
+		toks.push(T_COMMA)
+	}
+	toks.push(T_RBRACK)
+	toks.push(T_EOF)
+	i = 0
+	while i < count * 6 + 2; i += 1 {
+		tok_pos.push(0)
+	}
+	type_stack.cut(base)
+	return one_named(type_of(TK_NAMED, at, cx))
+}
+
+/** The error type of a result. **/
+pub func error_of = (int type_, out int) => arg_of(type_, if ty_a.at(type_) == unit_result_decl -> 0 else -> 1)
+
+/** The enum that `.name` is of, where one of type `want` is wanted. **/
+pub func enum_with = (int want, int name, out int) {
+	var type_ = not_null(want)
+	if is_result(type_) {
+		if find_case(type_, name) >= 0 {
+			return type_
+		}
+		const value = if ty_a.at(type_) == unit_result_decl -> 0 else -> not_null(arg_of(type_, 0))
+		type_ = error_of(type_)
+		if find_member(type_, name) < 0 && find_case(type_, name) < 0 && find_case(value, name) >= 0 {
+			return value
+		}
+	}
+	const member = find_member(type_, name)
+	return if member >= 0 -> f_type.at(c_first.at(member)) else -> type_
+}
+
+/** The case of a set whose type has a case called `name`, or -1. **/
+func find_member = (int type_, int name, out int) {
+	if !is_set(type_) {
+		return -1
+	}
+	lay_out(type_)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		if find_case(f_type.at(c_first.at(i)), name) >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+/** Whether an error of type `has` is one of a set. **/
+pub func is_in_set = (int has, int set, out bool) {
+	if !is_set(set) || has == 0 {
+		return false
+	}
+	if is_set(has) {
+		lay_out(has)
+		var i = ty_first.at(has)
+		const end = i + ty_count.at(has)
+		while i < end; i += 1 {
+			if find_case(set, c_name.at(i)) < 0 {
+				return false
+			}
+		}
+		return true
+	}
+	lay_out(set)
+	var i = ty_first.at(set)
+	const end = i + ty_count.at(set)
+	while i < end; i += 1 {
+		if f_type.at(c_first.at(i)) == has {
+			return true
+		}
+	}
+	return false
+}
+
+func hidden_name = (int tok, int name, out int) => node(N_NAME, tok, name, -1, 0)
+
+/** `case .which(name) -> body`. **/
+func hidden_arm = (int tok, int which, int name, int body, out int) {
+	const inner = if name == 0 -> -1 else -> node(N_P_VALUE, tok, hidden_name(tok, name), 0, 0)
+	return node(N_CASE, tok, node(N_P_CASE, tok, which, inner, 0), body, -1)
+}
+
+/** Make an error one of a set. **/
+pub func into_set = (int n, int set, out int) {
+	const has = n_type.at(n)
+	const tok = n_tok.at(n)
+	lay_out(set)
+	if !is_set(has) {
+		var i = ty_first.at(set)
+		while f_type.at(c_first.at(i)) != has; i += 1 {}
+		const made = node(N_CALL, tok, -1, args.length, 1)
+		args.push(n)
+		n_x.set(made, C_CASE)
+		n_d.set(made, i)
+		return set_type(made, set)
+	}
+	// Whichever it is of the smaller set.
+	var first = -1
+	var i = ty_first.at(has) + ty_count.at(has) - 1
+	const name = name_of("error in a set")
+	while i >= ty_first.at(has); i -= 1 {
+		const arm = hidden_arm(tok, c_name.at(i), name, node(N_MV, tok, hidden_name(tok, name), 0, 0))
+		n_next.set(arm, first)
+		first = arm
+	}
+	const made = node(N_MATCH, tok, n, first, 0)
+	check_match(made, set, true)
+	return made
+}
+
+/** `try a catch { … }`: a match of its errors, where what it gives if there is none is the value. **/
+func lower_catch = (int n, int want, bool is_value) {
+	const tok = n_tok.at(n)
+	const subject = check(n_a.at(n), 0)
+	const type_ = n_type.at(subject)
+	if !is_result(type_) {
+		if type_ != 0 {
+			error_node(n, "'try' needs a result that can fail")
+		}
+		return
+	}
+	const is_unit = ty_a.at(type_) == unit_result_decl
+	const name = name_of("caught error")
+	const value = name_of("caught value")
+	const errors = node(N_MATCH, tok, hidden_name(tok, name), n_b.at(n), 0)
+	const fail = hidden_arm(tok, K_fail, name, errors)
+	const ok = if is_unit -> hidden_arm(tok, K_ok, 0, node(N_BLOCK, tok, -1, 0, 0)) else -> hidden_arm(tok, K_ok, value, node(N_MV, tok, hidden_name(tok, value), 0, 0))
+	n_next.set(ok, fail)
+	n_kind.set(n, N_MATCH)
+	n_a.set(n, subject)
+	n_b.set(n, ok)
+	n_x.set(n, 0)
+	if is_unit {
+		check_match(n, 0, false)
+		n_type.set(n, TY_VOID)
+		return
+	}
+	check_match(n, want, is_value)
+}
+
+/** `a!` where the function's errors are of another type. **/
+func lower_try = (int n, int subject) {
+	const tok = n_tok.at(n)
+	const is_unit = ty_a.at(n_type.at(subject)) == unit_result_decl
+	const name = name_of("passed error")
+	const value = name_of("passed value")
+	const fail = hidden_arm(tok, K_fail, name, node(N_RETURN, tok, node(N_MV, tok, hidden_name(tok, name), 0, 0), 0, 0))
+	const ok = if is_unit -> hidden_arm(tok, K_ok, 0, node(N_BLOCK, tok, -1, 0, 0)) else -> hidden_arm(tok, K_ok, value, node(N_MV, tok, hidden_name(tok, value), 0, 0))
+	n_next.set(ok, fail)
+	n_kind.set(n, N_MATCH)
+	n_a.set(n, subject)
+	n_b.set(n, ok)
+	n_x.set(n, 0)
+	check_match(n, 0, !is_unit)
+	if is_unit {
+		n_type.set(n, TY_VOID)
+	}
+}
+
+/** A pattern written as a value: `Status.fail(code)`, or `LoadError(e)` and `LoadError.timeout` of a set. **/
+pub func settle_pattern = (int n, int type_) {
+	const inner = not_null(type_)
+	const kind = ty_kind.at(inner)
+	if kind != TK_ENUM && kind != TK_NAMED {
+		return
+	}
+	if n_kind.at(n) == N_P_CASE {
+		const name = n_a.at(n)
+		if is_set(inner) && find_case(inner, name) < 0 {
+			const member = find_member(inner, name)
+			if member >= 0 {
+				put_inside(n, member, node(N_P_CASE, n_tok.at(n), name, n_b.at(n), 0))
+			}
+		}
+		return
+	}
+	var value = n_a.at(n)
+	var inside = -1
+	const is_call = n_kind.at(value) == N_CALL
+	if is_call {
+		inside = patterns_of(n_b.at(value))
+		value = n_a.at(value)
+	}
+	if n_kind.at(value) == N_NAME && is_call && is_set(inner) {
+		const found = find_case(inner, n_a.at(value))
+		if found >= 0 {
+			n_kind.set(n, N_P_CASE)
+			n_a.set(n, n_a.at(value))
+			n_b.set(n, inside)
+		}
+		return
+	}
+	if n_kind.at(value) != N_FIELD || n_kind.at(n_a.at(value)) != N_NAME {
+		return
+	}
+	const owner = n_a.at(n_a.at(value))
+	const name = n_b.at(value)
+	if is_set(inner) {
+		const member = find_case(inner, owner)
+		if member >= 0 {
+			put_inside(n, member, node(N_P_CASE, n_tok.at(n), name, inside, 0))
+		}
+		return
+	}
+	if kind == TK_ENUM && (is_call || find_name(cx_file.at(cx), owner) == ty_a.at(inner)) && find_case(inner, name) >= 0 {
+		n_kind.set(n, N_P_CASE)
+		n_a.set(n, name)
+		n_b.set(n, inside)
+	}
+}
+
+func put_inside = (int n, int member, int inner) {
+	n_kind.set(n, N_P_CASE)
+	n_a.set(n, c_name.at(member))
+	n_b.set(n, inner)
+}
+
+/** Patterns from what was read as arguments. **/
+func patterns_of = (int first, out int) {
+	var made = -1
+	var last = -1
+	var arg = first
+	while arg >= 0; arg = n_next.at(arg) {
+		const value = n_a.at(arg)
+		var pattern = -1
+		if n_kind.at(value) == N_NAME && n_a.at(value) == K_underscore {
+			pattern = node(N_P_ANY, n_tok.at(value), 0, 0, 0)
+		} else {
+			pattern = node(N_P_VALUE, n_tok.at(value), value, 0, 0)
+		}
+		if last < 0 {
+			made = pattern
+		} else {
+			n_next.set(last, pattern)
+		}
+		last = pattern
+	}
+	return made
+}
+
+// ---- `a.b.c ?? d`, where a or a.b can be null
+
+/** Check a chain of members, any of which can be null: then so is the whole. **/
+func check_chain = (int n, out int) {
+	const base = fill_stack.length
+	var i = n
+	while true {
+		const at = if n_kind.at(i) == N_CALL -> n_a.at(i) else -> i
+		if n_kind.at(at) != N_FIELD && n_kind.at(at) != N_NULL_FIELD {
+			break
+		}
+		fill_stack.push(i)
+		i = n_a.at(at)
+	}
+	var links = fill_stack.length - base
+	if links == 0 {
+		return check(n, 0)
+	}
+	if n_kind.at(i) == N_NAME && !is_value_name(i) {
+		// (`Type.make().b`: the first is part of what it starts with.)
+		links -= 1
+		if links == 0 {
+			fill_stack.cut(base)
+			return check(n, 0)
+		}
+		i = fill_stack.at(base + links)
+	}
+	var value = check(i, 0)
+	const holders = fill_stack.length
+	var k = links - 1
+	while k >= 0; k -= 1 {
+		const link = fill_stack.at(base + k)
+		const at = if n_kind.at(link) == N_CALL -> n_a.at(link) else -> link
+		const type_ = n_type.at(value)
+		if is_nullable(type_) {
+			const known = add_local(0, type_, K_const, 0)
+			fill_stack.push(value)
+			fill_stack.push(known)
+			value = wrap(local_node(n_tok.at(link), known), AS_KNOWN, ty_a.at(type_))
+		} else {
+			if n_kind.at(at) == N_NULL_FIELD && type_ != 0 && fill_stack.length == holders {
+				error_node(at, "This can't be null: use '.'")
+			}
+		}
+		n_kind.set(at, N_FIELD)
+		n_a.set(at, value)
+		value = check(link, 0)
+	}
+	k = fill_stack.length - 2
+	while k >= holders; k -= 2 {
+		if n_type.at(value) == 0 {
+			break
+		}
+		const type_ = nullable(n_type.at(value))
+		const made = node(N_NULL_FIELD, n_tok.at(n), fill_stack.at(k), coerce(value, type_), 0)
+		n_d.set(made, fill_stack.at(k + 1))
+		value = set_type(made, type_)
+	}
+	fill_stack.cut(base)
+	return value
+}
+
+func is_value_name = (int n, out bool) {
+	const name = n_a.at(n)
+	if n_b.at(n) == -1 && has_local(name) {
+		return true
+	}
+	const decl = if n_b.at(n) >= 0 -> find_in(n_b.at(n), name) else -> find_name(cx_file.at(cx), name)
+	return decl != 0 && d_kind.at(decl) == D_GLOBAL
+}
