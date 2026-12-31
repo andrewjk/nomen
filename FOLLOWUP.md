@@ -1270,3 +1270,8 @@ length 1 for good, though the field can be set to `""` afterwards. The fast comp
 
 `reset = (ref self) { set_zero(ref self.count) }` changes a `readonly` field without declaring it, and
 callers keep what they knew of `count` (`test/readonly_field.test.ts`, case 4). The fast compiler rejects it.
+
+## A global and a function with one name
+
+`var total = 0` beside `func total = (…)` in one program passes the checker, and then `clang` fails with
+"redefinition of 'total' as different kind of symbol". The checker should report the second declaration.

@@ -22,6 +22,40 @@ pub func copies = (int type_, int most = 8, out bool) {
 	}
 }
 
+/** Whether something in a type has a `#destroy` and no way to be copied: a Channel, a File. **/
+pub func is_stuck = (int type_, int most = 8, out bool) {
+	const kind = ty_kind.at(type_)
+	if most == 0 || type_ < FIRST_MADE || !owns(type_) || is_trait(type_) {
+		return false
+	}
+	if kind == TK_NULLABLE {
+		return is_stuck(ty_a.at(type_), most - 1)
+	}
+	if (kind == TK_STRUCT || kind == TK_ENUM) && ty_b.at(type_) != 0 {
+		var i = 0
+		while i < lists.at(ty_b.at(type_)); i += 1 {
+			if is_stuck(arg_of(type_, i), most - 1) {
+				return true
+			}
+		}
+	}
+	if kind != TK_STRUCT && kind != TK_TUPLE || is_array(type_) || is_box(type_) || kind == TK_STRUCT && find_method(type_, K_copy) != 0 {
+		return false
+	}
+	if kind == TK_STRUCT && destroyer(type_) != 0 {
+		return true
+	}
+	lay_out(type_)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		if is_stuck(f_type.at(i), most - 1) {
+			return true
+		}
+	}
+	return false
+}
+
 func all_copy = (int type_, int most, out bool) {
 	lay_out(type_)
 	var i = 0

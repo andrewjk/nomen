@@ -12,6 +12,8 @@ pub const R_TYPE = 4
 pub const R_CASE = 5
 /** A constant: its value is in n_v. **/
 pub const R_CONST = 6
+/** The lambda that this is in: `const fact = (int n, out int) => … fact(n - 1)`. **/
+pub const R_SELF = 7
 
 // What a call turned out to be (n_x of an N_CALL). Its arguments are in `args`, from n_b, n_c of them.
 pub const C_FUNC = 1
@@ -521,8 +523,12 @@ pub func check_statement = (int n) {
 			}
 			const made = check(n_a.at(n), let_wanted)
 			n_a.set(n, coerce(made, let_wanted))
-			if let_type == TY_NONE || let_type == TY_NEVER {
-				let_type = n_type.at(n_a.at(n))
+			const given = n_type.at(n_a.at(n))
+			if let_type == TY_NONE && given > 0 && must_look_at(given) {
+				error_node(n, "This \{type_text(given)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'")
+			}
+			if let_type == TY_NEVER {
+				let_type = given
 			}
 		}
 		case N_RAW {
@@ -534,7 +540,7 @@ pub func check_statement = (int n) {
 			}
 			const made = check(n, 0)
 			const type_ = n_type.at(made)
-			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_ENUM && (is_result(type_) || (d_flags.at(ty_a.at(type_)) & DF_CHECKED) != 0) {
+			if n_kind.at(made) == N_CALL && type_ > 0 && must_look_at(type_) {
 				error_node(n, "This \{type_text(type_)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'")
 			}
 			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && is_result(arg_of(type_, 0)) {
@@ -548,6 +554,12 @@ pub func check_statement = (int n) {
 	}
 }
 
+/** The `const` whose value is a lambda that is being checked, so that it can call itself; that lambda, how deep it is, and its type. **/
+var own_name = 0
+var own_lambda = 0
+var own_depth = 0
+var own_type = 0
+
 func check_decl = (int n) {
 	const declared_full = n_c.at(n)
 	const declared = bare(declared_full)
@@ -556,7 +568,14 @@ func check_decl = (int n) {
 	var is_whole_ = false
 	if n_a.at(n) >= 0 {
 		const want = if word == K_view && declared != 0 && declared != TY_TEXT && ty_kind.at(declared) != TK_VIEW -> view_of(declared) else -> declared
+		const was_own = own_name
+		if word == K_const && n_kind.at(n_a.at(n)) == N_LAMBDA {
+			own_name = n_b.at(n)
+			own_lambda = n_a.at(n)
+			own_type = 0
+		}
 		var value = check(n_a.at(n), want)
+		own_name = was_own
 		if word == K_view && want == 0 {
 			// `view s = name`: a string as text, an array as a view.
 			const has = n_type.at(value)
@@ -1929,6 +1948,11 @@ func check_name = (int n, int want, out int) {
 			return set_type(n, l_type.at(local))
 		}
 	}
+	if ns == -1 && own_name != 0 && name == own_name && own_type != 0 && depth == own_depth {
+		n_x.set(n, R_SELF)
+		n_d.set(n, 0)
+		return set_type(n, own_type)
+	}
 	if ns == -2 {
 		n_x.set(n, R_TYPE)
 		return set_type(n, cx_self.at(cx))
@@ -3023,6 +3047,19 @@ func check_lambda = (int n, int wanted, out int) {
 	returns = if n_c.at(n) != 0 -> n_c.at(n) else -> (if known -> lists.at(list + 1) else -> TY_NONE)
 	var lends = if known -> lists.at(list + 2) else -> n_x.at(n)
 	infers_return = returns == TY_NONE
+	if own_name != 0 && own_lambda == n && !infers_return {
+		func_stack.set(base, returns)
+		func_stack.set(base + 1, lends)
+		const count = func_stack.length - base
+		own_type = type_of(TK_FUNC, list_of(ref func_stack, count), 0)
+		own_depth = depth
+		// (Making the list took them.)
+		func_stack.fill_to(base + count)
+		i = 0
+		while i < count; i += 1 {
+			func_stack.set(base + i, lists.at(ty_a.at(own_type) + 1 + i))
+		}
+	}
 	const body = n_b.at(n)
 	if n_kind.at(body) == N_BLOCK {
 		check_statement(body)
@@ -3056,8 +3093,12 @@ func check_lambda = (int n, int wanted, out int) {
 }
 
 /** Check a function's body: gives the node of it. **/
+/** Whether a value of this type can't be left where it is. **/
+func must_look_at = (int type_, out bool) => !is_trusted() && ty_kind.at(type_) == TK_ENUM && (is_result(type_) || (d_flags.at(ty_a.at(type_)) & DF_CHECKED) != 0)
+
 pub func check_body = (int inst, out int) {
 	now_checked = inst
+	let_type = TY_NONE
 	const decl = fi_decl.at(inst)
 	cx = fi_cx.at(inst)
 	returns = if is_trusted() && full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst)

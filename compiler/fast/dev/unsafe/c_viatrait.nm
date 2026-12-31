@@ -1,0 +1,16 @@
+import System
+mv struct C { mv List<int> xs
+ var int pos: pos >= 0 && pos < xs.length
+ func get = (self, out int) => self.xs.at(self.pos) }
+func make = (out C) { var l = List<int>()
+ l.push(1)
+ return C(mv l, 0) }
+func cut = (ref List<int> l) { l.clear() }
+func cut2 = (ref List<int> l, out: l.length = 0) { l.clear() }
+trait Cutter { func cut = (self, ref List<int> l) }
+struct K : Cutter { func cut = (self, ref List<int> l) { l.clear() } }
+mv struct D { mv C c }
+pub func main = () { var c = make()
+ const Cutter k = K()
+ k.cut(ref c.xs)
+ Console.write("\{c.get()}") }

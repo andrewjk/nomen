@@ -11,6 +11,8 @@ const V_UNSET = 2
 const V_STALE = 4
 /** It may be null. (For what isn't a variable this is so until something says otherwise.) **/
 const V_NULL = 8
+/** It has something that has to be finished (`finish.nm`). **/
+const V_OPEN = 16
 /** Added to a field's name in `mf_field`, for whether it may be null. **/
 const NULL_MARK = 268435456
 
@@ -115,7 +117,111 @@ pub func check_flow = (int inst, int body) {
 			}
 		}
 	}
+	opens = !is_trusted()
+	open_own.cut(0)
+	open_tok.cut(0)
+	own_from = 0
+	taking = 0
+	if opens {
+		open_params(inst)
+	}
 	walk_body(body, fi_result.at(inst), fi_lends.at(inst) != 0)
+}
+
+/** Whether what has to be finished is looked at here. **/
+var opens = false
+/** Parameters (and fields of `self`) that have to be finished, as places in `now_`. **/
+var open_own = Vec()
+/** Where in `declared_here` and `open_own` the function around here starts, and the loop around here in the first. **/
+var body_from = 0
+var own_from = 0
+var loop_from = 0
+/** Whether the loop around here takes values that have to be finished from a List, and how many such loops there are. **/
+var loop_takes = false
+var taking = 0
+
+func open_params = (int inst) {
+	const is_final = fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_FINAL) != 0
+	const from = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		const type_ = p_type.at(from + i)
+		if p_how.at(from + i) != BY_MOVE {
+			continue
+		}
+		if i == 0 && is_final {
+			var k = ty_first.at(type_)
+			const end = k + ty_count.at(type_)
+			while k < end; k += 1 {
+				if must_end(f_type.at(k)) {
+					const at = field_mark(0, f_name.at(k))
+					set_bits(at, V_OPEN)
+					open_own.push(at)
+				}
+			}
+			continue
+		}
+		if must_end(type_) {
+			set_bits(i, V_OPEN)
+			open_own.push(i)
+		}
+	}
+}
+
+/** A way out: what the variables from `from` on have that isn't finished is lost. **/
+func check_unended = (int from, int tok, string how) {
+	if !opens || !is_alive {
+		return
+	}
+	var i = from
+	while i < declared_here.length; i += 1 {
+		check_done(declared_here.at(i), tok, how)
+	}
+}
+
+/** Where each variable with something to finish got it. **/
+var open_tok = Vec()
+
+func check_done = (int at, int given, string how) {
+	if (now_.at(at) & V_OPEN) == 0 {
+		return
+	}
+	set_bits(at, now_.at(at) & ANY_BUT_OPEN)
+	const tok = if given < 0 && at < open_tok.length && open_tok.at(at) > 0 -> open_tok.at(at) else -> (if given < 0 -> n_tok.at(0) else -> given)
+	if at < l_name.length {
+		if l_name.at(at) != 0 && name_text(l_name.at(at)) != "_" {
+			const name = name_text(l_name.at(at))
+			report(tok, "'\{name}' \{still_needs(l_type.at(at), name)}, on every path before \{how}\{if must_finish(l_type.at(at)) -> ": it has no '#destroy', so it can't end by itself" else -> ""}")
+		}
+		return
+	}
+	const field = name_text(mf_field.at(at - l_name.length))
+	report(tok, "'self.\{field}' has to be finished before \{how}: move it out ('const \{field} = mv self.\{field}') and finish it")
+}
+
+const ANY_BUT_OPEN = 15
+
+/** A way out of the whole function. **/
+func check_open_all = (int tok, string how) {
+	if !opens || !is_alive {
+		return
+	}
+	if taking > 0 {
+		report(tok, "This would leave the rest of the list unfinished: let the 'for mv' loop reach its end")
+		return
+	}
+	check_unended(body_from, tok, how)
+	var i = own_from
+	while i < open_own.length; i += 1 {
+		check_done(open_own.at(i), tok, how)
+	}
+}
+
+/** Nothing has a value that a call just made, after it was only looked at. **/
+func check_dropped = (int value) {
+	if opens && value >= 0 && is_new(value) && n_kind.at(value) != N_MV && must_end(n_type.at(value)) {
+		report(n_tok.at(value), "Nothing has this \{type_text(n_type.at(value))} after this, and it \{still_needs(n_type.at(value), "…")}: keep it in a variable")
+	}
 }
 
 var fills_self = false
@@ -210,8 +316,23 @@ func walk_body = (int body, int result, bool lends) {
 	const was_lends = result_lends
 	result_type = result
 	result_lends = lends
+	const was_body = body_from
+	const was_own = own_from
+	const was_taking = taking
+	const was_loop = loop_from
+	const was_takes = loop_takes
+	body_from = declared_here.length
+	loop_from = body_from
+	loop_takes = false
+	taking = 0
 	walk(body)
 	check_made_all(body)
+	check_open_all(n_tok.at(body), "the function ends")
+	body_from = was_body
+	own_from = was_own
+	taking = was_taking
+	loop_from = was_loop
+	loop_takes = was_takes
 	if is_alive && result != TY_VOID && ty_a.at(result) != unit_result_decl && result != 0 && n_kind.at(body) == N_BLOCK {
 		report(n_tok.at(body), "Missing return")
 	}
@@ -1008,7 +1129,15 @@ func move_place = (int n) {
 		return
 	}
 	change(local, 0, false)
-	set_bits(local, now_.at(local) | V_MOVED)
+	set_bits(local, (now_.at(local) & ANY_BUT_OPEN) | V_MOVED)
+	if local == 0 && opens {
+		i = 0
+		while i < open_own.length; i += 1 {
+			if open_own.at(i) >= l_name.length {
+				set_bits(open_own.at(i), 0)
+			}
+		}
+	}
 }
 
 /** Whether what is left of a value after a move is one too: text, an array or a collection is empty then. **/
@@ -1058,6 +1187,9 @@ func walk_list = (int first) {
 	var i = first
 	while i >= 0; i = n_next.at(i) {
 		walk(i)
+		if n_kind.at(i) == N_CALL {
+			check_dropped(i)
+		}
 	}
 }
 
@@ -1074,6 +1206,9 @@ func leave = (int from) {
 	if from == task_level {
 		// (Its tasks end first.)
 		end_tasks(task_tok)
+	}
+	if opens && is_alive && declared_here.length > from {
+		check_unended(from, -1, "it goes out of scope")
 	}
 	while declared_here.length > from {
 		change(declared_here.pop(), 0, false)
@@ -1124,6 +1259,14 @@ func walk_decl = (int n) {
 		set_bits(local, 0)
 	}
 	note_made(local, value)
+	if opens && word != K_ref {
+		check_holds(n_tok.at(n), type_)
+		if (is_new(value) || word == K_mv) && must_end(type_) {
+			set_bits(local, V_OPEN)
+			open_tok.fill_to(local + 1)
+			open_tok.set(local, n_tok.at(n))
+		}
+	}
 	const base = lender.length
 	switch {
 		case word == K_ref || (can_borrow(type_) && has_view(type_)) {
@@ -1225,8 +1368,18 @@ func walk_assign = (int n) {
 			change(local, 0, false)
 		}
 		const may = may_be_null(right)
+		const is_open = opens && must_end(type_)
+		if is_open && (l_word.at(local) == K_ref || (l_flags.at(local) & LF_REF) != 0) {
+			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' may still have to be finished, so it can't be replaced: use 'mv … swap …'")
+		}
+		if is_open && (now_.at(local) & V_OPEN) != 0 {
+			check_done(local, n_tok.at(n), "it is replaced")
+		}
 		if l_word.at(local) != K_ref {
 			renew(local)
+		}
+		if is_open {
+			set_bits(local, V_OPEN)
 		}
 		set_null(left, may)
 		note_made(local, right)
@@ -1255,6 +1408,9 @@ func walk_assign = (int n) {
 		}
 	}
 	walk(left)
+	if opens && must_end(type_) {
+		report(n_tok.at(n), "What is here may still have to be finished, so it can't be replaced: use 'mv … swap …'")
+	}
 	if owns(type_) {
 		change_place(left, 0)
 	}
@@ -1349,6 +1505,16 @@ func walk_async = (int n) {
 	walk(n_a.at(n))
 	if task_level >= 0 {
 		end_tasks(n_tok.at(n))
+	}
+	if is_alive && !is_trusted() {
+		// (Its tasks may have changed any global.)
+		change_globals(0)
+		var k = 0
+		while k < mf_local.length; k += 1 {
+			if mf_local.at(k) <= 0 - (1 << 28) && mf_field.at(k) != GLOBAL_LOAN {
+				set_bits(l_name.length + k, V_NULL)
+			}
+		}
 	}
 	task_mark = was_mark
 	task_level = was_level
@@ -1483,6 +1649,12 @@ func walk_call = (int n) {
 		}
 		walk(arg)
 		is_lent_closure = false
+		if opens && is_new(arg) && (n_x.at(n) == C_COPY || (if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_MOVE)) != BY_MOVE) {
+			check_dropped(arg)
+		}
+	}
+	if opens && inst != 0 && count > 0 && args.at(first) >= 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 && is_list_of(n_type.at(args.at(first)), K_List) && must_end(n_type.at(args.at(first))) && !keeps_all(d_name.at(fi_decl.at(inst))) {
+		report(n_tok.at(n), "'\{name_text(d_name.at(fi_decl.at(inst)))}' could drop a \{type_text(arg_of(n_type.at(args.at(first)), 0))} that isn't finished: take them out with 'pop', 'remove_at' or a 'for mv' loop")
 	}
 	if inst != 0 && fi_decl.at(inst) != 0 && mf_local.length > 0 && is_waiting(fi_decl.at(inst)) {
 		change_globals(fi_decl.at(inst))
@@ -1750,8 +1922,12 @@ func walk_turns = (int n, int condition, int body, int each, int over) {
 		if condition >= 0 {
 			assume(condition, true)
 		}
+		if n_kind.at(n) == N_FOR && loop_takes {
+			set_bits(n_d.at(n_a.at(n)), V_OPEN)
+		}
 		walk(body)
 		if is_alive {
+			check_unended(loop_from, n_tok.at(n), "the next turn")
 			keep_path(ref turn_paths, from)
 			turn_count += 1
 		}
@@ -1815,7 +1991,23 @@ func walk_for = (int n) {
 		}
 		cut_lenders(base)
 	}
+	const was_takes = loop_takes
+	const was_loop = loop_from
+	loop_from = from
+	loop_takes = opens && n_kind.at(over) != N_RANGE && n_x.at(n) == 1 && must_end(n_type.at(over))
+	if loop_takes {
+		taking += 1
+	} else {
+		if n_kind.at(over) != N_RANGE {
+			check_dropped(over)
+		}
+	}
 	walk_turns(n, -1, n_c.at(n), n_next.at(n_c.at(n)), mark_)
+	if loop_takes {
+		taking -= 1
+	}
+	loop_takes = was_takes
+	loop_from = was_loop
 	leave(from)
 }
 
@@ -1915,6 +2107,17 @@ func walk_either = (int a, int b, int condition) {
 	join_paths(count)
 }
 
+/** A variable that is returned is given to who called. **/
+func give_back = (int value) {
+	var i = value
+	while n_kind.at(i) == N_AS {
+		i = n_a.at(i)
+	}
+	if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL {
+		set_bits(n_d.at(i), now_.at(n_d.at(i)) & ANY_BUT_OPEN)
+	}
+}
+
 func walk_return = (int n) {
 	const value = n_a.at(n)
 	if value >= 0 {
@@ -1939,7 +2142,11 @@ func walk_return = (int n) {
 			}
 		}
 	}
+	if opens && value >= 0 {
+		give_back(value)
+	}
 	check_made_all(n)
+	check_open_all(n_tok.at(n), "this 'return'")
 	is_alive = false
 }
 
@@ -1971,6 +2178,9 @@ func walk_lambda = (int n) {
 		const one = local_node(n_tok.at(n), local)
 		now_.fill_to(l_name.length)
 		use_local(one, 0)
+		if opens && must_end(l_type.at(local)) {
+			report(n_tok.at(n), "'\{name_text(l_name.at(local))}' \{still_needs(l_type.at(local), name_text(l_name.at(local)))}, which a closure that has it may never do: give it as a parameter")
+		}
 	}
 	const from = changes.length
 	const was_alive = is_alive
@@ -1983,7 +2193,20 @@ func walk_lambda = (int n) {
 	task_level = -1
 	const was_closure = in_closure
 	in_closure = if in_spawn -> 0 else -> list
+	const was_own = own_from
+	own_from = open_own.length
+	if opens {
+		i = n_a.at(n)
+		while i >= 0; i = n_next.at(i) {
+			if n_x.at(i) == BY_MOVE && must_end(n_type.at(i)) {
+				set_bits(n_d.at(i), V_OPEN)
+				open_own.push(n_d.at(i))
+			}
+		}
+	}
 	walk_body(n_b.at(n), n_c.at(n), n_x.at(n) != 0)
+	open_own.cut(own_from)
+	own_from = was_own
 	in_closure = was_closure
 	undo(from)
 	task_mark = was_mark
@@ -2012,6 +2235,7 @@ func walk = (int n) {
 				use_local(object, n_b.at(n))
 			} else {
 				walk(object)
+				check_dropped(object)
 			}
 			if ends_self && has_view(n_type.at(n)) {
 				report(n_tok.at(n), "'#destroy' uses the view '\{name_text(n_b.at(n))}', but what it shows may be gone by then: keep a copy")
@@ -2066,9 +2290,13 @@ func walk = (int n) {
 		case N_TRY {
 			walk(n_a.at(n))
 			check_refilled(n)
+			check_open_all(n_tok.at(n), "this 'try', which may leave the function")
 		}
 		case N_NOT, N_NEG, N_CAST, N_IN, N_ZEROS, N_LET {
 			walk(n_a.at(n))
+			if opens && kind == N_LET {
+				give_back(n_a.at(n))
+			}
 		}
 		case N_BINARY, N_INDEX {
 			walk(n_a.at(n))
@@ -2118,7 +2346,13 @@ func walk = (int n) {
 			if n_kind.at(n_a.at(n)) == N_BOOL && n_v.at(n_a.at(n)) == 0 {
 				return
 			}
+			const was_takes = loop_takes
+			const was_loop = loop_from
+			loop_from = declared_here.length
+			loop_takes = false
 			walk_turns(n, n_a.at(n), n_b.at(n), n_c.at(n), 0)
+			loop_takes = was_takes
+			loop_from = was_loop
 		}
 		case N_FOR {
 			walk_for(n)
@@ -2127,11 +2361,16 @@ func walk = (int n) {
 			walk_return(n)
 		}
 		case N_BREAK {
+			if loop_takes {
+				report(n_tok.at(n), "This would leave the rest of the list unfinished: let the 'for mv' loop reach its end")
+			}
+			check_unended(loop_from, n_tok.at(n), "this 'break'")
 			keep_path(ref end_paths, turn_from)
 			end_count += 1
 			is_alive = false
 		}
 		case N_CONTINUE {
+			check_unended(loop_from, n_tok.at(n), "this 'continue'")
 			keep_path(ref turn_paths, turn_from)
 			turn_count += 1
 			is_alive = false

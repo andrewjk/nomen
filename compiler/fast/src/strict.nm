@@ -151,6 +151,7 @@ pub func check_type_decl = (int decl) {
 	}
 	check_conforms(decl, type_)
 	if is_struct {
+		check_held_fields(d_tok.at(decl), type_)
 		check_defaults(type_)
 	}
 }

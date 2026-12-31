@@ -1,0 +1,112 @@
+import System
+
+// Values that have to be finished: those of a struct with a `final func` and no `#destroy`, and Lists of them. Nothing
+// ends one by itself, so every way out of a function has to have given it to one of its finishers, or to something else.
+// The walk of `flow.nm` marks a variable that has one with V_OPEN until then.
+
+/** For each declaration: 1 if it is a struct with a `final func`. **/
+var has_final = Vec()
+/** For each type: 0 not known yet, 1 can end by itself, 2 can't. **/
+var ends_kind = Vec()
+
+/** Forget what is known, as declarations were added. **/
+func find_finals = () {
+	var i = has_final.length
+	has_final.fill_to(d_name.length)
+	while i < d_name.length; i += 1 {
+		if d_kind.at(i) == D_FUNC && (d_flags.at(i) & DF_FINAL) != 0 && d_parent.at(i) > 0 && d_parent.at(i) < has_final.length {
+			has_final.set(d_parent.at(i), 1)
+		}
+	}
+}
+
+/** Whether a value of this struct has to be finished. **/
+pub func must_finish = (int type_, out bool) {
+	if type_ < FIRST_MADE || ty_kind.at(type_) != TK_STRUCT {
+		return false
+	}
+	ends_kind.fill_to(type_ + 1)
+	if ends_kind.at(type_) == 0 {
+		if has_final.length < d_name.length {
+			find_finals()
+		}
+		ends_kind.set(type_, if has_final.at(ty_a.at(type_)) == 1 && destroyer(type_) == 0 -> 2 else -> 1)
+	}
+	return ends_kind.at(type_) == 2
+}
+
+/** Whether a value of this type has to be finished, or emptied. **/
+pub func must_end = (int type_, out bool) => must_finish(type_) || is_list_of(type_, K_List) && must_finish(arg_of(type_, 0))
+
+/** Its finishers: `commit() or rollback()`. **/
+func finishers = (int type_, out string) {
+	var text = "".copy()
+	var i = 1
+	while i < d_name.length; i += 1 {
+		if d_kind.at(i) == D_FUNC && d_parent.at(i) == ty_a.at(type_) && (d_flags.at(i) & DF_FINAL) != 0 {
+			text = "\{text}\{if text.length > 0 -> " or " else -> ""}\{name_text(d_name.at(i))}()"
+		}
+	}
+	return text
+}
+
+/** What a value called `name` still needs. **/
+pub func still_needs = (int type_, string name, out string) {
+	if must_finish(type_) {
+		return "has to be finished with \{finishers(type_)}"
+	}
+	return "has to be emptied with 'for mv x of \{name}', which finishes each with \{finishers(arg_of(type_, 0))}"
+}
+
+/** Whether a List's method keeps all that is in the list, or gives it to who calls it. **/
+pub func keeps_all = (int name, out bool) {
+	return " push pop remove_at remove_at_or_panic insert insert_or_panic at at_or at_or_null at_or_panic slice reverse sort sort_by contains index_of copy length ".contains(" \{name_text(name)} ")
+}
+
+/** What has to be finished in a type where nothing could finish it, or 0. **/
+func stuck_inside = (int type_, int most, out int) {
+	if most == 0 || type_ < FIRST_MADE {
+		return 0
+	}
+	const kind = ty_kind.at(type_)
+	if kind == TK_NULLABLE {
+		const inner = ty_a.at(type_)
+		return if must_finish(inner) -> inner else -> stuck_inside(inner, most - 1)
+	}
+	if (kind == TK_STRUCT || kind == TK_ENUM || kind == TK_TUPLE) && ty_b.at(type_) != 0 {
+		var i = 0
+		while i < lists.at(ty_b.at(type_)); i += 1 {
+			const arg = lists.at(ty_b.at(type_) + 1 + i)
+			if must_finish(arg) && !is_list_of(type_, K_List) {
+				return arg
+			}
+			const more = stuck_inside(arg, most - 1)
+			if more != 0 {
+				return more
+			}
+		}
+	}
+	return 0
+}
+
+/** Report a type that holds something that has to be finished where nothing could. **/
+pub func check_holds = (int tok, int type_) {
+	const inside = stuck_inside(type_, 6)
+	if inside != 0 {
+		error_tok(tok, "A \{type_text(inside)} can't be in a \{type_text(type_)}: it has to be finished with \{finishers(inside)}, so keep it in a variable, a parameter or a List")
+	}
+}
+
+/** A field that has to be finished needs a struct that has to be finished too. **/
+pub func check_held_fields = (int tok, int type_) {
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		if must_end(f_type.at(i)) && !must_finish(type_) {
+			const what = if must_finish(f_type.at(i)) -> f_type.at(i) else -> arg_of(f_type.at(i), 0)
+			error_tok(tok, "'\{name_text(f_name.at(i))}' has to be finished with \{finishers(what)}: give \{type_text(type_)} a 'final func' that moves it out and finishes it, and no '#destroy'")
+		} else {
+			check_holds(tok, f_type.at(i))
+		}
+	}
+}

@@ -33,6 +33,22 @@ func fixed_node = (int field, int context, out int) {
 
 var bound = Vec()
 
+/** Whether a function only calls what it is given as `name`: it doesn't keep it, or give it to another. **/
+func calls_only = (int decl, int name, out bool) {
+	const open_ = d_tok.at(decl)
+	if kind_of(open_) != T_LPAREN {
+		return false
+	}
+	var i = value_of(open_) + 1
+	const end = if kind_of(i) == T_LBRACE -> value_of(i) else -> skip_to_decl(i)
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == name && kind_of(i + 1) != T_LPAREN {
+			return false
+		}
+	}
+	return true
+}
+
 /** Give each parameter of `inst` its argument. `object` is a method's own, or -1. **/
 func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 	const count = fi_count.at(inst)
@@ -108,6 +124,9 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			const moved = node(N_MV, n_tok.at(arg), value, 0, 0)
 			n_type.set(moved, n_type.at(value))
 			value = moved
+		}
+		if value >= 0 && n_kind.at(value) == N_LAMBDA && calls_only(fi_decl.at(inst), p_name.at(from + place)) {
+			note_only_called(value)
 		}
 		if n_c.at(arg) == BY_REF && p_how.at(from + place) != BY_REF && !is_trusted() {
 			error_tok(n_tok.at(arg), "'\{name_text(p_name.at(from + place))}' isn't changed there: leave out the 'ref'")
@@ -1021,6 +1040,9 @@ func call_value = (int n, int callee, int first, out int) {
 		if i >= count {
 			error_tok(n_tok.at(arg), "Too many arguments")
 			break
+		}
+		if n_b.at(arg) > 0 {
+			error_tok(n_tok.at(arg), "A function that is a value doesn't have names for its arguments: leave out '\{name_text(n_b.at(arg))} ='")
 		}
 		bound.push(check_as(n_a.at(arg), lists.at(list + 3 + i * 2)))
 		i += 1

@@ -1,0 +1,7 @@
+import System
+type Month = uint8: self >= 1 && self <= 12
+struct S { var Month m = 1 }
+pub func main = () { var s = S()
+ ref m = s.m
+ m = 0
+ Console.write("\{s.m}") }

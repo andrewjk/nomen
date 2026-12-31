@@ -543,7 +543,8 @@ func needs_proof = (int inst, out bool) {
 			case N_BINARY, N_ASSIGN -> (n_x.at(i) == T_SLASH || n_x.at(i) == T_PERCENT) && !(n_kind.at(n_b.at(i)) == N_INT && n_v.at(n_b.at(i)) != 0) && !is_float(not_null(n_type.at(n_a.at(i)))) || n_kind.at(i) == N_ASSIGN && needs_to_change(n_a.at(i))
 			case N_INDEX -> has_length(not_null(n_type.at(n_a.at(i))))
 			case N_SWAP -> needs_to_change(n_a.at(i))
-			case N_DECL -> n_type.at(i) > 0 && is_array(not_null(n_type.at(i))) && has_size(dims_before(n_tok.at(i)))
+			case N_FOR -> n_x.at(i) == 2 && n_kind.at(n_b.at(i)) != N_RANGE && needs_to_change(n_b.at(i))
+			case N_DECL -> n_x.at(i) == K_ref && n_a.at(i) >= 0 && needs_to_change(n_a.at(i)) || n_type.at(i) > 0 && is_array(not_null(n_type.at(i))) && has_size(dims_before(n_tok.at(i)))
 			case _ -> false
 		}
 		if needs {
@@ -1590,7 +1591,13 @@ func name_args = (int n, int inst, int first, out int) {
 	var i = 0
 	while i < fi_count.at(inst); i += 1 {
 		const arg = args.at(first + i)
-		name_value(p_name.at(params + i), arg, sum_at(arg), if arg < 0 || is_counted(p_type.at(params + i)) -> 0 else -> -1)
+		var sum = sum_at(arg)
+		if arg >= 0 && p_how.at(params + i) == BY_REF && is_counted(p_type.at(params + i)) {
+			// (Another argument may have changed it since.)
+			const place = value_place(arg)
+			sum = if place != 0 -> read_number(place) else -> sum
+		}
+		name_value(p_name.at(params + i), arg, sum, if arg < 0 || is_counted(p_type.at(params + i)) -> 0 else -> -1)
 	}
 	return had
 }
@@ -1599,20 +1606,6 @@ func name_args = (int n, int inst, int first, out int) {
 func check_around = (int place, int tok) {
 	const was = is_doubted
 	is_doubted = true
-	const owner = pl_owner.at(place)
-	if owner != 0 && pl_parent.at(place) == 0 {
-		const rule = if owner > 0 -> rule_of_local(owner - 1) else -> rule_of_global(0 - owner)
-		if rule > 0 {
-			const had = start_env()
-			name_value(pl_name.at(place), -1, 0, place)
-			names_params = owner > 0
-			if !rule_holds(rule, true) {
-				say_unproven(tok, "Constraint", if owner > 0 -> l_name.at(owner - 1) else -> d_name.at(0 - owner), rule, rule_holds(rule, false))
-			}
-			names_params = false
-			end_env(had)
-		}
-	}
 	var part = place
 	while pl_parent.at(part) != 0 {
 		const object = pl_parent.at(part)
@@ -1622,7 +1615,63 @@ func check_around = (int place, int tok) {
 		}
 		part = object
 	}
+	check_root(part, tok)
 	is_doubted = was
+}
+
+/** Check the rules on a variable that changed, or that something in it did. **/
+func check_root = (int place, int tok) {
+	const owner = pl_owner.at(place)
+	if owner == 0 {
+		return
+	}
+	const local = owner - 1
+	if owner < 0 || local >= fi_count.at(now_inst) || p_how.at(fi_params.at(now_inst) + local) != BY_REF {
+		const rule = if owner > 0 -> rule_of_local(local) else -> rule_of_global(0 - owner)
+		if rule > 0 {
+			check_root_rule(rule, place, if owner > 0 -> l_name.at(local) else -> d_name.at(0 - owner), owner > 0, tok)
+		}
+		return
+	}
+	// (Rules on other parameters can say something of it.)
+	const from = fi_params.at(now_inst)
+	var i = 0
+	while i < fi_count.at(now_inst); i += 1 {
+		if p_how.at(from + i) != BY_REF || p_name.at(from + i) == K_self {
+			continue
+		}
+		const rule = rule_of_param(now_inst, i)
+		if rule > 0 && (i == local || rule_names(rule, l_name.at(local))) && !is_let_go(now_inst, rule) {
+			check_root_rule(rule, local_place(i), p_name.at(from + i), true, tok)
+		}
+	}
+}
+
+func check_root_rule = (int rule, int place, int name, bool is_local, int tok) {
+	const had = start_env()
+	name_value(name, -1, 0, place)
+	names_params = is_local
+	if !rule_holds(rule, true) {
+		say_unproven(tok, "Constraint", name, rule, rule_holds(rule, false))
+	}
+	names_params = false
+	end_env(had)
+}
+
+/** Whether a function says after `out:` that it changes something a rule on a parameter is about: then that is what is so after it. **/
+func is_let_go = (int inst, int rule, out bool) {
+	read_out(inst)
+	var i = 0
+	while i < eff_count.at(inst); i += 1 {
+		var root = effects_.at(eff_from.at(inst) + i * 4)
+		while root > 0 && ru_kind.at(root) == RU_PART {
+			root = ru_a.at(root)
+		}
+		if root > 0 && ru_kind.at(root) == RU_NAME && rule_names(rule, ru_a.at(root)) {
+			return true
+		}
+	}
+	return false
 }
 
 /** Check the rules on a struct's fields that say something of one of them (or all, for 0). **/
@@ -1796,6 +1845,9 @@ func after_call = (int n, int inst, int first, int from, out int) {
 			}
 		}
 	}
+	// (What it changed may break a rule on what that is in: that is checked, not known.)
+	const was_doubted = is_doubted
+	is_doubted = is_doubted || has_ref
 	i = 0
 	while i < effects; i += 1 {
 		const at = eff_from.at(inst) + i * 4
@@ -1838,6 +1890,7 @@ func after_call = (int n, int inst, int first, int from, out int) {
 			}
 		}
 	}
+	is_doubted = was_doubted
 	var sum = 0
 	const result_ = not_null(type_)
 	if is_counted(result_) {
@@ -1880,7 +1933,22 @@ func check_given_back = (int n, int inst, int i, int first) {
 	const rule = rule_of_param(inst, i)
 	const was = is_doubted
 	is_doubted = true
-	if rule > 0 && p_name.at(fi_params.at(inst) + i) != K_self {
+	const type_ = not_null(pl_type.at(place))
+	if is_ruled(type_) && !is_trait(type_) && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && (eff_count.at(inst) > 0 || place == raw_self) {
+		// (It keeps the rules on the fields, which weren't looked at while what it says was read.)
+		var k = ty_first.at(type_)
+		const end = k + ty_count.at(type_)
+		while k < end; k += 1 {
+			const own = rule_of_field(k, type_)
+			if own > 0 {
+				const had = start_env()
+				name_value(K_self, -1, 0, place)
+				assume_rule(own, true)
+				end_env(had)
+			}
+		}
+	}
+	if rule > 0 && p_name.at(fi_params.at(inst) + i) != K_self && !is_let_go(inst, rule) {
 		const had = start_env()
 		name_value(p_name.at(fi_params.at(inst) + i), -1, 0, place)
 		assume_rule(rule, true)
@@ -3501,6 +3569,10 @@ func go_node = (int n, out int) {
 			const nothing = value_of_node(n_a.at(n))
 			if n_b.at(n) >= 0 {
 				const more = value_of_node(n_b.at(n))
+			}
+			if !is_trusted() {
+				// (The tasks it waited for may have changed any of them.)
+				forget_globals(0, true)
 			}
 			return if is_counted(type_) -> number_of(type_) else -> 0
 		}

@@ -473,7 +473,7 @@ func arm_is_new = (int n, out bool) => n_type.at(n) != TY_NEVER && is_new(n)
 func is_place = (int n, out bool) {
 	match n_kind.at(n) {
 		case N_NAME {
-			return n_x.at(n) == R_LOCAL && !(h_kind.at(n_d.at(n)) == H_REG) || n_x.at(n) == R_GLOBAL
+			return n_x.at(n) == R_LOCAL && !(h_kind.at(n_d.at(n)) == H_REG) || n_x.at(n) == R_GLOBAL || n_x.at(n) == R_SELF
 		}
 		case N_FIELD, N_INDEX {
 			return true
@@ -512,13 +512,28 @@ func push_global = (int decl) {
 }
 
 /** The address of a value that has one. **/
+/** The lambda being written, and where what it took is. **/
+var own_inst = 0
+var own_env = 0
+
+/** The lambda being written, as a value. **/
+func push_itself = () {
+	const slot = take_slot(16)
+	const reg = take_temp()
+	address_of(reg, REF_CODE, own_inst)
+	store_word(reg, SP, slot)
+	load_word(reg, SP, own_env)
+	store_word(reg, SP, slot + 8)
+	push_frame(slot)
+}
+
 func gen_place = (int n) {
 	match n_kind.at(n) {
 		case N_NAME {
-			if n_x.at(n) == R_LOCAL {
-				push_local(n_d.at(n))
-			} else {
-				push_global(n_d.at(n))
+			match n_x.at(n) {
+				case R_LOCAL -> push_local(n_d.at(n))
+				case R_SELF -> push_itself()
+				case _ -> push_global(n_d.at(n))
 			}
 		}
 		case N_FIELD {
@@ -4446,9 +4461,15 @@ func put_lambda = (int n, int dest, int off, bool own) {
 		const type_ = l_type.at(lists.at(list + 1 + i))
 		size = round_up(size, align_of(type_)) + size_of(type_)
 	}
+	const shared = is_shared_env(list)
+	size = round_up(size, 8)
+	const owners = size
+	if shared && !own && (n >= only_called.length || only_called.at(n) == 0) {
+		error_node(n, "This takes a value that can't be copied, and is only lent here: put the function in a variable first, and give that")
+	}
 	var at = 0
 	if own {
-		move_int(0, size)
+		move_int(0, size + (if shared -> 8 else -> 0))
 		write_call(rt_malloc)
 		const reg = take_temp()
 		move_reg(reg, 0)
@@ -4471,6 +4492,9 @@ func put_lambda = (int n, int dest, int off, bool own) {
 		put(value, at, size, own)
 		size += size_of(type_)
 	}
+	if shared && own {
+		put_word(0, at, owners)
+	}
 	const table = push_inst(0, n, G_ENV)
 	waiting.push(n)
 	waiting.push(table)
@@ -4484,6 +4508,26 @@ func put_lambda = (int n, int dest, int off, bool own) {
 	address_of(reg, REF_CODE, inst)
 	store_word(reg, base, s_off.at(dest) + off)
 	pop_value()
+}
+
+/** For each lambda: whether what it is given to only calls it. **/
+var only_called = Vec()
+
+pub func note_only_called = (int n) {
+	only_called.fill_to(n + 1)
+	only_called.set(n, 1)
+}
+
+/** Whether something a lambda takes can't be copied. Copies of the function then have it together, with a count of the
+ * others after it. (In the table its size is then below 0.) **/
+func is_shared_env = (int list, out bool) {
+	var i = 0
+	while i < lists.at(list); i += 1 {
+		if is_stuck(l_type.at(lists.at(list + 1 + i))) {
+			return true
+		}
+	}
+	return false
 }
 
 /** The table for what a lambda took: how to free and copy it, and its size. **/
@@ -4504,7 +4548,12 @@ func write_env = (int n, int inst) {
 		drops = push_inst(0, n, G_ENV)
 		copies = push_inst(0, n, G_ENV)
 		write_env_part(list, drops, false)
-		write_env_part(list, copies, true)
+		if is_shared_env(list) {
+			copies = 0
+			size = 0 - round_up(size, 8)
+		} else {
+			write_env_part(list, copies, true)
+		}
 	}
 	const start = code.length
 	fi_code.set(inst, start)
@@ -4543,6 +4592,17 @@ func drop_env = (int a) {
 	load_word(0, a, 8)
 	jump_if_zero(0, fn_exit)
 	load_word(X16, 0, 0)
+	two(0xB9800000 | (TABLE_SIZE << 10), X17, X16)
+	const alone = new_label()
+	compare_int(X17, 0)
+	jump_if(GE, alone)
+	// (What it gives back is how many others there were.)
+	three(SUB, X17, 0, X17)
+	move_int(1, -1)
+	put_ins(0xF8E00000, IS_RAW | D_DEF, X17, X17, 1)
+	compare_int(X17, 0)
+	jump_if(NE, fn_exit)
+	meet(alone)
 	const none = new_label()
 	call_entry(TABLE_DROP, none)
 	meet(none)
@@ -4557,6 +4617,16 @@ func copy_env = (int a, int b) {
 	load_word(X16, X16, 0)
 	const size = take_home()
 	two(0xB9800000 | (TABLE_SIZE << 10), size, X16)
+	const alone = new_label()
+	compare_int(size, 0)
+	jump_if(GE, alone)
+	load_word(X17, b, 8)
+	three(SUB, X17, X17, size)
+	move_int(1, 1)
+	put_ins(0xF8E00000, IS_RAW | D_DEF, X17, X17, 1)
+	jump(fn_exit)
+	meet(alone)
+	is_dead = false
 	move_reg(0, size)
 	write_call(rt_malloc)
 	store_word(0, a, 8)
@@ -4587,6 +4657,8 @@ func write_lambda = (int n, int inst) {
 	// What it took with it.
 	const slot = take_slot(8)
 	store_word(X15, SP, slot)
+	own_inst = inst
+	own_env = slot
 	take_result_place()
 	const taken = n_v.at(n)
 	var place = 8

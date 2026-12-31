@@ -10,10 +10,9 @@ changed back on its own; the ones that need a decision come first.
    - A function that changes a list's length, or a `readonly` field, that its callers can see has to say so after
      `out:`. The current compiler works some of this out from the body.
    - A fixed-length array has to be shown to get a value of that length.
-   - Ten test programs that the current compiler accepts are rejected: `computed_globals` 17 and 18, `nested_arrays` 12,
-     13, 19, 21 and 23, `nullable` 86, `readonly_field` 4, `view_whole_string` 50.
-   - A constraint on a named type (`type Month = uint8: …`) isn't supported yet, and is an error. Put it on each
-     parameter, field and variable.
+   - Eleven test programs that the current compiler accepts are rejected: `computed_globals` 17 and 18, `nested_arrays`
+     12, 13, 19, 21, 23 and 24, `nullable` 86, `readonly_field` 4, `view_whole_string` 50. The last two are holes in the
+     current one.
    - The System library is trusted: its bodies aren't proven here. The current compiler checks them.
 2. **Unused generic functions aren't checked.** A generic function is checked with real types, once for each
    way it is used. An unused function that isn't generic is still checked.
@@ -21,7 +20,8 @@ changed back on its own; the ones that need a decision come first.
    hide a cost. Strings, functions and errors are copied in the same way, as they are now.
 4. **A closure takes what it captures.** A local that owns memory moves into a closure that is kept, as now.
    Something only borrowed is copied, where the current compiler rejects it. Changing a captured List or
-   struct inside the closure is an error, as the change would be lost.
+   struct inside the closure is an error, as the change would be lost. What can't be copied (a Channel) moves in too;
+   copies of the closure then have it together, and the last one ends it.
 
 ## Stricter
 
@@ -41,6 +41,27 @@ changed back on its own; the ones that need a decision come first.
 - `x as Res.ok` needs a variable for `x`.
 - A slice or field of something can't be passed next to the same thing passed by `ref`.
 
+- `var x = xs.at_or_panic(0)` of a struct, List or tuple that owns memory names the element, as `const` does. Changing it
+  through `x` is an error: say `ref x` to change the element, or `.copy()`. The current compiler copies in some of
+  these (`List.at_or_panic`, `Map.get`) and refuses others.
+- `for ref c of cs` over a `...Trait cs` parameter can't change what it goes over: those are copies.
+- Moving out of an element or a loop's variable, `mv` from a plain `string` parameter, and copying a `Box` out of an
+  element, a payload or an enum are errors.
+- `ref q = p` of a `const` can't be used to change it.
+- A `Box` that is replaced ends what was borrowed from it, also through another name.
+- The rules on a struct's fields are checked again after anything that may change one of them, also through a `ref` name.
+  A constraint on a `ref` parameter is checked at each change of it, unless `out:` says that the function changes what it is
+  about; then that is what is known after a call.
+- Borrows are of the whole owner where the current compiler looks at one field, one index or the body of a method: after
+  `view l = h.label()`, any change of `h` ends `l`.
+- A nullable result has to be checked before it is used, also where the current compiler lets it go.
+- Taking a lock that this task already holds is an error.
+- A task can't leave the `async` block that waits for it.
+- `var func () f = Console.write_line` is an error: that function takes a string.
+- A missing key's zeros have to fit the type's constraints for `Map.get` to be used at all.
+- A lambda that takes something that can't be copied can't be written as an argument of a function that keeps it: it has
+  to be in a variable first.
+
 ## Looser
 
 - A private global can be used from another namespace (the port does this; so does the current compiler).
@@ -53,7 +74,6 @@ changed back on its own; the ones that need a decision come first.
 - An `out view` may come from a plain parameter. The result then borrows from that argument.
 - A plain string or array read from something that then changes is a copy, not an error.
 - Text given to a task is copied, so it doesn't have to outlive the `async` block.
-- Taking a lock that is already held isn't an error. **It deadlocks.**
 - Warnings aren't given (unused variables, `var` that never changes, redundant types).
 
 ## Different
@@ -64,13 +84,13 @@ changed back on its own; the ones that need a decision come first.
 - Type names in messages and `META` are written `List<int>`, not `List_int`.
 - `a += b` reads `a` after `b` has run.
 - Variables that a `for mv` with a `break` leaves behind are freed in another order.
-- The initial value of a global that nothing uses isn't evaluated, and globals aren't destroyed at exit.
-- A `mv self` method called through a trait leaks what it was called on.
+- A global that nothing uses isn't evaluated if its value only makes something of the library (`List<int>()`).
+- Memory that globals have isn't freed at exit. A `#destroy` of the program's own is run, from the top global down.
 
 ## Not there yet
 
 - C code in a program, and anything but macOS on arm64. The C and JavaScript targets stay with the current
   compiler.
 - Debug information, the audit build, and warnings.
-- Recursive `const` lambdas, `WeakHandle`, and the UI library.
+- `#embed_file`, `WeakHandle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
 - Two tasks changing one global at once isn't an error. The current compiler accepts it too.

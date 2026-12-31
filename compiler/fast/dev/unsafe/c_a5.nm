@@ -1,5 +1,0 @@
-import System
-mv struct Stats { var int hits }
-func f = (List<Stats> xs: xs.length > 0) { ref s = xs.at(0)
- s.hits = 9 }
-pub func main = () { }

@@ -429,3 +429,144 @@ pub func main = () {
 	const p = ps.get("q")
 	Console.write("\{p.a} \{p.b} \{p.c}")
 }
+== finish_branches: ct1 rt1 
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+ return .ok }
+func f = (bool b) { const t = begin(1)
+ if b { t.commit() } else { t.rollback() } }
+pub func main = () { f(true)
+ f(false) }
+== finish_move: 2 ct2 ct3 
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+ return .ok }
+func g = (mv Tx t) { t.commit() }
+func h = (out Tx) { const t = begin(2)
+ Console.write("\{t.peek()} ")
+ return t }
+pub func main = () { var t = h()
+ g(mv t)
+ t = begin(3)
+ t.commit()
+ _ = begin(4) }
+== finish_loop: ct0 rt1 ct2 rt8 ct7 
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+ return .ok }
+pub func main = () { var i = 0
+ while i < 4; i += 1 { const t = begin(i)
+ if i == 1 { t.rollback()
+ continue }
+ if i == 2 { t.commit()
+ break }
+ t.commit() }
+ var xs = List<Tx>()
+ xs.push(begin(7))
+ xs.push(begin(8))
+ const last = xs.pop()
+ last.rollback()
+ for mv t of xs { t.commit() } }
+== finish_session: ct1 ct5 
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+ return .ok }
+mv struct Session { mv Tx tx
+ final func close = (self) { const tx = mv self.tx
+ tx.commit() } }
+pub func main = () { const s = Session(begin(1))
+ s.close()
+ begin(5).commit() }
+== finish_switch: rt1 
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+ return .ok }
+pub func main = () { const t = begin(1)
+ const k = t.peek()
+ switch { case k == 1 -> t.commit()
+ case k == 2 -> t.rollback()
+ case _ -> t.commit() } }
+== finish_iflet: ct1 ct1 
+mv struct Tx {
+	mv string name
+	final func commit = (self) { Console.write("c\{self.name} ") }
+	final func rollback = (self) { Console.write("r\{self.name} ") }
+	func peek = (self, out int) => self.name.length
+}
+func begin = (int n, out Tx) => Tx("t\{n}")
+func may = (int n, out UnitResult<string>) { if n > 3 { return .fail("no".copy()) }
+ return .ok }
+pub func main = () { const n = 3
+ const t = if n > 2 -> begin(1) else -> begin(2)
+ t.commit()
+ const u = if n > 2 { let begin(1) } else { const z = begin(2)
+ let z }
+ u.commit() }
+== closure_shares: 1 2 2 1 1 cleared 5 k1 end ~1 ~2 ~5 
+mv struct D { var int n
+ #destroy = (self) { Console.write("~\{self.n} ") } }
+struct H { func (out int) f }
+func use = (func (out int) f, out int) => f()
+func make = (int n, out func (out int)) { const d = D(n)
+ return func (out int) { return d.n } }
+pub func main = () {
+ const f = make(1)
+ var g = f
+ var hs = List<H>()
+ hs.push(H(f))
+ hs.push(H(g))
+ g = make(2)
+ Console.write("\{f()} \{g()} \{hs.length} ")
+ for h of hs { Console.write("\{h.f()} ") }
+ hs.clear()
+ Console.write("cleared ")
+ const d = D(5)
+ Console.write("\{use(() => d.n)} ")
+ if true { const k = f
+  Console.write("k\{k()} ") }
+ Console.write("end ") }
+== lambda_calls_itself: 24 55
+pub func main = () {
+ const fact = (int n, out int) => if n < 2 { let 1 } else { let n * fact(n - 1) }
+ const k = 3
+ const fib = func (int n, out int) { if n < k { return 1 }
+  return fib(n - 1) + fib(n - 2) }
+ Console.write("\{fact(4)} \{fib(10)}") }
+== lambda_keeps_itself: 5
+struct H { func (int n, out int) f }
+pub func main = () { var hs = List<H>()
+ const s = "a" + "b"
+ const go = func (int n, out int) { if n == 0 { return s.length }
+  const h = H(go)
+  return h.f(n - 1) + 1 }
+ Console.write("\{go(3)}") }

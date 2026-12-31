@@ -1,0 +1,11 @@
+import System
+var xs = List<int>()
+func shrink = () { xs = List() }
+pub func main = () {
+ for i of 0 .. 100 { xs.push(i) }
+ async {
+  Coroutine(shrink()).start()
+  if xs.length <= 50 { return }
+ }
+ Console.write_line("\{xs.at(50)}")
+}

@@ -1,5 +1,0 @@
-import System
-mv struct Stats { var int hits
- func up = (ref self) { self.hits += 1 } }
-func f = (List<Stats> xs: xs.length > 0) { xs.at(0).up() }
-pub func main = () { }
