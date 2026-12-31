@@ -106,6 +106,9 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			n_type.set(moved, n_type.at(value))
 			value = moved
 		}
+		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
+			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
+		}
 		bound.set(base + place, coerce(value, type_))
 		if name == 0 {
 			at += 1
@@ -223,6 +226,44 @@ func match_score = (int inst, int first, bool has_object, out int) {
 		}
 	}
 	return score
+}
+
+/** Whether a function may give its parameter another value, as far as its tokens say. **/
+func may_set = (int decl, int name, out bool) {
+	if decl == 0 || !has_body(decl) {
+		return true
+	}
+	const from = value_of(d_tok.at(decl)) + 1
+	const end = if kind_of(from) == T_FAT -> skip_to_decl(from + 1) else -> value_of(from)
+	var i = from
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == name && kind_of(i - 1) != T_DOT {
+			const next = kind_of(i + 1)
+			if next == T_SET || (next != T_DOT && kind_of(i - 1) == T_NAME && value_of(i - 1) == K_ref) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+/** What is given with `ref` has to be what the function changes, not a copy of it. **/
+func check_same_place = (int value, int want, int decl, int name) {
+	const has = n_type.at(value)
+	if has == 0 || want == 0 || is_trusted() {
+		return
+	}
+	if has != want && has == not_null(want) && may_set(decl, name) {
+		error_node(value, "This can be set to null there, so it has to be declared as \{type_text(want)}")
+		return
+	}
+	if n_kind.at(value) == N_CALL && is_scalar(has) && !(n_c.at(value) > 0 && args.at(n_b.at(value)) >= 0 && is_array(n_type.at(args.at(n_b.at(value))))) {
+		error_node(value, "This is a copy, so changes to it would be lost: put it in a 'var', and store that afterwards")
+		return
+	}
+	if has != want && has != not_null(want) && is_scalar(has) && is_scalar(want) {
+		error_node(value, "Expected \{type_text(want)}, not \{type_text(has)}")
+	}
 }
 
 /** The function of several with one name that takes these arguments. **/
