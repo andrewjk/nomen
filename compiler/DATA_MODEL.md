@@ -7,9 +7,20 @@ That matched the original's output, and builds itself (2026-12-29: 4.6 minutes
 and 5.3 GB, against 4.0 minutes and 4.9 GB for the TypeScript version), but it is
 no faster or smaller on a program that size, so it is being replaced. The
 collector is gone; most of what is in the pools has an owner that frees it.
-Without it a self-build takes 3.0 minutes and 6.3 GB, against 7.6 minutes and
-6.0 GB for the TypeScript version (2026-12-31, same C). A check of `src/` takes
+Without it a self-build to C takes 3.3 minutes and 6.6 GB, against 8.4 minutes and
+5.6 GB for the TypeScript version (2026-12-31, same C, without `clang`). A check of `src/` takes
 178 MB, down from 320.
+
+Smaller programs, `build --release` without `clang` (2026-12-31, best of 5 to 7):
+
+| Program       | Target  | TypeScript     | Port           |
+| ------------- | ------- | -------------- | -------------- |
+| hello world   | C       | 0.46 s         | 0.27 s         |
+| hello world   | aarch64 | 0.51 s         | 0.29 s         |
+| `json-serde`  | C       | 1.14 s, 210 MB | 0.50 s, 79 MB  |
+| `json-serde`  | aarch64 | 2.83 s, 314 MB | 2.92 s, 195 MB |
+| `regex-redux` | C       | 1.93 s, 244 MB | 0.80 s, 113 MB |
+| `regex-redux` | aarch64 | 4.93 s, 409 MB | 5.47 s, 264 MB |
 
 ## Where each kind of data lives
 
