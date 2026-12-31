@@ -1,0 +1,807 @@
+import System
+
+// Checks calls: finds what is called, and puts the arguments in the order it takes them.
+
+/** The value of a parameter that isn't given, read where it is written. **/
+func default_node = (int tok, int context, int type_, out int) {
+	const was_cx = cx
+	const was_p = p
+	cx = context
+	p = tok
+	const value = parse_expression()
+	cx = was_cx
+	p = was_p
+	const made = node(N_IN, tok, value, context, 0)
+	return check_as(made, type_)
+}
+
+var bound = Vec()
+
+/** Give each parameter of `inst` its argument. `object` is a method's own, or -1. **/
+func bind_args = (int n, int inst, int object, int first, bool is_checked) {
+	const count = fi_count.at(inst)
+	const from = fi_params.at(inst)
+	const base = bound.length
+	var i = 0
+	while i < count; i += 1 {
+		bound.push(-1)
+	}
+	var at = 0
+	if object >= 0 && count > 0 {
+		bound.set(base, object)
+		at = 1
+	}
+	var arg = first
+	while arg >= 0 {
+		const next = n_next.at(arg)
+		const name = n_b.at(arg)
+		var place = at
+		if name != 0 {
+			place = 0
+			while place < count && p_name.at(from + place) != name; place += 1 {}
+			if place == count {
+				error_tok(n_tok.at(arg), "There is no parameter '\{name_text(name)}'")
+				arg = next
+				continue
+			}
+		}
+		if place >= count {
+			error_tok(n_tok.at(arg), "Too many arguments")
+			break
+		}
+		if p_how.at(from + place) == BY_REST {
+			// The rest of them, as one array (or the one given as such).
+			const type_ = p_type.at(from + place)
+			if next < 0 {
+				const only = if is_checked -> n_a.at(arg) else -> check(n_a.at(arg), arg_of(type_, 0))
+				n_a.set(arg, only)
+				if n_type.at(only) == type_ || (ty_kind.at(n_type.at(only)) == TK_VIEW && ty_a.at(n_type.at(only)) == arg_of(type_, 0)) {
+					bound.set(base + place, coerce(only, type_))
+					break
+				}
+				n_a.set(arg, coerce(only, arg_of(type_, 0)))
+				const single = node(N_ARRAY, n_tok.at(arg), arg, 0, 0)
+				n_type.set(single, type_)
+				bound.set(base + place, single)
+				break
+			}
+			bound.set(base + place, check_as(node(N_ARRAY, n_tok.at(arg), arg, 0, 0), type_))
+			break
+		}
+		if bound.at(base + place) >= 0 {
+			error_tok(n_tok.at(arg), "This parameter has its argument already")
+		}
+		const type_ = p_type.at(from + place)
+		var value = n_a.at(arg)
+		if !is_checked {
+			value = check(value, type_)
+		}
+		if n_c.at(arg) == BY_MOVE && n_kind.at(value) != N_MV {
+			const moved = node(N_MV, n_tok.at(arg), value, 0, 0)
+			n_type.set(moved, n_type.at(value))
+			value = moved
+		}
+		bound.set(base + place, coerce(value, type_))
+		if name == 0 {
+			at += 1
+		}
+		arg = next
+	}
+	i = 0
+	while i < count; i += 1 {
+		if bound.at(base + i) < 0 {
+			const value = p_value.at(from + i)
+			switch {
+				case value >= 0 {
+					bound.set(base + i, default_node(value, fi_cx.at(inst), p_type.at(from + i)))
+				}
+				case p_how.at(from + i) == BY_REST {
+					const none = node(N_ARRAY, n_tok.at(n), -1, 0, 0)
+					n_type.set(none, p_type.at(from + i))
+					bound.set(base + i, none)
+				}
+				case _ {
+					error_tok(n_tok.at(n), "'\{name_text(p_name.at(from + i))}' has no argument")
+				}
+			}
+		}
+	}
+	n_b.set(n, args.length)
+	n_c.set(n, count)
+	i = 0
+	while i < count; i += 1 {
+		args.push(bound.at(base + i))
+	}
+	bound.cut(base)
+}
+
+/** How well a function takes arguments that are checked: higher is better, and -1 is not at all. **/
+func match_score = (int inst, int first, bool has_object, out int) {
+	const from = fi_params.at(inst)
+	const count = fi_count.at(inst)
+	var at = if has_object -> 1 else -> 0
+	var score = 0
+	var arg = first
+	while arg >= 0; arg = n_next.at(arg) {
+		var place = at
+		if n_b.at(arg) != 0 {
+			place = 0
+			while place < count && p_name.at(from + place) != n_b.at(arg); place += 1 {}
+		}
+		if place >= count {
+			return -1
+		}
+		const want = p_type.at(from + place)
+		const has = n_type.at(n_a.at(arg))
+		if p_how.at(from + place) == BY_REST {
+			if has != want && has != arg_of(want, 0) {
+				return -1
+			}
+			return score
+		}
+		switch {
+			case has == want {
+				score += 4
+			}
+			case has == TY_NULL {
+				if !is_nullable(want) {
+					return -1
+				}
+			}
+			case is_number(has) && is_number(want) {
+				const literal = n_kind.at(n_a.at(arg)) == N_INT && want != TY_CHAR
+				if !fits_type(has, want) && !literal {
+					return -1
+				}
+				score += if is_float(has) == is_float(want) -> 2 else -> 1
+			}
+			case (has == TY_STRING && want == TY_TEXT) || (has == TY_TEXT && want == TY_STRING) {
+				score += 3
+			}
+			case is_nullable(want) && ty_a.at(want) == has {
+				score += 2
+			}
+			case is_nullable(has) && ty_a.at(has) == want {
+				score += 1
+			}
+			case is_box(has) && arg_of(has, 0) == want {
+				score += 1
+			}
+			case ty_kind.at(has) == TK_FUNC && ty_kind.at(want) == TK_FUNC {
+				score += 1
+			}
+			case ty_kind.at(want) == TK_VIEW && is_array(has) {
+				score += 1
+			}
+			case _ {
+				return -1
+			}
+		}
+		at += 1
+	}
+	while at < count; at += 1 {
+		if p_value.at(from + at) < 0 && p_how.at(from + at) != BY_REST {
+			var given = false
+			arg = first
+			while arg >= 0; arg = n_next.at(arg) {
+				given = given || n_b.at(arg) == p_name.at(from + at)
+			}
+			if !given {
+				return -1
+			}
+		}
+	}
+	return score
+}
+
+/** The function of several with one name that takes these arguments. **/
+func choose = (int decl, int owner, int list, int first, bool has_object, out int) {
+	var arg = first
+	while arg >= 0; arg = n_next.at(arg) {
+		n_a.set(arg, check(n_a.at(arg), 0))
+	}
+	var best = 0
+	var best_score = -1
+	var at = decl
+	while at != 0; at = d_next.at(at) {
+		const inst = inst_of(at, owner, list)
+		const score = match_score(inst, first, has_object)
+		if score > best_score {
+			best = inst
+			best_score = score
+		}
+	}
+	return best
+}
+
+/** Call a declared function with the arguments from `first` on. **/
+func call_decl = (int n, int decl, int owner, int list, int object, int first, out int) {
+	var inst = 0
+	var is_checked = false
+	switch {
+		case d_next.at(decl) != 0 {
+			inst = choose(decl, owner, list, first, object >= 0)
+			is_checked = true
+			if inst == 0 {
+				error_tok(n_tok.at(n), "No '\{name_text(d_name.at(decl))}' takes these arguments")
+				return n
+			}
+		}
+		case d_param_count.at(decl) > 0 && list == 0 {
+			inst = infer_call(n, decl, owner, object, first)
+			is_checked = true
+			if inst == 0 {
+				return n
+			}
+		}
+		case _ {
+			inst = inst_of(decl, owner, list)
+		}
+	}
+	need(inst)
+	bind_args(n, inst, object, first, is_checked)
+	n_x.set(n, C_FUNC)
+	n_d.set(n, inst)
+	n_type.set(n, fi_result.at(inst))
+	return n
+}
+
+/** Match a type with parameters in it against a real one, and note what they stand for. **/
+func unify = (int pattern, int has, int base) {
+	const kind = ty_kind.at(pattern)
+	if kind == TK_PARAM {
+		const slot = base + ty_a.at(pattern)
+		if bound.at(slot) == 0 && has != TY_NULL && has != TY_NEVER && has != TY_EMPTY {
+			bound.set(slot, has)
+		}
+		return
+	}
+	if kind == TK_NULLABLE || kind == TK_PTR || kind == TK_VIEW {
+		switch {
+			case ty_kind.at(has) == kind {
+				unify(ty_a.at(pattern), ty_a.at(has), base)
+			}
+			case kind == TK_VIEW && is_array(has) {
+				unify(ty_a.at(pattern), arg_of(has, 0), base)
+			}
+			case kind == TK_NULLABLE {
+				unify(ty_a.at(pattern), has, base)
+			}
+		}
+		return
+	}
+	if (kind == TK_STRUCT || kind == TK_ENUM) && ty_kind.at(has) == kind && ty_a.at(has) == ty_a.at(pattern) {
+		unify_lists(ty_b.at(pattern), ty_b.at(has), base, 0, 1)
+		return
+	}
+	if is_box(has) {
+		unify(pattern, arg_of(has, 0), base)
+		return
+	}
+	if kind == TK_TUPLE && ty_kind.at(has) == TK_TUPLE {
+		unify_lists(ty_b.at(pattern), ty_b.at(has), base, 0, 1)
+	}
+	if kind == TK_FUNC && ty_kind.at(has) == TK_FUNC {
+		unify_lists(ty_a.at(pattern), ty_a.at(has), base, 0, 2)
+	}
+}
+
+func unify_lists = (int a, int b, int base, int from, int step) {
+	var i = from
+	while i < lists.at(a) && i < lists.at(b); i += step {
+		unify(lists.at(a + 1 + i), lists.at(b + 1 + i), base)
+	}
+}
+
+/** A type with what is known of its parameters put in; unknown ones give 0. **/
+func fill_in = (int pattern, int base, out int) {
+	const kind = ty_kind.at(pattern)
+	if kind == TK_PARAM {
+		return bound.at(base + ty_a.at(pattern))
+	}
+	if kind == TK_NULLABLE || kind == TK_PTR || kind == TK_VIEW {
+		const inner = fill_in(ty_a.at(pattern), base)
+		return switch {
+			case inner == 0 -> 0
+			case kind == TK_NULLABLE -> nullable(inner)
+			case kind == TK_VIEW -> view_of(inner)
+			case _ -> type_of(kind, inner, 0)
+		}
+	}
+	if kind == TK_STRUCT || kind == TK_ENUM || kind == TK_TUPLE || kind == TK_FUNC {
+		const list = if kind == TK_FUNC -> ty_a.at(pattern) else -> ty_b.at(pattern)
+		const start = fill_stack.length
+		var i = 0
+		while i < lists.at(list); i += 1 {
+			const part = lists.at(list + 1 + i)
+			if kind == TK_FUNC && (i & 1) == 1 {
+				fill_stack.push(part)
+				continue
+			}
+			const filled = fill_in(part, base)
+			if filled == 0 && !(kind == TK_FUNC && i == 0) {
+				fill_stack.cut(start)
+				return 0
+			}
+			fill_stack.push(filled)
+		}
+		const made = list_of(ref fill_stack, fill_stack.length - start)
+		return if kind == TK_FUNC -> type_of(kind, made, 0) else -> type_of(kind, ty_a.at(pattern), made)
+	}
+	return pattern
+}
+
+var fill_stack = Vec()
+
+/** Placeholders for `count` type parameters. **/
+func pattern_list = (int count, out int) {
+	const start = fill_stack.length
+	var i = 0
+	while i < count; i += 1 {
+		fill_stack.push(type_of(TK_PARAM, i, 0))
+	}
+	return list_of(ref fill_stack, count)
+}
+
+/** Work out a function's type arguments from those of a call. **/
+func infer_call = (int n, int decl, int owner, int object, int first, out int) {
+	const count = d_param_count.at(decl)
+	const pattern = inst_of(decl, owner, pattern_list(count))
+	const base = bound.length
+	var i = 0
+	while i < count; i += 1 {
+		bound.push(0)
+	}
+	const from = fi_params.at(pattern)
+	var at = if object >= 0 -> 1 else -> 0
+	var arg = first
+	while arg >= 0; arg = n_next.at(arg) {
+		if at >= fi_count.at(pattern) {
+			break
+		}
+		const want = p_type.at(from + at)
+		const value = check(n_a.at(arg), fill_in(want, base))
+		n_a.set(arg, value)
+		unify(want, n_type.at(value), base)
+		at += 1
+	}
+	const start = fill_stack.length
+	i = 0
+	while i < count; i += 1 {
+		if bound.at(base + i) == 0 {
+			error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
+			bound.cut(base)
+			fill_stack.cut(start)
+			return 0
+		}
+		fill_stack.push(bound.at(base + i))
+	}
+	bound.cut(base)
+	return inst_of(decl, owner, list_of(ref fill_stack, count))
+}
+
+/** A struct from its fields, or by its `#init`. **/
+pub func check_make = (int n, int type_, int first, out int) {
+	const init = find_in(TYPE_SCOPE + ty_a.at(type_), K_init)
+	n_type.set(n, type_)
+	if init != 0 && ty_kind.at(type_) == TK_STRUCT {
+		const object = node(N_NULL, n_tok.at(n), 0, 0, 0)
+		n_type.set(object, type_)
+		const was_kind = n_kind.at(n)
+		n_kind.set(n, N_CALL)
+		const made = call_decl(n, init, type_, 0, object, first)
+		n_x.set(n, C_INIT)
+		n_type.set(n, type_)
+		return n
+	}
+	lay_out(type_)
+	const from = ty_first.at(type_)
+	const count = ty_count.at(type_)
+	const base = bound.length
+	var i = 0
+	while i < count; i += 1 {
+		bound.push(-1)
+	}
+	var at = 0
+	var arg = first
+	while arg >= 0 {
+		const next = n_next.at(arg)
+		const name = n_b.at(arg)
+		var place = at
+		if name != 0 {
+			place = 0
+			while place < count && f_name.at(from + place) != name; place += 1 {}
+		}
+		if place >= count {
+			error_tok(n_tok.at(arg), "\{type_text(type_)} has no such field")
+			break
+		}
+		var value = check(n_a.at(arg), f_type.at(from + place))
+		if n_c.at(arg) == BY_MOVE && n_kind.at(value) != N_MV {
+			const moved = node(N_MV, n_tok.at(arg), value, 0, 0)
+			n_type.set(moved, n_type.at(value))
+			value = moved
+		}
+		bound.set(base + place, coerce(value, f_type.at(from + place)))
+		if name == 0 {
+			at += 1
+		}
+		arg = next
+	}
+	i = 0
+	var context = 0
+	while i < count; i += 1 {
+		if bound.at(base + i) < 0 {
+			const value = fd_value.at(f_decl.at(from + i))
+			if value >= 0 {
+				if context == 0 {
+					context = type_context(type_)
+				}
+				bound.set(base + i, default_node(value, context, f_type.at(from + i)))
+			} else {
+				if !is_nullable(f_type.at(from + i)) {
+					error_tok(n_tok.at(n), "'\{name_text(f_name.at(from + i))}' has no value")
+				}
+			}
+		}
+	}
+	n_kind.set(n, N_CALL)
+	n_x.set(n, C_MAKE)
+	n_b.set(n, args.length)
+	n_c.set(n, count)
+	i = 0
+	while i < count; i += 1 {
+		args.push(bound.at(base + i))
+	}
+	bound.cut(base)
+	return n
+}
+
+/** Work out which `Box<T>` a `Box(x)` is, from its fields or its `#init`. **/
+func infer_make = (int n, int decl, int first, out int) {
+	const count = d_param_count.at(decl)
+	const pattern = declared_type(decl, pattern_list(count))
+	const base = bound.length
+	var i = 0
+	while i < count; i += 1 {
+		bound.push(0)
+	}
+	const init = find_in(TYPE_SCOPE + decl, K_init)
+	var at = 0
+	var arg = first
+	while arg >= 0; arg = n_next.at(arg) {
+		var want = 0
+		if init != 0 {
+			const inst = inst_of(init, pattern, 0)
+			const last = fi_count.at(inst) - 1
+			var place = fi_params.at(inst) + (if at + 1 > last -> last else -> at + 1)
+			want = p_type.at(place)
+			if p_how.at(place) == BY_REST {
+				want = arg_of(want, 0)
+			}
+		} else {
+			lay_out(pattern)
+			var place = ty_first.at(pattern) + at
+			if n_b.at(arg) != 0 {
+				place = find_field(pattern, n_b.at(arg))
+			}
+			want = f_type.at(place)
+		}
+		var inner = n_a.at(arg)
+		if ty_kind.at(want) == TK_TUPLE && n_kind.at(inner) == N_ARRAY && fill_in(want, base) == 0 {
+			// `["a", 1]`: each part on its own.
+			var part = n_a.at(inner)
+			var k = 0
+			while part >= 0 && k < lists.at(ty_b.at(want)); part = n_next.at(part) {
+				n_a.set(part, check(n_a.at(part), 0))
+				unify(lists.at(ty_b.at(want) + 1 + k), n_type.at(n_a.at(part)), base)
+				k += 1
+			}
+			at += 1
+			continue
+		}
+		inner = check(inner, fill_in(want, base))
+		n_a.set(arg, inner)
+		unify(want, n_type.at(inner), base)
+		at += 1
+	}
+	const start = fill_stack.length
+	i = 0
+	while i < count; i += 1 {
+		if bound.at(base + i) == 0 {
+			error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
+			bound.cut(base)
+			fill_stack.cut(start)
+			return 0
+		}
+		fill_stack.push(bound.at(base + i))
+	}
+	bound.cut(base)
+	return declared_type(decl, list_of(ref fill_stack, count))
+}
+
+/** An enum case with fields. **/
+func check_case_call = (int n, int type_, int found, int first, out int) {
+	const from = c_first.at(found)
+	const count = c_count.at(found)
+	const base = bound.length
+	var i = 0
+	while i < count; i += 1 {
+		bound.push(-1)
+	}
+	var at = 0
+	var arg = first
+	while arg >= 0; arg = n_next.at(arg) {
+		var place = at
+		if n_b.at(arg) != 0 {
+			place = 0
+			while place < count && f_name.at(from + place) != n_b.at(arg); place += 1 {}
+		}
+		if place >= count {
+			error_tok(n_tok.at(arg), "This case has no more fields")
+			break
+		}
+		var value = check(n_a.at(arg), f_type.at(from + place))
+		if n_c.at(arg) == BY_MOVE && n_kind.at(value) != N_MV {
+			const moved = node(N_MV, n_tok.at(arg), value, 0, 0)
+			n_type.set(moved, n_type.at(value))
+			value = moved
+		}
+		bound.set(base + place, coerce(value, f_type.at(from + place)))
+		at += 1
+	}
+	n_b.set(n, args.length)
+	n_c.set(n, count)
+	i = 0
+	while i < count; i += 1 {
+		if bound.at(base + i) < 0 {
+			error_tok(n_tok.at(n), "This case needs \{count} fields")
+		}
+		args.push(bound.at(base + i))
+	}
+	bound.cut(base)
+	n_x.set(n, C_CASE)
+	n_d.set(n, found)
+	n_type.set(n, type_)
+	return n
+}
+
+/** `slot_take(p, i)` and the like, with which the library handles memory. **/
+func check_slot_call = (int n, int name, int first, out int) {
+	const pointer = check(n_a.at(first), 0)
+	const second = n_next.at(first)
+	const index = check_as(n_a.at(second), TY_INT)
+	const elem = ty_a.at(n_type.at(pointer))
+	if ty_kind.at(n_type.at(pointer)) != TK_PTR {
+		error_tok(n_tok.at(n), "Expected a pointer")
+		return n
+	}
+	var value = -1
+	if name == K_slot_put {
+		value = check_as(n_a.at(n_next.at(second)), elem)
+	}
+	n_x.set(n, C_SLOT)
+	n_d.set(n, name)
+	n_b.set(n, args.length)
+	n_c.set(n, if value >= 0 -> 3 else -> 2)
+	args.push(pointer)
+	args.push(index)
+	if value >= 0 {
+		args.push(value)
+	}
+	n_type.set(n, if name == K_slot_take || name == K_slot_ref -> elem else -> TY_VOID)
+	return n
+}
+
+/** Call a function value. **/
+func call_value = (int n, int callee, int first, out int) {
+	const list = ty_a.at(n_type.at(callee))
+	const count = (lists.at(list) - 2) / 2
+	const base = bound.length
+	var arg = first
+	var i = 0
+	while arg >= 0; arg = n_next.at(arg) {
+		if i >= count {
+			error_tok(n_tok.at(arg), "Too many arguments")
+			break
+		}
+		bound.push(check_as(n_a.at(arg), lists.at(list + 3 + i * 2)))
+		i += 1
+	}
+	if i < count {
+		error_tok(n_tok.at(n), "This needs \{count} arguments")
+	}
+	n_a.set(n, callee)
+	n_b.set(n, args.length)
+	n_c.set(n, i)
+	i = base
+	while i < bound.length; i += 1 {
+		args.push(bound.at(i))
+	}
+	bound.cut(base)
+	n_x.set(n, C_VALUE)
+	n_type.set(n, lists.at(list + 1))
+	return n
+}
+
+pub func check_call = (int n, int want, out int) {
+	const callee = n_a.at(n)
+	const first = n_b.at(n)
+	const kind = n_kind.at(callee)
+	switch {
+		case kind == N_DOT_CASE {
+			const type_ = if is_result(want) && find_case(want, n_a.at(callee)) < 0 -> arg_of(want, 1) else -> not_null(want)
+			const found = find_case(type_, n_a.at(callee))
+			if found < 0 {
+				error_tok(n_tok.at(n), if type_ == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(callee))}'")
+				return n
+			}
+			return check_case_call(n, type_, found, first)
+		}
+		case kind == N_NULL_FIELD {
+			n_a.set(n, n_a.at(callee))
+			n_b.set(n, n_b.at(callee))
+			return check_null_field(n, first)
+		}
+		case kind == N_FIELD {
+			return check_method_call(n, callee, first, want)
+		}
+		case kind == N_NAME {
+			const name = n_a.at(callee)
+			if name >= K_slot_take && name <= K_slot_ref && (d_flags.at(cx_decl.at(cx)) & DF_LIBRARY) != 0 {
+				return check_slot_call(n, name, first)
+			}
+			if name == K_Array && n_b.at(callee) == -1 {
+				// `Array(1, 2)` is `[1, 2]`.
+				const list = n_c.at(callee)
+				n_kind.set(n, N_ARRAY)
+				n_a.set(n, first)
+				return check(n, if list > 0 -> array_of(lists.at(list + 1)) else -> want)
+			}
+			const target = check_callee(callee, want)
+			const what = n_x.at(target)
+			if what == R_TYPE {
+				var type_ = n_type.at(target)
+				if type_ == 0 && n_d.at(target) != 0 {
+					type_ = infer_make(n, n_d.at(target), first)
+				}
+				if type_ == 0 {
+					return n
+				}
+				if ty_kind.at(type_) != TK_STRUCT || d_kind.at(ty_a.at(type_)) != D_STRUCT {
+					error_tok(n_tok.at(callee), "\{type_text(type_)} can't be made like this")
+					return n
+				}
+				return check_make(n, type_, first)
+			}
+			if what == R_FUNC {
+				return call_decl(n, n_d.at(target), 0, if n_c.at(callee) > 0 -> n_c.at(callee) else -> 0, -1, first)
+			}
+			return call_on_value(n, target, first)
+		}
+	}
+	return call_on_value(n, check(callee, 0), first)
+}
+
+func call_on_value = (int n, int value, int first, out int) {
+	if n_type.at(value) == 0 {
+		return n
+	}
+	const target = coerce(value, not_null(n_type.at(value)))
+	if ty_kind.at(n_type.at(target)) != TK_FUNC {
+		error_tok(n_tok.at(n), "\{type_text(n_type.at(target))} can't be called")
+		return n
+	}
+	return call_value(n, target, first)
+}
+
+/** A name that is called: for a function, n_d is its declaration. **/
+func check_callee = (int n, int want, out int) {
+	const name = n_a.at(n)
+	if n_b.at(n) == -1 && !has_local(name) || n_b.at(n) >= 0 {
+		const decl = if n_b.at(n) >= 0 -> find_in(n_b.at(n), name) else -> find_name(cx_file.at(cx), name)
+		if decl != 0 && d_kind.at(decl) == D_FUNC {
+			n_x.set(n, R_FUNC)
+			n_d.set(n, decl)
+			return n
+		}
+	}
+	return check(n, want)
+}
+
+/** `a.b(…)`. **/
+func check_method_call = (int n, int callee, int first, int want, out int) {
+	const name = n_b.at(callee)
+	const list = n_c.at(callee)
+	var object = check(n_a.at(callee), 0)
+	if n_kind.at(object) == N_NAME && n_x.at(object) == R_TYPE {
+		var type_ = n_type.at(object)
+		if type_ == 0 && n_d.at(object) != 0 {
+			// `Array.with(0, 10)`: what it is of comes from what is wanted, or from the arguments.
+			type_ = if ty_a.at(not_null(want)) == n_d.at(object) -> not_null(want) else -> infer_static(n, n_d.at(object), name, first)
+			if type_ == 0 {
+				return n
+			}
+		}
+		const found = find_case(type_, name)
+		if found >= 0 {
+			return check_case_call(n, type_, found, first)
+		}
+		const decl = find_method(type_, name)
+		if decl == 0 {
+			error_tok(n_tok.at(callee), "\{type_text(type_)} has no function '\{name_text(name)}'")
+			return n
+		}
+		return call_decl(n, decl, method_owner(type_), list, -1, first)
+	}
+	object = open_up(object, name)
+	const type_ = n_type.at(object)
+	if type_ == 0 {
+		return n
+	}
+	const decl = find_method(type_, name)
+	if name == K_copy && first < 0 && (decl == 0 || type_ == TY_STRING || type_ == TY_TEXT) {
+		n_x.set(n, C_COPY)
+		n_b.set(n, args.length)
+		n_c.set(n, 1)
+		args.push(object)
+		n_type.set(n, if type_ == TY_TEXT -> TY_STRING else -> (if ty_kind.at(type_) == TK_VIEW -> array_of(ty_a.at(type_)) else -> type_))
+		return n
+	}
+	if decl == 0 {
+		if ty_kind.at(type_) == TK_STRUCT && find_field(type_, name) != 0 {
+			n_a.set(callee, object)
+			return call_on_value(n, check(callee, 0), first)
+		}
+		error_tok(n_tok.at(callee), "\{type_text(type_)} has no method '\{name_text(name)}'")
+		return n
+	}
+	if is_static(decl) {
+		error_tok(n_tok.at(callee), "'\{name_text(name)}' is called on the type, not on a value")
+		return n
+	}
+	const owner = method_owner(type_)
+	if owner != type_ {
+		object = coerce(object, owner)
+	}
+	return call_decl(n, decl, owner, list, object, first)
+}
+
+/** The type of `Type.name(…)` for a generic type without its arguments. **/
+func infer_static = (int n, int decl, int name, int first, out int) {
+	const found = find_in(TYPE_SCOPE + decl, name)
+	const count = d_param_count.at(decl)
+	if found == 0 {
+		error_tok(n_tok.at(n), "'\{name_text(d_name.at(decl))}' has no '\{name_text(name)}'")
+		return 0
+	}
+	const pattern = declared_type(decl, pattern_list(count))
+	const inst = inst_of(found, pattern, 0)
+	const base = bound.length
+	var i = 0
+	while i < count; i += 1 {
+		bound.push(0)
+	}
+	var at = fi_params.at(inst)
+	const end = at + fi_count.at(inst)
+	var arg = first
+	while arg >= 0 && at < end; arg = n_next.at(arg) {
+		const value = check(n_a.at(arg), fill_in(p_type.at(at), base))
+		n_a.set(arg, value)
+		unify(p_type.at(at), n_type.at(value), base)
+		at += 1
+	}
+	const start = fill_stack.length
+	i = 0
+	while i < count; i += 1 {
+		if bound.at(base + i) == 0 {
+			error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
+			bound.cut(base)
+			fill_stack.cut(start)
+			return 0
+		}
+		fill_stack.push(bound.at(base + i))
+	}
+	bound.cut(base)
+	return declared_type(decl, list_of(ref fill_stack, count))
+}

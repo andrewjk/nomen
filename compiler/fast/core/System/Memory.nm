@@ -1,0 +1,62 @@
+// Plain reads and writes at an address. The compiler in `compiler/fast` keeps its tables in blocks of its
+// own, and reads its source text as bytes, through these.
+
+pub struct Memory {
+	pub inline func load8 = (uint64 at, int i, out int) {
+		unsafe {
+			return (at as ptr uint8)[i] as int
+		}
+	}
+
+	pub inline func store8 = (uint64 at, int i, int value) {
+		unsafe {
+			var ptr uint8 slots = at as ptr uint8
+			slots[i] = value as uint8
+		}
+	}
+
+	pub inline func load32 = (uint64 at, int i, out int) {
+		unsafe {
+			return (at as ptr int32)[i] as int
+		}
+	}
+
+	pub inline func store32 = (uint64 at, int i, int value) {
+		unsafe {
+			var ptr int32 slots = at as ptr int32
+			slots[i] = value as int32
+		}
+	}
+
+	pub inline func load64 = (uint64 at, int i, out int) {
+		unsafe {
+			return (at as ptr int)[i]
+		}
+	}
+
+	pub inline func store64 = (uint64 at, int i, int value) {
+		unsafe {
+			var ptr int slots = at as ptr int
+			slots[i] = value
+		}
+	}
+
+	/** Where a string's bytes are. **/
+	pub func text_address = (string text, out uint64) {
+		unsafe {
+			return (text as ptr char) as uint64
+		}
+	}
+
+	/** The bits of a float. **/
+	pub func float_bits = (float value, out int) {
+		unsafe {
+			const slot = malloc(8)
+			var ptr float slots = slot as ptr float
+			slots[0] = value
+			const bits = (slot as ptr int)[0]
+			free(slot)
+			return bits
+		}
+	}
+}

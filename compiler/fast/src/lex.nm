@@ -1,0 +1,858 @@
+import System
+import System::IO
+
+// Source text and tokens. Every file's text goes in one block, and its tokens in one pair of arrays: a
+// token is its kind, and a value that is a name's number, a constant's number or the matching bracket.
+
+pub const T_EOF = 0
+pub const T_NAME = 1
+pub const T_INT = 2
+pub const T_FLOAT = 3
+pub const T_CHAR = 4
+/** A string without interpolation. **/
+pub const T_STR = 5
+/** The parts of one with: `"a \{`, `} b \{` and `} c"`. **/
+pub const T_HEAD = 6
+pub const T_MID = 7
+pub const T_TAIL = 8
+/** `:.2` before the end of an interpolation. **/
+pub const T_SPEC = 9
+pub const T_RAW = 10
+/** `#name`. **/
+pub const T_HASH = 11
+pub const T_LPAREN = 12
+pub const T_RPAREN = 13
+pub const T_LBRACE = 14
+pub const T_RBRACE = 15
+pub const T_LBRACK = 16
+pub const T_RBRACK = 17
+pub const T_COMMA = 18
+pub const T_COLON = 19
+pub const T_PATH = 20
+pub const T_DOT = 21
+pub const T_RANGE = 22
+pub const T_DOTS = 23
+pub const T_RANGE_TO = 24
+pub const T_QDOT = 25
+pub const T_QUEST = 26
+pub const T_ELSE_NULL = 27
+pub const T_BANG = 28
+pub const T_BANGS = 29
+pub const T_NE = 30
+pub const T_SET = 31
+pub const T_EQ = 32
+pub const T_FAT = 33
+pub const T_ARROW = 34
+pub const T_PLUS = 35
+pub const T_MINUS = 36
+pub const T_STAR = 37
+pub const T_SLASH = 38
+pub const T_PERCENT = 39
+pub const T_ADD_SET = 40
+pub const T_SUB_SET = 41
+pub const T_MUL_SET = 42
+pub const T_DIV_SET = 43
+pub const T_MOD_SET = 44
+pub const T_LT = 45
+pub const T_LE = 46
+pub const T_GT = 47
+pub const T_GE = 48
+pub const T_AND = 49
+pub const T_ANDS = 50
+pub const T_OR = 51
+pub const T_ORS = 52
+pub const T_XOR = 53
+pub const T_SHL = 54
+pub const T_AT = 55
+pub const T_SEMI = 56
+/** An interpolation's own brace, on the stack of open brackets only. **/
+const OPEN_PART = -1
+
+// The names the compiler knows, numbered in the order `init_names` adds them.
+pub const K_pub = 1
+pub const K_internal = 2
+pub const K_readonly = 3
+pub const K_struct = 4
+pub const K_trait = 5
+pub const K_enum = 6
+pub const K_error = 7
+pub const K_bitset = 8
+pub const K_extend = 9
+pub const K_func = 10
+pub const K_var = 11
+pub const K_const = 12
+pub const K_mv = 13
+pub const K_ref = 14
+pub const K_out = 15
+pub const K_view = 16
+pub const K_import = 17
+pub const K_return = 18
+pub const K_if = 19
+pub const K_else = 20
+pub const K_switch = 21
+pub const K_match = 22
+pub const K_try = 23
+pub const K_catch = 24
+pub const K_case = 25
+pub const K_for = 26
+pub const K_of = 27
+pub const K_while = 28
+pub const K_break = 29
+pub const K_continue = 30
+pub const K_async = 31
+pub const K_panic = 32
+pub const K_todo = 33
+pub const K_let = 34
+pub const K_as = 35
+pub const K_swap = 36
+pub const K_foreign = 37
+pub const K_unsafe = 38
+pub const K_true = 39
+pub const K_false = 40
+pub const K_null = 41
+pub const K_self = 42
+/** Up to here a name can't be a variable's. **/
+pub const K_LAST = 42
+pub const K_inline = 43
+pub const K_final = 44
+pub const K_checked = 45
+pub const K_type = 46
+pub const K_with = 47
+pub const K_underscore = 48
+pub const K_ptr = 49
+pub const K_void = 50
+pub const K_bool = 51
+pub const K_char = 52
+pub const K_int8 = 53
+pub const K_int16 = 54
+pub const K_int32 = 55
+pub const K_int = 56
+pub const K_uint8 = 57
+pub const K_uint16 = 58
+pub const K_uint32 = 59
+pub const K_uint = 60
+pub const K_float32 = 61
+pub const K_float = 62
+pub const K_int64 = 63
+pub const K_uint64 = 64
+pub const K_float64 = 65
+pub const K_string = 66
+pub const K_length = 67
+pub const K_copy = 68
+pub const K_init = 69
+pub const K_destroy = 70
+pub const K_main = 71
+pub const K_System = 72
+pub const K_Array = 73
+pub const K_Box = 74
+pub const K_Result = 75
+pub const K_UnitResult = 76
+pub const K_ok = 77
+pub const K_fail = 78
+pub const K_META = 79
+pub const K_arch = 80
+pub const K_platform = 81
+pub const K_to_string = 82
+pub const K_eq = 83
+pub const K_cmp = 84
+pub const K_hash = 85
+pub const K_at = 86
+pub const K_op_eq = 87
+pub const K_op_cmp = 88
+pub const K_op_add = 89
+pub const K_op_sub = 90
+pub const K_op_mul = 91
+pub const K_op_div = 92
+pub const K_op_mod = 93
+pub const K_slot_take = 94
+pub const K_slot_put = 95
+pub const K_slot_drop = 96
+pub const K_slot_ref = 97
+pub const K_Range = 98
+pub const K_List = 99
+pub const K_Map = 100
+pub const K_Set = 101
+pub const K_info = 102
+pub const K_name = 103
+pub const K_fields = 104
+pub const K_error_dir = 105
+pub const K_raw = 106
+pub const K_Init = 107
+pub const K_some = 108
+pub const K_none = 109
+pub const K_add = 110
+pub const K_sub = 111
+pub const K_mul = 112
+pub const K_div = 113
+pub const K_mod = 114
+pub const K_ne = 115
+pub const K_op_ne = 116
+pub const K_data = 117
+pub const K_embed_file = 118
+pub const K_handle = 119
+pub const K_get = 120
+pub const K_set = 121
+pub const K_is_nullable = 122
+pub const K_is_scalar = 123
+pub const K_has_attr = 124
+pub const K_attr = 125
+pub const K_cases = 126
+
+const NAMES = "pub internal readonly struct trait enum error bitset extend func var const mv ref out view import return if else switch match try catch case for of while break continue async panic todo let as swap foreign unsafe true false null self inline final checked type with _ ptr void bool char int8 int16 int32 int uint8 uint16 uint32 uint float32 float int64 uint64 float64 string length copy init destroy main System Array Box Result UnitResult ok fail META arch platform to_string eq cmp hash at op_eq op_cmp op_add op_sub op_mul op_div op_mod slot_take slot_put slot_drop slot_ref Range List Map Set info name fields error_dir raw Init some none add sub mul div mod ne op_ne data embed_file handle get set is_nullable is_scalar has_attr attr cases"
+
+/** All of the source text. **/
+pub var text = Bytes()
+var uint64 text_at = 0
+
+/** Each file's path, and where its text starts. **/
+pub var file_paths = List<string>()
+pub var file_starts = Vec()
+
+/** Kind in the low 6 bits, value above. **/
+pub var toks = Vec()
+/** Where the token starts * 2, + 1 if it is the first on its line. **/
+pub var tok_pos = Vec()
+pub var consts = Wide()
+
+var name_start = Vec()
+var name_length = Vec()
+var name_hash = Vec()
+var name_slots = Vec()
+var open = Vec()
+var begins_line = 1
+
+pub inline func byte_at = (int i, out int) => Memory.load8(text_at, i)
+pub inline func kind_of = (int i, out int) => toks.at(i) & 63
+pub inline func value_of = (int i, out int) => toks.at(i) >> 6
+pub inline func begins = (int i, out bool) => (tok_pos.at(i) & 1) != 0
+pub inline func start_of = (int i, out int) => tok_pos.at(i) >> 1
+
+/** Make a name of `length` bytes of text at `from`, or find it. **/
+pub func name_at = (int from, int length, int hash, out int) {
+	var slot = hash & (name_slots.length - 1)
+	while true {
+		const id = name_slots.at(slot)
+		if id == 0 {
+			break
+		}
+		if name_hash.at(id) == hash && name_length.at(id) == length {
+			const start = name_start.at(id)
+			var i = 0
+			while i < length && byte_at(start + i) == byte_at(from + i); i += 1 {}
+			if i == length {
+				return id
+			}
+		}
+		slot = (slot + 1) & (name_slots.length - 1)
+	}
+	const id = name_start.length
+	name_start.push(from)
+	name_length.push(length)
+	name_hash.push(hash)
+	name_slots.set(slot, id)
+	if id * 2 > name_slots.length {
+		grow_names()
+	}
+	return id
+}
+
+func grow_names = () {
+	const size = name_slots.length * 2
+	name_slots = Vec()
+	name_slots.fill_to(size)
+	var id = 1
+	while id < name_start.length; id += 1 {
+		var slot = name_hash.at(id) & (size - 1)
+		while name_slots.at(slot) != 0 {
+			slot = (slot + 1) & (size - 1)
+		}
+		name_slots.set(slot, id)
+	}
+}
+
+func hash_step = (int hash, int byte, out int) => ((hash ^ byte) * 16777619) & 0x7FFFFFFF
+
+/** After adding to the text. **/
+pub func refresh_text = () {
+	text_at = text.address()
+}
+
+/** A name that need not be in the source. **/
+pub func name_of = (string word, out int) {
+	const from = text.length
+	text.push_text(word)
+	text.push(0)
+	text_at = text.address()
+	var hash = 0x11C9DC5
+	var i = 0
+	while i < word.length; i += 1 {
+		hash = hash_step(hash, byte_at(from + i))
+	}
+	return name_at(from, word.length, hash)
+}
+
+pub func text_between = (int from, int to, out string) {
+	var made = StringBuilder()
+	var i = from
+	while i < to; i += 1 {
+		made.append_char(byte_at(i) as char)
+	}
+	return made.to_string()
+}
+
+pub func name_text = (int name, out string) {
+	if name <= 0 {
+		return "?"
+	}
+	const from = name_start.at(name)
+	return text_between(from, from + name_length.at(name))
+}
+
+/** Whether a name starts with a capital, as a type's does. **/
+pub func is_capital = (int name, out bool) {
+	const first = byte_at(name_start.at(name))
+	return first >= 65 && first <= 90
+}
+
+pub func init_names = () {
+	name_slots.fill_to(1 << 16)
+	name_start.push(0)
+	name_length.push(0)
+	name_hash.push(0)
+	consts.push(0)
+	for word of NAMES.split(" ") {
+		const id = name_of(word.to_string())
+	}
+	if name_start.length != K_cases + 1 {
+		panic("the names and their numbers differ")
+	}
+	toks.push(T_EOF)
+	tok_pos.push(0)
+}
+
+inline func emit = (int kind, int value, int at) {
+	toks.push(kind | (value << 6))
+	tok_pos.push(at * 2 + begins_line)
+	begins_line = 0
+}
+
+inline func is_word = (int c, out bool) {
+	return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || (c >= 48 && c <= 57)
+}
+
+func open_bracket = (int kind, int at) {
+	open.push(toks.length)
+	emit(kind, 0, at)
+}
+
+func close_bracket = (int kind, int at) {
+	if open.length > 0 && open.top() != OPEN_PART {
+		const from = open.pop()
+		toks.set(from, kind_of(from) | (toks.length << 6))
+		emit(kind, from, at)
+		return
+	}
+	error_at(at, "This bracket has no match")
+	emit(kind, 0, at)
+}
+
+/** From after a quote or an interpolation, to after the next one. **/
+func lex_string = (int from, int at, bool is_first, out int) {
+	var i = from
+	while true; i += 1 {
+		const c = byte_at(i)
+		switch {
+			case c == 34 {
+				emit(if is_first -> T_STR else -> T_TAIL, 0, at)
+				return i + 1
+			}
+			case c == 92 && byte_at(i + 1) == 123 {
+				emit(if is_first -> T_HEAD else -> T_MID, 0, at)
+				open.push(OPEN_PART)
+				return i + 2
+			}
+			case c == 92 {
+				i += 1
+			}
+			case c == 10 {
+				// The string goes on if the next line starts with a quote.
+				var next = i + 1
+				while byte_at(next) == 32 || byte_at(next) == 9; next += 1 {}
+				if byte_at(next) != 34 {
+					emit(if is_first -> T_STR else -> T_TAIL, 0, at)
+					return i
+				}
+				i = next
+			}
+			case c == 0 {
+				error_at(at, "This string doesn't end")
+				emit(if is_first -> T_STR else -> T_TAIL, 0, at)
+				return i
+			}
+		}
+	}
+	return i
+}
+
+func escape_value = (int c, out int) {
+	return switch {
+		case c == 110 -> 10
+		case c == 116 -> 9
+		case c == 114 -> 13
+		case c == 48 -> 0
+		case c == 101 -> 27
+		case c == 98 -> 8
+		case c == 102 -> 12
+		case c == 118 -> 11
+		case c == 97 -> 7
+		case _ -> c
+	}
+}
+
+pub func hex_value = (int c, out int) {
+	return switch {
+		case c >= 48 && c <= 57 -> c - 48
+		case c >= 97 && c <= 102 -> c - 87
+		case c >= 65 && c <= 70 -> c - 55
+		case _ -> -1
+	}
+}
+
+/** Add the bytes that a string token stands for to `to`. **/
+pub func decode_string = (int tok, ref Bytes to) {
+	var i = start_of(tok) + 1
+	while true {
+		const c = byte_at(i)
+		switch {
+			case c == 34 || c == 0 {
+				return
+			}
+			case c == 10 {
+				var next = i + 1
+				while byte_at(next) == 32 || byte_at(next) == 9; next += 1 {}
+				if byte_at(next) != 34 {
+					return
+				}
+				to.push(10)
+				i = next + 1
+			}
+			case c == 92 && byte_at(i + 1) == 123 {
+				return
+			}
+			case c == 92 && byte_at(i + 1) == 120 {
+				i += 2
+				var value = 0
+				while hex_value(byte_at(i)) >= 0; i += 1 {
+					value = value * 16 + hex_value(byte_at(i))
+				}
+				to.push(value & 255)
+			}
+			case c == 92 {
+				to.push(escape_value(byte_at(i + 1)))
+				i += 2
+			}
+			case _ {
+				to.push(c)
+				i += 1
+			}
+		}
+	}
+}
+
+/** The bytes a string token stands for, as text. **/
+pub func string_text = (int tok, out string) {
+	var bytes = Bytes()
+	decode_string(tok, ref bytes)
+	var made = StringBuilder()
+	var i = 0
+	while i < bytes.length; i += 1 {
+		made.append_char(bytes.at(i) as char)
+	}
+	return made.to_string()
+}
+
+func lex_char = (int at, out int) {
+	var i = at + 1
+	var value = byte_at(i)
+	switch {
+		case value == 92 && byte_at(i + 1) == 120 {
+			i += 2
+			value = 0
+			while hex_value(byte_at(i)) >= 0; i += 1 {
+				value = value * 16 + hex_value(byte_at(i))
+			}
+		}
+		case value == 92 {
+			value = escape_value(byte_at(i + 1))
+			i += 2
+		}
+		case value >= 0xC0 {
+			// A code point: its bytes together.
+			var more = if value >= 0xF0 -> 3 else -> (if value >= 0xE0 -> 2 else -> 1)
+			value = value & (0x3F >> more)
+			while more > 0; more -= 1 {
+				i += 1
+				value = (value << 6) | (byte_at(i) & 0x3F)
+			}
+			i += 1
+		}
+		case _ {
+			i += 1
+		}
+	}
+	if byte_at(i) != 39 {
+		error_at(at, "This character doesn't end")
+	}
+	emit(T_CHAR, value, at)
+	return i + 1
+}
+
+func is_digit = (int c, out bool) => (c >= 48 && c <= 57) || c == 95
+
+func lex_number = (int at, out int) {
+	var i = at
+	const second = byte_at(at + 1) | 32
+	const base = if byte_at(at) != 48 -> 10 else -> switch {
+		case second == 120 -> 16
+		case second == 98 -> 2
+		case second == 111 -> 8
+		case _ -> 10
+	}
+	var value = 0
+	if base != 10 {
+		i += 2
+		while true; i += 1 {
+			const c = byte_at(i)
+			const digit = hex_value(c)
+			if c != 95 && (digit < 0 || digit >= base) {
+				break
+			}
+			if c != 95 {
+				value = value * base + digit
+			}
+		}
+		consts.push(value)
+		emit(T_INT, consts.length - 1, at)
+		return i
+	}
+	while is_digit(byte_at(i)); i += 1 {
+		if byte_at(i) != 95 {
+			value = value * 10 + byte_at(i) - 48
+		}
+	}
+	var is_float = false
+	if byte_at(i) == 46 && is_digit(byte_at(i + 1)) && byte_at(i + 1) != 95 {
+		is_float = true
+		i += 1
+		while is_digit(byte_at(i)); i += 1 {}
+	}
+	const after = byte_at(i + 1)
+	if (byte_at(i) | 32) == 101 && (is_digit(after) || ((after == 43 || after == 45) && is_digit(byte_at(i + 2)))) {
+		is_float = true
+		i += 2
+		while is_digit(byte_at(i)); i += 1 {}
+	}
+	if is_float {
+		consts.push(Memory.float_bits(float.parse(text_between(at, i))))
+		emit(T_FLOAT, consts.length - 1, at)
+		return i
+	}
+	consts.push(value)
+	emit(T_INT, consts.length - 1, at)
+	return i
+}
+
+/** Past a `#raw` block's body, whose strings and comments may have braces of their own. **/
+func skip_raw = (int from, out int) {
+	var depth = 1
+	var i = from
+	while true; i += 1 {
+		const c = byte_at(i)
+		switch {
+			case c == 0 {
+				return i
+			}
+			case c == 34 || c == 39 {
+				i += 1
+				while byte_at(i) != c && byte_at(i) != 10 && byte_at(i) != 0; i += 1 {
+					if byte_at(i) == 92 {
+						i += 1
+					}
+				}
+			}
+			case c == 47 && byte_at(i + 1) == 47 {
+				while byte_at(i + 1) != 10 && byte_at(i + 1) != 0; i += 1 {}
+			}
+			case c == 47 && byte_at(i + 1) == 42 {
+				i += 2
+				while byte_at(i) != 0 && !(byte_at(i) == 42 && byte_at(i + 1) == 47); i += 1 {}
+				i += 1
+			}
+			case c == 123 {
+				depth += 1
+			}
+			case c == 125 {
+				depth -= 1
+				if depth == 0 {
+					return i
+				}
+			}
+		}
+	}
+	return i
+}
+
+func lex_hash = (int at, out int) {
+	var i = at + 1
+	var hash = 0x11C9DC5
+	while is_word(byte_at(i)); i += 1 {
+		hash = hash_step(hash, byte_at(i))
+	}
+	const name = name_at(at + 1, i - at - 1, hash)
+	if name != K_raw {
+		emit(T_HASH, name, at)
+		return i
+	}
+	// The whole of a raw block is one token: nothing here compiles it.
+	while byte_at(i) != 123 && byte_at(i) != 0; i += 1 {}
+	emit(T_RAW, 0, at)
+	return skip_raw(i + 1) + 1
+}
+
+func skip_comment = (int from, out int) {
+	var i = from + 2
+	var depth = 1
+	while depth > 0 && byte_at(i) != 0; i += 1 {
+		if byte_at(i) == 47 && byte_at(i + 1) == 42 {
+			depth += 1
+			i += 1
+			continue
+		}
+		if byte_at(i) == 42 && byte_at(i + 1) == 47 {
+			depth -= 1
+			i += 1
+		}
+	}
+	return i
+}
+
+/** A symbol: one of two bytes if `second` follows, else one of one. **/
+inline func pick = (int at, int second, int both, int single, out int) {
+	if byte_at(at + 1) == second {
+		emit(both, 0, at)
+		return at + 2
+	}
+	emit(single, 0, at)
+	return at + 1
+}
+
+func lex_symbol = (int c, int i, out int) {
+	const next = byte_at(i + 1)
+	switch {
+		case c == 40 {
+			open_bracket(T_LPAREN, i)
+		}
+		case c == 41 {
+			close_bracket(T_RPAREN, i)
+		}
+		case c == 123 {
+			open_bracket(T_LBRACE, i)
+		}
+		case c == 125 {
+			if open.length > 0 && open.top() == OPEN_PART {
+				const part = open.pop()
+				return lex_string(i + 1, i, false)
+			}
+			close_bracket(T_RBRACE, i)
+		}
+		case c == 91 {
+			open_bracket(T_LBRACK, i)
+		}
+		case c == 93 {
+			close_bracket(T_RBRACK, i)
+		}
+		case c == 44 {
+			emit(T_COMMA, 0, i)
+		}
+		case c == 46 {
+			if next == 46 {
+				const third = byte_at(i + 2)
+				if third == 46 || third == 61 {
+					emit(if third == 46 -> T_DOTS else -> T_RANGE_TO, 0, i)
+					return i + 3
+				}
+				emit(T_RANGE, 0, i)
+				return i + 2
+			}
+			emit(T_DOT, 0, i)
+		}
+		case c == 61 {
+			if next == 62 {
+				emit(T_FAT, 0, i)
+				return i + 2
+			}
+			return pick(i, 61, T_EQ, T_SET)
+		}
+		case c == 58 {
+			if next != 58 && open.length > 0 && open.top() == OPEN_PART {
+				emit(T_SPEC, 0, i)
+				var to = i
+				while byte_at(to) != 125 && byte_at(to) != 0; to += 1 {}
+				return to
+			}
+			return pick(i, 58, T_PATH, T_COLON)
+		}
+		case c == 43 {
+			return pick(i, 61, T_ADD_SET, T_PLUS)
+		}
+		case c == 45 {
+			if next == 62 {
+				emit(T_ARROW, 0, i)
+				return i + 2
+			}
+			return pick(i, 61, T_SUB_SET, T_MINUS)
+		}
+		case c == 42 {
+			return pick(i, 61, T_MUL_SET, T_STAR)
+		}
+		case c == 47 {
+			return pick(i, 61, T_DIV_SET, T_SLASH)
+		}
+		case c == 37 {
+			return pick(i, 61, T_MOD_SET, T_PERCENT)
+		}
+		case c == 60 {
+			if next == 60 {
+				emit(T_SHL, 0, i)
+				return i + 2
+			}
+			return pick(i, 61, T_LE, T_LT)
+		}
+		case c == 62 {
+			return pick(i, 61, T_GE, T_GT)
+		}
+		case c == 38 {
+			return pick(i, 38, T_ANDS, T_AND)
+		}
+		case c == 124 {
+			return pick(i, 124, T_ORS, T_OR)
+		}
+		case c == 33 {
+			if next == 33 {
+				emit(T_BANGS, 0, i)
+				return i + 2
+			}
+			return pick(i, 61, T_NE, T_BANG)
+		}
+		case c == 63 {
+			if next == 46 {
+				emit(T_QDOT, 0, i)
+				return i + 2
+			}
+			return pick(i, 63, T_ELSE_NULL, T_QUEST)
+		}
+		case c == 94 {
+			emit(T_XOR, 0, i)
+		}
+		case c == 64 {
+			emit(T_AT, 0, i)
+		}
+		case c == 59 {
+			emit(T_SEMI, 0, i)
+		}
+		case _ {
+			error_at(i, "Unexpected character")
+		}
+	}
+	return i + 1
+}
+
+/** Turn the text from `from` on into tokens, ending with a `T_EOF`. **/
+pub func lex = (int from) {
+	text_at = text.address()
+	var i = from
+	begins_line = 1
+	open.cut(0)
+	while true {
+		const c = byte_at(i)
+		switch {
+			case c == 32 || c == 9 || c == 13 {
+				i += 1
+			}
+			case c == 10 {
+				begins_line = 1
+				i += 1
+			}
+			case (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 {
+				const at = i
+				var hash = 0x11C9DC5
+				var b = c
+				while is_word(b) {
+					hash = ((hash ^ b) * 16777619) & 0x7FFFFFFF
+					i += 1
+					b = byte_at(i)
+				}
+				emit(T_NAME, name_at(at, i - at, hash), at)
+			}
+			case c >= 48 && c <= 57 {
+				i = lex_number(i)
+			}
+			case c == 34 {
+				i = lex_string(i + 1, i, true)
+			}
+			case c == 39 {
+				i = lex_char(i)
+			}
+			case c == 47 && byte_at(i + 1) == 47 {
+				while byte_at(i) != 10 && byte_at(i) != 0; i += 1 {}
+			}
+			case c == 47 && byte_at(i + 1) == 42 {
+				i = skip_comment(i)
+			}
+			case c == 35 {
+				i = lex_hash(i)
+			}
+			case c == 0 {
+				break
+			}
+			case _ {
+				i = lex_symbol(c, i)
+			}
+		}
+	}
+	if open.length > 0 && open.top() >= 0 {
+		error_at(start_of(open.top()), "This bracket has no match")
+	}
+	begins_line = 1
+	emit(T_EOF, 0, i)
+}
+
+/** Read a file and add its text and tokens. Gives its first token. **/
+pub func add_file = (string path, out int) {
+	const from = text.length
+	file_paths.push(path.copy())
+	file_starts.push(from)
+	match File.read_all(path) {
+		case .ok(source) -> text.push_text(source)
+		case .fail(_) -> error_plain("Can't read \{path}")
+	}
+	text.push(10)
+	text.push(0)
+	const first = toks.length
+	lex(from)
+	return first
+}
+
+pub func file_of = (int at, out int) {
+	var lo = 0
+	var hi = file_starts.length
+	while lo + 1 < hi {
+		const mid = (lo + hi) / 2
+		if file_starts.at(mid) <= at {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}

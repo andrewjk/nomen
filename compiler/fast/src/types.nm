@@ -1,0 +1,978 @@
+import System
+
+// Types. Each is one number, the same wherever it is written.
+
+pub const TY_NONE = 0
+pub const TY_VOID = 1
+pub const TY_BOOL = 2
+pub const TY_CHAR = 3
+pub const TY_INT8 = 4
+pub const TY_INT16 = 5
+pub const TY_INT32 = 6
+pub const TY_INT = 7
+pub const TY_UINT8 = 8
+pub const TY_UINT16 = 9
+pub const TY_UINT32 = 10
+pub const TY_UINT = 11
+pub const TY_FLOAT32 = 12
+pub const TY_FLOAT = 13
+/** What `null` is, before it is some type's. **/
+pub const TY_NULL = 14
+/** What `panic()` is. **/
+pub const TY_NEVER = 15
+pub const TY_STRING = 16
+/** `view string`. **/
+pub const TY_TEXT = 17
+/** An array literal without items. **/
+pub const TY_EMPTY = 18
+const FIRST_MADE = 19
+
+// The kinds of the rest.
+/** `view T`: a = T. **/
+pub const TK_VIEW = 20
+pub const TK_NULLABLE = 21
+/** a = the declaration, b = the list of type arguments. **/
+pub const TK_STRUCT = 22
+pub const TK_ENUM = 23
+/** a = a list: what it returns, how, then each parameter's type and how. **/
+pub const TK_FUNC = 24
+pub const TK_PTR = 25
+/** `[A, B]`: b = the list. **/
+pub const TK_TUPLE = 26
+/** `[.a, .b(int)]`: a = the token. **/
+pub const TK_NAMED = 27
+/** Type parameter a of what is being worked out. **/
+pub const TK_PARAM = 28
+
+pub var ty_kind = Vec()
+pub var ty_a = Vec()
+pub var ty_b = Vec()
+/** -1 until known. **/
+var ty_size = Vec()
+var ty_align = Vec()
+var ty_owns = Vec()
+/** Its fields or cases, once laid out: where they start, and how many. **/
+pub var ty_first = Vec()
+pub var ty_count = Vec()
+var ty_slots = Vec()
+
+/** Lists of types: a count, then each. Equal lists are one. List 0 is empty. **/
+pub var lists = Vec()
+var list_starts = Vec()
+var list_slots = Vec()
+
+pub var f_name = Vec()
+pub var f_type = Vec()
+pub var f_offset = Vec()
+/** The declared field. **/
+pub var f_decl = Vec()
+
+/** The cases of enums: a name, a number and its fields. **/
+pub var c_name = Vec()
+pub var c_value = Vec()
+pub var c_first = Vec()
+pub var c_count = Vec()
+
+// Where names are looked up: a file, and what the type parameters around stand for.
+pub var cx_file = Vec()
+pub var cx_decl = Vec()
+pub var cx_list = Vec()
+pub var cx_func = Vec()
+pub var cx_func_list = Vec()
+pub var cx_self = Vec()
+/** The one in use. **/
+pub var cx = 0
+
+/** The token being read. **/
+pub var p = 0
+
+pub func add_context = (int file, int decl, int list, int func_, int func_list, int self_type, out int) {
+	cx_file.push(file)
+	cx_decl.push(decl)
+	cx_list.push(list)
+	cx_func.push(func_)
+	cx_func_list.push(func_list)
+	cx_self.push(self_type)
+	return cx_file.length - 1
+}
+
+func push_type = (int kind, int a, int b, out int) {
+	ty_kind.push(kind)
+	ty_a.push(a)
+	ty_b.push(b)
+	ty_size.push(-1)
+	ty_align.push(1)
+	ty_owns.push(-1)
+	ty_first.push(-1)
+	ty_count.push(0)
+	return ty_kind.length - 1
+}
+
+pub func init_types = () {
+	ty_slots.fill_to(1 << 16)
+	list_slots.fill_to(1 << 14)
+	list_starts.push(0)
+	lists.push(0)
+	var i = 0
+	while i <= FIRST_MADE; i += 1 {
+		const made = push_type(i, 0, 0)
+		const size = switch {
+			case i == TY_BOOL || i == TY_CHAR || i == TY_INT8 || i == TY_UINT8 -> 1
+			case i == TY_INT16 || i == TY_UINT16 -> 2
+			case i == TY_INT32 || i == TY_UINT32 || i == TY_FLOAT32 -> 4
+			case i == TY_INT || i == TY_UINT || i == TY_FLOAT || i == TY_NULL || i == TY_EMPTY -> 8
+			case i == TY_STRING || i == TY_TEXT -> 16
+			case _ -> 0
+		}
+		ty_size.set(i, size)
+		ty_align.set(i, if size > 8 -> 8 else -> (if size == 0 -> 1 else -> size))
+		ty_owns.set(i, if i == TY_STRING -> 1 else -> 0)
+	}
+	const zero = add_context(0, 0, 0, 0, 0, 0)
+	f_name.push(0)
+	f_type.push(0)
+	f_offset.push(0)
+	f_decl.push(0)
+}
+
+/** The type of a kind and its parts, made once. **/
+pub func type_of = (int kind, int a, int b, out int) {
+	var slot = ((kind * 31 + a) * 1000003 + b * 8191) & (ty_slots.length - 1)
+	while true {
+		const id = ty_slots.at(slot)
+		if id == 0 {
+			break
+		}
+		if ty_kind.at(id) == kind && ty_a.at(id) == a && ty_b.at(id) == b {
+			return id
+		}
+		slot = (slot + 1) & (ty_slots.length - 1)
+	}
+	const made = push_type(kind, a, b)
+	ty_slots.set(slot, made)
+	if ty_kind.length * 2 > ty_slots.length {
+		panic("too many types")
+	}
+	return made
+}
+
+/** The list of the last `count` types of `stack`, which it takes off. **/
+pub func list_of = (ref Vec stack, int count, out int) {
+	if count == 0 {
+		return 0
+	}
+	const from = stack.length - count
+	var hash = count
+	var i = 0
+	while i < count; i += 1 {
+		hash = (hash * 1000003 + stack.at(from + i)) & 0xFFFFFFFF
+	}
+	var slot = hash & (list_slots.length - 1)
+	while true {
+		const at = list_slots.at(slot)
+		if at == 0 {
+			break
+		}
+		if lists.at(at) == count {
+			var k = 0
+			while k < count && lists.at(at + 1 + k) == stack.at(from + k); k += 1 {}
+			if k == count {
+				stack.cut(from)
+				return at
+			}
+		}
+		slot = (slot + 1) & (list_slots.length - 1)
+	}
+	const made = lists.length
+	lists.push(count)
+	i = 0
+	while i < count; i += 1 {
+		lists.push(stack.at(from + i))
+	}
+	stack.cut(from)
+	list_slots.set(slot, made)
+	list_starts.push(made)
+	if list_starts.length * 2 > list_slots.length {
+		panic("too many type lists")
+	}
+	return made
+}
+
+var type_stack = Vec()
+
+pub func nullable = (int type_, out int) {
+	if type_ == TY_NONE || ty_kind.at(type_) == TK_NULLABLE {
+		return type_
+	}
+	return type_of(TK_NULLABLE, type_, 0)
+}
+
+pub inline func is_nullable = (int type_, out bool) => ty_kind.at(type_) == TK_NULLABLE
+
+/** `T` of a `T?`. **/
+pub func not_null = (int type_, out int) => if is_nullable(type_) -> ty_a.at(type_) else -> type_
+
+pub func is_struct_of = (int type_, int name, out bool) {
+	const kind = ty_kind.at(type_)
+	return (kind == TK_STRUCT || kind == TK_ENUM) && d_name.at(ty_a.at(type_)) == name && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
+}
+
+pub func is_box = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && ty_a.at(type_) == box_decl
+pub func is_array = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && ty_a.at(type_) == array_decl
+pub func is_result = (int type_, out bool) => ty_kind.at(type_) == TK_ENUM && (ty_a.at(type_) == result_decl || ty_a.at(type_) == unit_result_decl)
+
+/** Type argument `i`. **/
+pub func arg_of = (int type_, int i, out int) {
+	const list = ty_b.at(type_)
+	return if i < lists.at(list) -> lists.at(list + 1 + i) else -> TY_NONE
+}
+
+// Library types that the language itself makes.
+pub var box_decl = 0
+pub var array_decl = 0
+pub var result_decl = 0
+pub var unit_result_decl = 0
+
+pub func find_known = () {
+	box_decl = find_in(NS_SYSTEM, K_Box)
+	array_decl = find_in(NS_SYSTEM, K_Array)
+	result_decl = find_in(NS_SYSTEM, K_Result)
+	unit_result_decl = find_in(NS_SYSTEM, K_UnitResult)
+}
+
+pub func made_of = (int decl, int arg, out int) {
+	type_stack.push(arg)
+	const list = list_of(ref type_stack, 1)
+	return type_of(if d_kind.at(decl) == D_ENUM -> TK_ENUM else -> TK_STRUCT, decl, list)
+}
+
+pub func array_of = (int elem, out int) => made_of(array_decl, elem)
+
+pub func view_of = (int elem, out int) => if elem == TY_STRING -> TY_TEXT else -> type_of(TK_VIEW, elem, 0)
+
+pub inline func is_whole = (int type_, out bool) => type_ >= TY_CHAR && type_ <= TY_UINT
+pub inline func is_float = (int type_, out bool) => type_ == TY_FLOAT || type_ == TY_FLOAT32
+pub inline func is_signed = (int type_, out bool) => type_ >= TY_INT8 && type_ <= TY_INT
+pub inline func is_number = (int type_, out bool) => type_ >= TY_CHAR && type_ <= TY_FLOAT
+
+/** Whether values of a type are in one register, rather than in memory. **/
+pub func is_scalar = (int type_, out bool) {
+	if type_ < FIRST_MADE {
+		return type_ != TY_STRING && type_ != TY_TEXT
+	}
+	const kind = ty_kind.at(type_)
+	if kind == TK_PTR {
+		return true
+	}
+	if kind == TK_ENUM || kind == TK_NAMED {
+		return size_of(type_) <= 8 && !has_payload(type_)
+	}
+	return false
+}
+
+pub func has_payload = (int type_, out bool) {
+	lay_out(type_)
+	const from = ty_first.at(type_)
+	const end = from + ty_count.at(type_)
+	var i = from
+	while i < end; i += 1 {
+		if c_count.at(i) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func round_up = (int n, int to: to > 0, out int) => (n + to - 1) / to * to
+
+pub func size_of = (int type_, out int) {
+	const had = ty_size.at(type_)
+	if had >= 0 {
+		return had
+	}
+	const kind = ty_kind.at(type_)
+	switch {
+		case kind == TK_VIEW || kind == TK_FUNC {
+			ty_size.set(type_, 16)
+			ty_align.set(type_, 8)
+		}
+		case kind == TK_PTR {
+			ty_size.set(type_, 8)
+			ty_align.set(type_, 8)
+		}
+		case kind == TK_NULLABLE {
+			ty_size.set(type_, 8 + round_up(size_of(ty_a.at(type_)), 8))
+			ty_align.set(type_, 8)
+		}
+		case is_box(type_) {
+			ty_size.set(type_, 8)
+			ty_align.set(type_, 8)
+		}
+		case _ {
+			lay_out(type_)
+		}
+	}
+	return ty_size.at(type_)
+}
+
+pub func align_of = (int type_, out int: out > 0) {
+	const size = size_of(type_)
+	const align = ty_align.at(type_)
+	if align > 0 {
+		return align
+	}
+	return 1
+}
+
+/** Whether a struct has a `#destroy` of its own. **/
+pub func destroyer = (int type_, out int) {
+	if ty_kind.at(type_) != TK_STRUCT {
+		return 0
+	}
+	return find_in(TYPE_SCOPE + ty_a.at(type_), K_destroy)
+}
+
+/** Whether a value has something to free. **/
+pub func owns = (int type_, out bool) {
+	const had = ty_owns.at(type_)
+	if had >= 0 {
+		return had == 1
+	}
+	// (A type inside itself owns nothing by that alone.)
+	ty_owns.set(type_, 0)
+	const kind = ty_kind.at(type_)
+	var does = false
+	switch {
+		case kind == TK_NULLABLE {
+			does = owns(ty_a.at(type_))
+		}
+		case kind == TK_STRUCT && (is_box(type_) || destroyer(type_) != 0) {
+			does = true
+		}
+		case kind == TK_STRUCT || kind == TK_TUPLE {
+			lay_out(type_)
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end; i += 1 {
+				does = does || owns(f_type.at(i))
+			}
+		}
+		case kind == TK_ENUM || kind == TK_NAMED {
+			lay_out(type_)
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end; i += 1 {
+				var k = c_first.at(i)
+				const last = k + c_count.at(i)
+				while k < last; k += 1 {
+					does = does || owns(f_type.at(k))
+				}
+			}
+		}
+	}
+	ty_owns.set(type_, if does -> 1 else -> 0)
+	return does
+}
+
+/** A context inside a type's declaration. **/
+pub func type_context = (int type_, out int) {
+	const decl = ty_a.at(type_)
+	return add_context(d_file.at(decl), decl, ty_b.at(type_), 0, 0, type_)
+}
+
+/** Find a type's fields or cases, and where each is. **/
+pub func lay_out = (int type_) {
+	if ty_first.at(type_) >= 0 {
+		return
+	}
+	const kind = ty_kind.at(type_)
+	const was_cx = cx
+	const was_p = p
+	switch {
+		case kind == TK_STRUCT {
+			lay_out_struct(type_)
+		}
+		case kind == TK_ENUM {
+			lay_out_enum(type_)
+		}
+		case kind == TK_TUPLE {
+			const first = f_name.length
+			const list = ty_b.at(type_)
+			var i = 0
+			while i < lists.at(list); i += 1 {
+				f_name.push(0)
+				f_type.push(lists.at(list + 1 + i))
+				f_offset.push(0)
+				f_decl.push(0)
+			}
+			ty_first.set(type_, first)
+			ty_count.set(type_, lists.at(list))
+			place_fields(type_, 0)
+		}
+		case kind == TK_NAMED {
+			lay_out_named(type_)
+		}
+		case _ {
+			ty_first.set(type_, 0)
+		}
+	}
+	cx = was_cx
+	p = was_p
+}
+
+/** Give each field of a type its place, and the type its size. **/
+func place_fields = (int type_, int from) {
+	var at = from
+	var align = 1
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		const field = f_type.at(i)
+		const size = size_of(field)
+		const needs = align_of(field)
+		at = round_up(at, needs)
+		f_offset.set(i, at)
+		at += size
+		if needs > align {
+			align = needs
+		}
+	}
+	if destroyer(type_) != 0 {
+		// Whether there is a value here still to destroy.
+		ty_b_live.fill_to(type_ + 1)
+		ty_b_live.set(type_, at)
+		at += 1
+	}
+	ty_align.set(type_, align)
+	ty_size.set(type_, if align > 0 -> round_up(at, align) else -> at)
+}
+
+/** Where a type with a `#destroy` has its mark. **/
+pub var ty_b_live = Vec()
+
+func lay_out_struct = (int type_) {
+	const decl = ty_a.at(type_)
+	const count = d_count.at(decl)
+	const from = d_first.at(decl)
+	cx = type_context(type_)
+	const inner = cx
+	const first = f_name.length
+	var i = 0
+	while i < count; i += 1 {
+		f_name.push(fd_name.at(from + i))
+		f_type.push(0)
+		f_offset.push(0)
+		f_decl.push(from + i)
+	}
+	ty_first.set(type_, first)
+	ty_count.set(type_, count)
+	i = 0
+	while i < count; i += 1 {
+		var made = TY_NONE
+		if fd_type.at(from + i) >= 0 {
+			p = fd_type.at(from + i)
+			made = parse_type()
+		} else {
+			made = type_of_value(fd_value.at(from + i))
+		}
+		cx = inner
+		if (fd_flags.at(from + i) & DF_REF) != 0 {
+			made = type_of(TK_PTR, made, 0)
+		}
+		f_type.set(first + i, made)
+	}
+	place_fields(type_, 0)
+}
+
+func lay_out_enum = (int type_) {
+	const decl = ty_a.at(type_)
+	const count = d_count.at(decl)
+	const from = d_first.at(decl)
+	cx = type_context(type_)
+	const inner = cx
+	const first = c_name.length
+	var i = 0
+	while i < count; i += 1 {
+		c_name.push(fd_name.at(from + i))
+		c_value.push(if (d_flags.at(decl) & DF_BITSET) != 0 -> 1 << i else -> i)
+		c_first.push(0)
+		c_count.push(0)
+	}
+	ty_first.set(type_, first)
+	ty_count.set(type_, count)
+	i = 0
+	while i < count; i += 1 {
+		if fd_type.at(from + i) >= 0 {
+			cx = inner
+			lay_out_case(first + i, fd_type.at(from + i))
+		}
+	}
+	place_cases(type_, if (d_flags.at(decl) & DF_BITSET) != 0 -> 8 else -> 4)
+}
+
+/** The fields of one case, whose `(` is at `at`. **/
+func lay_out_case = (int case_, int at) {
+	const end = value_of(at)
+	p = at + 1
+	var count = 0
+	// (A field's type may lay out others, so its fields aren't added until all are known.)
+	while p < end {
+		if kind_of(p) == T_NAME && value_of(p) == K_mv {
+			p += 1
+		}
+		type_stack.push(parse_type())
+		var name = 0
+		if kind_of(p) == T_NAME {
+			name = value_of(p)
+			p += 1
+		}
+		type_stack.push(name)
+		count += 1
+		while p < end && kind_of(p) != T_COMMA {
+			p = skip_one(p)
+		}
+		p += 1
+	}
+	const base = type_stack.length - count * 2
+	c_first.set(case_, f_name.length)
+	c_count.set(case_, count)
+	var i = 0
+	while i < count; i += 1 {
+		f_type.push(type_stack.at(base + i * 2))
+		f_name.push(type_stack.at(base + i * 2 + 1))
+		f_offset.push(0)
+		f_decl.push(0)
+	}
+	type_stack.cut(base)
+}
+
+func place_cases = (int type_, int bare_size) {
+	var most = 0
+	var any = false
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		var at = 8
+		var k = c_first.at(i)
+		const last = k + c_count.at(i)
+		while k < last; k += 1 {
+			any = true
+			at = round_up(at, align_of(f_type.at(k)))
+			f_offset.set(k, at)
+			at += size_of(f_type.at(k))
+		}
+		if at > most {
+			most = at
+		}
+	}
+	ty_size.set(type_, if any -> round_up(most, 8) else -> bare_size)
+	ty_align.set(type_, if any -> 8 else -> bare_size)
+}
+
+func lay_out_named = (int type_) {
+	const first = c_name.length
+	const at = ty_a.at(type_)
+	const end = value_of(at)
+	cx = ty_b.at(type_)
+	const inner = cx
+	var i = at + 1
+	var count = 0
+	while i < end {
+		c_name.push(value_of(i + 1))
+		c_value.push(count)
+		c_first.push(if kind_of(i + 2) == T_LPAREN -> i + 2 else -> 0)
+		c_count.push(0)
+		count += 1
+		i = skip_one(i + 2)
+		if kind_of(i) == T_COMMA {
+			i += 1
+		}
+	}
+	ty_first.set(type_, first)
+	ty_count.set(type_, count)
+	i = 0
+	while i < count; i += 1 {
+		const params = c_first.at(first + i)
+		if params != 0 {
+			cx = inner
+			lay_out_case(first + i, params)
+		}
+	}
+	place_cases(type_, 4)
+}
+
+/** The field of a type called `name`, or 0. **/
+pub func find_field = (int type_, int name, out int) {
+	lay_out(type_)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		if f_name.at(i) == name {
+			return i
+		}
+	}
+	return 0
+}
+
+pub func find_case = (int type_, int name, out int) {
+	const kind = ty_kind.at(type_)
+	if kind != TK_ENUM && kind != TK_NAMED {
+		return -1
+	}
+	lay_out(type_)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		if c_name.at(i) == name {
+			return i
+		}
+	}
+	return -1
+}
+
+/** What a type parameter stands for here, or -1. **/
+pub func bound_type = (int name, out int) {
+	const func_ = cx_func.at(cx)
+	if func_ != 0 {
+		const from = d_params.at(func_)
+		var i = 0
+		while i < d_param_count.at(func_); i += 1 {
+			if param_names.at(from + i) == name {
+				const list = cx_func_list.at(cx)
+				return if i < lists.at(list) -> lists.at(list + 1 + i) else -> TY_NONE
+			}
+		}
+	}
+	const decl = cx_decl.at(cx)
+	if decl != 0 {
+		const from = d_params.at(decl)
+		var i = 0
+		while i < d_param_count.at(decl); i += 1 {
+			if param_names.at(from + i) == name {
+				const list = cx_list.at(cx)
+				return if i < lists.at(list) -> lists.at(list + 1 + i) else -> TY_NONE
+			}
+		}
+	}
+	return -1
+}
+
+func plain_type = (int name, out int) {
+	return switch {
+		case name < K_void || name > K_string -> TY_NONE
+		case name <= K_float -> name - K_void + TY_VOID
+		case name == K_int64 -> TY_INT
+		case name == K_uint64 -> TY_UINT
+		case name == K_float64 -> TY_FLOAT
+		case _ -> TY_STRING
+	}
+}
+
+/** The type a declaration makes with a list of arguments. **/
+pub func declared_type = (int decl, int list, out int) {
+	match d_kind.at(decl) {
+		case D_STRUCT {
+			const plain = if (d_flags.at(decl) & DF_LIBRARY) != 0 -> plain_type(d_name.at(decl)) else -> TY_NONE
+			return if plain != TY_NONE -> plain else -> type_of(TK_STRUCT, decl, list)
+		}
+		case D_ENUM {
+			return type_of(TK_ENUM, decl, list)
+		}
+		case D_TYPE {
+			const was_cx = cx
+			const was_p = p
+			cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+			p = d_tok.at(decl)
+			const made = parse_type()
+			cx = was_cx
+			p = was_p
+			return made
+		}
+		case D_TRAIT {
+			return type_of(TK_STRUCT, decl, list)
+		}
+		case _ {
+			return TY_NONE
+		}
+	}
+}
+
+/** Close a list of type arguments. **/
+func close_angle = () {
+	if kind_of(p) == T_GT {
+		p += 1
+	} else {
+		error_tok(p, "Expected '>'")
+	}
+}
+
+/** `<A, B>` at `p`, if any, as a list. **/
+pub func parse_type_args = (out int) {
+	if kind_of(p) != T_LT {
+		return 0
+	}
+	p += 1
+	const base = type_stack.length
+	type_stack.push(parse_type())
+	while kind_of(p) == T_COMMA {
+		p += 1
+		type_stack.push(parse_type())
+	}
+	close_angle()
+	return list_of(ref type_stack, type_stack.length - base)
+}
+
+/** `(A a, ref B, out R)` after `func`. **/
+func parse_func_type = (out int) {
+	const end = value_of(p)
+	const base = type_stack.length
+	type_stack.push(TY_VOID)
+	type_stack.push(0)
+	p += 1
+	while p < end {
+		var mode = 0
+		var is_out = false
+		if kind_of(p) == T_NAME && (value_of(p) == K_ref || value_of(p) == K_mv || value_of(p) == K_var) {
+			mode = if value_of(p) == K_ref -> 2 else -> (if value_of(p) == K_mv -> 1 else -> 0)
+			p += 1
+		}
+		if kind_of(p) == T_NAME && value_of(p) == K_out {
+			is_out = true
+			p += 1
+		}
+		const made = parse_type()
+		if is_out {
+			type_stack.set(base, made)
+			type_stack.set(base + 1, if mode == 2 -> 1 else -> 0)
+		} else {
+			type_stack.push(made)
+			type_stack.push(mode)
+		}
+		while p < end && kind_of(p) != T_COMMA {
+			p = skip_one(p)
+		}
+		p += 1
+	}
+	p = end + 1
+	return type_of(TK_FUNC, list_of(ref type_stack, type_stack.length - base), 0)
+}
+
+/** What went into a type before its `?`, `[]` and ` ! E`. **/
+func parse_type_name = (out int) {
+	const kind = kind_of(p)
+	if kind == T_LBRACK {
+		const at = p
+		p = value_of(p) + 1
+		const after = p
+		if kind_of(at + 1) == T_DOT {
+			return type_of(TK_NAMED, at, cx)
+		}
+		const base = type_stack.length
+		p = at + 1
+		while p < after - 1 {
+			type_stack.push(parse_type())
+			if kind_of(p) == T_COMMA {
+				p += 1
+			}
+		}
+		p = after
+		return type_of(TK_TUPLE, 0, list_of(ref type_stack, type_stack.length - base))
+	}
+	if kind == T_HASH && value_of(p) == K_self {
+		p += 1
+		return cx_self.at(cx)
+	}
+	if kind != T_NAME {
+		error_tok(p, "Expected a type")
+		p += 1
+		return TY_NONE
+	}
+	const at = p
+	const name = value_of(p)
+	p += 1
+	if name == K_view {
+		return view_of(parse_type_name())
+	}
+	if name == K_ptr && kind_of(p) == T_NAME {
+		return type_of(TK_PTR, parse_type_name(), 0)
+	}
+	if name == K_func && kind_of(p) == T_LPAREN {
+		return parse_func_type()
+	}
+	if name >= K_void && name <= K_string {
+		return plain_type(name)
+	}
+	const bound = bound_type(name)
+	if bound >= 0 {
+		return bound
+	}
+	var decl = 0
+	if kind_of(p) == T_PATH {
+		var ns = find_file_ns(cx_file.at(cx), name)
+		while ns >= 0 && kind_of(p) == T_PATH && kind_of(p + 2) == T_PATH {
+			ns = find_ns(ns, value_of(p + 1))
+			p += 2
+		}
+		if ns < 0 {
+			error_tok(at, "Unknown namespace")
+			p += 2
+			return TY_NONE
+		}
+		decl = find_in(ns, value_of(p + 1))
+		p += 2
+	} else {
+		decl = find_name(cx_file.at(cx), name)
+	}
+	const list = parse_type_args()
+	if decl == 0 || d_kind.at(decl) == D_FUNC || d_kind.at(decl) == D_GLOBAL {
+		error_tok(at, "Unknown type: \{name_text(name)}")
+		return TY_NONE
+	}
+	if lists.at(list) != d_param_count.at(decl) && d_kind.at(decl) != D_TYPE {
+		if list == 0 && cx_decl.at(cx) == decl {
+			// Its own name inside a generic type.
+			return cx_self.at(cx)
+		}
+		error_tok(at, "'\{name_text(name)}' needs \{d_param_count.at(decl)} type arguments")
+		return TY_NONE
+	}
+	return declared_type(decl, list)
+}
+
+pub func parse_type = (out int) {
+	var made = parse_type_name()
+	while true {
+		const kind = kind_of(p)
+		if kind == T_QUEST {
+			p += 1
+			made = nullable(made)
+			continue
+		}
+		if kind == T_LBRACK && !begins(p) {
+			// `T[]`, and `T[4]`, whose length only matters where it is made.
+			const end = value_of(p)
+			if end == p + 1 || kind_of(p + 1) == T_INT || kind_of(p + 1) == T_NAME {
+				p = end + 1
+				made = array_of(made)
+				continue
+			}
+		}
+		break
+	}
+	if kind_of(p) == T_BANG && kind_of(p + 1) == T_NAME || (kind_of(p) == T_BANG && kind_of(p + 1) == T_LBRACK) {
+		p += 1
+		const err = parse_error_type()
+		type_stack.push(made)
+		type_stack.push(err)
+		return type_of(TK_ENUM, result_decl, list_of(ref type_stack, 2))
+	}
+	return made
+}
+
+/** The error of `T ! E`. (Sets of several, `A | B`, aren't supported yet.) **/
+pub func parse_error_type = (out int) {
+	const at = p
+	const made = parse_type_name()
+	if kind_of(p) == T_OR || kind_of(p) == T_PLUS {
+		error_tok(at, "A set of several error types isn't supported yet")
+		while kind_of(p) == T_OR || kind_of(p) == T_PLUS {
+			p += 1
+			const more = parse_type_name()
+		}
+	}
+	return made
+}
+
+/** Whether `<` at `at` opens type arguments: gives the token after the `>`, or -1. **/
+pub func angle_end = (int at, out int) {
+	var i = at + 1
+	var depth = 1
+	while true {
+		const kind = kind_of(i)
+		match kind {
+			case T_LT {
+				depth += 1
+				i += 1
+			}
+			case T_GT {
+				depth -= 1
+				i += 1
+				if depth == 0 {
+					return i
+				}
+			}
+			case T_NAME, T_COMMA, T_QUEST, T_PATH {
+				i += 1
+			}
+			case T_LBRACK {
+				i = value_of(i) + 1
+			}
+			case T_LPAREN {
+				if kind_of(i - 1) != T_NAME || value_of(i - 1) != K_func {
+					return -1
+				}
+				i = value_of(i) + 1
+			}
+			case _ {
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
+pub func type_text = (int type_, out string) {
+	const kind = ty_kind.at(type_)
+	const a = ty_a.at(type_)
+	match kind {
+		case TY_NONE {
+			return "unknown"
+		}
+		case TY_NULL {
+			return "null"
+		}
+		case TY_NEVER {
+			return "nothing"
+		}
+		case TY_TEXT {
+			return "view string"
+		}
+		case TY_STRING {
+			return "string"
+		}
+		case TY_EMPTY {
+			return "[]"
+		}
+		case TK_VIEW {
+			return "view \{type_text(a)}"
+		}
+		case TK_NULLABLE {
+			return "\{type_text(a)}?"
+		}
+		case TK_PTR {
+			return "ptr \{type_text(a)}"
+		}
+		case TK_FUNC {
+			return "func"
+		}
+		case TK_NAMED {
+			return "[...]"
+		}
+		case TK_STRUCT, TK_ENUM, TK_TUPLE {
+			const name = if kind == TK_TUPLE -> "" else -> name_text(d_name.at(a))
+			const list = ty_b.at(type_)
+			if list == 0 {
+				return name.copy()
+			}
+			var made = "\{name}<"
+			var i = 0
+			while i < lists.at(list); i += 1 {
+				made = "\{made}\{if i > 0 -> ", " else -> ""}\{type_text(lists.at(list + 1 + i))}"
+			}
+			return "\{made}>"
+		}
+		case _ {
+			return name_text(type_ - TY_VOID + K_void)
+		}
+	}
+}

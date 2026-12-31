@@ -1,0 +1,32 @@
+import System
+
+pub func main = (Init init) {
+	const from = Time.now_ns()
+	library_folder = init.argv.at_or_panic(1).copy()
+	init_names()
+	init_decls()
+	init_types()
+	init_funcs()
+	load_program(init.argv.at_or_panic(2))
+	find_known()
+	init_check()
+	const loaded = Time.now_ns()
+	const main_ = inst_of(main_decl, 0, 0)
+	need(main_)
+	var i = 0
+	var nodes = 0
+	while i < queue.length; i += 1 {
+		const inst = queue.at(i)
+		if (d_flags.at(fi_decl.at(inst)) & DF_FOREIGN) != 0 {
+			continue
+		}
+		clear_nodes()
+		clear_locals()
+		mark += 1
+		const body = check_body(inst)
+		nodes += n_kind.length
+	}
+	const checked = Time.now_ns()
+	Console.write_line("\{toks.length} tokens, \{d_kind.length} declarations; \{queue.length} functions, \{nodes} nodes, \{ty_kind.length} types")
+	Console.write_line("read \{(loaded - from) / 1000} us, check \{(checked - loaded) / 1000} us, \{error_count} errors")
+}

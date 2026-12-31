@@ -1,0 +1,282 @@
+import System
+
+// Functions with what their type parameters stand for: what they take and return. Bodies wait in a queue.
+
+pub const BY_LOAN = 0
+pub const BY_MOVE = 1
+pub const BY_REF = 2
+pub const BY_REST = 3
+
+pub var fi_decl = Vec()
+/** The type it is a method of, or 0. **/
+pub var fi_owner = Vec()
+pub var fi_list = Vec()
+pub var fi_cx = Vec()
+pub var fi_params = Vec()
+pub var fi_count = Vec()
+pub var fi_result = Vec()
+/** Whether it lends its result (`ref out`). **/
+pub var fi_lends = Vec()
+/** Where its code starts, or -1. **/
+pub var fi_code = Vec()
+pub var fi_queued = Vec()
+/** The next with the same declaration. **/
+var fi_next = Vec()
+var d_insts = Vec()
+
+pub var p_name = Vec()
+pub var p_type = Vec()
+pub var p_how = Vec()
+/** The first token of its value if it isn't given, or -1. **/
+pub var p_value = Vec()
+
+/** Functions to compile. **/
+pub var queue = Vec()
+
+pub func init_funcs = () {
+	const zero = push_inst(0, 0, 0)
+}
+
+func push_inst = (int decl, int owner, int list, out int) {
+	fi_decl.push(decl)
+	fi_owner.push(owner)
+	fi_list.push(list)
+	fi_cx.push(0)
+	fi_params.push(p_name.length)
+	fi_count.push(0)
+	fi_result.push(TY_VOID)
+	fi_lends.push(0)
+	fi_code.push(-1)
+	fi_queued.push(0)
+	fi_next.push(0)
+	return fi_decl.length - 1
+}
+
+pub func is_static = (int decl, out bool) => (d_flags.at(decl) & DF_STATIC) != 0
+
+/** A function for an owner and type arguments. `list` is for the function's own type parameters. **/
+pub func inst_of = (int decl, int owner, int list, out int) {
+	if decl >= d_insts.length {
+		d_insts.fill_to(d_kind.length)
+	}
+	var had = d_insts.at(decl)
+	while had != 0 {
+		if fi_owner.at(had) == owner && fi_list.at(had) == list {
+			return had
+		}
+		had = fi_next.at(had)
+	}
+	const made = push_inst(decl, owner, list)
+	fi_next.set(made, d_insts.at(decl))
+	d_insts.set(decl, made)
+	read_signature(made)
+	return made
+}
+
+/** The type arguments a type gives a trait it has: `Enumerable<T>` of a `List<int>` gives `<int>`. **/
+func trait_list = (int owner, int trait_, out int) {
+	if ty_kind.at(owner) != TK_STRUCT && ty_kind.at(owner) != TK_ENUM {
+		return 0
+	}
+	const decl = ty_a.at(owner)
+	const from = d_traits.at(decl)
+	var i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		const tok = trait_toks.at(from + i)
+		if value_of(tok) == d_name.at(trait_) {
+			const was_cx = cx
+			const was_p = p
+			cx = type_context(owner)
+			p = tok + 1
+			const list = parse_type_args()
+			cx = was_cx
+			p = was_p
+			return list
+		}
+	}
+	return 0
+}
+
+func read_signature = (int made) {
+	const decl = fi_decl.at(made)
+	const owner = fi_owner.at(made)
+	const parent = d_parent.at(decl)
+	const was_cx = cx
+	const was_p = p
+	var list = 0
+	if parent != 0 {
+		list = if d_kind.at(parent) == D_TRAIT -> trait_list(owner, parent) else -> ty_b.at(owner)
+	}
+	cx = add_context(d_file.at(decl), parent, list, if d_param_count.at(decl) > 0 -> decl else -> 0, fi_list.at(made), owner)
+	const inner = cx
+	fi_cx.set(made, cx)
+	const at = d_tok.at(decl)
+	const end = value_of(at)
+	// (Reading a type can read other signatures: these parameters go in together, at the end.)
+	const base = sig.length
+	p = at + 1
+	while p < end {
+		cx = inner
+		read_parameter(made, end, owner)
+		while p < end && kind_of(p) != T_COMMA {
+			p = skip_one(p)
+		}
+		p += 1
+	}
+	fi_params.set(made, p_name.length)
+	fi_count.set(made, (sig.length - base) / 4)
+	var i = base
+	while i < sig.length; i += 4 {
+		p_name.push(sig.at(i))
+		p_type.push(sig.at(i + 1))
+		p_how.push(sig.at(i + 2))
+		p_value.push(sig.at(i + 3))
+	}
+	sig.cut(base)
+	cx = was_cx
+	p = was_p
+}
+
+var sig = Vec()
+
+func read_parameter = (int made, int end, int owner) {
+	var how = BY_LOAN
+	if kind_of(p) == T_NAME && (value_of(p) == K_ref || value_of(p) == K_mv || value_of(p) == K_var) && kind_of(p + 1) != T_COMMA {
+		how = if value_of(p) == K_ref -> BY_REF else -> (if value_of(p) == K_mv -> BY_MOVE else -> BY_LOAN)
+		p += 1
+	}
+	if kind_of(p) == T_NAME && value_of(p) == K_out {
+		p += 1
+		if kind_of(p) == T_COLON {
+			return
+		}
+		if kind_of(p) == T_BANG {
+			p += 1
+			sig_type = parse_error_type()
+			fi_result.set(made, made_of(unit_result_decl, sig_type))
+			return
+		}
+		sig_type = parse_type()
+		fi_result.set(made, sig_type)
+		fi_lends.set(made, if how == BY_REF -> 1 else -> 0)
+		return
+	}
+	if kind_of(p) == T_NAME && value_of(p) == K_self {
+		p += 1
+		if (d_flags.at(fi_decl.at(made)) & DF_FINAL) != 0 {
+			how = BY_MOVE
+		}
+		sig.push(K_self)
+		sig.push(owner)
+		sig.push(how)
+		sig.push(-1)
+		return
+	}
+	if kind_of(p) == T_DOTS {
+		how = BY_REST
+		p += 1
+	}
+	const at = p
+	var type_ = TY_NONE
+	var value = -1
+	if kind_of(p) == T_NAME && (kind_of(p + 1) == T_SET || kind_of(p + 1) == T_COLON || kind_of(p + 1) == T_COMMA || p + 1 == end) {
+		// Only a name: its type is its value's.
+	} else {
+		type_ = parse_type()
+	}
+	const name = if kind_of(p) == T_NAME -> value_of(p) else -> 0
+	p += 1
+	while p < end && kind_of(p) != T_COMMA && kind_of(p) != T_SET {
+		p = skip_one(p)
+	}
+	if kind_of(p) == T_SET && p < end {
+		value = p + 1
+		if type_ == TY_NONE {
+			const from = p
+			type_ = type_of_value(value)
+			p = from + 1
+		}
+	}
+	if how == BY_REST {
+		type_ = array_of(type_)
+	}
+	if type_ == TY_NONE && value < 0 {
+		error_tok(at, "This parameter needs a type")
+	}
+	sig.push(name)
+	sig.push(type_)
+	sig.push(how)
+	sig.push(value)
+}
+
+var sig_type = 0
+
+/** Compile a function, if nothing asked for it before. **/
+pub func need = (int inst) {
+	if fi_queued.at(inst) == 0 {
+		fi_queued.set(inst, 1)
+		queue.push(inst)
+	}
+}
+
+pub func inst_name = (int inst, out string) {
+	const decl = fi_decl.at(inst)
+	const owner = fi_owner.at(inst)
+	const name = name_text(d_name.at(decl))
+	return if owner != 0 -> "\{type_text(owner)}.\{name}" else -> name.copy()
+}
+
+/** A primitive's or library type's declaration, where its methods are. **/
+pub func methods_decl = (int type_, out int) {
+	if type_ == TY_STRING || type_ == TY_TEXT {
+		return find_in(NS_SYSTEM, K_string)
+	}
+	if type_ < TY_NULL {
+		return find_in(NS_SYSTEM, type_ - TY_VOID + K_void)
+	}
+	const kind = ty_kind.at(type_)
+	if kind == TK_VIEW {
+		return array_decl
+	}
+	if kind == TK_STRUCT || kind == TK_ENUM {
+		return ty_a.at(type_)
+	}
+	return 0
+}
+
+/** The type whose methods a type has. (A view has an array's.) **/
+pub func method_owner = (int type_, out int) {
+	if ty_kind.at(type_) == TK_VIEW {
+		return array_of(ty_a.at(type_))
+	}
+	return if type_ == TY_TEXT -> TY_STRING else -> type_
+}
+
+/** A type's method called `name`: its own, or one its traits give it. **/
+pub func find_method = (int type_, int name, out int) {
+	const decl = methods_decl(type_)
+	if decl == 0 {
+		return 0
+	}
+	const own = find_in(TYPE_SCOPE + decl, name)
+	if own != 0 {
+		return own
+	}
+	const from = d_traits.at(decl)
+	var i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		const trait_ = find_name(d_file.at(decl), value_of(trait_toks.at(from + i)))
+		if trait_ != 0 {
+			const given = find_in(TYPE_SCOPE + trait_, name)
+			if given != 0 && has_body(given) {
+				return given
+			}
+		}
+	}
+	return 0
+}
+
+func has_body = (int decl, out bool) {
+	const after = value_of(d_tok.at(decl)) + 1
+	return kind_of(after) == T_LBRACE || kind_of(after) == T_FAT
+}

@@ -1,0 +1,1103 @@
+import System
+
+// Reads one function's body into nodes. The nodes are in a few arrays that are emptied for the next one.
+
+pub const N_INT = 1
+pub const N_FLOAT = 2
+pub const N_CHAR = 3
+pub const N_BOOL = 4
+pub const N_NULL = 5
+/** A string without interpolation: its token. **/
+pub const N_STR = 6
+/** a = the first part. **/
+pub const N_INTERP = 7
+/** Text (a = -1), or a value (a) and its format's token (b, or -1). **/
+pub const N_PART = 8
+/** a = the name, b = a namespace (or -1), c = a list of type arguments. **/
+pub const N_NAME = 9
+/** `.name`: a = the name. **/
+pub const N_DOT_CASE = 10
+/** a = what is called, b = the first N_ARG. **/
+pub const N_CALL = 11
+/** a = the value, b = its name or 0, c = 1 for `mv` and 2 for `ref`. **/
+pub const N_ARG = 12
+/** a = the object, b = the name, c = a list of type arguments. **/
+pub const N_FIELD = 13
+/** `a?.b`. **/
+pub const N_NULL_FIELD = 14
+pub const N_INDEX = 15
+pub const N_NOT = 16
+pub const N_NEG = 17
+/** a and b, and in n_x the operator's token. **/
+pub const N_BINARY = 18
+pub const N_AND = 19
+pub const N_OR = 20
+/** `a ?? b` and `a !! b`. **/
+pub const N_ELSE = 21
+pub const N_ELSE_ERR = 22
+/** `a!`. **/
+pub const N_TRY = 23
+/** a as the type c. **/
+pub const N_CAST = 24
+/** `a..b`. **/
+pub const N_RANGE = 25
+/** a = the first item. **/
+pub const N_ARRAY = 26
+/** `[x = 1]`: a = the first N_ARG, b = the base or -1. **/
+pub const N_ANON = 27
+/** a = the first N_PARAM, b = the body, c = the type it returns (0 to infer). **/
+pub const N_LAMBDA = 28
+/** a = the name, c = the type (0 to infer), n_x = how. **/
+pub const N_PARAM = 29
+pub const N_MV = 30
+/** a = the condition, b, c = the other arm or -1. **/
+pub const N_IF = 31
+/** a = the first N_CASE. **/
+pub const N_SWITCH = 32
+/** a = the condition or -1, b = the body. For a match: a = the first pattern, b = the body, c = the guard or -1. **/
+pub const N_CASE = 33
+/** a = the subject, b = the first case. **/
+pub const N_MATCH = 34
+pub const N_P_ANY = 35
+/** `.name(…)`: a = the name, b = the first pattern inside or -1. **/
+pub const N_P_CASE = 36
+/** a = a value. **/
+pub const N_P_VALUE = 37
+/** a to b, and in n_x whether b is in it. **/
+pub const N_P_RANGE = 38
+/** `[x = 0, y]`: a = the first; each is an N_P_FIELD: a = the name, b = a value or -1. **/
+pub const N_P_STRUCT = 39
+pub const N_P_FIELD = 40
+/** a = the first statement or -1; n_x = 1 if it isn't a scope of its own. **/
+pub const N_BLOCK = 41
+/** a = the value or -1, b = the name, c = the type or 0, n_x = the word before it. **/
+pub const N_DECL = 42
+/** `var [a, b] = c`: a = the first name (an N_PARAM), b = the value. **/
+pub const N_UNPACK = 43
+/** a = b; n_x = the operator, or 0. **/
+pub const N_ASSIGN = 44
+pub const N_RETURN = 45
+pub const N_BREAK = 46
+pub const N_CONTINUE = 47
+/** a = the condition, b = the body, c = what follows each turn, or -1. **/
+pub const N_WHILE = 48
+/** a = the first name (an N_PARAM), b = what it goes over, c = the body. **/
+pub const N_FOR = 49
+pub const N_PANIC = 50
+pub const N_LET = 51
+pub const N_RAW = 52
+/** a = the lock, b = the name or 0, c = the body. **/
+pub const N_WITH = 53
+/** Made by the checker: a, as something it isn't quite yet; n_x says how. **/
+pub const N_AS = 54
+/** Made by the checker: a value read in another context (b). **/
+pub const N_IN = 55
+/** `a swap b`: the value of a, which gets b. **/
+pub const N_SWAP = 56
+pub const N_ASYNC = 57
+
+pub var n_kind = Vec()
+pub var n_tok = Vec()
+pub var n_a = Vec()
+pub var n_b = Vec()
+pub var n_c = Vec()
+/** The next in a list, or -1. **/
+pub var n_next = Vec()
+pub var n_type = Vec()
+pub var n_x = Vec()
+pub var n_d = Vec()
+pub var n_v = Wide()
+
+/** For each name, the last function in which its variable had to be in memory. **/
+pub var name_marks = Vec()
+pub var mark = 0
+var lambda_depth = 0
+
+pub func clear_nodes = () {
+	n_kind.cut(0)
+	n_tok.cut(0)
+	n_a.cut(0)
+	n_b.cut(0)
+	n_c.cut(0)
+	n_next.cut(0)
+	n_type.cut(0)
+	n_x.cut(0)
+	n_d.cut(0)
+	n_v.cut(0)
+}
+
+pub func node = (int kind, int tok, int a, int b, int c, out int) {
+	n_kind.push(kind)
+	n_tok.push(tok)
+	n_a.push(a)
+	n_b.push(b)
+	n_c.push(c)
+	n_next.push(-1)
+	n_type.push(0)
+	n_x.push(0)
+	n_d.push(0)
+	n_v.push(0)
+	return n_kind.length - 1
+}
+
+func note_in_memory = (int name) {
+	if name >= name_marks.length {
+		name_marks.fill_to(name + 1024)
+	}
+	name_marks.set(name, mark)
+}
+
+pub func is_in_memory = (int name, out bool) => name < name_marks.length && name_marks.at(name) == mark
+
+inline func at_kind = (int kind, out bool) => kind_of(p) == kind
+
+/** Whether the token here is this word. **/
+pub inline func at_word = (int name, out bool) => toks.at(p) == (T_NAME | (name << 6))
+
+func expect = (int kind, string what) {
+	if kind_of(p) == kind {
+		p += 1
+		return
+	}
+	error_tok(p, "Expected \{what}")
+}
+
+func parse_name = (out int) {
+	if at_kind(T_NAME) {
+		p += 1
+		return value_of(p - 1)
+	}
+	error_tok(p, "Expected a name")
+	p += 1
+	return 0
+}
+
+/** How tightly an operator binds, or -1 for none. `>` twice in a row is a shift. **/
+func precedence = (int kind, out int) {
+	return match kind {
+		case T_STAR, T_SLASH, T_PERCENT -> 12
+		case T_PLUS, T_MINUS -> 11
+		case T_SHL -> 10
+		case T_AND -> 9
+		case T_XOR -> 8
+		case T_OR -> 7
+		case T_LT, T_LE, T_GT, T_GE -> if is_shift() -> 10 else -> 6
+		case T_EQ, T_NE -> 5
+		case T_ANDS -> 4
+		case T_ORS -> 3
+		case T_ELSE_NULL, T_BANGS -> 2
+		case T_RANGE -> 1
+		case _ -> -1
+	}
+}
+
+func is_shift = (out bool) {
+	return kind_of(p) == T_GT && kind_of(p + 1) == T_GT && start_of(p + 1) == start_of(p) + 1
+}
+
+/** The operator that shifts right. **/
+pub const T_SHR = 60
+
+/** `a swap b`: a, with b put in its place. **/
+func parse_swap = (out int) {
+	const at = p
+	const left = parse_binary(1)
+	if at_word(K_swap) {
+		p += 1
+		return node(N_SWAP, at, if n_kind.at(left) == N_MV -> n_a.at(left) else -> left, parse_binary(1), 0)
+	}
+	return left
+}
+
+pub func parse_expression = (out int) {
+	const at = p
+	const left = parse_swap()
+	const kind = kind_of(p)
+	if kind == T_SET || (kind >= T_ADD_SET && kind <= T_MOD_SET) {
+		p += 1
+		const right = parse_swap()
+		const made = node(N_ASSIGN, at, left, right, 0)
+		n_x.set(made, if kind == T_SET -> 0 else -> kind - T_ADD_SET + T_PLUS)
+		return made
+	}
+	return left
+}
+
+pub func parse_binary = (int least, out int) {
+	var left = parse_unary()
+	while true {
+		var kind = kind_of(p)
+		const binds = precedence(kind)
+		if binds < least {
+			return left
+		}
+		const at = p
+		if binds == 10 && kind == T_GT {
+			kind = T_SHR
+			p += 1
+		}
+		p += 1
+		switch {
+			case kind == T_ELSE_NULL || kind == T_BANGS {
+				// (`a ?? b ?? c` groups to the right.)
+				const right = if is_exit() -> parse_exit() else -> parse_binary(binds)
+				left = node(if kind == T_ELSE_NULL -> N_ELSE else -> N_ELSE_ERR, at, left, right, 0)
+			}
+			case kind == T_ANDS || kind == T_ORS {
+				left = node(if kind == T_ANDS -> N_AND else -> N_OR, at, left, parse_binary(binds + 1), 0)
+			}
+			case kind == T_RANGE {
+				left = node(N_RANGE, at, left, parse_binary(binds + 1), 0)
+			}
+			case _ {
+				left = node(N_BINARY, at, left, parse_binary(binds + 1), 0)
+				n_x.set(left, kind)
+			}
+		}
+	}
+	return left
+}
+
+func is_exit = (out bool) {
+	return at_word(K_return) || at_word(K_break) || at_word(K_continue) || at_word(K_panic) || at_word(K_todo)
+}
+
+/** `return x`, `break`, `continue` or `panic("…")`. **/
+func parse_exit = (out int) {
+	const at = p
+	const word = value_of(p)
+	p += 1
+	match word {
+		case K_return {
+			const kind = kind_of(p)
+			const ends = begins(p) || kind == T_RBRACE || kind == T_SEMI || kind == T_RPAREN || kind == T_EOF || kind == T_COMMA
+			return node(N_RETURN, at, if ends -> -1 else -> parse_expression(), 0, 0)
+		}
+		case K_break {
+			return node(N_BREAK, at, 0, 0, 0)
+		}
+		case K_continue {
+			return node(N_CONTINUE, at, 0, 0, 0)
+		}
+		case _ {
+			expect(T_LPAREN, "'('")
+			const what = if at_kind(T_RPAREN) -> -1 else -> parse_expression()
+			expect(T_RPAREN, "')'")
+			return node(N_PANIC, at, what, 0, 0)
+		}
+	}
+}
+
+func parse_unary = (out int) {
+	const kind = kind_of(p)
+	const at = p
+	if kind == T_MINUS {
+		p += 1
+		if (at_kind(T_INT) || at_kind(T_FLOAT)) && kind_of(p + 1) != T_DOT {
+			const is_int = at_kind(T_INT)
+			const made = node(if is_int -> N_INT else -> N_FLOAT, at, 0, 0, 0)
+			const value = consts.at(value_of(p))
+			n_v.set(made, if is_int -> 0 - value else -> value ^ (1 << 63))
+			p += 1
+			return parse_casts(made)
+		}
+		return parse_casts(node(N_NEG, at, parse_postfix(parse_primary()), 0, 0))
+	}
+	if kind == T_BANG {
+		p += 1
+		if at_kind(T_BANG) {
+			return node(N_NOT, at, parse_unary(), 0, 0)
+		}
+		return parse_casts(node(N_NOT, at, parse_postfix(parse_primary()), 0, 0))
+	}
+	if at_word(K_mv) {
+		p += 1
+		const inner = parse_postfix(parse_primary())
+		return node(N_MV, at, inner, 0, 0)
+	}
+	return parse_casts(parse_postfix(parse_primary()))
+}
+
+func parse_casts = (int from, out int) {
+	var left = from
+	while at_word(K_as) {
+		const at = p
+		p += 1
+		left = node(N_CAST, at, left, 0, parse_type())
+		left = parse_postfix(left)
+	}
+	return left
+}
+
+func parse_args = (out int) {
+	const end = value_of(p)
+	p += 1
+	var first = -1
+	var last = -1
+	while p < end {
+		const at = p
+		var name = 0
+		var mode = 0
+		if at_kind(T_NAME) && kind_of(p + 1) == T_SET {
+			name = value_of(p)
+			p += 2
+		}
+		if at_word(K_ref) {
+			mode = 2
+			p += 1
+			if at_kind(T_NAME) {
+				note_in_memory(value_of(p))
+			}
+		}
+		if at_word(K_mv) {
+			mode = 1
+			p += 1
+		}
+		const value = parse_expression()
+		const arg = node(N_ARG, at, value, name, mode)
+		if last < 0 {
+			first = arg
+		} else {
+			n_next.set(last, arg)
+		}
+		last = arg
+		if p < end {
+			expect(T_COMMA, "',' or ')'")
+			if p == at {
+				p += 1
+			}
+		}
+	}
+	p = end + 1
+	return first
+}
+
+func parse_postfix = (int from, out int) {
+	var left = from
+	while true {
+		const at = p
+		match kind_of(p) {
+			case T_DOT {
+				p += 1
+				const is_hash = at_kind(T_HASH)
+				const name = if is_hash -> value_of(p) else -> parse_name()
+				if is_hash {
+					p += 1
+				}
+				var list = 0
+				if at_kind(T_LT) && !begins(p) {
+					const end = angle_end(p)
+					if end >= 0 && kind_of(end) == T_LPAREN {
+						list = parse_type_args()
+					}
+				}
+				left = node(N_FIELD, at, left, name, list)
+			}
+			case T_QDOT {
+				p += 1
+				left = node(N_NULL_FIELD, at, left, parse_name(), 0)
+			}
+			case T_LPAREN {
+				if begins(p) {
+					return left
+				}
+				left = node(N_CALL, at, left, parse_args(), 0)
+			}
+			case T_LBRACK {
+				if begins(p) {
+					return left
+				}
+				const end = value_of(p)
+				p += 1
+				left = node(N_INDEX, at, left, parse_expression(), 0)
+				p = end + 1
+			}
+			case T_BANG {
+				if begins(p) {
+					return left
+				}
+				p += 1
+				left = node(N_TRY, at, left, 0, 0)
+			}
+			case _ {
+				return left
+			}
+		}
+	}
+	return left
+}
+
+func parse_primary = (out int) {
+	const at = p
+	const kind = kind_of(p)
+	match kind {
+		case T_INT, T_FLOAT {
+			p += 1
+			const made = node(if kind == T_INT -> N_INT else -> N_FLOAT, at, 0, 0, 0)
+			n_v.set(made, consts.at(value_of(at)))
+			return made
+		}
+		case T_CHAR {
+			p += 1
+			const made = node(N_CHAR, at, 0, 0, 0)
+			n_v.set(made, value_of(at))
+			return made
+		}
+		case T_STR {
+			p += 1
+			return node(N_STR, at, 0, 0, 0)
+		}
+		case T_HEAD {
+			return parse_interpolation()
+		}
+		case T_LPAREN {
+			const end = value_of(p)
+			if kind_of(end + 1) == T_FAT {
+				return parse_lambda()
+			}
+			p += 1
+			const inner = parse_expression()
+			if p != end {
+				error_tok(p, "Expected ')'")
+			}
+			p = end + 1
+			return inner
+		}
+		case T_LBRACK {
+			return parse_array()
+		}
+		case T_DOT {
+			p += 1
+			return node(N_DOT_CASE, at, parse_name(), 0, 0)
+		}
+		case T_NAME {
+			return parse_word()
+		}
+		case T_HASH {
+			p += 1
+			if value_of(at) == K_self {
+				const made = node(N_NAME, at, K_self, -2, 0)
+				return made
+			}
+			error_tok(at, "'#\{name_text(value_of(at))}' isn't supported here yet")
+			return node(N_NULL, at, 0, 0, 0)
+		}
+		case _ {
+			error_tok(p, "Expected a value")
+			p += 1
+			return node(N_NULL, at, 0, 0, 0)
+		}
+	}
+}
+
+func parse_word = (out int) {
+	const at = p
+	const name = value_of(p)
+	match name {
+		case K_true, K_false {
+			p += 1
+			const made = node(N_BOOL, at, 0, 0, 0)
+			n_v.set(made, if name == K_true -> 1 else -> 0)
+			return made
+		}
+		case K_null {
+			p += 1
+			return node(N_NULL, at, 0, 0, 0)
+		}
+		case K_if {
+			return parse_if()
+		}
+		case K_switch {
+			return parse_switch()
+		}
+		case K_match {
+			return parse_match()
+		}
+		case K_func {
+			if kind_of(p + 1) == T_LPAREN {
+				p += 1
+				return parse_lambda()
+			}
+		}
+		case K_return, K_break, K_continue, K_panic, K_todo {
+			return parse_exit()
+		}
+		case K_async {
+			error_tok(p, "'async' isn't supported yet")
+			p += 1
+			if at_kind(T_LPAREN) {
+				p = value_of(p) + 1
+			}
+			return node(N_ASYNC, at, parse_block(), 0, 0)
+		}
+	}
+	if name <= K_LAST && name != K_self && name != K_error {
+		error_tok(p, "Expected a value")
+	}
+	p += 1
+	if lambda_depth > 0 {
+		note_in_memory(name)
+	}
+	var found = name
+	var ns = -1
+	if at_kind(T_PATH) {
+		ns = find_file_ns(cx_file.at(cx), name)
+		while ns >= 0 && at_kind(T_PATH) && kind_of(p + 2) == T_PATH {
+			ns = find_ns(ns, value_of(p + 1))
+			p += 2
+		}
+		if ns < 0 {
+			error_tok(at, "Unknown namespace")
+			ns = 0
+		}
+		found = value_of(p + 1)
+		p += 2
+	}
+	var list = 0
+	if at_kind(T_LT) && is_capital(found) || (at_kind(T_LT) && !begins(p)) {
+		const end = angle_end(p)
+		if end >= 0 && (kind_of(end) == T_LPAREN || kind_of(end) == T_DOT || (is_capital(found) && (kind_of(end) == T_RPAREN || kind_of(end) == T_COMMA))) {
+			list = parse_type_args()
+		}
+	}
+	return node(N_NAME, at, found, ns, list)
+}
+
+func parse_interpolation = (out int) {
+	const at = p
+	var last = node(N_PART, p, -1, 0, 0)
+	const first = last
+	while true {
+		p += 1
+		const part_at = p
+		const value = parse_expression()
+		var spec = -1
+		if at_kind(T_SPEC) {
+			spec = p
+			p += 1
+		}
+		const part = node(N_PART, part_at, value, spec, 0)
+		n_next.set(last, part)
+		if !at_kind(T_MID) && !at_kind(T_TAIL) {
+			error_tok(p, "Expected '}'")
+			while !at_kind(T_MID) && !at_kind(T_TAIL) && !at_kind(T_EOF); p += 1 {}
+		}
+		last = node(N_PART, p, -1, 0, 0)
+		n_next.set(part, last)
+		if !at_kind(T_MID) {
+			break
+		}
+	}
+	p += 1
+	return node(N_INTERP, at, first, 0, 0)
+}
+
+func parse_array = (out int) {
+	const at = p
+	const end = value_of(p)
+	p += 1
+	if at_kind(T_RANGE) || (at_kind(T_NAME) && kind_of(p + 1) == T_SET) {
+		var base = -1
+		if at_kind(T_RANGE) {
+			p += 1
+			base = parse_expression()
+			if at_kind(T_COMMA) {
+				p += 1
+			}
+		}
+		var first = -1
+		var last = -1
+		while p < end {
+			const field_at = p
+			const name = parse_name()
+			expect(T_SET, "'='")
+			const field = node(N_ARG, field_at, parse_expression(), name, 0)
+			if last < 0 {
+				first = field
+			} else {
+				n_next.set(last, field)
+			}
+			last = field
+			if p < end {
+				expect(T_COMMA, "',' or ']'")
+			}
+		}
+		p = end + 1
+		return node(N_ANON, at, first, base, 0)
+	}
+	var first = -1
+	var last = -1
+	while p < end {
+		const from = p
+		const item = node(N_ARG, p, parse_expression(), 0, 0)
+		if last < 0 {
+			first = item
+		} else {
+			n_next.set(last, item)
+		}
+		last = item
+		if p < end {
+			expect(T_COMMA, "',' or ']'")
+			if p == from {
+				p += 1
+			}
+		}
+	}
+	p = end + 1
+	return node(N_ARRAY, at, first, 0, 0)
+}
+
+func parse_lambda = (out int) {
+	const at = p
+	const end = value_of(p)
+	p += 1
+	var first = -1
+	var last = -1
+	var result = 0
+	var mode = 0
+	lambda_depth += 1
+	while p < end {
+		const param_at = p
+		var how = 0
+		if at_word(K_ref) || at_word(K_mv) || at_word(K_var) {
+			how = if at_word(K_ref) -> 2 else -> (if at_word(K_mv) -> 1 else -> 0)
+			p += 1
+		}
+		if at_word(K_out) {
+			p += 1
+			result = parse_type()
+			mode = if how == 2 -> 1 else -> 0
+		} else {
+			var type_ = 0
+			if !(at_kind(T_NAME) && (kind_of(p + 1) == T_COMMA || p + 1 == end)) {
+				type_ = parse_type()
+			}
+			const param = node(N_PARAM, param_at, parse_name(), 0, type_)
+			n_x.set(param, how)
+			if last < 0 {
+				first = param
+			} else {
+				n_next.set(last, param)
+			}
+			last = param
+		}
+		while p < end && !at_kind(T_COMMA) {
+			p = skip_one(p)
+		}
+		p += 1
+	}
+	p = end + 1
+	var body = -1
+	if at_kind(T_FAT) {
+		p += 1
+		body = parse_expression()
+	} else {
+		body = parse_block()
+	}
+	lambda_depth -= 1
+	const made = node(N_LAMBDA, at, first, body, result)
+	n_x.set(made, mode)
+	return made
+}
+
+/** What follows `->`. **/
+func parse_arm = (out int) {
+	expect(T_ARROW, "'->' or '{'")
+	return if is_exit() -> parse_exit() else -> parse_expression()
+}
+
+func parse_body = (out int) => if at_kind(T_LBRACE) -> parse_block() else -> parse_arm()
+
+func parse_if = (out int) {
+	const at = p
+	p += 1
+	const condition = parse_expression()
+	const then = parse_body()
+	var other = -1
+	if at_word(K_else) {
+		p += 1
+		if at_word(K_if) {
+			error_tok(p, "Use a 'switch' instead of 'else if'")
+		}
+		other = parse_body()
+	}
+	return node(N_IF, at, condition, then, other)
+}
+
+func parse_switch = (out int) {
+	const at = p
+	p += 1
+	const end = value_of(p)
+	expect(T_LBRACE, "'{'")
+	var first = -1
+	var last = -1
+	while p < end && at_word(K_case) {
+		const case_at = p
+		p += 1
+		var condition = -1
+		if at_word(K_underscore) {
+			p += 1
+		} else {
+			condition = parse_expression()
+		}
+		const made = node(N_CASE, case_at, condition, parse_body(), -1)
+		if last < 0 {
+			first = made
+		} else {
+			n_next.set(last, made)
+		}
+		last = made
+		if at_kind(T_COMMA) {
+			p += 1
+		}
+	}
+	if p != end {
+		error_tok(p, "Expected 'case' or '}'")
+	}
+	p = end + 1
+	return node(N_SWITCH, at, first, 0, 0)
+}
+
+func parse_pattern = (out int) {
+	const at = p
+	if at_word(K_underscore) {
+		p += 1
+		return node(N_P_ANY, at, 0, 0, 0)
+	}
+	if at_kind(T_DOT) {
+		p += 1
+		const name = parse_name()
+		var first = -1
+		if at_kind(T_LPAREN) {
+			const end = value_of(p)
+			p += 1
+			var last = -1
+			while p < end {
+				const inner = parse_pattern()
+				if last < 0 {
+					first = inner
+				} else {
+					n_next.set(last, inner)
+				}
+				last = inner
+				if p < end {
+					expect(T_COMMA, "',' or ')'")
+				}
+			}
+			p = end + 1
+		}
+		return node(N_P_CASE, at, name, first, 0)
+	}
+	if at_kind(T_LBRACK) {
+		const end = value_of(p)
+		p += 1
+		var first = -1
+		var last = -1
+		while p < end {
+			const field_at = p
+			const name = parse_name()
+			var value = -1
+			if at_kind(T_SET) {
+				p += 1
+				value = parse_pattern()
+			}
+			const field = node(N_P_FIELD, field_at, name, value, 0)
+			if last < 0 {
+				first = field
+			} else {
+				n_next.set(last, field)
+			}
+			last = field
+			if p < end {
+				expect(T_COMMA, "',' or ']'")
+			}
+		}
+		p = end + 1
+		return node(N_P_STRUCT, at, first, 0, 0)
+	}
+	const low = parse_binary(5)
+	if at_kind(T_RANGE) || at_kind(T_RANGE_TO) {
+		const is_in = at_kind(T_RANGE_TO)
+		p += 1
+		const made = node(N_P_RANGE, at, low, parse_binary(5), 0)
+		n_x.set(made, if is_in -> 1 else -> 0)
+		return made
+	}
+	return node(N_P_VALUE, at, low, 0, 0)
+}
+
+func parse_match = (out int) {
+	const at = p
+	p += 1
+	const subject = parse_expression()
+	const end = value_of(p)
+	expect(T_LBRACE, "'{'")
+	var first = -1
+	var last = -1
+	while p < end && at_word(K_case) {
+		const case_at = p
+		p += 1
+		const pattern = parse_pattern()
+		var last_pattern = pattern
+		while at_kind(T_COMMA) {
+			p += 1
+			const more = parse_pattern()
+			n_next.set(last_pattern, more)
+			last_pattern = more
+		}
+		var guard = -1
+		if at_kind(T_ANDS) {
+			p += 1
+			guard = parse_expression()
+		}
+		const made = node(N_CASE, case_at, pattern, parse_body(), guard)
+		if last < 0 {
+			first = made
+		} else {
+			n_next.set(last, made)
+		}
+		last = made
+		if at_kind(T_COMMA) {
+			p += 1
+		}
+	}
+	if p != end {
+		error_tok(p, "Expected 'case' or '}'")
+	}
+	p = end + 1
+	return node(N_MATCH, at, subject, first, 0)
+}
+
+/** `{ … }`. **/
+pub func parse_block = (out int) {
+	const at = p
+	if !at_kind(T_LBRACE) {
+		error_tok(p, "Expected '{'")
+		return node(N_BLOCK, at, -1, 0, 0)
+	}
+	return parse_statements(false)
+}
+
+func parse_statements = (bool is_open, out int) {
+	const at = p
+	const end = value_of(p)
+	p += 1
+	var first = -1
+	var last = -1
+	while p < end {
+		const from = p
+		const made = parse_statement()
+		if p > end {
+			p = end
+		}
+		if made >= 0 {
+			if last < 0 {
+				first = made
+			} else {
+				n_next.set(last, made)
+			}
+			last = made
+		}
+		if p == from {
+			error_tok(p, "Expected a statement")
+			p += 1
+		}
+		if at_kind(T_SEMI) {
+			p += 1
+		}
+	}
+	p = end + 1
+	const block = node(N_BLOCK, at, first, 0, 0)
+	n_x.set(block, if is_open -> 1 else -> 0)
+	return block
+}
+
+func parse_declaration = (out int) {
+	const at = p
+	var word = value_of(p)
+	p += 1
+	if (at_word(K_view) || at_word(K_ref)) && kind_of(p + 1) == T_NAME && kind_of(p + 2) == T_SET {
+		word = value_of(p)
+		p += 1
+	}
+	if at_kind(T_LBRACK) && kind_of(value_of(p) + 1) == T_SET {
+		// `var [mv k, mv v] = pair`.
+		const end = value_of(p)
+		p += 1
+		var first = -1
+		var last = -1
+		while p < end {
+			var how = 0
+			if at_word(K_mv) {
+				how = 1
+				p += 1
+			}
+			const name = node(N_PARAM, p, parse_name(), 0, 0)
+			n_x.set(name, how)
+			if last < 0 {
+				first = name
+			} else {
+				n_next.set(last, name)
+			}
+			last = name
+			if p < end {
+				expect(T_COMMA, "',' or ']'")
+			}
+		}
+		p = end + 1
+		expect(T_SET, "'='")
+		return node(N_UNPACK, at, first, parse_expression(), 0)
+	}
+	var type_ = 0
+	if !(at_kind(T_NAME) && (kind_of(p + 1) == T_SET || kind_of(p + 1) == T_COLON)) {
+		type_ = parse_type()
+	}
+	const name_at_ = p
+	const name = parse_name()
+	if lambda_depth > 0 {
+		note_in_memory(name)
+	}
+	if at_kind(T_COLON) {
+		while !at_kind(T_SET) && !at_kind(T_EOF) && !at_kind(T_RBRACE) {
+			p = skip_one(p)
+		}
+	}
+	var value = -1
+	if at_kind(T_SET) {
+		p += 1
+		if at_kind(T_NAME) && word == K_ref {
+			// (What a `ref` points at has to be in memory.)
+			note_in_memory(value_of(p))
+		}
+		value = parse_expression()
+	}
+	const made = node(N_DECL, name_at_, value, name, type_)
+	n_x.set(made, word)
+	return made
+}
+
+func parse_for = (out int) {
+	const at = p
+	p += 1
+	var how = 0
+	if at_word(K_ref) || at_word(K_mv) {
+		how = if at_word(K_ref) -> 2 else -> 1
+		p += 1
+	}
+	var first = -1
+	if at_kind(T_LBRACK) {
+		const end = value_of(p)
+		p += 1
+		var last = -1
+		while p < end {
+			const name = node(N_PARAM, p, parse_name(), 0, 0)
+			if last < 0 {
+				first = name
+			} else {
+				n_next.set(last, name)
+			}
+			last = name
+			if p < end {
+				expect(T_COMMA, "',' or ']'")
+			}
+		}
+		p = end + 1
+	} else {
+		first = node(N_PARAM, p, parse_name(), 0, 0)
+	}
+	if at_word(K_of) {
+		p += 1
+	} else {
+		error_tok(p, "Expected 'of'")
+	}
+	if how == 2 && at_kind(T_NAME) {
+		note_in_memory(value_of(p))
+	}
+	const list = parse_expression()
+	const made = node(N_FOR, at, first, list, 0)
+	n_c.set(made, parse_block())
+	n_x.set(made, how)
+	return made
+}
+
+func parse_while = (out int) {
+	const at = p
+	p += 1
+	const condition = parse_expression()
+	var after = -1
+	if at_kind(T_SEMI) {
+		p += 1
+		after = parse_expression()
+	}
+	return node(N_WHILE, at, condition, parse_block(), after)
+}
+
+func parse_statement = (out int) {
+	const at = p
+	if at_kind(T_RAW) {
+		p += 1
+		return node(N_RAW, at, 0, 0, 0)
+	}
+	if at_kind(T_LBRACE) {
+		return parse_block()
+	}
+	if at_kind(T_HASH) && (value_of(p) == K_if || value_of(p) == K_switch) {
+		const body = chosen_part(p)
+		const after = after_choice(p)
+		var made = -1
+		if body >= 0 {
+			p = body
+			made = parse_statements(true)
+		}
+		p = after
+		return made
+	}
+	if at_kind(T_HASH) && value_of(p) == K_for {
+		return parse_hash_for()
+	}
+	if !at_kind(T_NAME) {
+		return parse_expression()
+	}
+	match value_of(p) {
+		case K_const, K_var, K_mv, K_view, K_ref {
+			return parse_declaration()
+		}
+		case K_return, K_break, K_continue {
+			return parse_exit()
+		}
+		case K_let {
+			p += 1
+			return node(N_LET, at, parse_expression(), 0, 0)
+		}
+		case K_for {
+			return parse_for()
+		}
+		case K_while {
+			return parse_while()
+		}
+		case K_unsafe {
+			p += 1
+			return parse_block()
+		}
+		case K_with {
+			if kind_of(p + 1) == T_LPAREN && !begins(value_of(p + 1) + 1) && (kind_of(value_of(p + 1) + 1) == T_LBRACE || kind_of(value_of(p + 1) + 1) == T_LPAREN) {
+				error_tok(p, "'with' isn't supported yet")
+				p = value_of(p + 1) + 1
+				if at_kind(T_LPAREN) {
+					p = value_of(p) + 1
+				}
+				return parse_block()
+			}
+		}
+	}
+	return parse_expression()
+}
+
+/** `#for field of META.info(T).fields { … }`: its body once for each field. **/
+func parse_hash_for = (out int) {
+	const at = p
+	error_tok(p, "'#for' isn't supported here yet")
+	while !at_kind(T_LBRACE) && !at_kind(T_EOF); p += 1 {}
+	p = value_of(p) + 1
+	return node(N_BLOCK, at, -1, 0, 0)
+}

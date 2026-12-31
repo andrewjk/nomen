@@ -1,0 +1,1923 @@
+import System
+
+// Works out what each node of a body is: its type, and what its names mean. It is one walk; code comes from a
+// second one over the same nodes, and then they are gone.
+
+// What a name turned out to be (n_x of an N_NAME, with the rest in n_d).
+pub const R_LOCAL = 1
+pub const R_GLOBAL = 2
+pub const R_FUNC = 3
+pub const R_TYPE = 4
+/** An enum case without fields: its number is in n_v. **/
+pub const R_CASE = 5
+/** A constant: its value is in n_v. **/
+pub const R_CONST = 6
+
+// What a call turned out to be (n_x of an N_CALL). Its arguments are in `args`, from n_b, n_c of them.
+pub const C_FUNC = 1
+/** A struct from its fields. **/
+pub const C_MAKE = 2
+/** A struct by its `#init`. **/
+pub const C_INIT = 3
+/** An enum case with fields: n_d = the case. **/
+pub const C_CASE = 4
+/** A function value: n_a. **/
+pub const C_VALUE = 5
+/** A library primitive the compiler makes: n_d = its name. **/
+pub const C_SLOT = 6
+/** The copy of a value: its only argument. **/
+pub const C_COPY = 7
+
+// How an N_AS changes a value.
+/** T as T?. **/
+pub const AS_SOME = 1
+/** T? as T, once it is known not to be null. **/
+pub const AS_KNOWN = 2
+/** T as T ! E. **/
+pub const AS_OK = 3
+pub const AS_FAIL = 4
+/** A number as another type of number. **/
+pub const AS_NUMBER = 5
+/** The same bytes with another type. **/
+pub const AS_SAME = 6
+/** What a Box holds. **/
+pub const AS_INSIDE = 7
+
+// Local variables.
+pub var l_name = Vec()
+pub var l_type = Vec()
+/** K_const, K_var, K_ref, K_view or K_mv, or 0 for a parameter. **/
+pub var l_word = Vec()
+/** How many functions deep it is: a lambda's own variables are one deeper. **/
+pub var l_depth = Vec()
+pub var l_flags = Vec()
+/** It has to be in memory: something points at it. **/
+pub const LF_MEMORY = 1
+/** A parameter the function has to free. **/
+pub const LF_TAKEN = 2
+pub const LF_PARAM = 4
+pub const LF_REF = 8
+/** What the name meant before, for when its scope ends. **/
+var l_before = Vec()
+/** The variable each name means now + 1. **/
+var name_local = Vec()
+var in_scope = Vec()
+var scope_hidden = 0
+
+pub var args = Vec()
+pub var depth = 0
+/** What the function being checked returns, and whether it lends it. **/
+var returns = 0
+var infers_return = false
+/** For a `let`. **/
+var let_type = 0
+var let_wanted = 0
+/** Lambdas of the function being checked, to compile after it. **/
+pub var lambdas = Vec()
+
+// Globals, by declaration.
+pub var g_type = Vec()
+/** 1 = it has a known plain value, in g_value; 2 = text, whose token is in g_value; 3 = the rest. **/
+pub var g_state = Vec()
+pub var g_value = Wide()
+
+pub func init_check = () {
+	g_type.fill_to(d_kind.length)
+	g_state.fill_to(d_kind.length)
+	while g_value.length < d_kind.length {
+		g_value.push(0)
+	}
+}
+
+pub func clear_locals = () {
+	while in_scope.length > 0 {
+		const gone = in_scope.pop()
+		name_local.set(l_name.at(gone), 0)
+	}
+	l_name.cut(0)
+	l_type.cut(0)
+	l_word.cut(0)
+	l_depth.cut(0)
+	l_flags.cut(0)
+	l_before.cut(0)
+	args.cut(0)
+	lambdas.cut(0)
+	depth = 0
+}
+
+pub func add_local = (int name, int type_, int word, int flags, out int) {
+	if name >= name_local.length {
+		name_local.fill_to(name + 1024)
+	}
+	const made = l_name.length
+	l_name.push(name)
+	l_type.push(type_)
+	l_word.push(word)
+	l_depth.push(depth)
+	l_flags.push(flags | (if is_in_memory(name) -> LF_MEMORY else -> 0))
+	l_before.push(name_local.at(name))
+	if name != K_underscore && name != 0 {
+		name_local.set(name, made + 1)
+	}
+	in_scope.push(made)
+	return made
+}
+
+pub func has_local = (int name, out bool) => scope_hidden == 0 && name < name_local.length && name_local.at(name) != 0
+
+func end_scope = (int to) {
+	while in_scope.length > to {
+		const gone = in_scope.pop()
+		const name = l_name.at(gone)
+		if name != K_underscore && name != 0 {
+			name_local.set(name, l_before.at(gone))
+		}
+	}
+}
+
+func error_node = (int n, string message) {
+	error_tok(n_tok.at(n), message)
+}
+
+func wrap = (int n, int how, int type_, out int) {
+	const made = node(N_AS, n_tok.at(n), n, 0, 0)
+	n_x.set(made, how)
+	n_type.set(made, type_)
+	return made
+}
+
+func bits_of = (int type_, out int) => if type_ == TY_BOOL -> 1 else -> size_of(type_) * 8
+
+/** Whether every value of one number type is one of another. **/
+func fits_type = (int from, int to, out bool) {
+	if is_float(to) {
+		return true
+	}
+	if is_float(from) || to == TY_CHAR || from == TY_CHAR {
+		return false
+	}
+	if is_signed(from) == is_signed(to) {
+		return size_of(from) <= size_of(to)
+	}
+	return !is_signed(from) && size_of(from) < size_of(to)
+}
+
+/** The value of a node that is a constant, once checked. **/
+pub func is_fixed = (int n, out bool) {
+	const kind = n_kind.at(n)
+	return kind == N_INT || kind == N_BOOL || kind == N_CHAR || kind == N_FLOAT || (kind == N_NAME && (n_x.at(n) == R_CONST || n_x.at(n) == R_CASE))
+}
+
+func fits_value = (int value, int type_, out bool) {
+	return switch {
+		case type_ == TY_INT || type_ == TY_UINT || is_float(type_) -> true
+		case type_ == TY_INT8 -> value >= -128 && value <= 127
+		case type_ == TY_INT16 -> value >= -32768 && value <= 32767
+		case type_ == TY_INT32 -> value >= -2147483648 && value <= 2147483647
+		case type_ == TY_UINT32 -> value >= 0 && value <= 4294967295
+		case type_ == TY_UINT16 -> value >= 0 && value <= 65535
+		case _ -> value >= 0 && value <= 255
+	}
+}
+
+/** `n` as a value of type `want`, or an error. **/
+pub func coerce = (int n, int want, out int) {
+	const has = n_type.at(n)
+	if want == TY_NONE || has == want || has == TY_NONE || has == TY_NEVER {
+		return n
+	}
+	const kind = ty_kind.at(want)
+	if kind == TK_NULLABLE {
+		if has == TY_NULL {
+			n_type.set(n, want)
+			return n
+		}
+		if !is_nullable(has) {
+			const inner = coerce(n, ty_a.at(want))
+			return wrap(inner, AS_SOME, want)
+		}
+		if ty_a.at(has) == TY_STRING && ty_a.at(want) == TY_TEXT {
+			return wrap(n, AS_SAME, want)
+		}
+	}
+	if is_result(want) && !(is_result(has) && ty_a.at(has) == ty_a.at(want)) {
+		const is_unit = ty_a.at(want) == unit_result_decl
+		const err = arg_of(want, if is_unit -> 0 else -> 1)
+		if has == err {
+			return wrap(n, AS_FAIL, want)
+		}
+		if !is_unit {
+			return wrap(coerce(n, arg_of(want, 0)), AS_OK, want)
+		}
+	}
+	if is_nullable(has) {
+		return coerce(wrap(n, AS_KNOWN, ty_a.at(has)), want)
+	}
+	if is_number(has) && is_number(want) {
+		if n_kind.at(n) == N_INT && is_float(want) {
+			n_kind.set(n, N_FLOAT)
+			n_v.set(n, Memory.float_bits(n_v.at(n) as float))
+			n_type.set(n, want)
+			return n
+		}
+		if is_float(has) && is_float(want) {
+			return wrap(n, AS_NUMBER, want)
+		}
+		if is_fixed(n) && !is_float(has) {
+			if fits_value(n_v.at(n), want) || (want == TY_UINT32 && has == TY_INT32) {
+				n_type.set(n, want)
+				return n
+			}
+			error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(want)}")
+			return n
+		}
+		if fits_type(has, want) {
+			return wrap(n, AS_NUMBER, want)
+		}
+	}
+	if (has == TY_STRING && want == TY_TEXT) || (has == TY_TEXT && want == TY_STRING) {
+		return wrap(n, AS_SAME, want)
+	}
+	if kind == TK_VIEW && is_array(has) && arg_of(has, 0) == ty_a.at(want) {
+		return wrap(n, AS_SAME, want)
+	}
+	if is_array(want) && ty_kind.at(has) == TK_VIEW && ty_a.at(has) == arg_of(want, 0) {
+		return wrap(n, AS_SAME, want)
+	}
+	if is_box(has) && !is_box(want) {
+		return coerce(wrap(n, AS_INSIDE, arg_of(has, 0)), want)
+	}
+	if ty_kind.at(has) == TK_FUNC && kind == TK_FUNC {
+		return wrap(n, AS_SAME, want)
+	}
+	if ty_kind.at(has) == TK_PTR && (kind == TK_PTR || want == TY_UINT) {
+		return wrap(n, AS_SAME, want)
+	}
+	error_node(n, "Expected \{type_text(want)}, not \{type_text(has)}")
+	return n
+}
+
+/** Check a node, and make it a `want` if that isn't 0. **/
+pub func check_as = (int n, int want, out int) {
+	return coerce(check(n, want), want)
+}
+
+func check_list = (int first) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		check_statement(i)
+	}
+}
+
+func check_block = (int n) {
+	const had = in_scope.length
+	check_list(n_a.at(n))
+	if n_x.at(n) != 1 {
+		end_scope(had)
+	}
+}
+
+/** Check something whose value isn't used. **/
+pub func check_statement = (int n) {
+	match n_kind.at(n) {
+		case N_BLOCK {
+			check_block(n)
+		}
+		case N_DECL {
+			check_decl(n)
+		}
+		case N_UNPACK {
+			check_unpack(n)
+		}
+		case N_IF {
+			const condition = check_as(n_a.at(n), TY_BOOL)
+			n_a.set(n, condition)
+			if n_kind.at(condition) == N_BOOL {
+				// (Only the part that is used has to make sense.)
+				const arm = if n_v.at(condition) == 1 -> n_b.at(n) else -> n_c.at(n)
+				if arm >= 0 {
+					check_statement(arm)
+				}
+				return
+			}
+			check_statement(n_b.at(n))
+			if n_c.at(n) >= 0 {
+				check_statement(n_c.at(n))
+			}
+		}
+		case N_SWITCH {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				if n_a.at(i) >= 0 {
+					n_a.set(i, check_as(n_a.at(i), TY_BOOL))
+					if n_kind.at(n_a.at(i)) == N_BOOL && n_v.at(n_a.at(i)) == 0 {
+						continue
+					}
+				}
+				check_statement(n_b.at(i))
+				if n_a.at(i) < 0 || (n_kind.at(n_a.at(i)) == N_BOOL && n_v.at(n_a.at(i)) == 1) {
+					break
+				}
+			}
+		}
+		case N_MATCH {
+			check_match(n, 0, false)
+		}
+		case N_WHILE {
+			const had = in_scope.length
+			n_a.set(n, check_as(n_a.at(n), TY_BOOL))
+			check_statement(n_b.at(n))
+			if n_c.at(n) >= 0 {
+				check_statement(n_c.at(n))
+			}
+			end_scope(had)
+		}
+		case N_FOR {
+			check_for(n)
+		}
+		case N_LET {
+			const made = check(n_a.at(n), let_wanted)
+			n_a.set(n, coerce(made, let_wanted))
+			if let_type == TY_NONE || let_type == TY_NEVER {
+				let_type = n_type.at(n_a.at(n))
+			}
+		}
+		case N_RAW {
+			error_node(n, "Raw code isn't supported here")
+		}
+		case _ {
+			const made = check(n, 0)
+			// (A statement keeps its number: others link to it.)
+			if made != n {
+				error_node(n, "This statement does nothing")
+			}
+		}
+	}
+}
+
+func check_decl = (int n) {
+	const declared = n_c.at(n)
+	const word = n_x.at(n)
+	var type_ = declared
+	if n_a.at(n) >= 0 {
+		const want = if word == K_view && declared != 0 && declared != TY_TEXT && ty_kind.at(declared) != TK_VIEW -> view_of(declared) else -> declared
+		var value = check(n_a.at(n), want)
+		if word == K_view && want == 0 {
+			// `view s = name`: a string as text, an array as a view.
+			const has = n_type.at(value)
+			if has == TY_STRING {
+				value = coerce(value, TY_TEXT)
+			}
+			if is_array(has) {
+				value = coerce(value, view_of(arg_of(has, 0)))
+			}
+		}
+		value = coerce(value, want)
+		n_a.set(n, value)
+		type_ = n_type.at(value)
+		if type_ == TY_NULL {
+			error_node(n, "This needs a type: null alone has none")
+		}
+		if type_ == TY_VOID {
+			error_node(n, "There is no value here")
+		}
+		if type_ == TY_EMPTY {
+			error_node(n, "This needs a type: an empty array has none")
+		}
+		if type_ == TY_NEVER {
+			type_ = declared
+		}
+		if want != 0 {
+			type_ = want
+		}
+	}
+	n_type.set(n, type_)
+	n_d.set(n, add_local(n_b.at(n), type_, word, 0))
+}
+
+func check_unpack = (int n) {
+	const value = check(n_b.at(n), 0)
+	n_b.set(n, value)
+	const type_ = n_type.at(value)
+	if ty_kind.at(type_) != TK_TUPLE && type_ != 0 {
+		error_node(n, "Only a tuple can be taken apart")
+		return
+	}
+	bind_parts(n_a.at(n), type_, K_var)
+}
+
+/** Declare a name for each part of a tuple. **/
+func bind_parts = (int first, int type_, int word) {
+	lay_out(type_)
+	var part = ty_first.at(type_)
+	const end = part + ty_count.at(type_)
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		const has = if part < end -> f_type.at(part) else -> 0
+		if part >= end && type_ != 0 {
+			error_node(i, "There are more names than parts")
+		}
+		n_type.set(i, has)
+		n_b.set(i, part)
+		n_d.set(i, add_local(n_a.at(i), has, word, 0))
+		part += 1
+	}
+}
+
+// What a `for` goes over (n_d).
+pub const OVER_RANGE = 1
+/** A view, array or string: a pointer and a length. **/
+pub const OVER_SPAN = 2
+/** Something with `at(i)` and a length. **/
+pub const OVER_ITEMS = 3
+/** Something with `next()`. **/
+pub const OVER_NEXT = 4
+/** A Map or Set: slots, some of them used. **/
+pub const OVER_SLOTS = 5
+
+func check_for = (int n) {
+	const had = in_scope.length
+	const list = n_b.at(n)
+	const name = n_a.at(n)
+	const word = if n_x.at(n) == 2 -> K_ref else -> (if n_x.at(n) == 1 -> K_mv else -> K_const)
+	if n_kind.at(list) == N_RANGE {
+		const low = check(n_a.at(list), 0)
+		const high = check(n_b.at(list), 0)
+		var type_ = n_type.at(low)
+		if is_fixed(low) {
+			type_ = n_type.at(high)
+		}
+		if is_nullable(type_) {
+			type_ = ty_a.at(type_)
+		}
+		n_a.set(list, coerce(low, type_))
+		n_b.set(list, coerce(high, type_))
+		n_type.set(name, type_)
+		n_v.set(n, OVER_RANGE)
+		n_d.set(name, add_local(n_a.at(name), type_, K_const, 0))
+	} else {
+		var value = check(list, 0)
+		var type_ = n_type.at(value)
+		if is_nullable(type_) || is_box(type_) {
+			type_ = if is_box(type_) -> arg_of(type_, 0) else -> ty_a.at(type_)
+			value = coerce(value, type_)
+		}
+		n_b.set(n, value)
+		check_for_items(n, type_, word)
+	}
+	check_statement(n_c.at(n))
+	end_scope(had)
+}
+
+/** A call of a method made up by the compiler, on a value in a variable of its own. **/
+func method_call = (int tok, int object, int name, int first_arg, out int) {
+	const callee = node(N_FIELD, tok, object, name, 0)
+	return node(N_CALL, tok, callee, first_arg, 0)
+}
+
+func local_node = (int tok, int local, out int) {
+	const made = node(N_NAME, tok, l_name.at(local), -1, 0)
+	n_x.set(made, R_LOCAL)
+	n_d.set(made, local)
+	n_type.set(made, l_type.at(local))
+	n_c.set(made, -1)
+	return made
+}
+
+func check_for_items = (int n, int type_, int word) {
+	const tok = n_tok.at(n)
+	const name = n_a.at(n)
+	const kind = ty_kind.at(type_)
+	if type_ == 0 {
+		n_d.set(name, add_local(n_a.at(name), 0, word, 0))
+		return
+	}
+	if kind == TK_VIEW || is_array(type_) || type_ == TY_STRING || type_ == TY_TEXT {
+		const elem = if kind == TK_VIEW -> ty_a.at(type_) else -> (if is_array(type_) -> arg_of(type_, 0) else -> TY_CHAR)
+		n_v.set(n, OVER_SPAN)
+		bind_item(n, elem, word)
+		return
+	}
+	// The rest go by the library's own methods, called on a hidden variable.
+	const holder = add_local(0, type_, if is_owned_value(n_b.at(n)) -> K_const else -> K_ref, LF_MEMORY)
+	n_d.set(n, holder)
+	const slot = find_method(type_, name_of("next_slot"))
+	if slot != 0 {
+		n_v.set(n, OVER_SLOTS)
+		const at = add_local(0, TY_INT, K_var, 0)
+		const step = check(method_call(tok, local_node(tok, holder), name_of("next_slot"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+		n_next.set(n_b.at(n), step)
+		const end = check(method_call(tok, local_node(tok, holder), name_of("slot_count"), -1), 0)
+		n_next.set(step, end)
+		const key = check(method_call(tok, local_node(tok, holder), name_of("key_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+		n_next.set(end, key)
+		n_type.set(name, n_type.at(key))
+		n_d.set(name, add_local(n_a.at(name), n_type.at(key), K_const, 0))
+		const second = n_next.at(name)
+		if second >= 0 {
+			const value = check(method_call(tok, local_node(tok, holder), name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+			n_next.set(key, value)
+			n_type.set(second, n_type.at(value))
+			n_d.set(second, add_local(n_a.at(second), n_type.at(value), if word == K_ref -> K_ref else -> K_const, 0))
+		}
+		return
+	}
+	if find_method(type_, K_at) != 0 && find_field(type_, K_length) != 0 {
+		n_v.set(n, OVER_ITEMS)
+		const at = add_local(0, TY_INT, K_var, 0)
+		const item = check(method_call(tok, local_node(tok, holder), if word == K_mv -> name_of("take_at") else -> K_at, node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+		n_next.set(n_b.at(n), item)
+		const length = check(node(N_FIELD, tok, local_node(tok, holder), K_length, 0), 0)
+		n_next.set(item, length)
+		bind_item(n, n_type.at(item), word)
+		return
+	}
+	const next = find_method(type_, name_of("next"))
+	if next != 0 {
+		n_v.set(n, OVER_NEXT)
+		const item = check(method_call(tok, local_node(tok, holder), name_of("next"), -1), 0)
+		n_next.set(n_b.at(n), item)
+		bind_item(n, not_null(n_type.at(item)), K_const)
+		return
+	}
+	error_node(n_b.at(n), "Can't go over a \{type_text(type_)}")
+}
+
+func bind_item = (int n, int type_, int word) {
+	const name = n_a.at(n)
+	if n_next.at(name) >= 0 {
+		// `[a, b]`: each item in a hidden variable, then its parts.
+		const whole = add_local(0, type_, K_const, 0)
+		n_c.set(name, whole + 1)
+		bind_parts(name, type_, K_const)
+		return
+	}
+	n_type.set(name, type_)
+	n_d.set(name, add_local(n_a.at(name), type_, word, 0))
+}
+
+/** Whether a value is new, with nothing else that holds it. **/
+pub func is_owned_value = (int n, out bool) {
+	const kind = n_kind.at(n)
+	switch {
+		case kind == N_CALL {
+			const how = n_x.at(n)
+			if how == C_FUNC {
+				return fi_lends.at(n_d.at(n)) == 0
+			}
+			return how != C_SLOT || n_d.at(n) == K_slot_take
+		}
+		case kind == N_INTERP || kind == N_ARRAY || kind == N_MV || kind == N_SWAP || kind == N_ANON || kind == N_ASSIGN {
+			return true
+		}
+		case kind == N_AS {
+			const how = n_x.at(n)
+			return how == AS_SOME || how == AS_OK || how == AS_FAIL || is_owned_value(n_a.at(n))
+		}
+		case kind == N_IF || kind == N_SWITCH || kind == N_MATCH || kind == N_ELSE || kind == N_ELSE_ERR || kind == N_TRY {
+			return owns(n_type.at(n)) || is_scalar(n_type.at(n))
+		}
+		case kind == N_IN {
+			return is_owned_value(n_a.at(n))
+		}
+		case kind == N_NAME {
+			return n_x.at(n) != R_LOCAL && n_x.at(n) != R_GLOBAL
+		}
+	}
+	return kind != N_FIELD && kind != N_INDEX && kind != N_STR
+}
+
+/** The type two values can both be, or 0. **/
+func join = (int a, int b, out int) {
+	return switch {
+		case a == b || b == TY_NEVER -> a
+		case a == TY_NONE || a == TY_NEVER -> b
+		case b == TY_NONE -> a
+		case a == TY_NULL -> nullable(b)
+		case b == TY_NULL -> nullable(a)
+		case is_nullable(a) && ty_a.at(a) == b -> a
+		case is_nullable(b) && ty_a.at(b) == a -> b
+		case (a == TY_STRING && b == TY_TEXT) || (a == TY_TEXT && b == TY_STRING) -> TY_STRING
+		case is_number(a) && is_number(b) && fits_type(a, b) -> b
+		case is_number(a) && is_number(b) && fits_type(b, a) -> a
+		case is_box(a) && arg_of(a, 0) == b -> b
+		case is_box(b) && arg_of(b, 0) == a -> a
+		case _ -> a
+	}
+}
+
+/** Check a part of an `if` or `match` that gives a value. **/
+func check_arm = (int n, int want, out int) {
+	if n_kind.at(n) != N_BLOCK {
+		return check(n, want)
+	}
+	const was_type = let_type
+	const was_wanted = let_wanted
+	let_type = TY_NEVER
+	let_wanted = want
+	check_block(n)
+	n_type.set(n, let_type)
+	let_type = was_type
+	let_wanted = was_wanted
+	return n
+}
+
+func fit_arm = (int n, int type_, out int) {
+	if n_kind.at(n) == N_BLOCK {
+		if n_type.at(n) != TY_NEVER {
+			n_type.set(n, type_)
+		}
+		return n
+	}
+	return coerce(n, type_)
+}
+
+/** Whether a number is only a literal, which takes the type of what it is with. **/
+func is_loose = (int n, out bool) => n_kind.at(n) == N_INT
+
+func check_if = (int n, int want, out int) {
+	const condition = check_as(n_a.at(n), TY_BOOL)
+	n_a.set(n, condition)
+	if n_kind.at(condition) == N_BOOL {
+		const arm = if n_v.at(condition) == 1 -> n_b.at(n) else -> n_c.at(n)
+		if arm >= 0 && n_kind.at(arm) != N_BLOCK {
+			return check(arm, want)
+		}
+	}
+	const then = check_arm(n_b.at(n), want)
+	if n_c.at(n) < 0 {
+		error_node(n, "This 'if' needs an 'else' to give a value")
+		return n
+	}
+	const other = check_arm(n_c.at(n), want)
+	var type_ = if want != 0 -> want else -> join(n_type.at(then), n_type.at(other))
+	if want == 0 && is_loose(then) && !is_loose(other) && is_number(n_type.at(other)) {
+		type_ = n_type.at(other)
+	}
+	n_b.set(n, fit_arm(then, type_))
+	n_c.set(n, fit_arm(other, type_))
+	n_type.set(n, type_)
+	return n
+}
+
+func check_switch = (int n, int want, out int) {
+	var type_ = want
+	var loose = true
+	var i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		if n_a.at(i) >= 0 {
+			n_a.set(i, check_as(n_a.at(i), TY_BOOL))
+			if n_kind.at(n_a.at(i)) == N_BOOL && n_v.at(n_a.at(i)) == 0 {
+				continue
+			}
+		}
+		const body = check_arm(n_b.at(i), want)
+		n_b.set(i, body)
+		if want == 0 {
+			type_ = if loose && is_number(type_) && !is_loose(body) && is_number(n_type.at(body)) -> n_type.at(body) else -> join(type_, n_type.at(body))
+			loose = loose && is_loose(body)
+		}
+	}
+	i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		if n_a.at(i) >= 0 && n_kind.at(n_a.at(i)) == N_BOOL && n_v.at(n_a.at(i)) == 0 {
+			continue
+		}
+		n_b.set(i, fit_arm(n_b.at(i), type_))
+	}
+	n_type.set(n, type_)
+	return n
+}
+
+/** Check a pattern against a value of a type, and declare its names. **/
+func check_pattern = (int n, int type_) {
+	n_type.set(n, type_)
+	match n_kind.at(n) {
+		case N_P_CASE {
+			const inner = not_null(type_)
+			const found = find_case(inner, n_a.at(n))
+			n_d.set(n, found)
+			if found < 0 {
+				if type_ != 0 {
+					error_node(n, "\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'")
+				}
+				return
+			}
+			var field = c_first.at(found)
+			const end = field + c_count.at(found)
+			var i = n_b.at(n)
+			while i >= 0; i = n_next.at(i) {
+				if field >= end {
+					error_node(i, "This case has no more fields")
+					return
+				}
+				check_inner_pattern(i, f_type.at(field))
+				n_v.set(i, field)
+				field += 1
+			}
+		}
+		case N_P_VALUE {
+			const value = check(n_a.at(n), not_null(type_))
+			if n_type.at(value) == TY_NULL {
+				n_type.set(value, type_)
+				n_a.set(n, value)
+				return
+			}
+			n_a.set(n, coerce(value, not_null(type_)))
+		}
+		case N_P_RANGE {
+			n_a.set(n, check_as(n_a.at(n), type_))
+			n_b.set(n, check_as(n_b.at(n), type_))
+		}
+		case N_P_STRUCT {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				const field = find_field(type_, n_a.at(i))
+				if field == 0 {
+					error_node(i, "\{type_text(type_)} has no field '\{name_text(n_a.at(i))}'")
+					return
+				}
+				n_v.set(i, field)
+				if n_b.at(i) >= 0 {
+					check_inner_pattern(n_b.at(i), f_type.at(field))
+				} else {
+					n_d.set(i, add_local(n_a.at(i), f_type.at(field), K_const, 0))
+				}
+			}
+		}
+	}
+}
+
+/** Inside another pattern, a bare name is a new variable unless it is a constant. **/
+func check_inner_pattern = (int n, int type_) {
+	if n_kind.at(n) == N_P_VALUE {
+		const value = n_a.at(n)
+		if n_kind.at(value) == N_NAME && n_b.at(value) == -1 && find_name(cx_file.at(cx), n_a.at(value)) == 0 {
+			n_x.set(n, 1)
+			n_type.set(n, type_)
+			n_d.set(n, add_local(n_a.at(value), type_, K_const, 0))
+			return
+		}
+	}
+	check_pattern(n, type_)
+}
+
+func check_match = (int n, int want, bool is_value) {
+	var subject = check(n_a.at(n), 0)
+	if is_box(n_type.at(subject)) {
+		subject = coerce(subject, arg_of(n_type.at(subject), 0))
+	}
+	n_a.set(n, subject)
+	const type_ = n_type.at(subject)
+	var made = want
+	var i = n_b.at(n)
+	while i >= 0; i = n_next.at(i) {
+		const had = in_scope.length
+		var pattern = n_a.at(i)
+		var count = 0
+		while pattern >= 0; pattern = n_next.at(pattern) {
+			if count == 1 {
+				end_scope(had)
+			}
+			check_pattern(pattern, type_)
+		}
+		if n_c.at(i) >= 0 {
+			n_c.set(i, check_as(n_c.at(i), TY_BOOL))
+		}
+		if is_value {
+			const body = check_arm(n_b.at(i), want)
+			n_b.set(i, body)
+			if want == 0 {
+				made = join(made, n_type.at(body))
+			}
+		} else {
+			check_statement(n_b.at(i))
+		}
+		end_scope(had)
+	}
+	if is_value {
+		i = n_b.at(n)
+		while i >= 0; i = n_next.at(i) {
+			n_b.set(i, fit_arm(n_b.at(i), made))
+		}
+		n_type.set(n, made)
+	}
+}
+
+func set_type = (int n, int type_, out int) {
+	n_type.set(n, type_)
+	return n
+}
+
+func make_bool = (int n, bool value, out int) {
+	n_kind.set(n, N_BOOL)
+	n_v.set(n, if value -> 1 else -> 0)
+	n_type.set(n, TY_BOOL)
+	return n
+}
+
+/** Check a node: gives the one to use for it, with its type. **/
+pub func check = (int n, int want, out int) {
+	match n_kind.at(n) {
+		case N_INT {
+			const target = if is_result(want) -> arg_of(want, 0) else -> not_null(want)
+			if is_float(target) {
+				n_kind.set(n, N_FLOAT)
+				n_v.set(n, Memory.float_bits(n_v.at(n) as float))
+				return set_type(n, target)
+			}
+			if is_whole(target) && target != TY_CHAR && fits_value(n_v.at(n), target) {
+				return set_type(n, target)
+			}
+			return set_type(n, TY_INT)
+		}
+		case N_FLOAT {
+			return set_type(n, if not_null(want) == TY_FLOAT32 -> TY_FLOAT32 else -> TY_FLOAT)
+		}
+		case N_CHAR {
+			return set_type(n, TY_CHAR)
+		}
+		case N_BOOL {
+			return set_type(n, TY_BOOL)
+		}
+		case N_NULL {
+			return set_type(n, if is_nullable(want) -> want else -> TY_NULL)
+		}
+		case N_STR {
+			return set_type(n, TY_STRING)
+		}
+		case N_INTERP {
+			return check_interpolation(n)
+		}
+		case N_NAME {
+			return check_name(n, want)
+		}
+		case N_DOT_CASE {
+			return check_dot_case(n, want)
+		}
+		case N_FIELD {
+			return check_field(n, want)
+		}
+		case N_NULL_FIELD {
+			return check_null_field(n, -1)
+		}
+		case N_CALL {
+			return check_call(n, want)
+		}
+		case N_INDEX {
+			const object = check(n_a.at(n), 0)
+			n_a.set(n, object)
+			n_b.set(n, check_as(n_b.at(n), TY_INT))
+			const has = n_type.at(object)
+			if ty_kind.at(has) == TK_PTR {
+				return set_type(n, ty_a.at(has))
+			}
+			if is_array(has) {
+				return set_type(n, arg_of(has, 0))
+			}
+			if ty_kind.at(has) == TK_VIEW {
+				return set_type(n, ty_a.at(has))
+			}
+			error_node(n, "Only a pointer can be indexed with '[ ]'")
+			return n
+		}
+		case N_NOT {
+			const inner = check_as(n_a.at(n), TY_BOOL)
+			n_a.set(n, inner)
+			if n_kind.at(inner) == N_BOOL {
+				return make_bool(n, n_v.at(inner) == 0)
+			}
+			return set_type(n, TY_BOOL)
+		}
+		case N_NEG {
+			const inner = check(n_a.at(n), want)
+			const type_ = not_null(n_type.at(inner))
+			n_a.set(n, coerce(inner, type_))
+			if n_kind.at(inner) == N_INT || (is_fixed(inner) && is_whole(type_)) {
+				n_kind.set(n, N_INT)
+				n_v.set(n, 0 - n_v.at(inner))
+			}
+			return set_type(n, type_)
+		}
+		case N_BINARY {
+			return check_binary(n, want)
+		}
+		case N_AND, N_OR {
+			const is_and = n_kind.at(n) == N_AND
+			const left = check_as(n_a.at(n), TY_BOOL)
+			n_a.set(n, left)
+			if n_kind.at(left) == N_BOOL && n_v.at(left) == (if is_and -> 0 else -> 1) {
+				return make_bool(n, !is_and)
+			}
+			const right = check_as(n_b.at(n), TY_BOOL)
+			n_b.set(n, right)
+			if n_kind.at(left) == N_BOOL {
+				return right
+			}
+			return set_type(n, TY_BOOL)
+		}
+		case N_ELSE {
+			const left = check(n_a.at(n), 0)
+			n_a.set(n, left)
+			var type_ = n_type.at(left)
+			const inner = not_null(type_)
+			if !is_nullable(type_) && type_ != 0 && type_ != TY_NULL {
+				error_node(n, "This can't be null: '??' has nothing to do")
+			}
+			const right = check(n_b.at(n), inner)
+			type_ = if is_nullable(n_type.at(right)) || n_type.at(right) == TY_NULL -> type_ else -> inner
+			if inner == TY_TEXT && n_type.at(right) == TY_STRING {
+				type_ = TY_STRING
+			}
+			n_b.set(n, coerce(right, type_))
+			return set_type(n, type_)
+		}
+		case N_ELSE_ERR {
+			const left = check(n_a.at(n), 0)
+			n_a.set(n, left)
+			if !is_result(n_type.at(left)) {
+				if n_type.at(left) != 0 {
+					error_node(n, "'!!' needs a result that can fail")
+				}
+				return n
+			}
+			const is_unit = ty_a.at(n_type.at(left)) == unit_result_decl
+			const type_ = if is_unit -> TY_VOID else -> arg_of(n_type.at(left), 0)
+			n_b.set(n, coerce(check(n_b.at(n), type_), type_))
+			return set_type(n, type_)
+		}
+		case N_TRY {
+			const left = check(n_a.at(n), 0)
+			n_a.set(n, left)
+			if !is_result(n_type.at(left)) || !is_result(returns) {
+				if n_type.at(left) != 0 {
+					error_node(n, "'!' needs a result that can fail, in a function that can")
+				}
+				return n
+			}
+			n_d.set(n, returns)
+			return set_type(n, if ty_a.at(n_type.at(left)) == unit_result_decl -> TY_VOID else -> arg_of(n_type.at(left), 0))
+		}
+		case N_CAST {
+			return check_cast(n)
+		}
+		case N_RANGE {
+			error_node(n, "A range can only be used in a 'for'")
+			return n
+		}
+		case N_ARRAY {
+			return check_array(n, want)
+		}
+		case N_ANON {
+			return check_anon(n, want)
+		}
+		case N_LAMBDA {
+			return check_lambda(n, want)
+		}
+		case N_MV {
+			const inner = check(n_a.at(n), want)
+			n_a.set(n, inner)
+			return set_type(n, n_type.at(inner))
+		}
+		case N_IF {
+			return check_if(n, want)
+		}
+		case N_SWITCH {
+			return check_switch(n, want)
+		}
+		case N_MATCH {
+			check_match(n, want, true)
+			return n
+		}
+		case N_ASSIGN {
+			return check_assign(n)
+		}
+		case N_SWAP {
+			const left = check(n_a.at(n), 0)
+			n_a.set(n, left)
+			n_b.set(n, check_as(n_b.at(n), n_type.at(left)))
+			return set_type(n, n_type.at(left))
+		}
+		case N_RETURN {
+			if n_a.at(n) >= 0 {
+				var value = check(n_a.at(n), if infers_return -> 0 else -> returns)
+				if infers_return {
+					if returns == TY_VOID || returns == TY_NONE {
+						returns = n_type.at(value)
+					}
+				} else {
+					if returns == TY_VOID && n_type.at(value) != TY_VOID {
+						error_node(n, "This function doesn't return anything")
+					}
+				}
+				value = coerce(value, returns)
+				n_a.set(n, value)
+			}
+			n_d.set(n, returns)
+			return set_type(n, TY_NEVER)
+		}
+		case N_BREAK, N_CONTINUE {
+			return set_type(n, TY_NEVER)
+		}
+		case N_PANIC {
+			if n_a.at(n) >= 0 {
+				n_a.set(n, check_as(n_a.at(n), TY_STRING))
+			}
+			return set_type(n, TY_NEVER)
+		}
+		case N_IN {
+			const was_cx = cx
+			const was_hidden = scope_hidden
+			cx = n_b.at(n)
+			scope_hidden = 1
+			const inner = check_as(n_a.at(n), want)
+			n_a.set(n, inner)
+			cx = was_cx
+			scope_hidden = was_hidden
+			return set_type(n, n_type.at(inner))
+		}
+		case N_BLOCK {
+			return check_arm(n, want)
+		}
+		case N_AS {
+			return n
+		}
+		case _ {
+			error_node(n, "This isn't supported here yet")
+			return n
+		}
+	}
+}
+
+func check_interpolation = (int n, out int) {
+	var i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		if n_a.at(i) < 0 {
+			continue
+		}
+		var value = check(n_a.at(i), 0)
+		var type_ = n_type.at(value)
+		if is_box(type_) {
+			value = coerce(value, arg_of(type_, 0))
+			type_ = n_type.at(value)
+		}
+		if n_b.at(i) >= 0 {
+			value = format_call(value, n_b.at(i))
+			type_ = n_type.at(value)
+		}
+		if is_nullable(type_) {
+			value = coerce(value, ty_a.at(type_))
+			type_ = n_type.at(value)
+		}
+		if type_ != TY_STRING && type_ != TY_TEXT && type_ != TY_INT && type_ != 0 && type_ != TY_CHAR {
+			if is_whole(type_) && type_ != TY_UINT {
+				value = coerce(value, TY_INT)
+			} else {
+				value = check(method_call(n_tok.at(i), value, K_to_string, -1), 0)
+			}
+		}
+		n_a.set(i, value)
+	}
+	return set_type(n, TY_STRING)
+}
+
+/** `\{x:.2}`: the library's formatting, by the text of the format. **/
+func format_call = (int value, int spec, out int) {
+	error_tok(spec, "Formats in strings aren't supported yet")
+	return value
+}
+
+/** What `T_SIZE` and the like are, in a generic type or function. **/
+func check_type_fact = (int n, int name, out bool) {
+	const word = name_text(name)
+	const at = word.index_of("_")
+	if at < 1 {
+		return false
+	}
+	const bound = bound_type(name_of(word.substring(0, at)))
+	if bound < 0 {
+		return false
+	}
+	const fact = word.substring(at + 1, word.length)
+	var value = false
+	match fact {
+		case "SIZE" {
+			n_kind.set(n, N_INT)
+			n_v.set(n, size_of(bound))
+			n_type.set(n, TY_INT)
+			return true
+		}
+		case "IS_PLAIN" -> value = !owns(bound)
+		case "TAKES_OWNERSHIP" -> value = owns(bound)
+		case "HAS_EQ" -> value = has_equals(bound)
+		case "HAS_ORDER" -> value = is_number(bound) || bound == TY_STRING || find_method(bound, K_op_cmp) != 0
+		case "IS_NUMBER" -> value = is_number(bound) && bound != TY_CHAR
+		case "NEEDS_STRDUP", "HAS_COPY", "BOX_OWNS", "ENUM_OWNS", "COPY_SHARES", "FAT", "IS_VALUE_STRUCT", "TUPLE_OWNS" -> value = false
+		case _ {
+			return false
+		}
+	}
+	const made = make_bool(n, value)
+	return true
+}
+
+pub func has_equals = (int type_, out bool) {
+	if type_ < TY_NULL || type_ == TY_STRING || type_ == TY_TEXT {
+		return true
+	}
+	const kind = ty_kind.at(type_)
+	return switch {
+		case kind == TK_NULLABLE -> has_equals(ty_a.at(type_))
+		case kind == TK_ENUM || kind == TK_NAMED -> true
+		case is_box(type_) -> has_equals(arg_of(type_, 0))
+		case kind == TK_STRUCT -> find_method(type_, K_op_eq) != 0 || find_method(type_, K_eq) != 0 || has_trait(type_, "Equatable")
+		case _ -> false
+	}
+}
+
+pub func has_trait = (int type_, string trait_, out bool) {
+	const decl = methods_decl(type_)
+	const name = name_of(trait_)
+	const from = d_traits.at(decl)
+	var i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		if value_of(trait_toks.at(from + i)) == name {
+			return true
+		}
+	}
+	return false
+}
+
+func check_name = (int n, int want, out int) {
+	const name = n_a.at(n)
+	const ns = n_b.at(n)
+	const list = n_c.at(n)
+	if list == -1 {
+		// (Made by the compiler, and known already.)
+		return n
+	}
+	if ns == -1 && name < name_local.length && scope_hidden == 0 {
+		const local = name_local.at(name) - 1
+		if local >= 0 {
+			n_x.set(n, R_LOCAL)
+			n_d.set(n, local)
+			if l_depth.at(local) != depth {
+				l_flags.set(local, l_flags.at(local) | LF_MEMORY)
+			}
+			return set_type(n, l_type.at(local))
+		}
+	}
+	if ns == -2 {
+		n_x.set(n, R_TYPE)
+		return set_type(n, cx_self.at(cx))
+	}
+	if ns == -1 {
+		if name >= K_void && name <= K_string {
+			n_x.set(n, R_TYPE)
+			p = n_tok.at(n)
+			return set_type(n, parse_type())
+		}
+		const bound = bound_type(name)
+		if bound >= 0 {
+			n_x.set(n, R_TYPE)
+			return set_type(n, bound)
+		}
+	}
+	const decl = if ns >= 0 -> find_in(ns, name) else -> find_name(cx_file.at(cx), name)
+	if decl == 0 {
+		if (cx_decl.at(cx) != 0 || cx_func.at(cx) != 0) && check_type_fact(n, name) {
+			return n
+		}
+		error_node(n, "Unknown name: \{name_text(name)}")
+		return n
+	}
+	match d_kind.at(decl) {
+		case D_GLOBAL {
+			return check_global(n, decl)
+		}
+		case D_FUNC {
+			n_x.set(n, R_FUNC)
+			if ty_kind.at(not_null(want)) == TK_FUNC || want == 0 {
+				const inst = inst_of(decl, 0, list)
+				need(inst)
+				n_d.set(n, inst)
+				return set_type(n, func_type(inst))
+			}
+			error_node(n, "Expected \{type_text(want)}, not a function")
+			return n
+		}
+		case _ {
+			n_x.set(n, R_TYPE)
+			n_d.set(n, decl)
+			if list == 0 && d_param_count.at(decl) > 0 {
+				// `Box(x)`: what is in it says which.
+				const like = not_null(want)
+				return set_type(n, if ty_a.at(like) == decl && (ty_kind.at(like) == TK_STRUCT || ty_kind.at(like) == TK_ENUM) -> like else -> TY_NONE)
+			}
+			return set_type(n, declared_type(decl, list))
+		}
+	}
+}
+
+var func_stack = Vec()
+
+func func_type = (int inst, out int) {
+	const base = func_stack.length
+	func_stack.push(fi_result.at(inst))
+	func_stack.push(fi_lends.at(inst))
+	const from = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		func_stack.push(p_type.at(from + i))
+		func_stack.push(p_how.at(from + i))
+	}
+	return type_of(TK_FUNC, list_of(ref func_stack, func_stack.length - base), 0)
+}
+
+/** Find a global's type, and its value if that is plain. **/
+pub func settle_global = (int decl) {
+	if g_state.at(decl) != 0 {
+		return
+	}
+	g_state.set(decl, 3)
+	const field = d_first.at(decl)
+	const was_cx = cx
+	const was_p = p
+	const was_hidden = scope_hidden
+	scope_hidden = 1
+	cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
+	const inner = cx
+	var type_ = 0
+	if fd_type.at(field) >= 0 {
+		p = fd_type.at(field)
+		type_ = parse_type()
+	}
+	g_type.set(decl, type_)
+	const value = fd_value.at(field)
+	if value < 0 {
+		// (Zeros.)
+		g_state.set(decl, 1)
+	} else {
+		const kind = kind_of(value)
+		const next = value + 1
+		if kind == T_STR && begins(next) {
+			g_state.set(decl, 2)
+			g_value.set(decl, value)
+			g_type.set(decl, if type_ != 0 -> type_ else -> TY_STRING)
+		} else {
+			cx = inner
+			p = value
+			const parsed = parse_expression()
+			const made = check_as(parsed, type_)
+			g_type.set(decl, n_type.at(made))
+			if is_fixed(made) {
+				g_state.set(decl, 1)
+				g_value.set(decl, n_v.at(made))
+			}
+		}
+	}
+	cx = was_cx
+	p = was_p
+	scope_hidden = was_hidden
+}
+
+func check_global = (int n, int decl, out int) {
+	settle_global(decl)
+	const type_ = g_type.at(decl)
+	if g_state.at(decl) == 1 && (d_flags.at(decl) & DF_CONST) != 0 {
+		// (A number keeps its type: only a literal takes another's.)
+		n_x.set(n, R_CONST)
+		n_v.set(n, g_value.at(decl))
+		n_d.set(n, decl)
+		return set_type(n, type_)
+	}
+	n_x.set(n, R_GLOBAL)
+	n_d.set(n, decl)
+	return set_type(n, type_)
+}
+
+/** The type of a value that starts at a token, in the context in use. **/
+pub func type_of_value = (int tok, out int) {
+	const kind = kind_of(tok)
+	const next = tok + 1
+	if tok < 0 {
+		return TY_NONE
+	}
+	const ends = begins(next) || kind_of(next) == T_COMMA || kind_of(next) == T_RPAREN || kind_of(next) == T_RBRACE
+	if ends {
+		switch {
+			case kind == T_INT {
+				return TY_INT
+			}
+			case kind == T_FLOAT {
+				return TY_FLOAT
+			}
+			case kind == T_STR {
+				return TY_STRING
+			}
+			case kind == T_CHAR {
+				return TY_CHAR
+			}
+			case kind == T_NAME && (value_of(tok) == K_true || value_of(tok) == K_false) {
+				return TY_BOOL
+			}
+		}
+	}
+	const was_p = p
+	const was_cx = cx
+	const was_hidden = scope_hidden
+	scope_hidden = 1
+	p = tok
+	const made = check(parse_expression(), 0)
+	p = was_p
+	cx = was_cx
+	scope_hidden = was_hidden
+	return n_type.at(made)
+}
+
+func check_dot_case = (int n, int want, out int) {
+	const type_ = if is_result(want) && find_case(want, n_a.at(n)) < 0 -> arg_of(want, 1) else -> not_null(want)
+	const found = find_case(type_, n_a.at(n))
+	if found < 0 {
+		error_node(n, if want == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'")
+		return n
+	}
+	return make_case(n, type_, found)
+}
+
+/** A case without fields. **/
+func make_case = (int n, int type_, int found, out int) {
+	if c_count.at(found) > 0 {
+		error_node(n, "This case has fields: give them in '( )'")
+	}
+	n_kind.set(n, N_NAME)
+	n_x.set(n, R_CASE)
+	n_d.set(n, found)
+	n_c.set(n, -1)
+	n_v.set(n, c_value.at(found))
+	return set_type(n, type_)
+}
+
+func text_node = (int n, string what, out int) {
+	// (A string made up here has its text in a token of its own.)
+	const from = text.length
+	text.push(34)
+	text.push_text(what)
+	text.push(34)
+	text.push(0)
+	toks.push(T_STR)
+	tok_pos.push(from * 2)
+	n_kind.set(n, N_STR)
+	n_tok.set(n, toks.length - 1)
+	refresh_text()
+	return set_type(n, TY_STRING)
+}
+
+func check_field = (int n, int want, out int) {
+	const target = n_a.at(n)
+	const name = n_b.at(n)
+	if n_kind.at(target) == N_NAME && n_a.at(target) == K_META {
+		return text_node(n, if name == K_arch -> "fast" else -> "macos")
+	}
+	var object = check(target, 0)
+	if n_kind.at(object) == N_NAME && n_x.at(object) == R_TYPE {
+		const type_ = if n_type.at(object) == 0 -> not_null(want) else -> n_type.at(object)
+		const found = find_case(type_, name)
+		if found >= 0 {
+			return make_case(n, type_, found)
+		}
+		error_node(n, "\{type_text(type_)} has no '\{name_text(name)}' without a value of it")
+		return n
+	}
+	object = open_up(object, name)
+	n_a.set(n, object)
+	const type_ = n_type.at(object)
+	if type_ == 0 {
+		return n
+	}
+	if name == K_length && has_length(type_) {
+		n_d.set(n, -1)
+		return set_type(n, TY_INT)
+	}
+	const field = if ty_kind.at(type_) == TK_STRUCT -> find_field(type_, name) else -> 0
+	if field == 0 {
+		error_node(n, "\{type_text(type_)} has no field '\{name_text(name)}'")
+		return n
+	}
+	n_d.set(n, field)
+	const has = f_type.at(field)
+	if ty_kind.at(has) == TK_PTR && f_decl.at(field) > 0 && (fd_flags.at(f_decl.at(field)) & DF_REF) != 0 {
+		// A `ref` field is what it points at.
+		n_type.set(n, has)
+		const zero = node(N_INT, n_tok.at(n), 0, 0, 0)
+		n_type.set(zero, TY_INT)
+		const made = node(N_INDEX, n_tok.at(n), n, zero, 0)
+		return set_type(made, ty_a.at(has))
+	}
+	return set_type(n, has)
+}
+
+pub func has_length = (int type_, out bool) => type_ == TY_STRING || type_ == TY_TEXT || ty_kind.at(type_) == TK_VIEW || is_array(type_)
+
+/** A value without what is around it (null, a Box), to use one of its members. **/
+func open_up = (int from, int name, out int) {
+	var object = from
+	while true {
+		const type_ = n_type.at(object)
+		if is_nullable(type_) {
+			object = wrap(object, AS_KNOWN, ty_a.at(type_))
+			continue
+		}
+		if is_box(type_) && find_field(type_, name) == 0 && find_in(TYPE_SCOPE + box_decl, name) == 0 && name != K_copy {
+			object = wrap(object, AS_INSIDE, arg_of(type_, 0))
+			continue
+		}
+		return object
+	}
+	return object
+}
+
+/** `a?.b` or `a?.b(…)`, whose first argument is `first` (or -1). **/
+func check_null_field = (int n, int first, out int) {
+	// a?.b is: if a is null, null, else a's b.
+	const object = check(n_a.at(n), 0)
+	const tok = n_tok.at(n)
+	if !is_nullable(n_type.at(object)) {
+		if n_type.at(object) != 0 {
+			error_node(n, "This can't be null: use '.'")
+		}
+		return n
+	}
+	const known = add_local(0, n_type.at(object), K_const, 0)
+	const inside = wrap(local_node(tok, known), AS_KNOWN, ty_a.at(n_type.at(object)))
+	var value = node(N_FIELD, tok, inside, n_b.at(n), 0)
+	if first != -1 || n_kind.at(n) == N_CALL {
+		value = node(N_CALL, tok, value, first, 0)
+	}
+	value = check(value, 0)
+	const type_ = nullable(n_type.at(value))
+	value = coerce(value, type_)
+	n_kind.set(n, N_NULL_FIELD)
+	n_a.set(n, object)
+	n_b.set(n, value)
+	n_d.set(n, known)
+	return set_type(n, type_)
+}
+
+func check_cast = (int n, out int) {
+	const to = n_c.at(n)
+	const value = check(n_a.at(n), if is_float(to) || is_whole(to) -> 0 else -> to)
+	n_a.set(n, value)
+	var from = n_type.at(value)
+	if is_nullable(from) && !is_nullable(to) {
+		n_a.set(n, coerce(value, ty_a.at(from)))
+		from = ty_a.at(from)
+	}
+	if from == 0 || to == 0 {
+		return set_type(n, to)
+	}
+	const from_kind = ty_kind.at(from)
+	const plain_from = is_number(from) || from == TY_BOOL || from_kind == TK_PTR || (from_kind == TK_ENUM && is_scalar(from))
+	const plain_to = is_number(to) || ty_kind.at(to) == TK_PTR || to == TY_BOOL || (ty_kind.at(to) == TK_ENUM && is_scalar(to))
+	if plain_from && plain_to {
+		if is_fixed(value) && !is_float(from) && is_whole(to) {
+			n_kind.set(n, N_INT)
+			n_v.set(n, narrow(n_v.at(value), to))
+		}
+		return set_type(n, to)
+	}
+	if (from == TY_STRING || from == TY_TEXT || from_kind == TK_VIEW || is_array(from)) && ty_kind.at(to) == TK_PTR {
+		// Where its bytes are.
+		n_d.set(n, 1)
+		return set_type(n, to)
+	}
+	n_a.set(n, coerce(value, to))
+	n_kind.set(n, N_AS)
+	n_x.set(n, AS_SAME)
+	return set_type(n, to)
+}
+
+/** A whole number cut to what a type holds. **/
+pub func narrow = (int value, int type_, out int) {
+	return match type_ {
+		case TY_INT8 -> (value << 56) >> 56
+		case TY_INT16 -> (value << 48) >> 48
+		case TY_INT32 -> (value << 32) >> 32
+		case TY_UINT8, TY_CHAR -> value & 0xFF
+		case TY_UINT16 -> value & 0xFFFF
+		case TY_UINT32 -> value & 0xFFFFFFFF
+		case TY_BOOL -> if value != 0 -> 1 else -> 0
+		case _ -> value
+	}
+}
+
+func check_array = (int n, int wanted, out int) {
+	const want = not_null(wanted)
+	var elem = TY_NONE
+	if is_array(want) {
+		elem = arg_of(want, 0)
+	}
+	if ty_kind.at(want) == TK_VIEW {
+		elem = ty_a.at(want)
+	}
+	if ty_kind.at(want) == TK_TUPLE {
+		return check_tuple(n, want)
+	}
+	var i = n_a.at(n)
+	if i < 0 && elem == 0 {
+		return set_type(n, TY_EMPTY)
+	}
+	const inferred = elem == 0
+	while i >= 0; i = n_next.at(i) {
+		const value = check(n_a.at(i), elem)
+		n_a.set(i, value)
+		if inferred {
+			elem = join(elem, n_type.at(value))
+		}
+	}
+	i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		n_a.set(i, coerce(n_a.at(i), elem))
+	}
+	return set_type(n, array_of(elem))
+}
+
+func check_tuple = (int n, int type_, out int) {
+	lay_out(type_)
+	var field = ty_first.at(type_)
+	const end = field + ty_count.at(type_)
+	const from = args.length
+	var i = n_a.at(n)
+	// (Its parts can hold calls, with arguments of their own.)
+	while i >= 0; i = n_next.at(i) {
+		if field >= end {
+			error_node(i, "This has more parts than \{type_text(type_)}")
+			return n
+		}
+		n_a.set(i, check_as(n_a.at(i), f_type.at(field)))
+		field += 1
+	}
+	const start = args.length
+	i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		args.push(n_a.at(i))
+	}
+	n_kind.set(n, N_CALL)
+	n_x.set(n, C_MAKE)
+	n_b.set(n, start)
+	n_c.set(n, args.length - start)
+	return set_type(n, type_)
+}
+
+func check_anon = (int n, int wanted, out int) {
+	const want = not_null(wanted)
+	const base = if n_b.at(n) >= 0 -> check(n_b.at(n), want) else -> -1
+	const type_ = if want != 0 || base < 0 -> want else -> n_type.at(base)
+	if ty_kind.at(type_) != TK_STRUCT {
+		error_node(n, "There is no telling which struct this is")
+		return n
+	}
+	if base >= 0 {
+		error_node(n, "'[ .. ]' isn't supported yet")
+		return n
+	}
+	return check_make(n, type_, n_a.at(n))
+}
+
+func check_assign = (int n, out int) {
+	const left_node = n_a.at(n)
+	n_type.set(n, TY_VOID)
+	if n_kind.at(left_node) == N_NAME && n_a.at(left_node) == K_underscore {
+		n_b.set(n, check(n_b.at(n), 0))
+		n_d.set(n, -1)
+		return n
+	}
+	var left = check(left_node, 0)
+	const op = n_x.at(n)
+	if is_box(n_type.at(left)) && op != 0 {
+		left = coerce(left, arg_of(n_type.at(left), 0))
+	}
+	n_a.set(n, left)
+	const type_ = n_type.at(left)
+	if op != 0 {
+		// `a += b` is `a = a + b`, with a's place found once.
+		if type_ == TY_STRING || (!is_number(type_) && type_ != 0) {
+			const sum = node(N_BINARY, n_tok.at(n), left, n_b.at(n), 0)
+			n_x.set(sum, op)
+			n_b.set(n, check_as(sum, type_))
+			n_x.set(n, 0)
+			return n
+		}
+		n_b.set(n, check_as(n_b.at(n), type_))
+		return n
+	}
+	var right = check(n_b.at(n), type_)
+	if is_box(type_) && !is_box(n_type.at(right)) && n_type.at(right) == arg_of(type_, 0) {
+		left = coerce(left, arg_of(type_, 0))
+		n_a.set(n, left)
+	}
+	right = coerce(right, n_type.at(left))
+	n_b.set(n, right)
+	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
+		error_node(left, "This can't be assigned to")
+	}
+	return n
+}
+
+func op_method = (int op, out int) {
+	return match op {
+		case T_PLUS -> K_op_add
+		case T_MINUS -> K_op_sub
+		case T_STAR -> K_op_mul
+		case T_SLASH -> K_op_div
+		case T_PERCENT -> K_op_mod
+		case _ -> 0
+	}
+}
+
+func is_compare = (int op, out bool) => op == T_EQ || op == T_NE || (op >= T_LT && op <= T_GE)
+
+func check_binary = (int n, int want, out int) {
+	const op = n_x.at(n)
+	const compares = is_compare(op)
+	var left = check(n_a.at(n), if compares -> 0 else -> want)
+	var right = check(n_b.at(n), if compares || op == T_SHL || op == T_SHR -> (if compares -> not_null(n_type.at(left)) else -> 0) else -> want)
+	var a = n_type.at(left)
+	var b = n_type.at(right)
+	n_a.set(n, left)
+	n_b.set(n, right)
+	if a == 0 || b == 0 {
+		return set_type(n, if compares -> TY_BOOL else -> 0)
+	}
+	if is_box(a) && b != TY_NULL {
+		left = coerce(left, arg_of(a, 0))
+		a = n_type.at(left)
+	}
+	if is_box(b) && a != TY_NULL {
+		right = coerce(right, arg_of(b, 0))
+		b = n_type.at(right)
+	}
+	if op == T_EQ || op == T_NE {
+		if a == TY_NULL || b == TY_NULL {
+			// Only whether it is there.
+			n_a.set(n, if a == TY_NULL -> right else -> left)
+			n_d.set(n, 1)
+			if !is_nullable(n_type.at(n_a.at(n))) {
+				error_node(n, "\{type_text(n_type.at(n_a.at(n)))} can't be null")
+			}
+			return set_type(n, TY_BOOL)
+		}
+		if is_nullable(a) != is_nullable(b) {
+			const both = if is_nullable(a) -> a else -> b
+			n_a.set(n, coerce(left, both))
+			n_b.set(n, coerce(right, both))
+			n_type.set(n, TY_BOOL)
+			return n
+		}
+	}
+	if is_nullable(a) && !compares {
+		left = coerce(left, ty_a.at(a))
+		a = n_type.at(left)
+	}
+	if is_nullable(b) && !compares {
+		right = coerce(right, ty_a.at(b))
+		b = n_type.at(right)
+	}
+	if is_number(a) && is_number(b) {
+		if op == T_SHL || op == T_SHR {
+			n_a.set(n, left)
+			n_b.set(n, right)
+			return fold(set_type(n, a))
+		}
+		if a != b {
+			const signs_differ = compares && !is_float(a) && !is_float(b)
+			switch {
+				case is_loose(right) && !is_float(b) && (is_float(a) || fits_value(n_v.at(right), a)) && a != TY_CHAR {
+					right = coerce(right, a)
+				}
+				case is_loose(left) && !is_float(a) && (is_float(b) || fits_value(n_v.at(left), b)) && b != TY_CHAR {
+					left = coerce(left, b)
+				}
+				case fits_type(a, b) {
+					left = coerce(left, b)
+				}
+				case fits_type(b, a) {
+					right = coerce(right, a)
+				}
+				case is_fixed(right) && !is_float(b) && a != TY_CHAR && fits_value(n_v.at(right), a) {
+					right = coerce(right, a)
+				}
+				case is_fixed(left) && !is_float(a) && b != TY_CHAR && fits_value(n_v.at(left), b) {
+					left = coerce(left, b)
+				}
+				case signs_differ && a != TY_CHAR && b != TY_CHAR {
+					// Compared by value: see the code for it.
+					n_d.set(n, 2)
+				}
+				case _ {
+					error_node(n, "These differ: \{type_text(a)} and \{type_text(b)}")
+				}
+			}
+		}
+		n_a.set(n, left)
+		n_b.set(n, right)
+		return fold(set_type(n, if compares -> TY_BOOL else -> n_type.at(left)))
+	}
+	n_a.set(n, left)
+	n_b.set(n, right)
+	if a == TY_BOOL && b == TY_BOOL {
+		return set_type(n, TY_BOOL)
+	}
+	if ty_kind.at(a) == TK_PTR || (is_scalar(a) && a == b) {
+		return set_type(n, if compares -> TY_BOOL else -> a)
+	}
+	return check_operator(n, op)
+}
+
+/** An operator that a type defines with a method. **/
+func check_operator = (int n, int op, out int) {
+	const left = n_a.at(n)
+	const right = n_b.at(n)
+	const tok = n_tok.at(n)
+	const a = n_type.at(left)
+	if op == T_EQ || op == T_NE {
+		if a != n_type.at(right) && !(a == TY_STRING && n_type.at(right) == TY_TEXT) && !(a == TY_TEXT && n_type.at(right) == TY_STRING) {
+			error_node(n, "Can't compare \{type_text(a)} and \{type_text(n_type.at(right))}")
+			return n
+		}
+		if !has_equals(a) {
+			error_node(n, "\{type_text(a)} has no '=='")
+		}
+		return set_type(n, TY_BOOL)
+	}
+	const arg = node(N_ARG, tok, right, 0, 0)
+	if is_compare(op) {
+		if find_method(a, K_op_cmp) == 0 {
+			error_node(n, "\{type_text(a)} has no '#op_cmp'")
+			return n
+		}
+		const call = check(method_call(tok, left, K_op_cmp, arg), 0)
+		const zero = node(N_INT, tok, 0, 0, 0)
+		n_type.set(zero, n_type.at(call))
+		n_a.set(n, call)
+		n_b.set(n, zero)
+		return set_type(n, TY_BOOL)
+	}
+	const name = op_method(op)
+	if name == 0 || find_method(a, name) == 0 {
+		error_node(n, "\{type_text(a)} has no such operator")
+		return n
+	}
+	return check(method_call(tok, left, name, arg), 0)
+}
+
+/** Work out an operation on two constants. **/
+func fold = (int n, out int) {
+	const left = n_a.at(n)
+	const right = n_b.at(n)
+	if !is_fixed(left) || !is_fixed(right) || is_float(n_type.at(left)) || is_float(n_type.at(right)) || n_d.at(n) == 2 {
+		return n
+	}
+	const a = n_v.at(left)
+	const b = n_v.at(right)
+	const type_ = n_type.at(n)
+	const is_unsigned = n_type.at(left) == TY_UINT
+	const op = n_x.at(n)
+	if type_ == TY_BOOL {
+		if is_unsigned {
+			return n
+		}
+		return make_bool(n, switch {
+			case op == T_EQ -> a == b
+			case op == T_NE -> a != b
+			case op == T_LT -> a < b
+			case op == T_LE -> a <= b
+			case op == T_GT -> a > b
+			case _ -> a >= b
+		})
+	}
+	var made = 0
+	match op {
+		case T_PLUS -> made = a + b
+		case T_MINUS -> made = a - b
+		case T_STAR -> made = a * b
+		case T_AND -> made = a & b
+		case T_OR -> made = a | b
+		case T_XOR -> made = a ^ b
+		case T_SHL -> made = if b >= 0 && b < 64 -> a << b else -> 0
+		case T_SHR {
+			if is_unsigned || b < 0 || b > 63 {
+				return n
+			}
+			made = a >> b
+		}
+		case T_SLASH, T_PERCENT {
+			if b == 0 || is_unsigned {
+				return n
+			}
+			made = if op == T_SLASH -> a / b else -> a % b
+		}
+		case _ {
+			return n
+		}
+	}
+	n_kind.set(n, N_INT)
+	n_v.set(n, narrow(made, type_))
+	return n
+}
+
+func check_lambda = (int n, int wanted, out int) {
+	const want = not_null(wanted)
+	const known = ty_kind.at(want) == TK_FUNC
+	const list = if known -> ty_a.at(want) else -> 0
+	const had = in_scope.length
+	const was_returns = returns
+	const was_infers = infers_return
+	depth += 1
+	const base = func_stack.length
+	func_stack.push(0)
+	func_stack.push(0)
+	var i = n_a.at(n)
+	var at = 2
+	while i >= 0; i = n_next.at(i) {
+		var type_ = n_c.at(i)
+		var how = n_x.at(i)
+		if known && at < lists.at(list) {
+			if type_ == 0 {
+				type_ = lists.at(list + 1 + at)
+			}
+			how = lists.at(list + 2 + at)
+		}
+		if type_ == 0 {
+			error_node(i, "This parameter needs a type")
+		}
+		n_type.set(i, type_)
+		n_x.set(i, how)
+		n_d.set(i, add_local(n_a.at(i), type_, 0, LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> 0))))
+		func_stack.push(type_)
+		func_stack.push(how)
+		at += 2
+	}
+	returns = if n_c.at(n) != 0 -> n_c.at(n) else -> (if known -> lists.at(list + 1) else -> TY_NONE)
+	var lends = if known -> lists.at(list + 2) else -> n_x.at(n)
+	infers_return = returns == TY_NONE
+	const body = n_b.at(n)
+	if n_kind.at(body) == N_BLOCK {
+		check_statement(body)
+		if returns == TY_NONE {
+			returns = TY_VOID
+		}
+	} else {
+		var value = check(body, returns)
+		if infers_return {
+			returns = n_type.at(value)
+		}
+		if returns != TY_VOID {
+			value = coerce(value, returns)
+		}
+		n_b.set(n, value)
+	}
+	func_stack.set(base, returns)
+	func_stack.set(base + 1, lends)
+	const made = type_of(TK_FUNC, list_of(ref func_stack, func_stack.length - base), 0)
+	n_c.set(n, returns)
+	n_x.set(n, lends)
+	n_d.set(n, depth)
+	lambdas.push(n)
+	depth -= 1
+	end_scope(had)
+	returns = was_returns
+	infers_return = was_infers
+	return set_type(n, made)
+}
+
+/** Check a function's body: gives the node of it. **/
+pub func check_body = (int inst, out int) {
+	const decl = fi_decl.at(inst)
+	cx = fi_cx.at(inst)
+	returns = fi_result.at(inst)
+	infers_return = false
+	scope_hidden = 0
+	p = value_of(d_tok.at(decl)) + 1
+	const is_arrow = kind_of(p) == T_FAT
+	var body = 0
+	if is_arrow {
+		p += 1
+		const at = p
+		body = parse_expression()
+		if returns != TY_VOID {
+			body = node(N_RETURN, at, body, 0, 0)
+		}
+	} else {
+		body = parse_block()
+	}
+	const from = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		const how = p_how.at(from + i)
+		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> 0))
+		const made = add_local(p_name.at(from + i), p_type.at(from + i), 0, flags)
+	}
+	check_statement(body)
+	return body
+}

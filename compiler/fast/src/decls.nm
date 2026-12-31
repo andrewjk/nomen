@@ -1,0 +1,880 @@
+import System
+import System::IO
+
+// What a program declares at its top level and in its types: the only part of it that stays around. A body is
+// known by its first token, and is read when something needs it.
+
+pub const D_FUNC = 1
+pub const D_STRUCT = 2
+pub const D_ENUM = 3
+pub const D_TRAIT = 4
+pub const D_GLOBAL = 5
+pub const D_TYPE = 6
+
+pub const DF_FOREIGN = 1
+pub const DF_STATIC = 2
+pub const DF_CONST = 4
+pub const DF_MV = 8
+pub const DF_FINAL = 16
+pub const DF_CHECKED = 32
+pub const DF_REF = 64
+pub const DF_VIEW = 128
+pub const DF_READONLY = 256
+pub const DF_LIBRARY = 512
+pub const DF_USED = 1024
+pub const DF_BITSET = 2048
+
+pub var d_kind = Vec()
+pub var d_name = Vec()
+pub var d_file = Vec()
+/** A function's `(`, a type's `{`, or the first token of a global's type or name. **/
+pub var d_tok = Vec()
+pub var d_flags = Vec()
+/** Its type parameters: where their names are in `param_names`, and how many. **/
+pub var d_params = Vec()
+pub var d_param_count = Vec()
+/** The type a method belongs to. **/
+pub var d_parent = Vec()
+/** A type's first field or case, and how many; a global's name and value tokens. **/
+pub var d_first = Vec()
+pub var d_count = Vec()
+/** The next function of the same name, for other types of argument. **/
+pub var d_next = Vec()
+/** The traits a type has: tokens in `trait_toks`. **/
+pub var d_traits = Vec()
+pub var d_trait_count = Vec()
+pub var param_names = Vec()
+pub var trait_toks = Vec()
+
+pub var fd_name = Vec()
+/** The first token of the type, or -1 to infer it. For a case, its `(` or -1. **/
+pub var fd_type = Vec()
+pub var fd_value = Vec()
+pub var fd_flags = Vec()
+
+/** What a scope (a namespace or a type) calls things. **/
+var sym_scope = Vec()
+var sym_name = Vec()
+var sym_decl = Vec()
+var sym_slots = Vec()
+
+/** The scope of a type's members is this + its declaration. **/
+pub const TYPE_SCOPE = 1000000
+
+pub var ns_parent = Vec()
+var ns_name = Vec()
+var ns_folder = List<string>()
+var ns_loaded = Vec()
+
+pub var file_ns = Vec()
+var file_first = Vec()
+var file_imports = Vec()
+var file_import_count = Vec()
+var imports = Vec()
+/** `extend`s, to add once every type is known. **/
+var extends = Vec()
+
+pub var library_folder = ""
+pub var main_decl = 0
+
+pub const NS_ROOT = 0
+pub const NS_SYSTEM = 1
+
+func sym_slot = (int scope, int name, out int) {
+	var slot = ((scope * 40503 + name) * 2654435 >> 3) & (sym_slots.length - 1)
+	while true {
+		const at = sym_slots.at(slot)
+		if at == 0 || (sym_scope.at(at) == scope && sym_name.at(at) == name) {
+			return slot
+		}
+		slot = (slot + 1) & (sym_slots.length - 1)
+	}
+	return slot
+}
+
+/** What `name` is in one scope, or 0. **/
+pub func find_in = (int scope, int name, out int) {
+	const at = sym_slots.at(sym_slot(scope, name))
+	return if at == 0 -> 0 else -> sym_decl.at(at)
+}
+
+func add_symbol = (int scope, int name, int decl) {
+	const slot = sym_slot(scope, name)
+	if sym_slots.at(slot) != 0 {
+		var had = sym_decl.at(sym_slots.at(slot))
+		if d_kind.at(had) == D_FUNC && d_kind.at(decl) == D_FUNC {
+			while d_next.at(had) != 0 {
+				had = d_next.at(had)
+			}
+			d_next.set(had, decl)
+			return
+		}
+		error_tok(d_tok.at(decl), "'\{name_text(name)}' is declared twice")
+		return
+	}
+	sym_scope.push(scope)
+	sym_name.push(name)
+	sym_decl.push(decl)
+	sym_slots.set(slot, sym_scope.length - 1)
+	if sym_scope.length * 2 > sym_slots.length {
+		const size = sym_slots.length * 2
+		sym_slots = Vec()
+		sym_slots.fill_to(size)
+		var i = 1
+		while i < sym_scope.length; i += 1 {
+			sym_slots.set(sym_slot(sym_scope.at(i), sym_name.at(i)), i)
+		}
+	}
+}
+
+func add_decl = (int kind, int name, int file, int tok, int flags, int parent, out int) {
+	d_kind.push(kind)
+	d_name.push(name)
+	d_file.push(file)
+	d_tok.push(tok)
+	d_flags.push(flags | (if file_ns.at(file) != NS_ROOT && is_library_ns(file_ns.at(file)) -> DF_LIBRARY else -> 0))
+	d_params.push(0)
+	d_param_count.push(0)
+	d_parent.push(parent)
+	d_first.push(0)
+	d_count.push(0)
+	d_next.push(0)
+	d_traits.push(0)
+	d_trait_count.push(0)
+	return d_kind.length - 1
+}
+
+func is_library_ns = (int ns, out bool) {
+	var at = ns
+	while at > NS_SYSTEM {
+		at = ns_parent.at(at)
+	}
+	return at == NS_SYSTEM
+}
+
+func add_ns = (int parent, int name, string folder, out int) {
+	ns_parent.push(parent)
+	ns_name.push(name)
+	ns_folder.push(folder.copy())
+	ns_loaded.push(0)
+	return ns_parent.length - 1
+}
+
+pub func find_ns = (int parent, int name, out int) {
+	var i = 2
+	while i < ns_parent.length; i += 1 {
+		if ns_parent.at(i) == parent && ns_name.at(i) == name {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func init_decls = () {
+	sym_slots.fill_to(1 << 14)
+	sym_scope.push(-1)
+	sym_name.push(0)
+	sym_decl.push(0)
+	d_kind.push(0)
+	d_name.push(0)
+	d_file.push(0)
+	d_tok.push(0)
+	d_flags.push(0)
+	d_params.push(0)
+	d_param_count.push(0)
+	d_parent.push(0)
+	d_first.push(0)
+	d_count.push(0)
+	d_next.push(0)
+	d_traits.push(0)
+	d_trait_count.push(0)
+	const root = add_ns(-1, 0, "")
+	const system = add_ns(-1, K_System, library_folder + "/System")
+	fd_name.push(0)
+	fd_type.push(-1)
+	fd_value.push(-1)
+	fd_flags.push(0)
+}
+
+/** The token after a bracket's match, or after `i`. **/
+pub inline func skip_one = (int i, out int) {
+	const kind = kind_of(i)
+	if kind == T_LPAREN || kind == T_LBRACE || kind == T_LBRACK {
+		return value_of(i) + 1
+	}
+	return i + 1
+}
+
+/** Whether a token at the start of a line starts a declaration, rather than going on with the last. **/
+func starts_decl = (int i, out bool) {
+	if !begins(i) {
+		return false
+	}
+	const kind = kind_of(i)
+	if kind == T_EOF || kind == T_RBRACE || kind == T_HASH || kind == T_AT || kind == T_RAW {
+		return true
+	}
+	if kind != T_NAME {
+		return false
+	}
+	const name = value_of(i)
+	return name <= K_mv || name == K_ref || name == K_view || name == K_import || name == K_foreign || name == K_unsafe || name == K_inline || name == K_final || name == K_checked || name == K_case || (name == K_type && kind_of(i + 1) == T_NAME)
+}
+
+pub func skip_to_decl = (int from, out int) {
+	var i = from
+	while kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && !starts_decl(i) {
+		i = skip_one(i)
+	}
+	return i
+}
+
+/** `<T, U: Trait>` at `i`: note its names on `decl`. Gives the token after it. **/
+func scan_params = (int from, int decl, out int) {
+	if kind_of(from) != T_LT {
+		return from
+	}
+	d_params.set(decl, param_names.length)
+	var i = from + 1
+	var count = 0
+	var depth = 1
+	var wants_name = true
+	while kind_of(i) != T_EOF; i += 1 {
+		const kind = kind_of(i)
+		if kind == T_LT {
+			depth += 1
+		}
+		if kind == T_GT {
+			depth -= 1
+			if depth == 0 {
+				break
+			}
+		}
+		if kind == T_COMMA && depth == 1 {
+			wants_name = true
+		}
+		if kind == T_NAME && wants_name {
+			param_names.push(value_of(i))
+			count += 1
+			wants_name = false
+		}
+	}
+	d_param_count.set(decl, count)
+	return i + 1
+}
+
+func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
+	var i = at
+	var name = value_of(i)
+	if kind_of(i) != T_NAME && kind_of(i) != T_HASH {
+		error_tok(i, "Expected a function's name")
+		return skip_to_decl(i + 1)
+	}
+	i += 1
+	const decl = add_decl(D_FUNC, name, file, 0, flags, parent)
+	i = scan_params(i, decl)
+	if kind_of(i) != T_SET || kind_of(i + 1) != T_LPAREN {
+		error_tok(i, "Expected '= (' after a function's name")
+		return skip_to_decl(i + 1)
+	}
+	d_tok.set(decl, i + 1)
+	if parent != 0 && !has_self(i + 2) {
+		d_flags.set(decl, d_flags.at(decl) | DF_STATIC)
+	}
+	add_symbol(scope, name, decl)
+	if name == K_main && scope == NS_ROOT {
+		main_decl = decl
+	}
+	i = value_of(i + 1) + 1
+	switch {
+		case (flags & DF_FOREIGN) != 0 {
+			return i
+		}
+		case kind_of(i) == T_LBRACE {
+			return value_of(i) + 1
+		}
+		case kind_of(i) == T_FAT {
+			return skip_to_decl(i + 1)
+		}
+	}
+	return i
+}
+
+func has_self = (int i, out bool) {
+	if kind_of(i) != T_NAME {
+		return false
+	}
+	if value_of(i) == K_self {
+		return true
+	}
+	return (value_of(i) == K_ref || value_of(i) == K_mv || value_of(i) == K_var) && kind_of(i + 1) == T_NAME && value_of(i + 1) == K_self
+}
+
+/** `[type] name [: rule] [= value]`: notes where each is, in a field. Gives the token after it. **/
+func scan_slot = (int at, int flags, out int) {
+	var i = at
+	var name = i
+	while kind_of(i) != T_SET && kind_of(i) != T_COLON && kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && (i == at || !begins(i)) {
+		if kind_of(i) == T_NAME {
+			name = i
+		}
+		i = skip_one(i)
+	}
+	fd_name.push(value_of(name))
+	fd_type.push(if name == at -> -1 else -> at)
+	fd_flags.push(flags)
+	if kind_of(name) != T_NAME {
+		error_tok(at, "Expected a name")
+	}
+	// (A rule on the value: only the parts after it matter here.)
+	if kind_of(i) == T_COLON {
+		i += 1
+		while kind_of(i) != T_SET && kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && !starts_decl(i) {
+			i = skip_one(i)
+		}
+	}
+	if kind_of(i) == T_SET {
+		fd_value.push(i + 1)
+		return skip_to_decl(i + 1)
+	}
+	fd_value.push(-1)
+	return skip_to_decl(i)
+}
+
+/** The members of a type, between `i` and `end`. **/
+func scan_members = (int from, int end, int decl, int file, bool is_extend) {
+	var i = from
+	const scope = TYPE_SCOPE + decl
+	while i < end {
+		const at = i
+		const kind = kind_of(i)
+		if kind == T_AT {
+			i += 2
+			if kind_of(i) == T_LPAREN {
+				i = value_of(i) + 1
+			}
+			if kind_of(i) == T_COMMA {
+				i += 1
+			}
+			continue
+		}
+		if kind == T_HASH {
+			const word = value_of(i)
+			if word == K_if || word == K_switch {
+				const body = chosen_part(i)
+				if body >= 0 {
+					scan_members(body + 1, value_of(body), decl, file, is_extend)
+				}
+				i = after_choice(i)
+				continue
+			}
+			if word == K_for {
+				// (Members made by a `#for` aren't supported yet: they are missing where they are used.)
+				while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+				i = value_of(i) + 1
+				continue
+			}
+		}
+		if kind == T_HASH {
+			i = scan_func(i, scope, file, 0, decl)
+			continue
+		}
+		if kind != T_NAME {
+			error_tok(i, "Expected a member of the type")
+			i = skip_to_decl(i + 1)
+			continue
+		}
+		var flags = 0
+		var more = true
+		while more && kind_of(i) == T_NAME {
+			match value_of(i) {
+				case K_pub, K_internal, K_var, K_unsafe, K_inline {
+					i += 1
+				}
+				case K_readonly {
+					flags = flags | DF_READONLY
+					i += 1
+				}
+				case K_const {
+					flags = flags | DF_CONST
+					i += 1
+				}
+				case K_mv {
+					flags = flags | DF_MV
+					i += 1
+				}
+				case K_ref {
+					flags = flags | DF_REF
+					i += 1
+				}
+				case K_view {
+					// `view string name` keeps the word as part of the type.
+					more = false
+				}
+				case K_final {
+					flags = flags | DF_FINAL
+					i += 1
+				}
+				case K_foreign {
+					flags = flags | DF_FOREIGN
+					i += 1
+				}
+				case _ {
+					more = false
+				}
+			}
+		}
+		switch {
+			case kind_of(i) == T_HASH {
+				i = scan_func(i, scope, file, flags, decl)
+			}
+			case kind_of(i) == T_NAME && value_of(i) == K_func && kind_of(i + 1) != T_LPAREN {
+				i = scan_func(i + 1, scope, file, flags, decl)
+			}
+			case kind_of(i) == T_NAME && value_of(i) == K_case {
+				i += 1
+				while true {
+					fd_name.push(value_of(i))
+					fd_flags.push(0)
+					fd_value.push(-1)
+					i += 1
+					if kind_of(i) == T_LPAREN {
+						fd_type.push(i)
+						i = value_of(i) + 1
+					} else {
+						fd_type.push(-1)
+						if kind_of(i) == T_SET {
+							i = skip_to_decl(i + 1)
+						}
+					}
+					d_count.set(decl, d_count.at(decl) + 1)
+					if kind_of(i) != T_COMMA {
+						break
+					}
+					i += 1
+				}
+			}
+			case is_extend {
+				error_tok(i, "An 'extend' can only add methods")
+				i = skip_to_decl(i + 1)
+			}
+			case _ {
+				i = scan_slot(i, flags)
+				d_count.set(decl, d_count.at(decl) + 1)
+			}
+		}
+		if i == at {
+			i += 1
+		}
+	}
+}
+
+func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
+	var i = at
+	const name = value_of(i)
+	const decl = add_decl(kind, name, file, i, flags, 0)
+	i = scan_params(i + 1, decl)
+	if kind_of(i) == T_COLON {
+		i += 1
+		d_traits.set(decl, trait_toks.length)
+		while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF {
+			trait_toks.push(i)
+			d_trait_count.set(decl, d_trait_count.at(decl) + 1)
+			var depth = 0
+			while kind_of(i) != T_EOF && kind_of(i) != T_LBRACE && (depth > 0 || kind_of(i) != T_COMMA); i += 1 {
+				if kind_of(i) == T_LT {
+					depth += 1
+				}
+				if kind_of(i) == T_GT {
+					depth -= 1
+				}
+			}
+			if kind_of(i) == T_COMMA {
+				i += 1
+			}
+		}
+	}
+	if kind_of(i) != T_LBRACE {
+		error_tok(i, "Expected '{'")
+		return skip_to_decl(i + 1)
+	}
+	d_tok.set(decl, i)
+	d_first.set(decl, fd_name.length)
+	add_symbol(scope, name, decl)
+	scan_members(i + 1, value_of(i), decl, file, false)
+	return value_of(i) + 1
+}
+
+func scan_import = (int at, out int) {
+	var i = at
+	var ns = NS_ROOT
+	if value_of(i) == K_System {
+		ns = NS_SYSTEM
+		i += 1
+	} else {
+		ns = open_ns(NS_ROOT, i)
+		i += 1
+	}
+	while kind_of(i) == T_PATH {
+		ns = open_ns(ns, i + 1)
+		i += 2
+	}
+	imports.push(ns)
+	return i
+}
+
+/** The namespace a folder in `parent` makes, noted for loading. **/
+func open_ns = (int parent, int tok, out int) {
+	const name = value_of(tok)
+	const had = find_ns(parent, name)
+	if had >= 0 {
+		return had
+	}
+	const folder = "\{ns_folder.at_or_panic(parent)}/\{name_text(name)}"
+	if !Directory.exists(folder) {
+		error_tok(tok, "There is no folder to import here")
+	}
+	return add_ns(parent, name, folder)
+}
+
+/** The braces a `#if` or `#switch` selects, or -1 for none. **/
+pub func chosen_part = (int at, out int) {
+	var i = at + 1
+	if value_of(at) == K_if {
+		while true {
+			const from = i
+			while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+			if is_true_here(from, i) {
+				return i
+			}
+			i = value_of(i) + 1
+			if kind_of(i) == T_NAME && value_of(i) == K_else {
+				i += 1
+				if kind_of(i) == T_LBRACE {
+					return i
+				}
+				i += 1
+				continue
+			}
+			return -1
+		}
+	}
+	const end = value_of(i)
+	i += 1
+	while i < end {
+		const from = i + 1
+		while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+		if is_true_here(from, i) {
+			return i
+		}
+		i = value_of(i) + 1
+	}
+	return -1
+}
+
+pub func after_choice = (int at, out int) {
+	var i = at + 1
+	if value_of(at) == K_switch {
+		return value_of(i) + 1
+	}
+	while true {
+		while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+		i = value_of(i) + 1
+		if kind_of(i) == T_NAME && value_of(i) == K_else {
+			i += 1
+			continue
+		}
+		return i
+	}
+	return i
+}
+
+/** Whether a condition on `META.arch` and `META.platform` holds: `a == b`, `!=`, `&&` and `||`. **/
+func is_true_here = (int from, int end, out bool) {
+	var any = false
+	var all = true
+	var i = from
+	while i < end {
+		var one = true
+		if kind_of(i) == T_NAME && value_of(i) == K_META {
+			const what = value_of(i + 2)
+			const wanted = string_text(i + 4)
+			const has = if what == K_arch -> "fast" else -> "macos"
+			one = (wanted == has) == (kind_of(i + 3) == T_EQ)
+			i += 5
+		} else {
+			if !(kind_of(i) == T_NAME && value_of(i) == K_underscore) {
+				error_tok(i, "This condition isn't supported here yet")
+			}
+			i = end
+		}
+		all = all && one
+		if i < end && kind_of(i) == T_ORS {
+			any = any || all
+			all = true
+		}
+		i += 1
+	}
+	return any || all
+}
+
+func scan_file = (int from, int to, int scope, int file) {
+	var i = from
+	while i < to && kind_of(i) != T_EOF {
+		const at = i
+		const kind = kind_of(i)
+		if kind == T_AT {
+			i += 2
+			if kind_of(i) == T_LPAREN {
+				i = value_of(i) + 1
+			}
+			if kind_of(i) == T_COMMA {
+				i += 1
+			}
+			continue
+		}
+		if kind == T_HASH && (value_of(i) == K_if || value_of(i) == K_switch) {
+			const body = chosen_part(i)
+			if body >= 0 {
+				scan_file(body + 1, value_of(body), scope, file)
+			}
+			i = after_choice(i)
+			continue
+		}
+		if kind == T_HASH && value_of(i) == K_for {
+			while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+			i = value_of(i) + 1
+			continue
+		}
+		if kind == T_RAW {
+			i += 1
+			continue
+		}
+		if kind != T_NAME {
+			error_tok(i, "Expected a declaration")
+			i = skip_to_decl(i + 1)
+			continue
+		}
+		var flags = 0
+		var is_slot = false
+		var more = true
+		while more && kind_of(i) == T_NAME {
+			match value_of(i) {
+				case K_pub, K_internal, K_unsafe, K_inline {
+					i += 1
+				}
+				case K_checked {
+					flags = flags | DF_CHECKED
+					i += 1
+				}
+				case K_foreign {
+					flags = flags | DF_FOREIGN
+					i += 1
+				}
+				case K_mv {
+					flags = flags | DF_MV
+					is_slot = true
+					i += 1
+				}
+				case K_var, K_ref {
+					is_slot = true
+					i += 1
+				}
+				case K_const {
+					flags = flags | DF_CONST
+					is_slot = true
+					i += 1
+				}
+				case _ {
+					more = false
+				}
+			}
+		}
+		const word = value_of(i)
+		switch {
+			case word == K_func && kind_of(i + 1) != T_LPAREN {
+				i = scan_func(i + 1, scope, file, flags | DF_STATIC, 0)
+			}
+			case word == K_struct {
+				i = scan_type(D_STRUCT, i + 1, scope, file, flags)
+			}
+			case word == K_trait {
+				i = scan_type(D_TRAIT, i + 1, scope, file, flags)
+			}
+			case (word == K_enum || word == K_error) && kind_of(i + 1) == T_NAME {
+				i = scan_type(D_ENUM, i + 1, scope, file, flags | (if word == K_error -> DF_CHECKED else -> 0))
+			}
+			case word == K_bitset {
+				i = scan_type(D_ENUM, i + 1, scope, file, flags | DF_BITSET)
+			}
+			case word == K_extend {
+				extends.push(i + 2)
+				extends.push(file)
+				while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+				i = value_of(i) + 1
+			}
+			case word == K_import {
+				i = scan_import(i + 1)
+				file_import_count.set(file, file_import_count.at(file) + 1)
+			}
+			case word == K_type && !is_slot && kind_of(i + 1) == T_NAME {
+				const decl = add_decl(D_TYPE, value_of(i + 1), file, i + 3, flags, 0)
+				add_symbol(scope, value_of(i + 1), decl)
+				i = skip_to_decl(i + 3)
+			}
+			case is_slot {
+				const first = i
+				i = scan_slot(i, flags)
+				const field = fd_name.length - 1
+				const name = fd_name.at(field)
+				const decl = add_decl(D_GLOBAL, name, file, first, flags, 0)
+				d_first.set(decl, field)
+				if name != K_underscore {
+					add_symbol(scope, name, decl)
+				}
+			}
+			case _ {
+				error_tok(i, "Expected a declaration")
+				i = skip_to_decl(i + 1)
+			}
+		}
+		if i == at {
+			i += 1
+		}
+	}
+}
+
+func has_main = (int from, out bool) {
+	var i = from
+	while kind_of(i) != T_EOF {
+		if kind_of(i) == T_NAME && value_of(i) == K_func && value_of(i + 1) == K_main && kind_of(i + 1) == T_NAME {
+			return true
+		}
+		i = skip_one(i)
+	}
+	return false
+}
+
+func load_file = (string path, int ns, bool is_entry) {
+	const had = toks.length
+	const text_had = text.length
+	const file = file_ns.length
+	const first = add_file(path)
+	if ns == NS_ROOT && !is_entry && has_main(first) {
+		// Another program, beside this one.
+		toks.cut(had)
+		tok_pos.cut(had)
+		file_starts.cut(file)
+		const gone = file_paths.pop()
+		return
+	}
+	file_ns.push(ns)
+	file_first.push(first)
+	file_imports.push(imports.length)
+	file_import_count.push(0)
+	scan_file(first, toks.length, ns, file)
+}
+
+func load_folder = (int ns, string entry) {
+	const folder = ns_folder.at_or_panic(ns).copy()
+	match Directory.list(folder) {
+		case .ok(names) {
+			for name of names {
+				const path = "\{folder}/\{name}"
+				if name.ends_with(".nm") && !name.ends_with(".test.nm") && path != entry {
+					load_file(path, ns, false)
+				}
+			}
+		}
+		case .fail(_) -> error_plain("Can't list \{folder}")
+	}
+}
+
+/** Read the program that starts in the file at `path`, and what it imports. **/
+pub func load_program = (string path) {
+	const at = path.last_index_of("/")
+	ns_folder.set_or_panic(NS_ROOT, if at < 0 -> "." else -> path.substring(0, at))
+	ns_loaded.set(NS_ROOT, 1)
+	load_file(path, NS_ROOT, true)
+	load_folder(NS_ROOT, path)
+	ns_loaded.set(NS_SYSTEM, 1)
+	load_folder(NS_SYSTEM, "")
+	var ns = 2
+	while ns < ns_parent.length; ns += 1 {
+		if ns_loaded.at(ns) == 0 {
+			ns_loaded.set(ns, 1)
+			load_folder(ns, "")
+		}
+	}
+	var i = 0
+	while i < extends.length; i += 2 {
+		add_extend(extends.at(i), extends.at(i + 1))
+	}
+}
+
+func add_extend = (int tok, int file) {
+	var i = tok
+	if kind_of(i) == T_NAME && kind_of(i + 1) == T_PATH {
+		i += 2
+	}
+	const decl = find_name(file, value_of(i))
+	if decl == 0 {
+		error_tok(i, "Unknown type")
+		return
+	}
+	while kind_of(i) != T_LBRACE; i += 1 {}
+	scan_members(i + 1, value_of(i), decl, file, true)
+}
+
+/** What a name means in a file: its own namespace's, then those around it, then what it imports. **/
+pub func find_name = (int file, int name, out int) {
+	var ns = file_ns.at(file)
+	while ns >= 0 {
+		const decl = find_in(ns, name)
+		if decl != 0 {
+			return decl
+		}
+		ns = ns_parent.at(ns)
+	}
+	const from = file_imports.at(file)
+	const end = from + file_import_count.at(file)
+	var i = from
+	while i < end; i += 1 {
+		const decl = find_in(imports.at(i), name)
+		if decl != 0 {
+			return decl
+		}
+	}
+	return 0
+}
+
+/** The namespace a file calls `name` in `name::other`. **/
+pub func find_file_ns = (int file, int name, out int) {
+	if name == K_System {
+		return NS_SYSTEM
+	}
+	var ns = file_ns.at(file)
+	while ns >= 0 {
+		const found = find_ns(ns, name)
+		if found >= 0 {
+			return found
+		}
+		if ns_name.at(ns) == name {
+			return ns
+		}
+		ns = ns_parent.at(ns)
+	}
+	const from = file_imports.at(file)
+	const end = from + file_import_count.at(file)
+	var i = from
+	while i < end; i += 1 {
+		if ns_name.at(imports.at(i)) == name {
+			return imports.at(i)
+		}
+		const inner = find_ns(imports.at(i), name)
+		if inner >= 0 {
+			return inner
+		}
+	}
+	return -1
+}
