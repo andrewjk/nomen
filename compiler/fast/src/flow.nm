@@ -855,7 +855,7 @@ func walk_decl = (int n) {
 			find_lenders(value)
 		}
 	}
-	if word != K_ref && lender.length > base && (type_ == TY_STRING || is_nullable(type_) && !is_box(ty_a.at(type_))) {
+	if word != K_ref && lender.length > base && (type_ == TY_STRING || is_nullable(type_) && !is_box(ty_a.at(type_)) || is_array(type_) && !owns(arg_of(type_, 0))) {
 		l_flags.set(local, l_flags.at(local) | LF_READ)
 	}
 	borrow_from(local, base, 0)

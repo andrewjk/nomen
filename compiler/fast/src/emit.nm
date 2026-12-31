@@ -290,9 +290,17 @@ func drop_from = (int from, int last) {
 			move_to(top(), 0)
 			pop_value()
 		}
-		call_drop(cl_type.at(i))
+		if cl_local.at(i) == 0 && fn_is_final {
+			fn_calls = true
+			call(glue_of(G_PARTS, cl_type.at(i)))
+		} else {
+			call_drop(cl_type.at(i))
+		}
 	}
 }
+
+/** Whether the function being written is a `final` one: it takes the place of `#destroy`. **/
+var fn_is_final = false
 
 func cut_cleanups = (int to) {
 	cl_slot.cut(to)
@@ -312,6 +320,8 @@ func end_cleanups = (int from) {
 pub const G_DROP = 1
 pub const G_COPY = 2
 pub const G_EQ = 3
+/** What is in a value goes, without its `#destroy`. **/
+pub const G_PARTS = 9
 pub const G_LAMBDA = 4
 pub const G_START = 5
 pub const G_GLOBAL = 6
@@ -779,12 +789,21 @@ func put = (int n, int dest, int off, bool own) {
 	}
 }
 
+/** Whether this is a `ref` parameter as a whole: who called still has it. **/
+func is_lent_name = (int n, out bool) {
+	var i = n
+	while n_kind.at(i) == N_MV || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	return n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL && (l_flags.at(n_d.at(i)) & LF_REF) != 0
+}
+
 func put_from_place = (int n, int dest, int off, bool own) {
 	const type_ = n_type.at(n)
 	const size = size_of(type_)
 	gen_place(n)
 	const from = top()
-	if own && owns(type_) && !is_new(n) {
+	if own && owns(type_) && (!is_new(n) || type_ == TY_STRING && is_lent_name(n)) {
 		move_to(from, 1)
 		add_int(0, reg_of(dest), s_off.at(dest) + off)
 		pop_value()
@@ -1515,7 +1534,17 @@ func convert_top = (int from, int to) {
 		case is_float(from) {
 			const op = if from == TY_FLOAT32 -> 0x9E380000 else -> 0x9E780000
 			two(if to == TY_UINT -> op | 0x10000 else -> op, reg, had)
-			fit_reg(reg, reg, to)
+			if size_of(to) < 8 && to != TY_BOOL {
+				// (The nearest one that there is.)
+				const bits = size_of(to) * 8 - (if is_signed(to) -> 1 else -> 0)
+				const most = new_reg(false)
+				move_int(most, (1 << bits) - 1)
+				compare(reg, most)
+				put_ins(0x9A800000 | (LT << 12), D_DEF, reg, reg, most)
+				move_int(most, if is_signed(to) -> 0 - (1 << bits) else -> 0)
+				compare(reg, most)
+				put_ins(0x9A800000 | (GT << 12), D_DEF, reg, reg, most)
+			}
 		}
 		case to == TY_BOOL {
 			compare_int(had, 0)
@@ -1682,11 +1711,12 @@ func operate = (int op, int type_) {
 		return
 	}
 	const is_fixed_ = s_kind.at(b) == S_INT
-	const value = s_val.at(b)
+	const shifts = op == T_SHL || op == T_SHR
+	const value = if shifts -> s_val.at(b) & (size_of(type_) * 8 - 1) else -> s_val.at(b)
 	const right = if is_fixed_ -> 0 else -> reg_of(b)
 	const left = reg_of(a)
 	const signed = is_signed(type_)
-	if is_fixed_ && value >= 0 && value < 4096 && (op == T_PLUS || op == T_MINUS || ((op == T_SHL || op == T_SHR) && value < 64)) {
+	if is_fixed_ && value >= 0 && value < 4096 && (op == T_PLUS || op == T_MINUS || shifts) {
 		pop_value()
 		pop_value()
 		const reg = take_temp()
@@ -1708,7 +1738,14 @@ func operate = (int op, int type_) {
 		push_temp(reg)
 		return
 	}
-	const other = if is_fixed_ -> reg_of(b) else -> right
+	var other = if is_fixed_ -> reg_of(b) else -> right
+	if shifts && size_of(type_) < 8 {
+		// (By less than its size, like the others.)
+		const by = new_reg(false)
+		move_int(by, size_of(type_) * 8 - 1)
+		three(AND, by, other, by)
+		other = by
+	}
 	if fn_guards && !is_fixed_ && (op == T_SLASH || op == T_PERCENT) {
 		jump_if_zero(other, fail_label(FAIL_ZERO, 0, op_tok))
 	}
@@ -3093,6 +3130,14 @@ func gen_drop = (int n) {
 			gen_choice(n, M_NONE, 0, 0, false)
 			return
 		}
+		case N_MV {
+			if owns(type_) && is_place(n_a.at(n)) {
+				const slot = take_slot(size_of(type_))
+				put_frame(n, slot, true)
+				add_cleanup(slot, -1, type_)
+				return
+			}
+		}
 	}
 	if is_scalar(type_) && !(owns(type_) && is_new(n)) {
 		gen(n)
@@ -3574,6 +3619,13 @@ pub func gen_statement = (int n) {
 		return
 	}
 	const kind = n_kind.at(n)
+	if kind == N_DECL && n_b.at(n) == K_underscore && n_a.at(n) >= 0 && n_x.at(n) != K_ref {
+		const had_ = cl_slot.length
+		gen_drop(n_a.at(n))
+		set_home(n_d.at(n), H_FRAME, 0)
+		end_cleanups(had_)
+		return
+	}
 	if kind == N_DECL {
 		gen_decl(n)
 		if n_v.at(n) > 0 && !is_dead {
@@ -4161,6 +4213,7 @@ pub func write_body = (int inst, int body) {
 	fn_name = inst_name(inst)
 	fn_result = fi_result.at(inst)
 	fn_lends = fi_lends.at(inst) != 0
+	fn_is_final = fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_FINAL) != 0
 	fn_depth = 0
 	fn_guards = !is_trusted()
 	h_kind.cut(0)
@@ -4446,6 +4499,11 @@ pub func write_glue = (int inst) {
 		case G_DROP {
 			drop_value(type_, a)
 		}
+		case G_PARTS {
+			parts_only = true
+			drop_value(type_, a)
+			parts_only = false
+		}
 		case G_COPY {
 			copy_value(type_, a, b)
 		}
@@ -4479,6 +4537,8 @@ func drop_fields = (int first, int count, int base) {
 		drop_part(f_type.at(i), base, f_offset.at(i))
 	}
 }
+
+var parts_only = false
 
 func drop_value = (int type_, int a) {
 	const kind = ty_kind.at(type_)
@@ -4557,7 +4617,7 @@ func drop_value = (int type_, int a) {
 				store_as(ZR, a, mark_, TY_BOOL)
 			}
 			const own = destroyer(type_)
-			if own != 0 {
+			if own != 0 && !parts_only {
 				move_reg(0, a)
 				write_call(inst_of(own, type_, 0))
 			}
@@ -4817,7 +4877,7 @@ func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
 }
 
 /** Whether `==` looks at what is in an enum's cases, rather than only at which it is. **/
-func compares_fields = (int type_, out bool) => ty_kind.at(type_) != TK_ENUM || (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 || has_trait(type_, "Equatable")
+func compares_fields = (int type_, out bool) => ty_kind.at(type_) != TK_ENUM || has_trait(type_, "Equatable")
 
 func compare_inner = (int type_, int a, int b, int no) {
 	move_reg(0, a)

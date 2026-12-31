@@ -676,6 +676,13 @@ func check_for_items = (int n, int type_, int word) {
 		return
 	}
 	// The rest go by the library's own methods, called on a hidden variable.
+	if !is_new(n_b.at(n)) && !owns(type_) && find_method(type_, name_of("next")) != 0 && find_method(type_, K_at) == 0 {
+		// (Each loop starts from what it is given, which stays as it is.)
+		const copied = node(N_CALL, tok, 0, args.length, 1)
+		n_x.set(copied, C_COPY)
+		args.push(n_b.at(n))
+		n_b.set(n, set_type(copied, type_))
+	}
 	const holder = add_local(0, type_, if is_new(n_b.at(n)) -> K_const else -> K_ref, LF_MEMORY)
 	n_d.set(n, holder)
 	const slot = find_method(type_, name_of("next_slot"))
@@ -1399,11 +1406,17 @@ func format_call = (int value, int spec, out int) {
 	var at = start
 	var is_pattern = false
 	while byte_at(at) != 125; at += 1 {
-		if byte_at(at) == 35 || byte_at(at) == 44 {
+		if byte_at(at) == 35 || byte_at(at) == 44 || byte_at(at) == 37 {
 			is_pattern = true
 		}
 	}
 	const end = at
+	if byte_at(start) == 48 && byte_at(start + 1) == 46 && byte_at(start + 2) == 48 {
+		// `0.00`
+		at = start + 2
+		while byte_at(at) == 48; at += 1 {}
+		is_pattern = is_pattern || at == end
+	}
 	at = start
 	var is_left = false
 	var is_zero = false
@@ -2453,7 +2466,7 @@ func fold = (int n, out int) {
 		case T_AND -> made = a & b
 		case T_OR -> made = a | b
 		case T_XOR -> made = a ^ b
-		case T_SHL -> made = if b >= 0 && b < 64 -> a << b else -> 0
+		case T_SHL -> made = a << (b & 63)
 		case T_SHR {
 			if is_unsigned || b < 0 || b > 63 {
 				return n
