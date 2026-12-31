@@ -143,6 +143,11 @@ func compile = (string path) {
 	rt_text_of = runtime("fast_text_of")
 	rt_text_at = runtime("fast_text_at")
 	rt_free = runtime("free")
+	rt_async_open = runtime("fast_async_open")
+	rt_async_close = runtime("fast_async_close")
+	rt_call_new = runtime("fast_call_new")
+	rt_thread_new = runtime("fast_thread_new")
+	rt_main_done = runtime("fast_main_done")
 	rt_memcpy = runtime("memcpy")
 	rt_memset = runtime("memset")
 	rt_memcmp = runtime("memcmp")
@@ -199,6 +204,9 @@ func compile = (string path) {
 	while g < g_used.length; g += 1 {
 		visit_global(g_used.at(g))
 	}
+	if uses_runtime() {
+		bind_foreign(rt_main_done)
+	}
 	const start = push_inst(0, 0, G_START)
 	write_start(start, main_, init, in_order, g_inst)
 	const checked = now()
@@ -212,14 +220,13 @@ var link_time = 0
 
 func bind_foreign = (int inst) {
 	const name = name_text(d_name.at(fi_decl.at(inst))).copy()
-	if name.starts_with("nomen_") || name.starts_with("__nomen_") {
-		error_plain("not here: \{name}")
+	if name.starts_with("nomen_") || name.starts_with("__nomen_") || name.starts_with("fast_") {
+		if !bind_runtime(inst, name) {
+			error_plain("not here: \{name}")
+		}
+		return
 	}
-	var place = 0
-	while place < bound_names.length && bound_names.at_or_panic(place) != name; place += 1 {}
-	if place == bound_names.length {
-		bound_names.push(name.copy())
-	}
+	const place = bound_place(name)
 	write_stub(inst, place)
 	if name == "__stdoutp" || name == "__stderrp" || name == "environ" {
 		// Not a function, but a pointer.

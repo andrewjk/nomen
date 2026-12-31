@@ -522,6 +522,40 @@ func parse_primary = (out int) {
 	}
 }
 
+/** `async { … }`, `async(timeout = 5) { … }`, `async pool { … }` or `async pool = Nursery(timeout = 5) { … }`. **/
+func parse_async = (out int) {
+	const at = p
+	p += 1
+	var name = 0
+	if at_kind(T_NAME) {
+		name = value_of(p)
+		// (Its address is taken.)
+		note_in_memory(name)
+		p += 1
+		if at_kind(T_SET) {
+			p += 1
+			if value_of(p) != K_Nursery {
+				error_tok(p, "Expected 'Nursery'")
+			}
+			p += 1
+		}
+	}
+	var limit = -1
+	if at_kind(T_LPAREN) {
+		p += 1
+		if !at_kind(T_RPAREN) {
+			if !at_kind(T_NAME) || name_text(value_of(p)) != "timeout" {
+				error_tok(p, "Expected 'timeout = …'")
+			}
+			p += 1
+			expect(T_SET, "'='")
+			limit = parse_expression()
+		}
+		expect(T_RPAREN, "')'")
+	}
+	return node(N_ASYNC, at, parse_block(), limit, name)
+}
+
 func parse_word = (out int) {
 	const at = p
 	const name = value_of(p)
@@ -561,12 +595,7 @@ func parse_word = (out int) {
 			return parse_exit()
 		}
 		case K_async {
-			error_tok(p, "'async' isn't supported yet")
-			p += 1
-			if at_kind(T_LPAREN) {
-				p = value_of(p) + 1
-			}
-			return node(N_ASYNC, at, parse_block(), 0, 0)
+			return parse_async()
 		}
 	}
 	if name <= K_LAST && name != K_self && name != K_error && !(name == K_swap || name == K_out || name == K_view || name == K_foreign || name == K_unsafe || name == K_as) {

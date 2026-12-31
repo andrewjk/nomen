@@ -1,0 +1,9 @@
+#!/bin/bash
+# library.sh: make the library that programs are compiled against, in build/target. The task runtime is only compiled
+# when it is newer than what is there.
+cd "$(dirname "$0")" || exit 1
+R=build/runtime.bin
+if [ ! -s $R ] || [ -n "$(find library/runtime.c library/runtime.mts ../../src/build_c/build_spawn_node.ts ../../src/build_common -newer $R -print -quit)" ]; then
+	npx tsx library/runtime.mts "$PWD/$R" || exit 1
+fi
+node library.mjs ../../core build/target && cp $R build/target/runtime.bin

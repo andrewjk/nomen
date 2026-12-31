@@ -316,3 +316,55 @@ pub func fast_float32_of = (uint32 bits, out float32) {
 	free(at)
 	return x
 }
+
+// ---- Tasks (library/runtime.c)
+
+foreign func fast_call_new = (int size, out uint64)
+foreign func fast_thread_new = (uint64 to, uint64 what, int size, uint64 drop, uint64 name, uint64 nursery)
+foreign func fast_async_open = (uint64 nursery, int limit)
+foreign func fast_async_close = (uint64 nursery, int is_early)
+foreign func fast_main_done = ()
+foreign func fast_start = (uint64 thread, int is_light)
+foreign func fast_detach = (uint64 thread)
+foreign func fast_adopt = (uint64 thread, uint64 nursery)
+foreign func fast_thread_free = (uint64 thread)
+foreign func fast_join_task = (uint64 future)
+foreign func fast_task_free = (uint64 future, int can_fail)
+foreign func fast_task_cancel = (uint64 future, uint64 cancel)
+foreign func fast_race_start = (uint64 task, int count, int size, int is_any)
+foreign func fast_race_add = (uint64 task, uint64 other)
+foreign func fast_is_cancelled = (out int)
+foreign func fast_set_pool_size = (int n, out int)
+foreign func fast_result_slot = (uint64 future, out uint64)
+foreign func fast_set_refs = (uint64 future, int refs)
+foreign func fast_channel_open = (uint64 channel)
+foreign func fast_channel_node = (uint64 channel, int size, out uint64)
+foreign func fast_channel_spare = (uint64 channel, uint64 node)
+foreign func fast_channel_push = (uint64 channel, uint64 node)
+foreign func fast_channel_take = (uint64 channel, out uint64)
+foreign func fast_channel_take_for = (uint64 channel, int ms, out uint64)
+foreign func fast_channel_close = (uint64 channel)
+foreign func fast_channel_free = (uint64 channel)
+foreign func fast_select_open = (uint64 set)
+foreign func fast_select_push = (uint64 set, uint64 channel, out int)
+foreign func fast_select_wait = (uint64 set, out int)
+foreign func fast_select_wait_for = (uint64 set, int ms, out int)
+foreign func fast_select_close = (uint64 set)
+foreign func fast_atomic_load = (uint64 at, out uint64)
+foreign func fast_atomic_store = (uint64 at, uint64 value)
+foreign func fast_atomic_add = (uint64 at, uint64 value, out uint64)
+foreign func fast_atomic_swap = (uint64 at, uint64 value, out uint64)
+
+func malloc_zero = (int size, out uint64) => calloc(1, size)
+
+extend struct Nursery {
+	pub func start_thread<T> = (self, mv Thread<T> work, mv out Task<T>) {
+		fast_adopt(asm_address(work), asm_address(self))
+		return work.start()
+	}
+
+	pub func start_light<T> = (self, mv Coroutine<T> work, mv out Task<T>) {
+		fast_adopt(asm_address(work), asm_address(self))
+		return work.start()
+	}
+}

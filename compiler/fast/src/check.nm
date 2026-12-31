@@ -31,6 +31,8 @@ pub const C_SLOT = 6
 pub const C_COPY = 7
 /** An instruction, or a value from its parts: n_d = its name. **/
 pub const C_ASM = 8
+/** A Thread or Coroutine for a call (the one argument), which isn't made yet. n_d: whether it is a Coroutine. **/
+pub const C_SPAWN = 9
 
 // How an N_AS changes a value.
 /** T as T?. **/
@@ -93,6 +95,8 @@ var infers_return = false
 /** For a `let`. **/
 var let_type = 0
 var let_wanted = 0
+/** Whether a `let` is what an `async` block gives. **/
+var let_async = false
 /** Lambdas of the function being checked, to compile after it. **/
 pub var lambdas = Vec()
 
@@ -439,7 +443,14 @@ pub func check_statement = (int n) {
 		case N_FOR {
 			check_for(n)
 		}
+		case N_ASYNC {
+			check_async(n, 0, false)
+		}
 		case N_LET {
+			if let_async {
+				let_task(n)
+				return
+			}
 			const made = check(n_a.at(n), let_wanted)
 			n_a.set(n, coerce(made, let_wanted))
 			if let_type == TY_NONE || let_type == TY_NEVER {
@@ -771,13 +782,85 @@ func check_arm = (int n, int want, out int) {
 	let_last(n)
 	const was_type = let_type
 	const was_wanted = let_wanted
+	const was_async = let_async
+	let_async = false
 	let_type = TY_NEVER
 	let_wanted = want
 	check_block(n)
 	n_type.set(n, let_type)
 	let_type = was_type
 	let_wanted = was_wanted
+	let_async = was_async
 	return n
+}
+
+/** An `async` block: n_a its body, n_b the time it has, n_c its name, n_d the variable for that. **/
+func check_async = (int n, int want, bool is_value) {
+	if n_b.at(n) >= 0 {
+		n_b.set(n, check_as(n_b.at(n), TY_INT))
+	}
+	const had = in_scope.length
+	n_d.set(n, -1)
+	if n_c.at(n) != 0 {
+		n_d.set(n, add_local(n_c.at(n), system_type(K_Nursery, 0), K_var, LF_MEMORY))
+	}
+	const body = n_a.at(n)
+	if !is_value {
+		check_block(body)
+		n_type.set(n, TY_VOID)
+		end_scope(had)
+		return
+	}
+	let_last(body)
+	const was_type = let_type
+	const was_wanted = let_wanted
+	const was_async = let_async
+	let_type = TY_NEVER
+	let_wanted = want
+	let_async = true
+	check_block(body)
+	n_type.set(body, let_type)
+	n_type.set(n, let_type)
+	if let_type == TY_NEVER {
+		error_node(n, "This 'async' block gives no value: it needs a 'let'")
+	}
+	let_type = was_type
+	let_wanted = was_wanted
+	let_async = was_async
+	end_scope(had)
+}
+
+/** A type of the library with one argument at most. **/
+func system_type = (int name, int arg, out int) {
+	const decl = find_in(NS_SYSTEM, name)
+	if arg == 0 {
+		return declared_type(decl, 0)
+	}
+	fill_stack.push(arg)
+	return declared_type(decl, list_of(ref fill_stack, 1))
+}
+
+/** What an `async` block gives: of a task its result, and it can have been cancelled. **/
+func let_task = (int n) {
+	const inner = if is_result(let_wanted) -> arg_of(let_wanted, 0) else -> 0
+	var made = check(n_a.at(n), inner)
+	const type_ = n_type.at(made)
+	if ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 {
+		let_async = false
+		made = check(method_call(n_tok.at(n), made, name_of("result"), -1), 0)
+		let_async = true
+	}
+	var to = if let_type == TY_NEVER -> let_wanted else -> let_type
+	if to == 0 {
+		to = n_type.at(made)
+		if !is_result(to) {
+			fill_stack.push(to)
+			fill_stack.push(system_type(K_Cancelled, 0))
+			to = declared_type(result_decl, list_of(ref fill_stack, 2))
+		}
+	}
+	n_a.set(n, coerce(made, to))
+	let_type = to
 }
 
 func fit_arm = (int n, int type_, out int) {
@@ -1147,6 +1230,10 @@ pub func check = (int n, int want, out int) {
 		case N_RANGE {
 			return check_range(n)
 		}
+		case N_ASYNC {
+			check_async(n, want, true)
+			return n
+		}
 		case N_ZEROS {
 			n_a.set(n, check_as(n_a.at(n), TY_INT))
 			return set_type(n, want)
@@ -1425,6 +1512,7 @@ func check_type_fact = (int n, int name, out bool) {
 		case "HAS_ORDER" -> value = is_number(bound) || bound == TY_STRING || find_method(bound, K_op_cmp) != 0
 		case "IS_NUMBER" -> value = is_number(bound) && bound != TY_CHAR
 		case "NEEDS_STRDUP" -> value = bound == TY_STRING
+		case "IS_RESULT" -> value = is_result(bound)
 		case "HAS_COPY", "BOX_OWNS", "ENUM_OWNS", "COPY_SHARES", "FAT", "IS_VALUE_STRUCT", "TUPLE_OWNS" -> value = false
 		case _ {
 			return false

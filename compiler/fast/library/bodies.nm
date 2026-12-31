@@ -463,3 +463,160 @@
 
 == Float32 from_bits
 	return fast_float32_of(bits)
+
+== Thread start
+	fast_start(asm_address(self), 0)
+	var t = Task<T>()
+	t.result_slot = self.result_slot
+	t.cancel_flag = self.cancel_flag
+	t.future = self.future
+	self.task = 0
+	self.future = 0
+	self.result_slot = 0
+	self.cancel_flag = 0
+	self.started = true
+	return t
+
+== Thread detach
+	fast_detach(asm_address(self))
+	self.task = 0
+	self.future = 0
+	self.result_slot = 0
+	self.cancel_flag = 0
+	self.started = true
+
+== Thread #destroy
+	fast_thread_free(asm_address(self))
+
+== Coroutine start
+	fast_start(asm_address(self), 1)
+	var t = Task<T>()
+	t.result_slot = self.result_slot
+	t.cancel_flag = self.cancel_flag
+	t.future = self.future
+	self.task = 0
+	self.future = 0
+	self.result_slot = 0
+	self.cancel_flag = 0
+	self.started = true
+	return t
+
+== Coroutine #destroy
+	fast_thread_free(asm_address(self))
+
+== Task take
+	if self.future != 0 {
+		TaskOs.__nomen_future_wait(self.future)
+	}
+	if self.result_slot == 0 {
+		return slot_take(malloc_zero(T_SIZE) as ptr T, 0)
+	}
+	return slot_take(self.result_slot as ptr T, 0)
+
+== Task result_uint64
+	if self.future != 0 {
+		TaskOs.__nomen_future_wait(self.future)
+	}
+	if self.result_slot == 0 {
+		return 0
+	}
+	const from = self.result_slot as ptr uint64
+	const was = from[0]
+	from[0] = 0
+	return was
+
+== Task join
+	if self.future != 0 {
+		fast_join_task(self.future)
+	}
+
+== Task race_start
+	fast_race_start(asm_address(self), count, T_SIZE, 0)
+
+== Task any_start
+	fast_race_start(asm_address(self), count, T_SIZE, if T_IS_RESULT -> 1 else -> 0)
+
+== Task race_add
+	fast_race_add(asm_address(self), asm_address(other))
+
+== Task cancel
+	fast_task_cancel(self.future, self.cancel_flag)
+
+== Task current_cancelled
+	return fast_is_cancelled() != 0
+
+== Task set_pool_size
+	return fast_set_pool_size(n)
+
+== Task #destroy
+	if self.future != 0 {
+		fast_task_free(self.future, if T_IS_RESULT -> 1 else -> 0)
+	}
+
+== TaskRuntime future_result_uint64
+	return (fast_result_slot(future) as ptr uint64)[0]
+
+== TaskRuntime future_set_refs
+	fast_set_refs(future, refs)
+
+== Channel open
+	fast_channel_open(asm_address(self))
+
+== Channel send
+	const node = fast_channel_node(asm_address(self), T_SIZE)
+	slot_put((node + 8) as ptr T, 0, mv value)
+	fast_channel_push(asm_address(self), node)
+
+== Channel take_for
+	return fast_channel_take_for(asm_address(self), ms)
+
+== Channel close
+	fast_channel_close(asm_address(self))
+
+== Channel take
+	return fast_channel_take(asm_address(self))
+
+== Channel unpack
+	const value = slot_take((node + 8) as ptr T, 0)
+	fast_channel_spare(asm_address(self), node)
+	return value
+
+== Channel address
+	return asm_address(self)
+
+== Channel #destroy
+	var node = self.head
+	while node != 0 {
+		const next = (node as ptr uint64)[0]
+		slot_drop((node + 8) as ptr T, 0)
+		free(node)
+		node = next
+	}
+	fast_channel_free(asm_address(self))
+
+== ChannelSet open
+	fast_select_open(asm_address(self))
+
+== ChannelSet push
+	return fast_select_push(asm_address(self), chan)
+
+== ChannelSet pick_for
+	return fast_select_wait_for(asm_address(self), ms)
+
+== ChannelSet pick
+	return fast_select_wait(asm_address(self))
+
+== ChannelSet #destroy
+	fast_select_close(asm_address(self))
+
+== Atomic load
+	return fast_atomic_load(asm_address(self)) as T
+
+== Atomic store
+	fast_atomic_store(asm_address(self), v as uint64)
+
+== Atomic fetch_add
+	return fast_atomic_add(asm_address(self), v as uint64) as T
+
+== Atomic swap
+	return fast_atomic_swap(asm_address(self), v as uint64) as T

@@ -1,0 +1,198 @@
+import System
+import System::IO
+
+// The runtime for tasks, channels and such: compiled once with the library (library/runtime.mts), and put in the
+// programs that use it.
+
+/** The file it is in; empty if there is none. **/
+var rt_file = Bytes()
+var rt_was_read = false
+/** Where the runtime's code is among the words of the program's, or -1 if it isn't used. **/
+var rt_code = -1
+/** Where in the program's code to go to it, and to which place in it. **/
+var rt_calls = Vec()
+/** Where its zeros are among the program's. **/
+var rt_zeros = 0
+/** Where what each of the system's functions that it uses is reached through is, among the bound names. **/
+var rt_bound = Vec()
+
+const RT_HEAD = 32
+
+func rt_word = (int at, out int) => rt_file.at(at) | (rt_file.at(at + 1) << 8) | (rt_file.at(at + 2) << 16) | (rt_file.at(at + 3) << 24)
+
+inline func rt_size = (int which, out int) => rt_word(4 + which * 4)
+
+func read_runtime = () {
+	if rt_was_read {
+		return
+	}
+	rt_was_read = true
+	const path = "\{library_folder}/runtime.bin"
+	var file = File()
+	match file.open(path, "r") {
+		case .ok(_) {
+			match file.read_all() {
+				case .ok(text) {
+					rt_file.push_text(text)
+				}
+				case .fail(_) {}
+			}
+		}
+		case .fail(_) {}
+	}
+}
+
+/** Whether the runtime has a function: then make the code that goes to it. **/
+func bind_runtime = (int inst, string name, out bool) {
+	read_runtime()
+	if rt_file.length < RT_HEAD {
+		return false
+	}
+	const places = RT_HEAD + rt_size(0) + rt_size(1)
+	var entry = places + rt_size(5) * 16
+	const names = entry + rt_size(4) * 8 + rt_size(3) * 4
+	var at = names
+	var i = 0
+	while i < rt_size(4); i += 1 {
+		const size = rt_word(entry)
+		if size == name.length {
+			var k = 0
+			while k < size && rt_file.at(at + k) == name.at(k) as int; k += 1 {}
+			if k == size {
+				fi_code.set(inst, code.length)
+				rt_calls.push(code.length)
+				rt_calls.push(rt_word(entry + 4))
+				emit_data(0x14000000)
+				return true
+			}
+		}
+		at += size
+		entry += 8
+	}
+	return false
+}
+
+pub func uses_runtime = (out bool) => rt_calls.length > 0
+
+/** Add the runtime's code to the program's, if it is used. **/
+func add_runtime = () {
+	if !uses_runtime() {
+		return
+	}
+	while code.length % 4 != 0 {
+		code.push(0)
+	}
+	rt_code = code.length
+	var i = 0
+	while i < rt_size(0); i += 4 {
+		code.push(rt_word(RT_HEAD + i))
+	}
+	i = 0
+	while i < rt_calls.length; i += 2 {
+		const from = rt_calls.at(i)
+		code.set(from, 0x14000000 | ((rt_code + rt_calls.at(i + 1) / 4 - from) & 0x3FFFFFF))
+	}
+	zeros_length = (zeros_length + 15) / 16 * 16
+	rt_zeros = zeros_length
+	zeros_length += rt_size(2)
+	// The system's functions.
+	const places = RT_HEAD + rt_size(0) + rt_size(1)
+	const entries = places + rt_size(5) * 16
+	const sizes = entries + rt_size(4) * 8
+	var at = sizes + rt_size(3) * 4
+	i = 0
+	while i < rt_size(4); i += 1 {
+		at += rt_word(entries + i * 8)
+	}
+	const stubs = code.length
+	i = 0
+	while i < rt_size(3); i += 1 {
+		const size = rt_word(sizes + i * 4)
+		var name = StringBuilder()
+		var k = 0
+		while k < size; k += 1 {
+			name.append_char(rt_file.at(at + k) as char)
+		}
+		at += size
+		const place = bound_place(name.to_string())
+		rt_bound.push(place)
+		ref_at.push(code.length)
+		ref_kind.push(REF_BOUND)
+		ref_value.push(place)
+		emit_data(0x90000000 | X16)
+		emit_data(0xF9400000 | (X16 << 5) | X16)
+		emit_data(0xD61F0000 | (X16 << 5))
+	}
+	i = 0
+	while i < rt_size(5); i += 1 {
+		const place = places + i * 16
+		if rt_word(place + 4) == 1 {
+			const from = rt_code + rt_word(place) / 4
+			code.set(from, (code.at(from) & 0xFC000000) | ((stubs + rt_word(place + 12) * 3 - from) & 0x3FFFFFF))
+		}
+	}
+}
+
+/** Which of the names the system fills in this is. **/
+func bound_place = (string name, out int) {
+	var place = 0
+	while place < bound_names.length && bound_names.at_or_panic(place) != name; place += 1 {}
+	if place == bound_names.length {
+		bound_names.push(name.copy())
+	}
+	return place
+}
+
+/** The runtime's own values, that start as something. **/
+var rt_data = Bytes()
+/** Where in them there are addresses, which the system has to change. **/
+var rt_moved = Vec()
+
+pub func runtime_data = (out int) {
+	if rt_code < 0 {
+		return 0
+	}
+	if rt_data.length == 0 {
+		rt_data.push_block(rt_file.address() + (RT_HEAD + rt_size(0)) as uint64, rt_size(1))
+	}
+	return rt_data.length
+}
+
+/** Fill in the addresses in the runtime, when it is known where everything is. **/
+func settle_runtime = (int code_from, int data_from, int zero_from, int bound_from) {
+	if rt_code < 0 {
+		return
+	}
+	const places = RT_HEAD + rt_size(0) + rt_size(1)
+	var i = 0
+	while i < rt_size(5); i += 1 {
+		const place = places + i * 16
+		const kind = rt_word(place + 4)
+		const off = (rt_word(place + 12) << 32) >> 32
+		const to = match rt_word(place + 8) {
+			case 0 -> code_from + rt_code * 4 + off
+			case 1 -> data_from + off
+			case 2 -> zero_from + rt_zeros + off
+			case _ -> bound_from + (if off >= 0 && off < rt_bound.length -> rt_bound.at(off) else -> 0) * 8
+		}
+		const at = rt_word(place)
+		if kind == 4 {
+			rt_data.set64(at, to)
+			rt_moved.push(at)
+			continue
+		}
+		const from = rt_code + at / 4
+		const word = code.at(from) & 0xFFFFFFFF
+		if kind == 2 {
+			const pages = (to >> 12) - ((code_from + from * 4) >> 12)
+			code.set(from, (word & 0x9F00001F) | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5))
+		}
+		if kind == 3 {
+			var shift = 0
+			if (word & 0x3B000000) == 0x39000000 {
+				shift = if (word & 0x04800000) == 0x04800000 -> 4 else -> (word >> 30) & 3
+			}
+			code.set(from, (word & 0xFFC003FF) | (((to & 4095) >> shift) << 10))
+		}
+	}
+}

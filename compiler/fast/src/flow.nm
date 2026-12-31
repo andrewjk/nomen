@@ -1448,6 +1448,10 @@ func walk = (int n) {
 				}
 			}
 		}
+		case N_ASYNC {
+			walk(n_b.at(n))
+			walk(n_a.at(n))
+		}
 		case N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_GUARD, N_LET {
 			walk(n_a.at(n))
 		}

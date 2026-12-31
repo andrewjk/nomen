@@ -786,7 +786,7 @@ func check_asm_call = (int n, int name, int first, out int) {
 	n_type.set(n, match name {
 		case K_slot_place -> n_type.at(one)
 		case K_asm_clz, K_asm_ctz -> TY_INT
-		case K_asm_umulh, K_asm_bits, K_asm_words, K_asm_match -> TY_UINT
+		case K_asm_umulh, K_asm_bits, K_asm_words, K_asm_match, K_asm_address -> TY_UINT
 		case K_asm_sqrt, K_asm_float -> TY_FLOAT
 		case K_asm_text -> TY_STRING
 		case K_asm_view -> span_of(elem)
@@ -851,7 +851,7 @@ pub func check_call = (int n, int want, out int) {
 		}
 		case kind == N_NAME {
 			const name = n_a.at(callee)
-			if ((name >= K_slot_place && name <= K_asm_static) || name == K_asm_words || name == K_asm_match) && in_library() {
+			if ((name >= K_slot_place && name <= K_asm_static) || name == K_asm_words || name == K_asm_match || name == K_asm_address) && in_library() {
 				return check_asm_call(n, name, first)
 			}
 			if name >= K_slot_take && name <= K_slot_ref && in_library() {
@@ -868,6 +868,10 @@ pub func check_call = (int n, int want, out int) {
 			const what = n_x.at(target)
 			if what == R_TYPE {
 				var type_ = n_type.at(target)
+				const made = if type_ != 0 -> ty_a.at(type_) else -> n_d.at(target)
+				if (d_name.at(made) == K_Thread || d_name.at(made) == K_Coroutine) && (d_flags.at(made) & DF_LIBRARY) != 0 && first >= 0 {
+					return check_spawn(n, made, type_, first)
+				}
 				if type_ == 0 && n_d.at(target) != 0 {
 					type_ = infer_make(n, n_d.at(target), first)
 				}
@@ -890,6 +894,30 @@ pub func check_call = (int n, int want, out int) {
 		}
 	}
 	return call_on_value(n, check(callee, 0), first)
+}
+
+/** `Thread(f(x))`: the call isn't made here, but by another thread. **/
+func check_spawn = (int n, int decl, int type_, int first, out int) {
+	var inner = check(n_a.at(first), 0)
+	if n_kind.at(inner) != N_CALL || (n_x.at(inner) != C_FUNC && n_x.at(inner) != C_VALUE && n_x.at(inner) != C_TRAIT) {
+		if ty_kind.at(n_type.at(inner)) != TK_FUNC {
+			if n_type.at(inner) != 0 {
+				error_tok(n_tok.at(n), "\{name_text(d_name.at(decl))} needs the call to make, as in \{name_text(d_name.at(decl))}(work(1))")
+			}
+			return n
+		}
+		inner = call_value(node(N_CALL, n_tok.at(first), inner, -1, 0), inner, -1)
+	}
+	if n_x.at(inner) == C_FUNC && (d_flags.at(fi_decl.at(n_d.at(inner))) & DF_FOREIGN) != 0 {
+		error_tok(n_tok.at(n), "A foreign function can't be called by a task: call it in a function of your own")
+	}
+	n_x.set(n, C_SPAWN)
+	n_d.set(n, if d_name.at(decl) == K_Coroutine -> 1 else -> 0)
+	n_b.set(n, args.length)
+	n_c.set(n, 1)
+	args.push(inner)
+	n_type.set(n, if type_ != 0 -> type_ else -> system_type(d_name.at(decl), n_type.at(inner)))
+	return n
 }
 
 func call_on_value = (int n, int value, int first, out int) {
@@ -961,6 +989,12 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 	var decl = find_method(type_, name)
 	if decl == 0 && name >= K_eq && name <= K_cmp || (decl == 0 && name >= K_add && name <= K_ne) {
 		decl = find_method(type_, name_of("op_\{name_text(name)}"))
+	}
+	if decl == 0 && name == K_start && first >= 0 && type_ == system_type(K_Nursery, 0) {
+		// `pool.start(Thread(…))`
+		const task = check(n_a.at(first), 0)
+		n_a.set(first, task)
+		decl = find_method(type_, name_of(if d_name.at(ty_a.at(not_null(n_type.at(task)))) == K_Coroutine -> "start_light" else -> "start_thread"))
 	}
 	if name == K_copy && first < 0 && (decl == 0 || type_ == TY_STRING || type_ == TY_TEXT) {
 		n_x.set(n, C_COPY)

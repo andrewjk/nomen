@@ -214,8 +214,15 @@ pub const K_value_ = 138
 pub const K_asm_words = 139
 pub const K_asm_match = 140
 pub const K_cap = 141
+pub const K_asm_address = 142
+pub const K_Thread = 143
+pub const K_Coroutine = 144
+pub const K_Nursery = 145
+pub const K_Task = 146
+pub const K_Cancelled = 147
+pub const K_start = 148
 
-const NAMES = "pub internal readonly struct trait enum error bitset extend func var const mv ref out view import return if else switch match try catch case for of while break continue async panic todo let as swap foreign unsafe true false null self inline final checked type with _ ptr void bool char int8 int16 int32 int uint8 uint16 uint32 uint float32 float int64 uint64 float64 string length copy init destroy main System Array Box Result UnitResult ok fail META arch platform to_string eq cmp hash at op_eq op_cmp op_add op_sub op_mul op_div op_mod slot_take slot_put slot_drop slot_ref Range List Map Set info name fields error_dir raw Init some none add sub mul div mod ne op_ne data embed_file handle get set is_nullable is_scalar has_attr attr cases slot_place asm_clz asm_ctz asm_umulh asm_sqrt asm_bits asm_float asm_text asm_view asm_array asm_static __value asm_words asm_match cap"
+const NAMES = "pub internal readonly struct trait enum error bitset extend func var const mv ref out view import return if else switch match try catch case for of while break continue async panic todo let as swap foreign unsafe true false null self inline final checked type with _ ptr void bool char int8 int16 int32 int uint8 uint16 uint32 uint float32 float int64 uint64 float64 string length copy init destroy main System Array Box Result UnitResult ok fail META arch platform to_string eq cmp hash at op_eq op_cmp op_add op_sub op_mul op_div op_mod slot_take slot_put slot_drop slot_ref Range List Map Set info name fields error_dir raw Init some none add sub mul div mod ne op_ne data embed_file handle get set is_nullable is_scalar has_attr attr cases slot_place asm_clz asm_ctz asm_umulh asm_sqrt asm_bits asm_float asm_text asm_view asm_array asm_static __value asm_words asm_match cap asm_address Thread Coroutine Nursery Task Cancelled start"
 
 /** All of the source text. **/
 pub var text = Bytes()
@@ -340,7 +347,7 @@ pub func init_names = () {
 	for word of NAMES.split(" ") {
 		const id = name_of(word.to_string())
 	}
-	if name_start.length != K_cap + 1 {
+	if name_start.length != K_start + 1 {
 		panic("the names and their numbers differ")
 	}
 	toks.push(T_EOF)

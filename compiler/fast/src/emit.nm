@@ -252,9 +252,32 @@ func add_cleanup = (int slot, int local, int type_) {
 	cl_type.push(type_)
 }
 
-/** Free what was made since `from`, last first; it stays noted. **/
+/** What is noted for an `async` block, in place of a type: its tasks have to end. **/
+const CL_ASYNC = -9
+/** Whether what is left now is left early. **/
+var leaves_early = false
+/** Where in the frame the tasks of the `async` block around here are, or -1. **/
+var fn_nursery = -1
+
+/** Free what was made since `from`, last first; it stays noted. The tasks of an `async` block end before anything
+in it is freed. **/
 func write_drops = (int from) {
-	var i = cl_slot.length - 1
+	var last = cl_slot.length - 1
+	while last >= from {
+		var k = last
+		while k >= from && cl_type.at(k) != CL_ASYNC; k -= 1 {}
+		if k >= from {
+			add_int(0, SP, cl_slot.at(k))
+			move_int(1, if leaves_early -> 1 else -> 0)
+			write_call(rt_async_close)
+		}
+		drop_from(k + 1, last)
+		last = k - 1
+	}
+}
+
+func drop_from = (int from, int last) {
+	var i = last
 	while i >= from; i -= 1 {
 		if cl_local.at(i) >= 0 && cl_local.at(i) == skip_local {
 			continue
@@ -325,6 +348,11 @@ pub var rt_text_of = 0
 pub var rt_text_at = 0
 pub var rt_calloc = 0
 pub var rt_free = 0
+pub var rt_async_open = 0
+pub var rt_async_close = 0
+pub var rt_call_new = 0
+pub var rt_thread_new = 0
+pub var rt_main_done = 0
 pub var rt_memcpy = 0
 pub var rt_memset = 0
 pub var rt_memcmp = 0
@@ -738,7 +766,7 @@ func put = (int n, int dest, int off, bool own) {
 		case N_IN {
 			put(n_a.at(n), dest, off, own)
 		}
-		case N_IF, N_SWITCH, N_MATCH, N_ELSE, N_ELSE_ERR, N_TRY, N_NULL_FIELD, N_BLOCK {
+		case N_IF, N_SWITCH, N_MATCH, N_ELSE, N_ELSE_ERR, N_TRY, N_NULL_FIELD, N_BLOCK, N_ASYNC {
 			gen_choice(n, M_DEST, dest, off, own)
 		}
 		case N_MV {
@@ -1023,6 +1051,9 @@ func put_call = (int n, int dest, int off, bool own) {
 				put(args.at(first + i), dest, off + f_offset.at(c_first.at(found) + i), true)
 			}
 			put_word(c_value.at(found), dest, off)
+		}
+		case C_SPAWN {
+			put_spawn(n, dest, off)
 		}
 		case C_COPY {
 			const from = args.at(first)
@@ -2083,8 +2114,16 @@ func gen_asm = (int n) {
 		const made = push_value(S_REG, 0, 0, 0)
 		return
 	}
-	gen(args.at(first))
 	const name = n_d.at(n)
+	if name == K_asm_address {
+		gen_addr(args.at(first))
+		const reg = take_temp()
+		move_to(top(), reg)
+		pop_value()
+		push_temp(reg)
+		return
+	}
+	gen(args.at(first))
 	if name == K_slot_place {
 		gen_index(args.at(first + 1), ty_a.at(n_type.at(n)))
 		const at = top()
@@ -2198,6 +2237,215 @@ func gen_arm = (int n, int mode, int dest, int off, bool own) {
 	home_regs.cut(had_homes)
 }
 
+/** Where the tasks of a block are: a list, its length and room, and when they have to be done. **/
+const NURSERY_SIZE = 32
+
+func gen_async = (int n, int mode, int dest, int off, bool own) {
+	const had = cl_slot.length
+	const had_top = frame_top
+	const had_homes = home_regs.length
+	const slot = take_slot(NURSERY_SIZE)
+	if n_b.at(n) >= 0 {
+		gen(n_b.at(n))
+		move_to(top(), 1)
+		pop_value()
+	} else {
+		move_int(1, -1)
+	}
+	add_int(0, SP, slot)
+	write_call(rt_async_open)
+	add_cleanup(slot, -1, CL_ASYNC)
+	const was_nursery = fn_nursery
+	fn_nursery = slot
+	if n_d.at(n) >= 0 {
+		const pool = take_slot(size_of(l_type.at(n_d.at(n))))
+		add_int(X17, SP, slot)
+		store_word(X17, SP, pool)
+		add_int(X17, SP, slot + 8)
+		store_word(X17, SP, pool + 8)
+		add_int(X17, SP, slot + 16)
+		store_word(X17, SP, pool + 16)
+		set_home(n_d.at(n), H_FRAME, pool)
+	}
+	const was_mode = let_mode
+	const was_dest = let_dest
+	const was_off = let_off
+	const was_own = let_own
+	const was_end = let_end
+	const was_clean = let_clean
+	let_mode = mode
+	let_dest = dest
+	let_off = off
+	let_own = own
+	let_end = new_label()
+	let_clean = had
+	var i = n_a.at(n_a.at(n))
+	while i >= 0; i = n_next.at(i) {
+		gen_statement(i)
+	}
+	if !is_dead {
+		write_drops(had)
+	}
+	const end = let_end
+	let_mode = was_mode
+	let_dest = was_dest
+	let_off = was_off
+	let_own = was_own
+	let_end = was_end
+	let_clean = was_clean
+	meet(end)
+	fn_nursery = was_nursery
+	cut_cleanups(had)
+	frame_top = had_top
+	home_regs.cut(had_homes)
+}
+
+/** Whether an argument of a task goes with it, rather than staying where it is. **/
+func goes_along = (int value, int type_, int how, out bool) {
+	if how == BY_REF {
+		return false
+	}
+	if how == BY_MOVE {
+		return !is_scalar(type_)
+	}
+	if type_ == TY_STRING || type_ == TY_TEXT || is_new(value) && owns(type_) {
+		return true
+	}
+	return !is_scalar(type_) && !owns(type_)
+}
+
+/** A Thread or Coroutine at `dest`: what it is to call goes into a block of its own. **/
+func put_spawn = (int n, int dest, int off) {
+	const inner = args.at(n_b.at(n))
+	const first = n_b.at(inner)
+	const count = n_c.at(inner)
+	const what = n_x.at(inner)
+	const inst = if what == C_VALUE -> 0 else -> n_d.at(inner)
+	const list = if what == C_VALUE -> ty_a.at(n_type.at(n_a.at(inner))) else -> 0
+	const params = fi_params.at(inst)
+	// How much goes along.
+	var drops = if what == C_VALUE -> 1 else -> 0
+	var more = if what == C_VALUE -> 16 else -> 0
+	var i = 0
+	while i < count; i += 1 {
+		const type_ = if what == C_VALUE -> lists.at(list + 3 + i * 2) else -> p_type.at(params + i)
+		const how = if what == C_VALUE -> lists.at(list + 4 + i * 2) else -> p_how.at(params + i)
+		if goes_along(args.at(first + i), type_, how) {
+			more += round_up(size_of(type_), 8)
+			if type_ == TY_TEXT || how != BY_MOVE && owns(type_) {
+				drops += 1
+			}
+		}
+	}
+	const words = if count > 8 -> count else -> 8
+	const pairs = 64 + words * 8
+	var place = pairs + drops * 16
+	var pair = pairs
+	move_int(0, place + more)
+	write_call(rt_call_new)
+	const reg = take_temp()
+	move_reg(reg, 0)
+	const to = push_value(S_MEM, reg, 0, 1)
+	put_word(count, to, 8)
+	const result = if what == C_VALUE -> n_type.at(inner) else -> fi_result.at(inst)
+	put_word(if result == TY_VOID || result == TY_NEVER -> -1 else -> (if is_scalar(result) -> size_of(result) else -> 0), to, 16)
+	put_word(drops, to, 48)
+	if what == C_VALUE {
+		put(n_a.at(inner), to, place, true)
+		load_word(X17, reg_of(to), place)
+		store_word(X17, reg_of(to), 0)
+		load_word(X17, reg_of(to), place + 8)
+		store_word(X17, reg_of(to), 56)
+		put_drop(to, pair, n_type.at(n_a.at(inner)), place)
+		pair += 16
+		place += 16
+	}
+	if what == C_FUNC {
+		if fi_lends.at(inst) != 0 && !is_scalar(result) {
+			error_tok(n_tok.at(n), "A task can't call a function whose result is only lent")
+		}
+		need(inst)
+		const at = take_temp()
+		address_of(at, REF_CODE, inst)
+		store_word(at, reg_of(to), 0)
+	}
+	i = 0
+	while i < count; i += 1 {
+		const type_ = if what == C_VALUE -> lists.at(list + 3 + i * 2) else -> p_type.at(params + i)
+		const how = if what == C_VALUE -> lists.at(list + 4 + i * 2) else -> p_how.at(params + i)
+		const word = 64 + i * 8
+		const value = args.at(first + i)
+		if !goes_along(value, type_, how) {
+			gen_arg(value, type_, how)
+			move_to(top(), X17)
+			pop_value()
+			store_word(X17, reg_of(to), word)
+			if i == 0 && what == C_TRAIT {
+				// (What it is, and its table.)
+				const table = take_temp()
+				const code_at = take_temp()
+				load_word(table, reg_of(to), word)
+				load_word(X17, table, 0)
+				store_word(X17, reg_of(to), word)
+				load_word(table, table, 8)
+				two(0xB9800000 | ((TABLE_METHODS + n_a.at(inner)) << 10), code_at, table)
+				three(ADD, code_at, table, code_at)
+				store_word(code_at, reg_of(to), 0)
+			}
+			continue
+		}
+		var own = type_
+		if type_ == TY_TEXT {
+			// (A copy, which is there for as long as the task is.)
+			own = TY_STRING
+			gen_addr(value)
+			move_to(top(), 0)
+			pop_value()
+			add_int(X8, reg_of(to), place)
+			write_call(rt_copy_text)
+		} else {
+			put(value, to, place, true)
+		}
+		if type_ == TY_TEXT || how != BY_MOVE && owns(type_) {
+			put_drop(to, pair, own, place)
+			pair += 16
+		}
+		if is_scalar(type_) {
+			load_as(X17, reg_of(to), place, type_)
+		} else {
+			add_int(X17, reg_of(to), place)
+		}
+		store_word(X17, reg_of(to), word)
+		place += round_up(size_of(type_), 8)
+	}
+	const type_ = n_type.at(n)
+	const given = arg_of(type_, 0)
+	address_of(4, REF_TEXT, name_place(if what == C_FUNC -> d_name.at(fi_decl.at(inst)) else -> K_Task))
+	if owns(given) {
+		address_of(3, REF_CODE, glue_of(G_DROP, given))
+	} else {
+		move_int(3, 0)
+	}
+	if fn_nursery >= 0 {
+		add_int(5, SP, fn_nursery)
+	} else {
+		move_int(5, 0)
+	}
+	move_int(2, size_of(given))
+	move_to(to, 1)
+	add_int(0, reg_of(dest), s_off.at(dest) + off)
+	write_call(rt_thread_new)
+	pop_value()
+	put_mark(type_, dest, off)
+}
+
+func put_drop = (int to, int pair, int type_, int place) {
+	const at = take_temp()
+	address_of(at, REF_CODE, glue_of(G_DROP, type_))
+	store_word(at, reg_of(to), pair)
+	put_word(place, to, pair + 8)
+}
+
 func gen_value = (int n, int mode, int dest, int off, bool own, int clean, bool is_last) {
 	if mode == M_NONE || n_type.at(n) == TY_NEVER || n_type.at(n) == TY_VOID {
 		gen_drop(n)
@@ -2274,6 +2522,9 @@ func gen_choice = (int n, int mode, int dest, int off, bool own) {
 		}
 		case N_BLOCK {
 			gen_arm(n, mode, dest, off, own)
+		}
+		case N_ASYNC {
+			gen_async(n, mode, dest, off, own)
 		}
 		case N_ELSE {
 			gen_else(n, mode, dest, off, own, end)
@@ -2414,7 +2665,9 @@ func gen_checked = (int n, int mode, int dest, int off, bool own, int end) {
 		copy_bytes(reg_of(at), s_off.at(at) + f_offset.at(c_first.at(to)), SP, slot + f_offset.at(c_first.at(fail)), size_of(err))
 		put_word(c_value.at(to), at, 0)
 		pop_value()
+		leaves_early = true
 		write_drops(0)
+		leaves_early = false
 		jump(fn_exit)
 	} else {
 		if was_new && owns(left_type) {
@@ -2708,7 +2961,7 @@ func gen_drop = (int n) {
 			gen_exit(n)
 			return
 		}
-		case N_IF, N_SWITCH, N_MATCH, N_BLOCK, N_ELSE_ERR, N_TRY, N_ELSE {
+		case N_IF, N_SWITCH, N_MATCH, N_BLOCK, N_ELSE_ERR, N_TRY, N_ELSE, N_ASYNC {
 			if n_kind.at(n) == N_ELSE && type_ != TY_VOID || (type_ != TY_VOID && type_ != 0 && type_ != TY_NEVER && owns(type_)) {
 				gen_addr(n)
 				pop_value()
@@ -2773,6 +3026,12 @@ func mark_moved = (int n) {
 }
 
 func gen_exit = (int n) {
+	leaves_early = true
+	write_exit(n)
+	leaves_early = false
+}
+
+func write_exit = (int n) {
 	match n_kind.at(n) {
 		case N_BREAK, N_CONTINUE {
 			const i = lp_break.length - 1
@@ -4493,6 +4752,11 @@ pub func write_start = (int inst, int main_, int init, Vec in_order, Vec g_inst)
 		if result == TY_VOID {
 			move_int(0, 0)
 		}
+	}
+	if uses_runtime() {
+		move_reg(count, 0)
+		write_call(rt_main_done)
+		move_reg(0, count)
 	}
 	end_function(inst)
 }
