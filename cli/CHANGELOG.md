@@ -41,6 +41,86 @@
 
 
 
+
+## 0.19.1
+<sub>2026-12-31</sub>
+
+-  *(patch)*
+  Fix: a function's signature alone decides whether it can keep a task
+  BREAKING: passing a task and an outer `ref` container to a function that doesn't store it is an error; drop the `ref` if it only reads
+-  *(patch)* - Feat: trait bounds on functions and methods, `func same<T: Equatable>`
+-  *(patch)*
+  Feat: `Comparable`, a bound met by every type that `<` orders
+  BREAKING: `Comparable` is a reserved type name; rename a type of your own that uses it
+-  *(patch)* - Fix: `xs.at(i) < xs.at(i - 1)` on structs with `#op_cmp` proves its indexes
+-  *(patch)* - Feat: warn when a `pub` generic compares an unbounded `T` with `<`
+-  *(patch)* - Feat: a `Copyable` bound is met by every type that can be copied
+-  *(patch)* - Feat: `<T: Hashable, Equatable>` is told to join its bounds with `+`
+-  *(patch)* - Fix: strings destructured from a method's tuple are freed
+-  *(patch)*
+  Fix: tuples holding a copied string were misread or freed twice
+  BREAKING: destructuring an owning tuple read from a list or map is an error; use `xs.at(i).copy()` or `ref e = xs.at(i)`
+-  *(patch)* - Fix: on JS, casting an enum value to a case it isn't panics
+-  *(patch)* - Fix: a panic on Linux arm64 prints its message
+-  *(patch)* - Feat: panics print their file and line, or their caller's for a library panic
+-  *(patch)* - Feat: a failed constraint says what is known and gives values that would break it
+-  *(patch)*
+  Feat: tests can expect a panic or a compile error, and one that checks nothing fails
+
+  BREAKING: a test that runs no check now fails; add a `t.expect` or `t.equal` to it
+-  *(patch)* - Feat: warn about a `.copy()` that is only read; `nomen check --fix` can drop it
+-  *(patch)* - Fix: errors suggest borrowing or moving a value before copying it
+-  *(patch)*
+  Fix: a view of a global, or a check on it, ends at a wait where another task can change it
+  BREAKING: code that kept one across a wait is an error; copy it before, or check again after
+-  *(patch)*
+  Fix: a generic can't empty its caller's variable by passing on a plain `T`
+  BREAKING: such a generic used with an `mv struct` is an error; declare it `mv T x` and pass `mv x`
+-  *(patch)*
+  Fix: `begin().name` can't drop a value that must be finished
+  BREAKING: reading or lending one where a call makes it is an error; keep it in a variable first
+-  *(patch)*
+  Fix: a written `#init`'s parameter isn't taken for the field of the same name
+  BREAKING: a check that relied on it is an error; check the field after construction instead
+-  *(patch)* - Feat: a field's constraint on a part of it (`xs: xs.length > 0`) is a fact where it is read
+-  *(patch)*
+  Fix: writing a field checks the constraints of the fields that name it (`hi: hi >= lo`)
+  BREAKING: `r.lo = n` needs a guard; keep each write valid, or replace the value: `r = Range(a, b)`
+  BREAKING: a trait must declare the same constraint to expose a `var` field that it names
+  BREAKING: a call that shrinks a list a field is compared with (`self.xs.pop()`) needs a guard
+-  *(patch)* - Fix: `!` works with `HttpError`, `FileError` and `DirectoryError`
+-  *(patch)* - Feat: `main` can fail: `out ! E` prints the error and exits with status 1
+-  *(patch)* - Feat: constraints look inside a value being made: `Pin(Point(3, 1))` for `at: at.x >= 0`
+-  *(patch)* - Feat: a constraint between two fields (`hi: hi >= lo`) is a fact where they are read
+-  *(patch)* - Fix: an `error` can have the name of a library type, like `Text`
+-  *(patch)* - Fix: `return E.case` works when the error set has a `mv error`
+-  *(patch)* - Fix: an error named `E` can be a task's error
+-  *(patch)* - Feat: `!` passes a set of errors on into a larger set
+-  *(patch)*
+  Fix: `main` can't return a value
+  BREAKING: `pub func main = (out int)` is an error; end with `Process.exit(code)` instead
+-  *(patch)* - Fix: a check on one field (`p.i >= 1`) can't prove a read that uses another (`xs.at(p.j - 1)`)
+-  *(patch)*
+  Feat: `#init` can set the fields that a constraint compares in either order
+  BREAKING: `#init` can't call a method that uses one of them before it has set both
+-  *(patch)* - Feat: `i <= n` with `i != n` gives `i < n`, as after `if i == n { return }`
+-  *(patch)* - Fix: passing an `Array<bool>` or `Array<int32>` field no longer crashes on arm64
+-  *(patch)* - Fix: a generic call takes its type from an array element: `show(xs.at(i))`
+-  *(patch)* - Fix: a `ref` parameter can follow a `type` parameter
+-  *(patch)* - Fix: a struct field's default can be an array of structs on arm64
+-  *(patch)* - Feat: JSON encodes and decodes `List<T>` and `Array<T>` fields, including nested ones
+-  *(patch)* - Fix: elements of an array of owning structs are no longer freed twice
+-  *(patch)* - Feat: `if p.i == 3` bounds the field `p.i`, as it does a variable
+-  *(patch)* - Fix: a generic function's `List<T>` or `T[][]` parameter accepts lists of arrays and nested arrays
+-  *(patch)* - Fix: on JS, a library generic can build a struct declared in a function
+-  *(patch)* - Fix: arrays of same-named structs declared in two functions compile
+-  *(patch)* - Fix: a `for` loop can go over a nested array returned by a call
+-  *(patch)* - Fix: on arm64, `.length` of a row of structs in a nested array field is right
+-  *(patch)* - Fix: a struct field can default to a nested array on arm64 and C
+-  *(patch)* - Feat: `if p.i + 1 < xs.length` bounds the field `p.i`, as it does a variable
+-  *(patch)* - Feat: a guard with room to spare (`i < xs.length - 1`) still proves `xs.at(i)` after a `pop`
+-  *(patch)* - Feat: an `mv struct` with only plain fields has a `copy()`
+
 ## 0.19.0
 <sub>2026-12-28</sub>
 
