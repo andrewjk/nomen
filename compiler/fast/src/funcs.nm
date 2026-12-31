@@ -21,8 +21,9 @@ pub var fi_lends = Vec()
 pub var fi_code = Vec()
 pub var fi_queued = Vec()
 /** The next with the same declaration. **/
-var fi_next = Vec()
-var d_insts = Vec()
+pub var fi_next = Vec()
+/** Where to start looking for an instance. **/
+var inst_heads = Vec()
 
 pub var p_name = Vec()
 pub var p_type = Vec()
@@ -60,19 +61,21 @@ pub func is_static = (int decl, out bool) => (d_flags.at(decl) & DF_STATIC) != 0
 
 /** A function for an owner and type arguments. `list` is for the function's own type parameters. **/
 pub func inst_of = (int decl, int owner, int list, out int) {
-	if decl >= d_insts.length {
-		d_insts.fill_to(d_kind.length)
+	if inst_heads.length == 0 {
+		inst_heads.fill_to(1 << 16)
 	}
-	var had = d_insts.at(decl)
+	const key = decl * 0x9E3B + owner * 0x5F356495 + list * 0x2545F491
+	const slot = (key ^ (key >> 15)) & 0xFFFF
+	var had = inst_heads.at(slot)
 	while had != 0 {
-		if fi_owner.at(had) == owner && fi_list.at(had) == list {
+		if fi_decl.at(had) == decl && fi_owner.at(had) == owner && fi_list.at(had) == list {
 			return had
 		}
 		had = fi_next.at(had)
 	}
 	const made = push_inst(decl, owner, list)
-	fi_next.set(made, d_insts.at(decl))
-	d_insts.set(decl, made)
+	fi_next.set(made, inst_heads.at(slot))
+	inst_heads.set(slot, made)
 	read_signature(made)
 	return made
 }

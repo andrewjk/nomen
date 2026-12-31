@@ -87,6 +87,10 @@ pub func check_flow = (int inst, int body) {
 	reported.cut(0)
 	lender.cut(0)
 	lender_field.cut(0)
+	lent_out.cut(0)
+	task_mark = -1
+	task_level = -1
+	in_spawn = false
 	is_alive = true
 	const name = d_name.at(fi_decl.at(inst))
 	const owner = fi_owner.at(inst)
@@ -289,6 +293,9 @@ func change = (int local, int field, bool is_inside) {
 				continue
 			}
 			set_bits(by, now_.at(by) | V_STALE)
+			if by == task_mark {
+				stale_name = if local < l_name.length -> l_name.at(local) else -> d_name.at(0 - (1 << 28) - mf_local.at(local - l_name.length))
+			}
 		}
 	}
 }
@@ -341,6 +348,45 @@ func push_lender = (int local, int field) {
 }
 
 /** Put the variables that a value points into on `lender`. **/
+const GLOBAL_LOAN = 1
+
+/** What stands for a global, for what borrows from it. **/
+func global_mark = (int decl, out int) {
+	const mark_ = field_mark(0 - (1 << 28) - decl, GLOBAL_LOAN)
+	first_edge.fill_to(now_.length)
+	first_loan.fill_to(now_.length)
+	return mark_
+}
+
+/** What is borrowed from globals that a call can change doesn't hold any more. **/
+func change_globals = (int callee) {
+	var i = 0
+	while i < mf_local.length; i += 1 {
+		if mf_field.at(i) != GLOBAL_LOAN || mf_local.at(i) > 0 - (1 << 28) {
+			continue
+		}
+		const mark_ = l_name.length + i
+		if !is_lending(mark_) {
+			continue
+		}
+		const decl = 0 - (1 << 28) - mf_local.at(i)
+		const changes_it = changes_global(callee, decl)
+		if changes_it {
+			change(mark_, 0, false)
+		}
+	}
+}
+
+func is_lending = (int mark_, out bool) {
+	var i = first_loan.at(mark_)
+	while i != 0; i = e_other.at(i) {
+		if (now_.at(e_from.at(i)) & V_STALE) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func find_lenders = (int n) {
 	if n < 0 {
 		return
@@ -354,6 +400,9 @@ func find_lenders = (int n) {
 				while i != 0; i = e_next.at(i) {
 					push_lender(e_to.at(i), e_field.at(i))
 				}
+			}
+			if n_x.at(n) == R_GLOBAL && (d_flags.at(n_d.at(n)) & (DF_CONST | DF_LIBRARY)) == 0 {
+				push_lender(global_mark(n_d.at(n)), 0)
 			}
 		}
 		case N_FIELD {
@@ -521,6 +570,10 @@ func change_place = (int n, int effects) {
 	while true {
 		const kind = n_kind.at(i)
 		if kind == N_NAME {
+			if n_x.at(i) == R_GLOBAL && (d_flags.at(n_d.at(i)) & (DF_CONST | DF_LIBRARY)) == 0 {
+				change(global_mark(n_d.at(i)), if effects > 0 -> 0 else -> field, inside)
+				return
+			}
 			if n_x.at(i) != R_LOCAL {
 				return
 			}
@@ -715,6 +768,15 @@ func use_local = (int n, int field) {
 	}
 	const bits = now_.at(local)
 	const name = l_name.at(local)
+	if lent_out.length > 0 {
+		var k = 0
+		while k < lent_out.length; k += 1 {
+			if lent_out.at(k) == local {
+				report(n_tok.at(n), "'\{name_text(name)}' was given to a task with 'ref': nothing else can use it until this 'async' block ends")
+				lent_out.set(k, -1)
+			}
+		}
+	}
 	if (bits & (V_MOVED | V_UNSET | V_STALE)) != 0 {
 		if (bits & V_STALE) != 0 && (l_flags.at(local) & LF_READ) != 0 {
 			l_flags.set(local, l_flags.at(local) | LF_COPY)
@@ -793,6 +855,10 @@ func declare = (int local) {
 
 /** Variables of a block go: nothing can borrow from them after it. **/
 func leave = (int from) {
+	if from == task_level {
+		// (Its tasks end first.)
+		end_tasks(task_tok)
+	}
 	while declared_here.length > from {
 		change(declared_here.pop(), 0, false)
 	}
@@ -975,7 +1041,115 @@ func walk_guard = (int n) {
 	}
 }
 
+// ---- Tasks
+
+/** What the tasks of the `async` block around here borrow from, as something that borrows it, or -1. **/
+var task_mark = -1
+/** How many variables were declared when that block started, and how many blocks there were so far. **/
+var task_level = -1
+var task_count = 0
+/** Variables that a task has by `ref`. **/
+var lent_out = Vec()
+var in_spawn = false
+
+/** Types that tasks can use at the same time. **/
+func is_shared = (int type_, out bool) {
+	const inner = not_null(type_)
+	if ty_kind.at(inner) != TK_STRUCT || (d_flags.at(ty_a.at(inner)) & DF_LIBRARY) == 0 {
+		return false
+	}
+	const name = name_text(d_name.at(ty_a.at(inner)))
+	return name == "Atomic" || name == "Channel" || name == "ChannelSet" || name == "Mutex" || name == "Locked" || name == "Nursery" || name == "Task"
+}
+
+func walk_async = (int n) {
+	if n_b.at(n) >= 0 {
+		walk(n_b.at(n))
+	}
+	const was_mark = task_mark
+	const was_level = task_level
+	const was_lent = lent_out.length
+	task_count += 1
+	task_mark = field_mark(-1 - n, task_count)
+	const was_tok = task_tok
+	task_tok = n_tok.at(n)
+	first_edge.fill_to(now_.length)
+	set_bits(task_mark, 0)
+	task_level = declared_here.length
+	walk(n_a.at(n))
+	if task_level >= 0 {
+		end_tasks(n_tok.at(n))
+	}
+	task_mark = was_mark
+	task_level = was_level
+	task_tok = was_tok
+	lent_out.cut(was_lent)
+}
+
+func end_tasks = (int tok) {
+	if task_mark >= 0 && (now_.at(task_mark) & V_STALE) != 0 {
+		report(tok, "'\{name_text(stale_name)}' is changed, or goes away, while a task of this 'async' block can still use it")
+		set_bits(task_mark, 0)
+	}
+	task_level = -1
+}
+
+var stale_name = 0
+var task_tok = 0
+
+/** `Thread(f(a, b))`: what the call only borrows has to stay as it is until the task has ended. **/
+func walk_spawn = (int n) {
+	const inner = args.at(n_b.at(n))
+	const was_spawn = in_spawn
+	in_spawn = true
+	walk(inner)
+	in_spawn = was_spawn
+	if n_kind.at(inner) != N_CALL {
+		return
+	}
+	const by_value = n_x.at(inner) == C_VALUE
+	const list = if by_value -> ty_a.at(n_type.at(n_a.at(inner))) else -> 0
+	const params = if by_value -> 0 else -> fi_params.at(n_d.at(inner))
+	var i = 0
+	while i < n_c.at(inner); i += 1 {
+		const arg = args.at(n_b.at(inner) + i)
+		const type_ = if by_value -> lists.at(list + 3 + i * 2) else -> p_type.at(params + i)
+		const how = if by_value -> lists.at(list + 4 + i * 2) else -> p_how.at(params + i)
+		const along = how == BY_MOVE || how != BY_REF && (is_scalar(type_) && !owns(type_) || type_ == TY_STRING || type_ == TY_TEXT || is_new(arg) && owns(type_) || !owns(type_) && !has_view(type_))
+		if along {
+			continue
+		}
+		if task_mark < 0 || n_v.at(n) == 1 {
+			if is_shared(type_) && is_global_part(arg) {
+				continue
+			}
+			report(n_tok.at(arg), "The task may still use this after it has gone: pass it with 'mv', or start the task in an 'async' block, which waits for it")
+			continue
+		}
+		const base = lender.length
+		find_lenders(arg)
+		borrow_from(task_mark, base, 0)
+		const local = base_of(arg)
+		if how == BY_REF && local >= 0 && !is_shared(type_) {
+			lent_out.push(local)
+		}
+	}
+}
+
+/** Whether an expression names a global, or a part of one. **/
+func is_global_part = (int n, out bool) {
+	var i = n
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	return n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL
+}
+
 func walk_call = (int n) {
+	if n_x.at(n) == C_SPAWN {
+		walk_spawn(n)
+		return
+	}
 	const first = n_b.at(n)
 	const count = n_c.at(n)
 	if n_x.at(n) == C_VALUE {
@@ -1006,9 +1180,10 @@ func walk_call = (int n) {
 	}
 	if n_x.at(n) == C_VALUE || (inst != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0) {
 		// (It may set any global.)
+		change_globals(if n_x.at(n) == C_FUNC || n_x.at(n) == C_INIT -> fi_decl.at(inst) else -> 0)
 		var k = 0
 		while k < mf_local.length; k += 1 {
-			if mf_local.at(k) <= 0 - (1 << 28) {
+			if mf_local.at(k) <= 0 - (1 << 28) && mf_field.at(k) != GLOBAL_LOAN {
 				set_bits(l_name.length + k, V_NULL)
 			}
 		}
@@ -1025,6 +1200,9 @@ func walk_call = (int n) {
 		}
 		const effects = if inst != 0 -> p_fields.at(params + i) else -> 0
 		forget_place(arg, effects)
+		if is_shared(n_type.at(arg)) && (in_spawn || inst != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0) {
+			continue
+		}
 		if fills_self && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && n_d.at(arg) == 0 {
 			fill_all()
 		}
@@ -1402,8 +1580,14 @@ func walk_lambda = (int n) {
 	is_alive = true
 	const was_init = fills_self
 	fills_self = false
+	const was_mark = task_mark
+	const was_level = task_level
+	task_mark = -1
+	task_level = -1
 	walk_body(n_b.at(n), n_c.at(n), n_x.at(n) != 0)
 	undo(from)
+	task_mark = was_mark
+	task_level = was_level
 	fills_self = was_init
 	is_alive = was_alive
 }
@@ -1468,8 +1652,7 @@ func walk = (int n) {
 			}
 		}
 		case N_ASYNC {
-			walk(n_b.at(n))
-			walk(n_a.at(n))
+			walk_async(n)
 		}
 		case N_NOT, N_NEG, N_CAST, N_IN, N_TRY, N_ZEROS, N_GUARD, N_LET {
 			walk(n_a.at(n))

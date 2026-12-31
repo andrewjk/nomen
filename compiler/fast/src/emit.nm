@@ -332,16 +332,16 @@ pub const G_RULES = 8
 
 /** The function that frees, copies or compares values of a type. **/
 pub func glue_of = (int kind, int type_, out int) {
-	const key = kind * 4000000 + type_
-	var slot = (key * 40503) & (glue_slots.length - 1)
-	while glue_slots.at(slot) != 0 {
-		const inst = glue_slots.at(slot)
-		if fi_owner.at(inst) == type_ && fi_list.at(inst) == kind {
-			return inst
+	const slot = (type_ * 40503 + kind) & 0xFFFF
+	var had = glue_slots.at(slot)
+	while had != 0 {
+		if fi_owner.at(had) == type_ && fi_list.at(had) == kind {
+			return had
 		}
-		slot = (slot + 1) & (glue_slots.length - 1)
+		had = fi_next.at(had)
 	}
 	const made = push_inst(0, type_, kind)
+	fi_next.set(made, glue_slots.at(slot))
 	glue_slots.set(slot, made)
 	queue.push(made)
 	return made

@@ -1016,6 +1016,13 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 	if type_ == 0 {
 		return n
 	}
+	if name == K_start && first < 0 && async_depth == 0 && ty_kind.at(type_) == TK_STRUCT && (d_name.at(ty_a.at(type_)) == K_Thread || d_name.at(ty_a.at(type_)) == K_Coroutine) && !in_library() {
+		error_tok(n_tok.at(n), "'.start()' needs an 'async' block around it, which waits for the task (or start it in a 'ref Nursery', or use '.detach()')")
+	}
+	if n_kind.at(object) == N_CALL && n_x.at(object) == C_SPAWN && (name == name_of("detach") || async_depth == 0) {
+		// (Nothing here waits for it.)
+		n_v.set(object, 1)
+	}
 	var decl = find_method(type_, name)
 	if decl == 0 && name >= K_eq && name <= K_cmp || (decl == 0 && name >= K_add && name <= K_ne) {
 		decl = find_method(type_, name_of("op_\{name_text(name)}"))

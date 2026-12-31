@@ -1,0 +1,218 @@
+
+import System
+
+// What functions change among the program's globals, themselves or through what they call. It is only worked out when
+// something is borrowed from a global: from the tokens of every function, once.
+
+/** For each name: the first function or type of the program called that, and for each of those the next. **/
+var named_first = Vec()
+var named_next = Vec()
+/** For each name: whether a method called that can change what it is called on (1), or none can (2). **/
+var name_changes = Vec()
+/** For each global: its number, from 1. **/
+var global_no = Vec()
+/** For each name: 1 if it is a global's. **/
+var is_global_name = Vec()
+/** For each function: a bit for each global that it changes, 31 to a number. **/
+var change_bits = Vec()
+var row_size = 0
+/** All of them together. **/
+var any_bits = Vec()
+/** For each function: who calls it. **/
+var callers_first = Vec()
+var caller_next = Vec()
+var caller_of = Vec()
+/** For each function: the last one that was seen to call it. **/
+var last_caller = Vec()
+/** Functions whose callers have to be told. **/
+var to_tell = Vec()
+var is_told = Vec()
+
+func index_names = (out int) {
+	named_next.fill_to(d_kind.length)
+	global_no.fill_to(d_kind.length)
+	var count = 0
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		const kind = d_kind.at(decl)
+		const name = d_name.at(decl)
+		if kind == D_FUNC {
+			if name >= name_changes.length {
+				name_changes.fill_to(name + 1)
+			}
+			const at = d_tok.at(decl)
+			if d_parent.at(decl) != 0 && kind_of(at + 1) == T_NAME && value_of(at + 1) == K_ref {
+				name_changes.set(name, 1)
+			}
+		}
+		if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) != 0 {
+			continue
+		}
+		if kind == D_FUNC || kind == D_STRUCT {
+			if name >= named_first.length {
+				named_first.fill_to(name + 1)
+			}
+			named_next.set(decl, named_first.at(name))
+			named_first.set(name, decl)
+		}
+		if kind == D_GLOBAL && (d_flags.at(decl) & DF_CONST) == 0 {
+			count += 1
+			global_no.set(decl, count)
+			is_global_name.fill_to(name + 1)
+			is_global_name.set(name, 1)
+		}
+	}
+	return count
+}
+
+func find_changes = () {
+	const count = index_names()
+	const functions = d_kind.length
+	row_size = count / 31 + 1
+	change_bits.fill_to(functions * row_size)
+	any_bits.fill_to(row_size)
+	callers_first.fill_to(functions)
+	last_caller.fill_to(functions)
+	is_told.fill_to(functions)
+	caller_next.push(0)
+	caller_of.push(0)
+	var decl = 1
+	while decl < functions; decl += 1 {
+		if d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0 && has_body(decl) {
+			scan_function(decl)
+		}
+	}
+	while to_tell.length > 0 {
+		const from = to_tell.pop()
+		is_told.set(from, 0)
+		var i = callers_first.at(from)
+		while i != 0; i = caller_next.at(i) {
+			const to = caller_of.at(i)
+			var is_new_ = false
+			var k = 0
+			while k < row_size; k += 1 {
+				const had = change_bits.at(to * row_size + k)
+				const all = had | change_bits.at(from * row_size + k)
+				if all != had {
+					change_bits.set(to * row_size + k, all)
+					is_new_ = true
+				}
+			}
+			if is_new_ {
+				tell_callers(to)
+			}
+		}
+	}
+}
+
+func tell_callers = (int decl) {
+	if is_told.at(decl) == 0 {
+		is_told.set(decl, 1)
+		to_tell.push(decl)
+	}
+}
+
+func scan_function = (int decl) {
+	const from = value_of(d_tok.at(decl)) + 1
+	const end = if kind_of(from) == T_FAT -> skip_to_decl(from + 1) else -> value_of(from)
+	const file = d_file.at(decl)
+	var i = from
+	while i < end; i += 1 {
+		if kind_of(i) != T_NAME {
+			continue
+		}
+		const name = value_of(i)
+		const is_global = name < is_global_name.length && is_global_name.at(name) == 1
+		const first = if name < named_first.length -> named_first.at(name) else -> 0
+		if first == 0 && !is_global {
+			continue
+		}
+		const before = kind_of(i - 1)
+		if before == T_DOT || before == T_QDOT {
+			if kind_of(i + 1) == T_LPAREN {
+				// (Whichever type has it.)
+				var other = first
+				while other != 0; other = named_next.at(other) {
+					if d_parent.at(other) != 0 {
+						note_call(other, decl)
+					}
+				}
+			}
+			continue
+		}
+		const what = find_name(file, name)
+		if what == 0 {
+			continue
+		}
+		const kind = d_kind.at(what)
+		switch {
+			case kind == D_FUNC {
+				note_call(what, decl)
+			}
+			case kind == D_STRUCT {
+				const start = find_in(TYPE_SCOPE + what, K_init)
+				if start != 0 {
+					note_call(start, decl)
+				}
+			}
+			case global_no.at(what) != 0 && is_change(i) {
+				const no = global_no.at(what)
+				const at = decl * row_size + no / 31
+				const bit = 1 << (no % 31)
+				change_bits.set(at, change_bits.at(at) | bit)
+				any_bits.set(no / 31, any_bits.at(no / 31) | bit)
+				tell_callers(decl)
+			}
+		}
+	}
+}
+
+func note_call = (int callee, int by) {
+	if last_caller.at(callee) == by {
+		return
+	}
+	last_caller.set(callee, by)
+	caller_next.push(callers_first.at(callee))
+	caller_of.push(by)
+	callers_first.set(callee, caller_of.length - 1)
+}
+
+/** Whether what is done to the global at token `i` can change it. **/
+func is_change = (int i, out bool) {
+	if kind_of(i - 1) == T_NAME && (value_of(i - 1) == K_ref || value_of(i - 1) == K_mv) {
+		return true
+	}
+	var j = i + 1
+	while true {
+		const next = kind_of(j)
+		switch {
+			case next == T_DOT && kind_of(j + 1) == T_NAME {
+				const name = value_of(j + 1)
+				if kind_of(j + 2) == T_LPAREN && name < name_changes.length && name_changes.at(name) == 1 {
+					return true
+				}
+				j += 2
+			}
+			case next == T_LPAREN || next == T_LBRACK {
+				j = skip_one(j)
+			}
+			case _ {
+				return next >= T_ADD_SET && next <= T_MOD_SET || next == T_SET
+			}
+		}
+	}
+	return false
+}
+
+/** Whether calling a function can change a global: `callee` is 0 for one that isn't known. **/
+pub func changes_global = (int callee, int global, out bool) {
+	if row_size == 0 {
+		find_changes()
+	}
+	const no = if global < global_no.length -> global_no.at(global) else -> 0
+	if callee * row_size + no / 31 >= change_bits.length {
+		return false
+	}
+	const bits = if callee == 0 -> any_bits.at(no / 31) else -> change_bits.at(callee * row_size + no / 31)
+	return ((bits >> (no % 31)) & 1) == 1
+}

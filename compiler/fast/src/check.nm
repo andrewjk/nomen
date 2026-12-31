@@ -824,7 +824,16 @@ func check_arm = (int n, int want, out int) {
 }
 
 /** An `async` block: n_a its body, n_b the time it has, n_c its name, n_d the variable for that. **/
+/** How many `async` blocks are around what is being checked. **/
+pub var async_depth = 0
+
 func check_async = (int n, int want, bool is_value) {
+	async_depth += 1
+	check_async_body(n, want, is_value)
+	async_depth -= 1
+}
+
+func check_async_body = (int n, int want, bool is_value) {
 	if n_b.at(n) >= 0 {
 		n_b.set(n, check(n_b.at(n), 0))
 		if !is_whole(n_type.at(n_b.at(n))) {
@@ -2499,6 +2508,8 @@ func check_lambda = (int n, int wanted, out int) {
 	const had = in_scope.length
 	const was_returns = returns
 	const was_infers = infers_return
+	const was_depth = async_depth
+	async_depth = 0
 	depth += 1
 	const had_captures = captures.length
 	const base = func_stack.length
@@ -2553,6 +2564,7 @@ func check_lambda = (int n, int wanted, out int) {
 	lambdas.push(n)
 	n_v.set(n, take_captures(had_captures))
 	depth -= 1
+	async_depth = was_depth
 	end_scope(had)
 	returns = was_returns
 	infers_return = was_infers
@@ -2565,6 +2577,7 @@ pub func check_body = (int inst, out int) {
 	cx = fi_cx.at(inst)
 	returns = fi_result.at(inst)
 	infers_return = false
+	async_depth = 0
 	scope_hidden = 0
 	p = value_of(d_tok.at(decl)) + 1
 	const is_arrow = kind_of(p) == T_FAT
