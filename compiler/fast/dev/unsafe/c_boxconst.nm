@@ -1,0 +1,13 @@
+import System
+mv struct Stats { var int hits }
+mv struct Item { mv Box<Stats> stats }
+func f = (Item item) {
+	var s = item.stats
+	s.hits = 9
+	s = Box(Stats(8))
+}
+pub func main = () {
+	const item = Item(Box(Stats(2)))
+	f(item)
+	Console.write_line("\{item.stats.hits}")
+}

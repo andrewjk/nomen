@@ -97,6 +97,10 @@ pub func check_flow = (int inst, int body) {
 	fills_self = false
 	in_closure = 0
 	takes_from_ref = false
+	held.cut(0)
+	if fast_hold_name == 0 {
+		fast_hold_name = name_of("fast_hold")
+	}
 	ends_self = name == K_destroy && owner != 0
 	if name == K_init && owner != 0 && ty_kind.at(owner) == TK_STRUCT {
 		fills_self = true
@@ -113,6 +117,7 @@ pub func check_flow = (int inst, int body) {
 }
 
 var fills_self = false
+var fast_hold_name = 0
 var ends_self = false
 
 /** `#init` has to have set every field by here. **/
@@ -129,12 +134,71 @@ func check_made_all = (int n) {
 	}
 }
 
-/** `self` as a whole is used in its `#init`: something else may set its fields. **/
-func fill_all = () {
+/** `self` as a whole is given to a function in its `#init`: that may set some of its fields. **/
+func fill_all = (int decl, int what) {
 	var i = 0
 	while i < mf_local.length; i += 1 {
-		if mf_local.at(i) == 0 && now_.at(l_name.length + i) == V_UNSET {
+		if mf_local.at(i) == 0 && now_.at(l_name.length + i) == V_UNSET && may_fill(decl, what, mf_field.at(i)) {
 			set_bits(l_name.length + i, 0)
+		}
+	}
+}
+
+/** The locks that are held here: for each a local, or -1 - a global, and a field of it or 0. **/
+var held = Vec()
+
+/** Note the lock that a `with` takes. **/
+func hold_lock = (int first) {
+	const value = if first >= 0 && n_kind.at(first) == N_DECL -> n_a.at(first) else -> -1
+	if value < 0 || n_kind.at(value) != N_CALL || n_x.at(value) != C_FUNC || d_name.at(fi_decl.at(n_d.at(value))) != fast_hold_name || n_c.at(value) == 0 {
+		return
+	}
+	var i = args.at(n_b.at(value))
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	const field = if n_kind.at(i) == N_FIELD -> n_b.at(i) else -> 0
+	const root = if field != 0 -> n_a.at(i) else -> i
+	if n_kind.at(root) != N_NAME || (n_x.at(root) != R_LOCAL && n_x.at(root) != R_GLOBAL) {
+		return
+	}
+	const what = if n_x.at(root) == R_LOCAL -> n_d.at(root) else -> -1 - n_d.at(root)
+	var k = 0
+	while k < held.length; k += 2 {
+		if held.at(k) == what && held.at(k + 1) == field {
+			report(n_tok.at(value), "This lock is held here already, so it would wait forever")
+		}
+	}
+	held.push(what)
+	held.push(field)
+}
+
+/** A call may not take a lock that is held around it. **/
+func check_locks = (int n) {
+	if held.length == 0 || in_spawn || n_x.at(n) != C_FUNC || (d_flags.at(fi_decl.at(n_d.at(n))) & DF_LIBRARY) != 0 {
+		return
+	}
+	const inst = n_d.at(n)
+	const decl = fi_decl.at(inst)
+	var k = 0
+	while k < held.length; k += 2 {
+		const what = held.at(k)
+		const field = held.at(k + 1)
+		var does = what < 0 && takes_lock(decl, d_name.at(-1 - what), field, true)
+		var i = 0
+		while i < n_c.at(n) && !does; i += 1 {
+			const arg = args.at(n_b.at(n) + i)
+			if arg < 0 {
+				continue
+			}
+			const is_part = n_kind.at(arg) == N_FIELD && n_b.at(arg) == field && field != 0
+			const root = if is_part -> n_a.at(arg) else -> arg
+			if n_kind.at(root) == N_NAME && ((n_x.at(root) == R_LOCAL && n_d.at(root) == what) || (n_x.at(root) == R_GLOBAL && -1 - n_d.at(root) == what)) {
+				does = takes_lock(decl, p_name.at(fi_params.at(inst) + i), if is_part -> 0 else -> field, false)
+			}
+		}
+		if does {
+			report(n_tok.at(n), "'\{name_text(d_name.at(decl))}' takes a lock that is held here already, so it would wait forever: call it after the 'with'")
 		}
 	}
 }
@@ -1269,6 +1333,7 @@ func walk_call = (int n) {
 		walk_spawn(n)
 		return
 	}
+	check_locks(n)
 	const first = n_b.at(n)
 	const count = n_c.at(n)
 	if n_x.at(n) == C_VALUE {
@@ -1343,7 +1408,7 @@ func walk_call = (int n) {
 			continue
 		}
 		if fills_self && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && n_d.at(arg) == 0 {
-			fill_all()
+			fill_all(if inst == 0 -> 0 else -> fi_decl.at(inst), if inst == 0 -> 0 else -> p_name.at(params + i))
 		}
 		if !can_borrow(n_type.at(arg)) {
 			continue
@@ -1822,7 +1887,10 @@ func walk = (int n) {
 		}
 		case N_BLOCK {
 			const had = declared_here.length
+			const locks_ = held.length
+			hold_lock(n_a.at(n))
 			walk_list(n_a.at(n))
+			held.cut(locks_)
 			if n_x.at(n) != 1 {
 				leave(had)
 			}

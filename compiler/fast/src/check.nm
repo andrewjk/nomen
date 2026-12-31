@@ -78,6 +78,8 @@ pub const LF_COPY = 128
 pub const LF_WHOLE = 256
 /** What a `...int` parameter was given: an array of its own. **/
 pub const LF_REST = 512
+/** A `ref` to a part of something that can't be changed. **/
+pub const LF_FIXED = 1024
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
 /** Its value, if it keeps one that is known. **/
@@ -297,7 +299,7 @@ pub func coerce = (int n, int want, out int) {
 			return wrap(n, AS_NUMBER, want)
 		}
 		if is_fixed(n) && !is_float(has) {
-			if want == TY_UINT && has == TY_INT && n_v.at(n) < 0 && kind_of(n_tok.at(n)) != T_INT && !is_trusted() {
+			if want == TY_UINT && has == TY_INT && n_v.at(n) < 0 && (kind_of(n_tok.at(n)) != T_INT || kind_of(n_tok.at(n) - 1) == T_MINUS) && !is_trusted() {
 				error_node(n, "\{n_v.at(n)} doesn't fit in \{type_text(want)}")
 				return n
 			}
@@ -325,7 +327,7 @@ pub func coerce = (int n, int want, out int) {
 	if is_array(want) && ty_kind.at(has) == TK_VIEW && ty_a.at(has) == arg_of(want, 0) {
 		return wrap(n, AS_SAME, want)
 	}
-	if want == TY_BOOL && is_whole(has) {
+	if want == TY_BOOL && is_whole(has) && (is_trusted() || takes_numbers) {
 		const zero = node(N_INT, n_tok.at(n), 0, 0, 0)
 		n_type.set(zero, has)
 		const made = node(N_BINARY, n_tok.at(n), n, zero, 0)
@@ -501,6 +503,9 @@ pub func check_statement = (int n) {
 			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_ENUM && (is_result(type_) || (d_flags.at(ty_a.at(type_)) & DF_CHECKED) != 0) {
 				error_node(n, "This \{type_text(type_)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'")
 			}
+			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && is_result(arg_of(type_, 0)) {
+				error_node(n, "What this task gives can be an error, which has to be looked at: keep the task and use its 'result()', or say '_ = …'")
+			}
 			// (A statement keeps its number: others link to it.)
 			if made != n {
 				error_node(n, "This statement does nothing")
@@ -511,7 +516,7 @@ pub func check_statement = (int n) {
 
 func check_decl = (int n) {
 	const declared = n_c.at(n)
-	const word = n_x.at(n)
+	var word = n_x.at(n)
 	var type_ = declared
 	var is_whole_ = false
 	if n_a.at(n) >= 0 {
@@ -532,6 +537,11 @@ func check_decl = (int n) {
 		if word == K_mv && !is_new(value) && n_kind.at(value) != N_MV && n_kind.at(value) != N_STR && owns(n_type.at(value)) {
 			const moved = node(N_MV, n_tok.at(n), value, 0, 0)
 			value = set_type(moved, n_type.at(value))
+		}
+		if word == K_var && is_box(n_type.at(value)) && n_kind.at(value) == N_FIELD && !is_new(value) && !is_trusted() {
+			// (`var b = item.box` is a name for that Box.)
+			word = K_ref
+			n_x.set(n, word)
 		}
 		if word != K_const && word != K_ref && word != K_mv {
 			check_not_copied(value, true)
@@ -568,6 +578,9 @@ func check_decl = (int n) {
 	}
 	if word == K_const && n_a.at(n) >= 0 {
 		l_flags.set(local, l_flags.at(local) | LF_CONST)
+	}
+	if word == K_ref {
+		note_fixed(local, n_a.at(n))
 	}
 	const rule = n_v.at(n)
 	n_v.set(n, 0)
@@ -661,6 +674,7 @@ func check_for = (int n) {
 			value = set_type(moved, type_)
 		}
 		n_b.set(n, value)
+		check_loop(n, value, type_, word)
 		check_for_items(n, type_, word)
 	}
 	check_statement(n_c.at(n))
@@ -698,6 +712,30 @@ func length_of = (int type_, out int) {
 		}
 	}
 	return 0
+}
+
+/** What a loop may ask of what it goes over. **/
+func check_loop = (int n, int value, int type_, int word) {
+	if is_trusted() || type_ <= 0 {
+		return
+	}
+	if is_map(type_) && n_next.at(n_a.at(n)) < 0 {
+		error_node(n_a.at(n), "A Map's loop gives a key and a value: 'for [key, value] of …', with '_' for one that isn't needed")
+	}
+	if word != K_ref {
+		return
+	}
+	switch {
+		case ty_kind.at(type_) == TK_VIEW || type_ == TY_STRING || type_ == TY_TEXT {
+			error_node(value, "What a view shows can't be changed, so this can't be a 'ref' loop")
+		}
+		case ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 && (d_name.at(ty_a.at(type_)) == K_Set || name_text(d_name.at(ty_a.at(type_))) == "Channel") {
+			error_node(value, "The values of a \{type_text(type_)} can't be changed in place, so this can't be a 'ref' loop")
+		}
+		case _ {
+			check_can_change(value)
+		}
+	}
 }
 
 func check_for_items = (int n, int type_, int word) {
@@ -1173,6 +1211,18 @@ func check_not_copied = (int n, bool names) {
 	}
 }
 
+var takes_numbers = false
+
+/** One side of `&&` or `||`, or what `!` is for: a number there is true unless it is 0. **/
+func check_test = (int n, out int) {
+	const value = check(n, TY_BOOL)
+	const was = takes_numbers
+	takes_numbers = true
+	const made = coerce(value, TY_BOOL)
+	takes_numbers = was
+	return made
+}
+
 /** Whether a type is declared with `mv` (which one that owns nothing may be). **/
 func has_mv_word = (int type_, out bool) {
 	const inner = not_null(type_)
@@ -1270,7 +1320,7 @@ pub func check = (int n, int want, out int) {
 			return n
 		}
 		case N_NOT {
-			const inner = check_as(n_a.at(n), TY_BOOL)
+			const inner = check_test(n_a.at(n))
 			n_a.set(n, inner)
 			if n_kind.at(inner) == N_BOOL {
 				return make_bool(n, n_v.at(inner) == 0)
@@ -1295,12 +1345,12 @@ pub func check = (int n, int want, out int) {
 		}
 		case N_AND, N_OR {
 			const is_and = n_kind.at(n) == N_AND
-			const left = check_as(n_a.at(n), TY_BOOL)
+			const left = check_test(n_a.at(n))
 			n_a.set(n, left)
 			if n_kind.at(left) == N_BOOL && n_v.at(left) == (if is_and -> 0 else -> 1) {
 				return make_bool(n, !is_and)
 			}
-			const right = check_as(n_b.at(n), TY_BOOL)
+			const right = check_test(n_b.at(n))
 			n_b.set(n, right)
 			if n_kind.at(left) == N_BOOL {
 				return right
@@ -1512,6 +1562,13 @@ func format_call = (int value, int spec, out int) {
 		}
 	}
 	const end = at
+	if !is_trusted() {
+		const fault = format_fault(start, end, type_)
+		if fault != "" {
+			error_tok(spec, "This isn't a format: \{fault}")
+			return value
+		}
+	}
 	if byte_at(start) == 48 && byte_at(start + 1) == 46 && byte_at(start + 2) == 48 {
 		// `0.00`
 		at = start + 2
@@ -2420,18 +2477,19 @@ func check_settable = (int n) {
 	check_can_change(n)
 }
 
-func check_not_readonly = (int n) {
+func readonly_fault = (int n, out string) {
 	const owner = not_null(n_type.at(n_a.at(n)))
 	if ty_kind.at(owner) != TK_STRUCT || cx_decl.at(cx) == ty_a.at(owner) {
-		return
+		return ""
 	}
 	const at = find_field(owner, n_b.at(n))
 	if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_CONST) != 0 {
-		error_node(n, "'\{name_text(n_b.at(n))}' is a const field: it can't be changed")
+		return "'\{name_text(n_b.at(n))}' is a const field: it can't be changed"
 	}
 	if at != 0 && f_decl.at(at) > 0 && (fd_flags.at(f_decl.at(at)) & DF_READONLY) != 0 {
-		error_node(n, "'\{name_text(n_b.at(n))}' is readonly: only \{type_text(owner)} can change it")
+		return "'\{name_text(n_b.at(n))}' is readonly: only \{type_text(owner)} can change it"
 	}
+	return ""
 }
 
 /** Check that what a place is in can change: not a `const`, or a parameter that is only lent. **/
@@ -2439,34 +2497,72 @@ pub func check_can_change = (int n) {
 	if is_trusted() {
 		return
 	}
+	const fault = change_fault(n)
+	if fault != "" {
+		error_node(fault_at, fault)
+	}
+}
+
+var fault_at = 0
+
+/** Why something can't be changed, or nothing. **/
+func change_fault = (int n, out string) {
 	var i = n
-	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
-		if n_kind.at(i) == N_FIELD {
-			check_not_readonly(i)
+	fault_at = n
+	while true {
+		switch {
+			case n_kind.at(i) == N_FIELD {
+				const fault = readonly_fault(i)
+				if fault != "" {
+					fault_at = i
+					return fault.copy()
+				}
+				i = n_a.at(i)
+			}
+			case n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+				i = n_a.at(i)
+			}
+			case n_kind.at(i) == N_CALL && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && fi_lends.at(n_d.at(i)) != 0 && n_c.at(i) > 0 && args.at(n_b.at(i)) >= 0 {
+				// (What it lends is a part of what it was given.)
+				i = args.at(n_b.at(i))
+			}
+			case _ {
+				break
+			}
 		}
-		i = n_a.at(i)
 	}
 	if n_kind.at(i) != N_NAME {
-		return
+		return ""
 	}
+	fault_at = i
 	if n_x.at(i) == R_GLOBAL && i != n && (d_flags.at(n_d.at(i)) & DF_CONST) != 0 {
-		error_node(i, "'\{name_text(d_name.at(n_d.at(i)))}' is a const: it can't be changed")
+		return "'\{name_text(d_name.at(n_d.at(i)))}' is a const: it can't be changed"
 	}
 	if n_x.at(i) != R_LOCAL {
-		return
+		return ""
 	}
 	const local = n_d.at(i)
 	const flags = l_flags.at(local)
 	const name = name_text(l_name.at(local)).copy()
 	if l_depth.at(local) != depth && owns(l_type.at(local)) && !is_box(not_null(l_type.at(local))) {
-		error_node(i, "A closure has its own '\{name}', so changing it here is lost: give it to the closure with 'ref'")
-		return
+		return "A closure has its own '\{name}', so changing it here is lost: give it to the closure with 'ref'"
+	}
+	if (flags & LF_FIXED) != 0 {
+		return "'\{name}' is a part of something that can't be changed here: a const, or a parameter without 'ref'"
 	}
 	if l_word.at(local) == K_const && (flags & LF_CONST) != 0 {
-		error_node(i, "'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}")
+		return "'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}"
 	}
 	if (flags & LF_PARAM) != 0 && (flags & (LF_REF | LF_TAKEN | LF_REST)) == 0 {
-		error_node(i, "'\{name}' is only lent here, so it can't be changed: declare it with 'ref'")
+		return "'\{name}' is only lent here, so it can't be changed: declare it with 'ref'"
+	}
+	return ""
+}
+
+/** A `ref` to a part of something that can't be changed can only be read. **/
+func note_fixed = (int local, int value) {
+	if !is_trusted() && value >= 0 && change_fault(value) != "" {
+		l_flags.set(local, l_flags.at(local) | LF_FIXED)
 	}
 }
 

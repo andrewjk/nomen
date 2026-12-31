@@ -734,6 +734,12 @@ func lay_out_named = (int type_) {
 	ty_count.set(type_, count)
 	i = 0
 	while i < count; i += 1 {
+		var k = 0
+		while k < i && !is_trusted(); k += 1 {
+			if c_name.at(first + k) == c_name.at(first + i) {
+				error_tok(at, "The case '\{name_text(c_name.at(first + i))}' is here twice")
+			}
+		}
 		const params = c_first.at(first + i)
 		if params != 0 {
 			cx = inner
@@ -1094,7 +1100,11 @@ func shown_as = (int type_, out int) => if is_array(type_) -> span_of(arg_of(typ
 
 /** The error of `T ! E`, or the set of `T ! A, B`. **/
 pub func parse_error_type = (out int) {
+	const at = p
 	const made = parse_type_name()
+	if ty_kind.at(made) == TK_ENUM && (d_flags.at(ty_a.at(made)) & (DF_CHECKED | DF_LIBRARY)) == 0 && !is_trusted() {
+		error_tok(at, "'!' is for an error type: declare it with 'error \{name_text(d_name.at(ty_a.at(made)))}'")
+	}
 	const base = type_stack.length
 	while kind_of(p) == T_COMMA && kind_of(p + 1) == T_NAME && (kind_of(p + 2) == T_COMMA || kind_of(p + 2) == T_RPAREN) {
 		const decl = find_name(cx_file.at(cx), value_of(p + 1))

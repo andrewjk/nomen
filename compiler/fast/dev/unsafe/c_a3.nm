@@ -1,0 +1,4 @@
+import System
+mv struct Stats { var int hits }
+func f = (List<Stats> xs: xs.length > 0) { xs.at(0).hits = 9 }
+pub func main = () { }

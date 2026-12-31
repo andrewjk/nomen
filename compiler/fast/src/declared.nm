@@ -1,0 +1,238 @@
+import System
+
+// What is checked of each declaration as it is written, also when nothing uses it, or it is generic.
+
+const MARKERS = " Appendable AsyncScoped BoxReferable ChannelElement Comparable Copyable Disposable Drainable Enumerable Equatable Hashable Indexable Iterable Sendable SlotBorrowable Spawnable StableIndexable WeakReferable "
+
+pub func check_declared = (int decl) {
+	const kind = d_kind.at(decl)
+	if decl < d_attr.length && d_attr.at(decl) != 0 {
+		check_attrs(d_attr.at(decl))
+	}
+	check_bound_names(decl)
+	switch {
+		case kind == D_STRUCT || kind == D_ENUM || kind == D_TRAIT {
+			check_type_words(decl)
+		}
+		case kind == D_FUNC {
+			check_func_words(decl)
+		}
+		case _ {}
+	}
+}
+
+func check_attrs = (int first) {
+	var i = first
+	while kind_of(i) == T_AT {
+		const open_ = i + 2
+		if kind_of(open_) == T_LPAREN {
+			var at = open_ + 1
+			if kind_of(at) == T_MINUS {
+				at += 1
+			}
+			const kind = kind_of(at)
+			if !(kind == T_STR || kind == T_INT || kind == T_FLOAT || kind == T_CHAR || (kind == T_NAME && (value_of(at) == K_true || value_of(at) == K_false))) {
+				error_tok(at, "An attribute's value has to be a string, number or bool")
+			}
+			if value_of(open_) != at + 1 && kind_of(at + 1) == T_COMMA {
+				error_tok(at + 1, "An attribute has one value: use another attribute for more")
+			}
+		}
+		if find_attr(first, value_of(i + 1)) != i + 1 {
+			error_tok(i + 1, "The attribute '\{name_text(value_of(i + 1))}' is here twice")
+		}
+		i = after_attr(i)
+	}
+}
+
+func check_bound_names = (int decl) {
+	var i = 0
+	while i < d_param_count.at(decl); i += 1 {
+		var at = if d_params.at(decl) + i < param_bound.length -> param_bound.at(d_params.at(decl) + i) else -> 0
+		while at != 0 && kind_of(at) == T_NAME {
+			const trait_ = trait_at(decl, at)
+			if trait_ == 0 || d_kind.at(trait_) != D_TRAIT {
+				error_tok(at, "Unknown trait: \{name_text(value_of(at))}")
+			} else {
+				note_access(at, d_file.at(decl), trait_)
+			}
+			at = skip_one(at)
+			if kind_of(at) == T_LT {
+				at = angle_end(at)
+			}
+			at = if kind_of(at) == T_PLUS -> at + 1 else -> 0
+		}
+	}
+}
+
+/** How many types there are between `<` and `>`. **/
+func count_types = (int at, out int) {
+	if kind_of(at) != T_LT {
+		return 0
+	}
+	const end = angle_end(at) - 1
+	var count = 1
+	var depth = 0
+	var i = at + 1
+	while i < end {
+		if kind_of(i) == T_LT {
+			depth += 1
+		}
+		if kind_of(i) == T_GT {
+			depth -= 1
+		}
+		if kind_of(i) == T_COMMA && depth == 0 {
+			count += 1
+		}
+		i = skip_one(i)
+	}
+	return count
+}
+
+func check_type_words = (int decl) {
+	const name = name_text(d_name.at(decl))
+	if MARKERS.contains(" \{name} ") {
+		error_tok(d_tok.at(decl), "'\{name}' is the name of a trait of the library's that the compiler knows: use another")
+	}
+	var i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		const tok = trait_toks.at(d_traits.at(decl) + i)
+		const trait_ = trait_at(decl, tok)
+		if trait_ == 0 || d_kind.at(trait_) != D_TRAIT {
+			error_tok(tok, "Unknown trait: \{name_text(value_of(tok))}")
+			continue
+		}
+		note_access(tok, d_file.at(decl), trait_)
+		const count = count_types(if kind_of(tok + 1) == T_PATH -> tok + 3 else -> tok + 1)
+		if count != d_param_count.at(trait_) {
+			error_tok(tok, "'\{name_text(d_name.at(trait_))}' takes \{d_param_count.at(trait_)} type arguments, not \{count}")
+		}
+		var k = 0
+		while k < i; k += 1 {
+			if trait_at(decl, trait_toks.at(d_traits.at(decl) + k)) == trait_ {
+				error_tok(tok, "'\{name}' has the trait '\{name_text(d_name.at(trait_))}' already")
+			}
+		}
+	}
+	const from = d_first.at(decl)
+	i = 0
+	while i < d_count.at(decl); i += 1 {
+		const field = from + i
+		const tok = if fd_type.at(field) >= 0 -> fd_type.at(field) else -> d_tok.at(decl)
+		const own = name_text(fd_name.at(field))
+		if fd_name.at(field) <= K_LAST && d_kind.at(decl) != D_ENUM {
+			error_tok(tok, "'\{own}' is a reserved word and cannot be used as a name")
+		}
+		var k = 0
+		while k < i; k += 1 {
+			if fd_name.at(from + k) == fd_name.at(field) {
+				error_tok(tok, "'\{own}' is in '\{name}' twice")
+				break
+			}
+		}
+		if field < fd_attr.length && fd_attr.at(field) != 0 {
+			check_attrs(fd_attr.at(field))
+		}
+		if d_kind.at(decl) == D_TRAIT && (fd_flags.at(field) & DF_INTERNAL) != 0 {
+			error_tok(tok, "A trait's field can't be internal")
+		}
+		if (fd_flags.at(field) & DF_REF) != 0 {
+			error_tok(tok, "A field can't be a 'ref'")
+		}
+	}
+}
+
+func check_func_words = (int decl) {
+	const parent = d_parent.at(decl)
+	const open_ = d_tok.at(decl)
+	const end = value_of(open_)
+	const name = name_text(d_name.at(decl))
+	if parent != 0 && d_kind.at(parent) == D_TRAIT {
+		if (d_flags.at(decl) & DF_INTERNAL) != 0 {
+			error_tok(open_, "A trait's function can't be internal")
+		}
+		if is_static(decl) {
+			error_tok(open_, "A trait's function needs a 'self'")
+		}
+	}
+	var i = open_ + 1
+	while i < end {
+		const word = if kind_of(i) == T_NAME -> value_of(i) else -> 0
+		const is_self = (word == K_var || word == K_ref || word == K_mv) && kind_of(i + 1) == T_NAME && value_of(i + 1) == K_self
+		if is_self && word == K_var {
+			error_tok(i, "'self' can't be 'var': use 'ref self' to change it, or 'mv self' to take it")
+		}
+		if is_self && word == K_mv && parent != 0 && d_kind.at(parent) == D_TRAIT {
+			error_tok(i, "A trait's function can't take 'mv self'")
+		}
+		if is_self && word == K_ref && parent != 0 && d_kind.at(parent) == D_ENUM {
+			error_tok(i, "An enum's functions can't change it: give back a new one instead")
+		}
+		if is_self && word == K_ref && kind_of(i + 2) == T_LBRACE && parent != 0 && d_kind.at(parent) == D_STRUCT {
+			check_named_fields(i + 2, parent)
+		}
+		const is_rest = kind_of(i) == T_DOTS
+		while i < end && kind_of(i) != T_COMMA {
+			if is_rest && kind_of(i) == T_SET {
+				error_tok(i, "A '...' parameter can't have a default")
+			}
+			i = skip_one(i)
+		}
+		i += 1
+		if is_rest && i < end && !(kind_of(i) == T_NAME && (value_of(i) == K_out || (kind_of(i + 1) == T_NAME && value_of(i + 1) == K_out))) {
+			error_tok(i, "A '...' parameter has to be the last")
+		}
+	}
+	// The same function again: with the same types in the same places.
+	if d_param_count.at(decl) > 0 || (parent != 0 && d_param_count.at(parent) > 0) {
+		return
+	}
+	var other = d_next.at(decl)
+	while other != 0; other = d_next.at(other) {
+		if d_param_count.at(other) == 0 && (d_flags.at(other) & DF_LIBRARY) == 0 && is_same_signature(decl, other, parent) {
+			error_tok(d_tok.at(other), "'\{name}' is declared twice with these parameters")
+		}
+	}
+}
+
+func is_same_signature = (int a, int b, int parent, out bool) {
+	const owner = if parent == 0 -> 0 else -> declared_type(parent, 0)
+	const one = inst_of(a, owner, 0)
+	const two = inst_of(b, owner, 0)
+	if fi_count.at(one) != fi_count.at(two) {
+		return false
+	}
+	var i = 0
+	while i < fi_count.at(one); i += 1 {
+		if p_type.at(fi_params.at(one) + i) != p_type.at(fi_params.at(two) + i) {
+			return false
+		}
+	}
+	return true
+}
+
+/** `ref self { a, b }`: those have to be fields. **/
+func check_named_fields = (int open_, int parent) {
+	var i = open_ + 1
+	while i < value_of(open_); i += 1 {
+		if kind_of(i) != T_NAME {
+			continue
+		}
+		var k = 0
+		while k < d_count.at(parent) && fd_name.at(d_first.at(parent) + k) != value_of(i); k += 1 {}
+		if k == d_count.at(parent) {
+			error_tok(i, "'\{name_text(d_name.at(parent))}' has no field '\{name_text(value_of(i))}'")
+		}
+	}
+}
+
+/** The defaults of a function's parameters, which are only looked at where they are used. **/
+pub func check_param_defaults = (int inst) {
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		const at = fi_params.at(inst) + i
+		if p_value.at(at) >= 0 && p_type.at(at) > 0 {
+			const made = check_as(default_node(p_value.at(at), fi_cx.at(inst), p_type.at(at)), p_type.at(at))
+		}
+	}
+}

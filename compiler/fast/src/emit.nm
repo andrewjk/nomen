@@ -673,7 +673,7 @@ func put = (int n, int dest, int off, bool own) {
 	if is_scalar(type_) {
 		gen(n)
 		if own && owns(type_) && !is_new(n) {
-			copy_box(type_)
+			copy_box(n, type_)
 		}
 		const value = reg_or_zero(top())
 		const base = reg_of(dest)
@@ -808,13 +808,17 @@ func is_local = (int n, int local, out bool) {
 pub var shows_copies = false
 
 func check_copy = (int n, int type_) {
+	if n < 0 {
+		return
+	}
 	if shows_copies || (fn_is_ours && is_single(type_)) {
 		error_tok(n_tok.at(n), "This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'")
 	}
 }
 
 /** Copy the Box on top of the stack. **/
-func copy_box = (int type_) {
+func copy_box = (int n, int type_) {
+	check_copy(n, type_)
 	const slot = take_slot(16)
 	store_word(reg_of(top()), SP, slot)
 	pop_value()
@@ -1235,7 +1239,7 @@ func gen_arg = (int value, int type_, int how) {
 		if how == BY_MOVE {
 			gen(value)
 			if owns(type_) && !is_new(value) {
-				copy_box(type_)
+				copy_box(value, type_)
 			}
 		} else {
 			gen_kept(value)
@@ -2137,7 +2141,7 @@ func gen = (int n) {
 		case N_SWAP {
 			gen(n_b.at(n))
 			if owns(type_) && !is_new(n_b.at(n)) {
-				copy_box(type_)
+				copy_box(n_b.at(n), type_)
 			}
 			if n_kind.at(n_a.at(n)) == N_NAME && !is_place(n_a.at(n)) {
 				const home = h_at.at(n_d.at(n_a.at(n)))
@@ -2214,7 +2218,7 @@ func gen_scalar_call = (int n) {
 		case C_COPY {
 			gen_kept(args.at(first))
 			if owns(type_) {
-				copy_box(type_)
+				copy_box(-1, type_)
 			}
 		}
 		case C_ASM {
@@ -2632,7 +2636,7 @@ func gen_value = (int n, int mode, int dest, int off, bool own, int clean, bool 
 	if own && owns(type_) {
 		gen(n)
 		if !is_new(n) {
-			copy_box(type_)
+			copy_box(n, type_)
 		}
 	} else {
 		gen_kept(n)
@@ -2741,7 +2745,7 @@ func give_payload = (int type_, int mode, int dest, int off, bool own, bool was_
 	if mode == M_REG {
 		load_top(type_)
 		if own && owns(type_) && !was_new {
-			copy_box(type_)
+			copy_box(-1, type_)
 		}
 		move_to(top(), dest)
 		pop_value()
@@ -3323,7 +3327,7 @@ func gen_return = (int n) {
 	if is_scalar(fn_result) {
 		gen(value)
 		if owns(fn_result) && !is_new(value) {
-			copy_box(fn_result)
+			copy_box(value, fn_result)
 		}
 		write_drops(0)
 		move_to(top(), 0)
@@ -3385,7 +3389,7 @@ func gen_retarget = (int n, int local, int type_, out bool) {
 		const slot = own_slot.at(i)
 		gen(right)
 		if !is_new(right) {
-			copy_box(type_)
+			copy_box(right, type_)
 		}
 		add_int(0, SP, slot)
 		call_drop(type_)
@@ -3465,7 +3469,7 @@ func gen_set = (int n) {
 			return
 		}
 		if owns(type_) && !is_new(right) {
-			copy_box(type_)
+			copy_box(right, type_)
 		}
 		gen_place(left)
 		const at = top()

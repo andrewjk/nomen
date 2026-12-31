@@ -1,0 +1,5 @@
+import System
+mv struct Stats { var int hits
+ func up = (ref self) { self.hits += 1 } }
+pub func main = () { const xs = [Stats(1)]
+ xs.at(0).up() }

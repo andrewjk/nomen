@@ -124,6 +124,9 @@ func check_unused = (int done) {
 	var decl = 1
 	while decl < d_kind.length; decl += 1 {
 		const parent = d_parent.at(decl)
+		if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0 {
+			check_declared(decl)
+		}
 		if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN | DF_TYPES)) != 0 || d_param_count.at(decl) > 0 || (parent != 0 && (d_param_count.at(parent) > 0 || d_kind.at(parent) == D_TRAIT)) {
 			continue
 		}
@@ -135,6 +138,7 @@ func check_unused = (int done) {
 			}
 			case D_FUNC {
 				const inst = inst_of(decl, if parent == 0 -> 0 else -> declared_type(parent, 0), 0)
+				check_param_defaults(inst)
 				if fi_queued.at(inst) == 0 {
 					fi_queued.set(inst, 1)
 					only_check(inst)

@@ -657,6 +657,9 @@ func lex_hash = (int at, out int) {
 	return skip_raw(i + 1) + 1
 }
 
+/** Where a comment starts that has no end, or -1. **/
+pub var open_comment = -1
+
 func skip_comment = (int from, out int) {
 	var i = from + 2
 	var depth = 1
@@ -670,6 +673,9 @@ func skip_comment = (int from, out int) {
 			depth -= 1
 			i += 1
 		}
+	}
+	if depth > 0 && open_comment < 0 {
+		open_comment = from
 	}
 	return i
 }

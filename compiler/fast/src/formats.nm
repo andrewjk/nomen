@@ -1,0 +1,166 @@
+import System
+
+// What may stand after the `:` in `\{x:…}`.
+
+/** Something in a pattern that isn't one of the simple forms, which another form may still explain. **/
+var may_be_pattern = false
+
+func is_digit_byte = (int c, out bool) => c >= 48 && c <= 57
+
+/** What is wrong with the format between two places, or nothing. **/
+pub func format_fault = (int from, int end, int type_, out string) {
+	may_be_pattern = false
+	const simple = simple_fault(from, end, type_)
+	if simple == "" || !may_be_pattern {
+		return simple
+	}
+	const pattern = pattern_fault(from, end)
+	if pattern != "" {
+		return if has_pattern_sign(from, end) -> pattern else -> simple
+	}
+	return if is_number(type_) && type_ != TY_CHAR -> "" else -> "a pattern is for a number, and this is \{type_text(type_)}"
+}
+
+func has_pattern_sign = (int from, int end, out bool) {
+	var i = from
+	while i < end; i += 1 {
+		const c = byte_at(i)
+		if c == 35 || c == 44 || c == 59 || c == 37 || c == 39 || c == 34 || c == 69 {
+			return true
+		}
+	}
+	return false
+}
+
+func simple_fault = (int from, int end, int type_, out string) {
+	var i = from
+	var has_width = false
+	var is_zero = false
+	if i < end && (byte_at(i) == 60 || byte_at(i) == 62 || byte_at(i) == 48) {
+		is_zero = byte_at(i) == 48
+		i += 1
+		if i >= end || !is_digit_byte(byte_at(i)) {
+			may_be_pattern = true
+			return "a width has to follow"
+		}
+	}
+	const digits = i
+	var width = 0
+	while i < end && is_digit_byte(byte_at(i)); i += 1 {
+		width = (width * 10 + byte_at(i) - 48) & 0xFFFFFF
+		has_width = true
+	}
+	var has_places = false
+	if i < end && byte_at(i) == 46 {
+		i += 1
+		if i >= end || !is_digit_byte(byte_at(i)) {
+			may_be_pattern = true
+			return "digits have to follow the '.'"
+		}
+		while i < end && is_digit_byte(byte_at(i)); i += 1 {}
+		has_places = true
+	}
+	var mode = 0
+	if i + 1 == end {
+		const c = byte_at(i)
+		if c == 120 || c == 88 || c == 98 || c == 111 || c == 110 || c == 78 || c == 101 || c == 69 {
+			mode = c
+			i += 1
+		}
+	}
+	if i < end || i == from {
+		may_be_pattern = true
+		return "it can't be read"
+	}
+	const is_base = mode == 120 || mode == 88 || mode == 98 || mode == 111
+	const is_group = mode == 110 || mode == 78
+	const float_ = is_float(type_)
+	const whole = is_whole(type_)
+	return switch {
+		case has_places && is_base -> "a base has no places after the point"
+		case is_zero && is_group -> "it can't have both zeros and groups"
+		case has_width && width == 0 -> "the width has to be 1 or more"
+		case is_base && !whole -> "a base is for a whole number, and this is \{type_text(type_)}"
+		case (mode == 101 || mode == 69) && !float_ -> "an exponent is for a float, and this is \{type_text(type_)}"
+		case is_group && !float_ && !whole -> "groups are for a number, and this is \{type_text(type_)}"
+		case has_places && !float_ -> "places after the point are for a float, and this is \{type_text(type_)}"
+		case is_zero && !float_ && !whole -> "zeros are for a number, and this is \{type_text(type_)}"
+		case _ -> ""
+	}
+}
+
+func pattern_fault = (int from, int end, out string) {
+	var i = from
+	if i < end && (byte_at(i) == 60 || byte_at(i) == 62) {
+		i += 1
+		var width = 0
+		const digits = i
+		while i < end && is_digit_byte(byte_at(i)); i += 1 {
+			width = (width * 10 + byte_at(i) - 48) & 0xFFFFFF
+		}
+		if i == digits || width == 0 {
+			return "a width of 1 or more has to follow"
+		}
+	}
+	var is_quoted = false
+	var sections = 1
+	var has_digit = false
+	var has_point = false
+	var since_comma = -1
+	while i < end; i += 1 {
+		const c = byte_at(i)
+		if is_quoted {
+			is_quoted = c != 39
+			continue
+		}
+		switch {
+			case c == 39 {
+				is_quoted = true
+			}
+			case c == 59 {
+				if !has_digit {
+					return "each part needs a '0' or '#'"
+				}
+				if since_comma == 0 {
+					return "a ',' has to be between digits"
+				}
+				sections += 1
+				if sections > 2 {
+					return "it has two parts at most"
+				}
+				has_digit = false
+				has_point = false
+				since_comma = -1
+			}
+			case c == 69 || c == 101 {
+				return "a pattern can't have an exponent: use ':e'"
+			}
+			case c == 46 {
+				if has_point {
+					return "each part has one '.' at most"
+				}
+				has_point = true
+				since_comma = -1
+			}
+			case c == 48 || c == 35 {
+				has_digit = true
+				if since_comma >= 0 {
+					since_comma += 1
+				}
+			}
+			case c == 44 {
+				if !has_digit || has_point || since_comma == 0 {
+					return "a ',' has to be between digits"
+				}
+				since_comma = 0
+			}
+			case _ {}
+		}
+	}
+	return switch {
+		case is_quoted -> "a quote isn't closed"
+		case !has_digit -> "each part needs a '0' or '#'"
+		case since_comma == 0 -> "a ',' has to be between digits"
+		case _ -> ""
+	}
+}

@@ -412,6 +412,9 @@ func scan_slot = (int at, int flags, out int) {
 		return skip_to_decl(i + 1)
 	}
 	fd_value.push(-1)
+	if begins(i) && kind_of(i) == T_NAME {
+		return i
+	}
 	return skip_to_decl(i)
 }
 
@@ -536,6 +539,9 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 				i = skip_to_decl(i + 1)
 			}
 			case _ {
+				if i == at && kind_of(i + 1) == T_SET {
+					error_tok(i, "This isn't a field: one starts with 'var', 'const' or 'mv'")
+				}
 				i = scan_slot(i, flags)
 				d_count.set(decl, d_count.at(decl) + 1)
 			}
@@ -856,6 +862,9 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 				i = scan_type(D_ENUM, i + 1, scope, file, flags | DF_BITSET)
 			}
 			case word == K_extend {
+				if kind_of(i + 1) == T_NAME && value_of(i + 1) != K_struct && value_of(i + 1) != K_enum && value_of(i + 1) != K_error && value_of(i + 1) != K_trait && value_of(i + 1) != K_bitset && value_of(i + 1) != K_mv {
+					error_tok(i + 1, "Expected 'struct', 'enum' or 'trait' after 'extend'")
+				}
 				extends.push(i + 2)
 				extends.push(file)
 				while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
@@ -962,6 +971,9 @@ pub func load_program = (string path) {
 			ns_loaded.set(ns, 1)
 			load_folder(ns, "")
 		}
+	}
+	if open_comment >= 0 {
+		error_at(open_comment, "This comment isn't closed: '*/' is missing")
 	}
 }
 

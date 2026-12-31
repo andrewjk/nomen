@@ -180,6 +180,7 @@ func check_conforms = (int decl, int type_) {
 			const mine = inst_of(own, type_, 0)
 			const theirs = inst_of(wanted, type_, 0)
 			check_stricter(mine, theirs, trait_)
+			check_no_wider(mine, theirs, trait_)
 			var same = fi_count.at(mine) == fi_count.at(theirs) && fits_result(fi_result.at(mine), fi_result.at(theirs), type_, as_trait)
 			var j = 0
 			while same && j < fi_count.at(mine); j += 1 {
@@ -190,6 +191,30 @@ func check_conforms = (int decl, int type_) {
 			if !same {
 				error_tok(d_tok.at(own), "'\{name_text(d_name.at(own))}' isn't as '\{name_text(d_name.at(trait_))}' asks for")
 			}
+		}
+	}
+}
+
+/** What a trait's method says it changes is all that one of its types may change there. **/
+func check_no_wider = (int mine, int theirs, int trait_) {
+	if fi_count.at(mine) == 0 || fi_count.at(theirs) == 0 {
+		return
+	}
+	const allowed = p_fields.at(fi_params.at(theirs))
+	const own = p_fields.at(fi_params.at(mine))
+	if allowed == 0 || p_how.at(fi_params.at(mine)) != BY_REF {
+		return
+	}
+	if own == 0 {
+		error_tok(d_tok.at(fi_decl.at(mine)), "'\{name_text(d_name.at(trait_))}' says which fields '\{name_text(d_name.at(fi_decl.at(mine)))}' changes, so this has to say it too: 'ref self { … }'")
+		return
+	}
+	var i = own + 1
+	while i < value_of(own); i += 1 {
+		var k = allowed + 1
+		while k < value_of(allowed) && !(kind_of(k) == T_NAME && value_of(k) == value_of(i)); k += 1 {}
+		if kind_of(i) == T_NAME && k == value_of(allowed) {
+			error_tok(i, "'\{name_text(d_name.at(trait_))}' doesn't say that '\{name_text(d_name.at(fi_decl.at(mine)))}' changes '\{name_text(value_of(i))}'")
 		}
 	}
 }

@@ -1,0 +1,6 @@
+import System
+pub func main = () {
+	const int[] nums = [1, 2, 3]
+	for ref n of nums { n = 0 }
+	Console.write_line("\{nums.at(0)}")
+}

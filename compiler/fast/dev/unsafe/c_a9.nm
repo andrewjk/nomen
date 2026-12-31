@@ -1,0 +1,6 @@
+import System
+mv struct Stats { var int hits
+ func up = (ref self) { self.hits += 1 } }
+func g = (ref Stats s) { }
+func f = (List<Stats> xs: xs.length > 0) { g(ref xs.at(0)) }
+pub func main = () { }
