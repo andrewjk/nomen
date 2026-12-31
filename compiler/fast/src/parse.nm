@@ -880,10 +880,14 @@ pub func parse_block = (out int) {
 	return parse_statements(false)
 }
 
+var block_start = 0
+
 func parse_statements = (bool is_open, out int) {
 	const at = p
 	const end = value_of(p)
 	p += 1
+	const was_start = block_start
+	block_start = p
 	var first = -1
 	var last = -1
 	while p < end {
@@ -909,6 +913,7 @@ func parse_statements = (bool is_open, out int) {
 		}
 	}
 	p = end + 1
+	block_start = was_start
 	const block = node(N_BLOCK, at, first, 0, 0)
 	n_x.set(block, if is_open -> 1 else -> 0)
 	return block
@@ -1043,11 +1048,33 @@ func parse_while = (out int) {
 	return node(N_WHILE, at, condition, parse_block(), after)
 }
 
+/** Read what follows with the names that are declared around a token in a function. **/
+func enter_local = (int at) {
+	const file = file_with(at)
+	if file >= 0 && cx_file.at(cx) != file {
+		cx = add_context(file, cx_decl.at(cx), cx_list.at(cx), cx_func.at(cx), cx_func_list.at(cx), cx_self.at(cx))
+	}
+}
+
 /** Whether code only written in assembly or C was left out. **/
 pub var skipped_raw = false
 
 func parse_statement = (out int) {
 	const at = p
+	if at_kind(T_NAME) && starts_local(p) {
+		var after = after_local(p)
+		if after < 0 {
+			var end = p
+			while kind_of(end) != T_RBRACE && kind_of(end) != T_EOF {
+				end = skip_one(end)
+			}
+			const file = local_scope(block_start, end, cx_file.at(cx))
+			after = after_local(p)
+		}
+		enter_local(p)
+		p = after
+		return -1
+	}
 	if at_kind(T_RAW) {
 		// (`#raw("file")` is only declarations.)
 		var i = start_of(at)

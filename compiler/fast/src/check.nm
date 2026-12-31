@@ -1349,6 +1349,9 @@ func func_type = (int inst, out int) {
 
 /** Find a global's type, and its value if that is plain. **/
 pub func settle_global = (int decl) {
+	if g_state.length < d_kind.length {
+		init_check()
+	}
 	if g_state.at(decl) != 0 {
 		return
 	}

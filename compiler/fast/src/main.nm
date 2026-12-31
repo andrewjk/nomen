@@ -39,6 +39,7 @@ func compile_global = (int decl) {
 	p = fd_value.at(field)
 	const value = check_as(parse_expression(), g_type.at(decl))
 	const inst = push_inst(0, decl, G_GLOBAL)
+	g_inst.fill_to(d_kind.length)
 	g_inst.set(decl, inst)
 	const from = use_what.length
 	if error_count == 0 {
@@ -65,6 +66,8 @@ func visit = (int inst) {
 }
 
 func visit_global = (int decl) {
+	g_seen.fill_to(d_kind.length)
+	g_inst.fill_to(d_kind.length)
 	if g_seen.at(decl) != 0 {
 		return
 	}

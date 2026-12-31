@@ -626,7 +626,8 @@ func is_true_here = (int from, int end, out bool) {
 	return any || all
 }
 
-func scan_file = (int from, int to, int scope, int file) {
+/** Read the declarations between two tokens, or (with `is_one`) the first. Gives the token after them. **/
+func scan_file = (int from, int to, int scope, int file, bool is_one = false, out int) {
 	var i = from
 	while i < to && kind_of(i) != T_EOF {
 		const at = i
@@ -644,7 +645,7 @@ func scan_file = (int from, int to, int scope, int file) {
 		if kind == T_HASH && (value_of(i) == K_if || value_of(i) == K_switch) {
 			const body = chosen_part(i)
 			if body >= 0 {
-				scan_file(body + 1, value_of(body), scope, file)
+				const end = scan_file(body + 1, value_of(body), scope, file)
 			}
 			i = after_choice(i)
 			continue
@@ -749,7 +750,11 @@ func scan_file = (int from, int to, int scope, int file) {
 		if i == at {
 			i += 1
 		}
+		if is_one {
+			return i
+		}
 	}
+	return i
 }
 
 func has_main = (int from, out bool) {
@@ -780,7 +785,7 @@ func load_file = (string path, int ns, bool is_entry) {
 	file_first.push(first)
 	file_imports.push(imports.length)
 	file_import_count.push(0)
-	scan_file(first, toks.length, ns, file)
+	const end = scan_file(first, toks.length, ns, file)
 }
 
 func load_folder = (int ns, string entry) {
@@ -832,6 +837,111 @@ func add_extend = (int tok, int file) {
 	}
 	while kind_of(i) != T_LBRACE; i += 1 {}
 	scan_members(i + 1, value_of(i), decl, file, true)
+}
+
+// Declarations inside functions: each block that has any gets a namespace, and a file with the same imports.
+var local_at = Vec()
+var local_file = Vec()
+var local_from = Vec()
+var local_to = Vec()
+var local_in = Vec()
+
+/** Whether a declaration of something other than a variable starts at a token in a function. **/
+pub func starts_local = (int at, out bool) {
+	var i = at
+	while kind_of(i) == T_NAME && (value_of(i) == K_pub || value_of(i) == K_internal || value_of(i) == K_checked || value_of(i) == K_unsafe || value_of(i) == K_inline || value_of(i) == K_mv || value_of(i) == K_readonly); i += 1 {}
+	if kind_of(i) != T_NAME || kind_of(i + 1) != T_NAME {
+		return false
+	}
+	return match value_of(i) {
+		case K_struct, K_trait -> true
+		case K_enum, K_error, K_bitset -> kind_of(i + 2) == T_LBRACE || kind_of(i + 2) == T_COLON || kind_of(i + 2) == T_LT
+		case K_func -> kind_of(i + 2) == T_SET || kind_of(i + 2) == T_LT
+		case K_type -> kind_of(i + 2) == T_SET
+		case K_extend -> kind_of(i + 2) == T_LBRACE || kind_of(i + 2) == T_LT || kind_of(i + 2) == T_COLON
+		case _ -> false
+	}
+}
+
+/** The file for the declarations in a block, which starts at `from` and ends at `to`. **/
+pub func local_scope = (int from, int to, int file, out int) {
+	var k = 0
+	while k < local_at.length; k += 1 {
+		if local_at.at(k) == from {
+			return local_file.at(k)
+		}
+	}
+	const ns = add_ns(file_ns.at(file), 0, "")
+	ns_loaded.set(ns, 1)
+	const made = file_ns.length
+	file_starts.push(text.length)
+	file_paths.push(file_paths.at_or_panic(file).copy())
+	file_ns.push(ns)
+	file_first.push(from)
+	file_imports.push(file_imports.at(file))
+	file_import_count.push(file_import_count.at(file))
+	local_at.push(from)
+	local_file.push(made)
+	const had = extends.length
+	var i = from
+	while i < to {
+		if starts_local(i) {
+			const start = i
+			i = scan_file(i, to, ns, made, true)
+			local_from.push(start)
+			local_to.push(i)
+			local_in.push(made)
+			continue
+		}
+		if kind_of(i) == T_NAME && value_of(i) == K_const && is_literal_const(i) {
+			i = scan_file(i, to, ns, made, true)
+			continue
+		}
+		i = skip_one(i)
+	}
+	i = had
+	while i < extends.length; i += 2 {
+		add_extend(extends.at(i), made)
+	}
+	return made
+}
+
+/** `const x = 5`: such a name can be used in the functions beside it. **/
+func is_literal_const = (int at, out bool) {
+	var i = at + 1
+	while kind_of(i) == T_NAME && kind_of(i + 1) == T_NAME; i += 1 {}
+	if kind_of(i) != T_NAME || kind_of(i + 1) != T_SET {
+		return false
+	}
+	i += 2
+	if kind_of(i) == T_MINUS {
+		i += 1
+	}
+	const kind = kind_of(i)
+	const plain = kind == T_INT || kind == T_FLOAT || kind == T_STR || kind == T_CHAR || (kind == T_NAME && (value_of(i) == K_true || value_of(i) == K_false))
+	return plain && (kind_of(i + 1) == T_RBRACE || kind_of(i + 1) == T_SEMI || kind_of(i + 1) == T_EOF || begins(i + 1))
+}
+
+/** The file of the declarations that a token in a function is among. **/
+pub func file_with = (int at, out int) {
+	var k = 0
+	while k < local_from.length; k += 1 {
+		if local_from.at(k) == at {
+			return local_in.at(k)
+		}
+	}
+	return -1
+}
+
+/** Past a declaration in a function, or -1 if it wasn't read yet. **/
+pub func after_local = (int at, out int) {
+	var k = 0
+	while k < local_from.length; k += 1 {
+		if local_from.at(k) == at {
+			return local_to.at(k)
+		}
+	}
+	return -1
 }
 
 /** What a name means in a file: its own namespace's, then those around it, then what it imports. **/
