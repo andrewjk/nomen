@@ -92,6 +92,8 @@ pub const N_WITH = 53
 pub const N_AS = 54
 /** Made by the checker: a value read in another context (b). **/
 pub const N_IN = 55
+/** A check when the program runs: n_a has to be so, or it stops. **/
+pub const N_GUARD = 61
 /** `a swap b`: the value of a, which gets b. **/
 pub const N_SWAP = 56
 pub const N_ASYNC = 57
@@ -1031,7 +1033,9 @@ func parse_declaration = (out int) {
 	if lambda_depth > 0 {
 		note_in_memory(name)
 	}
+	var rule = 0
 	if at_kind(T_COLON) {
+		rule = p + 1
 		while !at_kind(T_SET) && !at_kind(T_EOF) && !at_kind(T_RBRACE) {
 			p = skip_one(p)
 		}
@@ -1052,6 +1056,7 @@ func parse_declaration = (out int) {
 		p = was_p
 	}
 	const made = node(N_DECL, name_at_, value, name, type_)
+	n_v.set(made, rule)
 	n_x.set(made, word)
 	return made
 }

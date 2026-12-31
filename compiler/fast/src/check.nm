@@ -69,6 +69,15 @@ pub const LF_REF = 8
 pub const LF_SET = 16
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
+/** Its value, if it keeps one that is known. **/
+pub var l_known = Vec()
+pub var l_value = Wide()
+/** How many items or bytes it has + 1, if that is known. **/
+pub var l_count = Vec()
+/** The first token of its rule, or 0. **/
+pub var l_rule = Vec()
+/** In an `#init`: its rules are checked at the end. **/
+pub var in_init = false
 /** The variable each name means now + 1. **/
 var name_local = Vec()
 var in_scope = Vec()
@@ -110,6 +119,10 @@ pub func clear_locals = () {
 	l_depth.cut(0)
 	l_flags.cut(0)
 	l_before.cut(0)
+	l_known.cut(0)
+	l_value.cut(0)
+	l_count.cut(0)
+	l_rule.cut(0)
 	args.cut(0)
 	lambdas.cut(0)
 	depth = 0
@@ -126,6 +139,10 @@ pub func add_local = (int name, int type_, int word, int flags, out int) {
 	l_depth.push(depth)
 	l_flags.push(flags | (if is_in_memory(name) -> LF_MEMORY else -> 0) | (if is_set_later(name) -> LF_SET else -> 0))
 	l_before.push(name_local.at(name))
+	l_known.push(0)
+	l_value.push(0)
+	l_count.push(0)
+	l_rule.push(0)
 	if name != K_underscore && name != 0 {
 		name_local.set(name, made + 1)
 	}
@@ -134,6 +151,8 @@ pub func add_local = (int name, int type_, int word, int flags, out int) {
 }
 
 pub func has_local = (int name, out bool) => scope_hidden == 0 && name < name_local.length && name_local.at(name) != 0
+
+func start_scope = (out int) => in_scope.length
 
 func end_scope = (int to) {
 	while in_scope.length > to {
@@ -434,7 +453,19 @@ func check_decl = (int n) {
 		}
 	}
 	n_type.set(n, type_)
-	n_d.set(n, add_local(n_b.at(n), type_, word, 0))
+	const local = add_local(n_b.at(n), type_, word, 0)
+	n_d.set(n, local)
+	const rule = n_v.at(n)
+	n_v.set(n, 0)
+	if rule != 0 {
+		l_rule.set(local, rule)
+		if n_a.at(n) >= 0 {
+			n_v.set(n, guard_local(n_tok.at(n), local, n_a.at(n)))
+		}
+	}
+	if word == K_const && n_a.at(n) >= 0 {
+		note_known(local, n_a.at(n))
+	}
 }
 
 func check_unpack = (int n) {
@@ -1401,8 +1432,19 @@ func check_name = (int n, int want, out int) {
 		// (Made by the compiler, and known already.)
 		return n
 	}
+	if ns == -1 && rule_object >= 0 {
+		const field = rule_name(n, name)
+		if field >= 0 {
+			return field
+		}
+	}
 	if ns == -1 && name < name_local.length && scope_hidden == 0 {
 		const local = name_local.at(name) - 1
+		if local >= 0 && l_known.at(local) != 0 {
+			n_x.set(n, R_CONST)
+			n_v.set(n, l_value.at(local))
+			return set_type(n, l_type.at(local))
+		}
 		if local >= 0 {
 			n_x.set(n, R_LOCAL)
 			n_d.set(n, local)
@@ -1436,6 +1478,7 @@ func check_name = (int n, int want, out int) {
 		error_node(n, "Unknown name: \{name_text(name)}")
 		return n
 	}
+	note_access(n_tok.at(n), cx_file.at(cx), decl)
 	match d_kind.at(decl) {
 		case D_GLOBAL {
 			return check_global(n, decl)
@@ -1444,8 +1487,9 @@ func check_name = (int n, int want, out int) {
 			n_x.set(n, R_FUNC)
 			if ty_kind.at(not_null(want)) == TK_FUNC || want == 0 {
 				const inst = inst_of(decl, 0, list)
-				need(inst)
-				n_d.set(n, inst)
+				const safe = careful(inst)
+				need(safe)
+				n_d.set(n, safe)
 				return set_type(n, func_type(inst))
 			}
 			error_node(n, "Expected \{type_text(want)}, not a function")
@@ -1658,10 +1702,11 @@ func check_field = (int n, int want, out int) {
 			const inst = inst_of(own, type_, 0)
 			const made = func_type(inst)
 			if made == not_null(want) || ty_kind.at(not_null(want)) != TK_FUNC || d_next.at(own) == 0 {
-				need(inst)
+				const safe = careful(inst)
+				need(safe)
 				n_kind.set(n, N_NAME)
 				n_x.set(n, R_FUNC)
-				n_d.set(n, inst)
+				n_d.set(n, safe)
 				n_c.set(n, -1)
 				return set_type(n, made)
 			}
@@ -1676,6 +1721,9 @@ func check_field = (int n, int want, out int) {
 		return n
 	}
 	if name == K_length && has_length(type_) {
+		if n_kind.at(object) == N_NAME && n_x.at(object) == R_LOCAL && l_count.at(n_d.at(object)) > 0 {
+			return set_type(int_node(n_tok.at(n), l_count.at(n_d.at(object)) - 1), TY_INT)
+		}
 		n_d.set(n, -1)
 		return set_type(n, TY_INT)
 	}
@@ -1914,9 +1962,11 @@ func check_assign = (int n, out int) {
 			n_x.set(sum, op)
 			n_b.set(n, check_as(sum, type_))
 			n_x.set(n, 0)
+			guard_set(n, -1)
 			return n
 		}
 		n_b.set(n, check_as(n_b.at(n), type_))
+		guard_set(n, -1)
 		return n
 	}
 	var right = check(n_b.at(n), type_)
@@ -1929,7 +1979,19 @@ func check_assign = (int n, out int) {
 	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
 		error_node(left, "This can't be assigned to")
 	}
+	guard_set(n, right)
 	return n
+}
+
+/** Keep the rules of what is assigned to. **/
+func guard_set = (int n, int value) {
+	const left = n_a.at(n)
+	if n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL && l_rule.at(n_d.at(left)) != 0 {
+		n_c.set(n, guard_local(n_tok.at(n), n_d.at(left), value))
+	}
+	if n_kind.at(left) == N_FIELD {
+		n_c.set(n, guard_field(n_tok.at(n), left, value))
+	}
 }
 
 func is_text = (int type_, out bool) => type_ == TY_STRING || type_ == TY_TEXT
@@ -2104,6 +2166,10 @@ func check_operator = (int n, int op, out int) {
 func fold = (int n, out int) {
 	const left = n_a.at(n)
 	const right = n_b.at(n)
+	if (n_x.at(n) == T_SLASH || n_x.at(n) == T_PERCENT) && is_fixed(right) && is_whole(n_type.at(right)) && n_v.at(right) == 0 {
+		error_node(n, "Division by zero")
+		return n
+	}
 	if !is_fixed(left) || !is_fixed(right) || is_float(n_type.at(left)) || is_float(n_type.at(right)) || n_d.at(n) == 2 {
 		return n
 	}
@@ -2252,6 +2318,17 @@ pub func check_body = (int inst, out int) {
 		const how = p_how.at(from + i)
 		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> 0))
 		const made = add_local(p_name.at(from + i), p_type.at(from + i), 0, flags)
+	}
+	in_init = d_name.at(decl) == K_init && d_parent.at(decl) != 0
+	if checks(inst) {
+		body = guard_params(inst, body)
+		// (Its checks are checked already: the body comes last.)
+		var last = n_a.at(body)
+		while n_next.at(last) >= 0 {
+			last = n_next.at(last)
+		}
+		check_statement(last)
+		return body
 	}
 	check_statement(body)
 	return body

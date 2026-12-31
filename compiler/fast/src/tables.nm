@@ -62,6 +62,16 @@ pub mv struct Vec {
 	}
 
 	pub func address = (self, out uint64) => self.data
+
+	pub func has = (self, int value, out bool) {
+		var i = 0
+		while i < self.length; i += 1 {
+			if self.at(i) == value {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 /** A growable array of 64-bit numbers. **/

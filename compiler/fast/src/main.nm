@@ -87,12 +87,45 @@ func runtime = (string name, out int) {
 	return inst_of(decl, 0, 0)
 }
 
+/** Check what the program declares but never uses: no code is made for it. **/
+func check_unused = () {
+	is_seen.fill_to(fi_decl.length)
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		const parent = d_parent.at(decl)
+		if (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN | DF_TYPES)) != 0 || d_param_count.at(decl) > 0 || (parent != 0 && (d_param_count.at(parent) > 0 || d_kind.at(parent) == D_TRAIT)) {
+			continue
+		}
+		clear_nodes()
+		clear_locals()
+		match d_kind.at(decl) {
+			case D_STRUCT, D_ENUM {
+				const size = size_of(declared_type(decl, 0))
+			}
+			case D_FUNC {
+				const inst = inst_of(decl, if parent == 0 -> 0 else -> declared_type(parent, 0), 0)
+				if fi_queued.at(inst) == 0 {
+					fi_queued.set(inst, 1)
+					const body = check_body(inst)
+				}
+			}
+			case D_GLOBAL {
+				if decl >= g_state.length || g_state.at(decl) == 0 {
+					settle_global(decl)
+				}
+			}
+			case _ {}
+		}
+	}
+}
+
 func compile = (string path) {
 	rt_join = runtime("fast_join")
 	rt_append = runtime("fast_append")
 	rt_same = runtime("fast_same")
 	rt_copy_text = runtime("fast_copy_text")
 	rt_panic = runtime("fast_panic")
+	rt_fail = runtime("fast_fail")
 	rt_malloc = runtime("malloc")
 	rt_calloc = runtime("calloc")
 	rt_text_of = runtime("fast_text_of")
@@ -138,6 +171,7 @@ func compile = (string path) {
 			compile_global(decl)
 		}
 	}
+	check_unused()
 	if error_count > 0 {
 		return
 	}
@@ -211,6 +245,9 @@ pub func main = (Init init) {
 	empty_name = name_of("")
 	init_check()
 	finish_decls()
+	for name of "next_slot key_at value_at add_lent take_at".split(" ") {
+		own_names.push(name_of(name.to_string()))
+	}
 	init_check()
 	const loaded = now()
 	if main_decl == 0 {

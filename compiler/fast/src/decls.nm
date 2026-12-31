@@ -25,6 +25,9 @@ pub const DF_USED = 1024
 pub const DF_BITSET = 2048
 /** A function that takes a type: `(type T)`. **/
 pub const DF_TYPES = 4096
+pub const DF_PUB = 8192
+/** Only for the package that declares it. **/
+pub const DF_INTERNAL = 16384
 
 pub var d_kind = Vec()
 pub var d_name = Vec()
@@ -390,6 +393,8 @@ func scan_slot = (int at, int flags, out int) {
 	// (A rule on the value: only the parts after it matter here.)
 	if kind_of(i) == T_COLON {
 		i += 1
+		fd_rule.fill_to(fd_name.length)
+		fd_rule.set(fd_name.length - 1, i)
 		while kind_of(i) != T_SET && kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && !starts_decl(i) {
 			i = skip_one(i)
 		}
@@ -448,7 +453,11 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 		var more = true
 		while more && kind_of(i) == T_NAME {
 			match value_of(i) {
-				case K_pub, K_internal, K_var, K_unsafe, K_inline {
+				case K_pub, K_var, K_unsafe, K_inline {
+					i += 1
+				}
+				case K_internal {
+					flags = flags | DF_INTERNAL
 					i += 1
 				}
 				case K_readonly {
@@ -783,7 +792,15 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 		var more = true
 		while more && kind_of(i) == T_NAME {
 			match value_of(i) {
-				case K_pub, K_internal, K_unsafe, K_inline {
+				case K_unsafe, K_inline {
+					i += 1
+				}
+				case K_pub {
+					flags = flags | DF_PUB
+					i += 1
+				}
+				case K_internal {
+					flags = flags | DF_INTERNAL
 					i += 1
 				}
 				case K_checked {
@@ -1007,6 +1024,10 @@ func copy_field = (int from) {
 	fd_type.push(fd_type.at(from))
 	fd_value.push(fd_value.at(from))
 	fd_flags.push(fd_flags.at(from))
+	if rule_of(from) != 0 {
+		fd_rule.fill_to(fd_name.length)
+		fd_rule.set(fd_name.length - 1, rule_of(from))
+	}
 	if from < fd_attr.length && fd_attr.at(from) != 0 {
 		fd_attr.fill_to(fd_name.length)
 		fd_attr.set(fd_name.length - 1, fd_attr.at(from))
@@ -1169,6 +1190,36 @@ pub func find_name = (int file, int name, out int) {
 		}
 	}
 	return 0
+}
+
+/** Functions that the compiler calls itself, for loops and such. **/
+pub var own_names = Vec()
+
+/** Report a name that this file isn't allowed to use. **/
+pub func note_access = (int tok, int file, int decl) {
+	const flags = d_flags.at(decl)
+	const parent = d_parent.at(decl)
+	if (flags & DF_PUB) != 0 || (parent != 0 && (flags & DF_INTERNAL) == 0) || d_kind.at(decl) == D_TYPE || d_kind.at(decl) == D_GLOBAL || own_names.has(d_name.at(decl)) {
+		return
+	}
+	const home = file_ns.at(d_file.at(decl))
+	var ns = file_ns.at(file)
+	if is_library_ns(ns) {
+		return
+	}
+	if (flags & DF_INTERNAL) != 0 {
+		if !is_library_ns(home) {
+			return
+		}
+	} else {
+		while ns >= 0 {
+			if ns == home {
+				return
+			}
+			ns = ns_parent.at(ns)
+		}
+	}
+	error_tok(tok, "'\{name_text(d_name.at(decl))}' is \{if (flags & DF_INTERNAL) != 0 -> "internal to its package" else -> "private to its namespace"}")
 }
 
 /** The namespace a file calls `name` in `name::other`. **/

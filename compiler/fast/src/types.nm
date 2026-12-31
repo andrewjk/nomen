@@ -921,6 +921,7 @@ func parse_type_name = (out int) {
 		error_tok(at, "Unknown type: \{name_text(name)}")
 		return TY_NONE
 	}
+	note_access(at, cx_file.at(cx), decl)
 	if lists.at(list) != d_param_count.at(decl) && d_kind.at(decl) != D_TYPE {
 		if list == 0 && cx_decl.at(cx) == decl {
 			// Its own name inside a generic type.

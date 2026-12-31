@@ -326,7 +326,7 @@ func push_local = (int local) {
 			const made = push_value(S_MEM, reg, 0, 1)
 		}
 		case _ {
-			error_plain("internal: '\{name_text(l_name.at(local))}' isn't in memory")
+			error_plain("internal: '\{name_text(l_name.at(local))}' isn't in memory in \{fn_name}")
 			push_frame(0)
 		}
 	}
@@ -382,6 +382,8 @@ pub const G_START = 5
 pub const G_GLOBAL = 6
 /** The table for what a lambda took with it. **/
 pub const G_ENV = 7
+/** Checks a struct's fields against their rules. **/
+pub const G_RULES = 8
 
 /** The function that frees, copies or compares values of a type. **/
 pub func glue_of = (int kind, int type_, out int) {
@@ -415,6 +417,8 @@ pub var rt_free = 0
 pub var rt_memcpy = 0
 pub var rt_memset = 0
 pub var rt_memcmp = 0
+
+pub var rt_fail = 0
 
 func write_call = (int inst) {
 	fn_calls = true
@@ -582,6 +586,10 @@ func gen_place = (int n) {
 				gen(object)
 			} else {
 				gen_addr(object)
+				if fn_guards {
+					gen_safe_index(n_b.at(n), n_type.at(n), n_tok.at(n))
+					return
+				}
 				load_top(TY_UINT)
 			}
 			gen_index(n_b.at(n), n_type.at(n))
@@ -640,6 +648,25 @@ func gen_index = (int n, int type_) {
 	const reg = take_temp()
 	add_scaled(reg, base, index, size)
 	const made = push_value(S_MEM, reg, 0, 1)
+}
+
+/** With where an array is on top: the address of item `n`, if it has that many. **/
+func gen_safe_index = (int n, int type_, int tok) {
+	const i = top()
+	gen(n)
+	const index = reg_of(top())
+	const base = reg_of(i)
+	const reg = take_temp()
+	load_word(reg, base, s_off.at(i) + 8)
+	compare(index, reg)
+	jump_if(HS, fail_label(FAIL_INDEX, 0, tok))
+	load_word(X16, base, s_off.at(i))
+	free_temp(reg)
+	pop_value()
+	pop_value()
+	const at = take_temp()
+	add_scaled(at, X16, index, size_of(type_))
+	const made = push_value(S_MEM, at, 0, 1)
 }
 
 /** `to = base + index * size`. **/
@@ -1065,11 +1092,17 @@ func put_call = (int n, int dest, int off, bool own) {
 				put_field(value, dest, at, f_type.at(field + i))
 			}
 			put_mark(type_, dest, off)
+			if n_v.at(n) == 1 {
+				check_fields(type_, dest, off, n_tok.at(n))
+			}
 		}
 		case C_INIT {
 			put_fields(n, type_, dest, off)
 			put_mark(type_, dest, off)
 			gen_init(n, dest, off)
+			if n_v.at(n) == 1 {
+				check_fields(type_, dest, off, n_tok.at(n))
+			}
 		}
 		case C_CASE {
 			const found = n_d.at(n)
@@ -1269,6 +1302,7 @@ func gen_call = (int n, int dest, int off) {
 		call_entry(TABLE_METHODS + n_a.at(n), -1)
 		return
 	}
+	site_tok = n_tok.at(n)
 	write_call(inst)
 }
 
@@ -1296,6 +1330,7 @@ func gen_init = (int n, int dest, int off) {
 	}
 	add_int(0, reg_of(dest), s_off.at(dest) + off)
 	spill_all()
+	site_tok = n_tok.at(n)
 	write_call(inst)
 }
 
@@ -1512,6 +1547,9 @@ func operate = (int op, int type_) {
 		return
 	}
 	const other = if is_fixed_ -> reg_of(b) else -> right
+	if fn_guards && !is_fixed_ && (op == T_SLASH || op == T_PERCENT) {
+		jump_if_zero(other, fail_label(FAIL_ZERO, 0, op_tok))
+	}
 	const at_a = reg_of(a)
 	pop_value()
 	pop_value()
@@ -1759,6 +1797,7 @@ func gen = (int n) {
 			}
 			gen(n_a.at(n))
 			gen(n_b.at(n))
+			op_tok = n_tok.at(n)
 			operate(op, type_)
 		}
 		case N_CAST {
@@ -2781,6 +2820,17 @@ func finish_result = () {
 }
 
 func gen_assign = (int n) {
+	op_tok = n_tok.at(n)
+	gen_set(n)
+	if n_c.at(n) > 0 && !is_dead {
+		gen_statement(n_c.at(n))
+	}
+}
+
+/** Where to say that something is divided by zero. **/
+var op_tok = 0
+
+func gen_set = (int n) {
 	const left = n_a.at(n)
 	const right = n_b.at(n)
 	const op = n_x.at(n)
@@ -3023,6 +3073,9 @@ pub func gen_statement = (int n) {
 	const kind = n_kind.at(n)
 	if kind == N_DECL {
 		gen_decl(n)
+		if n_v.at(n) > 0 && !is_dead {
+			gen_statement(n_v.at(n))
+		}
 		return
 	}
 	if kind == N_UNPACK {
@@ -3041,6 +3094,9 @@ pub func gen_statement = (int n) {
 			if n_x.at(n) == 1 {
 				return
 			}
+		}
+		case N_GUARD {
+			gen_guard(n)
 		}
 		case N_WHILE {
 			gen_while(n)
@@ -3512,6 +3568,77 @@ func begin_function = () {
 	fn_exit = new_label()
 }
 
+/** Checks that don't hold go here: label, what for, name, token. **/
+var cold = Vec()
+/** Whether this function's own code has to be checked. **/
+var fn_guards = false
+
+/** Where to go if a check doesn't hold. **/
+func fail_label = (int what, int name, int tok, out int) {
+	const label = new_label()
+	cold.push(label)
+	cold.push(what)
+	cold.push(name)
+	cold.push(tok)
+	return label
+}
+
+func write_cold = () {
+	var i = 0
+	while i < cold.length; i += 4 {
+		const what = cold.at(i + 1)
+		const at = start_of(cold.at(i + 3))
+		put_label(cold.at(i))
+		if what == FAIL_ARGUMENT || what == FAIL_FIELD {
+			// (Who called this.)
+			if fn_calls {
+				load_word(4, 29, 8)
+			} else {
+				move_reg(4, 30)
+			}
+		} else {
+			move_int(4, 0)
+		}
+		move_int(0, what)
+		address_of(1, REF_TEXT, name_place(cold.at(i + 2)))
+		address_of(2, REF_TEXT, path_place(file_of(at)))
+		move_int(3, line_of(at))
+		address_of(5, REF_SITES, 0)
+		need(rt_fail)
+		call(rt_fail)
+	}
+	cold.cut(0)
+}
+
+var name_places = Vec()
+
+func name_place = (int name, out int) {
+	name_places.fill_to(name + 1)
+	if name_places.at(name) == 0 {
+		name_places.set(name, literals.length)
+		literals.push_text(name_text(name))
+		literals.push(0)
+	}
+	return name_places.at(name)
+}
+
+/** Stop here if a condition doesn't hold. **/
+func gen_guard = (int n) {
+	gen_branch(n_a.at(n), fail_label(n_x.at(n), n_b.at(n), n_tok.at(n)), false)
+}
+
+/** Check a struct that was just made, whose address is on the stack at `dest`. **/
+func check_fields = (int type_, int dest, int off, int tok) {
+	add_int(0, reg_of(dest), s_off.at(dest) + off)
+	spill_all()
+	fn_calls = true
+	const rules = glue_of(G_RULES, type_)
+	fi_checks.fill_to(rules + 1)
+	fi_checks.set(rules, 1)
+	site_tok = tok
+	call(rules)
+}
+
 /** Write the way out, and the way in before the body: gives where the function starts. **/
 func end_function = (out int) {
 	meet(fn_exit)
@@ -3537,6 +3664,7 @@ func end_function = (out int) {
 		}
 	}
 	emit(0xD65F03C0)
+	write_cold()
 	// The way in goes right before the body.
 	const end = code.length
 	if fn_calls {
@@ -3613,10 +3741,15 @@ func take_result_place = () {
 }
 
 /** Write a function whose body is checked. **/
+/** For messages about this program's own mistakes. **/
+var fn_name = ""
+
 pub func write_body = (int inst, int body) {
+	fn_name = inst_name(inst)
 	fn_result = fi_result.at(inst)
 	fn_lends = fi_lends.at(inst) != 0
 	fn_depth = 0
+	fn_guards = !is_trusted()
 	h_kind.cut(0)
 	h_at.cut(0)
 	h_kind.fill_to(l_name.length)
@@ -3871,6 +4004,14 @@ func mark_of = (int type_, out int) {
 pub func write_glue = (int inst) {
 	const type_ = fi_owner.at(inst)
 	const kind = fi_list.at(inst)
+	if kind == G_RULES {
+		clear_nodes()
+		clear_locals()
+		fi_count.set(inst, 1)
+		const body = rules_body(type_)
+		write_body(inst, body)
+		return
+	}
 	if kind >= G_TABLE {
 		write_table(inst)
 		return

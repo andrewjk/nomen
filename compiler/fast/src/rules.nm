@@ -1,0 +1,359 @@
+import System
+
+// Rules on values (`int i: i >= 0`): checked here if everything in them is known, and when the program runs if not.
+
+/** What a check is for. **/
+pub const FAIL_INDEX = 1
+pub const FAIL_ZERO = 2
+pub const FAIL_ARGUMENT = 3
+pub const FAIL_VALUE = 4
+/** A field of a struct that was just made. **/
+pub const FAIL_FIELD = 5
+
+/** For each field: the first token of its rule, or 0. **/
+pub var fd_rule = Vec()
+
+/** The struct whose rules are being read, as a node, or -1: its fields go by their names alone. **/
+pub var rule_object = -1
+/** A field to look for in rules, and whether it was there. **/
+var rule_field = 0
+var rule_has_field = false
+
+/** Functions that check their arguments: the ones they are copies of have rules, but leave them to the caller. **/
+pub var fi_checks = Vec()
+var fi_twin = Vec()
+
+/** The library's own code was checked when it was written. **/
+pub func is_trusted = (out bool) => is_library_ns(file_ns.at(cx_file.at(cx)))
+
+pub func rule_of = (int field, out int) => if field >= 0 && field < fd_rule.length -> fd_rule.at(field) else -> 0
+
+func has_rules = (int inst, out bool) {
+	const from = fi_params.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		if p_rule.at(from + i) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+/** The function to use for one that is called from anywhere: it checks its arguments itself. **/
+pub func careful = (int inst, out int) {
+	if !has_rules(inst) {
+		return inst
+	}
+	fi_twin.fill_to(inst + 1)
+	if fi_twin.at(inst) != 0 {
+		return fi_twin.at(inst)
+	}
+	const made = push_inst(fi_decl.at(inst), fi_owner.at(inst), fi_list.at(inst))
+	fi_cx.set(made, fi_cx.at(inst))
+	fi_params.set(made, fi_params.at(inst))
+	fi_count.set(made, fi_count.at(inst))
+	fi_result.set(made, fi_result.at(inst))
+	fi_lends.set(made, fi_lends.at(inst))
+	fi_checks.fill_to(made + 1)
+	fi_checks.set(made, 1)
+	fi_twin.set(inst, made)
+	return made
+}
+
+pub func checks = (int inst, out bool) => inst < fi_checks.length && fi_checks.at(inst) != 0
+
+/** A rule as a condition, in the context in use. A value that may be null has nothing to show if it is. **/
+func read_rule = (int tok, int value, out int) {
+	const was_p = p
+	p = tok
+	const read = check_as(parse_swap(), TY_BOOL)
+	p = was_p
+	if value >= 0 && is_nullable(n_type.at(value)) {
+		const none = node(N_BINARY, tok, value, 0, 0)
+		n_x.set(none, T_EQ)
+		n_d.set(none, 1)
+		n_type.set(none, TY_BOOL)
+		const either = node(N_OR, tok, none, read, 0)
+		return set_type(either, TY_BOOL)
+	}
+	return read
+}
+
+func guard = (int tok, int condition, int name, int what, out int) {
+	const made = node(N_GUARD, tok, condition, name, 0)
+	n_x.set(made, what)
+	return set_type(made, TY_VOID)
+}
+
+/** The checks at the start of a function: its body with them before it. **/
+pub func guard_params = (int inst, int body, out int) {
+	const from = fi_params.at(inst)
+	var first = -1
+	var last = -1
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		const rule = p_rule.at(from + i)
+		if rule == 0 {
+			continue
+		}
+		const condition = read_rule(rule, local_node(rule, i))
+		const made = guard(rule, condition, p_name.at(from + i), FAIL_ARGUMENT)
+		if last < 0 {
+			first = made
+		} else {
+			n_next.set(last, made)
+		}
+		last = made
+	}
+	if last < 0 {
+		return body
+	}
+	n_next.set(last, body)
+	return set_type(node(N_BLOCK, n_tok.at(body), first, 0, 0), TY_VOID)
+}
+
+// ---- What is known now
+
+/** A value that a name in a rule stands for. **/
+func add_known = (int name, int type_, int value) {
+	const made = add_local(name, type_, K_const, 0)
+	note_known(made, value)
+}
+
+/** Note what is known of a variable that keeps its value. **/
+pub func note_known = (int local, int given) {
+	if given < 0 {
+		return
+	}
+	var value = given
+	while n_kind.at(value) == N_IN; value = n_a.at(value) {}
+	const type_ = n_type.at(value)
+	switch {
+		case is_fixed(value) && (is_whole(type_) || type_ == TY_BOOL) && l_type.at(local) == type_ {
+			l_known.set(local, 1)
+			l_value.set(local, n_v.at(value))
+		}
+		case n_kind.at(value) == N_ARRAY {
+			var count = 1
+			var i = n_a.at(value)
+			while i >= 0; i = n_next.at(i) {
+				count += 1
+			}
+			l_count.set(local, count)
+		}
+		case n_kind.at(value) == N_STR {
+			l_count.set(local, string_text(n_tok.at(value)).length + 1)
+		}
+		case n_kind.at(value) == N_NAME && n_x.at(value) == R_LOCAL {
+			l_count.set(local, l_count.at(n_d.at(value)))
+		}
+	}
+}
+
+/** Whether what is known already settles a rule: 1 = it holds, 0 = it doesn't, -1 = there is no telling. **/
+func settle_rule = (int rule, out int) {
+	const was_quiet = is_quiet
+	const was_p = p
+	is_quiet = true
+	p = rule
+	const read = check_as(parse_swap(), TY_BOOL)
+	p = was_p
+	is_quiet = was_quiet
+	return if n_kind.at(read) == N_BOOL -> n_v.at(read) else -> -1
+}
+
+/** Choose between a function and its twin for a call whose arguments are set. **/
+pub func check_rules = (int n, int inst, out int) {
+	if !has_rules(inst) || is_trusted() {
+		return inst
+	}
+	const from = fi_params.at(inst)
+	const first = n_b.at(n)
+	const had = start_scope()
+	const was_cx = cx
+	cx = fi_cx.at(inst)
+	var i = 0
+	while i < fi_count.at(inst); i += 1 {
+		add_known(p_name.at(from + i), p_type.at(from + i), args.at(first + i))
+	}
+	var all = true
+	i = 0
+	while i < fi_count.at(inst); i += 1 {
+		const rule = p_rule.at(from + i)
+		if rule == 0 {
+			continue
+		}
+		const holds = settle_rule(rule)
+		if holds == 0 {
+			const value = args.at(first + i)
+			error_tok(if value >= 0 -> n_tok.at(value) else -> n_tok.at(n), "Parameter constraint not satisfied: \{name_text(p_name.at(from + i))}")
+		}
+		all = all && holds == 1
+	}
+	cx = was_cx
+	end_scope(had)
+	return if all -> inst else -> careful(inst)
+}
+
+/** The checks after a variable with a rule gets a value. **/
+pub func guard_local = (int tok, int local, int value, out int) {
+	const rule = l_rule.at(local)
+	const name = l_name.at(local)
+	if value >= 0 {
+		const had = start_scope()
+		add_known(name, l_type.at(local), value)
+		const holds = settle_rule(rule)
+		end_scope(had)
+		if holds == 0 {
+			error_tok(tok, "Constraint not satisfied: \{name_text(name)}")
+		}
+		if holds == 1 {
+			return 0
+		}
+	}
+	return guard(tok, read_rule(rule, local_node(tok, local)), name, FAIL_VALUE)
+}
+
+/** A name in a rule that is a field of the struct it is in, or -1. **/
+pub func rule_name = (int n, int name, out int) {
+	const type_ = n_type.at(rule_object)
+	const field = find_field(type_, name)
+	if field == 0 {
+		return -1
+	}
+	rule_has_field = rule_has_field || name == rule_field
+	const made = node(N_FIELD, n_tok.at(n), rule_object, name, 0)
+	n_d.set(made, field)
+	return set_type(made, f_type.at(field))
+}
+
+/** Whether a type's fields have rules that this code has to keep. **/
+pub func has_field_rules = (int type_, out bool) {
+	if ty_kind.at(type_) != TK_STRUCT || fd_rule.length == 0 {
+		return false
+	}
+	if is_trusted() && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 {
+		return false
+	}
+	lay_out(type_)
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		if rule_of(f_decl.at(ty_first.at(type_) + i)) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+/** The checks for a struct whose field `name` was set, or for all of them if it is 0. They follow each other from the one this gives, or it is -1. **/
+func guard_fields = (int tok, int object, int name, out int) {
+	const type_ = n_type.at(object)
+	const was_cx = cx
+	const was_object = rule_object
+	const was_field = rule_field
+	const was_has = rule_has_field
+	cx = type_context(type_)
+	rule_object = object
+	rule_field = name
+	var first = -1
+	var last = -1
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const field = ty_first.at(type_) + i
+		const rule = rule_of(f_decl.at(field))
+		if rule == 0 {
+			continue
+		}
+		rule_has_field = name == 0 || f_name.at(field) == name
+		const itself = node(N_FIELD, tok, object, f_name.at(field), 0)
+		n_d.set(itself, field)
+		n_type.set(itself, f_type.at(field))
+		const condition = read_rule(rule, itself)
+		if !rule_has_field {
+			continue
+		}
+		const made = guard(tok, condition, f_name.at(field), if name == 0 -> FAIL_FIELD else -> FAIL_VALUE)
+		if last < 0 {
+			first = made
+		} else {
+			n_next.set(last, made)
+		}
+		last = made
+	}
+	cx = was_cx
+	rule_object = was_object
+	rule_field = was_field
+	rule_has_field = was_has
+	return first
+}
+
+/** The checks after a field gets a value, or 0. **/
+pub func guard_field = (int tok, int field_node, int value, out int) {
+	const object = n_a.at(field_node)
+	const type_ = n_type.at(object)
+	if n_d.at(field_node) <= 0 || in_init || !has_field_rules(type_) {
+		return 0
+	}
+	const field = n_d.at(field_node)
+	const rule = rule_of(f_decl.at(field))
+	if rule != 0 && value >= 0 {
+		const had = start_scope()
+		const was_cx = cx
+		cx = type_context(type_)
+		add_known(f_name.at(field), f_type.at(field), value)
+		if settle_rule(rule) == 0 {
+			error_tok(tok, "Constraint not satisfied: \{name_text(f_name.at(field))}")
+		}
+		cx = was_cx
+		end_scope(had)
+	}
+	const first = guard_fields(tok, object, f_name.at(field))
+	return if first < 0 -> 0 else -> set_type(node(N_BLOCK, tok, first, 0, 0), TY_VOID)
+}
+
+/** Whether a struct just made has to be checked. Those whose values are known are, here. **/
+pub func check_made = (int n, int type_) {
+	if !has_field_rules(type_) {
+		return
+	}
+	if n_x.at(n) == C_MAKE {
+		const from = ty_first.at(type_)
+		const first = n_b.at(n)
+		const had = start_scope()
+		const was_cx = cx
+		cx = type_context(type_)
+		var i = 0
+		while i < n_c.at(n); i += 1 {
+			add_known(f_name.at(from + i), f_type.at(from + i), args.at(first + i))
+		}
+		var all = true
+		i = 0
+		while i < n_c.at(n); i += 1 {
+			const rule = rule_of(f_decl.at(from + i))
+			if rule == 0 {
+				continue
+			}
+			const value = args.at(first + i)
+			const holds = if value < 0 || n_kind.at(value) == N_NULL -> 1 else -> settle_rule(rule)
+			if holds == 0 {
+				error_tok(n_tok.at(n), "Constraint not satisfied: \{name_text(f_name.at(from + i))}")
+			}
+			all = all && holds == 1
+		}
+		cx = was_cx
+		end_scope(had)
+		if all {
+			return
+		}
+	}
+	n_v.set(n, 1)
+}
+
+/** The body of the function that checks a struct's fields. **/
+pub func rules_body = (int type_, out int) {
+	lay_out(type_)
+	cx = type_context(type_)
+	const object = add_local(K_self, type_, 0, LF_PARAM | LF_REF)
+	const first = guard_fields(d_tok.at(ty_a.at(type_)), local_node(0, object), 0)
+	return set_type(node(N_BLOCK, 0, first, 0, 0), TY_VOID)
+}

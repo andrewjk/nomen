@@ -17,7 +17,7 @@ foreign func posix_spawn_file_actions_addchdir_np = (uint64 actions, string path
 
 foreign func snprintf = (uint64 to, int size, string spec, float value, out int32)
 
-internal func fast_float_text = (float value, string spec, out string) {
+pub func fast_float_text = (float value, string spec, out string) {
 	const count = snprintf(0, 0, spec, value) as int
 	const to = malloc(count + 1)
 	const _ = snprintf(to, count + 1, spec, value)
@@ -27,28 +27,28 @@ internal func fast_float_text = (float value, string spec, out string) {
 foreign func fcntl = (int fd, int what, int value, out int32)
 foreign func posix_spawnattr_setflags = (uint64 attrs, int flags, out int32)
 
-internal func fast_fcntl = (int fd, int what, int value, out int32) => fcntl(fd, what, value)
-internal func fast_setflags = (uint64 attrs, int flags, out int32) => posix_spawnattr_setflags(attrs, flags)
+pub func fast_fcntl = (int fd, int what, int value, out int32) => fcntl(fd, what, value)
+pub func fast_setflags = (uint64 attrs, int flags, out int32) => posix_spawnattr_setflags(attrs, flags)
 
 foreign func __error = (out uint64)
 foreign func _NSGetEnviron = (out uint64)
 
-internal func fast_errno = (out int) => (__error() as ptr int32)[0] as int
-internal func fast_environ = (out uint64) => (_NSGetEnviron() as ptr uint64)[0]
+pub func fast_errno = (out int) => (__error() as ptr int32)[0] as int
+pub func fast_environ = (out uint64) => (_NSGetEnviron() as ptr uint64)[0]
 
-internal func fast_is_static = (uint64 address, out bool) => asm_static(address)
+pub func fast_is_static = (uint64 address, out bool) => asm_static(address)
 
-internal func fast_malloc = (int bytes, out uint64) => malloc(bytes)
-internal func fast_realloc = (uint64 address, int bytes, out uint64) => realloc(address, bytes)
-internal func fast_memcpy = (uint64 dst, uint64 src, int bytes, out uint64) => memcpy(dst, src, bytes)
-internal func fast_memcmp = (uint64 a, uint64 b, int bytes, out int32) => memcmp(a, b, bytes)
-internal func fast_memchr = (uint64 a, int value, int bytes, out uint64) => memchr(a, value, bytes)
-internal func fast_udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out uint64) => __udivti3(low, high, by, by_high)
-internal func fast_inherit = (uint64 actions, int32 fd, out int) => posix_spawn_file_actions_addinherit_np(actions, fd)
-internal func fast_chdir = (uint64 actions, string path, out int) => posix_spawn_file_actions_addchdir_np(actions, path)
+pub func fast_malloc = (int bytes, out uint64) => malloc(bytes)
+pub func fast_realloc = (uint64 address, int bytes, out uint64) => realloc(address, bytes)
+pub func fast_memcpy = (uint64 dst, uint64 src, int bytes, out uint64) => memcpy(dst, src, bytes)
+pub func fast_memcmp = (uint64 a, uint64 b, int bytes, out int32) => memcmp(a, b, bytes)
+pub func fast_memchr = (uint64 a, int value, int bytes, out uint64) => memchr(a, value, bytes)
+pub func fast_udivti3 = (uint64 low, uint64 high, uint64 by, uint64 by_high, out uint64) => __udivti3(low, high, by, by_high)
+pub func fast_inherit = (uint64 actions, int32 fd, out int) => posix_spawn_file_actions_addinherit_np(actions, fd)
+pub func fast_chdir = (uint64 actions, string path, out int) => posix_spawn_file_actions_addchdir_np(actions, path)
 
 /** How many characters a number is as text. **/
-internal func fast_digits = (int n, out int) {
+pub func fast_digits = (int n, out int) {
 	var count = if n < 0 -> 2 else -> 1
 	var left = if n < 0 -> (0 - n) as uint64 else -> n as uint64
 	while left >= 10 {
@@ -58,7 +58,7 @@ internal func fast_digits = (int n, out int) {
 	return count
 }
 
-internal func fast_put_int = (uint64 to, int n, int count) {
+pub func fast_put_int = (uint64 to, int n, int count) {
 	const chars = to as ptr uint8
 	var left = if n < 0 -> (0 - n) as uint64 else -> n as uint64
 	var at = count - 1
@@ -76,7 +76,7 @@ internal func fast_put_int = (uint64 to, int n, int count) {
 	}
 }
 
-internal func fast_int_text = (int n, out string) {
+pub func fast_int_text = (int n, out string) {
 	const count = fast_digits(n)
 	const to = malloc(count + 1)
 	fast_put_int(to, n, count)
@@ -130,7 +130,7 @@ func fast_put_parts = (uint64 start, ptr int parts, int count) {
 	(to as ptr uint8)[0] = 0
 }
 
-internal func fast_join = (ptr int parts, int count, out string) {
+pub func fast_join = (ptr int parts, int count, out string) {
 	const total = fast_parts_length(parts, count)
 	const to = malloc(total + 1)
 	fast_put_parts(to, parts, count)
@@ -138,7 +138,7 @@ internal func fast_join = (ptr int parts, int count, out string) {
 }
 
 /** Add parts to the end of the string at `target`. **/
-internal func fast_append = (ptr int target, ptr int parts, int count) {
+pub func fast_append = (ptr int target, ptr int parts, int count) {
 	const old = target[0] as uint64
 	const had = target[1]
 	const more = fast_parts_length(parts, count)
@@ -180,7 +180,7 @@ internal func fast_append = (ptr int target, ptr int parts, int count) {
 	target[1] = total
 }
 
-internal func fast_join_two = (string a, string b, out string) {
+pub func fast_join_two = (string a, string b, out string) {
 	const total = a.length + b.length
 	const to = malloc(total + 1)
 	memcpy(to, (a as ptr uint8) as uint64, a.length)
@@ -189,7 +189,7 @@ internal func fast_join_two = (string a, string b, out string) {
 	return asm_text(to, total)
 }
 
-internal func fast_copy_text = (string a, out string) {
+pub func fast_copy_text = (string a, out string) {
 	const from = (a as ptr uint8) as uint64
 	if a.length == 0 {
 		return ""
@@ -200,32 +200,57 @@ internal func fast_copy_text = (string a, out string) {
 	return asm_text(to, a.length)
 }
 
-internal func fast_same = (string a, string b, out bool) {
+pub func fast_same = (string a, string b, out bool) {
 	if a.length != b.length {
 		return false
 	}
 	return memcmp((a as ptr uint8) as uint64, (b as ptr uint8) as uint64, a.length) == 0
 }
 
-internal func fast_write = (string text) {
+pub func fast_write = (string text) {
 	fwrite((text as ptr uint8) as uint64, 1, text.length, __stdoutp())
 }
 
-internal func fast_panic = (string message, string file, int line) {
+pub func fast_panic = (string message, string file, int line) {
 	fflush(0)
 	const all = "\{message}\n  at \{file}:\{line}\n"
 	fwrite((all as ptr uint8) as uint64, 1, all.length, __stderrp())
 	exit(1)
 }
 
-internal func fast_text_of = (uint64 address, out string) {
+/** A check that doesn't hold: 1 = an index, 2 = a divisor, 3 = an argument, 4 = a value. `back` is where the caller goes on. **/
+pub func fast_fail = (int what, uint64 name, uint64 path, int line, uint64 back, uint64 sites) {
+	const named = fast_text_of(name)
+	const message = match what {
+		case 1 -> "Index out of range"
+		case 2 -> "Division by zero"
+		case 3 -> "Parameter constraint not satisfied: \{named}"
+		case _ -> "Constraint not satisfied: \{named}"
+	}
+	var in_path = path
+	var at = line
+	if back != 0 {
+		const table = sites as ptr int32
+		const count = table[0] as int
+		var i = 0
+		while i < count; i += 1 {
+			if back + table[i * 3 + 1] as int as uint64 == sites {
+				in_path = sites - table[i * 3 + 2] as int as uint64
+				at = table[i * 3 + 3] as int
+			}
+		}
+	}
+	fast_panic(message, fast_text_of(in_path), at)
+}
+
+pub func fast_text_of = (uint64 address, out string) {
 	if address == 0 {
 		return ""
 	}
 	return asm_text(address, strlen(address))
 }
 
-internal func fast_text_at = (uint64 address, out string) {
+pub func fast_text_at = (uint64 address, out string) {
 	const count = if address == 0 -> 0 else -> strlen(address)
 	const to = malloc(count + 1)
 	memcpy(to, address, count)
@@ -234,7 +259,7 @@ internal func fast_text_at = (uint64 address, out string) {
 }
 
 /** What `main` is given. **/
-internal func fast_init = (int count, uint64 values, out Init) {
+pub func fast_init = (int count, uint64 values, out Init) {
 	const from = values as ptr uint64
 	const all = malloc(count * 16)
 	const few = malloc(16 * 16)
@@ -249,7 +274,7 @@ internal func fast_init = (int count, uint64 values, out Init) {
 	return Init(argc = count, args = asm_array(few as ptr string, 16), argv = asm_array(all as ptr string, count), is_tty = isatty(1) != 0)
 }
 
-internal func fast_range = (int from, int to, out Array<int>) {
+pub func fast_range = (int from, int to, out Array<int>) {
 	const count = if to > from -> to - from else -> 0
 	const made = malloc(count * 8 + 1) as ptr int
 	var i = 0
@@ -260,7 +285,7 @@ internal func fast_range = (int from, int to, out Array<int>) {
 }
 
 extend struct List<T> {
-	internal func take_at = (ref self, int i, out T) {
+	pub func take_at = (ref self, int i, out T) {
 		return slot_take(self.items.data as ptr T, i)
 	}
 }
@@ -276,7 +301,7 @@ extend struct Array<T> {
 	}
 }
 
-internal func fast_float32_bits = (float32 x, out uint32) {
+pub func fast_float32_bits = (float32 x, out uint32) {
 	const at = fast_malloc(8)
 	(at as ptr float32)[0] = x
 	const bits = (at as ptr uint32)[0]
@@ -284,7 +309,7 @@ internal func fast_float32_bits = (float32 x, out uint32) {
 	return bits
 }
 
-internal func fast_float32_of = (uint32 bits, out float32) {
+pub func fast_float32_of = (uint32 bits, out float32) {
 	const at = fast_malloc(8)
 	(at as ptr uint32)[0] = bits
 	const x = (at as ptr float32)[0]

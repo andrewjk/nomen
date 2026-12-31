@@ -159,7 +159,8 @@ pub func write_table = (int inst) {
 	const first = tm_first.at(trait_) - 1
 	var i = 0
 	while i < tm_count.at(trait_); i += 1 {
-		const made = method_for(type_, trait_methods.at(first + i))
+		const found = method_for(type_, trait_methods.at(first + i))
+		const made = if found == 0 -> 0 else -> careful(found)
 		if made == 0 {
 			emit(0)
 			continue

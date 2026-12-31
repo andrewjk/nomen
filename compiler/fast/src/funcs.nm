@@ -29,6 +29,8 @@ pub var p_type = Vec()
 pub var p_how = Vec()
 /** The first token of its value if it isn't given, or -1. **/
 pub var p_value = Vec()
+/** The first token of its rule, or 0. **/
+pub var p_rule = Vec()
 
 /** Functions to compile. **/
 pub var queue = Vec()
@@ -124,13 +126,14 @@ func read_signature = (int made) {
 		p += 1
 	}
 	fi_params.set(made, p_name.length)
-	fi_count.set(made, (sig.length - base) / 4)
+	fi_count.set(made, (sig.length - base) / 5)
 	var i = base
-	while i < sig.length; i += 4 {
+	while i < sig.length; i += 5 {
 		p_name.push(sig.at(i))
 		p_type.push(sig.at(i + 1))
 		p_how.push(sig.at(i + 2))
 		p_value.push(sig.at(i + 3))
+		p_rule.push(sig.at(i + 4))
 	}
 	sig.cut(base)
 	cx = was_cx
@@ -170,6 +173,10 @@ func read_parameter = (int made, int end, int owner) {
 		sig.push(owner)
 		sig.push(how)
 		sig.push(-1)
+		if kind_of(p) == T_LBRACE {
+			p = skip_one(p)
+		}
+		sig.push(if kind_of(p) == T_COLON -> p + 1 else -> 0)
 		return
 	}
 	if kind_of(p) == T_DOTS {
@@ -190,6 +197,7 @@ func read_parameter = (int made, int end, int owner) {
 	}
 	const name = if kind_of(p) == T_NAME -> value_of(p) else -> 0
 	p += 1
+	const rule = if p < end && kind_of(p) == T_COLON -> p + 1 else -> 0
 	while p < end && kind_of(p) != T_COMMA && kind_of(p) != T_SET {
 		p = skip_one(p)
 	}
@@ -211,6 +219,7 @@ func read_parameter = (int made, int end, int owner) {
 	sig.push(type_)
 	sig.push(how)
 	sig.push(value)
+	sig.push(rule)
 }
 
 var sig_type = 0

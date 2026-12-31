@@ -326,6 +326,9 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 	var inst = 0
 	var list = types
 	var first = from
+	if d_parent.at(decl) != 0 && (d_flags.at(decl) & DF_INTERNAL) != 0 {
+		note_access(n_tok.at(n), cx_file.at(cx), decl)
+	}
 	if (d_flags.at(decl) & DF_TYPES) != 0 {
 		list = take_types(n, decl, from)
 		first = types_after
@@ -370,10 +373,11 @@ func finish_call = (int n, int inst, int owner, int decl, int object, int first,
 		n_type.set(n, fi_result.at(inst))
 		return n
 	}
-	need(inst)
 	bind_args(n, inst, object, first, is_checked)
+	const used = check_rules(n, inst)
+	need(used)
 	n_x.set(n, C_FUNC)
-	n_d.set(n, inst)
+	n_d.set(n, used)
 	n_type.set(n, fi_result.at(inst))
 	return n
 }
@@ -539,6 +543,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 		}
 		bound.cut(base)
 		n_type.set(n, type_)
+		check_made(n, type_)
 		return n
 	}
 	lay_out(type_)
@@ -609,6 +614,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 		args.push(bound.at(base + i))
 	}
 	bound.cut(base)
+	check_made(n, type_)
 	return n
 }
 
@@ -899,6 +905,7 @@ func check_callee = (int n, int want, out int) {
 	if n_b.at(n) == -1 && !has_local(name) || n_b.at(n) >= 0 {
 		const decl = if n_b.at(n) >= 0 -> find_in(n_b.at(n), name) else -> find_name(cx_file.at(cx), name)
 		if decl != 0 && d_kind.at(decl) == D_FUNC {
+			note_access(n_tok.at(n), cx_file.at(cx), decl)
 			n_x.set(n, R_FUNC)
 			n_d.set(n, decl)
 			return n
