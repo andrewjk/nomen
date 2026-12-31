@@ -25,6 +25,9 @@ func compile_function = (int inst) {
 	clear_locals()
 	mark += 1
 	const body = check_body(inst)
+	if error_count == 0 && !is_trusted() {
+		check_flow(inst, body)
+	}
 	if error_count == 0 {
 		write_body(inst, body)
 	}
@@ -107,6 +110,9 @@ func check_unused = () {
 				if fi_queued.at(inst) == 0 {
 					fi_queued.set(inst, 1)
 					const body = check_body(inst)
+					if error_count == 0 {
+						check_flow(inst, body)
+					}
 				}
 			}
 			case D_GLOBAL {

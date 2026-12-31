@@ -120,6 +120,13 @@ func add_known = (int name, int type_, int value) {
 	note_known(made, value)
 }
 
+/** Forget the names of `add_known`: only the rule read just now used them. **/
+func forget = (int had) {
+	const count = l_name.length - (in_scope.length - had)
+	end_scope(had)
+	cut_locals(count)
+}
+
 /** Note what is known of a variable that keeps its value. **/
 pub func note_known = (int local, int given) {
 	if given < 0 {
@@ -191,7 +198,7 @@ pub func check_rules = (int n, int inst, out int) {
 		all = all && holds == 1
 	}
 	cx = was_cx
-	end_scope(had)
+	forget(had)
 	return if all -> inst else -> careful(inst)
 }
 
@@ -203,7 +210,7 @@ pub func guard_local = (int tok, int local, int value, out int) {
 		const had = start_scope()
 		add_known(name, l_type.at(local), value)
 		const holds = settle_rule(rule)
-		end_scope(had)
+		forget(had)
 		if holds == 0 {
 			error_tok(tok, "Constraint not satisfied: \{name_text(name)}")
 		}
@@ -305,7 +312,7 @@ pub func guard_field = (int tok, int field_node, int value, out int) {
 			error_tok(tok, "Constraint not satisfied: \{name_text(f_name.at(field))}")
 		}
 		cx = was_cx
-		end_scope(had)
+		forget(had)
 	}
 	const first = guard_fields(tok, object, f_name.at(field))
 	return if first < 0 -> 0 else -> set_type(node(N_BLOCK, tok, first, 0, 0), TY_VOID)
@@ -341,7 +348,7 @@ pub func check_made = (int n, int type_) {
 			all = all && holds == 1
 		}
 		cx = was_cx
-		end_scope(had)
+		forget(had)
 		if all {
 			return
 		}

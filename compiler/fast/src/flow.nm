@@ -1,0 +1,1174 @@
+import System
+
+// What happens to variables along the paths through a function: moved, not set yet, or pointing at something that changed.
+// It goes over the checked tree once, and over the body of a loop twice.
+
+/** It may have been moved away. **/
+const V_MOVED = 1
+/** It may not have a value yet. **/
+const V_UNSET = 2
+/** What it borrows may have changed since. **/
+const V_STALE = 4
+
+/** For each variable, and after them for each field that was moved: V_… **/
+var now_ = Vec()
+/** Changes to `now_`: which, and what it was before. **/
+var changes = Vec()
+/** Paths that wait to be joined: pairs of which and what, then how many. **/
+var paths = Vec()
+var is_alive = true
+
+// What a variable borrows from: another variable and one of its fields (or 0), in lists by borrower and by lender.
+var e_from = Vec()
+var e_field = Vec()
+var e_to = Vec()
+/** 1 for what a loop goes over: only a change of that very variable matters. **/
+var e_loop = Vec()
+var e_next = Vec()
+var e_other = Vec()
+var first_edge = Vec()
+var first_loan = Vec()
+
+// Fields that were moved out of variables.
+var mf_local = Vec()
+var mf_field = Vec()
+
+/** Variables that the blocks around here declare. **/
+var declared_here = Vec()
+
+/** Paths out of the loop around here, and to its next turn; like `paths`. **/
+var end_paths = Vec()
+var turn_paths = Vec()
+var end_count = 0
+var turn_count = 0
+/** Where in `changes` this turn started. **/
+var turn_from = 0
+
+var lender = Vec()
+var lender_field = Vec()
+
+var result_type = 0
+var result_lends = false
+
+pub func check_flow = (int inst, int body) {
+	now_.cut(0)
+	now_.fill_to(l_name.length)
+	changes.cut(0)
+	paths.cut(0)
+	e_from.cut(0)
+	e_field.cut(0)
+	e_to.cut(0)
+	e_loop.cut(0)
+	e_next.cut(0)
+	e_other.cut(0)
+	add_edge(0, 0, 0, 0)
+	first_edge.cut(0)
+	first_edge.fill_to(l_name.length)
+	first_loan.cut(0)
+	first_loan.fill_to(l_name.length)
+	mf_local.cut(0)
+	mf_field.cut(0)
+	declared_here.cut(0)
+	end_paths.cut(0)
+	turn_paths.cut(0)
+	reported.cut(0)
+	lender.cut(0)
+	lender_field.cut(0)
+	is_alive = true
+	walk_body(body, fi_result.at(inst), fi_lends.at(inst) != 0)
+}
+
+func walk_body = (int body, int result, bool lends) {
+	const was_type = result_type
+	const was_lends = result_lends
+	result_type = result
+	result_lends = lends
+	walk(body)
+	if is_alive && result != TY_VOID && ty_a.at(result) != unit_result_decl && result != 0 && n_kind.at(body) == N_BLOCK {
+		report(n_tok.at(body), "Missing return")
+	}
+	result_type = was_type
+	result_lends = was_lends
+}
+
+// ---- Paths
+
+var reported = Vec()
+
+/** Report something, once: loops are gone over twice. **/
+func report = (int tok, string message) {
+	if !reported.has(tok) {
+		reported.push(tok)
+		error_tok(tok, message)
+	}
+}
+
+func set_bits = (int at, int bits) {
+	const had = now_.at(at)
+	if had != bits {
+		changes.push(at)
+		changes.push(had)
+		now_.set(at, bits)
+	}
+}
+
+/** Put what changed since `from` on a list of paths. **/
+func keep_path = (ref Vec to, int from) {
+	const start = to.length
+	var i = from
+	while i < changes.length; i += 2 {
+		to.push(changes.at(i))
+		to.push(now_.at(changes.at(i)))
+	}
+	to.push(to.length - start)
+}
+
+/** Put what changed since `from` on `paths` if this is a way on, and undo it. Gives how many paths that is. **/
+func end_path = (int from, out int) {
+	const goes_on = is_alive
+	if goes_on {
+		keep_path(ref paths, from)
+	}
+	undo(from)
+	is_alive = true
+	return if goes_on -> 1 else -> 0
+}
+
+func undo = (int from) {
+	var i = changes.length - 2
+	while i >= from; i -= 2 {
+		now_.set(changes.at(i), changes.at(i + 1))
+	}
+	changes.cut(from)
+}
+
+var seen_in = Vec()
+var seen_count = Vec()
+var seen_bits = Vec()
+var touched = Vec()
+
+/** Go on from the `count` paths on top: a variable is what it is on any of them. **/
+func join_paths = (int count) {
+	join_from(ref paths, count)
+}
+
+func join_from = (ref Vec list, int count) {
+	is_alive = count > 0
+	if count == 0 {
+		return
+	}
+	seen_in.fill_to(now_.length)
+	seen_count.fill_to(now_.length)
+	seen_bits.fill_to(now_.length)
+	touched.cut(0)
+	var k = 1
+	while k <= count; k += 1 {
+		var i = list.length - 1 - list.top()
+		const from = i
+		while i < list.length - 1; i += 2 {
+			const at = list.at(i)
+			if seen_in.at(at) == k {
+				continue
+			}
+			if seen_count.at(at) == 0 {
+				touched.push(at)
+			}
+			seen_in.set(at, k)
+			seen_count.set(at, seen_count.at(at) + 1)
+			seen_bits.set(at, seen_bits.at(at) | list.at(i + 1))
+		}
+		list.cut(from)
+	}
+	var i = 0
+	while i < touched.length; i += 1 {
+		const at = touched.at(i)
+		set_bits(at, seen_bits.at(at) | (if seen_count.at(at) < count -> now_.at(at) else -> 0))
+		seen_in.set(at, 0)
+		seen_count.set(at, 0)
+		seen_bits.set(at, 0)
+	}
+}
+
+// ---- Borrows
+
+func add_edge = (int from, int field, int to, int is_loop) {
+	e_from.push(from)
+	e_field.push(field)
+	e_to.push(to)
+	e_loop.push(is_loop)
+	e_next.push(0)
+	e_other.push(0)
+}
+
+/** Note that a variable borrows from what is on `lender` above `base`, and take that off. **/
+func borrow_from = (int local, int base, int is_loop) {
+	while lender.length > base {
+		const from = lender.pop()
+		const field = lender_field.pop()
+		if from == local {
+			continue
+		}
+		var i = first_edge.at(local)
+		while i != 0 && !(e_to.at(i) == from && e_field.at(i) == field); i = e_next.at(i) {}
+		if i != 0 {
+			continue
+		}
+		add_edge(local, field, from, is_loop)
+		const made = e_from.length - 1
+		e_next.set(made, first_edge.at(local))
+		first_edge.set(local, made)
+		e_other.set(made, first_loan.at(from))
+		first_loan.set(from, made)
+	}
+}
+
+/** What borrows from a variable (or from one of its fields) doesn't hold any more. **/
+func change = (int local, int field, bool is_inside) {
+	var i = first_loan.at(local)
+	while i != 0; i = e_other.at(i) {
+		if (field == 0 || e_field.at(i) == 0 || e_field.at(i) == field) && !(is_inside && e_loop.at(i) == 1) {
+			const by = e_from.at(i)
+			set_bits(by, now_.at(by) | V_STALE)
+		}
+	}
+}
+
+var view_memo = Vec()
+
+/** Whether a type has a view in it: such a value is only good as long as what it shows. **/
+func has_view = (int type_, out bool) {
+	const kind = ty_kind.at(type_)
+	if kind == TK_VIEW || type_ == TY_TEXT {
+		return true
+	}
+	if type_ < FIRST_MADE || kind == TK_PTR || kind == TK_FUNC {
+		return false
+	}
+	view_memo.fill_to(type_ + 1)
+	if view_memo.at(type_) != 0 {
+		return view_memo.at(type_) == 2
+	}
+	view_memo.set(type_, 1)
+	var has = false
+	if kind == TK_NULLABLE {
+		has = has_view(ty_a.at(type_))
+	} else {
+		if kind == TK_STRUCT || kind == TK_ENUM || kind == TK_TUPLE {
+			const list = ty_b.at(type_)
+			var i = 0
+			while i < lists.at(list) && !has; i += 1 {
+				has = has_view(lists.at(list + 1 + i))
+			}
+		}
+		if kind == TK_STRUCT && !has && !is_trait(type_) {
+			lay_out(type_)
+			var i = 0
+			while i < ty_count.at(type_) && !has; i += 1 {
+				has = has_view(f_type.at(ty_first.at(type_) + i))
+			}
+		}
+	}
+	view_memo.set(type_, if has -> 2 else -> 1)
+	return has
+}
+
+/** Whether a value can point at something another variable has. **/
+func can_borrow = (int type_, out bool) => type_ > 0 && (owns(type_) || has_view(type_))
+
+func push_lender = (int local, int field) {
+	lender.push(local)
+	lender_field.push(field)
+}
+
+/** Put the variables that a value points into on `lender`. **/
+func find_lenders = (int n) {
+	if n < 0 {
+		return
+	}
+	match n_kind.at(n) {
+		case N_NAME {
+			if n_x.at(n) == R_LOCAL {
+				const local = n_d.at(n)
+				push_lender(local, 0)
+				var i = first_edge.at(local)
+				while i != 0; i = e_next.at(i) {
+					push_lender(e_to.at(i), e_field.at(i))
+				}
+			}
+		}
+		case N_FIELD {
+			const object = n_a.at(n)
+			const base = lender.length
+			find_lenders(object)
+			if n_kind.at(object) == N_NAME && lender.length > base && lender_field.at(base) == 0 {
+				lender_field.set(base, n_b.at(n))
+			}
+		}
+		case N_INDEX, N_AS, N_IN, N_CAST {
+			find_lenders(n_a.at(n))
+		}
+		case N_MV {
+			if !owns(n_type.at(n)) || has_view(n_type.at(n)) {
+				find_lenders(n_a.at(n))
+			}
+		}
+		case N_CALL {
+			const type_ = n_type.at(n)
+			const viewing = has_view(type_)
+			if !viewing && (n_x.at(n) == C_COPY || (n_x.at(n) == C_FUNC || n_x.at(n) == C_TRAIT) && fi_lends.at(n_d.at(n)) == 0 || n_x.at(n) == C_MAKE || n_x.at(n) == C_INIT || n_x.at(n) == C_CASE) {
+				return
+			}
+			if n_x.at(n) == C_COPY && type_ == TY_STRING {
+				return
+			}
+			var i = 0
+			while i < n_c.at(n); i += 1 {
+				const arg = args.at(n_b.at(n) + i)
+				if arg >= 0 && can_borrow(n_type.at(arg)) && (viewing || !is_value_new(arg)) && can_lend(n_type.at(arg), type_) {
+					find_lenders(arg)
+				}
+			}
+		}
+		case N_ARRAY {
+			if has_view(n_type.at(n)) {
+				var i = n_a.at(n)
+				while i >= 0; i = n_next.at(i) {
+					find_lenders(n_a.at(i))
+				}
+			}
+		}
+		case N_IF {
+			find_lenders(last_of(n_b.at(n)))
+			find_lenders(last_of(n_c.at(n)))
+		}
+		case N_ELSE, N_ELSE_ERR {
+			find_lenders(n_a.at(n))
+			find_lenders(last_of(n_b.at(n)))
+		}
+		case N_TRY {
+			find_lenders(n_a.at(n))
+		}
+		case N_NULL_FIELD {
+			find_lenders(n_b.at(n))
+		}
+		case N_SWITCH, N_MATCH {
+			var i = if n_kind.at(n) == N_MATCH -> n_b.at(n) else -> n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				find_lenders(last_of(n_b.at(i)))
+			}
+		}
+		case _ {}
+	}
+}
+
+/** The value of an arm: its `let`, if it is a block. **/
+func last_of = (int n, out int) {
+	if n < 0 || n_type.at(n) == TY_NEVER {
+		return -1
+	}
+	if n_kind.at(n) != N_BLOCK {
+		return n
+	}
+	var i = n_a.at(n)
+	while i >= 0; i = n_next.at(i) {
+		if n_kind.at(i) == N_LET {
+			return n_a.at(i)
+		}
+	}
+	return -1
+}
+
+func is_value_new = (int n, out bool) => is_new(n)
+
+/** Whether something of type `from` can have what a view (or a borrow) of type `what` shows. **/
+func can_lend = (int from, int what, out bool) {
+	const shown = not_null(what)
+	return switch {
+		case shown == TY_TEXT || shown == TY_STRING -> has_inside(from, TY_STRING, 5) || has_view(from)
+		case ty_kind.at(shown) == TK_VIEW -> has_inside(from, ty_a.at(shown), 5)
+		case has_view(shown) -> true
+		case _ -> has_inside(from, shown, 5)
+	}
+}
+
+func has_inside = (int from, int what, int deep, out bool) {
+	if from == what || deep == 0 {
+		return true
+	}
+	const kind = ty_kind.at(from)
+	if kind == TK_NULLABLE || kind == TK_VIEW || kind == TK_PTR {
+		return has_inside(ty_a.at(from), what, deep)
+	}
+	if kind == TK_FUNC || (kind == TK_STRUCT && is_trait(from)) {
+		return true
+	}
+	if kind != TK_STRUCT && kind != TK_ENUM && kind != TK_TUPLE {
+		return false
+	}
+	const list = ty_b.at(from)
+	var i = 0
+	while i < lists.at(list); i += 1 {
+		if has_inside(lists.at(list + 1 + i), what, deep - 1) {
+			return true
+		}
+	}
+	if kind == TK_ENUM {
+		return true
+	}
+	if kind == TK_STRUCT && (d_flags.at(ty_a.at(from)) & DF_LIBRARY) == 0 {
+		lay_out(from)
+		i = 0
+		while i < ty_count.at(from); i += 1 {
+			if has_inside(f_type.at(ty_first.at(from) + i), what, deep - 1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+/** How many of a struct's fields have views. **/
+func view_fields = (int type_, out int) {
+	if ty_kind.at(type_) != TK_STRUCT {
+		return 2
+	}
+	var count = 0
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		count += if has_view(f_type.at(ty_first.at(type_) + i)) -> 1 else -> 0
+	}
+	return count
+}
+
+/** `push` and the like leave what a StableList has where it is. **/
+func leaves_places = (int inst, out bool) {
+	const owner = fi_owner.at(inst)
+	if owner == 0 || ty_kind.at(owner) != TK_STRUCT || (d_flags.at(ty_a.at(owner)) & DF_LIBRARY) == 0 {
+		return false
+	}
+	if name_text(d_name.at(ty_a.at(owner))) != "StableList" {
+		return false
+	}
+	const name = name_text(d_name.at(fi_decl.at(inst)))
+	return name == "push" || name == "append" || name == "reserve"
+}
+
+/** Change what an expression names: the variable, or what is in it. **/
+func change_place = (int n, int effects) {
+	var i = n
+	var field = 0
+	var inside = false
+	while true {
+		const kind = n_kind.at(i)
+		if kind == N_NAME {
+			if n_x.at(i) != R_LOCAL {
+				return
+			}
+			if effects > 0 && field == 0 {
+				var k = effects + 1
+				while k < value_of(effects); k += 1 {
+					if kind_of(k) == T_NAME {
+						change(n_d.at(i), value_of(k), inside)
+					}
+				}
+				return
+			}
+			change(n_d.at(i), field, inside)
+			return
+		}
+		if effects > 0 && value_of(effects) == effects + 1 {
+			return
+		}
+		switch {
+			case kind == N_FIELD {
+				field = n_b.at(i)
+				i = n_a.at(i)
+			}
+			case kind == N_INDEX || kind == N_AS || kind == N_IN || kind == N_MV || kind == N_CAST {
+				inside = inside || kind == N_INDEX
+				i = n_a.at(i)
+			}
+			case kind == N_CALL && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && n_c.at(i) > 0 && fi_lends.at(n_d.at(i)) != 0 {
+				inside = true
+				field = 0
+				i = args.at(n_b.at(i))
+			}
+			case _ {
+				return
+			}
+		}
+	}
+}
+
+// ---- Moves
+
+func field_mark = (int local, int field, out int) {
+	var i = 0
+	while i < mf_local.length; i += 1 {
+		if mf_local.at(i) == local && mf_field.at(i) == field {
+			return l_name.length + i
+		}
+	}
+	mf_local.push(local)
+	mf_field.push(field)
+	now_.fill_to(l_name.length + mf_local.length)
+	return l_name.length + mf_local.length - 1
+}
+
+/** A variable has a value again, with all of its fields. **/
+func renew = (int local) {
+	set_bits(local, 0)
+	var i = 0
+	while i < mf_local.length; i += 1 {
+		if mf_local.at(i) == local {
+			set_bits(l_name.length + i, 0)
+		}
+	}
+}
+
+func use_local = (int n, int field) {
+	const local = n_d.at(n)
+	if local >= now_.length {
+		return
+	}
+	const bits = now_.at(local)
+	const name = l_name.at(local)
+	if bits != 0 {
+		if (bits & V_STALE) != 0 {
+			report(n_tok.at(n), if name == 0 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(name)}' was invalidated: what it borrows from has changed since")
+		} else {
+			report(n_tok.at(n), if (bits & V_MOVED) != 0 -> "Variable '\{name_text(name)}' used after mv" else -> "Variable '\{name_text(name)}' is not initialized")
+		}
+		set_bits(local, 0)
+	}
+	var i = 0
+	while i < mf_local.length; i += 1 {
+		if mf_local.at(i) == local && (field == 0 || mf_field.at(i) == field) && now_.at(l_name.length + i) != 0 {
+			report(n_tok.at(n), "'\{name_text(name)}.\{name_text(mf_field.at(i))}' was moved away: it can't be used here")
+			set_bits(l_name.length + i, 0)
+		}
+	}
+}
+
+/** What a move takes: the variable or field that is empty after it. **/
+func move_place = (int n) {
+	var i = n
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV {
+		i = n_a.at(i)
+	}
+	if !owns(n_type.at(i)) {
+		return
+	}
+	if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL {
+		change(n_d.at(i), 0, false)
+		set_bits(n_d.at(i), now_.at(n_d.at(i)) | V_MOVED)
+		return
+	}
+	if n_kind.at(i) == N_FIELD && n_kind.at(n_a.at(i)) == N_NAME && n_x.at(n_a.at(i)) == R_LOCAL {
+		change(n_d.at(n_a.at(i)), n_b.at(i), false)
+		set_bits(field_mark(n_d.at(n_a.at(i)), n_b.at(i)), V_MOVED)
+		return
+	}
+	change_place(i, 0)
+}
+
+// ---- The walk
+
+func walk_list = (int first) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		walk(i)
+	}
+}
+
+func declare = (int local) {
+	declared_here.push(local)
+	renew(local)
+}
+
+/** Variables of a block go: nothing can borrow from them after it. **/
+func leave = (int from) {
+	while declared_here.length > from {
+		change(declared_here.pop(), 0, false)
+	}
+}
+
+func walk_decl = (int n) {
+	const local = n_d.at(n)
+	const value = n_a.at(n)
+	const word = n_x.at(n)
+	const type_ = n_type.at(n)
+	if value < 0 {
+		declare(local)
+		if !is_nullable(type_) && word != K_ref {
+			set_bits(local, V_UNSET)
+		}
+		return
+	}
+	walk(value)
+	declare(local)
+	const base = lender.length
+	switch {
+		case word == K_ref || (can_borrow(type_) && has_view(type_)) {
+			find_lenders(value)
+		}
+		case !owns(type_) || word == K_mv || is_new(value) || ty_kind.at(not_null(type_)) == TK_FUNC {}
+		case word != K_var {
+			find_lenders(value)
+		}
+		case n_kind.at(value) == N_CALL && not_null(type_) != TY_STRING && ty_kind.at(type_) != TK_FUNC && (l_flags.at(local) & LF_SET) == 0 {
+			find_lenders(value)
+		}
+	}
+	borrow_from(local, base, 0)
+	if n_v.at(n) > 0 {
+		walk(n_v.at(n))
+	}
+}
+
+/** The variable that a place is in, or -1. **/
+func base_of = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	return if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL -> n_d.at(i) else -> -1
+}
+
+func walk_assign = (int n) {
+	const left = n_a.at(n)
+	const right = n_b.at(n)
+	if n_d.at(n) == -1 {
+		walk(right)
+		return
+	}
+	if n_x.at(n) != 0 {
+		walk(left)
+		walk(right)
+		walk_guard(n)
+		return
+	}
+	walk(right)
+	const type_ = n_type.at(left)
+	const base = lender.length
+	if has_view(type_) {
+		find_lenders(right)
+	}
+	if n_kind.at(left) == N_NAME && n_x.at(left) == R_LOCAL {
+		const local = n_d.at(left)
+		if owns(type_) {
+			change(local, 0, false)
+		}
+		if l_word.at(local) != K_ref {
+			renew(local)
+		}
+		borrow_from(local, base, 0)
+		walk_guard(n)
+		return
+	}
+	if n_kind.at(left) == N_FIELD && n_kind.at(n_a.at(left)) == N_NAME && n_x.at(n_a.at(left)) == R_LOCAL {
+		const local = n_d.at(n_a.at(left))
+		var i = 0
+		while i < mf_local.length; i += 1 {
+			if mf_local.at(i) == local && mf_field.at(i) == n_b.at(left) {
+				set_bits(l_name.length + i, 0)
+			}
+		}
+		var had = now_.at(local)
+		if (had & V_STALE) != 0 && has_view(type_) && view_fields(n_type.at(n_a.at(left))) == 1 {
+			// (The only thing it borrowed goes.)
+			had = had & (V_MOVED | V_UNSET)
+			set_bits(local, had)
+		}
+		if (had & V_UNSET) != 0 {
+			// (Its fields can be set one by one.)
+			set_bits(local, had & (V_MOVED | V_STALE))
+		}
+	}
+	walk(left)
+	if owns(type_) {
+		change_place(left, 0)
+	}
+	const at = base_of(left)
+	if at >= 0 {
+		borrow_from(at, base, 0)
+	} else {
+		cut_lenders(base)
+	}
+	walk_guard(n)
+}
+
+func cut_lenders = (int base) {
+	lender.cut(base)
+	lender_field.cut(base)
+}
+
+func walk_guard = (int n) {
+	if n_c.at(n) > 0 {
+		walk(n_c.at(n))
+	}
+}
+
+func walk_call = (int n) {
+	const first = n_b.at(n)
+	const count = n_c.at(n)
+	if n_x.at(n) == C_VALUE {
+		walk(n_a.at(n))
+	}
+	if n_x.at(n) == C_INIT {
+		var i = 0
+		while i < ty_count.at(n_type.at(n)); i += 1 {
+			if args.at(n_a.at(n) + i) >= 0 {
+				walk(args.at(n_a.at(n) + i))
+			}
+		}
+	}
+	const inst = if n_x.at(n) == C_FUNC || n_x.at(n) == C_TRAIT || n_x.at(n) == C_INIT -> n_d.at(n) else -> 0
+	const params = fi_params.at(inst)
+	var i = if n_x.at(n) == C_INIT -> 1 else -> 0
+	const from = i
+	while i < count; i += 1 {
+		const arg = args.at(first + i)
+		if arg < 0 {
+			continue
+		}
+		if inst != 0 && p_how.at(params + i) == BY_REF && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && (now_.at(n_d.at(arg)) & (V_UNSET | V_MOVED)) == V_UNSET {
+			// (It gets its value there.)
+			set_bits(n_d.at(arg), 0)
+		}
+		walk(arg)
+	}
+	i = from
+	while i < count; i += 1 {
+		const arg = args.at(first + i)
+		if arg < 0 {
+			continue
+		}
+		const how = if inst != 0 -> p_how.at(params + i) else -> (if n_x.at(n) == C_VALUE -> lists.at(ty_a.at(n_type.at(n_a.at(n))) + 4 + i * 2) else -> BY_LOAN)
+		if how != BY_REF || !can_borrow(n_type.at(arg)) {
+			continue
+		}
+		if inst != 0 && leaves_places(inst) {
+			continue
+		}
+		change_place(arg, if inst != 0 -> p_fields.at(params + i) else -> 0)
+		if has_view(n_type.at(arg)) {
+			const base = lender.length
+			var k = from
+			while k < count; k += 1 {
+				if k != i && args.at(first + k) >= 0 && has_view(n_type.at(args.at(first + k))) {
+					find_lenders(args.at(first + k))
+				}
+			}
+			const at = base_of(arg)
+			if at >= 0 {
+				borrow_from(at, base, 0)
+			} else {
+				cut_lenders(base)
+			}
+		}
+	}
+}
+
+/** The names a pattern gives, which show what is in the value on `lender` above `base`. **/
+func walk_pattern = (int n, int base) {
+	match n_kind.at(n) {
+		case N_P_CASE {
+			walk_patterns(n_b.at(n), base)
+		}
+		case N_P_STRUCT {
+			walk_patterns(n_a.at(n), base)
+		}
+		case N_P_FIELD {
+			if n_b.at(n) >= 0 {
+				walk_pattern(n_b.at(n), base)
+				return
+			}
+			bind(n_d.at(n), base)
+		}
+		case N_P_VALUE {
+			if n_x.at(n) == 1 {
+				bind(n_d.at(n), base)
+				return
+			}
+			walk(n_a.at(n))
+		}
+		case _ {}
+	}
+}
+
+func walk_patterns = (int first, int base) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		walk_pattern(i, base)
+	}
+}
+
+/** A name for part of what is on `lender` above `base`. **/
+func bind = (int local, int base) {
+	if local >= l_name.length {
+		return
+	}
+	declare(local)
+	if can_borrow(l_type.at(local)) {
+		const end = lender.length
+		var i = base
+		while i < end; i += 1 {
+			push_lender(lender.at(i), lender_field.at(i))
+		}
+		borrow_from(local, end, 0)
+	}
+}
+
+/** Go over a loop's body: `each` is what follows every turn (or -1), and `over` stands for what it goes over (or is 0). **/
+func walk_turns = (int n, int condition, int body, int each, int over) {
+	const was_ends = end_count
+	const was_turns = turn_count
+	const was_from = turn_from
+	const is_endless = condition >= 0 && n_kind.at(condition) == N_BOOL
+	var turn = 0
+	while turn < 2; turn += 1 {
+		const from = changes.length
+		turn_from = from
+		end_count = 0
+		turn_count = 0
+		if n_kind.at(n) == N_FOR {
+			// (Each turn has its own.)
+			var name = n_a.at(n)
+			while name >= 0; name = n_next.at(name) {
+				renew(n_d.at(name))
+			}
+		}
+		if condition >= 0 {
+			walk(condition)
+		}
+		if !is_endless {
+			end_count = 1
+			keep_path(ref end_paths, from)
+		}
+		walk(body)
+		if is_alive {
+			keep_path(ref turn_paths, from)
+			turn_count += 1
+		}
+		undo(from)
+		join_from(ref turn_paths, turn_count)
+		if is_alive && each >= 0 {
+			walk(each)
+		}
+		if is_alive && over > 0 && now_.at(over) != 0 {
+			report(n_tok.at(n), "This is changed while the loop goes over it")
+			set_bits(over, 0)
+		}
+		if turn == 0 && is_alive {
+			drop_paths(ref end_paths, end_count)
+			keep_path(ref paths, from)
+			undo(from)
+			paths.push(0)
+			join_paths(2)
+			continue
+		}
+		undo(from)
+		join_from(ref end_paths, end_count)
+		break
+	}
+	end_count = was_ends
+	turn_count = was_turns
+	turn_from = was_from
+}
+
+func drop_paths = (ref Vec list, int count) {
+	var i = 0
+	while i < count; i += 1 {
+		list.cut(list.length - 1 - list.top())
+	}
+}
+
+func walk_for = (int n) {
+	const over = n_b.at(n)
+	const name = n_a.at(n)
+	const from = declared_here.length
+	var mark_ = 0
+	if n_kind.at(over) == N_RANGE {
+		walk(n_a.at(over))
+		walk(n_b.at(over))
+		declare(n_d.at(name))
+	} else {
+		walk(over)
+		const base = lender.length
+		if n_kind.at(over) != N_MV {
+			find_lenders(over)
+		}
+		var i = name
+		while i >= 0; i = n_next.at(i) {
+			bind(n_d.at(i), base)
+		}
+		if lender.length > base {
+			mark_ = field_mark(-1 - n, 0)
+			first_edge.fill_to(now_.length)
+			borrow_from(mark_, base, 1)
+			set_bits(mark_, 0)
+		}
+		cut_lenders(base)
+	}
+	walk_turns(n, -1, n_c.at(n), n_next.at(n_c.at(n)), mark_)
+	leave(from)
+}
+
+func walk_match = (int n) {
+	const subject = n_a.at(n)
+	walk(subject)
+	const base = lender.length
+	if !is_new(subject) || has_view(n_type.at(subject)) {
+		find_lenders(subject)
+	}
+	var count = 0
+	var i = n_b.at(n)
+	while i >= 0; i = n_next.at(i) {
+		const from = changes.length
+		const had = declared_here.length
+		walk_patterns(n_a.at(i), base)
+		if n_c.at(i) >= 0 {
+			walk(n_c.at(i))
+		}
+		walk(n_b.at(i))
+		leave(had)
+		count += end_path(from)
+	}
+	cut_lenders(base)
+	join_paths(count)
+}
+
+func walk_switch = (int n) {
+	const start = changes.length
+	var count = 0
+	var i = n_a.at(n)
+	var has_else = false
+	while i >= 0 && !has_else; i = n_next.at(i) {
+		const condition = n_a.at(i)
+		if condition >= 0 {
+			if n_kind.at(condition) == N_BOOL && n_v.at(condition) == 0 {
+				continue
+			}
+			walk(condition)
+		}
+		has_else = condition < 0 || n_kind.at(condition) == N_BOOL
+		const from = changes.length
+		walk(n_b.at(i))
+		// (What the conditions before it did is part of its way too.)
+		if is_alive {
+			keep_path(ref paths, start)
+			count += 1
+		}
+		undo(from)
+		is_alive = true
+	}
+	if !has_else {
+		keep_path(ref paths, start)
+		count += 1
+	}
+	undo(start)
+	join_paths(count)
+}
+
+/** Go over `a`, or `b`: only one of them happens. Either can be -1, for nothing. **/
+func walk_either = (int a, int b) {
+	const from = changes.length
+	if a >= 0 {
+		walk(a)
+	}
+	var count = end_path(from)
+	if b >= 0 {
+		walk(b)
+	}
+	count += end_path(from)
+	join_paths(count)
+}
+
+func walk_return = (int n) {
+	const value = n_a.at(n)
+	if value >= 0 {
+		walk(value)
+		if result_type != TY_VOID && (result_lends || has_view(result_type)) {
+			const base = lender.length
+			find_lenders(value)
+			while lender.length > base {
+				const local = lender.pop()
+				const field = lender_field.pop()
+				const flags = l_flags.at(local)
+				if first_edge.at(local) == 0 && l_name.at(local) != 0 && ((flags & LF_PARAM) == 0 || (flags & LF_TAKEN) != 0) && l_word.at(local) != K_ref && (owns(l_type.at(local)) || result_lends) {
+					report(n_tok.at(n), "This would return a borrow of '\{name_text(l_name.at(local))}', which is gone after it")
+				}
+			}
+		}
+	}
+	is_alive = false
+}
+
+func walk_lambda = (int n) {
+	const list = n_v.at(n)
+	var i = 0
+	while i < lists.at(list); i += 1 {
+		const local = lists.at(list + 1 + i)
+		const one = local_node(n_tok.at(n), local)
+		now_.fill_to(l_name.length)
+		use_local(one, 0)
+	}
+	const from = changes.length
+	const was_alive = is_alive
+	is_alive = true
+	walk_body(n_b.at(n), n_c.at(n), n_x.at(n) != 0)
+	undo(from)
+	is_alive = was_alive
+}
+
+func walk = (int n) {
+	if n < 0 || !is_alive {
+		return
+	}
+	const kind = n_kind.at(n)
+	match kind {
+		case N_NAME {
+			if n_x.at(n) == R_LOCAL {
+				use_local(n, 0)
+			}
+		}
+		case N_FIELD {
+			const object = n_a.at(n)
+			if n_kind.at(object) == N_NAME && n_x.at(object) == R_LOCAL {
+				use_local(object, n_b.at(n))
+			} else {
+				walk(object)
+			}
+		}
+		case N_BLOCK {
+			const had = declared_here.length
+			walk_list(n_a.at(n))
+			if n_x.at(n) != 1 {
+				leave(had)
+			}
+		}
+		case N_DECL {
+			walk_decl(n)
+		}
+		case N_ASSIGN {
+			walk_assign(n)
+		}
+		case N_CALL {
+			walk_call(n)
+		}
+		case N_MV {
+			walk(n_a.at(n))
+			move_place(n_a.at(n))
+		}
+		case N_SWAP {
+			walk(n_b.at(n))
+			walk(n_a.at(n))
+			if owns(n_type.at(n_a.at(n))) {
+				change_place(n_a.at(n), 0)
+			}
+		}
+		case N_NOT, N_NEG, N_CAST, N_AS, N_IN, N_TRY, N_ZEROS, N_GUARD, N_LET {
+			walk(n_a.at(n))
+		}
+		case N_BINARY, N_INDEX {
+			walk(n_a.at(n))
+			if n_d.at(n) != 1 || kind == N_INDEX {
+				walk(n_b.at(n))
+			}
+		}
+		case N_AND, N_OR, N_ELSE, N_ELSE_ERR {
+			walk(n_a.at(n))
+			if is_alive {
+				walk_either(n_b.at(n), -1)
+			}
+		}
+		case N_NULL_FIELD {
+			walk(n_a.at(n))
+			const base = lender.length
+			find_lenders(n_a.at(n))
+			bind(n_d.at(n), base)
+			cut_lenders(base)
+			walk_either(n_b.at(n), -1)
+		}
+		case N_IF {
+			const condition = n_a.at(n)
+			if n_kind.at(condition) == N_BOOL {
+				walk(if n_v.at(condition) == 1 -> n_b.at(n) else -> n_c.at(n))
+				return
+			}
+			walk(condition)
+			if is_alive {
+				walk_either(n_b.at(n), n_c.at(n))
+			}
+		}
+		case N_SWITCH {
+			walk_switch(n)
+		}
+		case N_MATCH {
+			walk_match(n)
+		}
+		case N_WHILE {
+			if n_kind.at(n_a.at(n)) == N_BOOL && n_v.at(n_a.at(n)) == 0 {
+				return
+			}
+			walk_turns(n, n_a.at(n), n_b.at(n), n_c.at(n), 0)
+		}
+		case N_FOR {
+			walk_for(n)
+		}
+		case N_RETURN {
+			walk_return(n)
+		}
+		case N_BREAK {
+			keep_path(ref end_paths, turn_from)
+			end_count += 1
+			is_alive = false
+		}
+		case N_CONTINUE {
+			keep_path(ref turn_paths, turn_from)
+			turn_count += 1
+			is_alive = false
+		}
+		case N_PANIC {
+			walk(n_a.at(n))
+			is_alive = false
+		}
+		case N_INTERP {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				walk(n_a.at(i))
+			}
+		}
+		case N_ARRAY {
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				walk(n_a.at(i))
+			}
+		}
+		case N_SPREAD {
+			walk(n_b.at(n))
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				walk(n_a.at(i))
+			}
+		}
+		case N_UNPACK {
+			const value = n_b.at(n)
+			walk(value)
+			const base = lender.length
+			if !is_new(value) || has_view(n_type.at(value)) {
+				find_lenders(value)
+			}
+			var i = n_a.at(n)
+			while i >= 0; i = n_next.at(i) {
+				bind(n_d.at(i), base)
+			}
+			cut_lenders(base)
+		}
+		case N_LAMBDA {
+			walk_lambda(n)
+		}
+		case _ {}
+	}
+}

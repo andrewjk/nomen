@@ -108,21 +108,25 @@ pub func init_check = () {
 	}
 }
 
+func cut_locals = (int count) {
+	l_name.cut(count)
+	l_type.cut(count)
+	l_word.cut(count)
+	l_depth.cut(count)
+	l_flags.cut(count)
+	l_before.cut(count)
+	l_known.cut(count)
+	l_value.cut(count)
+	l_count.cut(count)
+	l_rule.cut(count)
+}
+
 pub func clear_locals = () {
 	while in_scope.length > 0 {
 		const gone = in_scope.pop()
 		name_local.set(l_name.at(gone), 0)
 	}
-	l_name.cut(0)
-	l_type.cut(0)
-	l_word.cut(0)
-	l_depth.cut(0)
-	l_flags.cut(0)
-	l_before.cut(0)
-	l_known.cut(0)
-	l_value.cut(0)
-	l_count.cut(0)
-	l_rule.cut(0)
+	cut_locals(0)
 	args.cut(0)
 	lambdas.cut(0)
 	depth = 0

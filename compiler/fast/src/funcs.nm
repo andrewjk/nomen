@@ -31,6 +31,8 @@ pub var p_how = Vec()
 pub var p_value = Vec()
 /** The first token of its rule, or 0. **/
 pub var p_rule = Vec()
+/** The `{` before the names of the fields that it may replace, or 0. **/
+pub var p_fields = Vec()
 
 /** Functions to compile. **/
 pub var queue = Vec()
@@ -126,14 +128,15 @@ func read_signature = (int made) {
 		p += 1
 	}
 	fi_params.set(made, p_name.length)
-	fi_count.set(made, (sig.length - base) / 5)
+	fi_count.set(made, (sig.length - base) / 6)
 	var i = base
-	while i < sig.length; i += 5 {
+	while i < sig.length; i += 6 {
 		p_name.push(sig.at(i))
 		p_type.push(sig.at(i + 1))
 		p_how.push(sig.at(i + 2))
 		p_value.push(sig.at(i + 3))
 		p_rule.push(sig.at(i + 4))
+		p_fields.push(sig.at(i + 5))
 	}
 	sig.cut(base)
 	cx = was_cx
@@ -173,10 +176,12 @@ func read_parameter = (int made, int end, int owner) {
 		sig.push(owner)
 		sig.push(how)
 		sig.push(-1)
-		if kind_of(p) == T_LBRACE {
+		const fields = if kind_of(p) == T_LBRACE -> p else -> 0
+		if fields != 0 {
 			p = skip_one(p)
 		}
 		sig.push(if kind_of(p) == T_COLON -> p + 1 else -> 0)
+		sig.push(fields)
 		return
 	}
 	if kind_of(p) == T_DOTS {
@@ -220,6 +225,7 @@ func read_parameter = (int made, int end, int owner) {
 	sig.push(how)
 	sig.push(value)
 	sig.push(rule)
+	sig.push(0)
 }
 
 var sig_type = 0
