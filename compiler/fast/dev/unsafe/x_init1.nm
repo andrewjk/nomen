@@ -1,0 +1,9 @@
+import System
+struct R { var int other
+ var int pos: pos > 0
+ func #init = (ref self, int n) { self.other = n
+ const copy = self
+ Console.write("\{copy.pos}")
+ self.pos = 1 } }
+pub func main = () { const r = R(1)
+ Console.write("\{r.pos}") }

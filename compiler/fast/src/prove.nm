@@ -195,6 +195,22 @@ pub func check_field_rules = (int type_, int trait_type) {
 		const trait_name = name_text(d_name.at(ty_a.at(trait_type)))
 		error_tok(d_tok.at(ty_a.at(type_)), if rule_of(mine) != 0 || full_at(f_full, found) != 0 -> "'\{name_text(name)}' has a constraint that trait '\{trait_name}' doesn't declare, so a write through the trait could break it: give the trait's '\{name_text(name)}' the same constraint" else -> "Trait '\{trait_name}' declares a constraint on '\{name_text(name)}' that '\{name_text(d_name.at(ty_a.at(type_)))}' doesn't, so a read through the trait couldn't rely on it: give '\{name_text(name)}' the same constraint")
 	}
+	// A rule of another field that a write to one of the trait's could break.
+	i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const at = ty_first.at(type_) + i
+		const rule = rule_of(f_decl.at(at))
+		if rule == 0 || find_field(trait_type, f_name.at(at)) != 0 {
+			continue
+		}
+		var k = rule
+		while k < rule_end(rule); k += 1 {
+			if kind_of(k) == T_NAME && value_of(k) != f_name.at(at) && find_field(trait_type, value_of(k)) != 0 {
+				error_tok(d_tok.at(ty_a.at(type_)), "The constraint on '\{name_text(f_name.at(at))}' (\{rule_source(rule)}) uses '\{name_text(value_of(k))}', which can be set through trait '\{name_text(d_name.at(ty_a.at(trait_type)))}': declare '\{name_text(f_name.at(at))}' with its constraint in the trait too")
+				break
+			}
+		}
+	}
 }
 
 /** Check that the values that a struct's fields start with keep the rules on them. **/

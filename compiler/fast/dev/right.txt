@@ -570,3 +570,109 @@ pub func main = () { var hs = List<H>()
   const h = H(go)
   return h.f(n - 1) + 1 }
  Console.write("\{go(3)}") }
+== q_esc: 1 127 0 97 65 65 27 A0
+pub func main = () { const s = "\1\177\0a\x41\101\e"
+ for i of 0..s.length { Console.write("\{s.at_or_panic(i) as uint8} ") }
+ const c = '\101'
+ const d = '\0'
+ Console.write("\{c}\{d as int}") }
+== q_i5: 5
+struct R { var int b
+ var int k
+ func show = (self, out int) => self.b
+ func set_b = (ref self) { self.b = 5 }
+ func #init = (ref self, int n) { self.set_b()
+ self.k = self.show() } }
+pub func main = () { const r = R(1)
+ Console.write("\{r.k}") }
+== q_i8: 6
+struct R { var int b
+ var int k
+ func setup = (ref self, bool x) { self.k = 1
+ if x { self.b = 5 } else { self.b = 6 } }
+ func #init = (ref self, int n) { self.setup(n > 3) } }
+pub func main = () { const r = R(1)
+ Console.write("\{r.b}") }
+== q_i9: 10
+enum C { case red
+ case blue }
+struct R { var int b
+ var int k = 0
+ func setup = (ref self, C x) { match x { case .red { self.b = 4 }
+ case .blue { self.b = 5
+ self.k = self.b } } }
+ func #init = (ref self, int n) { self.setup(.blue)
+ self.k += self.b } }
+pub func main = () { const r = R(1)
+ Console.write("\{r.k}") }
+== q_i12: h3
+struct R { var int b
+ var int k
+ func #init = (ref self, int n) { fill(ref self, n)
+ self.k = self.b } }
+func fill = (ref R r, int n) { helper(n)
+ r.b = n + 2 }
+func helper = (int n) { Console.write("h") }
+pub func main = () { const r = R(1)
+ Console.write("\{r.k}") }
+== q_trait6: 0
+trait Low { var int lo
+ var int hi: hi >= lo }
+struct Span: Low { var int lo
+ var int hi: hi >= lo }
+func f = (ref Low t) { if t.hi > t.lo { t.lo += 1 } }
+pub func main = () { var s = Span(1, 2)
+ f(ref s)
+ Console.write("\{s.hi - s.lo}") }
+== q_inc1: 0
+struct S { var int lo
+ var int hi: hi >= lo }
+func f = (ref S t) { if t.hi > t.lo { t.lo += 1 } }
+pub func main = () { var s = S(1, 2)
+ f(ref s)
+ Console.write("\{s.hi - s.lo}") }
+== q_inc4: 0
+func want = (int lo, int hi: hi >= lo) { Console.write("\{hi - lo}") }
+func f = (int a, int b) { var lo = a
+ if b > lo { lo += 1
+ want(lo, b) } }
+pub func main = () { f(1, 2) }
+== q_lockok1: 2
+const jobs = Locked(0)
+func work = (Locked<int> lock) { with(lock) (ref n) { n += 1 } }
+pub func main = () { async { with(jobs) (ref n) { Thread(work(jobs)).start()
+ n += 1 } }
+ with(jobs) (ref n) { Console.write("\{n}") } }
+== q_lockok2: 2
+const jobs = Locked(0)
+func work = (Locked<int> lock) { with(lock) (ref n) { n += 1 } }
+pub func main = () { with(jobs) (ref n) { Thread(work(jobs)).detach()
+ n += 1 }
+ Time.sleep_ms(20)
+ with(jobs) (ref n) { Console.write("\{n}") } }
+== q_argok: 2~
+var names = List<string>()
+func wipe = () { names.clear() }
+func show = (string first) { wipe()
+ Console.write_line("\{first.length}") }
+pub func main = () { names.push("a\{1}")
+ if names.length > 0 { show(names.at(0).copy()) } }
+== q_destroyok: a1 1
+var drops = 0
+mv struct D { mv string name
+ func #destroy = (self) { drops += 1 } }
+var names = List<string>()
+pub func main = () { var ds = List<D>()
+ ds.push(D("a"))
+ names.push("a\{1}")
+ if names.length > 0 { view a = names.at(0)
+ ds.clear()
+ Console.write("\{a} \{drops}") } }
+== q_traitok: a1
+trait Pet { func say = (self, List<string> x) }
+mv struct Dog: Pet { pub func say = (self, List<string> x) { for n of x { Console.write("\{n}") } } }
+var names = List<string>()
+func run = (Pet p) { p.say(names) }
+pub func main = () { names.push("a\{1}")
+ run(Dog())
+ names.clear() }

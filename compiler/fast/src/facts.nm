@@ -599,6 +599,41 @@ pub func holds = (int sum, out bool) {
 	return is_so
 }
 
+/** Whether a fact says that `which` with `c` added isn't past another number: above it (`side` 1) or below it (-1). **/
+func is_within_fact = (int fact, int which, int c, int side, out bool) {
+	const at = su_at.at(fact)
+	if su_n.at(fact) != 2 {
+		return false
+	}
+	const first = if sp_of.at(at) == which -> at else -> at + 1
+	const other = if first == at -> at + 1 else -> at
+	const more = su_c.at(fact)
+	// (`other - which + more >= 0`, or the other way around.)
+	return sp_of.at(first) == which && sp_times.at(first) == 0 - side && sp_times.at(other) == side && un_open.at(sp_of.at(other)) == 0 && more > -NEVER_COUNTED && more < NEVER_COUNTED && more + (if side > 0 -> c else -> 0 - c) <= 0
+}
+
+/** Whether a number with a constant added stays on this side of another number of the program, so that it is one too. **/
+pub func is_within = (int sum, int side, out bool) {
+	const which = only_unknown(sum)
+	const c = if which == 0 -> 0 else -> su_c.at(sum)
+	if which == 0 || c > NEVER_COUNTED || c < -NEVER_COUNTED {
+		return false
+	}
+	var i = un_fact.at(which)
+	while i != 0; i = in_next.at(i) {
+		if is_within_fact(in_fact.at(i), which, c, side) {
+			return true
+		}
+	}
+	i = un_always.at(which)
+	while i != 0; i = al_next.at(i) {
+		if is_within_fact(al_sum.at(i), which, c, side) {
+			return true
+		}
+	}
+	return false
+}
+
 /** The same, giving up early: for what is only worth knowing. **/
 pub func holds_short = (int sum, out bool) {
 	if is_impossible {

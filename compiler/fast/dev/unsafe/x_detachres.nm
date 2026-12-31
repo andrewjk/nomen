@@ -1,0 +1,4 @@
+import System
+error SaveError { case full }
+func save = (int n, out ! SaveError) { if n == 0 { return .full } }
+pub func main = () { Coroutine(save(0)).detach() }

@@ -1226,7 +1226,7 @@ pub func fit = (int sum, int from, out int) {
 	const more = fixed_part(sum)
 	const upper = if more < 0 && high == MOST -> add_fixed(sum, 0 - more) else -> sum
 	const under = if more > 0 && low < 0 -> add_fixed(sum, 0 - more) else -> sum
-	const is_fine = holds(from_fixed(high, upper)) && holds(add_fixed(under, 0 - low))
+	const is_fine = (holds(from_fixed(high, upper)) || high == MOST && is_within(sum, 1)) && (holds(add_fixed(under, 0 - low)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
 	return if is_fine -> sum else -> number_of(type_)
 }
 

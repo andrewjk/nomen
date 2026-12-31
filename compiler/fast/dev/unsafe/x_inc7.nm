@@ -1,0 +1,7 @@
+import System
+struct S { var int lo
+ var int hi: hi >= lo }
+func f = (ref S t) { t.hi += 1 }
+pub func main = () { var s = S(1, 2)
+ f(ref s)
+ Console.write("\{s.hi - s.lo}") }

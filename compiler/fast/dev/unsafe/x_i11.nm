@@ -1,0 +1,8 @@
+import System
+struct R { var int b
+ var int k
+ func setup = (ref self, int x) { self.b = x }
+ func #init = (ref self, int n) { self.setup(self.k)
+ self.k = 1 } }
+pub func main = () { const r = R(1)
+ Console.write("\{r.b}") }

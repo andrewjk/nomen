@@ -1,0 +1,2 @@
+import System
+pub func main = () { Console.write("a\{1}\x") }
