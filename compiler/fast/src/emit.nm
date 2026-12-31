@@ -469,7 +469,7 @@ func is_new = (int n, out bool) {
 	match n_kind.at(n) {
 		case N_CALL {
 			match n_x.at(n) {
-				case C_FUNC {
+				case C_FUNC, C_TRAIT {
 					return fi_lends.at(n_d.at(n)) == 0
 				}
 				case C_VALUE {
@@ -486,7 +486,7 @@ func is_new = (int n, out bool) {
 				}
 			}
 		}
-		case N_INTERP, N_ARRAY, N_ZEROS, N_MV, N_SWAP, N_BINARY {
+		case N_INTERP, N_ARRAY, N_ZEROS, N_MV, N_SWAP, N_BINARY, N_SPREAD {
 			return true
 		}
 		case N_AS {
@@ -548,7 +548,7 @@ func is_place = (int n, out bool) {
 			if n_x.at(n) == C_SLOT {
 				return n_d.at(n) == K_slot_ref
 			}
-			if n_x.at(n) == C_FUNC {
+			if n_x.at(n) == C_FUNC || n_x.at(n) == C_TRAIT {
 				return fi_lends.at(n_d.at(n)) != 0 && !is_nullable(n_type.at(n))
 			}
 			return n_x.at(n) == C_VALUE && lists.at(ty_a.at(n_type.at(n_a.at(n))) + 2) != 0 && !is_nullable(n_type.at(n))
@@ -759,6 +759,20 @@ func put = (int n, int dest, int off, bool own) {
 			write_call(rt_calloc)
 			store_word(0, reg_of(dest), s_off.at(dest) + off)
 		}
+		case N_SPREAD {
+			put(n_b.at(n), dest, off, true)
+			var arg = n_a.at(n)
+			while arg >= 0; arg = n_next.at(arg) {
+				const field = n_d.at(arg)
+				const at = off + f_offset.at(field)
+				if owns(f_type.at(field)) {
+					add_int(0, reg_of(dest), s_off.at(dest) + at)
+					spill_all()
+					call_drop(f_type.at(field))
+				}
+				put_field(n_a.at(arg), dest, at, f_type.at(field))
+			}
+		}
 		case N_LAMBDA {
 			const inst = push_inst(0, n, G_LAMBDA)
 			waiting.push(n)
@@ -894,6 +908,9 @@ func put_as = (int n, int dest, int off, bool own) {
 			if after_null(type_) > 0 {
 				put_word(1, dest, off)
 			}
+		}
+		case AS_TRAIT {
+			put_trait(n, dest, off, own)
 		}
 		case AS_OK, AS_FAIL {
 			const found = find_case(type_, if n_x.at(n) == AS_OK -> K_ok else -> K_fail)
@@ -1042,7 +1059,7 @@ func put_call = (int n, int dest, int off, bool own) {
 	const first = n_b.at(n)
 	const count = n_c.at(n)
 	match n_x.at(n) {
-		case C_FUNC, C_VALUE {
+		case C_FUNC, C_VALUE, C_TRAIT {
 			gen_call(n, dest, off)
 		}
 		case C_MAKE {
@@ -1245,7 +1262,7 @@ func gen_call = (int n, int dest, int off) {
 	while i < count; i += 1 {
 		gen_arg(args.at(first + i), p_type.at(params + i), p_how.at(params + i))
 	}
-	if (d_flags.at(fi_decl.at(inst)) & DF_FOREIGN) != 0 {
+	if (d_flags.at(fi_decl.at(inst)) & DF_FOREIGN) != 0 && n_x.at(n) == C_FUNC {
 		pass_foreign(inst, base, count, dest, off)
 		return
 	}
@@ -1256,6 +1273,12 @@ func gen_call = (int n, int dest, int off) {
 	spill_all()
 	if count > 8 {
 		add_int(9, SP, pass_block)
+	}
+	if n_x.at(n) == C_TRAIT {
+		load_word(X16, 0, 8)
+		load_word(0, 0, 0)
+		call_entry(TABLE_METHODS + n_a.at(n), -1)
+		return
 	}
 	write_call(inst)
 }
@@ -1860,7 +1883,7 @@ func gen_scalar_call = (int n) {
 	const type_ = n_type.at(n)
 	const first = n_b.at(n)
 	match n_x.at(n) {
-		case C_FUNC, C_VALUE {
+		case C_FUNC, C_VALUE, C_TRAIT {
 			gen_call(n, -1, 0)
 			if type_ == TY_VOID {
 				push_int(0)
@@ -3671,6 +3694,14 @@ func mark_of = (int type_, out int) {
 pub func write_glue = (int inst) {
 	const type_ = fi_owner.at(inst)
 	const kind = fi_list.at(inst)
+	if kind >= G_TABLE {
+		write_table(inst)
+		return
+	}
+	if kind < 0 {
+		write_thunk(inst)
+		return
+	}
 	fn_result = TY_VOID
 	fn_lends = false
 	fn_depth = 0
@@ -3732,6 +3763,9 @@ func drop_value = (int type_, int a) {
 			compare(1, 2)
 			jump_if(LO, fn_exit)
 			write_call(rt_free)
+		}
+		case is_trait(type_) {
+			drop_trait(a)
 		}
 		case is_box(type_) {
 			const inner = arg_of(type_, 0)
@@ -3850,6 +3884,9 @@ func copy_value = (int type_, int a, int b) {
 			move_reg(0, b)
 			move_reg(X8, a)
 			write_call(rt_copy_text)
+		}
+		case is_trait(type_) {
+			copy_trait(a, b)
 		}
 		case is_box(type_) {
 			const inner = arg_of(type_, 0)
@@ -3999,7 +4036,7 @@ func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
 			compare(tag, 1)
 			jump_if(NE, no)
 			var i = ty_first.at(type_)
-			const end = i + ty_count.at(type_)
+			const end = i + (if compares_fields(type_) -> ty_count.at(type_) else -> 0)
 			while i < end; i += 1 {
 				if c_count.at(i) > 0 {
 					const next = new_label()
@@ -4043,6 +4080,9 @@ func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
 		}
 	}
 }
+
+/** Whether `==` looks at what is in an enum's cases, rather than only at which it is. **/
+func compares_fields = (int type_, out bool) => ty_kind.at(type_) != TK_ENUM || (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 || has_trait(type_, "Equatable")
 
 func compare_inner = (int type_, int a, int b, int no) {
 	move_reg(0, a)

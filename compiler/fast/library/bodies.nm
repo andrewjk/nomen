@@ -505,3 +505,24 @@
 
 == ProcessOs io_wait
 	return 1
+
+== Array add
+	const count = self.length + other.length
+	const made = malloc(total * META.size_of(T) + 1) as ptr T
+	var i = 0
+	while i < self.length; i += 1 {
+		slot_put(made, i, self[i].copy())
+	}
+	while i < total; i += 1 {
+		slot_put(made, i, other[i - self.length].copy())
+	}
+	return asm_array(made, total)
+
+== Array mul
+	const total = if count > 0 -> self.length * count else -> 0
+	const made = malloc(total * META.size_of(T) + 1) as ptr T
+	var i = 0
+	while i < total; i += 1 {
+		slot_put(made, i, self[i % self.length].copy())
+	}
+	return asm_array(made, total)

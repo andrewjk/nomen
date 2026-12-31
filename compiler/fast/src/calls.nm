@@ -183,6 +183,9 @@ func match_score = (int inst, int first, bool has_object, out int) {
 			case is_box(has) && arg_of(has, 0) == want {
 				score += 1
 			}
+			case is_trait(want) && conforms(has, want) {
+				score += 1
+			}
 			case ty_kind.at(has) == TK_FUNC && ty_kind.at(want) == TK_FUNC {
 				score += 1
 			}
@@ -230,9 +233,103 @@ func choose = (int decl, int owner, int list, int first, bool has_object, out in
 	return best
 }
 
+/** The arguments left when those that are types are taken out. **/
+var types_after = -1
+
+/** The types that are given to a function's `type T` parameters. **/
+func take_types = (int n, int decl, int first, out int) {
+	var i = d_tok.at(decl) + 1
+	const end = value_of(d_tok.at(decl))
+	const base = fill_stack.length
+	var arg = first
+	var last = -1
+	var start = first
+	while i < end && arg >= 0 {
+		const next = n_next.at(arg)
+		if kind_of(i) == T_NAME && value_of(i) == K_type && kind_of(i + 1) == T_NAME {
+			const value = n_a.at(arg)
+			if n_kind.at(value) != N_NAME {
+				error_node(value, "A 'type' parameter takes a type's name")
+				return 0
+			}
+			const was = p
+			p = n_tok.at(value)
+			const type_ = parse_type()
+			p = was
+			if type_ == 0 {
+				return 0
+			}
+			fill_stack.push(type_)
+			if last < 0 {
+				start = next
+			} else {
+				n_next.set(last, next)
+			}
+		} else {
+			last = arg
+		}
+		arg = next
+		while i < end && kind_of(i) != T_COMMA {
+			i = skip_one(i)
+		}
+		i += 1
+	}
+	types_after = start
+	if fill_stack.length - base != d_param_count.at(decl) {
+		error_tok(n_tok.at(n), "This needs \{d_param_count.at(decl)} types")
+		fill_stack.cut(base)
+		return 0
+	}
+	return list_of(ref fill_stack, fill_stack.length - base)
+}
+
+/** A value of zeros. **/
+func zero_value = (int tok, int type_, out int) {
+	const made = node(N_INT, tok, 0, 0, 0)
+	n_type.set(made, type_)
+	switch {
+		case type_ == TY_BOOL {
+			n_kind.set(made, N_BOOL)
+		}
+		case type_ == TY_CHAR {
+			n_kind.set(made, N_CHAR)
+		}
+		case is_float(type_) {
+			n_kind.set(made, N_FLOAT)
+		}
+		case is_number(type_) {}
+		case type_ == TY_STRING || type_ == TY_TEXT {
+			return text_node(made, "")
+		}
+		case is_nullable(type_) {
+			n_kind.set(made, N_NULL)
+		}
+		case is_array(type_) {
+			n_kind.set(made, N_ARRAY)
+			n_a.set(made, -1)
+		}
+		case ty_kind.at(type_) == TK_STRUCT {
+			return check_make(made, type_, -1)
+		}
+		case _ {
+			error_tok(tok, "\{type_text(type_)} has no value of zeros")
+		}
+	}
+	return made
+}
+
 /** Call a declared function with the arguments from `first` on. **/
-func call_decl = (int n, int decl, int owner, int list, int object, int first, out int) {
+func call_decl = (int n, int decl, int owner, int types, int object, int from, out int) {
 	var inst = 0
+	var list = types
+	var first = from
+	if (d_flags.at(decl) & DF_TYPES) != 0 {
+		list = take_types(n, decl, from)
+		first = types_after
+		if list == 0 {
+			return n
+		}
+	}
 	var is_checked = false
 	switch {
 		case d_next.at(decl) != 0 {
@@ -253,6 +350,14 @@ func call_decl = (int n, int decl, int owner, int list, int object, int first, o
 		case _ {
 			inst = inst_of(decl, owner, list)
 		}
+	}
+	if owner != 0 && is_trait(owner) && object >= 0 {
+		bind_args(n, inst, object, first, is_checked)
+		n_x.set(n, C_TRAIT)
+		n_a.set(n, method_slot(ty_a.at(owner), decl))
+		n_d.set(n, inst)
+		n_type.set(n, fi_result.at(inst))
+		return n
 	}
 	need(inst)
 	bind_args(n, inst, object, first, is_checked)
@@ -471,6 +576,9 @@ pub func check_make = (int n, int type_, int first, out int) {
 				bound.set(base + i, default_node(value, context, f_type.at(from + i)))
 			} else {
 				bound.set(base + i, fixed_node(from + i, type_context(type_)))
+				if bound.at(base + i) < 0 && cx_func.at(cx) != 0 && (d_flags.at(cx_func.at(cx)) & DF_TYPES) != 0 {
+					bound.set(base + i, zero_value(n_tok.at(n), f_type.at(from + i)))
+				}
 				if bound.at(base + i) < 0 && !is_nullable(f_type.at(from + i)) {
 					error_tok(n_tok.at(n), "'\{name_text(f_name.at(from + i))}' has no value")
 				}
@@ -739,6 +847,9 @@ pub func check_call = (int n, int want, out int) {
 				}
 				if type_ == 0 {
 					return n
+				}
+				if first < 0 && (type_ == TY_STRING || type_ == TY_BOOL || is_number(type_)) {
+					return zero_value(n_tok.at(n), type_)
 				}
 				if ty_kind.at(type_) != TK_STRUCT || d_kind.at(ty_a.at(type_)) != D_STRUCT {
 					error_tok(n_tok.at(callee), "\{type_text(type_)} can't be made like this")

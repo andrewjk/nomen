@@ -1,0 +1,234 @@
+import System
+
+// A value of a trait's type is two words: where the real value is, and the table of its type. A table is among
+// the code: words with where each thing is, from the start of the table.
+
+pub const TABLE_DROP = 0
+pub const TABLE_COPY = 1
+pub const TABLE_SIZE = 2
+pub const TABLE_METHODS = 3
+
+/** Glue for a table of a type for trait type `t` is of kind `G_TABLE + t`. **/
+pub const G_TABLE = 100
+/** `G_THUNK - i`: function `i` for a value whose address is given. **/
+pub const G_THUNK = -1
+
+pub func is_trait = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && d_kind.at(ty_a.at(type_)) == D_TRAIT
+
+/** The trait that a token in a type's list of them names, or 0. **/
+pub func trait_at = (int decl, int tok, out int) {
+	var name = tok
+	var file = d_file.at(decl)
+	if kind_of(tok) == T_NAME && kind_of(tok + 1) == T_PATH {
+		return find_in(find_file_ns(file, value_of(tok)), value_of(tok + 2))
+	}
+	const made = find_name(file, value_of(name))
+	return if made != 0 -> made else -> find_name(file_of(start_of(name)), value_of(name))
+}
+
+pub func conforms = (int type_, int want, out bool) {
+	const decl = methods_decl(type_)
+	if decl == 0 || type_ == want {
+		return false
+	}
+	const from = d_traits.at(decl)
+	var i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		const has = trait_at(decl, trait_toks.at(from + i))
+		if has == ty_a.at(want) && (ty_b.at(want) == 0 || trait_list(type_, has) == ty_b.at(want)) {
+			return true
+		}
+		if has != 0 && d_trait_count.at(has) > 0 && conforms(type_of(TK_STRUCT, has, trait_list(type_, has)), want) {
+			return true
+		}
+	}
+	return false
+}
+
+/** For each trait: where its methods start in `trait_methods`, + 1, and how many. **/
+var tm_first = Vec()
+var tm_count = Vec()
+var trait_methods = Vec()
+
+func list_methods = (int trait_) {
+	if tm_first.length <= trait_ {
+		tm_first.fill_to(d_kind.length)
+		tm_count.fill_to(d_kind.length)
+	}
+	if tm_first.at(trait_) != 0 {
+		return
+	}
+	const first = trait_methods.length
+	add_methods(trait_)
+	tm_first.set(trait_, first + 1)
+	tm_count.set(trait_, trait_methods.length - first)
+}
+
+func add_methods = (int trait_) {
+	var i = 1
+	while i < d_kind.length; i += 1 {
+		if d_parent.at(i) == trait_ && d_kind.at(i) == D_FUNC && !is_static(i) {
+			trait_methods.push(i)
+		}
+	}
+	i = 0
+	while i < d_trait_count.at(trait_); i += 1 {
+		const above = trait_at(trait_, trait_toks.at(d_traits.at(trait_) + i))
+		if above != 0 {
+			add_methods(above)
+		}
+	}
+}
+
+/** Which of a trait's methods `decl` is. **/
+pub func method_slot = (int trait_, int decl, out int) {
+	list_methods(trait_)
+	const first = tm_first.at(trait_) - 1
+	var i = 0
+	while i < tm_count.at(trait_); i += 1 {
+		if trait_methods.at(first + i) == decl {
+			return i
+		}
+	}
+	return 0
+}
+
+/** The function of a type that is a trait's method `decl`, or 0. **/
+func method_for = (int type_, int decl, out int) {
+	var own = find_method(type_, d_name.at(decl))
+	if own == 0 || d_param_count.at(own) > 0 {
+		return 0
+	}
+	const wanted = inst_of(decl, type_, 0)
+	while own != 0; own = d_next.at(own) {
+		const made = inst_of(own, type_, 0)
+		if d_next.at(own) == 0 {
+			return made
+		}
+		if fi_count.at(made) == fi_count.at(wanted) {
+			var same = true
+			var i = 1
+			while i < fi_count.at(made); i += 1 {
+				same = same && p_type.at(fi_params.at(made) + i) == p_type.at(fi_params.at(wanted) + i)
+			}
+			if same {
+				return made
+			}
+		}
+	}
+	return 0
+}
+
+/** A word that says where something is, from the start of the table. **/
+func put_entry = (int start, int inst) {
+	if inst == 0 {
+		emit(0)
+		return
+	}
+	use_what.push(inst)
+	ref_at.push(code.length)
+	ref_kind.push(REF_ENTRY)
+	ref_value.push(inst)
+	emit((code.length - start) * 4)
+}
+
+pub func write_table = (int inst) {
+	const type_ = fi_owner.at(inst)
+	const trait_ = ty_a.at(fi_list.at(inst) - G_TABLE)
+	list_methods(trait_)
+	const start = code.length
+	fi_code.set(inst, start)
+	put_entry(start, if owns(type_) -> glue_of(G_DROP, type_) else -> 0)
+	put_entry(start, if owns(type_) && can_copy(type_) -> glue_of(G_COPY, type_) else -> 0)
+	emit(size_of(type_))
+	const first = tm_first.at(trait_) - 1
+	var i = 0
+	while i < tm_count.at(trait_); i += 1 {
+		const made = method_for(type_, trait_methods.at(first + i))
+		if made == 0 {
+			emit(0)
+			continue
+		}
+		need(made)
+		put_entry(start, if is_scalar(type_) && p_how.at(fi_params.at(made)) != BY_REF -> glue_of(G_THUNK - made, type_) else -> made)
+	}
+}
+
+/** Whether nothing in a type says that it can't be copied. **/
+func can_copy = (int type_, out bool) => ty_kind.at(type_) != TK_STRUCT || destroyer(type_) == 0 || find_method(type_, K_copy) != 0
+
+pub func write_thunk = (int inst) {
+	fi_code.set(inst, code.length)
+	load_as(0, 0, 0, fi_owner.at(inst))
+	address_of(X16, REF_CODE, G_THUNK - fi_list.at(inst))
+	emit(0xD61F0000 | (X16 << 5))
+}
+
+/** Go to what entry `slot` of the table at x16 says, unless it is empty. **/
+func call_entry = (int slot, int none) {
+	emit(0xB9800000 | (slot << 10) | (X16 << 5) | X17)
+	if none >= 0 {
+		jump_if_zero(X17, none)
+	}
+	three(ADD, X16, X16, X17)
+	emit(0xD63F0000 | (X16 << 5))
+	fn_calls = true
+}
+
+/** Free a trait's value, whose address is in `a`. **/
+pub func drop_trait = (int a) {
+	load_word(X16, a, 8)
+	jump_if_zero(X16, fn_exit)
+	const none = new_label()
+	load_word(0, a, 0)
+	call_entry(TABLE_DROP, none)
+	meet(none)
+	load_word(0, a, 0)
+	write_call(rt_free)
+}
+
+pub func copy_trait = (int a, int b) {
+	load_word(X16, b, 8)
+	store_word(X16, a, 8)
+	jump_if_zero(X16, fn_exit)
+	const table = take_home()
+	move_reg(table, X16)
+	emit(0xB9800000 | (TABLE_SIZE << 10) | (X16 << 5))
+	write_call(rt_malloc)
+	store_word(0, a, 0)
+	load_word(1, b, 0)
+	move_reg(X16, table)
+	const plain = new_label()
+	call_entry(TABLE_COPY, plain)
+	jump(fn_exit)
+	meet(plain)
+	load_word(0, a, 0)
+	load_word(1, b, 0)
+	emit(0xB9800000 | (TABLE_SIZE << 10) | (table << 5) | 2)
+	write_call(rt_memcpy)
+}
+
+/** A value as one of a trait: a new one is put where it can stay, and for another its address will do. **/
+func put_trait = (int n, int dest, int off, bool own) {
+	const inner = n_a.at(n)
+	const type_ = n_type.at(inner)
+	if own {
+		spill_all()
+		move_int(0, if size_of(type_) == 0 -> 8 else -> size_of(type_))
+		write_call(rt_malloc)
+		const reg = take_temp()
+		move_reg(reg, 0)
+		const at = push_value(S_MEM, reg, 0, 1)
+		put(inner, at, 0, true)
+	} else {
+		gen_addr(inner)
+	}
+	const reg = take_temp()
+	const from = reg_of(top())
+	add_int(reg, from, s_off.at(top()))
+	store_word(reg, reg_of(dest), s_off.at(dest) + off)
+	address_of(reg, REF_CODE, glue_of(G_TABLE + n_type.at(n), type_))
+	store_word(reg, reg_of(dest), s_off.at(dest) + off + 8)
+	free_temp(reg)
+	pop_value()
+}

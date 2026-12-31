@@ -1,0 +1,822 @@
+import System
+
+// What happens while compiling: `#for`, `META` and attributes. A `#for` is the tokens of its body again for each
+// item, with what is known of the item put in.
+
+const B_NONE = 0
+/** Field `b` of type `a`. **/
+const B_FIELD = 1
+/** Case `b` of enum `a`. **/
+const B_CASE = 2
+const B_INT = 3
+/** Text, as a name. **/
+const B_TEXT = 4
+const B_TYPE = 5
+/** Field `b` of a case. **/
+const B_PARAM = 6
+const B_BOOL = 7
+/** A literal, at token `a`. **/
+const B_TOKEN = 8
+/** `field.get`, `set`, `copy` and `accepts`, which are followed by arguments. **/
+const B_GET = 20
+const B_SET = 21
+const B_COPY = 22
+const B_ACCEPTS = 23
+/** An attribute that isn't there. **/
+const B_MISSING = 9
+
+/** The name a `#for` gives its item, and what that is now. **/
+var b_name = 0
+var b_kind = 0
+var b_a = 0
+var b_b = 0
+
+/** What loops go over: a kind and two numbers for each. **/
+var items = Vec()
+
+func add_item = (int kind, int a, int b) {
+	items.push(kind)
+	items.push(a)
+	items.push(b)
+}
+
+/** An attribute called `name` among those from token `first` on: the token of its name, or 0. **/
+func find_attr = (int first, int name, out int) {
+	var i = first
+	while i > 0 && kind_of(i) == T_AT {
+		if value_of(i + 1) == name {
+			return i + 1
+		}
+		i = after_attr(i)
+	}
+	return 0
+}
+
+pub func after_attr = (int at, out int) {
+	var i = at + 2
+	if kind_of(i) == T_LPAREN {
+		i = value_of(i) + 1
+	}
+	if kind_of(i) == T_COMMA {
+		i += 1
+	}
+	return i
+}
+
+pub var d_attr = Vec()
+pub var fd_attr = Vec()
+
+func type_attr = (int type_, int name, out int) {
+	const kind = ty_kind.at(type_)
+	if kind != TK_STRUCT && kind != TK_ENUM {
+		return 0
+	}
+	const decl = ty_a.at(type_)
+	return if decl < d_attr.length -> find_attr(d_attr.at(decl), name) else -> 0
+}
+
+func field_attr = (int field, int name, out int) {
+	const decl = f_decl.at(field)
+	return if decl < fd_attr.length -> find_attr(fd_attr.at(decl), name) else -> 0
+}
+
+/** The name of a type alone, without its `?` or arguments. **/
+func plain_name = (int type_, out string) {
+	const inner = not_null(type_)
+	const kind = ty_kind.at(inner)
+	if kind == TK_STRUCT || kind == TK_ENUM {
+		return name_text(d_name.at(ty_a.at(inner))).copy()
+	}
+	return type_text(inner)
+}
+
+func count_args = (int type_, out int) {
+	const kind = ty_kind.at(not_null(type_))
+	return if kind == TK_STRUCT || kind == TK_ENUM -> lists.at(ty_b.at(not_null(type_))) else -> 0
+}
+
+func is_plain_scalar = (int type_, out bool) {
+	const inner = not_null(type_)
+	return inner == TY_BOOL || (inner >= TY_CHAR && inner <= TY_UINT)
+}
+
+func is_user_struct = (int type_, out bool) {
+	const inner = not_null(type_)
+	return ty_kind.at(inner) == TK_STRUCT && d_kind.at(ty_a.at(inner)) == D_STRUCT && !is_container(inner)
+}
+
+func is_container = (int type_, out bool) {
+	const inner = not_null(type_)
+	return ty_kind.at(inner) == TK_VIEW || (ty_kind.at(inner) == TK_STRUCT && lists.at(ty_b.at(inner)) > 0 && (d_flags.at(ty_a.at(inner)) & DF_LIBRARY) != 0)
+}
+
+// Where a path from a binding leads.
+var r_kind = 0
+var r_a = 0
+var r_b = 0
+
+func found = (int kind, int a, int b) {
+	r_kind = kind
+	r_a = a
+	r_b = b
+}
+
+/** Follow `.name.name` from a binding; `at` is the token after its name. Gives the token after the path. **/
+func read_path = (int at, out int) {
+	var i = at
+	found(b_kind, b_a, b_b)
+	while true {
+		if kind_of(i) == T_LBRACK && r_kind == B_NONE {
+			return i
+		}
+		if kind_of(i) != T_DOT || kind_of(i + 1) != T_NAME || r_kind == B_TEXT || r_kind == B_INT || r_kind == B_BOOL {
+			return i
+		}
+		const tok = i + 1
+		const what = name_text(value_of(tok)).copy()
+		i += 2
+		const a = r_a
+		const b = r_b
+		switch {
+			case what == "name" && r_kind == B_FIELD {
+				found(B_TEXT, f_name.at(b), 0)
+			}
+			case what == "name" && r_kind == B_CASE {
+				found(B_TEXT, c_name.at(b), 0)
+			}
+			case what == "name" && r_kind == B_PARAM {
+				found(B_TEXT, f_name.at(b), 0)
+			}
+			case what == "name" && r_kind == B_TYPE {
+				found(B_TEXT, name_of(plain_name(a)), 0)
+			}
+			case what == "type" && (r_kind == B_FIELD || r_kind == B_PARAM) {
+				found(B_TYPE, f_type.at(b), 0)
+			}
+			case what == "arg_count" && r_kind == B_TYPE {
+				found(B_INT, count_args(a), 0)
+			}
+			case what == "args" && r_kind == B_TYPE && kind_of(i) == T_LBRACK && kind_of(i + 1) == T_INT {
+				const n = consts.at(value_of(i + 1))
+				if n >= count_args(a) {
+					error_tok(tok, "args[\{n}] is out of range: \{type_text(a)} has \{count_args(a)}")
+					found(B_NONE, 0, 0)
+				} else {
+					found(B_TYPE, arg_of(not_null(a), n), 0)
+				}
+				i = value_of(i) + 1
+			}
+			case what == "param_count" && r_kind == B_CASE {
+				found(B_INT, c_count.at(b), 0)
+			}
+			case what == "params" && r_kind == B_CASE && kind_of(i) == T_LBRACK && kind_of(i + 1) == T_INT {
+				const n = consts.at(value_of(i + 1))
+				if n >= c_count.at(b) {
+					error_tok(tok, "params[\{n}] is out of range: '\{name_text(c_name.at(b))}' has \{c_count.at(b)}")
+					found(B_NONE, 0, 0)
+				} else {
+					found(B_PARAM, a, c_first.at(b) + n)
+				}
+				i = value_of(i) + 1
+			}
+			case r_kind == B_FIELD {
+				const type_ = f_type.at(b)
+				match what {
+					case "is_nullable" {
+						found(B_BOOL, if is_nullable(type_) -> 1 else -> 0, 0)
+					}
+					case "is_scalar" {
+						found(B_BOOL, if is_plain_scalar(type_) -> 1 else -> 0, 0)
+					}
+					case "is_struct" {
+						found(B_BOOL, if is_user_struct(type_) -> 1 else -> 0, 0)
+					}
+					case "is_constrained" {
+						found(B_BOOL, 0, 0)
+					}
+					case "has_attr" {
+						found(B_BOOL, if field_attr(b, name_of(string_text(i + 1))) != 0 -> 1 else -> 0, 0)
+						i = value_of(i) + 1
+					}
+					case "attr" {
+						const attr = field_attr(b, name_of(string_text(i + 1)))
+						if attr == 0 || kind_of(attr + 1) != T_LPAREN {
+							// (Only an error if this isn't in a part that is left out.)
+							found(B_MISSING, name_of("no such attribute on '\{name_text(f_name.at(b))}'"), 0)
+						} else {
+							found(B_TOKEN, attr + 2, 0)
+						}
+						i = value_of(i) + 1
+					}
+					case "get" {
+						r_kind = B_GET
+					}
+					case "set" {
+						r_kind = B_SET
+					}
+					case "copy" {
+						r_kind = B_COPY
+					}
+					case "accepts" {
+						r_kind = B_ACCEPTS
+					}
+					case _ {
+						error_tok(tok, "A field has no '\{what}' here")
+						found(B_NONE, 0, 0)
+					}
+				}
+				if r_kind != B_TOKEN && r_kind != B_NONE {
+					if r_kind >= B_GET || r_kind == B_BOOL {
+						return i
+					}
+				}
+				return i
+			}
+			case _ {
+				error_tok(tok, "There is no '\{what}' here")
+				found(B_NONE, 0, 0)
+				return i
+			}
+		}
+	}
+	return i
+}
+
+// ---- Copying tokens
+
+/** Where the last name copied ends in the text, so that what touches it is joined to it. **/
+var glue_end = -1
+
+func put_token = (int kind, int value, int from) {
+	toks.push(kind | (value << 6))
+	tok_pos.push(tok_pos.at(from))
+}
+
+func put_name = (int name, int from, int end) {
+	if glue_end == start_of(from) && kind_of(toks.length - 1) == T_NAME && !begins(from) {
+		const both = name_of("\{name_text(value_of(toks.length - 1))}\{name_text(name)}")
+		toks.set(toks.length - 1, T_NAME | (both << 6))
+	} else {
+		put_token(T_NAME, name, from)
+	}
+	glue_end = end
+}
+
+/** A token for a string that isn't in the source. **/
+func put_string = (string what, int from) {
+	const at = text.length
+	text.push(34)
+	text.push_text(what)
+	text.push(34)
+	text.push(0)
+	refresh_text()
+	toks.push(T_STR)
+	tok_pos.push(at * 2 + (if begins(from) -> 1 else -> 0))
+}
+
+func put_number = (int value, int from) {
+	consts.push(value)
+	put_token(T_INT, consts.length - 1, from)
+}
+
+/** What a path led to, as a value. **/
+func put_found = (int from) {
+	match r_kind {
+		case B_TEXT {
+			put_string(name_text(r_a), from)
+		}
+		case B_INT {
+			put_number(r_a, from)
+		}
+		case B_MISSING {
+			put_token(T_NAME, r_a, from)
+		}
+		case B_BOOL {
+			put_token(T_NAME, if r_a == 1 -> K_true else -> K_false, from)
+		}
+		case B_TYPE {
+			put_string(plain_name(r_a), from)
+		}
+		case B_TOKEN {
+			put_token(kind_of(r_a), value_of(r_a), r_a)
+			if kind_of(r_a) == T_MINUS {
+				put_token(kind_of(r_a + 1), value_of(r_a + 1), r_a + 1)
+			}
+		}
+		case B_NONE {
+			put_number(0, from)
+		}
+		case _ {
+			error_tok(from, "This isn't a value: use one of its members")
+			put_number(0, from)
+		}
+	}
+}
+
+/** What a path led to, in a name or as a type. **/
+func put_splice = (int from, int end) {
+	match r_kind {
+		case B_TEXT {
+			put_name(r_a, from, end)
+		}
+		case B_INT {
+			put_name(name_of("\{r_a}"), from, end)
+		}
+		case B_TYPE {
+			if glue_end == start_of(from) {
+				put_name(name_of(plain_name(r_a)), from, end)
+			} else {
+				put_token(T_TYPE, r_a, from)
+			}
+		}
+		case B_PARAM {
+			put_token(T_TYPE, f_type.at(r_b), from)
+			put_token(T_NAME, f_name.at(r_b), from)
+		}
+		case _ {
+			error_tok(from, "This has no name or type to put here")
+		}
+	}
+}
+
+/** Copy the tokens from `from` up to `to`, with the binding's parts put in. **/
+func copy_tokens = (int from, int to) {
+	var i = from
+	var opened = Vec()
+	copy_with(from, to, ref opened)
+}
+
+func copy_with = (int from, int to, ref Vec opened) {
+	var i = from
+	while i < to {
+		const kind = kind_of(i)
+		const value = value_of(i)
+		if kind == T_HASH && b_kind != 0 {
+			if value == empty_name && kind_of(i + 1) == T_LBRACE && value_of(i + 2) == b_name {
+				const close = value_of(i + 1)
+				const after = read_path(i + 3)
+				put_splice(i, start_of(close) + 1)
+				i = close + 1
+				continue
+			}
+			if value == b_name {
+				found(b_kind, b_a, b_b)
+				if r_kind == B_TYPE {
+					put_token(T_TYPE, r_a, i)
+				} else {
+					put_found(i)
+				}
+				i += 1
+				continue
+			}
+		}
+		if kind == T_NAME && b_kind != 0 && value == b_name && kind_of(i + 1) == T_DOT && (i == from || kind_of(i - 1) != T_DOT) {
+			const after = read_path(i + 1)
+			if r_kind < B_GET {
+				put_found(i)
+				i = after
+				continue
+			}
+			i = put_access(i, after, ref opened)
+			continue
+		}
+		if kind == T_NAME {
+			put_name(value, i, start_of(i) + name_length.at(value))
+			i += 1
+			continue
+		}
+		if kind == T_LPAREN || kind == T_LBRACE || kind == T_LBRACK {
+			opened.push(toks.length)
+		}
+		if (kind == T_RPAREN || kind == T_RBRACE || kind == T_RBRACK) && opened.length > 0 {
+			const open_ = opened.pop()
+			toks.set(open_, kind_of(open_) | (toks.length << 6))
+			put_token(kind, open_, i)
+		} else {
+			put_token(kind, value, i)
+		}
+		i += 1
+	}
+}
+
+/** `field.get(a)` is `(a).name`, and `field.set(a, b)` is `(a).name = b`. **/
+func put_access = (int at, int open_, ref Vec opened, out int) {
+	const how = r_kind
+	const field = r_b
+	if kind_of(open_) != T_LPAREN {
+		error_tok(at, "This needs arguments")
+		return open_
+	}
+	const close = value_of(open_)
+	if how == B_ACCEPTS {
+		put_token(T_NAME, K_true, at)
+		return close + 1
+	}
+	var comma = open_ + 1
+	while comma < close && kind_of(comma) != T_COMMA {
+		comma = skip_one(comma)
+	}
+	const start = toks.length
+	put_token(T_LPAREN, 0, at)
+	copy_with(open_ + 1, comma, ref opened)
+	toks.set(start, T_LPAREN | (toks.length << 6))
+	put_token(T_RPAREN, start, open_)
+	put_token(T_DOT, 0, open_)
+	glue_end = -1
+	put_token(T_NAME, f_name.at(field), open_)
+	if how == B_SET {
+		put_token(T_SET, 0, open_)
+		copy_with(comma + 1, close, ref opened)
+	}
+	if how == B_COPY {
+		put_token(T_DOT, 0, open_)
+		put_token(T_NAME, K_copy, open_)
+		const paren = toks.length
+		put_token(T_LPAREN, paren + 1, open_)
+		put_token(T_RPAREN, paren, open_)
+	}
+	return close + 1
+}
+
+// ---- What a loop goes over
+
+pub var empty_name = 0
+
+func literal_text = (int n, out string) {
+	if n_kind.at(n) != N_STR {
+		error_node(n, "This has to be text that is known when compiling")
+		return ""
+	}
+	return string_text(n_tok.at(n))
+}
+
+func add_fields = (int type_, int tok) {
+	const inner = not_null(type_)
+	if ty_kind.at(inner) != TK_STRUCT || d_kind.at(ty_a.at(inner)) != D_STRUCT {
+		if type_ != 0 {
+			error_tok(tok, "META.info: \{type_text(type_)} isn't a struct")
+		}
+		return
+	}
+	finish_loops(ty_a.at(inner))
+	lay_out(inner)
+	var i = ty_first.at(inner)
+	const end = i + ty_count.at(inner)
+	while i < end; i += 1 {
+		add_item(B_FIELD, inner, i)
+	}
+}
+
+func add_cases = (int type_, int tok) {
+	if ty_kind.at(type_) != TK_ENUM && ty_kind.at(type_) != TK_NAMED {
+		if type_ != 0 {
+			error_tok(tok, "META.info: \{type_text(type_)} isn't an enum")
+		}
+		return
+	}
+	if ty_kind.at(type_) == TK_ENUM {
+		finish_loops(ty_a.at(type_))
+	}
+	lay_out(type_)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		add_item(B_CASE, type_, i)
+	}
+}
+
+/** Read what the `#for` at `at` goes over into `items`. Gives the `{` of its body. **/
+func read_items = (int at, out int) {
+	const was_p = p
+	b_name = value_of(at + 1)
+	var i = at + 3
+	var body = i
+	while kind_of(body) != T_LBRACE && kind_of(body) != T_EOF {
+		body = skip_one(body)
+	}
+	p = i
+	if value_of(i) == K_META && kind_of(i) == T_NAME {
+		const what = name_text(value_of(i + 2)).copy()
+		p = i + 4
+		if what == "types_with" {
+			const attr = name_of(string_text(p))
+			var decl = 1
+			while decl < d_attr.length; decl += 1 {
+				if d_attr.at(decl) != 0 && d_kind.at(decl) == D_STRUCT && d_param_count.at(decl) == 0 && find_attr(d_attr.at(decl), attr) != 0 {
+					add_item(B_TYPE, declared_type(decl, 0), 0)
+				}
+			}
+		} else {
+			const type_ = parse_type()
+			const which = name_text(value_of(p + 2)).copy()
+			switch {
+				case which == "fields" {
+					add_fields(type_, i)
+				}
+				case which == "cases" {
+					add_cases(type_, i)
+				}
+				case _ {
+					error_tok(p + 2, "A '#for' can go over fields or cases")
+				}
+			}
+		}
+		p = was_p
+		return body
+	}
+	const over = parse_expression()
+	if n_kind.at(over) == N_RANGE {
+		const low = check(n_a.at(over), 0)
+		const high = check(n_b.at(over), 0)
+		if !is_fixed(low) || !is_fixed(high) {
+			error_tok(i, "A '#for' needs numbers that are known when compiling")
+		} else {
+			var k = n_v.at(low)
+			while k < n_v.at(high); k += 1 {
+				add_item(B_INT, k, 0)
+			}
+		}
+	} else {
+		if n_kind.at(over) == N_ARRAY {
+			var word = n_a.at(over)
+			while word >= 0; word = n_next.at(word) {
+				add_item(B_TEXT, name_of(literal_text(check(n_a.at(word), 0))), 0)
+			}
+		} else {
+			error_tok(i, "A '#for' can't go over this")
+		}
+	}
+	p = was_p
+	return body
+}
+
+func bind_loop = (int name, int i) {
+	b_name = name
+	b_kind = items.at(i)
+	b_a = items.at(i + 1)
+	b_b = items.at(i + 2)
+	glue_end = -1
+}
+
+/** A `#for` among statements. **/
+func parse_hash_for = (out int) {
+	const at = p
+	const name = value_of(p + 1)
+	const base = items.length
+	const body = read_items(p)
+	var first = -1
+	var last = -1
+	var i = base
+	while i < items.length; i += 3 {
+		bind_loop(name, i)
+		const start = toks.length
+		copy_tokens(body, value_of(body) + 1)
+		toks.push(T_EOF)
+		tok_pos.push(tok_pos.at(at))
+		p = start
+		const made = parse_block()
+		if last < 0 {
+			first = made
+		} else {
+			n_next.set(last, made)
+		}
+		last = made
+	}
+	items.cut(base)
+	p = value_of(body) + 1
+	return node(N_BLOCK, at, first, 0, 0)
+}
+
+// ---- Loops around declarations
+
+/** What waits until every type is known: the token, what it is in, and its file. **/
+var loops = Vec()
+var loops_done = 0
+
+pub func add_loop = (int tok, int scope, int file) {
+	loops.push(tok)
+	loops.push(scope)
+	loops.push(file)
+}
+
+/** Whether there are loops among a type's members. **/
+pub func has_loop = (int open_, out bool) {
+	var i = open_ + 1
+	const end = value_of(open_)
+	while i < end {
+		if kind_of(i) == T_HASH && value_of(i) == K_for {
+			return true
+		}
+		i = skip_one(i)
+	}
+	return false
+}
+
+/** A type's members with its loops written out. Gives the new `{`. **/
+pub func flatten = (int from, int file, out int) {
+	var open_ = from
+	while has_loop(open_) {
+		const was_cx = cx
+		cx = add_context(file, 0, 0, 0, 0, 0)
+		const base = items.length
+		var found_ = Vec()
+		var i = open_ + 1
+		const end = value_of(open_)
+		while i < end {
+			if kind_of(i) == T_HASH && value_of(i) == K_for {
+				found_.push(items.length)
+				const body = read_items(i)
+				found_.push(items.length)
+				i = value_of(body) + 1
+				continue
+			}
+			i = skip_one(i)
+		}
+		const start = toks.length
+		put_token(T_LBRACE, 0, open_)
+		i = open_ + 1
+		var k = 0
+		while i < end {
+			if kind_of(i) == T_HASH && value_of(i) == K_for {
+				var body = i
+				while kind_of(body) != T_LBRACE {
+					body = skip_one(body)
+				}
+				var item = found_.at(k)
+				while item < found_.at(k + 1); item += 3 {
+					bind_loop(value_of(i + 1), item)
+					copy_tokens(body + 1, value_of(body))
+				}
+				k += 2
+				i = value_of(body) + 1
+				continue
+			}
+			b_kind = 0
+			glue_end = -1
+			const next = skip_one(i)
+			copy_tokens(i, next)
+			i = next
+		}
+		toks.set(start, T_LBRACE | (toks.length << 6))
+		put_token(T_RBRACE, start, end)
+		toks.push(T_EOF)
+		tok_pos.push(tok_pos.at(end))
+		items.cut(base)
+		cx = was_cx
+		open_ = start
+	}
+	return open_
+}
+
+var has_loops = Vec()
+
+pub func note_loops = (int decl) {
+	has_loops.fill_to(decl + 1)
+	has_loops.set(decl, 1)
+}
+
+/** Write out the loops in a type, if it has any. **/
+func finish_loops = (int decl) {
+	if decl >= has_loops.length || has_loops.at(decl) == 0 {
+		return
+	}
+	has_loops.set(decl, 0)
+	const open_ = flatten(d_tok.at(decl), d_file.at(decl))
+	d_tok.set(decl, open_)
+	d_first.set(decl, fd_name.length)
+	scan_members(open_ + 1, value_of(open_), decl, d_file.at(decl), false)
+}
+
+pub func finish_all_loops = () {
+	while loops_done < loops.length {
+		const tok = loops.at(loops_done)
+		const scope = loops.at(loops_done + 1)
+		const file = loops.at(loops_done + 2)
+		loops_done += 3
+		if tok == 0 {
+			finish_loops(scope)
+			continue
+		}
+		cx = add_context(file, 0, 0, 0, 0, 0)
+		const base = items.length
+		const body = read_items(tok)
+		const name = value_of(tok + 1)
+		var i = base
+		while i < items.length; i += 3 {
+			bind_loop(name, i)
+			const start = toks.length
+			copy_tokens(body + 1, value_of(body))
+			toks.push(T_EOF)
+			tok_pos.push(tok_pos.at(tok))
+			const end = scan_file(start, toks.length - 1, scope, file)
+		}
+		items.cut(base)
+	}
+}
+
+// ---- META in expressions
+
+func known_bool = (int at, bool value, out int) => make_bool(node(N_BOOL, at, 0, 0, 0), value)
+
+func known_int = (int at, int value, out int) {
+	const made = node(N_INT, at, 0, 0, 0)
+	n_v.set(made, value)
+	return made
+}
+
+func literal_node = (int tok, out int) {
+	const was = p
+	p = tok
+	const made = parse_expression()
+	p = was
+	return made
+}
+
+/** `META.info(T).name` and the like. **/
+func parse_meta = (out int) {
+	const at = p
+	const what = name_text(value_of(p + 2)).copy()
+	p += 3
+	match what {
+		case "arch" {
+			return text_node(node(N_STR, at, 0, 0, 0), "fast")
+		}
+		case "platform", "os" {
+			return text_node(node(N_STR, at, 0, 0, 0), "macos")
+		}
+		case _ {}
+	}
+	if !at_kind(T_LPAREN) {
+		error_tok(at, "META has no '\{what}'")
+		return known_int(at, 0)
+	}
+	const end = value_of(p)
+	p += 1
+	const type_ = parse_type()
+	var made = -1
+	match what {
+		case "size_of" {
+			made = known_int(at, size_of(type_))
+		}
+		case "align_of" {
+			made = known_int(at, align_of(type_))
+		}
+		case "offset_of" {
+			p += 1
+			const name = name_of(literal_text(check(parse_expression(), 0)))
+			lay_out(type_)
+			const field = if ty_kind.at(type_) == TK_STRUCT -> find_field(type_, name) else -> 0
+			if field == 0 {
+				error_tok(at, "META.offset_of: \{type_text(type_)} has no field '\{name_text(name)}'")
+			}
+			made = known_int(at, if field == 0 -> 0 else -> f_offset.at(field))
+		}
+		case "is_struct" {
+			made = known_bool(at, is_user_struct(type_))
+		}
+		case "is_container" {
+			made = known_bool(at, is_container(type_))
+		}
+		case "is_named_type" {
+			made = known_bool(at, false)
+		}
+		case "info" {
+			const word = name_text(value_of(end + 2)).copy()
+			p = end + 3
+			match word {
+				case "name" {
+					return text_node(node(N_STR, at, 0, 0, 0), type_text(type_))
+				}
+				case "field_count" {
+					const base = items.length
+					add_fields(type_, at)
+					const count = (items.length - base) / 3
+					items.cut(base)
+					return known_int(at, count)
+				}
+				case "has_attr", "attr" {
+					const attr = type_attr(type_, name_of(string_text(p + 1)))
+					p = value_of(p) + 1
+					if word == "has_attr" {
+						return known_bool(at, attr != 0)
+					}
+					if attr == 0 || kind_of(attr + 1) != T_LPAREN {
+						error_tok(at, "\{type_text(type_)} has no such attribute")
+						return known_int(at, 0)
+					}
+					return literal_node(attr + 2)
+				}
+				case _ {
+					error_tok(at, "META.info has no '\{word}' here")
+					return known_int(at, 0)
+				}
+			}
+		}
+		case _ {
+			error_tok(at, "META has no '\{what}'")
+			made = known_int(at, 0)
+		}
+	}
+	p = end + 1
+	return made
+}

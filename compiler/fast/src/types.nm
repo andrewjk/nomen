@@ -368,7 +368,7 @@ pub func owns = (int type_, out bool) {
 		case kind == TK_NULLABLE {
 			does = owns(ty_a.at(type_))
 		}
-		case kind == TK_STRUCT && (is_box(type_) || is_array(type_) || destroyer(type_) != 0) {
+		case kind == TK_STRUCT && (is_trait(type_) || is_box(type_) || is_array(type_) || destroyer(type_) != 0) {
 			does = true
 		}
 		case kind == TK_STRUCT || kind == TK_TUPLE {
@@ -479,6 +479,13 @@ pub var ty_b_live = Vec()
 
 func lay_out_struct = (int type_) {
 	const decl = ty_a.at(type_)
+	if d_kind.at(decl) == D_TRAIT {
+		ty_first.set(type_, f_name.length)
+		ty_count.set(type_, 0)
+		ty_size.set(type_, 16)
+		ty_align.set(type_, 8)
+		return
+	}
 	const count = d_count.at(decl)
 	const from = d_first.at(decl)
 	cx = type_context(type_)
@@ -808,6 +815,10 @@ func parse_type_name = (out int) {
 		p = after
 		return type_of(TK_TUPLE, 0, list_of(ref type_stack, type_stack.length - base))
 	}
+	if kind == T_TYPE {
+		p += 1
+		return value_of(p - 1)
+	}
 	if kind == T_HASH && value_of(p) == K_self {
 		p += 1
 		return cx_self.at(cx)
@@ -935,7 +946,7 @@ pub func angle_end = (int at, out int) {
 					return i
 				}
 			}
-			case T_NAME, T_COMMA, T_QUEST, T_PATH {
+			case T_NAME, T_COMMA, T_QUEST, T_PATH, T_TYPE {
 				i += 1
 			}
 			case T_LBRACK {

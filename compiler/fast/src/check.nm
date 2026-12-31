@@ -23,6 +23,8 @@ pub const C_INIT = 3
 pub const C_CASE = 4
 /** A function value: n_a. **/
 pub const C_VALUE = 5
+/** A trait's method, on a value of the trait's type: `n_a` is which. **/
+pub const C_TRAIT = 20
 /** A library primitive the compiler makes: n_d = its name. **/
 pub const C_SLOT = 6
 /** The copy of a value: its only argument. **/
@@ -44,6 +46,8 @@ pub const AS_NUMBER = 5
 pub const AS_SAME = 6
 /** What a Box holds. **/
 pub const AS_INSIDE = 7
+/** As a value of a trait that it has. **/
+pub const AS_TRAIT = 8
 
 // Local variables.
 pub var l_name = Vec()
@@ -254,6 +258,9 @@ pub func coerce = (int n, int want, out int) {
 		n_type.set(made, TY_BOOL)
 		return made
 	}
+	if is_trait(want) && conforms(has, want) {
+		return wrap(n, AS_TRAIT, want)
+	}
 	if is_box(has) && !is_box(want) {
 		return coerce(wrap(n, AS_INSIDE, arg_of(has, 0)), want)
 	}
@@ -409,8 +416,12 @@ func check_unpack = (int n) {
 	const value = check(n_b.at(n), 0)
 	n_b.set(n, value)
 	const type_ = n_type.at(value)
+	if is_array(type_) || ty_kind.at(type_) == TK_VIEW || (ty_kind.at(type_) == TK_STRUCT && !is_box(type_) && !is_trait(type_)) {
+		unpack_by_parts(n, value)
+		return
+	}
 	if ty_kind.at(type_) != TK_TUPLE && type_ != 0 {
-		error_node(n, "Only a tuple can be taken apart")
+		error_node(n, "A \{type_text(type_)} can't be taken apart")
 		return
 	}
 	bind_parts(n_a.at(n), type_, K_var)
@@ -956,8 +967,7 @@ pub func check = (int n, int want, out int) {
 			return check_cast(n)
 		}
 		case N_RANGE {
-			error_node(n, "A range can only be used in a 'for'")
-			return n
+			return check_range(n)
 		}
 		case N_ZEROS {
 			n_a.set(n, check_as(n_a.at(n), TY_INT))
@@ -1068,8 +1078,9 @@ func check_interpolation = (int n, out int) {
 			type_ = n_type.at(value)
 		}
 		if type_ != TY_STRING && type_ != TY_TEXT && type_ != TY_INT && type_ != 0 && type_ != TY_CHAR {
-			if is_whole(type_) && type_ != TY_UINT {
-				value = coerce(value, TY_INT)
+			if is_whole(type_) && type_ != TY_UINT || (ty_kind.at(type_) == TK_ENUM && is_scalar(type_) && find_method(type_, K_to_string) == 0) {
+				const shown = node(N_CAST, n_tok.at(i), value, 0, TY_INT)
+				value = check(shown, 0)
 			} else {
 				value = check(method_call(n_tok.at(i), value, K_to_string, -1), 0)
 			}
@@ -1492,9 +1503,6 @@ func text_node = (int n, string what, out int) {
 func check_field = (int n, int want, out int) {
 	const target = n_a.at(n)
 	const name = n_b.at(n)
-	if n_kind.at(target) == N_NAME && n_a.at(target) == K_META {
-		return text_node(n, if name == K_arch -> "fast" else -> "macos")
-	}
 	var object = check(target, 0)
 	if n_kind.at(object) == N_NAME && n_x.at(object) == R_TYPE {
 		const type_ = if n_type.at(object) == 0 -> not_null(want) else -> n_type.at(object)
@@ -1580,6 +1588,18 @@ func check_null_field = (int n, int first, out int) {
 	return set_type(n, type_)
 }
 
+/** The `#op_as` of a type that gives another, or 0. **/
+func cast_method = (int from, int to, out int) {
+	var own = find_method(from, name_of("op_as"))
+	while own != 0 {
+		if fi_result.at(inst_of(own, from, 0)) == to {
+			return own
+		}
+		own = d_next.at(own)
+	}
+	return 0
+}
+
 func check_cast = (int n, out int) {
 	const to = n_c.at(n)
 	const value = check(n_a.at(n), if is_float(to) || is_whole(to) -> 0 else -> to)
@@ -1606,6 +1626,10 @@ func check_cast = (int n, out int) {
 		// Where its bytes are.
 		n_d.set(n, 1)
 		return set_type(n, to)
+	}
+	const own = if from == to || is_box(from) -> 0 else -> cast_method(from, to)
+	if own != 0 {
+		return call_decl(n, own, from, 0, value, -1)
 	}
 	n_a.set(n, coerce(value, to))
 	n_kind.set(n, N_AS)
@@ -1648,8 +1672,11 @@ func check_array = (int n, int wanted, out int) {
 		const value = check(n_a.at(i), elem)
 		n_a.set(i, value)
 		if inferred {
-			elem = join(elem, n_type.at(value))
+			elem = if elem == 0 || is_same_kind(elem, n_type.at(value)) -> join(elem, n_type.at(value)) else -> elem
 		}
+	}
+	if inferred && is_mixed(n_a.at(n)) {
+		return check_tuple(n, tuple_of(n_a.at(n)))
 	}
 	i = n_a.at(n)
 	while i >= 0; i = n_next.at(i) {
@@ -1689,13 +1716,15 @@ func check_anon = (int n, int wanted, out int) {
 	const want = not_null(wanted)
 	const base = if n_b.at(n) >= 0 -> check(n_b.at(n), want) else -> -1
 	const type_ = if want != 0 || base < 0 -> want else -> n_type.at(base)
+	if type_ == 0 && base < 0 {
+		return check_nameless(n)
+	}
 	if ty_kind.at(type_) != TK_STRUCT {
 		error_node(n, "There is no telling which struct this is")
 		return n
 	}
 	if base >= 0 {
-		error_node(n, "'[ .. ]' isn't supported yet")
-		return n
+		return check_spread(n, base, type_)
 	}
 	return check_make(n, type_, n_a.at(n))
 }
@@ -1764,6 +1793,11 @@ func check_binary = (int n, int want, out int) {
 	var b = n_type.at(right)
 	n_a.set(n, left)
 	n_b.set(n, right)
+	if n_kind.at(left) == N_STR && n_kind.at(right) == N_STR && (op == T_EQ || op == T_NE || op == T_PLUS) {
+		const one = string_text(n_tok.at(left))
+		const two = string_text(n_tok.at(right))
+		return if op == T_PLUS -> text_node(n, one + two) else -> make_bool(n, (one == two) == (op == T_EQ))
+	}
 	if a == 0 || b == 0 {
 		return set_type(n, if compares -> TY_BOOL else -> 0)
 	}
@@ -1883,6 +1917,12 @@ func check_operator = (int n, int op, out int) {
 		n_a.set(n, call)
 		n_b.set(n, zero)
 		return set_type(n, TY_BOOL)
+	}
+	if op == T_PLUS && ty_kind.at(a) == TK_TUPLE && ty_kind.at(n_type.at(right)) == TK_TUPLE {
+		return join_tuples(n, left, right)
+	}
+	if (op == T_PLUS || op == T_STAR) && (is_array(a) || ty_kind.at(a) == TK_VIEW) {
+		return check(method_call(tok, left, if op == T_PLUS -> K_add else -> name_of("mul"), arg), 0)
 	}
 	const name = op_method(op)
 	if name == 0 || find_method(a, name) == 0 {

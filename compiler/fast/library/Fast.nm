@@ -246,3 +246,13 @@ internal func fast_init = (int count, uint64 values, out Init) {
 	}
 	return Init(argc = count, args = asm_array(few as ptr string, 16), argv = asm_array(all as ptr string, count), is_tty = isatty(1) != 0)
 }
+
+internal func fast_range = (int from, int to, out Array<int>) {
+	const count = if to > from -> to - from else -> 0
+	const made = malloc(count * 8 + 1) as ptr int
+	var i = 0
+	while i < count; i += 1 {
+		made[i] = from + i
+	}
+	return asm_array(made, count)
+}

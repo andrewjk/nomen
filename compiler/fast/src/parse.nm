@@ -97,6 +97,8 @@ pub const N_SWAP = 56
 pub const N_ASYNC = 57
 /** An array of n_a zeros. **/
 pub const N_ZEROS = 58
+/** `[ .. a, x = 1 ]`: b is the base, and a the fields that differ. **/
+pub const N_SPREAD = 59
 
 pub var n_kind = Vec()
 pub var n_tok = Vec()
@@ -475,6 +477,13 @@ func parse_primary = (out int) {
 		case T_NAME {
 			return parse_word()
 		}
+		case T_TYPE {
+			p += 1
+			const made = node(N_NAME, at, 0, -1, -1)
+			n_x.set(made, R_TYPE)
+			n_type.set(made, value_of(at))
+			return made
+		}
 		case T_HASH {
 			p += 1
 			if value_of(at) == K_self {
@@ -505,6 +514,9 @@ func parse_word = (out int) {
 		case K_null {
 			p += 1
 			return node(N_NULL, at, 0, 0, 0)
+		}
+		case K_META {
+			return parse_meta()
 		}
 		case K_if {
 			return parse_if()
@@ -940,6 +952,16 @@ func parse_declaration = (out int) {
 				p += 1
 			}
 			const name = node(N_PARAM, p, parse_name(), 0, 0)
+			if at_kind(T_SET) {
+				// `field = name`
+				p += 1
+				if at_word(K_mv) {
+					how = 1
+					p += 1
+				}
+				n_b.set(name, n_a.at(name))
+				n_a.set(name, parse_name())
+			}
 			n_x.set(name, how)
 			if last < 0 {
 				first = name
@@ -1061,7 +1083,7 @@ pub var skipped_raw = false
 
 func parse_statement = (out int) {
 	const at = p
-	if at_kind(T_NAME) && starts_local(p) {
+	if (at_kind(T_NAME) || at_kind(T_AT)) && starts_local(p) {
 		var after = after_local(p)
 		if after < 0 {
 			var end = p
@@ -1102,6 +1124,11 @@ func parse_statement = (out int) {
 	if at_kind(T_HASH) && value_of(p) == K_for {
 		return parse_hash_for()
 	}
+	if at_kind(T_HASH) && value_of(p) == K_error {
+		p += 1
+		error_tok(at, literal_text(check(parse_expression(), 0)))
+		return -1
+	}
 	if !at_kind(T_NAME) {
 		return parse_expression()
 	}
@@ -1141,10 +1168,3 @@ func parse_statement = (out int) {
 }
 
 /** `#for field of META.info(T).fields { … }`: its body once for each field. **/
-func parse_hash_for = (out int) {
-	const at = p
-	error_tok(p, "'#for' isn't supported here yet")
-	while !at_kind(T_LBRACE) && !at_kind(T_EOF); p += 1 {}
-	p = value_of(p) + 1
-	return node(N_BLOCK, at, -1, 0, 0)
-}

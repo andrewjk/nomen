@@ -208,6 +208,9 @@ pub func main = (Init init) {
 	init_funcs()
 	load_program(source)
 	find_known()
+	empty_name = name_of("")
+	init_check()
+	finish_decls()
 	init_check()
 	const loaded = now()
 	if main_decl == 0 {

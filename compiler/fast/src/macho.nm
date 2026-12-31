@@ -100,6 +100,11 @@ func settle_refs = (int text_from, int zero_from, int bound_from) {
 			code.set(at + 1, code.at(at + 1) | ((size & 0xFFFF) << 5))
 			continue
 		}
+		if kind == REF_ENTRY {
+			// (It has where it is itself in the table.)
+			code.set(at, code.at(at) + (fi_code.at(value) - at) * 4)
+			continue
+		}
 		const to = switch {
 			case kind == REF_TEXT -> text_from + value
 			case kind == REF_ZERO -> zero_from + value

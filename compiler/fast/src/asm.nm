@@ -39,6 +39,8 @@ pub const REF_ZERO = 2
 pub const REF_CODE = 3
 /** The address of a library function, which the system fills in. **/
 pub const REF_BOUND = 4
+/** A word of a table: where something in the code is, from the start of the table. **/
+pub const REF_ENTRY = 6
 
 pub func new_label = (out int) {
 	lab_pos.push(-1)

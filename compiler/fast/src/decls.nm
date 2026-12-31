@@ -23,6 +23,8 @@ pub const DF_READONLY = 256
 pub const DF_LIBRARY = 512
 pub const DF_USED = 1024
 pub const DF_BITSET = 2048
+/** A function that takes a type: `(type T)`. **/
+pub const DF_TYPES = 4096
 
 pub var d_kind = Vec()
 pub var d_name = Vec()
@@ -263,6 +265,26 @@ func scan_params = (int from, int decl, out int) {
 	return i + 1
 }
 
+/** `(type T, …)`: such a parameter is one for a type. **/
+func scan_type_params = (int open_, int decl) {
+	var i = open_ + 1
+	const end = value_of(open_)
+	while i < end {
+		if kind_of(i) == T_NAME && value_of(i) == K_type && kind_of(i + 1) == T_NAME {
+			if d_param_count.at(decl) == 0 {
+				d_params.set(decl, param_names.length)
+			}
+			param_names.push(value_of(i + 1))
+			d_param_count.set(decl, d_param_count.at(decl) + 1)
+			d_flags.set(decl, d_flags.at(decl) | DF_TYPES)
+		}
+		while i < end && kind_of(i) != T_COMMA {
+			i = skip_one(i)
+		}
+		i += 1
+	}
+}
+
 func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 	var i = at
 	var name = value_of(i)
@@ -273,6 +295,9 @@ func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 	i += 1
 	const decl = add_decl(D_FUNC, name, file, 0, flags, parent)
 	i = scan_params(i, decl)
+	if kind_of(i) == T_SET && kind_of(i + 1) == T_LPAREN && parent == 0 {
+		scan_type_params(i + 1, decl)
+	}
 	if kind_of(i) != T_SET || kind_of(i + 1) != T_LPAREN {
 		error_tok(i, "Expected '= (' after a function's name")
 		return skip_to_decl(i + 1)
@@ -345,17 +370,16 @@ func scan_slot = (int at, int flags, out int) {
 func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 	var i = from
 	const scope = TYPE_SCOPE + decl
+	var attrs = 0
 	while i < end {
 		const at = i
+		const fields = fd_name.length
 		const kind = kind_of(i)
 		if kind == T_AT {
-			i += 2
-			if kind_of(i) == T_LPAREN {
-				i = value_of(i) + 1
+			if attrs == 0 {
+				attrs = i
 			}
-			if kind_of(i) == T_COMMA {
-				i += 1
-			}
+			i = after_attr(i)
 			continue
 		}
 		if kind == T_HASH {
@@ -369,7 +393,7 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 				continue
 			}
 			if word == K_for {
-				// (Members made by a `#for` aren't supported yet: they are missing where they are used.)
+				error_tok(i, "This '#for' can't be here")
 				while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
 				i = value_of(i) + 1
 				continue
@@ -463,10 +487,37 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 				d_count.set(decl, d_count.at(decl) + 1)
 			}
 		}
+		if attrs != 0 && fd_name.length > fields {
+			fd_attr.fill_to(fields + 1)
+			fd_attr.set(fields, attrs)
+		}
+		attrs = 0
 		if i == at {
 			i += 1
 		}
 	}
+}
+
+/** The traits after a type's `:`. **/
+func scan_traits = (int from, int decl, out int) {
+	var i = from
+	while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF {
+		trait_toks.push(i)
+		d_trait_count.set(decl, d_trait_count.at(decl) + 1)
+		var depth = 0
+		while kind_of(i) != T_EOF && kind_of(i) != T_LBRACE && (depth > 0 || kind_of(i) != T_COMMA); i += 1 {
+			if kind_of(i) == T_LT {
+				depth += 1
+			}
+			if kind_of(i) == T_GT {
+				depth -= 1
+			}
+		}
+		if kind_of(i) == T_COMMA {
+			i += 1
+		}
+	}
+	return i
 }
 
 func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
@@ -477,22 +528,7 @@ func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
 	if kind_of(i) == T_COLON {
 		i += 1
 		d_traits.set(decl, trait_toks.length)
-		while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF {
-			trait_toks.push(i)
-			d_trait_count.set(decl, d_trait_count.at(decl) + 1)
-			var depth = 0
-			while kind_of(i) != T_EOF && kind_of(i) != T_LBRACE && (depth > 0 || kind_of(i) != T_COMMA); i += 1 {
-				if kind_of(i) == T_LT {
-					depth += 1
-				}
-				if kind_of(i) == T_GT {
-					depth -= 1
-				}
-			}
-			if kind_of(i) == T_COMMA {
-				i += 1
-			}
-		}
+		i = scan_traits(i, decl)
 	}
 	if kind_of(i) != T_LBRACE {
 		error_tok(i, "Expected '{'")
@@ -501,6 +537,11 @@ func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
 	d_tok.set(decl, i)
 	d_first.set(decl, fd_name.length)
 	add_symbol(scope, name, decl)
+	if has_loop(i) {
+		note_loops(decl)
+		add_loop(0, decl, file)
+		return value_of(i) + 1
+	}
 	scan_members(i + 1, value_of(i), decl, file, false)
 	return value_of(i) + 1
 }
@@ -597,8 +638,38 @@ pub func after_choice = (int at, out int) {
 	return i
 }
 
+/** Whether a condition is only `META.… == "…"`, maybe several. **/
+func is_simple = (int from, int end, out bool) {
+	if kind_of(from) == T_NAME && value_of(from) == K_underscore {
+		return true
+	}
+	var i = from
+	while i < end {
+		if !(kind_of(i) == T_NAME && value_of(i) == K_META && (kind_of(i + 3) == T_EQ || kind_of(i + 3) == T_NE) && kind_of(i + 4) == T_STR) {
+			return false
+		}
+		i += 5
+		if i < end && kind_of(i) != T_ANDS && kind_of(i) != T_ORS {
+			return false
+		}
+		i += 1
+	}
+	return true
+}
+
 /** Whether a condition on `META.arch` and `META.platform` holds: `a == b`, `!=`, `&&` and `||`. **/
 func is_true_here = (int from, int end, out bool) {
+	if !is_simple(from, end) {
+		const was_p = p
+		p = from
+		const value = check(parse_expression(), 0)
+		p = was_p
+		if n_kind.at(value) != N_BOOL {
+			error_tok(from, "This condition isn't known when compiling")
+			return false
+		}
+		return n_v.at(value) == 1
+	}
 	var any = false
 	var all = true
 	var i = from
@@ -629,17 +700,16 @@ func is_true_here = (int from, int end, out bool) {
 /** Read the declarations between two tokens, or (with `is_one`) the first. Gives the token after them. **/
 func scan_file = (int from, int to, int scope, int file, bool is_one = false, out int) {
 	var i = from
+	var attrs = 0
 	while i < to && kind_of(i) != T_EOF {
 		const at = i
+		const decls = d_kind.length
 		const kind = kind_of(i)
 		if kind == T_AT {
-			i += 2
-			if kind_of(i) == T_LPAREN {
-				i = value_of(i) + 1
+			if attrs == 0 {
+				attrs = i
 			}
-			if kind_of(i) == T_COMMA {
-				i += 1
-			}
+			i = after_attr(i)
 			continue
 		}
 		if kind == T_HASH && (value_of(i) == K_if || value_of(i) == K_switch) {
@@ -651,8 +721,16 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 			continue
 		}
 		if kind == T_HASH && value_of(i) == K_for {
-			while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+			add_loop(i, scope, file)
+			while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF {
+				i = skip_one(i)
+			}
 			i = value_of(i) + 1
+			continue
+		}
+		if kind == T_HASH && value_of(i) == K_error {
+			error_tok(i, string_text(i + 1))
+			i += 2
 			continue
 		}
 		if kind == T_RAW {
@@ -747,6 +825,11 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 				i = skip_to_decl(i + 1)
 			}
 		}
+		if attrs != 0 && d_kind.length > decls {
+			d_attr.fill_to(decls + 1)
+			d_attr.set(decls, attrs)
+		}
+		attrs = 0
 		if i == at {
 			i += 1
 		}
@@ -819,11 +902,20 @@ pub func load_program = (string path) {
 			load_folder(ns, "")
 		}
 	}
-	var i = 0
-	while i < extends.length; i += 2 {
-		add_extend(extends.at(i), extends.at(i + 1))
+}
+
+/** Do what had to wait until every type was read. **/
+pub func finish_decls = () {
+	finish_all_loops()
+	derive_enums()
+	while extends_done < extends.length {
+		const at = extends_done
+		extends_done += 2
+		add_extend(extends.at(at), extends.at(at + 1))
 	}
 }
+
+var extends_done = 0
 
 func add_extend = (int tok, int file) {
 	var i = tok
@@ -835,7 +927,22 @@ func add_extend = (int tok, int file) {
 		error_tok(i, "Unknown type")
 		return
 	}
+	i = scan_params(i + 1, add_decl(D_TYPE, 0, file, i, 0, 0))
+	if kind_of(i) == T_COLON {
+		// Its traits go after those it has.
+		const had = d_traits.at(decl)
+		const made = trait_toks.length
+		var k = 0
+		while k < d_trait_count.at(decl); k += 1 {
+			trait_toks.push(trait_toks.at(had + k))
+		}
+		i = scan_traits(i + 1, decl)
+		d_traits.set(decl, made)
+	}
 	while kind_of(i) != T_LBRACE; i += 1 {}
+	if has_loop(i) {
+		i = flatten(i, file)
+	}
 	scan_members(i + 1, value_of(i), decl, file, true)
 }
 
@@ -849,6 +956,9 @@ var local_in = Vec()
 /** Whether a declaration of something other than a variable starts at a token in a function. **/
 pub func starts_local = (int at, out bool) {
 	var i = at
+	while kind_of(i) == T_AT {
+		i = after_attr(i)
+	}
 	while kind_of(i) == T_NAME && (value_of(i) == K_pub || value_of(i) == K_internal || value_of(i) == K_checked || value_of(i) == K_unsafe || value_of(i) == K_inline || value_of(i) == K_mv || value_of(i) == K_readonly); i += 1 {}
 	if kind_of(i) != T_NAME || kind_of(i + 1) != T_NAME {
 		return false
@@ -882,7 +992,6 @@ pub func local_scope = (int from, int to, int file, out int) {
 	file_import_count.push(file_import_count.at(file))
 	local_at.push(from)
 	local_file.push(made)
-	const had = extends.length
 	var i = from
 	while i < to {
 		if starts_local(i) {
@@ -899,10 +1008,7 @@ pub func local_scope = (int from, int to, int file, out int) {
 		}
 		i = skip_one(i)
 	}
-	i = had
-	while i < extends.length; i += 2 {
-		add_extend(extends.at(i), made)
-	}
+	finish_decls()
 	return made
 }
 

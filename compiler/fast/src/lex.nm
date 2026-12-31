@@ -64,6 +64,8 @@ pub const T_ORS = 52
 pub const T_XOR = 53
 pub const T_SHL = 54
 pub const T_AT = 55
+/** A type itself, put in by a `#for`. **/
+pub const T_TYPE = 63
 pub const T_SEMI = 56
 /** An interpolation's own brace, on the stack of open brackets only. **/
 const OPEN_PART = -1

@@ -83,11 +83,11 @@ func trait_list = (int owner, int trait_, out int) {
 	var i = 0
 	while i < d_trait_count.at(decl); i += 1 {
 		const tok = trait_toks.at(from + i)
-		if value_of(tok) == d_name.at(trait_) {
+		if trait_at(decl, tok) == trait_ {
 			const was_cx = cx
 			const was_p = p
 			cx = type_context(owner)
-			p = tok + 1
+			p = if kind_of(tok + 1) == T_PATH -> tok + 3 else -> tok + 1
 			const list = parse_type_args()
 			cx = was_cx
 			p = was_p
@@ -177,6 +177,10 @@ func read_parameter = (int made, int end, int owner) {
 		p += 1
 	}
 	const at = p
+	if kind_of(p) == T_NAME && value_of(p) == K_type && kind_of(p + 1) == T_NAME && (d_flags.at(fi_decl.at(made)) & DF_TYPES) != 0 {
+		p += 2
+		return
+	}
 	var type_ = TY_NONE
 	var value = -1
 	if kind_of(p) == T_NAME && (kind_of(p + 1) == T_SET || kind_of(p + 1) == T_COLON || kind_of(p + 1) == T_COMMA || p + 1 == end) {
@@ -263,13 +267,20 @@ pub func find_method = (int type_, int name, out int) {
 		return own
 	}
 	const from = d_traits.at(decl)
+	const is_trait_ = d_kind.at(decl) == D_TRAIT
 	var i = 0
 	while i < d_trait_count.at(decl); i += 1 {
-		const trait_ = find_name(d_file.at(decl), value_of(trait_toks.at(from + i)))
+		const trait_ = trait_at(decl, trait_toks.at(from + i))
 		if trait_ != 0 {
 			const given = find_in(TYPE_SCOPE + trait_, name)
-			if given != 0 && has_body(given) {
+			if given != 0 && (has_body(given) || is_trait_) {
 				return given
+			}
+			if d_trait_count.at(trait_) > 0 {
+				const above = find_method(type_of(TK_STRUCT, trait_, 0), name)
+				if above != 0 && (has_body(above) || is_trait_) {
+					return above
+				}
 			}
 		}
 	}

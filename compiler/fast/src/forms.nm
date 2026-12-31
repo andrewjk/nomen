@@ -1,0 +1,327 @@
+import System
+
+// Forms that become simpler ones: ranges as values, taking things apart, `[ .. base, x = 1 ]`, and structs
+// without a name.
+
+/** A call of a library function. **/
+func library_call = (int tok, string name, int first, out int) {
+	const callee = node(N_NAME, tok, name_of(name), NS_SYSTEM, 0)
+	return node(N_CALL, tok, callee, first, 0)
+}
+
+func arg_node = (int value, out int) => node(N_ARG, n_tok.at(value), value, 0, 0)
+
+/** `a..b` as an array. **/
+func check_range = (int n, out int) {
+	const first = arg_node(n_a.at(n))
+	n_next.set(first, arg_node(n_b.at(n)))
+	return check(library_call(n_tok.at(n), "fast_range", first), 0)
+}
+
+func is_same_kind = (int a, int b, out bool) {
+	if a == b || a == 0 || b == 0 || a == TY_NULL || b == TY_NULL || a == TY_NEVER || b == TY_NEVER || a == TY_EMPTY || b == TY_EMPTY {
+		return true
+	}
+	const x = not_null(a)
+	const y = not_null(b)
+	if x == y || (is_number(x) && is_number(y)) || (is_text(x) && is_text(y)) {
+		return true
+	}
+	return (is_box(x) && arg_of(x, 0) == y) || (is_box(y) && arg_of(y, 0) == x) || (ty_kind.at(x) == TK_FUNC && ty_kind.at(y) == TK_FUNC)
+}
+
+/** Whether the values from `first` on, which are checked, are of kinds that can't share an array. **/
+func is_mixed = (int first, out bool) {
+	const one = if first >= 0 -> n_type.at(n_a.at(first)) else -> 0
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		if !is_same_kind(one, n_type.at(n_a.at(i))) {
+			return true
+		}
+	}
+	return false
+}
+
+/** The tuple that values from `first` on make. **/
+func tuple_of = (int first, out int) {
+	const base = fill_stack.length
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		const has = n_type.at(n_a.at(i))
+		fill_stack.push(if has == TY_TEXT -> TY_STRING else -> has)
+	}
+	return type_of(TK_TUPLE, 0, list_of(ref fill_stack, fill_stack.length - base))
+}
+
+/** `a + b` for two tuples: their parts, one after the other. **/
+func join_tuples = (int n, int left, int right, out int) {
+	const first = parts_of(left)
+	const more = parts_of(right)
+	if first < 0 {
+		return right
+	}
+	var last = first
+	while n_next.at(last) >= 0 {
+		last = n_next.at(last)
+	}
+	n_next.set(last, more)
+	const made = node(N_ARRAY, n_tok.at(n), first, 0, 0)
+	return check_tuple(made, tuple_of(first))
+}
+
+/** A tuple's parts, as arguments. **/
+func parts_of = (int n, out int) {
+	var first = -1
+	var last = -1
+	const type_ = n_type.at(n)
+	const count = ty_count.at(type_)
+	var i = 0
+	const is_made = n_kind.at(n) == N_CALL && n_x.at(n) == C_MAKE
+	if !is_made && n_kind.at(n) != N_NAME && n_kind.at(n) != N_FIELD {
+		error_node(n, "Give this a name first, to add to it")
+		return -1
+	}
+	while i < count; i += 1 {
+		var part = 0
+		if is_made {
+			part = args.at(n_b.at(n) + i)
+		} else {
+			part = node(N_FIELD, n_tok.at(n), n, f_name.at(ty_first.at(type_) + i), 0)
+			n_d.set(part, ty_first.at(type_) + i)
+			n_type.set(part, f_type.at(ty_first.at(type_) + i))
+		}
+		const arg = arg_node(part)
+		if last < 0 {
+			first = arg
+		} else {
+			n_next.set(last, arg)
+		}
+		last = arg
+	}
+	return first
+}
+
+/** `var [a, b] = x` for an array or a struct: a variable for each, from one for what they are in. **/
+func unpack_by_parts = (int n, int value) {
+	const tok = n_tok.at(n)
+	const type_ = n_type.at(value)
+	const names = n_a.at(n)
+	var first = -1
+	var last = -1
+	var holder = -1
+	if n_kind.at(value) == N_NAME && n_x.at(value) == R_LOCAL {
+		holder = n_d.at(value)
+	} else {
+		first = node(N_DECL, tok, value, 0, 0)
+		n_x.set(first, if is_new(value) -> K_var else -> K_const)
+		n_type.set(first, type_)
+		holder = add_local(0, type_, K_var, LF_MEMORY)
+		n_d.set(first, holder)
+		last = first
+	}
+	var at = 0
+	var name = names
+	while name >= 0 {
+		const next = n_next.at(name)
+		var part = 0
+		if is_array(type_) || ty_kind.at(type_) == TK_VIEW {
+			part = method_call(tok, local_node(tok, holder), K_at, arg_node(known_int(tok, at)))
+		} else {
+			part = node(N_FIELD, n_tok.at(name), local_node(tok, holder), if n_b.at(name) > 0 -> n_b.at(name) else -> n_a.at(name), 0)
+			if n_x.at(name) == 1 || (first >= 0 && is_new(value)) {
+				part = node(N_MV, tok, part, 0, 0)
+			}
+		}
+		at += 1
+		if n_a.at(name) != K_underscore {
+			const made = node(N_DECL, n_tok.at(name), part, n_a.at(name), 0)
+			n_x.set(made, if n_x.at(name) == 1 -> K_mv else -> K_var)
+			check_statement(made)
+			if last < 0 {
+				first = made
+			} else {
+				n_next.set(last, made)
+			}
+			last = made
+		}
+		name = next
+	}
+	n_kind.set(n, N_BLOCK)
+	n_a.set(n, first)
+	n_x.set(n, 1)
+}
+
+/** `[ .. base, x = 1 ]`: the base, and then some fields again. **/
+func check_spread = (int n, int base, int type_, out int) {
+	n_b.set(n, coerce(base, type_))
+	lay_out(type_)
+	var arg = n_a.at(n)
+	while arg >= 0; arg = n_next.at(arg) {
+		const field = find_field(type_, n_b.at(arg))
+		if field == 0 {
+			error_node(arg, "\{type_text(type_)} has no field '\{name_text(n_b.at(arg))}'")
+			continue
+		}
+		n_d.set(arg, field)
+		n_a.set(arg, check_as(n_a.at(arg), f_type.at(field)))
+	}
+	n_kind.set(n, N_SPREAD)
+	return set_type(n, type_)
+}
+
+/** Structs without a name: their declarations. **/
+var anon_decls = Vec()
+
+/** `[ name = "a", age = 5 ]`, of a type that is only known by its fields. **/
+func check_nameless = (int n, out int) {
+	var count = 0
+	var arg = n_a.at(n)
+	while arg >= 0; arg = n_next.at(arg) {
+		const value = check(n_a.at(arg), 0)
+		n_a.set(arg, value)
+		if n_type.at(value) == 0 {
+			return n
+		}
+		count += 1
+	}
+	var found_ = 0
+	var i = 0
+	while i < anon_decls.length && found_ == 0; i += 1 {
+		const decl = anon_decls.at(i)
+		if d_count.at(decl) == count && fits_nameless(n_a.at(n), decl) {
+			found_ = decl
+		}
+	}
+	if found_ == 0 {
+		found_ = add_decl(D_STRUCT, name_of("struct"), cx_file.at(cx), n_tok.at(n), 0, 0)
+		d_first.set(found_, fd_name.length)
+		d_count.set(found_, count)
+		arg = n_a.at(n)
+		while arg >= 0; arg = n_next.at(arg) {
+			const has = n_type.at(n_a.at(arg))
+			fd_name.push(n_b.at(arg))
+			fd_type.push(toks.length)
+			fd_value.push(-1)
+			fd_flags.push(0)
+			toks.push(T_TYPE | ((if has == TY_TEXT -> TY_STRING else -> has) << 6))
+			tok_pos.push(tok_pos.at(n_tok.at(n)))
+		}
+		toks.push(T_EOF)
+		tok_pos.push(0)
+		anon_decls.push(found_)
+	}
+	return check_make(n, declared_type(found_, 0), n_a.at(n))
+}
+
+func fits_nameless = (int first, int decl, out bool) {
+	const type_ = declared_type(decl, 0)
+	lay_out(type_)
+	var arg = first
+	while arg >= 0; arg = n_next.at(arg) {
+		const field = find_field(type_, n_b.at(arg))
+		const has = n_type.at(n_a.at(arg))
+		if field == 0 || f_type.at(field) != (if has == TY_TEXT -> TY_STRING else -> has) {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- Methods that enums get from their traits
+
+/** Read declarations that aren't in a file, as if they were in `file`. Gives the first token. **/
+func add_source = (string source, int file, out int) {
+	const from = text.length
+	text.push_text(source)
+	text.push(10)
+	text.push(0)
+	refresh_text()
+	const ns = file_ns.at(file)
+	file_starts.push(from)
+	file_paths.push(file_paths.at_or_panic(file).copy())
+	file_ns.push(ns)
+	file_first.push(toks.length)
+	file_imports.push(file_imports.at(file))
+	file_import_count.push(file_import_count.at(file))
+	const first = toks.length
+	lex(from)
+	return first
+}
+
+var derived_to = 1
+
+pub func derive_enums = () {
+	const end = d_kind.length
+	while derived_to < end; derived_to += 1 {
+		const decl = derived_to
+		if d_kind.at(decl) != D_ENUM || d_trait_count.at(decl) == 0 || d_param_count.at(decl) > 0 {
+			continue
+		}
+		const type_ = declared_type(decl, 0)
+		const name = name_text(d_name.at(decl)).copy()
+		if has_trait(type_, "Stringable") && find_in(TYPE_SCOPE + decl, K_to_string) == 0 {
+			lay_out(type_)
+			var made = StringBuilder()
+			made.append("func to_string = (self, out string) {\nreturn match self {\n")
+			var i = ty_first.at(type_)
+			while i < ty_first.at(type_) + ty_count.at(type_); i += 1 {
+				made.append("case .\{name_text(c_name.at(i))}")
+				put_names(i, ref made)
+				made.append(" -> \"\{name}.\{name_text(c_name.at(i))}")
+				var k = 0
+				while k < c_count.at(i); k += 1 {
+					const field = f_name.at(c_first.at(i) + k)
+					made.append(if k == 0 -> "(" else -> ", ")
+					if field > 0 {
+						made.append("\{name_text(field)}=")
+					}
+					made.append("\\")
+					made.append("{a\{k}}")
+				}
+				made.append(if c_count.at(i) > 0 -> ")\"\n" else -> "\"\n")
+			}
+			made.append("}\n}\n")
+			add_method(made.to_string(), decl)
+		}
+		if has_trait(type_, "Hashable") && find_in(TYPE_SCOPE + decl, name_of("hash")) == 0 {
+			lay_out(type_)
+			var made = StringBuilder()
+			made.append("func hash = (self, out uint) {\nreturn match self {\n")
+			var i = ty_first.at(type_)
+			while i < ty_first.at(type_) + ty_count.at(type_); i += 1 {
+				made.append("case .\{name_text(c_name.at(i))}")
+				put_names(i, ref made)
+				made.append(" -> ")
+				var k = 0
+				while k < c_count.at(i); k += 1 {
+					made.append("(")
+				}
+				made.append("(\{c_value.at(i)} as uint)")
+				k = 0
+				while k < c_count.at(i); k += 1 {
+					made.append(" * 31 + a\{k}.hash())")
+				}
+				made.append("\n")
+			}
+			made.append("}\n}\n")
+			add_method(made.to_string(), decl)
+		}
+	}
+}
+
+/** `(a0, a1)` for a case with fields. **/
+func put_names = (int i, ref StringBuilder made) {
+	var k = 0
+	while k < c_count.at(i); k += 1 {
+		made.append(if k == 0 -> "(" else -> ", ")
+		made.append("a\{k}")
+	}
+	if k > 0 {
+		made.append(")")
+	}
+}
+
+func add_method = (string source, int decl) {
+	const from = add_source(source, d_file.at(decl))
+	scan_members(from, toks.length - 1, decl, d_file.at(decl), true)
+}
