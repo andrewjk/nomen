@@ -2671,7 +2671,7 @@ pub func retype_value_in_node = (int node, func(string, out int) resolver) {
 	}
 	const any_node = mixed.node(node)
 	if (node_pool.at(node).node_type as int) == N_value {
-		const t = resolver(strs.text(mixed.text_place(any_value(any_node))))
+		const t = resolver(strs.text(mixed.text_place(any_value(any_node))).copy())
 		if t != 0 {
 			object_set(any_node, N_type, mixed.object(t, REC_TYPE))
 		}

@@ -242,7 +242,7 @@ pub func pure_instruction = (string t, func(string, out bool) ok, out bool) {
 	const mem = regexes.exec(MEM_OP_RE, t)
 	const lent_mem = LentStrs(id = mem)
 	if mem != 0 {
-		if !ok(strs.at(mem, 1)) {
+		if !ok(strs.at(mem, 1).copy()) {
 			return false
 		}
 		const parts_ = pure_instruction__map(strs.take_places(text_split(
@@ -252,7 +252,7 @@ pub func pure_instruction = (string t, func(string, out bool) ok, out bool) {
 		if !regexes.test(
 			regex(215, "^x\\d+$", ""),
 			strs.text(parts_.at_or(0, 0)),
-		) || !ok(strs.text(parts_.at_or(0, 0))) {
+		) || !ok(strs.text(parts_.at_or(0, 0)).copy()) {
 			return false
 		}
 		if parts_.length == 1 {
@@ -264,7 +264,7 @@ pub func pure_instruction = (string t, func(string, out bool) ok, out bool) {
 		) {
 			return true
 		}
-		if !ok(strs.text(parts_.at_or(1, 0))) {
+		if !ok(strs.text(parts_.at_or(1, 0)).copy()) {
 			return false
 		}
 		if parts_.length == 2 {
@@ -322,14 +322,14 @@ pub func branch_of = (string t, func(string, out bool) ok, out int) {
 		return make_label_cond_rec_label_cond(label = strs.place_at(m, 2), cond = true)
 	}
 	m = strs.renew(m, regexes.exec(regex(763, "^cbn?z ([xw]\\d+), ([A-Za-z_.$][\\w.$]*)$", ""), t))
-	if m != 0 && ok(strs.at(m, 1)) {
+	if m != 0 && ok(strs.at(m, 1).copy()) {
 		return make_label_cond_rec_label_cond(label = strs.place_at(m, 2), cond = true)
 	}
 	m = strs.renew(
 		m,
 		regexes.exec(regex(764, "^tbn?z ([xw]\\d+), #\\d+, ([A-Za-z_.$][\\w.$]*)$", ""), t),
 	)
-	if m != 0 && ok(strs.at(m, 1)) {
+	if m != 0 && ok(strs.at(m, 1).copy()) {
 		return make_label_cond_rec_label_cond(label = strs.place_at(m, 2), cond = true)
 	}
 	return 0

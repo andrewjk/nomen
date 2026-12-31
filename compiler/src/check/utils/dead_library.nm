@@ -786,7 +786,7 @@ pub func returns_value__dead_library = (int statements, out bool) {
 
 pub func add_type_names = (int type_, func(string) add_) {
 	if has_name(type_pool.at(type_).name) {
-		add_(strs.text(type_pool.at(type_).name))
+		add_(strs.text(type_pool.at(type_).name).copy())
 	}
 	const int list = type_pool.at(type_).type_args
 	var i = 0
@@ -953,7 +953,7 @@ pub func add_raw_names = (string text, func(string) add_) {
 	var i = 0
 	while i < ints.length(list); i += 1 {
 		const m = ints.at(list, i)
-		add_(strs.at(m, 0))
+		add_(strs.at(m, 0).copy())
 		// An overload's parameter types follow a double underscore.
 		const ident = regexes.replace(regex(46, "^_+", ""), strs.at(m, 0), "")
 		const dbl = ident.index_of("__")

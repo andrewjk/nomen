@@ -130,6 +130,9 @@ export function leaves(arg) {
 	return parts.flatMap(leaves);
 }
 
+/** Where a declaration starts. */
+const CHUNKS = /^(?=(?:pub )?(?:mv )?(?:func|struct|class|var|const) |\t(?:pub )?func )/m;
+
 export function add_copies(made) {
 	const globals = new Map(); // name -> { type }
 	const funcs = new Map(); // name, or Type.name -> { params, writes, calls, unknown }
@@ -144,9 +147,7 @@ export function add_copies(made) {
 	}
 	for (const text of made.values()) {
 		let type;
-		for (const chunk of text.split(
-			/^(?=(?:pub )?(?:mv )?(?:func|struct|class|var|const) |\t(?:pub )?func )/m,
-		)) {
+		for (const chunk of text.split(CHUNKS)) {
 			const holder = /^(?:pub )?(?:mv )?(?:struct|class) (\w+)/.exec(chunk);
 			if (holder) type = holder[1];
 			const head = /^(\t?)(?:pub )?func (\w+)(?:<[^>]*>)? = \(/.exec(chunk);
@@ -160,13 +161,19 @@ export function add_copies(made) {
 				writes: new Set(),
 				calls: new Set(),
 				unknown: false,
+				/** For each function it is given: which of the arguments of that are strings. */
+				given: new Map(),
 			};
 			for (const p of params) {
 				if (/^ref out string$/.test(p)) lent.add(name);
 				if (/^(ref )?out /.test(p) || !p) continue;
 				if (p.startsWith("ref self")) func.changes_self = true;
 				if (/^(ref |mv )?self/.test(p)) continue;
-				if (p.startsWith("func ")) func.unknown = true;
+				const given = /^func ?\((.*)\) (\w+)$/.exec(p);
+				if (given) {
+					func.unknown = true;
+					func.given.set(given[2], split(given[1]).map((x) => /^\s*string\b/.test(x)));
+				}
 				func.params.push({
 					name: /(\w+)$/.exec(p.split(" = ")[0])?.[1],
 					is_string: p.startsWith("string "),
@@ -214,7 +221,17 @@ export function add_copies(made) {
 	}
 	let count = 0;
 	for (const [module, text] of made) {
-		const done = each_call(text, (callee, args) => {
+		let from;
+		const copy_strings = (callee, args) => {
+			// (A function that is given can change anything.)
+			const strings = from?.given.get(callee);
+			if (strings)
+				return args.map((arg, i) => {
+					const value = arg.trimStart();
+					if (!strings[i] || !leaves(value).some((x) => borrowed_from(x, globals, lent))) return arg;
+					count++;
+					return `${arg}.copy()`;
+				});
 			const { func, changes } = target(callee);
 			if (!func) return args;
 			return args.map((arg, i) => {
@@ -226,7 +243,12 @@ export function add_copies(made) {
 				count++;
 				return `${space}${label}${value}.copy()`;
 			});
-		});
+		};
+		let done = "";
+		for (const chunk of text.split(CHUNKS)) {
+			from = funcs.get(/^(?:pub )?func (\w+)(?:<[^>]*>)? = \(/.exec(chunk)?.[1]);
+			done += each_call(chunk, copy_strings);
+		}
 		made.set(module, done);
 	}
 	return count;
