@@ -45,7 +45,14 @@ func compile_global = (int decl) {
 	const field = d_first.at(decl)
 	cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
 	p = fd_value.at(field)
-	const value = check_as(parse_expression(), g_type.at(decl))
+	var parsed = -1
+	if fd_value.at(field) < 0 {
+		p = g_value.at(decl)
+		parsed = node(N_ZEROS, p, parse_expression(), 0, 0)
+	} else {
+		parsed = parse_expression()
+	}
+	const value = check_as(parsed, g_type.at(decl))
 	const inst = push_inst(0, decl, G_GLOBAL)
 	g_inst.fill_to(d_kind.length)
 	g_inst.set(decl, inst)

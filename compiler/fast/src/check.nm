@@ -1024,11 +1024,11 @@ func check_pattern = (int n, int type_) {
 
 func is_constant = (int decl, out bool) => decl != 0 && d_kind.at(decl) == D_GLOBAL
 
-/** Inside another pattern, a bare name is a new variable unless it is a constant. **/
+/** Inside another pattern, a bare name is a new variable. **/
 func check_inner_pattern = (int n, int type_) {
 	if n_kind.at(n) == N_P_VALUE {
 		const value = n_a.at(n)
-		if n_kind.at(value) == N_NAME && n_b.at(value) == -1 && !is_constant(find_name(cx_file.at(cx), n_a.at(value))) {
+		if n_kind.at(value) == N_NAME && n_b.at(value) == -1 {
 			n_x.set(n, 1)
 			n_type.set(n, type_)
 			n_d.set(n, add_local(n_a.at(value), type_, K_const, 0))
@@ -1780,8 +1780,12 @@ pub func settle_global = (int decl) {
 	g_type.set(decl, type_)
 	const value = fd_value.at(field)
 	if value < 0 {
-		// (Zeros.)
-		g_state.set(decl, 1)
+		// (Zeros: an array of a certain length has to be made.)
+		if is_array(type_) && array_size > 0 {
+			g_value.set(decl, array_size)
+		} else {
+			g_state.set(decl, 1)
+		}
 	} else {
 		const kind = kind_of(value)
 		const next = value + 1

@@ -3547,8 +3547,11 @@ func gen_decl = (int n) {
 		const slot = take_slot(size_of(type_))
 		const after = frame_top
 		put_frame(value, slot, owns(type_))
-		end_cleanups(had)
-		frame_top = after
+		if !has_view(type_) || cl_slot.length == had {
+			// (Otherwise it may show one of the values it came from.)
+			end_cleanups(had)
+			frame_top = after
+		}
 		set_home(local, H_FRAME, slot)
 		if owns(type_) && n_kind.at(value) != N_NULL || (owns(type_) && word == K_var) {
 			add_cleanup(slot, local, type_)
