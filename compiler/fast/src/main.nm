@@ -192,6 +192,10 @@ func compile = (string path) {
 	g_inst.fill_to(d_kind.length)
 	g_seen.fill_to(d_kind.length)
 	const main_ = inst_of(main_decl, 0, 0)
+	const takes = fi_count.at(main_)
+	if takes > 1 || (takes == 1 && p_type.at(fi_params.at(main_)) != system_type(K_Init, 0)) {
+		error_tok(d_tok.at(main_decl), "'main' takes nothing, or one Init")
+	}
 	need(main_)
 	need(init)
 	var i = 0

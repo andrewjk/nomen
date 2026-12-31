@@ -1021,7 +1021,12 @@ func check_spawn = (int n, int decl, int type_, int first, out int) {
 	n_b.set(n, args.length)
 	n_c.set(n, 1)
 	args.push(inner)
-	n_type.set(n, if type_ != 0 -> type_ else -> system_type(d_name.at(decl), n_type.at(inner)))
+	const own = system_type(d_name.at(decl), n_type.at(inner))
+	if type_ != 0 && type_ != own && n_type.at(inner) != 0 {
+		// (What the call gives is written where it is read as that type.)
+		error_node(n, "Expected \{type_text(type_)}, not \{type_text(own)}")
+	}
+	n_type.set(n, own)
 	return n
 }
 

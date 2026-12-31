@@ -2232,6 +2232,7 @@ func check_assign = (int n, out int) {
 	}
 	n_a.set(n, left)
 	const type_ = n_type.at(left)
+	check_is_kept(left)
 	if op != 0 {
 		check_settable(left)
 		// `a += b` is `a = a + b`, with a's place found once.
@@ -2257,6 +2258,21 @@ func check_assign = (int n, out int) {
 	}
 	check_settable(left)
 	return n
+}
+
+/** Check that what is assigned to is somewhere: the result of a call is new, unless it is `ref out`. **/
+func check_is_kept = (int n) {
+	if is_trusted() || n_type.at(n) == 0 {
+		return
+	}
+	var i = n
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	if n_kind.at(i) == N_NAME || ty_kind.at(not_null(n_type.at(i))) == TK_PTR || is_place(i) {
+		return
+	}
+	error_node(i, if n_kind.at(i) == N_CALL -> "This call gives a new value, so changing it is lost" else -> "This can't be assigned to")
 }
 
 /** Check that something may be assigned to: not a `const`, or a field that only its type may set. **/
