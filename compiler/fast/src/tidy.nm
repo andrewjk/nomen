@@ -401,6 +401,10 @@ func know_branch = (int i, int fix) {
 	if i_how.at(j) != 0 || i_n.at(j) < FIRST_V || ((compares & 0xFFE0FFFF) != 0xEB00001F && (compares & 0xFFC0001F) != 0xF100001F) {
 		return
 	}
+	if i_m.at(j) >= 0 && i_m.at(j) < FIRST_V && i_m.at(j) != 31 {
+		// (What this register holds comes and goes.)
+		return
+	}
 	const condition = word & 15
 	var k = 0
 	while k < facts.length; k += 4 {

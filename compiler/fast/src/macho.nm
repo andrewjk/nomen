@@ -2,7 +2,6 @@ import System
 
 // Writes the program as a Mach-O file, signed as the linker would.
 
-foreign func open = (string path, int32 flags, out int32)
 foreign func CC_SHA256 = (uint64 data, int length, uint64 to, out uint64)
 foreign func chmod = (string path, int32 mode, out int32)
 foreign func write = (int fd, uint64 from, int count, out int)

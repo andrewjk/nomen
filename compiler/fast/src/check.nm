@@ -1028,6 +1028,7 @@ func check_pattern = (int n, int type_) {
 				}
 			}
 		}
+		case _ {}
 	}
 }
 

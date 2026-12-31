@@ -597,6 +597,7 @@ func parse_word = (out int) {
 		case K_async {
 			return parse_async()
 		}
+		case _ {}
 	}
 	if name <= K_LAST && name != K_self && name != K_error && !(name == K_swap || name == K_out || name == K_view || name == K_foreign || name == K_unsafe || name == K_as) {
 		error_tok(p, "Expected a value")
@@ -1243,6 +1244,7 @@ func parse_statement = (out int) {
 				return parse_with()
 			}
 		}
+		case _ {}
 	}
 	return parse_expression()
 }
