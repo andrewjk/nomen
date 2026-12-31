@@ -76,6 +76,7 @@ pub func start_code = () {
 	calls.cut(0)
 	cold.cut(0)
 	spots.cut(0)
+	slot_list.cut(0)
 	fix_at.cut(0)
 	fix_label.cut(0)
 	lab_pos.cut(0)
@@ -681,14 +682,27 @@ func take_in = (int reg, int spare, out int) {
 	return r
 }
 
-/** Give everything its register, and write the function: gives where it starts. **/
-pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
+func clean_up = () {
 	tidy_code()
 	drop_unused()
 	if thread_jumps() {
 		drop_unused()
 	}
+}
+
+/** Give everything its register, and write the function: gives where it starts. **/
+pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
+	clean_up()
+	if lift_slots(frame_size) {
+		clean_up()
+	}
+	if lift_refs() {
+		clean_up()
+	}
 	give_early(exit)
+	if narrow_code() {
+		clean_up()
+	}
 	lift_loops()
 	scan_code(exit)
 	join_moves()

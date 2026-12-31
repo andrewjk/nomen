@@ -291,6 +291,10 @@ pub func main = (Init init) {
 			case "--times" {
 				times = true
 			}
+			case "--fewer" {
+				i += 1
+				debug_limit = parse_int(init.argv.at_or_panic(i))
+			}
 			case "--names" {
 				shows_names = true
 			}

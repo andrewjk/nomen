@@ -32,7 +32,8 @@ const HD_HAS_CALLS = 13
 /** For a small function: the registers for its arguments (nine), then for its results (two). For others: how many
  instructions take the arguments. **/
 const HD_ARGS = 14
-const HD_SIZE = 15
+const HD_SLOTS = 15
+const HD_SIZE = 16
 
 /** How far each function is: 0 for unknown. **/
 var ir_state = Vec()
@@ -113,6 +114,7 @@ func save_code = (ref Pool pool, int inst) {
 	pool.head.push(frame_most)
 	pool.head.push(if fn_calls -> 1 else -> 0)
 	pool.head.push(fn_entry)
+	pool.head.push(slot_list.length)
 	var i = 0
 	while i < count; i += 1 {
 		pool.ins.push(i_word.at(i))
@@ -154,6 +156,10 @@ func save_code = (ref Pool pool, int inst) {
 	i = 0
 	while i < spots.length; i += 1 {
 		pool.rest.push(spots.at(i))
+	}
+	i = 0
+	while i < slot_list.length; i += 1 {
+		pool.rest.push(slot_list.at(i))
 	}
 	call_at.cut(first_call)
 	call_to.cut(first_call)
@@ -256,7 +262,7 @@ func keep = (int inst) {
 	set_state(inst, IR_KEPT)
 	ir_at.set(inst, kept.head.length)
 	save_code(ref kept, inst)
-	kept.head.set(kept.head.length - 1, base)
+	kept.head.set(kept.head.length - 2, base)
 }
 
 func cut_last = () {
@@ -584,6 +590,10 @@ func weave = (int h, out int) {
 	fn_entry = new_at.at(pending.head.at(h + HD_ARGS))
 	fn_result = fi_result.at(inst)
 	fn_lends = fi_lends.at(inst) != 0
+	i = 0
+	while i < pending.head.at(h + HD_SLOTS); i += 1 {
+		slot_list.push(pending.rest.at(spots_end + i))
+	}
 	pending.ins.cut(from)
 	pending.rest.cut(pending.head.at(h + HD_REST))
 	pending.head.cut(h)
@@ -606,6 +616,7 @@ func close_function = (int inst) {
 
 pub func write_function = (int inst) {
 	write_cold()
+	written_inst = inst
 	fi_code.set(inst, finish_code(fn_exit, frame_most, fn_calls))
 	if state_of(inst) != IR_KEPT {
 		set_state(inst, IR_DONE)
@@ -622,7 +633,7 @@ pub func settle_pending = (int base) {
 			continue
 		}
 		const count = pending.head.at(h + HD_SPOTS)
-		const from = pending.rest.length - count * 3
+		const from = pending.rest.length - pending.head.at(h + HD_SLOTS) - count * 3
 		var i = 0
 		while i < count; i += 1 {
 			const inst = pending.rest.at(from + i * 3 + 2)

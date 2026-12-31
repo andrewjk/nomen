@@ -1,0 +1,371 @@
+// A value in the frame whose address nothing takes is as good as a register: here it becomes one. Most of these are
+// there because a function that was put in here took their address.
+
+/** Every place in the frame that was handed out: where it starts, and its size. **/
+pub var slot_list = Vec()
+
+/** For each eight bytes of the frame: 1 if they belong with the next eight. **/
+var w_joined = Vec()
+/** 1 if they have to stay in the frame. **/
+var w_stays = Vec()
+/** How often they are loaded and stored, as a float where above the first 32 bits. **/
+var w_count = Vec()
+/** The register they are now. **/
+var w_reg = Vec()
+
+pub var debug_limit = 1 << 40
+pub var debug_count = 0
+const MOST_FRAME = 4096
+
+/** Everything that belongs with what is at `off` has to stay. **/
+func stay_all = (int off) {
+	var w = off / 8
+	if w < 0 || w >= w_stays.length {
+		return
+	}
+	while w > 0 && w_joined.at(w - 1) != 0; w -= 1 {}
+	w_stays.set(w, 1)
+	while w_joined.at(w) != 0 && w + 1 < w_stays.length {
+		w += 1
+		w_stays.set(w, 1)
+	}
+}
+
+/** Whether two places in the frame are parts of the same thing. **/
+func belongs_with = (int one, int other, out bool) {
+	const from = (if one < other -> one else -> other) / 8
+	const to = (if one < other -> other else -> one) / 8
+	var w = from
+	while w < to; w += 1 {
+		if w < 0 || w >= w_joined.length || w_joined.at(w) == 0 {
+			return w < 0 || w >= w_joined.length
+		}
+	}
+	return true
+}
+
+/** Where in the frame a load or store of eight bytes goes, or -1. **/
+inline func plain_slot = (int word, out int) => if (word & 0xFB800000) == 0xF9000000 -> ((word >> 10) & 4095) * 8 else -> -1
+
+func find_slots = (int size, out bool) {
+	w_joined.cut(0)
+	w_joined.fill_to(size / 8 + 1)
+	w_stays.cut(0)
+	w_stays.fill_to(size / 8 + 1)
+	w_count.cut(0)
+	w_count.fill_to(size / 8 + 1)
+	var k = 0
+	while k < slot_list.length; k += 2 {
+		var w = slot_list.at(k) / 8
+		const last = (slot_list.at(k) + slot_list.at(k + 1) - 1) / 8
+		while w < last; w += 1 {
+			if w >= 0 && w < w_joined.length {
+				w_joined.set(w, 1)
+			}
+		}
+	}
+	var i = 0
+	while i < i_word.length; i += 1 {
+		const how = i_how.at(i)
+		if i_n.at(i) != SP || (how & (IS_GONE | IS_MOVE | IS_NUMBER | IS_END)) != 0 {
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		if ((word >> 25) & 5) == 4 {
+			if (word & 0x3B000000) != 0x39000000 || i_m.at(i) >= 0 {
+				return false
+			}
+			const off = plain_slot(word)
+			if off >= 0 && (how & IS_PAIR) == 0 {
+				const w = off / 8
+				if w >= w_count.length {
+					return false
+				}
+				if (word & 0x00400000) != 0 && w_count.at(w) == 0 {
+					// (Nothing was put there yet, as far as can be seen.)
+					w_stays.set(w, 1)
+				}
+				w_count.set(w, w_count.at(w) + (if (word & 0x04000000) != 0 -> (1 << 32) + 1 else -> 1))
+				continue
+			}
+			const shift = size_shift(word)
+			const at = ((word >> 10) & 4095) << shift
+			if at / 8 >= w_stays.length {
+				return false
+			}
+			w_stays.set(at / 8, 1)
+			if shift == 4 {
+				if at / 8 + 1 >= w_stays.length {
+					return false
+				}
+				w_stays.set(at / 8 + 1, 1)
+			}
+			continue
+		}
+		if (word & 0xFFC00000) == 0x91000000 {
+			stay_all((word >> 10) & 4095)
+			continue
+		}
+		if (word & 0xFFE0FFFF) == 0x8B206000 || (word & 0x1F000000) == 0x11000000 {
+			return false
+		}
+	}
+	return true
+}
+
+/** Put what is only loaded and stored in registers: gives whether there was any. **/
+func lift_slots = (int size, out bool) {
+	debug_count += 1
+	w_joined.cut(0)
+	if size == 0 || size > MOST_FRAME || !find_slots(size) || debug_count > debug_limit {
+		return false
+	}
+	w_reg.cut(0)
+	var any = false
+	var w = 0
+	while w < w_count.length; w += 1 {
+		const count = w_count.at(w)
+		if count == 0 || w_stays.at(w) != 0 {
+			w_reg.push(-1)
+			continue
+		}
+		const floats = count >> 32
+		w_reg.push(new_reg(floats * 2 > (count & 0xFFFFFFFF)))
+		any = true
+	}
+	if !any {
+		return false
+	}
+	var i = 0
+	while i < i_word.length; i += 1 {
+		if i_n.at(i) != SP || (i_how.at(i) & (IS_GONE | IS_MOVE | IS_NUMBER | IS_END)) != 0 {
+			continue
+		}
+		const off = plain_slot(i_word.at(i) & 0xFFFFFFFF)
+		if off < 0 || w_reg.at(off / 8) < 0 {
+			continue
+		}
+		const reg = w_reg.at(off / 8)
+		const d = i_d.at(i)
+		if (i_word.at(i) & 0x00400000) != 0 {
+			i_n.set(i, reg)
+		} else {
+			i_d.set(i, reg)
+			i_n.set(i, d)
+			if d == ZR && !is_float_reg(reg) {
+				i_n.set(i, -1)
+				i_word.set(i, 0)
+				i_more.set(i, 0)
+				i_how.set(i, D_DEF | IS_NUMBER)
+				continue
+			}
+		}
+		i_word.set(i, 0)
+		i_how.set(i, D_DEF | IS_MOVE)
+	}
+	return true
+}
+
+// ---- Numbers that a function is given with `ref`
+//
+// Nothing else can use such a number while the function has it. So it can be in a register: it is loaded at the start,
+// stored at the end, and stored and loaded again around a call that it is given to. That is done if there is a loop
+// that works on it and doesn't give it away.
+
+/** The function that is being written. **/
+pub var written_inst = 0
+
+/** Where to add what: an instruction, and the one it goes before. **/
+var ad_at = Vec()
+
+/** Whether a global variable is given with `ref` somewhere: what is called could then look at it by its name. **/
+var globals_given = -1
+
+func gives_globals = (out bool) {
+	if globals_given >= 0 {
+		return globals_given == 1
+	}
+	var is_global = Vec()
+	is_global.fill_to(name_start.length)
+	var d = 1
+	while d < d_kind.length; d += 1 {
+		if d_kind.at(d) == D_GLOBAL && d_parent.at(d) == 0 && (d_flags.at(d) & DF_CONST) == 0 {
+			is_global.set(d_name.at(d), 1)
+		}
+	}
+	globals_given = 0
+	var i = 0
+	while i + 1 < toks.length; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == K_ref && kind_of(i + 1) == T_NAME && is_global.at(value_of(i + 1)) != 0 {
+			globals_given = 1
+		}
+	}
+	return globals_given == 1
+}
+
+func add_before = (int place, int word, int how, int d, int n) {
+	put_ins(word, how, d, n, -1)
+	ad_at.push(i_word.length - 1)
+	ad_at.push(place)
+}
+
+/** Put numbers given with `ref` in registers: gives whether there was any. **/
+func lift_refs = (out bool) {
+	const inst = written_inst
+	if inst == 0 || fi_decl.at(inst) == 0 {
+		return false
+	}
+	var any = false
+	ad_at.cut(0)
+	const params = fi_params.at(inst)
+	const count = i_word.length
+	var k = 0
+	while k < fi_count.at(inst) && k < 8; k += 1 {
+		const type_ = p_type.at(params + k)
+		if p_how.at(params + k) == BY_REF && (type_ == TY_INT || type_ == TY_UINT || type_ == TY_FLOAT) && lift_ref(k, count) {
+			any = true
+		}
+	}
+	if !any {
+		return false
+	}
+	before_at.cut(0)
+	before_at.fill_to(i_word.length + 1)
+	after_at.cut(0)
+	after_at.fill_to(i_word.length + 1)
+	up_next.cut(0)
+	up_next.fill_to(i_word.length + 1)
+	is_up.cut(0)
+	is_up.fill_to(i_word.length + 1)
+	up_same.cut(0)
+	up_same.fill_to(v_float.length)
+	lp_end.cut(0)
+	lp_end.fill_to(i_word.length + 1)
+	k = 0
+	while k < ad_at.length; k += 2 {
+		const made = ad_at.at(k)
+		const place = ad_at.at(k + 1)
+		is_up.set(made, 1)
+		up_next.set(made, before_at.at(place))
+		before_at.set(place, made + 1)
+	}
+	put_in_order()
+	up_skip.cut(0)
+	return true
+}
+
+func lift_ref = (int k, int count, out bool) {
+	// Its address is moved from where it is given, and stays there.
+	var from = 0
+	while from < count && ((i_how.at(from) & IS_MOVE) == 0 || i_n.at(from) != k); from += 1 {
+		if (i_how.at(from) & (IS_CALL | IS_BRANCH | IS_END)) != 0 {
+			return false
+		}
+	}
+	if from >= count {
+		return false
+	}
+	const v = i_d.at(from)
+	if v < FIRST_V || v_defs.at(v - FIRST_V) != 1 || goes_here.at(from + 1) != 0 || (i_how.at(count - 1) & IS_END) == 0 {
+		return false
+	}
+	var in_loops = 0
+	var stores = 0
+	var floats = 0
+	var all = 0
+	var loop_to = 0
+	var is_given = false
+	var i = from + 1
+	while i < count; i += 1 {
+		const how = i_how.at(i)
+		if goes_here.at(i) > loop_to && goes_here.at(i) > i {
+			loop_to = goes_here.at(i)
+		}
+		if is_given && (goes_here.at(i) > 0 || (how & IS_BRANCH) != 0) {
+			return false
+		}
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		if (how & IS_CALL) != 0 {
+			if (i_word.at(i) & 0xFFFFFFFF) == 0xD63F0000 && i_n.at(i) >= 0 {
+				return false
+			}
+			if is_given && (i <= loop_to || goes_here.at(i + 1) > 0) {
+				return false
+			}
+			is_given = false
+			continue
+		}
+		if i_d.at(i) == v || i_m.at(i) == v || i_a.at(i) == v {
+			return false
+		}
+		if i_n.at(i) != v {
+			continue
+		}
+		if (how & IS_MOVE) != 0 {
+			if i_d.at(i) >= 8 {
+				return false
+			}
+			is_given = true
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		if plain_slot(word) != 0 || (how & (IS_PAIR | IS_RAW)) != 0 {
+			return false
+		}
+		all += 1
+		if (word & 0x04000000) != 0 {
+			floats += 1
+		}
+		if (word & 0x00400000) == 0 {
+			stores += 1
+		}
+		if i <= loop_to {
+			in_loops += 1
+		}
+	}
+	if in_loops == 0 || gives_globals() {
+		return false
+	}
+	const reg = new_reg(floats * 2 > all)
+	const load_ = if floats * 2 > all -> 0xFD400000 else -> 0xF9400000
+	i = from + 1
+	is_given = false
+	while i < count; i += 1 {
+		const how = i_how.at(i)
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		if (how & IS_CALL) != 0 {
+			if is_given {
+				if stores > 0 {
+					add_before(i, load_ - 0x400000, D_USE, reg, v)
+				}
+				add_before(i + 1, load_, D_DEF, reg, v)
+			}
+			is_given = false
+			continue
+		}
+		if i_n.at(i) != v {
+			continue
+		}
+		if (how & IS_MOVE) != 0 {
+			is_given = true
+			continue
+		}
+		if (i_word.at(i) & 0x00400000) != 0 {
+			i_n.set(i, reg)
+		} else {
+			i_n.set(i, i_d.at(i))
+			i_d.set(i, reg)
+		}
+		i_word.set(i, 0)
+		i_how.set(i, D_DEF | IS_MOVE)
+	}
+	add_before(from + 1, load_, D_DEF, reg, v)
+	if stores > 0 {
+		add_before(count - 1, load_ - 0x400000, D_USE, reg, v)
+	}
+	return true
+}

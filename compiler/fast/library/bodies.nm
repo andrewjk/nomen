@@ -20,7 +20,7 @@
 	return asm_match(self.data + (i * 4) as uint64, val)
 
 == Buffer match_empty
-	return self.match_u32(i, 0)
+	return asm_match(self.data + (i * 4) as uint64, 0)
 
 == Buffer first_match
 	return asm_ctz(matches) >> 3

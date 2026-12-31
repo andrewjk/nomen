@@ -1,0 +1,266 @@
+// Numbers of 32 bits are cut to size after every step. Most of that isn't needed: either the value fits already, or
+// nothing looks at its upper half.
+
+/** What is known of each register's upper half: that it is zero, and that it is all like bit 31. **/
+var v_fits = Vec()
+/** 1 if something looks at the upper half. **/
+var v_wide = Vec()
+
+const FITS_ZERO = 1
+const FITS_SIGN = 2
+
+const CUT_SIGNED = 0x93407C00
+const CUT_ZERO = 0xD3407C00
+
+func fits_of = (int reg, out int) => if reg >= FIRST_V -> v_fits.at(reg - FIRST_V) else -> (if reg == 31 -> 3 else -> 0)
+
+/** What an instruction's result is known to be. **/
+func fits_after = (int i, out int) {
+	const how = i_how.at(i)
+	const n = i_n.at(i)
+	if (how & IS_MOVE) != 0 {
+		return if n >= F0 && n < FIRST_V -> 0 else -> fits_of(n)
+	}
+	if (how & IS_NUMBER) != 0 {
+		const value = (i_more.at(i) << 32) | (i_word.at(i) & 0xFFFFFFFF)
+		return (if value >= 0 && value <= 0xFFFFFFFF -> FITS_ZERO else -> 0) | (if value >= -2147483648 && value <= 2147483647 -> FITS_SIGN else -> 0)
+	}
+	if (how & (IS_PAIR | IS_RAW | IS_CALL | D_USE)) != 0 {
+		return 0
+	}
+	const word = i_word.at(i) & 0xFFFFFFFF
+	if ((word >> 25) & 5) == 4 {
+		// A load, by its size and whether it keeps the sign.
+		if (word & 0x04000000) != 0 {
+			return 0
+		}
+		const size = word >> 30
+		const kind = (word >> 22) & 3
+		return switch {
+			case size == 3 -> 0
+			case kind == 1 -> if size == 2 -> FITS_ZERO else -> 3
+			case kind == 2 -> FITS_SIGN
+			case _ -> 0
+		}
+	}
+	if (word & 0xFF800000) == 0xD3000000 || (word & 0xFF800000) == 0x93000000 {
+		const from = (word >> 16) & 63
+		const to = (word >> 10) & 63
+		if to < from {
+			return 0
+		}
+		const width = to - from + 1
+		if (word & 0x40000000) != 0 && (word >> 31) == 1 && (word & 0xFF800000) == 0xD3000000 {
+			return if width < 32 -> 3 else -> (if width == 32 -> FITS_ZERO else -> 0)
+		}
+		return if width <= 32 -> FITS_SIGN else -> 0
+	}
+	if (word & 0xFFFF0000) == 0x92400000 {
+		const width = ((word >> 10) & 63) + 1
+		return if width < 32 -> 3 else -> (if width == 32 -> FITS_ZERO else -> fits_of(n))
+	}
+	if (word & 0xFFC0FC00) == 0xB2400000 {
+		// (One bit more.)
+		const bit = (64 - ((word >> 16) & 63)) & 63
+		return if bit < 31 -> fits_of(n) else -> (if bit == 31 -> fits_of(n) & FITS_ZERO else -> 0)
+	}
+	if (word & 0xFFFF0FE0) == 0x9A9F07E0 {
+		return 3
+	}
+	const m = i_m.at(i)
+	if m < 0 || n < 0 {
+		return 0
+	}
+	const both = fits_of(n) & fits_of(m)
+	return match word & 0xFFE0FC00 {
+		case AND -> both | (if fits_of(n) == 3 || fits_of(m) == 3 -> 3 else -> ((fits_of(n) | fits_of(m)) & FITS_ZERO))
+		case ORR, EOR -> both
+		case _ -> 0
+	}
+}
+
+func find_fits = () {
+	v_fits.cut(0)
+	var v = 0
+	while v < v_float.length; v += 1 {
+		v_fits.push(if v_float.at(v) == 0 -> 3 else -> 0)
+	}
+	var goes_on = true
+	while goes_on {
+		goes_on = false
+		var i = 0
+		while i < i_word.length; i += 1 {
+			const d = i_d.at(i) - FIRST_V
+			if d >= 0 && (i_how.at(i) & D_DEF) != 0 && v_fits.at(d) != 0 {
+				const now = v_fits.at(d) & fits_after(i)
+				if now != v_fits.at(d) {
+					v_fits.set(d, now)
+					goes_on = true
+				}
+			}
+		}
+	}
+}
+
+inline func look_wide = (int reg, out bool) {
+	if reg < FIRST_V || v_wide.at(reg - FIRST_V) != 0 {
+		return false
+	}
+	v_wide.set(reg - FIRST_V, 1)
+	return true
+}
+
+/** Note whose upper halves an instruction looks at: gives whether that is news. **/
+func look_at_uses = (int i, out bool) {
+	const how = i_how.at(i)
+	const n = i_n.at(i)
+	const m = i_m.at(i)
+	const a = i_a.at(i)
+	const d = i_d.at(i)
+	if (how & IS_NUMBER) != 0 || (how & IS_GONE) != 0 {
+		return false
+	}
+	const matters = d < FIRST_V || v_wide.at(d - FIRST_V) != 0
+	if (how & IS_MOVE) != 0 {
+		return matters && look_wide(n)
+	}
+	const word = i_word.at(i) & 0xFFFFFFFF
+	if (how & (IS_PAIR | IS_RAW | IS_CALL)) == 0 {
+		if (how & IS_BRANCH) != 0 {
+			if (word >> 31) == 0 && (word & 0x7E000000) == 0x34000000 {
+				return false
+			}
+		} else {
+			if ((word >> 25) & 5) == 4 {
+				// (A store of 32 bits or less only takes those.)
+				const at_n = look_wide(n)
+				const at_m = look_wide(m)
+				const at_d = (how & D_USE) != 0 && (word >> 30) == 3 && look_wide(d)
+				return at_n || at_m || at_d
+			}
+			if (word >> 31) == 0 && ((word >> 24) & 0x1E) != 0x1E && ((word >> 24) & 0x1E) != 0x0E {
+				return false
+			}
+			if (how & D_USE) == 0 && only_passes_on(word) {
+				if !matters {
+					return false
+				}
+			}
+			if ((word & 0xFF800000) == 0xD3000000 || (word & 0xFF800000) == 0x93000000) && ((word >> 10) & 63) < 32 && ((word >> 10) & 63) >= ((word >> 16) & 63) {
+				return false
+			}
+		}
+	}
+	const at_n = look_wide(n)
+	const at_m = look_wide(m)
+	const at_a = look_wide(a)
+	const at_d = (how & D_USE) != 0 && look_wide(d)
+	return at_n || at_m || at_a || at_d
+}
+
+/** Whether the lower half of what an instruction makes only depends on the lower halves of what it takes. **/
+func only_passes_on = (int word, out bool) {
+	if (word & 0xFFE00000) == 0x9B000000 {
+		return true
+	}
+	if (word & 0xFF800000) == 0xD3000000 {
+		return ((word >> 10) & 63) < ((word >> 16) & 63) && ((word >> 10) & 63) == ((word >> 16) & 63) - 1
+	}
+	return match word >> 24 {
+		case 0x8B, 0xCB, 0x8A, 0xAA, 0xCA -> (word & 0x00C00000) == 0
+		case 0x91, 0xD1 -> true
+		case 0x92, 0xB2, 0xD2 -> (word & 0x00800000) == 0
+		case _ -> false
+	}
+}
+
+func find_wide = () {
+	v_wide.cut(0)
+	v_wide.fill_to(v_float.length)
+	var goes_on = true
+	while goes_on {
+		goes_on = false
+		var i = i_word.length - 1
+		while i >= 0; i -= 1 {
+			if look_at_uses(i) {
+				goes_on = true
+			}
+		}
+	}
+}
+
+func make_move = (int i) {
+	i_word.set(i, 0)
+	i_how.set(i, D_DEF | IS_MOVE)
+}
+
+/** Leave out cuts that aren't needed: gives whether there were any. **/
+func narrow_code = (out bool) {
+	var has_some = false
+	var i = 0
+	while i < i_word.length && !has_some; i += 1 {
+		const word = i_word.at(i) & 0xFFFFFFFF
+		has_some = (word == CUT_SIGNED || word == CUT_ZERO) && (i_how.at(i) & (IS_NUMBER | IS_RAW)) == 0
+	}
+	if !has_some {
+		return false
+	}
+	// First what changes nothing, as the value fits.
+	find_fits()
+	i = 0
+	while i < i_word.length; i += 1 {
+		if (i_how.at(i) & (IS_NUMBER | IS_RAW | IS_PAIR | IS_GONE)) != 0 {
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		if (word == CUT_SIGNED && (fits_of(i_n.at(i)) & FITS_SIGN) != 0) || (word == CUT_ZERO && (fits_of(i_n.at(i)) & FITS_ZERO) != 0) {
+			make_move(i)
+		}
+	}
+	// Then divide and compare 32 bits only, where that comes to the same.
+	find_wide()
+	i = 0
+	while i < i_word.length; i += 1 {
+		const how = i_how.at(i)
+		if (how & (IS_NUMBER | IS_RAW | IS_PAIR | IS_GONE | IS_MOVE | IS_CALL)) != 0 {
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		const n = i_n.at(i)
+		const m = i_m.at(i)
+		if (how & IS_BRANCH) != 0 {
+			if (word & 0xFE000000) == 0xB4000000 && fits_of(i_d.at(i)) != 0 && n < 0 {
+				i_word.set(i, word & 0x7FFFFFFF)
+			}
+			continue
+		}
+		const both = if n >= 0 && m >= 0 -> fits_of(n) & fits_of(m) else -> 0
+		const d = i_d.at(i)
+		if word == SDIV && (both & FITS_SIGN) != 0 && d >= FIRST_V && v_wide.at(d - FIRST_V) == 0 {
+			i_word.set(i, 0x1AC00C00)
+		}
+		if word == UDIV && (both & FITS_ZERO) != 0 {
+			i_word.set(i, 0x1AC00800)
+		}
+		if word == 0xEB00001F && (both & FITS_SIGN) != 0 {
+			i_word.set(i, 0x6B00001F)
+		}
+		if (word & 0xFFC0001F) == 0xF100001F && n >= 0 && (fits_of(n) & FITS_SIGN) != 0 {
+			i_word.set(i, word & 0x7FFFFFFF)
+		}
+	}
+	// Last what only changes what nothing looks at.
+	find_wide()
+	i = 0
+	while i < i_word.length; i += 1 {
+		const d = i_d.at(i)
+		if d < FIRST_V || (i_how.at(i) & (IS_NUMBER | IS_RAW | IS_PAIR | IS_GONE)) != 0 {
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		if (word == CUT_SIGNED || word == CUT_ZERO) && v_wide.at(d - FIRST_V) == 0 {
+			make_move(i)
+		}
+	}
+	return true
+}

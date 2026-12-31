@@ -298,6 +298,8 @@ func tidy_code = () {
 			loads.cut(0)
 		}
 		if (how & IS_BRANCH) != 0 {
+			// (Those that went are still counted.)
+			while fix_at.at(fix) != i; fix += 1 {}
 			know_branch(i, fix)
 			fix += 1
 			continue
@@ -636,6 +638,13 @@ func try_join = (int i, int op, int n, int m, out bool) {
 			return true
 		}
 		return false
+	}
+	if (made & 0xFFC0FC00) == 0x9340FC00 && ((made >> 16) & 63) > 0 {
+		// asr
+		i_word.set(i, op | 0x800000 | (((made >> 16) & 63) << 10))
+		i_n.set(i, n)
+		i_m.set(i, i_n.at(j))
+		return true
 	}
 	if (made & 0xFFE0FC00) == MUL && (op == ADD || op == SUB) && i_m.at(j) >= FIRST_V && is_same_at(i_m.at(j), j, i) {
 		i_word.set(i, if op == ADD -> 0x9B000000 else -> 0x9B008000)
