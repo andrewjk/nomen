@@ -1253,7 +1253,13 @@ func parse_with = (out int) {
 	const lock = p + 1
 	const end = value_of(lock)
 	p = lock + 1
-	const callee = node(N_FIELD, at, parse_expression(), name_of("fast_hold"), 0)
+	const locked = parse_expression()
+	var root = locked
+	while n_kind.at(root) == N_FIELD; root = n_a.at(root) {}
+	if n_kind.at(root) != N_NAME {
+		error_tok(lock, "'with' takes a variable or field: a lock made here is gone before the block starts")
+	}
+	const callee = node(N_FIELD, at, locked, name_of("fast_hold"), 0)
 	const hold = node(N_DECL, at, node(N_CALL, at, callee, -1, 0), 0, 0)
 	n_x.set(hold, K_const)
 	p = end + 1

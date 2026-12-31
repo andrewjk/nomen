@@ -319,6 +319,8 @@ func change = (int local, int field, bool is_inside) {
 }
 
 var view_memo = Vec()
+var view_depth = 0
+var view_meets_open = false
 
 /** Whether a type has a view in it: such a value is only good as long as what it shows. **/
 pub func has_view = (int type_, out bool) {
@@ -330,10 +332,16 @@ pub func has_view = (int type_, out bool) {
 		return false
 	}
 	view_memo.fill_to(type_ + 1)
+	if view_memo.at(type_) == 3 {
+		// (A type inside itself: what is around it decides.)
+		view_meets_open = true
+		return false
+	}
 	if view_memo.at(type_) != 0 {
 		return view_memo.at(type_) == 2
 	}
-	view_memo.set(type_, 1)
+	view_memo.set(type_, 3)
+	view_depth += 1
 	var has = false
 	if kind == TK_NULLABLE {
 		has = has_view(ty_a.at(type_))
@@ -352,8 +360,23 @@ pub func has_view = (int type_, out bool) {
 				has = has_view(f_type.at(ty_first.at(type_) + i))
 			}
 		}
+		if kind == TK_ENUM && !has {
+			lay_out(type_)
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end && !has; i += 1 {
+				var k = 0
+				while k < c_count.at(i) && !has; k += 1 {
+					has = has_view(f_type.at(c_first.at(i) + k))
+				}
+			}
+		}
 	}
-	view_memo.set(type_, if has -> 2 else -> 1)
+	view_depth -= 1
+	view_memo.set(type_, if has -> 2 else -> (if view_meets_open && view_depth > 0 -> 0 else -> 1))
+	if view_depth == 0 {
+		view_meets_open = false
+	}
 	return has
 }
 
@@ -931,7 +954,8 @@ func walk_decl = (int n) {
 			find_lenders(value)
 		}
 	}
-	if word != K_ref && lender.length > base && (type_ == TY_STRING || is_nullable(type_) && !is_box(ty_a.at(type_)) || is_array(type_) && !owns(arg_of(type_, 0))) {
+	// (A copy of a view still shows what the view did.)
+	if word != K_ref && lender.length > base && !has_view(type_) && (type_ == TY_STRING || is_nullable(type_) && !is_box(ty_a.at(type_)) || is_array(type_) && !owns(arg_of(type_, 0))) {
 		l_flags.set(local, l_flags.at(local) | LF_READ)
 	}
 	borrow_from(local, base, 0)

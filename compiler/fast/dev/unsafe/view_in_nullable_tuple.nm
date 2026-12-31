@@ -1,0 +1,9 @@
+import System
+pub func main = (Init init) {
+	var s = "ab\{init.argc}"
+	const [view string, int]? t = [s.slice(0, 2), 1]
+	s = "cd\{init.argc}"
+	if t != null {
+		Console.write_line(t._0.to_string())
+	}
+}

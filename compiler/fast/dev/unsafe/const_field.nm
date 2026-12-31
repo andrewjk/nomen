@@ -1,0 +1,9 @@
+import System
+struct Fixed {
+	const count = 0
+}
+pub func main = () {
+	var Fixed f = Fixed()
+	f.count = 1
+	Console.write_line("\{f.count}")
+}

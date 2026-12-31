@@ -5,18 +5,16 @@ changed back on its own; the ones that need a decision come first.
 
 ## Needs a decision
 
-1. **Constraints that can't be proven are checked at run time.** `int i: i < xs.length` is still settled
-   while compiling when the values are known, and a constraint that is known to be false is still an error.
-   Anything else is checked when the function is called, and panics with the caller's line. The current
-   compiler rejects the program instead. This replaces the prover (facts, loop bounds, narrowing), which is
-   the biggest part of the current checker. Options: keep it, add a strict mode that rejects what isn't
-   settled, or prove the common cases again to save the checks.
-   - Array and view indexing with `[ ]`, and integer `/` and `%`, are checked the same way.
-   - Code in the System library calls the unchecked versions: it is trusted.
-   - `out:` constraints and length effects (`out: self.length += 1`) are read but not checked or used.
-   - A function with constraints can be used as a value or through a trait, as it checks its own arguments.
-   - A variable or field with a constraint that is passed by `ref` isn't checked again after the call.
-   - `field.accepts` is always true, and JSON decoding doesn't check a field's constraint.
+1. **Some proofs have to be helped.** Constraints are proven while compiling, and there are no checks at run time. The
+   prover isn't the current one, so it accepts and rejects slightly different programs:
+   - A function that changes a list's length, or a `readonly` field, that its callers can see has to say so after
+     `out:`. The current compiler works some of this out from the body.
+   - A fixed-length array has to be shown to get a value of that length.
+   - Ten test programs that the current compiler accepts are rejected: `computed_globals` 17 and 18, `nested_arrays` 12,
+     13, 19, 21 and 23, `nullable` 86, `readonly_field` 4, `view_whole_string` 50.
+   - A constraint on a named type (`type Month = uint8: …`) isn't supported yet, and is an error. Put it on each
+     parameter, field and variable.
+   - The System library is trusted: its bodies aren't proven here. The current compiler checks them.
 2. **Unused generic functions aren't checked.** A generic function is checked with real types, once for each
    way it is used. An unused function that isn't generic is still checked.
 3. **`Array` values are copied where the current compiler asks for `mv` or `.copy()`.** Safe, but it can
@@ -36,6 +34,7 @@ changed back on its own; the ones that need a decision come first.
 - `const k = xs.at(0)` borrows, and `k` can't be used once `xs` changes, for every kind of element.
 - A nullable global that was checked for null has to be checked again after a call to any function of the
   program.
+- `x as Res.ok` needs a variable for `x`.
 - A slice or field of something can't be passed next to the same thing passed by `ref`.
 
 ## Looser
@@ -43,8 +42,9 @@ changed back on its own; the ones that need a decision come first.
 - A private global can be used from another namespace (the port does this; so does the current compiler).
 - The arms of an `if` with a condition that is known while compiling aren't all checked.
 - `return` of an `int` where a `bool` is wanted is accepted (it means `!= 0`).
-- Where a type names a case (`Shape.circle`), a `match` anywhere in the program may leave out cases. One
-  that nothing matches stops the program.
+- A field `var string name` may own its text; the current compiler asks for `mv string`.
+- A global given with `ref` to a function that also changes that global isn't an error (`global_argument_changed`).
+- A constraint that can't be checked (`x % 2 == 0`) is an error where the function is called, not where it is declared.
 - A nested function may use the variables around it.
 - An `out view` may come from a plain parameter. The result then borrows from that argument.
 - A plain string or array read from something that then changes is a copy, not an error.

@@ -1,0 +1,39 @@
+import System
+mv struct Node {
+	mv string name
+}
+mv enum Pick {
+	case some(Node node)
+	case num(int n)
+	case none
+}
+func spoil = (Pick p) {
+	match p {
+		case .some(b) {
+			b.name = "changed \{b.name}"
+		}
+		case .num(n) {
+			n = 7
+		}
+		case .none {}
+	}
+}
+func show = (Pick p) {
+	match p {
+		case .some(b) {
+			Console.write_line(b.name)
+		}
+		case .num(n) {
+			Console.write_line("\{n}")
+		}
+		case .none {}
+	}
+}
+pub func main = () {
+	const p = Pick.some(Node("a"))
+	spoil(p)
+	show(p)
+	const q = Pick.num(1)
+	spoil(q)
+	show(q)
+}

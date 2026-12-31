@@ -1,0 +1,20 @@
+import System
+struct Line {
+	var view string text
+}
+enum Holder {
+	case line(Line value)
+	case empty
+}
+func make = (int n, out Holder) {
+	const doc = "hello\{n}"
+	return Holder.line(Line(doc.slice(0, 2)))
+}
+pub func main = (Init init) {
+	match make(init.argc) {
+		case .line(l) {
+			Console.write_line(l.text.to_string())
+		}
+		case .empty {}
+	}
+}

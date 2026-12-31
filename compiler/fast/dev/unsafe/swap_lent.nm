@@ -1,0 +1,13 @@
+import System
+mv struct Info { mv markup = "" }
+func steal = (ref List<Info> list, Info p) {
+	const Info slot = mv p swap Info()
+	list.push(mv slot)
+}
+pub func main = () {
+	var list = List<Info>()
+	var a = Info()
+	a.markup = "x".to_string()
+	steal(ref list, a)
+	Console.write_line("'\{a.markup}'")
+}

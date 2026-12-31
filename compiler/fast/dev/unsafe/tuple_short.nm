@@ -1,0 +1,6 @@
+import System
+pub func main = () {
+	var [int, string] things = [42]
+	const [a, b] = things
+	Console.write_line("\{a} \{b}")
+}

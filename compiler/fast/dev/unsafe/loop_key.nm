@@ -1,0 +1,9 @@
+import System
+pub func main = () {
+	var m = Map<string, int>()
+	m.set("a", 1)
+	for [k, _] of m {
+		k = "z".to_string()
+	}
+	Console.write_line("\{m.has("a")}")
+}
