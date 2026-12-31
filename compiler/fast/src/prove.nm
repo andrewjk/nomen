@@ -1979,7 +1979,7 @@ func check_given_back = (int n, int inst, int i, int first) {
 		const end = k + ty_count.at(type_)
 		while k < end; k += 1 {
 			const own = rule_of_field(k, type_)
-			if own > 0 {
+			if own > 0 && (place != raw_self || holds_after(n, type_, k, own)) {
 				const had = start_env()
 				name_value(K_self, -1, 0, place)
 				assume_rule(own, true)
@@ -2096,12 +2096,19 @@ func gives_self = (int first, int count, out bool) {
 }
 
 /** In `#init`: something else sees the struct now, so its rules have to hold. **/
-func check_whole_self = (int tok) {
+func check_whole_self = (int n) {
 	const type_ = pl_type.at(raw_self)
 	if is_ruled(type_) {
 		const was = is_doubted
 		is_doubted = true
-		prove_fields(raw_self, type_, 0, tok)
+		var k = 0
+		while k < ty_count.at(type_); k += 1 {
+			const field = ty_first.at(type_) + k
+			const rule = rule_of_field(field, type_)
+			if rule > 0 && set_before(n, type_, field, rule) != ALL_UNSET {
+				prove_rule_of(raw_self, field, rule, n_tok.at(n))
+			}
+		}
 		is_doubted = was
 	}
 }

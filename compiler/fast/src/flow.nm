@@ -244,13 +244,17 @@ func check_made_all = (int n) {
 }
 
 /** `self` as a whole is given to a function in its `#init`: that may set some of its fields, but not read them first. **/
-func fill_all = (int tok, int decl, int what) {
+func fill_all = (int n, int decl, int what) {
+	const tok = n_tok.at(n)
 	var i = 0
 	while i < mf_local.length; i += 1 {
 		if mf_local.at(i) != 0 || now_.at(l_name.length + i) != V_UNSET {
 			continue
 		}
 		const does = does_with(decl, what, mf_field.at(i))
+		unset_call.push(n)
+		unset_field.push(mf_field.at(i))
+		unset_does.push(does)
 		if does == DOES_READ {
 			report(tok, "Field '\{name_text(mf_field.at(i))}' may be read here before '#init' has set it: set it first, or give it a default")
 		}
@@ -258,6 +262,22 @@ func fill_all = (int tok, int decl, int what) {
 			set_bits(l_name.length + i, 0)
 		}
 	}
+}
+
+/** For each call in an `#init` that is given all of `self`, and field that has no value yet: what the call does with it. **/
+var unset_call = Vec()
+var unset_field = Vec()
+var unset_does = Vec()
+
+/** What a call in an `#init` does with a field, or -1 if that has a value already. **/
+func unset_in = (int call, int field, out int) {
+	var i = 0
+	while i < unset_call.length; i += 1 {
+		if unset_call.at(i) == call && unset_field.at(i) == field {
+			return unset_does.at(i)
+		}
+	}
+	return -1
 }
 
 /** `self` is an argument, so that call decides what may be missing in it. **/
