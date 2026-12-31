@@ -1235,6 +1235,15 @@ func remain = (int a, int b, int type_, out int) {
 
 func is_not_below_0 = (int sum, out bool) => sum != 0 && holds(sum)
 
+/** A sum or difference of two: if there is no telling whether it fits, more is found out about them. **/
+func fit_sum = (int sum, int a, int b, int type_, out int) {
+	if sum != 0 && !is_fixed_sum(sum) && (highest(sum) == MOST || lowest(sum) == LEAST) {
+		tighten(a)
+		tighten(b)
+	}
+	return fit(sum, type_)
+}
+
 pub func do_math = (int op, int a, int b, int from, out int) {
 	const type_ = not_null(from)
 	if a == 0 || b == 0 || is_float(type_) || !is_counted(type_) {
@@ -1242,10 +1251,10 @@ pub func do_math = (int op, int a, int b, int from, out int) {
 	}
 	match op {
 		case T_PLUS {
-			return fit(add_times(a, b, 1), type_)
+			return fit_sum(add_times(a, b, 1), a, b, type_)
 		}
 		case T_MINUS {
-			return fit(add_times(a, b, -1), type_)
+			return fit_sum(add_times(a, b, -1), a, b, type_)
 		}
 		case T_STAR {
 			return multiply(a, b, type_)

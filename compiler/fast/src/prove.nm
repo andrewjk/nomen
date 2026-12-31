@@ -2424,6 +2424,7 @@ func guess_loop = (int base, int compares) {
 		}
 		numbers += 1
 		const sum = read_number(place)
+		tighten(sum)
 		ch_sum.set(i, sum)
 		const how = ch_how.at(i)
 		if how != CH_DOWN {
@@ -3052,6 +3053,9 @@ func go_switch = (int n, out int) {
 }
 
 /** Names in a pattern stand for parts of what is matched. **/
+/** Whether what is matched is a value of its own, that nothing else shows. **/
+var matches_new = false
+
 func go_patterns = (int first) {
 	var i = first
 	while i >= 0; i = n_next.at(i) {
@@ -3072,11 +3076,11 @@ func go_pattern = (int n) {
 				go_pattern(n_b.at(n))
 				return
 			}
-			start_name(n_d.at(n), true)
+			start_name(n_d.at(n), !matches_new)
 		}
 		case N_P_VALUE {
 			if n_x.at(n) == 1 {
-				start_name(n_d.at(n), true)
+				start_name(n_d.at(n), !matches_new)
 				return
 			}
 			const nothing = value_of_node(n_a.at(n))
@@ -3150,7 +3154,9 @@ func go_match = (int n, out int) {
 				add_not_zero(add_fixed(sum, 0 - not_these.at(k)))
 			}
 		}
+		matches_new = is_new(subject) && n_kind.at(subject) != N_NAME
 		go_patterns(n_a.at(i))
+		matches_new = false
 		if counts {
 			take_pattern(sum, n_a.at(i))
 		}

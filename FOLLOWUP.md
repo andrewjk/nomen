@@ -1240,3 +1240,33 @@ The fast compiler rejects it (`compiler/fast/dev/unsafe/nullable_call_reset.nm`)
 `dead_library.test.ts` prints `a < b` for two ids made one after the other, and the answer differs between runs. The
 test only needs it to compile, but its output can't be compared between two compilers. Either the ids should count up
 within a millisecond (RFC 9562 allows that), or the test should print something fixed.
+
+## A bound on `p + 3` proves an index `p`, though the sum can wrap (view string)
+
+Found with the fast compiler's prover (2027-01-01). The current compiler accepts this and reads far outside
+the text, as `p + 3` wraps to below 0. With `string s` in place of `view string s` it is rejected, as it
+should be. `bench/nomen/mandelbrot.nm` relied on it (now `p < data.length - 3`).
+
+```
+func f = (view string s, int offset, out int) {
+	var sum = 0
+	for i of 0 .. 2 {
+		const p = offset + i * 4
+		if p >= 0 && p + 3 < s.length {
+			sum += s.at(p) as int
+		}
+	}
+	return sum
+}
+f("abc", 9223372036854775806)
+```
+
+## A field's default is taken as its string's length
+
+`test/view_whole_string.test.ts` (case 50) is accepted because a field `mv tag = "x"` is taken to have
+length 1 for good, though the field can be set to `""` afterwards. The fast compiler rejects it.
+
+## A `readonly` field passed by `ref` inside its own type
+
+`reset = (ref self) { set_zero(ref self.count) }` changes a `readonly` field without declaring it, and
+callers keep what they knew of `count` (`test/readonly_field.test.ts`, case 4). The fast compiler rejects it.

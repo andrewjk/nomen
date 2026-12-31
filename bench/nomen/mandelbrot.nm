@@ -107,7 +107,7 @@ mv struct Md5 {
 		var int[16] w = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 		for i of 0 .. 16 {
 			const p = offset + i * 4
-			if p >= 0 && p + 3 < data.length {
+			if p >= 0 && p < data.length - 3 {
 				const b0 = data.at(p) as int
 				const b1 = data.at(p + 1) as int
 				const b2 = data.at(p + 2) as int
