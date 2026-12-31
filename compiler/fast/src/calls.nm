@@ -932,6 +932,15 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		}
 		return call_decl(n, decl, method_owner(type_), list, -1, first)
 	}
+	if name == K_copy && first < 0 && is_nullable(n_type.at(object)) {
+		// (Null is copied too.)
+		n_x.set(n, C_COPY)
+		n_b.set(n, args.length)
+		n_c.set(n, 1)
+		args.push(object)
+		n_type.set(n, if n_type.at(object) == nullable(TY_TEXT) -> nullable(TY_STRING) else -> n_type.at(object))
+		return n
+	}
 	object = open_up(object, name, true)
 	const type_ = n_type.at(object)
 	if type_ == 0 {

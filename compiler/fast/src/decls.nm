@@ -225,10 +225,21 @@ func starts_decl = (int i, out bool) {
 
 pub func skip_to_decl = (int from, out int) {
 	var i = from
-	while kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && !starts_decl(i) && !(i > from && starts_beside(i)) {
+	while kind_of(i) != T_EOF && kind_of(i) != T_RBRACE && !starts_decl(i) && !(i > from && (starts_beside(i) || (!in_function && starts_code(i)))) {
 		i = skip_one(i)
 	}
 	return i
+}
+
+/** Whether a line starts something that isn't a declaration. **/
+func starts_code = (int i, out bool) {
+	if kind_of(i) != T_NAME || !begins(i) {
+		return false
+	}
+	const before = kind_of(i - 1)
+	const name = value_of(i)
+	const ends = before == T_NAME || before == T_INT || before == T_FLOAT || before == T_STR || before == T_CHAR || before == T_TAIL || before == T_RPAREN || before == T_RBRACK || before == T_RBRACE
+	return ends && name != K_else && name != K_catch && name != K_as && name != K_swap && name != K_of
 }
 
 /** Whether a member starts on the same line as the one before. **/

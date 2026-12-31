@@ -636,11 +636,48 @@ func join = (int a, int b, out int) {
 	}
 }
 
+/** A block that ends with a choice between values gives that one. **/
+func let_last = (int block) {
+	var last = n_a.at(block)
+	if last < 0 {
+		return
+	}
+	while n_next.at(last) >= 0 {
+		last = n_next.at(last)
+	}
+	const kind = n_kind.at(last)
+	var arm = -1
+	match kind {
+		case N_MATCH, N_CATCH {
+			arm = n_b.at(n_b.at(last))
+		}
+		case N_SWITCH {
+			arm = n_b.at(n_a.at(last))
+		}
+		case N_IF {
+			arm = if n_c.at(last) >= 0 -> n_b.at(last) else -> -1
+		}
+		case _ {}
+	}
+	if arm < 0 {
+		return
+	}
+	const what = n_kind.at(arm)
+	if what == N_BLOCK || what == N_ASSIGN || what == N_CALL || what == N_RETURN || what == N_BREAK || what == N_CONTINUE || what == N_PANIC {
+		return
+	}
+	const made = node(kind, n_tok.at(last), n_a.at(last), n_b.at(last), n_c.at(last))
+	n_x.set(made, n_x.at(last))
+	n_kind.set(last, N_LET)
+	n_a.set(last, made)
+}
+
 /** Check a part of an `if` or `match` that gives a value. **/
 func check_arm = (int n, int want, out int) {
 	if n_kind.at(n) != N_BLOCK {
 		return check(n, want)
 	}
+	let_last(n)
 	const was_type = let_type
 	const was_wanted = let_wanted
 	let_type = TY_NEVER
@@ -1623,6 +1660,9 @@ func check_field = (int n, int want, out int) {
 		n_d.set(n, -1)
 		return set_type(n, TY_INT)
 	}
+	if is_box(type_) && name == K_value_ {
+		return wrap(object, AS_INSIDE, arg_of(type_, 0))
+	}
 	const field = if ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_TUPLE -> find_field(type_, name) else -> 0
 	if field == 0 {
 		error_node(n, "\{type_text(type_)} has no field '\{name_text(name)}'")
@@ -1651,6 +1691,9 @@ func open_up = (int from, int name, bool is_call, out int) {
 		if is_nullable(type_) {
 			object = wrap(object, AS_KNOWN, ty_a.at(type_))
 			continue
+		}
+		if is_box(type_) && name == K_value_ {
+			return object
 		}
 		if is_box(type_) && find_field(type_, name) == 0 && find_in(TYPE_SCOPE + box_decl, name) == 0 && (name != K_copy || !is_call) {
 			object = wrap(object, AS_INSIDE, arg_of(type_, 0))
