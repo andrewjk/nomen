@@ -604,7 +604,11 @@ func assign_all = (int first_spill) {
 	r_saved.fill_to(64)
 	i = 0
 	const count = i_word.length
+	var next_kept = 0
 	while i < count; i += 1 {
+		while next_kept < kept_reg.length && kept_from.at(next_kept) == i; next_kept += 1 {
+			assign(kept_reg.at(next_kept) - FIRST_V, i)
+		}
 		const n = i_n.at(i) - FIRST_V
 		if n >= 0 && v_at.at(n) == -1 {
 			assign(n, i)
@@ -668,6 +672,8 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 	if thread_jumps() {
 		drop_unused()
 	}
+	give_early(exit)
+	lift_loops()
 	scan_code(exit)
 	join_moves()
 	// What is made before a loop and used in it stays until its end.
@@ -680,6 +686,14 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 				v_last.set(v, lo_to.at(loop_))
 			}
 			loop_ = lo_up.at(loop_)
+		}
+	}
+	v = 0
+	while v < kept_reg.length; v += 1 {
+		const which = kept_reg.at(v) - FIRST_V
+		v_first.set(which, kept_from.at(v))
+		if v_last.at(which) < kept_to.at(v) {
+			v_last.set(which, kept_to.at(v))
 		}
 	}
 	const words = (frame_size + 7) / 8
@@ -761,7 +775,7 @@ func write_top = (int i, int top_, out bool) {
 	const r = if d >= 0 -> take_in(d, 0) else -> 0
 	const word = i_word.at(q)
 	const after = new_label()
-	lab_pos.set(after, q + 1)
+	lab_pos.set(after, q + 1 + (if q < up_skip.length -> up_skip.at(q) else -> 0))
 	out_at.push(code.length)
 	out_label.push(after)
 	code.push((if (word & 0x7E000000) == 0x54000000 -> word ^ 1 else -> word ^ 0x01000000) | r)
@@ -963,6 +977,17 @@ func write_in = (int slots, bool has_calls) {
 	const first = if has_calls -> 16 else -> 0
 	const save = round_up(first + saved.length * 8, 16)
 	const frame = round_up(slots * 8, 16)
+	if save + frame <= 496 {
+		// (One step down is faster than storing with one, where a function calls itself.)
+		move_sp(0 - save - frame)
+		if has_calls {
+			code.push(0xA9000000 | ((frame / 8) << 15) | (30 << 10) | (31 << 5) | 29)
+			// add x29, sp, #frame
+			code.push(0x910003FD | (frame << 10))
+		}
+		reach_saved(frame + first, true)
+		return
+	}
 	if has_calls {
 		code.push(0xA9800000 | (((0 - save / 8) & 127) << 15) | (30 << 10) | (31 << 5) | 29)
 		// mov x29, sp
@@ -977,7 +1002,17 @@ func write_in = (int slots, bool has_calls) {
 func write_out = (int slots, bool has_calls) {
 	const first = if has_calls -> 16 else -> 0
 	const save = round_up(first + saved.length * 8, 16)
-	move_sp(round_up(slots * 8, 16))
+	const frame = round_up(slots * 8, 16)
+	if save + frame <= 496 {
+		reach_saved(frame + first, false)
+		if has_calls {
+			code.push(0xA9400000 | ((frame / 8) << 15) | (30 << 10) | (31 << 5) | 29)
+		}
+		move_sp(save + frame)
+		code.push(0xD65F03C0)
+		return
+	}
+	move_sp(frame)
 	reach_saved(first, false)
 	if has_calls {
 		code.push(0xA8C00000 | ((save / 8) << 15) | (30 << 10) | (31 << 5) | 29)

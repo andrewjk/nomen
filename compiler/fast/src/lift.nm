@@ -1,0 +1,574 @@
+import System
+
+// What comes to the same in every turn of a loop is worked out once, before the loop.
+//
+// A loop is what is between a label and the last branch back to it. If it starts with a condition that leaves it, what
+// is lifted goes right behind that: it is there only if there is a turn, and the end of the loop goes back to after it
+// (see `write_top`). Only loops that call nothing are looked at.
+
+/** For each place: where the loop ends that starts there, or 0. **/
+var lp_end = Vec()
+/** For each place: the first instruction lifted to before it, and to right after it, + 1. **/
+var before_at = Vec()
+var after_at = Vec()
+/** The next that is lifted to the same place, + 1. **/
+var up_next = Vec()
+/** 1 for what isn't where it was. **/
+var is_up = Vec()
+/** For each register: the last loop that gives it a value. **/
+var set_in = Vec()
+/** For each register: the last loop that surely reads from where it points. **/
+var read_in = Vec()
+/** For each register: another that is the same, or 0. **/
+var up_same = Vec()
+/** Stores in the loop: base, first byte (or -1), size, and whether it is an item. **/
+var up_stores = Vec()
+/** The loop in hand. **/
+var up_loop = 0
+var up_top = 0
+var up_end = 0
+/** Its first branch, and whether that leaves the loop. **/
+var up_branch = 0
+var up_leaves = false
+var up_any = false
+
+/** After lifting: for a branch, how many instructions right behind it are only for the first turn. **/
+var up_skip = Vec()
+/** Registers that keep their value for a whole loop though it starts with something else: where it starts, its end. **/
+var kept_reg = Vec()
+var kept_from = Vec()
+var kept_to = Vec()
+
+const MOST_UP = 12
+
+func same_up = (int reg, out int) {
+	var r = reg
+	while r >= FIRST_V && up_same.at(r - FIRST_V) != 0 {
+		r = up_same.at(r - FIRST_V)
+	}
+	return r
+}
+
+func lift_loops = () {
+	up_skip.cut(0)
+	kept_reg.cut(0)
+	kept_from.cut(0)
+	kept_to.cut(0)
+	const fixes = fix_at.length
+	var f = 0
+	var has_loop = false
+	while f < fixes && !has_loop; f += 1 {
+		has_loop = lab_pos.at(fix_label.at(f)) <= fix_at.at(f)
+	}
+	if !has_loop {
+		return
+	}
+	const count = i_word.length
+	const regs = v_float.length
+	lp_end.cut(0)
+	lp_end.fill_to(count + 1)
+	before_at.cut(0)
+	before_at.fill_to(count + 1)
+	after_at.cut(0)
+	after_at.fill_to(count + 1)
+	up_next.cut(0)
+	up_next.fill_to(count + 1)
+	is_up.cut(0)
+	is_up.fill_to(count + 1)
+	set_in.cut(0)
+	set_in.fill_to(regs)
+	read_in.cut(0)
+	read_in.fill_to(regs)
+	up_same.cut(0)
+	up_same.fill_to(regs)
+	f = 0
+	while f < fixes; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to >= 0 && to <= fix_at.at(f) {
+			lp_end.set(to, fix_at.at(f))
+		}
+	}
+	up_any = false
+	up_loop = 0
+	// (Inner loops end first.)
+	f = 0
+	while f < fixes; f += 1 {
+		const to = lab_pos.at(fix_label.at(f))
+		if to >= 0 && to <= fix_at.at(f) && lp_end.at(to) == fix_at.at(f) {
+			up_loop += 1
+			lift_loop(to, fix_at.at(f))
+		}
+	}
+	if up_any {
+		put_in_order()
+	}
+}
+
+inline func is_plain_reach = (int word, out bool) => (word & 0x3B000000) == 0x39000000 || (word & 0x3B200C00) == 0x38200800
+
+/** Look at what is in the loop: gives whether anything can be lifted. **/
+func look_at_loop = (out bool) {
+	up_stores.cut(0)
+	up_branch = -1
+	var i = up_top
+	while i <= up_end; i += 1 {
+		const how = i_how.at(i)
+		if (how & (IS_CALL | IS_RAW | IS_END)) != 0 {
+			return false
+		}
+		if (how & IS_GONE) != 0 {
+			continue
+		}
+		if (how & IS_BRANCH) != 0 {
+			if up_branch < 0 {
+				up_branch = i
+			}
+			continue
+		}
+		const d = i_d.at(i)
+		if d >= FIRST_V && (how & D_DEF) != 0 && is_up.at(i) == 0 {
+			set_in.set(d - FIRST_V, up_loop)
+		}
+		if (how & (IS_MOVE | IS_NUMBER | IS_PAIR)) != 0 {
+			continue
+		}
+		const word = i_word.at(i) & 0xFFFFFFFF
+		if ((word >> 25) & 5) != 4 {
+			continue
+		}
+		if !is_plain_reach(word) {
+			return false
+		}
+		if (how & D_DEF) == 0 {
+			const is_fixed_ = (word & 0x01000000) != 0
+			up_stores.push(i_n.at(i))
+			up_stores.push(if is_fixed_ -> start_byte(word) else -> -1)
+			up_stores.push(1 << size_shift(word))
+			up_stores.push(how & IS_ITEM)
+		}
+	}
+	// (Nothing else may go into the middle of it.)
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const at = fix_at.at(f)
+		if at < up_top || at > up_end {
+			const to = lab_pos.at(fix_label.at(f))
+			if to > up_top && to <= up_end {
+				return false
+			}
+		}
+	}
+	if up_branch < 0 {
+		return false
+	}
+	up_leaves = false
+	f = 0
+	while f < fix_at.length; f += 1 {
+		if fix_at.at(f) == up_branch {
+			up_leaves = lab_pos.at(fix_label.at(f)) > up_end && !is_jump(up_branch)
+			break
+		}
+	}
+	// What inner loops had lifted is part of this one again.
+	i = up_top
+	while i <= up_end; i += 1 {
+		mark_list(before_at.at(i))
+		mark_list(after_at.at(i))
+	}
+	return true
+}
+
+func mark_list = (int first) {
+	var k = first
+	while k != 0; k = up_next.at(k - 1) {
+		set_in.set(i_d.at(k - 1) - FIRST_V, up_loop)
+	}
+}
+
+var ups = 0
+
+func lift_loop = (int top_, int end) {
+	up_top = top_
+	up_end = end
+	if !look_at_loop() {
+		return
+	}
+	ups = 0
+	// What surely happens in a turn: up to the first branch, and from there to the next if that one leaves.
+	var is_sure = true
+	var i = top_
+	while i <= end; i += 1 {
+		before_at.set(i, lift_list(before_at.at(i), i, is_sure && i > top_))
+		if is_up.at(i) == 0 && (i_how.at(i) & IS_GONE) == 0 {
+			if (i_how.at(i) & IS_BRANCH) != 0 {
+				if i != up_branch || !up_leaves {
+					is_sure = false
+				}
+			} else {
+				if lift_one(i, i, is_sure) {
+					is_up.set(i, 1)
+				}
+			}
+		}
+		if i != up_branch {
+			after_at.set(i, lift_list(after_at.at(i), i, false))
+		}
+	}
+	// (In the order in which they were.)
+	add_list(before_new, true)
+	add_list(after_new, false)
+	before_new.cut(0)
+	after_new.cut(0)
+}
+
+/** What is lifted from the loop in hand, to before it and to after its condition. **/
+var before_new = Vec()
+var after_new = Vec()
+
+func add_list = (Vec which, bool is_before) {
+	if which.length == 0 {
+		return
+	}
+	up_any = true
+	var next = if is_before -> before_at.at(up_top) else -> after_at.at(up_branch)
+	var i = which.length - 1
+	while i >= 0; i -= 1 {
+		up_next.set(which.at(i), next)
+		next = which.at(i) + 1
+	}
+	if is_before {
+		before_at.set(up_top, next)
+	} else {
+		after_at.set(up_branch, next)
+	}
+}
+
+/** Lift what can be of what an inner loop had lifted: gives what stays. **/
+func lift_list = (int first, int at, bool is_sure, out int) {
+	var stays = 0
+	var last = 0
+	var k = first
+	while k != 0 {
+		const next = up_next.at(k - 1)
+		if !lift_one(k - 1, at, is_sure) {
+			if last == 0 {
+				stays = k
+			} else {
+				up_next.set(last - 1, k)
+			}
+			up_next.set(k - 1, 0)
+			last = k
+		}
+		k = next
+	}
+	return stays
+}
+
+/** Whether a register keeps its value for the whole loop. **/
+inline func is_steady_reg = (int reg, out bool) => reg < 0 || reg == 31 || (reg >= FIRST_V && set_in.at(reg - FIRST_V) != up_loop)
+
+func lift_one = (int i, int at, bool is_sure, out bool) {
+	const how = i_how.at(i)
+	const d = i_d.at(i)
+	const n = same_up(i_n.at(i))
+	const m = same_up(i_m.at(i))
+	const a = same_up(i_a.at(i))
+	const word = i_word.at(i) & 0xFFFFFFFF
+	const reaches = (how & (IS_NUMBER | IS_PAIR)) == 0 && ((word >> 25) & 5) == 4
+	if (how & (IS_ITEM - 1 - IS_HEAD - IS_NUMBER - IS_PAIR)) != D_DEF || d < FIRST_V || v_defs.at(d - FIRST_V) != 1 {
+		if reaches && is_sure && n >= FIRST_V {
+			read_in.set(n - FIRST_V, up_loop)
+		}
+		return false
+	}
+	if !is_steady_reg(n) || !is_steady_reg(m) || !is_steady_reg(a) {
+		return false
+	}
+	const goes_before = i >= up_top && i < up_branch && i <= up_end
+	if !goes_before && !up_leaves && reaches && n != 31 {
+		return false
+	}
+	switch {
+		case (how & IS_NUMBER) != 0 {
+			// (One that takes one instruction isn't worth much.)
+			const value = (i_more.at(i) << 32) | word
+			if !is_float_reg(d) && value > -65536 && value < 65536 && ups > 4 {
+				return false
+			}
+		}
+		case (how & IS_PAIR) != 0 {}
+		case reaches {
+			const is_safe = is_sure || n == 31 || (n >= FIRST_V && read_in.at(n - FIRST_V) == up_loop)
+			if is_sure && n >= FIRST_V {
+				read_in.set(n - FIRST_V, up_loop)
+			}
+			if !is_safe || is_stored(word, n, how) {
+				return false
+			}
+		}
+		case (word & 0x1FE00000) == 0x1A800000 {
+			// (It looks at the flags.)
+			return false
+		}
+		case (word & 0xFF200C00) == 0x1E200C00 {
+			return false
+		}
+		case _ {}
+	}
+	i_n.set(i, n)
+	i_m.set(i, m)
+	i_a.set(i, a)
+	var known = same_lifted(before_new, i)
+	if known < 0 && !goes_before {
+		known = same_lifted(after_new, i)
+	}
+	if known >= 0 {
+		up_same.set(d - FIRST_V, i_d.at(known))
+		set_in.set(d - FIRST_V, 0)
+		if (how & IS_PAIR) != 0 {
+			drop_ref(i)
+		}
+		i_how.set(i, IS_GONE)
+		i_d.set(i, -1)
+		i_n.set(i, -1)
+		i_m.set(i, -1)
+		i_a.set(i, -1)
+		up_any = true
+		return true
+	}
+	if ups >= MOST_UP && !is_float_reg(d) {
+		return false
+	}
+	if !is_float_reg(d) {
+		ups += 1
+	}
+	set_in.set(d - FIRST_V, 0)
+	if goes_before || !up_leaves {
+		before_new.push(i)
+	} else {
+		after_new.push(i)
+	}
+	return true
+}
+
+/** Whether a store in the loop may change what this loads. **/
+func is_stored = (int word, int n, int how, out bool) {
+	const is_fixed_ = (word & 0x01000000) != 0
+	const from = if is_fixed_ -> start_byte(word) else -> -1
+	const size = 1 << size_shift(word)
+	var k = 0
+	while k < up_stores.length; k += 4 {
+		if up_stores.at(k + 3) != 0 && (how & IS_HEAD) != 0 {
+			continue
+		}
+		const start = up_stores.at(k + 1)
+		if from >= 0 && start >= 0 && up_stores.at(k) == n && (start + up_stores.at(k + 2) <= from || from + size <= start) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func same_lifted = (Vec which, int i, out int) {
+	var k = 0
+	while k < which.length; k += 1 {
+		const j = which.at(k)
+		if i_word.at(j) == i_word.at(i) && i_n.at(j) == i_n.at(i) && i_m.at(j) == i_m.at(i) && i_a.at(j) == i_a.at(i) && i_more.at(j) == i_more.at(i) && ((i_how.at(j) ^ i_how.at(i)) & (IS_PAIR | IS_NUMBER)) == 0 && is_float_reg(i_d.at(j)) == is_float_reg(i_d.at(i)) {
+			if (i_how.at(i) & IS_PAIR) == 0 || is_same_ref(i, j) {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+func is_same_ref = (int i, int j, out bool) {
+	const one = ref_of(i)
+	const two = ref_of(j)
+	return one >= 0 && two >= 0 && ref_kind.at(one) == ref_kind.at(two) && ref_value.at(one) == ref_value.at(two)
+}
+
+func ref_of = (int at, out int) {
+	var i = first_ref
+	while i < ref_at.length; i += 1 {
+		if ref_at.at(i) == at && ref_kind.at(i) != REF_NONE {
+			return i
+		}
+	}
+	return -1
+}
+
+// ---- Putting it all in its new order
+
+var up_word = Vec()
+var up_how = Vec()
+var up_d = Vec()
+var up_n = Vec()
+var up_m = Vec()
+var up_a = Vec()
+var up_more = Vec()
+/** For each instruction: where it is now; and for each place, where what was there starts. **/
+var up_new = Vec()
+var up_start = Vec()
+/** The same, after what is lifted to there. **/
+var up_body = Vec()
+
+func put_one = (int i) {
+	up_new.set(i, up_word.length)
+	up_word.push(i_word.at(i))
+	up_how.push(i_how.at(i))
+	up_d.push(same_up(i_d.at(i)))
+	up_n.push(same_up(i_n.at(i)))
+	up_m.push(same_up(i_m.at(i)))
+	up_a.push(same_up(i_a.at(i)))
+	up_more.push(i_more.at(i))
+}
+
+func put_list = (int first) {
+	var k = first
+	while k != 0; k = up_next.at(k - 1) {
+		put_one(k - 1)
+	}
+}
+
+func copy_back = (ref Vec from, ref Vec to) {
+	to.cut(0)
+	var i = 0
+	while i < from.length; i += 1 {
+		to.push(from.at(i))
+	}
+	from.cut(0)
+}
+
+func put_in_order = () {
+	const count = i_word.length
+	up_new.cut(0)
+	up_new.fill_to(count + 1)
+	up_start.cut(0)
+	up_body.cut(0)
+	up_skip.fill_to(count * 2 + 2)
+	var i = 0
+	while i < count; i += 1 {
+		up_start.push(up_word.length)
+		put_list(before_at.at(i))
+		up_body.push(up_word.length)
+		if is_up.at(i) == 0 && (i_how.at(i) & IS_GONE) == 0 {
+			put_one(i)
+		}
+		if after_at.at(i) != 0 {
+			const branch = up_word.length - 1
+			put_list(after_at.at(i))
+			up_skip.set(branch, up_word.length - 1 - branch)
+		}
+	}
+	up_start.push(up_word.length)
+	// Registers that are for a whole loop, though what makes them isn't at its start.
+	i = 0
+	while i < count; i += 1 {
+		if lp_end.at(i) == 0 {
+			continue
+		}
+		var q = i
+		while q < count && (i_how.at(q) & (IS_BRANCH | IS_GONE)) != IS_BRANCH; q += 1 {}
+		var k = after_at.at(q)
+		while k != 0; k = up_next.at(k - 1) {
+			kept_reg.push(i_d.at(k - 1))
+			kept_from.push(up_body.at(i))
+			kept_to.push(up_new.at(lp_end.at(i)))
+		}
+	}
+	const labels = lab_pos.length
+	var f = 0
+	while f < fix_at.length; f += 1 {
+		const at = fix_at.at(f)
+		const to = lab_pos.at(fix_label.at(f))
+		if to >= 0 && to <= at && before_at.at(to) != 0 {
+			// Back to after what is lifted.
+			const label = new_label()
+			lab_uses.set(label, 1)
+			lab_pos.set(label, up_body.at(to))
+			fix_label.set(f, label)
+		}
+		fix_at.set(f, up_new.at(at))
+	}
+	i = 0
+	while i < labels; i += 1 {
+		if lab_pos.at(i) >= 0 {
+			lab_pos.set(i, up_start.at(lab_pos.at(i)))
+		}
+	}
+	i = first_call
+	while i < call_at.length; i += 1 {
+		call_at.set(i, up_new.at(call_at.at(i)))
+	}
+	i = first_ref
+	while i < ref_at.length; i += 1 {
+		ref_at.set(i, up_new.at(ref_at.at(i)))
+	}
+	copy_back(ref up_word, ref i_word)
+	copy_back(ref up_how, ref i_how)
+	copy_back(ref up_d, ref i_d)
+	copy_back(ref up_n, ref i_n)
+	copy_back(ref up_m, ref i_m)
+	copy_back(ref up_a, ref i_a)
+	copy_back(ref up_more, ref i_more)
+}
+
+// ---- What a function gives back
+
+/** Where a function ends with a move to x0 of what each way there has just made: make it in x0. **/
+func give_early = (int exit) {
+	const last = i_word.length - 1
+	if last < 2 || (i_how.at(last) & IS_END) == 0 {
+		return
+	}
+	var e = last - 1
+	while e > 0 && (i_how.at(e) & IS_GONE) != 0 {
+		e -= 1
+	}
+	const from = i_n.at(e)
+	if (i_how.at(e) & IS_MOVE) == 0 || i_d.at(e) != 0 || from < FIRST_V || is_float_reg(from) {
+		return
+	}
+	// First see whether it can be, then do it.
+	var turn = 0
+	while turn < 2; turn += 1 {
+		var i = 0
+		while i < e; i += 1 {
+			if i_n.at(i) == from || i_m.at(i) == from || i_a.at(i) == from {
+				return
+			}
+			if i_d.at(i) != from {
+				continue
+			}
+			if (i_how.at(i) & (D_USE | D_DEF | IS_PAIR)) != D_DEF {
+				return
+			}
+			const k = skip_gone(i + 1)
+			const is_there = k == e
+			if !is_there && !is_jump(k) {
+				return
+			}
+			var f = -1
+			if !is_there {
+				f = 0
+				while f < fix_at.length && fix_at.at(f) != k; f += 1 {}
+				if f >= fix_at.length || skip_gone(lab_pos.at(fix_label.at(f))) != e {
+					return
+				}
+			}
+			if turn == 1 {
+				i_d.set(i, 0)
+				if f >= 0 {
+					fix_label.set(f, exit)
+					lab_uses.set(exit, 1)
+				}
+			}
+		}
+	}
+	i_how.set(e, IS_GONE)
+	i_d.set(e, -1)
+	i_n.set(e, -1)
+	lab_pos.set(exit, last)
+}

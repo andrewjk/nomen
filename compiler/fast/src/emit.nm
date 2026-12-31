@@ -533,6 +533,7 @@ func gen_place = (int n) {
 			} else {
 				gen_addr(object)
 				load_top(TY_UINT)
+				mark_last(IS_HEAD)
 			}
 			gen_index(n_b.at(n), n_type.at(n))
 		}
@@ -3339,6 +3340,13 @@ func gen_retarget = (int n, int local, int type_, out bool) {
 	return true
 }
 
+/** After storing a number in a field: say if that can't change a list's length, or where its items are. **/
+func mark_store = (int left) {
+	if n_kind.at(left) == N_FIELD && !is_head(left) {
+		mark_last(IS_ITEM)
+	}
+}
+
 func gen_set = (int n) {
 	const left = n_a.at(n)
 	const right = n_b.at(n)
@@ -3375,6 +3383,7 @@ func gen_set = (int n) {
 		operate(op, type_)
 		const value = reg_of(top())
 		store_as(value, reg_of(at), s_off.at(at), type_)
+		mark_store(left)
 		pop_value()
 		pop_value()
 		return
@@ -3401,6 +3410,7 @@ func gen_set = (int n) {
 		}
 		const value = reg_or_zero(at - 1)
 		store_as(value, reg_of(at), s_off.at(at), type_)
+		mark_store(left)
 		pop_value()
 		pop_value()
 		return

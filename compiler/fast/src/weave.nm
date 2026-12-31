@@ -361,6 +361,62 @@ pub func take_kept = (int inst) {
 		put_ins(0, D_DEF | IS_MOVE, 1, base + 10, -1)
 	}
 	put_ins(0, IS_END, -1, -1, -1)
+	join_self(inst)
+}
+
+/** Put a function that calls itself into itself, once: that takes fewer calls. **/
+func join_self = (int inst) {
+	var i = first_call
+	var has_spots = false
+	while i < call_at.length; i += 1 {
+		if call_to.at(i) == inst {
+			const from = start_of_args(inst, call_at.at(i))
+			if from >= 0 {
+				spots.push(call_at.at(i))
+				spots.push(from)
+				spots.push(inst)
+				has_spots = true
+			}
+		}
+	}
+	if has_spots {
+		const h = pending.head.length
+		save_code(ref pending, inst)
+		const same = weave(h)
+	}
+}
+
+/** Where the arguments of a call start to be put in their registers, if that is all that happens there, or -1. **/
+func start_of_args = (int inst, int call_, out int) {
+	if !is_scalar(fn_result) || fn_lends {
+		return -1
+	}
+	var wanted = (1 << fi_count.at(inst)) - 1
+	var i = call_ - 1
+	while i >= 0 && wanted != 0; i -= 1 {
+		const how = i_how.at(i)
+		if (how & (IS_BRANCH | IS_CALL | IS_RAW | IS_PAIR | IS_END)) != 0 || (i_n.at(i) >= 0 && i_n.at(i) < 9) || (i_m.at(i) >= 0 && i_m.at(i) < 9) || is_aimed_at(i) {
+			return -1
+		}
+		const d = i_d.at(i)
+		if d >= 0 && d < 9 {
+			if (how & D_USE) != 0 || (wanted & (1 << d)) == 0 {
+				return -1
+			}
+			wanted = wanted & (0 - 1 - (1 << d))
+		}
+	}
+	return if wanted == 0 -> i + 1 else -> -1
+}
+
+func is_aimed_at = (int place, out bool) {
+	var i = 0
+	while i < fix_at.length; i += 1 {
+		if lab_pos.at(fix_label.at(i)) == place {
+			return true
+		}
+	}
+	return false
 }
 
 /** For each instruction of the function that is taken up: where it is now, or -1. **/
@@ -429,7 +485,7 @@ func weave = (int h, out int) {
 			const inst = pending.rest.at(spot + 2)
 			const start = pending.rest.at(spot + 1)
 			spot += 3
-			if state_of(inst) == IR_KEPT && is_worth(ir_at.at(inst), i <= loop_to) {
+			if state_of(inst) == IR_KEPT && (inst == pending.head.at(h + HD_INST) || is_worth(ir_at.at(inst), i <= loop_to)) {
 				const k = ir_at.at(inst)
 				const regs = v_float.length
 				const args_ = kept.head.at(k + HD_ARGS) + regs

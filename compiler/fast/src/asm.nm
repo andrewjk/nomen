@@ -344,8 +344,9 @@ pub func compare_int = (int a, int value) {
 		put_ins(0xB100001F | ((0 - value) << 10), 0, -1, whole_reg(a), -1)
 		return
 	}
-	move_int(X17, value)
-	compare(a, X17)
+	const reg = new_reg(false)
+	move_int(reg, value)
+	compare(a, reg)
 }
 
 /** 1 if the condition holds, else 0. **/
