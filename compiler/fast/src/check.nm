@@ -533,6 +533,9 @@ func check_decl = (int n) {
 			const moved = node(N_MV, n_tok.at(n), value, 0, 0)
 			value = set_type(moved, n_type.at(value))
 		}
+		if word != K_const && word != K_ref && word != K_mv {
+			check_not_copied(value, true)
+		}
 		n_a.set(n, value)
 		type_ = n_type.at(value)
 		if type_ == TY_NULL {
@@ -1155,6 +1158,21 @@ func check_match = (int n, int want, bool is_value) {
 	}
 }
 
+/** A value of an `mv` type isn't copied out of a field, or (with `names`) a variable, also when it owns nothing. **/
+func check_not_copied = (int n, bool names) {
+	const type_ = n_type.at(n)
+	if n < 0 || type_ <= 0 || is_trusted() || owns(type_) || !is_moved_only(type_) {
+		return
+	}
+	var i = n
+	while n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	if (n_kind.at(i) == N_FIELD && !is_new(n_a.at(i))) || (n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL && (names || (l_flags.at(n_d.at(i)) & LF_REF) != 0)) {
+		error_node(i, "This would copy \{type_text(type_)}, which is only moved: use 'mv', or '.copy()'")
+	}
+}
+
 /** Whether a type is declared with `mv` (which one that owns nothing may be). **/
 func has_mv_word = (int type_, out bool) {
 	const inner = not_null(type_)
@@ -1235,6 +1253,10 @@ pub func check = (int n, int want, out int) {
 			n_a.set(n, object)
 			n_b.set(n, check_as(n_b.at(n), TY_INT))
 			const has = n_type.at(object)
+			if n_v.at(n) == 1 && !is_trusted() && has != 0 {
+				error_node(n, "Only the library can use '[ ]' to read an element: use '.at(i)'")
+				return n
+			}
 			if ty_kind.at(has) == TK_PTR {
 				return set_type(n, ty_a.at(has))
 			}
@@ -1398,6 +1420,7 @@ pub func check = (int n, int want, out int) {
 						error_node(n, "This function doesn't return anything")
 					}
 				}
+				check_not_copied(value, false)
 				value = coerce(value, returns)
 				n_a.set(n, value)
 			}
@@ -1621,6 +1644,9 @@ func check_type_fact = (int n, int name, out bool) {
 	var value = false
 	match fact {
 		case "SIZE" {
+			if !is_trusted() {
+				return false
+			}
 			n_kind.set(n, N_INT)
 			n_v.set(n, size_of(bound))
 			n_type.set(n, TY_INT)
@@ -2361,6 +2387,7 @@ func check_assign = (int n, out int) {
 		left = coerce(left, arg_of(type_, 0))
 		n_a.set(n, left)
 	}
+	check_not_copied(right, true)
 	right = coerce(right, n_type.at(left))
 	n_b.set(n, right)
 	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {

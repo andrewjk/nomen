@@ -943,6 +943,9 @@ func parse_type_name = (out int) {
 		return view_of(parse_type_name())
 	}
 	if name == K_ptr && kind_of(p) == T_NAME {
+		if !is_trusted() {
+			error_tok(at, "Only the library can use 'ptr'")
+		}
 		return type_of(TK_PTR, parse_type_name(), 0)
 	}
 	if name == K_func && kind_of(p) == T_QUEST && kind_of(p + 1) == T_LPAREN {
@@ -997,6 +1000,9 @@ func parse_type_name = (out int) {
 		// `Shape.circle`: the enum, where it is known to be that case.
 		p += 2
 		return case_type(declared_type(decl, list), value_of(p - 1))
+	}
+	if list != 0 {
+		check_bounds(at, decl, list)
 	}
 	return declared_type(decl, list)
 }

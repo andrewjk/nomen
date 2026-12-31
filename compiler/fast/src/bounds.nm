@@ -1,0 +1,149 @@
+import System
+
+// What a type parameter asks for: `<T: Hashable + Equatable>`.
+
+/** The token after a type parameter's `:`, for each name in `param_names`, or 0. **/
+pub var param_bound = Vec()
+
+func is_called = (int name, string word, out bool) => name_text(name) == word
+
+/** Whether a type can be copied, with all it owns. (One that has itself inside has to say how.) **/
+pub func copies = (int type_, int most = 8, out bool) {
+	const kind = ty_kind.at(type_)
+	return switch {
+		case most == 0 || is_trait(type_) -> false
+		case type_ < TY_NULL || type_ == TY_STRING || type_ == TY_TEXT -> true
+		case kind == TK_NULLABLE -> copies(ty_a.at(type_), most - 1)
+		case is_array(type_) || is_box(type_) -> copies(arg_of(type_, 0), most - 1) && !(is_box(type_) && most < 8)
+		case kind == TK_STRUCT && find_method(type_, K_copy) != 0 -> true
+		case kind == TK_STRUCT && is_moved_only(type_) -> destroyer(type_) == 0 && all_copy(type_, most - 1)
+		case _ -> true
+	}
+}
+
+func all_copy = (int type_, int most, out bool) {
+	lay_out(type_)
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		if !copies(f_type.at(ty_first.at(type_) + i), most) {
+			return false
+		}
+	}
+	return true
+}
+
+/** Whether a type is one of the program's `mv` types: a value of it is only moved, also when it owns nothing. **/
+pub func is_moved_only = (int type_, out bool) {
+	const inner = not_null(type_)
+	return (ty_kind.at(inner) == TK_STRUCT || ty_kind.at(inner) == TK_ENUM) && (d_flags.at(ty_a.at(inner)) & (DF_MV | DF_LIBRARY)) == DF_MV
+}
+
+/** Whether a type has what the trait named at `tok` asks for. **/
+func meets = (int type_, int tok, int trait_, out bool) {
+	const name = value_of(tok)
+	if (d_flags.at(trait_) & DF_LIBRARY) != 0 {
+		switch {
+			case is_called(name, "Comparable") {
+				return is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(type_, K_op_cmp) != 0 || has_trait(type_, "Comparable")
+			}
+			case is_called(name, "Copyable") {
+				return !is_array(type_) && !is_nullable(type_) && copies(type_)
+			}
+			case is_called(name, "ChannelElement") {
+				return !is_trait(type_)
+			}
+			case ty_kind.at(type_) == TK_ENUM || ty_kind.at(type_) == TK_NAMED {
+				return true
+			}
+			case _ {}
+		}
+	}
+	const want = type_of(TK_STRUCT, trait_, 0)
+	return type_ == want || (is_trait(type_) && ty_a.at(type_) == trait_) || conforms(type_, want)
+}
+
+/** Check the types given to a generic type or function against its bounds. **/
+pub func check_bounds = (int tok, int decl, int list) {
+	if is_trusted() || list == 0 {
+		return
+	}
+	const from = d_params.at(decl)
+	var i = 0
+	while i < d_param_count.at(decl) && i < lists.at(list); i += 1 {
+		if from + i >= param_bound.length || param_bound.at(from + i) == 0 {
+			continue
+		}
+		const type_ = lists.at(list + 1 + i)
+		if type_ <= 0 || type_ == TY_NEVER || ty_kind.at(type_) == TK_PARAM {
+			continue
+		}
+		var at = param_bound.at(from + i)
+		while kind_of(at) == T_NAME {
+			const trait_ = trait_at(decl, at)
+			if trait_ != 0 && d_kind.at(trait_) == D_TRAIT && !meets(type_, at, trait_) {
+				error_tok(tok, "\{type_text(type_)} isn't \{name_text(value_of(at))}, which '\{name_text(d_name.at(decl))}' asks of '\{name_text(param_names.at(from + i))}'")
+			}
+			at = skip_one(at)
+			if kind_of(at) == T_LT {
+				at = angle_end(at)
+			}
+			if kind_of(at) != T_PLUS {
+				break
+			}
+			at += 1
+		}
+	}
+	if d_kind.at(decl) == D_STRUCT && (d_flags.at(decl) & (DF_MV | DF_LIBRARY)) == 0 {
+		const made = declared_type(decl, list)
+		if owns(made) {
+			error_tok(tok, "'\{name_text(d_name.at(decl))}' can't be copied when it is \{type_text(made)}: declare it as a 'mv struct'")
+		}
+	}
+}
+
+/** Check that the elements of what a method is called on can do what the method does with them. **/
+pub func check_elements = (int tok, int inst, int owner, int decl) {
+	if is_trusted() || owner == 0 || ty_kind.at(owner) != TK_STRUCT || ty_b.at(owner) == 0 || is_trait(owner) {
+		return
+	}
+	const list = ty_b.at(owner)
+	const name = name_text(d_name.at(decl))
+	const result = fi_result.at(inst)
+	if (d_flags.at(decl) & DF_LIBRARY) != 0 && !is_box(owner) && fi_lends.at(inst) == 0 && fi_count.at(inst) > 0 && p_how.at(fi_params.at(inst)) != BY_MOVE && ty_kind.at(result) == TK_STRUCT && (is_array(result) || ty_a.at(result) == ty_a.at(owner) || name == "keys" || name == "values") {
+		var i = if name == "values" -> lists.at(list) - 1 else -> 0
+		const end = if name == "keys" -> 1 else -> lists.at(list)
+		while i < end; i += 1 {
+			if !copies(lists.at(list + 1 + i)) {
+				error_tok(tok, "'\{name}' copies its elements, and \{type_text(lists.at(list + 1 + i))} can't be copied: give it a 'copy', or keep them in one place")
+				return
+			}
+		}
+	}
+	const parent = d_parent.at(decl)
+	var at = value_of(d_tok.at(decl)) + 1
+	if parent == 0 || kind_of(at) != T_LBRACE {
+		return
+	}
+	const end = value_of(at)
+	while at < end; at += 1 {
+		if kind_of(at) != T_NAME || !name_text(value_of(at)).contains("_HAS_") {
+			continue
+		}
+		var i = 0
+		while i < d_param_count.at(parent) && i < lists.at(list); i += 1 {
+			const type_ = lists.at(list + 1 + i)
+			const param = name_text(param_names.at(d_params.at(parent) + i))
+			const word = name_text(value_of(at))
+			if word == param + "_HAS_EQ" && !has_equals(type_) {
+				error_tok(tok, "'\{name}' compares elements with '==', which \{type_text(type_)} doesn't have: give it an '#op_eq', or make it 'Equatable'")
+				return
+			}
+			if word == param + "_HAS_ORDER" && !has_order(type_) {
+				error_tok(tok, "'\{name}' compares elements with '<', which \{type_text(type_)} doesn't have: give it an '#op_cmp'")
+				return
+			}
+		}
+	}
+}
+
+pub func has_order = (int type_, out bool) => is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(type_, K_op_cmp) != 0

@@ -109,6 +109,12 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			n_type.set(moved, n_type.at(value))
 			value = moved
 		}
+		if n_c.at(arg) == BY_REF && p_how.at(from + place) != BY_REF && !is_trusted() {
+			error_tok(n_tok.at(arg), "'\{name_text(p_name.at(from + place))}' isn't changed there: leave out the 'ref'")
+		}
+		if n_c.at(arg) == BY_MOVE && p_how.at(from + place) == BY_LOAN && !is_trusted() && cx_func_list.at(cx) == 0 && cx_list.at(cx) == 0 {
+			error_tok(n_tok.at(arg), "'\{name_text(p_name.at(from + place))}' only borrows what it is given: leave out the 'mv'")
+		}
 		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
 			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
 			check_can_change(value)
@@ -120,7 +126,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			if p_how.at(from + place) == BY_REF && n_c.at(arg) != BY_REF {
 				error_node(value, "'\{name_text(p_name.at(from + place))}' can be changed there: say 'ref'")
 			}
-			if p_how.at(from + place) == BY_MOVE && owns(n_type.at(value)) && !is_new(value) && n_x.at(value) != R_CASE && !is_generic_here() && !(is_array(n_type.at(value)) && n_kind.at(value) == N_NAME && n_x.at(value) == R_LOCAL && l_word.at(n_d.at(value)) == K_const) {
+			if p_how.at(from + place) == BY_MOVE && (owns(n_type.at(value)) || is_moved_only(n_type.at(value))) && !is_new(value) && n_x.at(value) != R_CASE && !is_generic_here() && !(is_array(n_type.at(value)) && n_kind.at(value) == N_NAME && n_x.at(value) == R_LOCAL && l_word.at(n_d.at(value)) == K_const) {
 				error_node(value, "'\{name_text(p_name.at(from + place))}' takes what it is given: say 'mv', or use '.copy()'")
 			}
 		}
@@ -297,6 +303,11 @@ func check_same_place = (int value, int want, int decl, int name) {
 		error_node(value, "This is a copy, so changes to it would be lost: put it in a 'var', and store that afterwards")
 		return
 	}
+	const kind = n_kind.at(value)
+	if kind == N_INT || kind == N_FLOAT || kind == N_BOOL || kind == N_STR || kind == N_BINARY || kind == N_NEG || kind == N_NOT || kind == N_AND || kind == N_OR || kind == N_INTERP {
+		error_node(value, "This is a new value, so changes to it would be lost: put it in a 'var' first")
+		return
+	}
 	if has != want && has != not_null(want) && ((is_scalar(has) && is_scalar(want)) || ty_case.at(has) != ty_case.at(not_null(want))) {
 		error_node(value, "Expected \{type_text(want)}, not \{type_text(has)}")
 	}
@@ -450,6 +461,11 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 			}
 		}
 		case _ {
+			if list != 0 && lists.at(list) != d_param_count.at(decl) {
+				error_tok(n_tok.at(n), "'\{name_text(d_name.at(decl))}' takes \{d_param_count.at(decl)} type arguments, not \{lists.at(list)}")
+				return n
+			}
+			check_bounds(n_tok.at(n), decl, list)
 			inst = inst_of(decl, owner, list)
 		}
 	}
@@ -469,6 +485,9 @@ func finish_call = (int n, int inst, int owner, int decl, int object, int first,
 		n_d.set(n, inst)
 		n_type.set(n, fi_result.at(inst))
 		return n
+	}
+	if fi_queued.at(inst) == 0 {
+		check_elements(n_tok.at(n), inst, owner, decl)
 	}
 	bind_args(n, inst, object, first, is_checked)
 	need(inst)
@@ -617,7 +636,9 @@ func infer_call = (int n, int decl, int owner, int object, int first, out int) {
 		fill_stack.push(bound.at(base + i))
 	}
 	bound.cut(base)
-	return inst_of(decl, owner, list_of(ref fill_stack, count))
+	const list = list_of(ref fill_stack, count)
+	check_bounds(n_tok.at(n), decl, list)
+	return inst_of(decl, owner, list)
 }
 
 /** A struct from its fields, or by its `#init`. **/
@@ -684,6 +705,7 @@ pub func check_make = (int n, int type_, int first, out int) {
 		if f_type.at(from + place) == TY_STRING && value >= 0 && n_type.at(value) == TY_TEXT {
 			check_whole(value, 0, f_name.at(from + place))
 		}
+		check_not_copied(value, true)
 		bound.set(base + place, coerce(value, f_type.at(from + place)))
 		if name == 0 {
 			at += 1
@@ -783,7 +805,9 @@ func infer_make = (int n, int decl, int first, out int) {
 		fill_stack.push(bound.at(base + i))
 	}
 	bound.cut(base)
-	return declared_type(decl, list_of(ref fill_stack, count))
+	const list = list_of(ref fill_stack, count)
+	check_bounds(n_tok.at(n), decl, list)
+	return declared_type(decl, list)
 }
 
 /** An enum case with fields. **/
@@ -1195,7 +1219,9 @@ func infer_static = (int n, int decl, int name, int first, out int) {
 		fill_stack.push(bound.at(base + i))
 	}
 	bound.cut(base)
-	return declared_type(decl, list_of(ref fill_stack, count))
+	const list = list_of(ref fill_stack, count)
+	check_bounds(n_tok.at(n), decl, list)
+	return declared_type(decl, list)
 }
 
 /** Whether a method's signature or body says anything about type parameter `i` of what it is in. **/

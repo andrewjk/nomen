@@ -433,6 +433,7 @@ func parse_postfix = (int from, out int) {
 				const end = value_of(p)
 				p += 1
 				left = node(N_INDEX, at, left, parse_expression(), 0)
+				n_v.set(left, 1)
 				p = end + 1
 			}
 			case T_BANG {
@@ -1182,6 +1183,9 @@ func parse_statement = (out int) {
 		return -1
 	}
 	if at_kind(T_RAW) {
+		if !is_trusted() {
+			error_tok(p, "Only the library can use '#raw'")
+		}
 		// (`#raw("file")` is only declarations.)
 		var i = start_of(at)
 		while byte_at(i) != 123 && byte_at(i) != 102; i += 1 {}
@@ -1234,6 +1238,9 @@ func parse_statement = (out int) {
 			return parse_while()
 		}
 		case K_unsafe {
+			if !is_trusted() {
+				error_tok(p, "Only the library can use 'unsafe'")
+			}
 			p += 1
 			return parse_block()
 		}

@@ -280,6 +280,7 @@ func scan_params = (int from, int decl, out int) {
 		}
 		if kind == T_NAME && wants_name {
 			param_names.push(value_of(i))
+			param_bound.push(if kind_of(i + 1) == T_COLON -> i + 2 else -> 0)
 			count += 1
 			wants_name = false
 		}
@@ -298,10 +299,14 @@ func scan_type_params = (int open_, int decl) {
 				d_params.set(decl, param_names.length)
 			}
 			param_names.push(value_of(i + 1))
+			param_bound.push(0)
 			d_param_count.set(decl, d_param_count.at(decl) + 1)
 			d_flags.set(decl, d_flags.at(decl) | DF_TYPES)
 			if kind_of(i + 2) == T_COLON {
 				error_tok(i + 2, "A 'type' parameter can't have a constraint: test the type with '#if' instead")
+			}
+			if kind_of(i + 2) == T_SET {
+				error_tok(i + 2, "A 'type' parameter can't have a default")
 			}
 		}
 		while i < end && kind_of(i) != T_COMMA {

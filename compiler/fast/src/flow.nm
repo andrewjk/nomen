@@ -854,7 +854,7 @@ func move_place = (int n) {
 	if is_new(i) || n_kind.at(i) == N_STR || n_kind.at(i) == N_NULL || n_kind.at(i) == N_LAMBDA {
 		return
 	}
-	if !owns(n_type.at(i)) {
+	if !owns(n_type.at(i)) && !is_moved_only(n_type.at(i)) {
 		// (It is only copied: nothing is missing after it.)
 		if n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL {
 			change(n_d.at(i), 0, false)
