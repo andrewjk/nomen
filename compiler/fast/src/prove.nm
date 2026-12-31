@@ -944,7 +944,7 @@ func sort_places = () {
 }
 
 func may_be_so = (int sum, int path) {
-	if sum != 0 && !is_fixed_sum(sum) && may_hold.length < 48 {
+	if sum != 0 && !is_fixed_sum(sum) && may_hold.length < 60 {
 		may_hold.push(sum)
 		may_from.push(path)
 	}
@@ -955,6 +955,14 @@ func guess_joined = (ref Vec list, int base, int places) {
 	may_hold.cut(0)
 	may_from.cut(0)
 	const count = list.length - base
+	// What the loops around here count on: that comes first, as there is only so much room.
+	var guess = 0
+	while guess < gu_p.length; guess += 1 {
+		if gu_holds.at(guess) != 0 && (joined.has(gu_p.at(guess)) || joined.has(gu_q.at(guess))) {
+			may_be_so(guess_sum(guess), -1)
+		}
+	}
+	const firsts = may_hold.length
 	// What the shortest path knows.
 	var i = base
 	var best = base
@@ -966,7 +974,7 @@ func guess_joined = (ref Vec list, int base, int places) {
 	}
 	var at = path_from.at(list.at(best))
 	const end = path_end.at(list.at(best))
-	while at < end && may_hold.length < 12; at += 1 {
+	while at < end && may_hold.length < firsts + 12; at += 1 {
 		const kind = pa_kind.at(at)
 		if kind == PATH_FACT {
 			may_be_so(pa_at.at(at), best - base)
@@ -1011,13 +1019,6 @@ func guess_joined = (ref Vec list, int base, int places) {
 			if other != k && jo_unknown.at(other) != 0 {
 				may_be_so(add_times(sum_of(jo_unknown.at(other)), sum_of(which), -1), -1)
 			}
-		}
-	}
-	// What the loops around here count on.
-	var guess = 0
-	while guess < gu_p.length; guess += 1 {
-		if gu_holds.at(guess) != 0 && (joined.has(gu_p.at(guess)) || joined.has(gu_q.at(guess))) {
-			may_be_so(guess_sum(guess), -1)
 		}
 	}
 }

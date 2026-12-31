@@ -1,0 +1,4 @@
+import System
+func f = (int[] xs, int i, out int) { if i < xs.length * 2 { return xs.at(i / 2) }
+ return 0 }
+pub func main = () { Console.write("\{f([1, 4, 9], 0 - 3)}") }

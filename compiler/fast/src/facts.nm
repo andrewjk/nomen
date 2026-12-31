@@ -26,6 +26,8 @@ pub var un_low = Wide()
 pub var un_high = Wide()
 /** 1 if it can be more than `MOST` (a uint64). **/
 pub var un_open = Vec()
+/** What it was divided by, if it is what came of that. **/
+pub var halved_by = Vec()
 /** The last fact about it on this path, and the last that always holds. **/
 var un_fact = Vec()
 var un_always = Vec()
@@ -63,6 +65,7 @@ pub func clear_facts = () {
 	un_low.cut(0)
 	un_high.cut(0)
 	un_open.cut(0)
+	halved_by.cut(0)
 	un_fact.cut(0)
 	un_always.cut(0)
 	in_fact.cut(0)
@@ -96,6 +99,7 @@ pub func unknown = (int low, int high, out int) {
 	un_low.push(low)
 	un_high.push(high)
 	un_open.push(0)
+	halved_by.push(0)
 	un_fact.push(0)
 	un_always.push(0)
 	return un_low.length - 1
@@ -580,6 +584,9 @@ pub func holds = (int sum, out bool) {
 	steps_left = 600
 	var is_so = search(sum, 7)
 	cut_sums(had)
+	if !is_so {
+		is_so = holds_rounded(sum, 600, 7)
+	}
 	if !is_so && ne_sum.length > 0 {
 		var is_new_ = false
 		var i = ne_sum.length - 1
@@ -634,6 +641,36 @@ pub func is_within = (int sum, int side, out bool) {
 	return false
 }
 
+/** With q = a / 2 in a sum: that isn't below 0 if twice it, and 1, isn't, as it is a whole number. **/
+func holds_rounded = (int sum, int steps, int deep, out bool) {
+	var at = su_at.at(sum)
+	const end = at + su_n.at(sum)
+	while at < end && halved_by.at(sp_of.at(at)) == 0; at += 1 {}
+	if at == end {
+		return false
+	}
+	const which = sp_of.at(at)
+	const by = halved_by.at(which)
+	const had = sums_now()
+	steps_left = steps
+	const more = add_fixed(add_times(fixed_sum(0), sum, by), by - 1)
+	var is_so = false
+	if more != 0 {
+		// (What it was the half of comes first.)
+		const k = sp_times.at(at) * by
+		var fact = un_fact.at(which)
+		while fact != 0 && !is_so; fact = in_next.at(fact) {
+			const now_had = sums_now()
+			const rest = take_fact(more, in_fact.at(fact), which, k)
+			is_so = rest != 0 && search(rest, deep - 1)
+			cut_sums(now_had)
+		}
+		is_so = is_so || search(more, deep)
+	}
+	cut_sums(had)
+	return is_so
+}
+
 /** The same, giving up early: for what is only worth knowing. **/
 pub func holds_short = (int sum, out bool) {
 	if is_impossible {
@@ -650,8 +687,11 @@ pub func holds_short = (int sum, out bool) {
 	}
 	const had = sums_now()
 	steps_left = 40
-	const is_so = search(sum, 4)
+	var is_so = search(sum, 4)
 	cut_sums(had)
+	if !is_so {
+		is_so = holds_rounded(sum, 600, 6)
+	}
 	return is_so
 }
 

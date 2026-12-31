@@ -1323,6 +1323,9 @@ func divide = (int a, int b, int type_, out int) {
 		if by == 1 {
 			return a
 		}
+		if by > 1 && by < 1000 {
+			halved_by.set(only_unknown(sum), by)
+		}
 		// (by * q <= a < by * q + by)
 		add_fact(add_times(a, sum, 0 - by))
 		add_fact(add_fixed(from_times(sum, by, a), by - 1))

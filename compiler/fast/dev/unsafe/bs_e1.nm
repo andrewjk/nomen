@@ -1,0 +1,7 @@
+import System
+func find = (int[] xs, int v, out int) { var lo = 0
+ var hi = xs.length
+ while lo <= hi { const mid = (lo + hi) / 2
+ if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 } }
+ return lo }
+pub func main = () { Console.write("\{find([1, 4, 9], 14)}") }
