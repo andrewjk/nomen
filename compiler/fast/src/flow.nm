@@ -1247,9 +1247,42 @@ func part_of = (int n, out int) {
 }
 
 /** Check that nothing else in a call points into what argument `at` may change. **/
+/** The global that an expression names a part of, or 0. **/
+func global_of = (int n, out int) {
+	var i = n
+	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
+		i = n_a.at(i)
+	}
+	return if n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL -> n_d.at(i) else -> 0
+}
+
+func check_global_apart = (int n, int inst, int at) {
+	const first = n_b.at(n)
+	const global = global_of(args.at(first + at))
+	if global == 0 {
+		return
+	}
+	const part = part_of(args.at(first + at))
+	var k = 0
+	while k < n_c.at(n); k += 1 {
+		const arg = args.at(first + k)
+		if k == at || arg < 0 || !can_borrow(n_type.at(arg)) || global_of(arg) != global {
+			continue
+		}
+		if part == 0 || part_of(arg) == 0 || part == part_of(arg) {
+			report(n_tok.at(arg), "This is part of '\{name_text(d_name.at(global))}', which the call may change: pass a copy")
+		}
+	}
+}
+
 func check_apart = (int n, int inst, int at, int effects) {
 	const first = n_b.at(n)
 	const root = base_of(args.at(first + at))
+	// (A function of the library that reads what it is called on as an argument too, like `x.add(x)`, is made for it.)
+	const is_made_for = inst != 0 && at == 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 && p_name.at(fi_params.at(inst)) == K_self
+	if inst != 0 && root < 0 && !is_made_for {
+		check_global_apart(n, inst, at)
+	}
 	if root < 0 || inst == 0 || l_word.at(root) == K_ref || leaves_places(inst) {
 		return
 	}
@@ -1265,8 +1298,7 @@ func check_apart = (int n, int inst, int at, int effects) {
 		while n_kind.at(plain) == N_AS {
 			plain = n_a.at(plain)
 		}
-		if n_kind.at(plain) == N_NAME && !has_view(n_type.at(arg)) {
-			// (All of the same thing: the function can see that.)
+		if n_kind.at(plain) == N_NAME && !has_view(n_type.at(arg)) && is_made_for && p_how.at(params + k) != BY_REF {
 			continue
 		}
 		const base = lender.length
