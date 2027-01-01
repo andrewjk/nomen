@@ -2475,13 +2475,40 @@ func check_given_back = (int n, int inst, int i, int first) {
 	check_around(place, n_tok.at(arg))
 }
 
+/** A change of a global as a whole, not of a field of it. **/
+const AS_A_WHOLE = -1
+
+/** Whether only some fields of a global change when something is called. **/
+func changes_in_part = (int place, int callee, out bool) {
+	const type_ = pl_type.at(place)
+	const decl = 0 - pl_owner.at(place)
+	return ty_kind.at(type_) == TK_STRUCT && d_kind.at(ty_a.at(type_)) == D_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && !changes_global(
+		callee,
+		decl,
+		AS_A_WHOLE,
+	)
+}
+
 func forget_globals = (int callee) {
 	var i = 0
 	while i < global_places.length; i += 1 {
 		const place = global_places.at(i)
 		const decl = 0 - pl_owner.at(place)
-		if (d_flags.at(decl) & (DF_CONST | DF_LIBRARY)) == 0 && changes_global(callee, decl, 0) {
+		if (d_flags.at(decl) & (DF_CONST | DF_LIBRARY)) != 0 || !changes_global(callee, decl, 0) {
+			continue
+		}
+		if !changes_in_part(place, callee) {
 			forget_value(place)
+			continue
+		}
+		const type_ = pl_type.at(place)
+		lay_out(type_)
+		var k = ty_first.at(type_)
+		const end = k + ty_count.at(type_)
+		while k < end; k += 1 {
+			if changes_global(callee, decl, f_name.at(k)) {
+				forget_value(part_place(place, f_name.at(k), f_type.at(k)))
+			}
 		}
 	}
 }
@@ -3460,8 +3487,19 @@ func note_globals = (int calls) {
 		var k = calls
 		while k < calls_in.length; k += 1 {
 			if changes_global(calls_in.at(k), decl, 0) {
-				note_change(place, CH_SET)
-				break
+				if !changes_in_part(place, calls_in.at(k)) {
+					note_change(place, CH_SET)
+					break
+				}
+				const type_ = pl_type.at(place)
+				lay_out(type_)
+				var field = ty_first.at(type_)
+				const end = field + ty_count.at(type_)
+				while field < end; field += 1 {
+					if changes_global(calls_in.at(k), decl, f_name.at(field)) {
+						note_change(part_place(place, f_name.at(field), f_type.at(field)), CH_SET)
+					}
+				}
 			}
 		}
 	}

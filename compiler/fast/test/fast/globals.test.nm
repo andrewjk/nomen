@@ -64,3 +64,208 @@ pub func test_null_fine = (ref Tester t) {
 		"pub func main = () { Console.write_line(\"\\{z}\") }",
 	)
 }
+
+pub func test_field_of_a_global_other_field = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct St {
+		"	mv List<string> items
+		"	var int n
+		"}
+		"var state = St(List<string>(), 1)
+		"func count = () {
+		"	state.n += 1
+		"}
+		"pub func main = () {
+		"	state.items.push(\"a\")
+		"	if state.items.length > 0 {
+		"		count()
+		"		Console.write_line(state.items.at(0))
+		"	}
+		"}",
+	)
+}
+
+pub func test_field_of_a_global_other_field_loop = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct St {
+		"	mv List<string> items
+		"	var int n
+		"}
+		"var state = St(List<string>(), 1)
+		"func count = () {
+		"	state.n += 1
+		"}
+		"pub func main = () {
+		"	state.items.push(\"a\")
+		"	if state.items.length > 0 {
+		"		for i of 0..3 {
+		"			count()
+		"			Console.write_line(state.items.at(0))
+		"		}
+		"	}
+		"}",
+	)
+}
+
+pub func test_field_of_a_global_not_that_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct St {
+		"	mv List<string> items
+		"	var int n
+		"}
+		"var state = St(List<string>(), 1)
+		"func count = () {
+		"	state.items.clear()
+		"}
+		"pub func main = () {
+		"	state.items.push(\"a\")
+		"	if state.items.length > 0 {
+		"		count()
+		"		Console.write_line(state.items.at(0))
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		15,
+	)
+}
+
+pub func test_field_of_a_global_not_that_field_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct St {
+		"	mv List<string> items
+		"	var int n
+		"}
+		"var state = St(List<string>(), 1)
+		"func count = () {
+		"	state.items.clear()
+		"}
+		"pub func main = () {
+		"	state.items.push(\"a\")
+		"	if state.items.length > 0 {
+		"		for i of 0..3 {
+		"			Console.write_line(state.items.at(0))
+		"			count()
+		"		}
+		"	}
+		"}",
+		"parameter_constraint_not_verified",
+		15,
+	)
+}
+
+pub func test_field_of_a_global_not_number = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct St {
+		"	var int a
+		"	var int n
+		"}
+		"var state = St(0, 1)
+		"func count = () {
+		"	state.n = 7
+		"}
+		"func f = (int[] xs) {
+		"	const was = state
+		"	if was.n >= 0 && was.n < xs.length {
+		"		count()
+		"		Console.write_line(\"\\{xs.at(state.n)}\")
+		"	}
+		"}
+		"pub func main = () {
+		"	f([1, 2])
+		"}",
+		"parameter_constraint_not_verified",
+		15,
+	)
+}
+
+pub func test_field_of_a_global_not_whole = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct St {
+		"	var int a
+		"	var int n
+		"	func up = (ref self) {
+		"		self.n = 7
+		"	}
+		"}
+		"var state = St(0, 1)
+		"func count = () {
+		"	state.up()
+		"}
+		"func f = (int[] xs) {
+		"	if state.n >= 0 && state.n < xs.length {
+		"		count()
+		"		Console.write_line(\"\\{xs.at(state.n)}\")
+		"	}
+		"}
+		"pub func main = () {
+		"	f([1, 2])
+		"}",
+		"parameter_constraint_not_verified",
+		17,
+	)
+}
+
+pub func test_field_of_a_global_not_alias = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct St {
+		"	var int a
+		"	var int n
+		"}
+		"var state = St(0, 1)
+		"func count = () {
+		"	ref s = state
+		"	s.n = 7
+		"}
+		"func f = (int[] xs) {
+		"	if state.n >= 0 && state.n < xs.length {
+		"		count()
+		"		Console.write_line(\"\\{xs.at(state.n)}\")
+		"	}
+		"}
+		"pub func main = () {
+		"	f([1, 2])
+		"}",
+		"parameter_constraint_not_verified",
+		15,
+	)
+}
+
+pub func test_field_of_a_global_not_with_constraint = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"struct St {
+		"	var int a
+		"	var int n: n <= a
+		"}
+		"var state = St(3, 1)
+		"func count = () {
+		"	state.a = 9
+		"}
+		"func f = (int[] xs: xs.length > 3) {
+		"	if state.n >= 0 && state.a <= 3 {
+		"		count()
+		"		Console.write_line(\"\\{xs.at(state.a)}\")
+		"	}
+		"}
+		"pub func main = () {
+		"	f([1, 2, 3, 4])
+		"}",
+		"parameter_constraint_not_verified",
+		14,
+	)
+}
