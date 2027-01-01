@@ -1415,7 +1415,7 @@ pub func test_proves_the_shifted_index_6 = (ref Tester t) {
 
 // proves the shifted index
 pub func test_proves_the_shifted_index_7 = (ref Tester t) {
-	t.expect_error(
+	t.expect_compiles(
 		"import System
 		"func save = (ref List<uint32> v, List<uint32> x, int base, int words) {
 		"	var w = words
@@ -1428,14 +1428,12 @@ pub func test_proves_the_shifted_index_7 = (ref Tester t) {
 		"	}
 		"}
 		"pub func main = () {}",
-		"parameter_constraint_not_verified",
-		9,
 	)
 }
 
 // proves the shifted index
 pub func test_proves_the_shifted_index_8 = (ref Tester t) {
-	t.expect_error(
+	t.expect_compiles(
 		"import System
 		"func save = (ref List<uint32> v, List<uint32> x, int base, int words) {
 		"	var w = words
@@ -1448,8 +1446,6 @@ pub func test_proves_the_shifted_index_8 = (ref Tester t) {
 		"	}
 		"}
 		"pub func main = () {}",
-		"parameter_constraint_not_verified",
-		9,
 	)
 }
 

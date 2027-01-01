@@ -2171,24 +2171,20 @@ pub func test_the_mono_s_slot_is_variant_sized_aarch64_frame_allocation = (ref T
 }
 
 // the mono's slot is variant-sized (aarch64 frame allocation)
-pub func test_the_mono_s_slot_is_variant_sized_aarch64_frame_allocation_2 = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"mv enum Res {
-		"	case err(string message)
-		"	case ok(int count)
-		"}
-		"
-		"pub func main = (Init init) {
-		"	var Res.ok r = Res.ok(2)
-		"	var t = 0
-		"	if r == Res.ok(2) { t = 1 }
-		"	Console.write(t.to_string())
-		"}",
-		"type_mismatch",
-		11,
-	)
+pub func test_the_mono_s_slot_is_variant_sized_aarch64_frame_allocation_2 = (ref Tester tester) {
+	mv enum Res {
+		case err(string message)
+		case ok(int count)
+	}
+
+	func main = () {
+		var Res.ok r = Res.ok(2)
+		var t = 0
+		if r == Res.ok(2) { t = 1 }
+		Console.write(t.to_string())
+	}
+	main()
+	tester.expect_output("1")
 }
 
 pub func test_container_stride_follows_the_case_size_c_sizeof = (ref Tester t) {

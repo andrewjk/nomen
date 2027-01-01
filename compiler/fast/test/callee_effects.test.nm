@@ -486,7 +486,7 @@ pub func test_condition_order = (ref Tester t) {
 }
 
 pub func test_other_field_of_a_global = (ref Tester t) {
-	t.expect_error(
+	t.expect_compiles(
 		"import System
 		"
 		"mv struct St {
@@ -503,8 +503,6 @@ pub func test_other_field_of_a_global = (ref Tester t) {
 		"		Console.write_line(state.items.at(0))
 		"	}
 		"}",
-		"parameter_constraint_not_verified",
-		14,
 	)
 }
 

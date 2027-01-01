@@ -1094,24 +1094,6 @@ pub func test_a_detached_task_with_no_shared_arguments_is_accepted = (ref Tester
 	)
 }
 
-// a mv struct bare inside async is a region-checked borrow (accepted)
-pub func test_a_mv_struct_bare_inside_async_is_a_region_checked_borrow = (ref Tester tester) {
-	func main = () {
-		var xs = List<int>()
-		xs.push(4)
-		async {
-			var t = Thread(len(xs)).start()
-			Console.write_line("\{t.result() !! 0}")
-		}
-	}
-
-	func len = (List<int> items, out int) {
-		return items.length
-	}
-	main()
-	tester.expect_output("1\n")
-}
-
 // a mv struct bare outside async is rejected (no join, no sound copy)
 pub func test_a_mv_struct_bare_outside_async_is_rejected_no_join_no_sound_copy = (ref Tester t) {
 	t.expect_error(

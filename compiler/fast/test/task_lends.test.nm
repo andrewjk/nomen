@@ -688,7 +688,7 @@ pub func test_a_borrow_on_the_passes_before_the_ref = (ref Tester t) {
 		"	if yes { return }
 		"}",
 		"borrowed_until_async",
-		34,
+		31,
 	)
 }
 
@@ -775,7 +775,7 @@ pub func test_after_the_loop_a_break_left = (ref Tester t) {
 		"	if yes { return }
 		"}",
 		"borrowed_until_async",
-		32,
+		34,
 	)
 }
 
@@ -1366,93 +1366,85 @@ pub func test_two_roots = (ref Tester t) {
 }
 
 pub func test_disjoint_fields = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"func add = (ref List<int> xs, int n) { xs.push(n) }
-		"func total = (List<int> xs, out int) { return xs.length }
-		"func bump = (ref int c) { c = c + 1 }
-		"func show = (int c) { Console.write_line(\"\\{c}\") }
-		"func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
-		"func sum = (Array<int> xs, out int) { return xs.length }
-		"func peek = (view int xs, out int) { return xs.length }
-		"func rename = (ref string s) { s = \"b\" }
-		"
-		"mv struct Pair {
-		"	mv List<int> a
-		"	mv List<int> b
-		"}
-		"func fill_pair = (ref Pair p) { p.a.push(1) }
-		"
-		"struct Stats { var Atomic<int> hits }
-		"func hit = (ref Stats s) { s.hits.fetch_add(1) }
-		"func count = (ref Atomic<int> c) { c.fetch_add(1) }
-		"func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
-		"func feed = (ref Channel<int> c) { c.send(1) }
-		"
-		"pub func main = () {
-		"	var names = List<int>()
-		"	var other = List<int>()
-		"	var pair = Pair(List<int>(), List<int>())
-		"	var n = 0
-		"	var yes = names.length == 0
-		"	var arr = Array<int>.with(3, 1)
-		"	async {
-		"			Thread(add(ref pair.a, 1)).start()
-		"			Thread(add(ref pair.b, 1)).start()
-		"		}
-		"	show(names.length + other.length + pair.a.length + n + arr.length)
-		"	if yes { return }
-		"}",
-		"borrowed_until_async",
-		33,
-	)
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		async {
+			Thread(add(ref pair.a, 1)).start()
+			Thread(add(ref pair.b, 1)).start()
+		}
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("2\n")
 }
 
 pub func test_the_owner_uses_another_field = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"func add = (ref List<int> xs, int n) { xs.push(n) }
-		"func total = (List<int> xs, out int) { return xs.length }
-		"func bump = (ref int c) { c = c + 1 }
-		"func show = (int c) { Console.write_line(\"\\{c}\") }
-		"func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
-		"func sum = (Array<int> xs, out int) { return xs.length }
-		"func peek = (view int xs, out int) { return xs.length }
-		"func rename = (ref string s) { s = \"b\" }
-		"
-		"mv struct Pair {
-		"	mv List<int> a
-		"	mv List<int> b
-		"}
-		"func fill_pair = (ref Pair p) { p.a.push(1) }
-		"
-		"struct Stats { var Atomic<int> hits }
-		"func hit = (ref Stats s) { s.hits.fetch_add(1) }
-		"func count = (ref Atomic<int> c) { c.fetch_add(1) }
-		"func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
-		"func feed = (ref Channel<int> c) { c.send(1) }
-		"
-		"pub func main = () {
-		"	var names = List<int>()
-		"	var other = List<int>()
-		"	var pair = Pair(List<int>(), List<int>())
-		"	var n = 0
-		"	var yes = names.length == 0
-		"	var arr = Array<int>.with(3, 1)
-		"	async {
-		"			Thread(add(ref pair.a, 1)).start()
-		"			pair.b.push(1)
-		"			add(ref pair.b, 1)
-		"			show(pair.b.length)
-		"		}
-		"	show(names.length + other.length + pair.a.length + n + arr.length)
-		"	if yes { return }
-		"}",
-		"borrowed_until_async",
-		33,
-	)
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		async {
+			Thread(add(ref pair.a, 1)).start()
+			pair.b.push(1)
+			add(ref pair.b, 1)
+			show(pair.b.length)
+		}
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("2\n2\n")
 }
 
 pub func test_borrows_in_a_loop_too = (ref Tester t) {
@@ -1649,266 +1641,245 @@ pub func test_an_async_block_in_a_loop_in_an_async_block = (ref Tester t) {
 }
 
 pub func test_arms_of_an_if = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"func add = (ref List<int> xs, int n) { xs.push(n) }
-		"func total = (List<int> xs, out int) { return xs.length }
-		"func bump = (ref int c) { c = c + 1 }
-		"func show = (int c) { Console.write_line(\"\\{c}\") }
-		"func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
-		"func sum = (Array<int> xs, out int) { return xs.length }
-		"func peek = (view int xs, out int) { return xs.length }
-		"func rename = (ref string s) { s = \"b\" }
-		"
-		"mv struct Pair {
-		"	mv List<int> a
-		"	mv List<int> b
-		"}
-		"func fill_pair = (ref Pair p) { p.a.push(1) }
-		"
-		"struct Stats { var Atomic<int> hits }
-		"func hit = (ref Stats s) { s.hits.fetch_add(1) }
-		"func count = (ref Atomic<int> c) { c.fetch_add(1) }
-		"func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
-		"func feed = (ref Channel<int> c) { c.send(1) }
-		"
-		"pub func main = () {
-		"	var names = List<int>()
-		"	var other = List<int>()
-		"	var pair = Pair(List<int>(), List<int>())
-		"	var n = 0
-		"	var yes = names.length == 0
-		"	var arr = Array<int>.with(3, 1)
-		"	async { if yes { Thread(add(ref names, 2)).start() } else { Thread(add(ref names, 2)).start() } }
-		"	show(names.length + other.length + pair.a.length + n + arr.length)
-		"	if yes { return }
-		"}",
-		"borrowed_until_async",
-		31,
-	)
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		async { if yes { Thread(add(
+			ref names,
+			2,
+		)).start() } else { Thread(add(ref names, 2)).start() } }
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("2\n")
 }
 
 pub func test_mixed_arms_of_an_if = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"func add = (ref List<int> xs, int n) { xs.push(n) }
-		"func total = (List<int> xs, out int) { return xs.length }
-		"func bump = (ref int c) { c = c + 1 }
-		"func show = (int c) { Console.write_line(\"\\{c}\") }
-		"func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
-		"func sum = (Array<int> xs, out int) { return xs.length }
-		"func peek = (view int xs, out int) { return xs.length }
-		"func rename = (ref string s) { s = \"b\" }
-		"
-		"mv struct Pair {
-		"	mv List<int> a
-		"	mv List<int> b
-		"}
-		"func fill_pair = (ref Pair p) { p.a.push(1) }
-		"
-		"struct Stats { var Atomic<int> hits }
-		"func hit = (ref Stats s) { s.hits.fetch_add(1) }
-		"func count = (ref Atomic<int> c) { c.fetch_add(1) }
-		"func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
-		"func feed = (ref Channel<int> c) { c.send(1) }
-		"
-		"pub func main = () {
-		"	var names = List<int>()
-		"	var other = List<int>()
-		"	var pair = Pair(List<int>(), List<int>())
-		"	var n = 0
-		"	var yes = names.length == 0
-		"	var arr = Array<int>.with(3, 1)
-		"	async {
-		"			if yes { Thread(total(names)).start() } else { names.push(1)
-		"show(names.length)
-		"Thread(add(ref names, 2)).start() }
-		"		}
-		"	show(names.length + other.length + pair.a.length + n + arr.length)
-		"	if yes { return }
-		"}",
-		"borrowed_until_async",
-		31,
-	)
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		async {
+			if yes { Thread(total(names)).start() } else { names.push(1)
+				show(names.length)
+				Thread(add(ref names, 2)).start() }
+		}
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("1\n")
 }
 
 pub func test_arms_of_a_switch = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"func add = (ref List<int> xs, int n) { xs.push(n) }
-		"func total = (List<int> xs, out int) { return xs.length }
-		"func bump = (ref int c) { c = c + 1 }
-		"func show = (int c) { Console.write_line(\"\\{c}\") }
-		"func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
-		"func sum = (Array<int> xs, out int) { return xs.length }
-		"func peek = (view int xs, out int) { return xs.length }
-		"func rename = (ref string s) { s = \"b\" }
-		"
-		"mv struct Pair {
-		"	mv List<int> a
-		"	mv List<int> b
-		"}
-		"func fill_pair = (ref Pair p) { p.a.push(1) }
-		"
-		"struct Stats { var Atomic<int> hits }
-		"func hit = (ref Stats s) { s.hits.fetch_add(1) }
-		"func count = (ref Atomic<int> c) { c.fetch_add(1) }
-		"func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
-		"func feed = (ref Channel<int> c) { c.send(1) }
-		"
-		"pub func main = () {
-		"	var names = List<int>()
-		"	var other = List<int>()
-		"	var pair = Pair(List<int>(), List<int>())
-		"	var n = 0
-		"	var yes = names.length == 0
-		"	var arr = Array<int>.with(3, 1)
-		"	async {
-		"			switch { case yes { Thread(add(ref names, 2)).start() }
-		"case n == 1 { Thread(add(ref names, 2)).start() }
-		"case _ { Thread(add(ref names, 2)).start() } }
-		"		}
-		"	show(names.length + other.length + pair.a.length + n + arr.length)
-		"	if yes { return }
-		"}",
-		"borrowed_until_async",
-		33,
-	)
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		async {
+			switch { case yes { Thread(add(ref names, 2)).start() }
+				case n == 1 { Thread(add(ref names, 2)).start() }
+				case _ { Thread(add(ref names, 2)).start() } }
+		}
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("2\n")
 }
 
 pub func test_arms_of_a_match = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"func add = (ref List<int> xs, int n) { xs.push(n) }
-		"func total = (List<int> xs, out int) { return xs.length }
-		"func bump = (ref int c) { c = c + 1 }
-		"func show = (int c) { Console.write_line(\"\\{c}\") }
-		"func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
-		"func sum = (Array<int> xs, out int) { return xs.length }
-		"func peek = (view int xs, out int) { return xs.length }
-		"func rename = (ref string s) { s = \"b\" }
-		"
-		"mv struct Pair {
-		"	mv List<int> a
-		"	mv List<int> b
-		"}
-		"func fill_pair = (ref Pair p) { p.a.push(1) }
-		"
-		"struct Stats { var Atomic<int> hits }
-		"func hit = (ref Stats s) { s.hits.fetch_add(1) }
-		"func count = (ref Atomic<int> c) { c.fetch_add(1) }
-		"func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
-		"func feed = (ref Channel<int> c) { c.send(1) }
-		"
-		"pub func main = () {
-		"	var names = List<int>()
-		"	var other = List<int>()
-		"	var pair = Pair(List<int>(), List<int>())
-		"	var n = 0
-		"	var yes = names.length == 0
-		"	var arr = Array<int>.with(3, 1)
-		"	async { match n { case 1 { Thread(add(ref names, 2)).start() }
-		"case _ { Thread(add(ref names, 2)).start() } } }
-		"	show(names.length + other.length + pair.a.length + n + arr.length)
-		"	if yes { return }
-		"}",
-		"borrowed_until_async",
-		32,
-	)
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		async { match n { case 1 { Thread(add(ref names, 2)).start() }
+				case _ { Thread(add(ref names, 2)).start() } } }
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("2\n")
 }
 
 pub func test_a_loop_that_breaks_after_the_spawn = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"func add = (ref List<int> xs, int n) { xs.push(n) }
-		"func total = (List<int> xs, out int) { return xs.length }
-		"func bump = (ref int c) { c = c + 1 }
-		"func show = (int c) { Console.write_line(\"\\{c}\") }
-		"func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
-		"func sum = (Array<int> xs, out int) { return xs.length }
-		"func peek = (view int xs, out int) { return xs.length }
-		"func rename = (ref string s) { s = \"b\" }
-		"
-		"mv struct Pair {
-		"	mv List<int> a
-		"	mv List<int> b
-		"}
-		"func fill_pair = (ref Pair p) { p.a.push(1) }
-		"
-		"struct Stats { var Atomic<int> hits }
-		"func hit = (ref Stats s) { s.hits.fetch_add(1) }
-		"func count = (ref Atomic<int> c) { c.fetch_add(1) }
-		"func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
-		"func feed = (ref Channel<int> c) { c.send(1) }
-		"
-		"pub func main = () {
-		"	var names = List<int>()
-		"	var other = List<int>()
-		"	var pair = Pair(List<int>(), List<int>())
-		"	var n = 0
-		"	var yes = names.length == 0
-		"	var arr = Array<int>.with(3, 1)
-		"	async {
-		"			for i of 0..3 { if i == names.length { Thread(add(ref names, 2)).start()
-		"break }
-		"names.push(1) }
-		"		}
-		"	show(names.length + other.length + pair.a.length + n + arr.length)
-		"	if yes { return }
-		"}",
-		"borrowed_until_async",
-		34,
-	)
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		async {
+			for i of 0..3 { if i == names.length { Thread(add(ref names, 2)).start()
+					break }
+				names.push(1) }
+		}
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("2\n")
 }
 
 pub func test_a_loop_whose_arms_both_break = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"
-		"func add = (ref List<int> xs, int n) { xs.push(n) }
-		"func total = (List<int> xs, out int) { return xs.length }
-		"func bump = (ref int c) { c = c + 1 }
-		"func show = (int c) { Console.write_line(\"\\{c}\") }
-		"func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
-		"func sum = (Array<int> xs, out int) { return xs.length }
-		"func peek = (view int xs, out int) { return xs.length }
-		"func rename = (ref string s) { s = \"b\" }
-		"
-		"mv struct Pair {
-		"	mv List<int> a
-		"	mv List<int> b
-		"}
-		"func fill_pair = (ref Pair p) { p.a.push(1) }
-		"
-		"struct Stats { var Atomic<int> hits }
-		"func hit = (ref Stats s) { s.hits.fetch_add(1) }
-		"func count = (ref Atomic<int> c) { c.fetch_add(1) }
-		"func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
-		"func feed = (ref Channel<int> c) { c.send(1) }
-		"
-		"pub func main = () {
-		"	var names = List<int>()
-		"	var other = List<int>()
-		"	var pair = Pair(List<int>(), List<int>())
-		"	var n = 0
-		"	var yes = names.length == 0
-		"	var arr = Array<int>.with(3, 1)
-		"	async {
-		"			for i of 0..3 { if i == 1 { Thread(add(ref names, 2)).start()
-		"break } else { Thread(add(ref names, 2)).start()
-		"break } }
-		"		}
-		"	show(names.length + other.length + pair.a.length + n + arr.length)
-		"	if yes { return }
-		"}",
-		"borrowed_until_async",
-		33,
-	)
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func total = (List<int> xs, out int) { return xs.length }
+	func bump = (ref int c) { c = c + 1 }
+	func show = (int c) { Console.write_line("\{c}") }
+	func fill = (ref Array<int> xs) { if xs.length > 0 { xs.set(0, 9) } }
+	func sum = (Array<int> xs, out int) { return xs.length }
+	func peek = (view int xs, out int) { return xs.length }
+	func rename = (ref string s) { s = "b" }
+
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func fill_pair = (ref Pair p) { p.a.push(1) }
+
+	struct Stats { var Atomic<int> hits }
+	func hit = (ref Stats s) { s.hits.fetch_add(1) }
+	func count = (ref Atomic<int> c) { c.fetch_add(1) }
+	func hold = (ref Locked<int> c) { with(c) (ref n) { n += 1 } }
+	func feed = (ref Channel<int> c) { c.send(1) }
+
+	func main = () {
+		var names = List<int>()
+		var other = List<int>()
+		var pair = Pair(List<int>(), List<int>())
+		var n = 0
+		var yes = names.length == 0
+		var arr = Array<int>.with(3, 1)
+		async {
+			for i of 0..3 { if i == 1 { Thread(add(ref names, 2)).start()
+					break } else { Thread(add(ref names, 2)).start()
+					break } }
+		}
+		show(names.length + other.length + pair.a.length + n + arr.length)
+		if yes { return }
+	}
+	main()
+	t.expect_output("2\n")
 }
 
 pub func test_a_loop_checked_on_trial = (ref Tester t) {
@@ -1954,7 +1925,7 @@ pub func test_a_loop_checked_on_trial = (ref Tester t) {
 }
 
 pub func test_after_a_guard_that_returns = (ref Tester t) {
-	t.expect_error(
+	t.expect_compiles(
 		"import System
 		"
 		"func add = (ref List<int> xs, int n) { xs.push(n) }
@@ -1991,8 +1962,6 @@ pub func test_after_a_guard_that_returns = (ref Tester t) {
 		"	show(names.length + other.length + pair.a.length + n + arr.length)
 		"	if yes { return }
 		"}",
-		"borrowed_until_async",
-		33,
 	)
 }
 

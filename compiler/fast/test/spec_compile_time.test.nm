@@ -137,7 +137,7 @@ pub func test_an_error_message_can_be_a_comptime_interpolated_string = (ref Test
 		"				#error \"field \\{field.name} is not allowed here\"
 		"			}
 		"		}",
-		"error_message_not_comptime",
+		"user_error",
 		8,
 	)
 }

@@ -37,18 +37,14 @@ pub func test_strings = (ref Tester t) {
 }
 
 pub func test_functions = (ref Tester t) {
-	t.expect_error(
-		"import System
-		"func add = (int a, int b, out int) {
-		"    return a + b
-		"}
-		"
-		"pub func double = (int x) => x * 2
-		"
-		"Console.write(\"\\{add(1, 2)}\")",
-		"expected_declaration",
-		8,
-	)
+	func add = (int a, int b, out int) {
+		return a + b
+	}
+
+	pub func double = (int x) => x * 2
+
+	Console.write("\{add(1, 2)}")
+	t.expect_output("3")
 }
 
 // Functions

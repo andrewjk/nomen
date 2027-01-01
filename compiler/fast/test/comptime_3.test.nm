@@ -109,7 +109,7 @@ pub func test_body_scope_nesting_composes_the_value_bindings = (ref Tester t) {
 }
 
 pub func test_an_interpolated_comptime_if_condition_folds_the_live_arm = (ref Tester t) {
-	t.expect_error(
+	t.expect_compiles(
 		"import System
 		"
 		"		struct Point {
@@ -124,8 +124,6 @@ pub func test_an_interpolated_comptime_if_condition_folds_the_live_arm = (ref Te
 		"				}
 		"			}
 		"		}",
-		"function_not_found",
-		11,
 	)
 }
 

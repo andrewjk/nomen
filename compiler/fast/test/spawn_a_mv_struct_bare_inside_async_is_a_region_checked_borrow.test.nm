@@ -1,0 +1,21 @@
+import System
+import System::Test
+
+func program = () {
+	var xs = List<int>()
+	xs.push(4)
+	async {
+		var t = Thread(len(xs)).start()
+		Console.write_line("\{t.result() !! 0}")
+	}
+}
+
+func len = (List<int> items, out int) {
+	return items.length
+}
+
+// a mv struct bare inside async is a region-checked borrow (accepted)
+pub func test_a_mv_struct_bare_inside_async_is_a_region_checked_borrow = (ref Tester tester) {
+	tester.expect_output("1\n")
+	program()
+}
