@@ -17,13 +17,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import api_nav from "../src/lib/docs/api-nav.generated.ts";
+import { docs_folder } from "./fast.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const public_dir = path.join(repo, "site/src/public");
 const SITE = "https://nomenlang.dev";
 
-const read = (file: string): string => fs.readFileSync(path.join(repo, file), "utf8");
+const read = (file: string): string => fs.readFileSync(path.join(docs_folder, file), "utf8");
 
 /** README.md without the parts marked for GitHub only (`<!-- site:hide -->`). */
 function site_readme(): string {

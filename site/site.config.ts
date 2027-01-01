@@ -29,6 +29,8 @@ site.viteConfig = {
 	// playground's programs run in the browser.
 	define: {
 		"process.env": "({})",
+		// Whether the playground compiles in the page (scripts/fast.ts).
+		NOMEN_FAST: JSON.stringify(!!process.env.NOMEN_FAST),
 		"process.platform": JSON.stringify("web"),
 	},
 };

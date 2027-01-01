@@ -13,6 +13,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { get_library } from "../../src/lib.ts";
+import { bundle_compiler, is_fast } from "./fast.ts";
+
+if (is_fast) bundle_compiler();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");

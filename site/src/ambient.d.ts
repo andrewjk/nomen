@@ -12,3 +12,6 @@ declare module "*.svg" {
 	const content: string;
 	export default content;
 }
+
+/** Whether the playground compiles in the page, with `compiler/fast` (site.config.ts). */
+declare const NOMEN_FAST: boolean;

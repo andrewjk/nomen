@@ -188,6 +188,8 @@ It needs the port first (`compiler/tools/dev/build.sh`).
   `where.py` says in which function a program there crashed.
 - `gui.mjs [--c] [--release] [--audit] [filter]`: the tests of the controls, without showing windows in the Dock.
   `reach.py FUNCTION GLOBAL`: how a function of the compiler comes to change a global
+- `web.sh [TO]`: the compiler as WebAssembly for the site's playground, with the worker in `web/` that uses it. `web_test.mjs`
+  tries that in Node
 - `bench.sh try`, `speed.sh`, `js_bench.sh`: output and speed of the programs in `bench/`
 - `fences.mjs [-v] [file…]`: does every example in `docs/` do what the text says? With `-v`: the error it names, next to the real one
 - `quick.sh`: build the compiler with the last one that worked (`build/nomenf.ok`), in a second

@@ -63,9 +63,9 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 ### 5. The editor and the site
 
 - [ ] The VS Code extension with this compiler: run, audit, debug, completion, formatting
-- [ ] The playground: it compiles in a Cloudflare Worker with the TypeScript compiler. This one runs there as WebAssembly,
-      and what it makes has to run in the page. Measure size and time first
-- [ ] The API pages from `nomen docs`, and the errors page from `dev/catalog.py`
+- [x] The playground compiles in the page itself, with this compiler as WebAssembly: 1.2 MB to get the first time, then about
+      0.15 s a program. The server no longer compiles anything. `NOMEN_FAST=1 pnpm dev` in `site/` shows it
+- [x] The API pages from `nomen docs --json`, and the errors page from `dev/catalog.py` (with `NOMEN_FAST=1` too)
 
 ### 6. Standing by itself
 
@@ -91,6 +91,5 @@ whole suite on all four systems.
 
 - **Programs that stop compiling.** The rules are stricter in about 50 places. Most have a message that says what to
   write. What to look at first is which of them real programs run into.
-- **The playground.** If the Worker can't hold the compiler, it can run in the page instead.
 - **Browsers without Promise Integration** can't run what `--arch js` makes, if it waits for anything.
 - **A bug that only the new compiler has.** 0.19.1 stays on npm, so `npm i nomen-lang@0.19` is the way back.

@@ -16,6 +16,7 @@ pub func main = () {
 `;
 
 import { MAX_SHARE_OUTPUT, MAX_SHARE_SOURCE, preview_path, share_url } from "@/lib/share";
+import { compile, type Compiled, prepare, run_program } from "@/lib/playground";
 import { TITLES } from "@/lib/titles.ts";
 
 import SiteNav from "./parts/SiteNav.torp";
@@ -55,6 +56,7 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 	});
 
 	let worker: Worker | undefined;
+	let stop_program: (() => void) | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let highlight_timer: ReturnType<typeof setTimeout> | undefined;
 	let highlight_seq = 0;
@@ -115,6 +117,8 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 		timer = undefined;
 		worker?.terminate();
 		worker = undefined;
+		stop_program?.();
+		stop_program = undefined;
 	}
 
 	function is_narrow() {
@@ -136,12 +140,14 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 		$state.output = "";
 		$state.output_source = "";
 
-		void fetch("/api/compile", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ source: $state.source }),
-		})
-			.then((response) => response.json())
+		const compiled = NOMEN_FAST
+			? compile($state.source)
+			: fetch("/api/compile", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ source: $state.source }),
+				}).then((response) => response.json());
+		void compiled
 			.then((result) => {
 				if (!result.ok) {
 					// Diagnostics belong to the program: bring it back into
@@ -154,7 +160,8 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 				}
 				$state.warnings = result.warnings ?? [];
 				$state.output_source = $state.source;
-				execute(result.js);
+				if (NOMEN_FAST) execute_here(result);
+				else execute(result.js);
 				if (show_output && is_narrow()) $state.view = "output";
 			})
 			.catch((error) => {
@@ -166,6 +173,25 @@ export default function PlaygroundPage($props?: { embed?: boolean; data?: { sour
 			.finally(() => {
 				$state.running = false;
 			});
+	}
+
+	/** Run what the compiler in the page made, and show what it writes. */
+	function execute_here(program: Compiled) {
+		timer = setTimeout(() => {
+			stop_worker();
+			$state.runtime_error = `Stopped after ${TIMEOUT_MS / 1000}s (infinite loop?)`;
+			$state.view = "output";
+		}, TIMEOUT_MS);
+		stop_program = run_program(program, {
+			output: (text) => {
+				$state.output += text;
+			},
+			error: (text) => {
+				$state.runtime_error = text;
+				$state.view = "output";
+			},
+			done: stop_worker,
+		});
 	}
 
 	/** Run the compiled program in a classic Worker. The script is
@@ -288,6 +314,7 @@ self.postMessage({ type: "done" });
 				// The first run and highlight happen once; later ones are
 				// user-driven, so don't subscribe to the state they read
 				$peek(() => {
+					if (NOMEN_FAST) prepare();
 					run(false);
 					schedule_highlight(0);
 				});

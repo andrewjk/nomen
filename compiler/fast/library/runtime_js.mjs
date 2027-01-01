@@ -4,7 +4,8 @@
 // where something is in memory. `host` has what the program and runtime_js.c call.
 // ---- The program
 const node = globalThis.process?.versions?.node ? globalThis.process : null;
-const fs = node?.getBuiltinModule("node:fs");
+// (A page can give files of its own, and arguments: what `node:fs` has, as far as the program needs it.)
+const fs = node?.getBuiltinModule("node:fs") ?? globalThis.__nomen_files;
 const coder = new TextEncoder();
 const decoder = new TextDecoder();
 const bytes_of = (base64) =>
@@ -90,7 +91,7 @@ function stop(code) {
 let shown = ["", "", ""];
 function write_bytes(number, from) {
 	const fd = own_fd(number);
-	if (!node) {
+	if (!node && fd < 3) {
 		// (A page can take what is printed as it comes. The console gets it by line.)
 		if (globalThis.__nomen_write) return globalThis.__nomen_write(fd, from.slice());
 		const lines = (shown[fd] + decoder.decode(from)).split("\n");
@@ -970,7 +971,7 @@ async function begin() {
 async function start(runtime, program) {
 	r = new WebAssembly.Instance(runtime, { j: host }).exports;
 	memory = r.memory;
-	const args = node ? node.argv.slice(1) : ["main"];
+	const args = node ? node.argv.slice(1) : (globalThis.__nomen_args ?? ["main"]);
 	const made = args.map((text) => coder.encode(`${text}\0`));
 	const ends = HEAP + made.reduce((sum, text) => sum + text.length, 0);
 	const list = (ends + 7) & ~7;

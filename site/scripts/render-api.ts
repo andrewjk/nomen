@@ -22,6 +22,7 @@ import { codeToHtml } from "nomen-shiki";
 
 import { collect_docs, type DocEntry, type DocMember } from "../../cli/src/docs.ts";
 import type { ApiNavNamespace, ApiPage } from "../src/lib/api.ts";
+import { is_fast, library_docs } from "./fast.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
@@ -71,7 +72,7 @@ async function highlight(code: string, lang: string, extra_class = ""): Promise<
 
 // --- Pages and links -----------------------------------------------------------
 
-const model = collect_docs(core);
+const model = is_fast ? library_docs(core) : collect_docs(core);
 const entries = model.entries;
 
 const ns_path = (namespace: string): string => namespace.split("::").join("/");
