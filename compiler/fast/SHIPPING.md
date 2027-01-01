@@ -36,9 +36,9 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 - [x] The library's objects for x64: macOS and Linux (`library.sh`)
 - [x] `--arch c` by default on x64, and a clear error for `--arch aarch64` where it can't run
 - [x] A script that makes the four binaries on this computer (`dev/release.sh`)
-- [x] The tests with the x64 ones. On macOS all but seven of 9,741 pass, and those seven expect what only arm64 does: a sum and
-      a product in one instruction, the signal of a crash (Rosetta gives its own), what `uname` says, where the debug
-      information is, and `#raw` for another target. On Linux (`dev/linux.py`,
+- [x] The tests with the x64 ones. On macOS 9,727 of 9,741 pass. Six expect what only arm64 does: a sum and a product in one
+      instruction, the signal of a crash or of freeing twice, what `uname` says, and where the debug information is. The
+      other eight are one file about `#raw`, which has other blocks left in it there and isn't built. On Linux (`dev/linux.py`,
       with musl, as the machine has no x64 glibc), 4,368 of 4,379 programs print the same. The others: three print the system,
       and the home folder; two write to a literal or need OpenSSL, which a static program can't load; three have musl write
       their first line at once; two depend on timing or TLS; and `clang` ends an endless loop

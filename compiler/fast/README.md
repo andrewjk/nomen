@@ -127,8 +127,8 @@ once went wrong) and `test/commands`, whose helpers run the compiler that runs t
   with `--release`. Four print the system's name, the home folder or a last digit of `cbrt`, and one writes to a literal
   in glibc's `dirname`. The compiler makes itself there, byte for byte what it makes on macOS, in 0.42 s. Left out: the
   UI library and TLS, which the library only has for macOS.
-- On x64, with Rosetta: on macOS all but seven of the tests in `test` pass (`build/release/nomen-macos-x64 test --in test`), and
-  those expect what only arm64 does. On Linux 4,368 of the 4,379 programs print the same (see `dev/linux.py`).
+- On x64, with Rosetta: on macOS 9,727 of the 9,741 tests in `test` pass (`build/release/nomen-macos-x64 test --in test`), and the
+  others expect what only arm64 does. On Linux 4,368 of the 4,379 programs print the same (see `dev/linux.py`).
 - The UI library (`dev/gui.mjs`): the 37 programs in `test/gui` print what they should, by default, with `--release`, with
   `--audit` and through C. Of 67 checks there of what the compiler says of a program, 66 get the same answer.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
