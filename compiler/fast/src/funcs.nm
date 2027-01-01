@@ -199,8 +199,10 @@ pub func dims_before = (int end, out int) {
 	}
 	var first = 0
 	while kind_of(at) == T_RBRACK {
-		var open_ = at - 1
-		while !(kind_of(open_) == T_LBRACK && value_of(open_) == at); open_ -= 1 {}
+		const open_ = value_of(at)
+		if open_ <= 0 || kind_of(open_) != T_LBRACK {
+			return first
+		}
 		const before = kind_of(open_ - 1)
 		const word = if before == T_NAME -> value_of(open_ - 1) else -> 0
 		const follows = before == T_RBRACK || before == T_GT || before == T_QUEST || before == T_RPAREN || (before == T_NAME && word != K_var && word != K_const && word != K_mv && word != K_ref && word != K_view && word != K_out && word != K_readonly && word != K_pub && word != K_internal)

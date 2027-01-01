@@ -92,9 +92,9 @@ func is_never_copied = (int type_, int most, out bool) {
 		return is_never_copied(ty_a.at(type_), most - 1)
 	}
 	if kind != TK_STRUCT || ((d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && find_method(
-		type_,
-		K_copy,
-	) != 0) {
+			type_,
+			K_copy,
+		) != 0) {
 		return false
 	}
 	if is_moved_only(type_) && destroyer(type_) != 0 {
@@ -151,9 +151,9 @@ func meets = (int type_, int tok, int trait_, out bool) {
 				return !is_array(type_) && !is_nullable(type_) && copies(type_)
 			}
 			case is_nullable(type_) && (is_called(
-				name,
-				"Hashable",
-			) || is_called(name, "Equatable")) {
+					name,
+					"Hashable",
+				) || is_called(name, "Equatable")) {
 				return meets(ty_a.at(type_), tok, trait_)
 			}
 			case is_called(name, "ChannelElement") {
@@ -271,4 +271,7 @@ pub func check_elements = (int tok, int inst, int owner, int decl) {
 pub func has_order = (
 	int type_,
 	out bool
-) => ty_kind.at(type_) == TK_RULED || is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(type_, K_op_cmp) != 0
+) => ty_kind.at(type_) == TK_RULED || is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(
+	type_,
+	K_op_cmp,
+) != 0

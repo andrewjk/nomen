@@ -366,11 +366,11 @@ func says_func = (int from, int end, int file, int deep, out bool) {
 			var other = if value_of(i) < named_first.length -> named_first.at(value_of(i)) else -> 0
 			while other != 0; other = named_next.at(other) {
 				if d_parent.at(other) != 0 && (deep > 3 || says_func(
-					d_tok.at(other) + 1,
-					value_of(d_tok.at(other)),
-					d_file.at(other),
-					deep + 1,
-				)) {
+						d_tok.at(other) + 1,
+						value_of(d_tok.at(other)),
+						d_file.at(other),
+						deep + 1,
+					)) {
 					return true
 				}
 			}
@@ -382,19 +382,19 @@ func says_func = (int from, int end, int file, int deep, out bool) {
 		}
 		const at = d_tok.at(what)
 		if d_kind.at(what) == D_FUNC && (kind_of(i + 1) != T_LPAREN || deep > 3 || says_func(
-			at + 1,
-			value_of(at),
-			d_file.at(what),
-			deep + 1,
-		)) {
+				at + 1,
+				value_of(at),
+				d_file.at(what),
+				deep + 1,
+			)) {
 			return true
 		}
 		if d_kind.at(what) == D_TYPE && (deep > 3 || says_func(
-			at,
-			skip_to_decl(at),
-			d_file.at(what),
-			deep + 1,
-		)) {
+				at,
+				skip_to_decl(at),
+				d_file.at(what),
+				deep + 1,
+			)) {
 			return true
 		}
 	}
@@ -544,9 +544,9 @@ func scan_function = (int decl) {
 	const free_to = if is_main -> before_tasks(from, end) else -> from
 	const parent = d_parent.at(decl)
 	if is_end_name.length > 0 && (d_param_count.at(decl) != 0 || (parent != 0 && (d_param_count.at(parent) != 0 || is_ending_name(d_name.at(parent)))) || is_ending(
-		d_tok.at(decl),
-		end,
-	)) {
+			d_tok.at(decl),
+			end,
+		)) {
 		found_in.push(decl)
 		found_place.push(ENDS)
 	}
@@ -627,9 +627,9 @@ func scan_tokens = (int from, int end, int decl, int file) {
 			}
 		}
 		if name < is_func_name.length && is_func_name.at(name) == 1 && (kind_of(i - 1) == T_DOT || kind_of(i - 1) == T_QDOT || params_at == 0 || !is_param_name(
-			params_at,
-			name,
-		)) {
+				params_at,
+				name,
+			)) {
 			note_call(closure_node, decl)
 			keeps_call.fill_to(decl + 1)
 			keeps_call.set(decl, 1)
@@ -696,9 +696,9 @@ func scan_tokens = (int from, int end, int decl, int file) {
 				note_by(what, decl, i < closure_to)
 			}
 			case first_place.at(what) != 0 && (lends && i > inside_to || i < ref_to || is_change(i)) && (params_at == 0 || !is_param_name(
-				params_at,
-				name,
-			)) {
+					params_at,
+					name,
+				)) {
 				const has_field = kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME && kind_of(i + 3) != T_LPAREN
 				const place = place_of(
 					what,
@@ -859,7 +859,11 @@ func receiver_of = (int i, int decl, out int) {
 			fd_type.at(field),
 			where,
 			false,
-		) else -> (if fd_value.at(field) >= 0 -> said_struct(fd_value.at(field), where, true) else -> 0)
+		) else -> (if fd_value.at(field) >= 0 -> said_struct(
+			fd_value.at(field),
+			where,
+			true,
+		) else -> 0)
 	}
 	return type_
 }

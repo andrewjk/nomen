@@ -28,9 +28,12 @@ func is_same_kind = (int a, int b, out bool) {
 		return true
 	}
 	return (is_box(x) && arg_of(
-		x,
-		0,
-	) == y) || (is_box(y) && arg_of(y, 0) == x) || (ty_kind.at(x) == TK_FUNC && ty_kind.at(y) == TK_FUNC)
+			x,
+			0,
+		) == y) || (is_box(y) && arg_of(
+			y,
+			0,
+		) == x) || (ty_kind.at(x) == TK_FUNC && ty_kind.at(y) == TK_FUNC)
 }
 
 /** Whether the values from `first` on, which are checked, are of kinds that can't share an array. **/
@@ -164,6 +167,10 @@ func unpack_by_parts = (int n, int value) {
 			takes_apart = true
 			check_statement(made)
 			takes_apart = false
+			if says_const(n) && n_d.at(made) >= 0 && n_kind.at(made) == N_DECL {
+				l_word.set(n_d.at(made), K_const)
+				l_flags.set(n_d.at(made), l_flags.at(n_d.at(made)) | LF_CONST)
+			}
 			if last < 0 {
 				first = made
 			} else {
@@ -227,6 +234,7 @@ func check_nameless = (int n, out int) {
 		while arg >= 0; arg = n_next.at(arg) {
 			const has = n_type.at(n_a.at(arg))
 			fd_name.push(n_b.at(arg))
+			fd_at.push(0)
 			fd_type.push(toks.length)
 			fd_value.push(-1)
 			fd_flags.push(0)

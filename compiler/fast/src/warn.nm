@@ -127,6 +127,25 @@ pub func note_param_toks = (int decl) {
 		const tok = param_tok(i, end)
 		if tok > 0 {
 			l_at.set(local, tok)
+			note_variable(tok, local, 0)
+			local += 1
+		}
+		i = next_param(i, end)
+	}
+}
+
+/** Tell an editor about the parameters of a function whose variables start at `first`. **/
+pub func note_params = (int decl, int first) {
+	if d_kind.at(decl) != D_FUNC {
+		return
+	}
+	const end = value_of(d_tok.at(decl))
+	var i = d_tok.at(decl) + 1
+	var local = first
+	while i < end && local < l_name.length {
+		const tok = param_tok(i, end)
+		if tok > 0 {
+			note_variable(tok, local, 0)
 			local += 1
 		}
 		i = next_param(i, end)
@@ -559,9 +578,9 @@ func look_at_self = (int decl, int from, int tok, int marks) {
 	}
 	const parent = d_parent.at(decl)
 	if parent == 0 || d_param_count.at(parent) == 0 && (d_flags.at(parent) & DF_MV) == 0 && !any_displaces(declared_type(
-		parent,
-		0,
-	)) {
+			parent,
+			0,
+		)) {
 		return
 	}
 	warn(

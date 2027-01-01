@@ -1,0 +1,131 @@
+import System
+
+// What each name in the program is, for an editor: where it is declared and what type it has. It is noted while the
+// functions are checked.
+
+pub var notes_names = false
+/** For each token that is a name: the token it is declared at, and its type there. **/
+var nm_at = Vec()
+var nm_type = Vec()
+/** For the token of a variable's name: the word it is declared with. **/
+var nm_word = Vec()
+/** For each variable that is in use: the token of its name. **/
+var l_seen = Vec()
+
+pub const SAW_PARAM = 1
+/** In something generic, where a type may stand for another. **/
+pub const SAW_GENERIC = 1 << 20
+
+/** The token of a name that starts something at `tok`, perhaps after a `.` or a namespace, or -1. **/
+func name_near = (int tok, int name, out int) {
+	var i = tok
+	while i < toks.length {
+		const kind = kind_of(i)
+		if (kind == T_NAME || kind == T_HASH) && value_of(i) == name && kind_of(i + 1) != T_PATH {
+			return i
+		}
+		if kind != T_DOT && kind != T_QDOT && kind != T_PATH && !(kind == T_NAME && kind_of(i + 1) == T_PATH) {
+			return -1
+		}
+		i += 1
+	}
+	return -1
+}
+
+/** A name is used at a token: for what is declared at another. **/
+pub func note_name = (int tok, int name, int declared, int type_) {
+	if !notes_names || is_quiet || declared <= 0 {
+		return
+	}
+	const at = name_near(tok, name)
+	if at < 0 {
+		return
+	}
+	nm_at.fill_to(at + 1)
+	nm_type.fill_to(at + 1)
+	if nm_at.at(at) == 0 || nm_type.at(at) == 0 {
+		nm_at.set(at, declared)
+		nm_type.set(at, type_)
+	}
+}
+
+/** What a name that is called is: this knows better than what was noted when it was only looked up. **/
+pub func note_callee = (int tok, int name, int declared, int type_) {
+	const at = name_near(tok, name)
+	if at < 0 || declared <= 0 || is_quiet {
+		return
+	}
+	nm_at.fill_to(at + 1)
+	nm_type.fill_to(at + 1)
+	nm_at.set(at, declared)
+	nm_type.set(at, type_)
+}
+
+/** What has been found out of the type of a name that was noted. **/
+pub func note_type = (int tok, int name, int type_) {
+	if !notes_names || type_ == 0 {
+		return
+	}
+	const at = name_near(tok, name)
+	if at > 0 && at < nm_type.length && nm_type.at(at) == 0 {
+		nm_type.set(at, type_)
+	}
+}
+
+/** The last name before the end of a parameter. **/
+func last_name = (int from, out int) {
+	var name = 0
+	var i = from
+	while true {
+		match kind_of(i) {
+			case T_COMMA, T_RPAREN, T_SET, T_COLON, T_LBRACE, T_RBRACK, T_EOF {
+				return name
+			}
+			case T_NAME {
+				name = i
+			}
+			case _ {}
+		}
+		i = past_part(i)
+	}
+	return name
+}
+
+/** A variable is declared, and its name is at a token. **/
+pub func note_variable = (int tok, int local, int word) {
+	if !notes_names || local < 0 || tok <= 0 || kind_of(tok) != T_NAME {
+		return
+	}
+	l_seen.fill_to(local + 1)
+	l_seen.set(local, tok)
+	nm_at.fill_to(tok + 1)
+	nm_type.fill_to(tok + 1)
+	nm_word.fill_to(tok + 1)
+	if nm_at.at(tok) == 0 {
+		nm_at.set(tok, tok)
+		nm_type.set(tok, if l_full.at(local) != 0 -> l_full.at(local) else -> l_type.at(local))
+		nm_word.set(tok, word | (if is_generic_here() -> SAW_GENERIC else -> 0))
+	}
+}
+
+/** Where a variable's name is, or 0. **/
+func variable_at = (int local, out int) => if local < l_seen.length -> l_seen.at(local) else -> 0
+
+pub func forget_variable = (int local) {
+	if local < l_seen.length {
+		l_seen.set(local, 0)
+	}
+}
+
+/** The token that a name was found to be declared at, or 0. **/
+pub func declared_at = (int tok, out int) => if tok < nm_at.length -> nm_at.at(tok) else -> 0
+pub func type_seen = (int tok, out int) => if tok < nm_type.length -> nm_type.at(tok) else -> 0
+pub func word_seen = (int tok, out int) => if tok < nm_word.length -> nm_word.at(tok) else -> 0
+
+/** The token of a case's name. **/
+pub func case_at = (int type_, int found, out int) {
+	if ty_kind.at(type_) != TK_ENUM {
+		return 0
+	}
+	return fd_at.at(d_first.at(ty_a.at(type_)) + found - ty_first.at(type_))
+}

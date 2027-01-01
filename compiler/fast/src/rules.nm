@@ -97,7 +97,10 @@ pub func rule_source = (
 pub func param_rule_text = (
 	int param,
 	out string
-) => if p_rule.at(param) != 0 -> rule_source(p_rule.at(param)) else -> type_text(full_at(p_full, param))
+) => if p_rule.at(param) != 0 -> rule_source(p_rule.at(param)) else -> type_text(full_at(
+	p_full,
+	param,
+))
 
 /** A function with rules can't be used where nothing says that it has them. **/
 pub func refuse_rules = (int inst, int tok) {

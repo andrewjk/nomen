@@ -323,9 +323,9 @@ pub func settle_pattern = (int n, int type_) {
 		return
 	}
 	if kind == TK_ENUM && (is_call || find_name(
-		cx_file.at(cx),
-		owner,
-	) == ty_a.at(inner)) && find_case(inner, name) >= 0 {
+			cx_file.at(cx),
+			owner,
+		) == ty_a.at(inner)) && find_case(inner, name) >= 0 {
 		n_kind.set(n, N_P_CASE)
 		n_a.set(n, name)
 		n_b.set(n, inside)

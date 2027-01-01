@@ -843,9 +843,9 @@ func are_apart = (int i, int j, out bool) {
 		return start_byte(one) + (1 << size_shift(one)) <= start_byte(two_) || start_byte(two_) + (1 << size_shift(two_)) <= start_byte(one)
 	}
 	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_own_list(i_n.at(i)) || is_own_list(i_n.at(j)) || are_own_heads(
-		i_n.at(i),
-		i_n.at(j),
-	) || is_apart_in_frame(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(j), i_n.at(i)))
+			i_n.at(i),
+			i_n.at(j),
+		) || is_apart_in_frame(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(j), i_n.at(i)))
 }
 
 /** Whether what a turn stores is in places that stay the same, where it loads from too: gives how many those are. **/
@@ -892,10 +892,10 @@ func count_places = (int from, int end, out int) {
 		const n = i_n.at(at)
 		const m = i_m.at(at)
 		const stays = load_ >= 0 && (n == 31 || (n >= FIRST_V && !is_set_between(
-			n,
-			from,
-			end,
-		))) && (m < 0 || (m >= FIRST_V && !is_set_between(m, from, end)))
+					n,
+					from,
+					end,
+				))) && (m < 0 || (m >= FIRST_V && !is_set_between(m, from, end)))
 		var fine = stays
 		k = 0
 		while k < others.length && fine; k += 1 {

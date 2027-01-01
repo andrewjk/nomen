@@ -135,9 +135,9 @@ func is_sized_global = (int decl, out bool) {
 		return true
 	}
 	return value > 0 && kind_of(value) == T_LBRACK && !says_array(d_tok.at(decl)) && !owns(arg_of(
-		g_type.at(decl),
-		0,
-	))
+			g_type.at(decl),
+			0,
+		))
 }
 
 /** Whether copying this has to be said. **/

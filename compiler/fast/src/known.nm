@@ -285,9 +285,13 @@ func rule_number = (int rule, out int) {
 func name_params = (int inst, out int) {
 	const had = start_scope()
 	const from = fi_params.at(inst)
+	const had_first = l_name.length
 	var i = 0
 	while i < fi_count.at(inst); i += 1 {
 		var _ = add_local(p_name.at(from + i), p_type.at(from + i), K_const, 0)
+	}
+	if notes_names && fi_decl.at(inst) != 0 {
+		note_params(fi_decl.at(inst), had_first)
 	}
 	return had
 }
@@ -1039,9 +1043,9 @@ func assume_fields = (int object, int type_, int name, int under) {
 		const field = ty_first.at(type_) + i
 		const rule = rule_of_field(field, type_)
 		if rule > 0 && (f_name.at(field) == name || rule_names(
-			rule,
-			name,
-		)) && (under == 0 || rule_names(rule, under)) {
+				rule,
+				name,
+			)) && (under == 0 || rule_names(rule, under)) {
 			const had = start_env()
 			name_value(K_self, -1, 0, object)
 			assume_rule(rule, true)
@@ -1435,9 +1439,12 @@ pub func fit = (int sum, int from, out int) {
 	const under = if more > 0 && low < 0 -> add_fixed(sum, 0 - more) else -> sum
 	// (Again with some room, so that what is found on the way fits as well.)
 	const is_fine = (holds(from_fixed(
-		high,
-		upper,
-	)) || high == MOST && holds(from_fixed(high - ROOM, upper)) || high == MOST && is_within(sum, 1)) && (holds(add_fixed(under, 0 - low)) || low == 0 - MOST && holds(add_fixed(under, MOST - ROOM)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
+				high,
+				upper,
+			)) || high == MOST && holds(from_fixed(
+				high - ROOM,
+				upper,
+			)) || high == MOST && is_within(sum, 1)) && (holds(add_fixed(under, 0 - low)) || low == 0 - MOST && holds(add_fixed(under, MOST - ROOM)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
 	return if is_fine -> sum else -> number_of(type_)
 }
 
@@ -1482,9 +1489,12 @@ func multiply = (int a, int b, int type_, out int) {
 	const high = size_a * size_b
 	var i = 0
 	while i < pr_sum.length && !(same_sum(
-		pr_a.at(i),
-		a,
-	) && same_sum(pr_b.at(i), b)) && !(same_sum(pr_a.at(i), b) && same_sum(pr_b.at(i), a)); i += 1 {}
+			pr_a.at(i),
+			a,
+		) && same_sum(
+			pr_b.at(i),
+			b,
+		)) && !(same_sum(pr_a.at(i), b) && same_sum(pr_b.at(i), a)); i += 1 {}
 	const had = i
 	if had == pr_sum.length {
 		pr_a.push(a)

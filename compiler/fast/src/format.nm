@@ -591,10 +591,10 @@ func is_sign_at = (Layout it, Vec row, int i, out bool) {
 		return false
 	}
 	return i == 0 || is_before_sign(code_in(
-		it,
-		row,
-		i - 1,
-	)) || (word_kind(code_in(it, row, i - 1)) & WK_KEYWORD) != 0
+			it,
+			row,
+			i - 1,
+		)) || (word_kind(code_in(it, row, i - 1)) & WK_KEYWORD) != 0
 }
 
 /** Whether a `}` ends a `#{name}`. **/
@@ -995,10 +995,14 @@ func write_layout = (Layout it, Vec order, FormatOptions options, bool strips, o
 		} else {
 			starts_infix = starts_with_infix(it, previous, after_text, row)
 			if starts_infix || (after_text && (code_in(
-				it,
-				row,
-				0,
-			) == SY_DOT || code_in(it, row, 0) == SY_ARROW || code_in(it, row, 0) == -K_else)) || is_rest(it, previous, row) {
+						it,
+						row,
+						0,
+					) == SY_DOT || code_in(
+						it,
+						row,
+						0,
+					) == SY_ARROW || code_in(it, row, 0) == -K_else)) || is_rest(it, previous, row) {
 				level += 1
 			}
 		}
@@ -1206,7 +1210,11 @@ func without_field_sets = (string source, out string) {
 						it,
 						row,
 						j - 1,
-					) != -K_self && is_plain_set(it, from, to) && (cuts.length == 0 || cuts.top() <= from) {
+					) != -K_self && is_plain_set(
+						it,
+						from,
+						to,
+					) && (cuts.length == 0 || cuts.top() <= from) {
 						cuts.push(from)
 						cuts.push(to)
 					}
@@ -1314,6 +1322,8 @@ func layout_fault = (Layout before, Layout after, out string) {
 
 /** What is wrong with the last source that was formatted, or "". **/
 pub var layout_wrong = ""
+/** Whether a layout is given even where it changes what the source says. **/
+pub var forces_layout = false
 
 /** A source as it should be written, or as it is if that isn't safe. **/
 pub func format_source = (string source, FormatOptions options, out string) {
@@ -1326,7 +1336,7 @@ pub func format_source = (string source, FormatOptions options, out string) {
 	// (The comma that was added isn't in the source.)
 	it.kind.cut(it.kind.length - 1)
 	layout_wrong = layout_fault(it, pieces_of(plain))
-	if layout_wrong != "" {
+	if layout_wrong != "" && !forces_layout {
 		return source.copy()
 	}
 	if !options.sort_imports && !options.strip_redundant_types {
@@ -1342,7 +1352,7 @@ pub func format_source = (string source, FormatOptions options, out string) {
 }
 
 /** What the nearest package.jsonc says about it. **/
-func read_format_options = (string start, out FormatOptions) {
+pub func read_format_options = (string start, out FormatOptions) {
 	var made = FormatOptions()
 	var folder = full_path(start)
 	if !Directory.exists(folder) {

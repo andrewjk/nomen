@@ -506,9 +506,9 @@ func weave = (int h, out int) {
 			const start = pending.rest.at(spot + 1)
 			spot += 3
 			if state_of(inst) == IR_KEPT && (inst == pending.head.at(h + HD_INST) || is_worth(
-				ir_at.at(inst),
-				i <= loop_to,
-			)) {
+					ir_at.at(inst),
+					i <= loop_to,
+				)) {
 				const k = ir_at.at(inst)
 				const regs = v_float.length
 				const args_ = kept.head.at(k + HD_ARGS) + regs

@@ -275,7 +275,10 @@ pub func zeros_fit = (int type_, int deep, out bool) {
 		if !zeros_fit(
 			field_type(i),
 			deep + 1,
-		) || (rule_of(f_decl.at(i)) != 0 && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && !rule_takes_zero(rule_of_field(i, type_))) {
+		) || (rule_of(f_decl.at(i)) != 0 && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && !rule_takes_zero(rule_of_field(
+			i,
+			type_,
+		))) {
 			return false
 		}
 	}
@@ -431,6 +434,10 @@ func fixed_int = (int tok, int value, out int) {
 
 /** A rule as a condition on a variable called `self`. **/
 func rule_node = (int rule, int tok, out int) {
+	if rule <= 0 {
+		// (One that is wrong.)
+		return node(N_NAME, tok, K_self, -1, 0)
+	}
 	const kind = rule_kind(rule)
 	if is_rule_number(rule) {
 		if is_float(rule_type(rule)) {

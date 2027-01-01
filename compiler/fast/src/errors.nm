@@ -2,6 +2,8 @@ import System
 
 /** How many errors there are, and where the last was: one mistake is often seen twice. **/
 pub var error_count = 0
+/** The same with those that aren't told, as something at the same place was: for whether something can be gone on with. **/
+pub var wrong_count = 0
 var last_at = -1
 const MOST_ERRORS = 20
 pub var is_trial = false
@@ -25,6 +27,7 @@ pub func error_plain = (string message) {
 		return
 	}
 	error_count += 1
+	wrong_count += 1
 	if keeps_reports {
 		reports.push(Report(message.copy(), "", -1, true))
 		return
@@ -68,7 +71,11 @@ pub var is_about_name = false
 pub func error_at = (int at, string message) {
 	const says = !only_names || is_about_name
 	is_about_name = false
-	if at == last_at || is_quiet || !says {
+	if is_quiet || !says {
+		return
+	}
+	wrong_count += 1
+	if at == last_at {
 		return
 	}
 	last_at = at

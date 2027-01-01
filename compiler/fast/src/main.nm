@@ -28,11 +28,11 @@ func compile_function = (int inst) {
 	clear_nodes()
 	clear_locals()
 	mark += 1
-	const had = error_count
+	const had = wrong_count
 	const body = check_body(inst)
-	if error_count == had && !is_trusted() {
+	if wrong_count == had && !is_trusted() {
 		check_flow(inst, body)
-		if error_count == had && proves {
+		if wrong_count == had && proves {
 			check_proofs(inst, body)
 		}
 	}
@@ -257,21 +257,21 @@ func runtime = (string name, out int) {
 }
 
 func only_check = (int inst) {
-	const had = error_count
+	const had = wrong_count
 	const from = use_what.length
 	const body = check_body(inst)
 	if skipped_raw {
 		// (It only has a body for other targets.)
 		return
 	}
-	if error_count == had {
+	if wrong_count == had {
 		note_checked(inst)
 		note_uses(inst, from)
 		check_flow(inst, body)
-		if error_count == had && proves {
+		if wrong_count == had && proves {
 			check_proofs(inst, body)
 		}
-		if error_count == (if trusts_library -> 0 else -> had) {
+		if if trusts_library -> error_count == 0 else -> wrong_count == had {
 			is_rehearsal = true
 			write_body(inst, body)
 			is_rehearsal = false
@@ -381,6 +381,11 @@ func check_library = () {
 	var decl = 1
 	while decl < d_kind.length; decl += 1 {
 		const parent = d_parent.at(decl)
+		if notes_names && parent != 0 && d_kind.at(parent) == D_TRAIT && (d_flags.at(decl) & DF_LIBRARY) != 0 {
+			// (An editor wants to know what a trait's own bodies use too.)
+			check_names(decl)
+			continue
+		}
 		if d_kind.at(decl) != D_FUNC || (d_flags.at(decl) & DF_LIBRARY) == 0 || (d_flags.at(decl) & DF_FOREIGN) != 0 || (parent != 0 && d_kind.at(parent) == D_TRAIT) {
 			continue
 		}
@@ -408,10 +413,10 @@ func check_names = (int decl) {
 	clear_locals()
 	if d_kind.at(decl) != D_FUNC {
 		var _ = size_of(if d_kind.at(decl) == D_TRAIT -> type_of(
-			TK_STRUCT,
-			decl,
-			stand_ins(decl),
-		) else -> declared_type(decl, stand_ins(decl)))
+				TK_STRUCT,
+				decl,
+				stand_ins(decl),
+			) else -> declared_type(decl, stand_ins(decl)))
 		return
 	}
 	const owner = switch {
@@ -441,10 +446,10 @@ func stand_ins = (int decl, out int) {
 		const at = if d_params.at(decl) + i < param_bound.length -> param_bound.at(d_params.at(decl) + i) else -> 0
 		const trait_ = if at > 0 && kind_of(at) == T_NAME -> trait_at(decl, at) else -> 0
 		stands.push(if trait_ != 0 && d_param_count.at(trait_) == 0 && (d_flags.at(trait_) & DF_LIBRARY) == 0 -> type_of(
-			TK_STRUCT,
-			trait_,
-			0,
-		) else -> TY_INT)
+				TK_STRUCT,
+				trait_,
+				0,
+			) else -> TY_INT)
 	}
 	return list_of(ref stands, count)
 }

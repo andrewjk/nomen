@@ -32,7 +32,7 @@ var doc_entries = List<DocEntry>()
 // ---- Comments
 
 /** The comment for what starts at the token `start`, where its modifiers and attributes start at `first`. **/
-func doc_before = (int first, int start, out string) {
+pub func doc_before = (int first, int start, out string) {
 	const own = start_of(first)
 	const to = start_of(start)
 	var from = -1
@@ -122,7 +122,7 @@ func clean_comment = (string raw, out string) {
 // ---- How things are written
 
 /** Where a character is from `from` on, outside any brackets, strings and comments. **/
-func outer_byte = (int from, int wanted, out int) {
+pub func outer_byte = (int from, int wanted, out int) {
 	var depth = 0
 	var i = from
 	while byte_at(i) != 0; i += 1 {
@@ -155,6 +155,15 @@ func outer_byte = (int from, int wanted, out int) {
 
 /** The text on one line, without `pub` and `inline`. **/
 func tidy_header = (int from, int to, out string) {
+	var line = on_one_line(from, to)
+	while line.starts_with("pub ") || line.starts_with("inline ") {
+		line = line.substring(if line.starts_with("pub ") -> 4 else -> 7, line.length).trim_start()
+	}
+	return line
+}
+
+/** The text on one line. **/
+pub func on_one_line = (int from, int to, out string) {
 	var made = StringBuilder()
 	var i = from
 	while i < to {
@@ -177,11 +186,7 @@ func tidy_header = (int from, int to, out string) {
 		}
 		i = end
 	}
-	var line = made.to_string().replace_all(",)", ")")
-	while line.starts_with("pub ") || line.starts_with("inline ") {
-		line = line.substring(if line.starts_with("pub ") -> 4 else -> 7, line.length).trim_start()
-	}
-	return line
+	return made.to_string().replace_all(",)", ")")
 }
 
 func line_from = (int at, out int) {
@@ -414,10 +419,17 @@ func doc_members = (int from, int end, ref List<DocMember> slots, ref List<DocMe
 				const is_made = is_hook && value_of(start + 1) == K_init
 				const word_ = name_text(value_of(start + 1)).copy()
 				if !hides && (!is_hook || is_made || word_.starts_with("op_")) && signature != "" {
-					const name = if is_made -> "#init" else -> (if is_hook -> word_.substring(3, word_.length) else -> word_)
+					const name = if is_made -> "#init" else -> (if is_hook -> word_.substring(
+						3,
+						word_.length,
+					) else -> word_)
 					methods.push(
 						DocMember(
-							if is_made -> "constructor" else -> (if has_word(open + 1, open + 4, K_self) -> "method" else -> "static"),
+							if is_made -> "constructor" else -> (if has_word(
+								open + 1,
+								open + 4,
+								K_self,
+							) -> "method" else -> "static"),
 							name.copy(),
 							signature.copy(),
 							doc_before(first, start),
@@ -567,7 +579,7 @@ func doc_decls = (int from, int end, string namespace, string file, ref List<Doc
 // ---- Written out
 
 /** What a comment starts with, on one line. **/
-func first_paragraph = (string doc, out string) {
+pub func first_paragraph = (string doc, out string) {
 	var made = StringBuilder()
 	for line of doc.split("\n") {
 		const bare = line.to_string().trim()

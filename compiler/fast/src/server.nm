@@ -1,0 +1,827 @@
+import System
+import System::IO
+import System::Text
+
+// `nomen lsp`: the language server. It keeps what is open in the editor, and for each version of a file that is asked
+// about it starts a process that checks the program and answers (look.nm).
+
+foreign func pipe = (uint64 ends, out int32)
+foreign func fork = (out int32)
+foreign func dup2 = (int from, int to, out int32)
+foreign func read = (int fd, uint64 to, int count, out int)
+foreign func poll = (uint64 what, int count, int32 wait, out int32)
+foreign func kill = (int32 pid, int32 how, out int32)
+foreign func waitpid = (int32 pid, uint64 status, int32 how, out int32)
+foreign func _exit = (int32 status)
+foreign func signal = (int32 which, uint64 handler, out uint64)
+
+/** How long after a change a file is checked, and how long a question may take. **/
+const CHANGE_MS = 350
+const ANSWER_MS = 30000
+
+// The files that are open, beside `open_paths` and `open_texts`.
+var open_uris = List<string>()
+var open_versions = Vec()
+/** When each is to be checked, in milliseconds, or 0. **/
+var open_due = Wide()
+/** Each one's process, and the ends of the pipes to it and from it; or 0. **/
+var open_pid = Vec()
+var open_to = Vec()
+var open_back = Vec()
+/** The folders that the program of each has files in. **/
+var open_folders = List<string>()
+
+// What the editor wants.
+var checks_when = "onType"
+var formats_anyway = false
+var asks_settings = false
+var has_snippets = false
+var can_run = false
+
+var request_number = 0
+
+func now_ms = (out int) => Time.now_ns() as int / 1000000
+
+const CHUNK = 65536
+/** Where what is read comes in. **/
+const chunk = Memory.block(CHUNK)
+
+// ---- Processes
+
+/** Wait for something to read. Gives whether there is. **/
+func can_read = (int fd, int wait_ms, out bool) {
+	Memory.store32(chunk, 0, fd)
+	Memory.store32(chunk, 1, 1)
+	return poll(chunk, 1, wait_ms as int32) > 0
+}
+
+func write_to = (int fd, string said, out bool) {
+	const from = Memory.text_address(said)
+	var at = 0
+	while at < said.length {
+		const wrote = write(fd, from + at as uint64, said.length - at)
+		if wrote <= 0 {
+			return false
+		}
+		at += wrote
+	}
+	return true
+}
+
+/** What has been read from somewhere, but not used yet. **/
+mv struct Inbox {
+	var int fd
+	mv bytes = Bytes()
+	var at = 0
+}
+
+/** Read what there is. Gives whether there was anything before the time was over. **/
+func take_more = (ref Inbox inbox, int wait_ms, out bool) {
+	if wait_ms >= 0 && !can_read(inbox.fd, wait_ms) {
+		return false
+	}
+	const count = read(inbox.fd, chunk, CHUNK)
+	if count <= 0 {
+		return false
+	}
+	if inbox.at == inbox.bytes.length {
+		inbox.bytes.cut(0)
+		inbox.at = 0
+	}
+	inbox.bytes.push_block(chunk, count)
+	return true
+}
+
+/** The next line, without its end, or null if there is none. **/
+func take_line = (ref Inbox inbox, int wait_ms, out string?) {
+	var i = inbox.at
+	while true {
+		while i < inbox.bytes.length; i += 1 {
+			if inbox.bytes.at(i) == 10 {
+				const line = bytes_text(inbox.bytes, inbox.at, i)
+				inbox.at = i + 1
+				return line
+			}
+		}
+		const gone = i - inbox.at
+		if !take_more(ref inbox, wait_ms) {
+			return null
+		}
+		i = inbox.at + gone
+	}
+	return null
+}
+
+func take_bytes = (ref Inbox inbox, int count, int wait_ms, out string?) {
+	while inbox.bytes.length - inbox.at < count {
+		if !take_more(ref inbox, wait_ms) {
+			return null
+		}
+	}
+	const made = bytes_text(inbox.bytes, inbox.at, inbox.at + count)
+	inbox.at += count
+	return made
+}
+
+func bytes_text = (Bytes bytes, int from, int to, out string) {
+	var made = StringBuilder()
+	var i = from
+	while i < to; i += 1 {
+		made.append_char(bytes.at(i) as char)
+	}
+	return made.to_string()
+}
+
+/** Answer questions, one on each line, until there are no more. **/
+func answer_all = (int from, int to, int which, string job) {
+	var inbox = Inbox(from)
+	const path = open_paths.at_or(which, "").copy()
+	if job != "format" {
+		look_at_program(path, open_uris.at_or(which, ""), job == "far")
+	}
+	while true {
+		const question = take_line(ref inbox, -1)
+		if question == null {
+			return
+		}
+		const said = if job == "format" -> formatted_text(
+			path,
+			open_texts.at_or(which, ""),
+		) else -> answer_for(question)
+		if !write_to(to, "\{said.length}\n\{said}") {
+			return
+		}
+	}
+}
+
+func formatted_text = (string path, string source, out string) {
+	init_names()
+	forces_layout = formats_anyway
+	return format_source(source, read_format_options(path))
+}
+
+/** Start a process that answers about a file that is open. **/
+func start_process = (int which, string job) {
+	const ends = Memory.block(16)
+	if pipe(ends) != 0 || pipe(ends + 8 as uint64) != 0 {
+		return
+	}
+	const ask_from = Memory.load32(ends, 0)
+	const ask_to = Memory.load32(ends, 1)
+	const back_from = Memory.load32(ends, 2)
+	const back_to = Memory.load32(ends, 3)
+	const pid = fork() as int
+	if pid == 0 {
+		// (Nothing that is printed here may get to the editor, and the others' pipes aren't this one's.)
+		var _ = dup2(2, 1)
+		var _ = close(ask_to)
+		var _ = close(back_from)
+		var i = 0
+		while i < open_pid.length; i += 1 {
+			if open_pid.at(i) != 0 {
+				var _ = close(open_to.at(i))
+				var _ = close(open_back.at(i))
+			}
+		}
+		answer_all(ask_from, back_to, which, job)
+		_exit(0)
+	}
+	var _ = close(ask_from)
+	var _ = close(back_to)
+	open_pid.set(which, pid)
+	open_to.set(which, ask_to)
+	open_back.set(which, back_from)
+}
+
+func stop_process = (int which) {
+	const pid = open_pid.at(which)
+	if pid <= 0 {
+		return
+	}
+	var _ = close(open_to.at(which))
+	var _ = close(open_back.at(which))
+	var _ = kill(pid as int32, 9)
+	var _ = waitpid(pid as int32, 0, 0)
+	open_pid.set(which, 0)
+}
+
+/** Ask the process of a file something, which is started if it isn't there. Gives null if it stopped without an answer. **/
+func ask = (int which, string question, out string?) {
+	if open_pid.at(which) <= 0 {
+		start_process(which, "look")
+	}
+	if open_pid.at(which) <= 0 {
+		return null
+	}
+	if write_to(open_to.at(which), "\{question}\n") {
+		var inbox = Inbox(open_back.at(which))
+		const size = take_line(ref inbox, ANSWER_MS)
+		if size != null {
+			const said = take_bytes(ref inbox, int.parse(size), ANSWER_MS)
+			if said != null {
+				return said
+			}
+		}
+	}
+	stop_process(which)
+	var _ = write_to(
+		2,
+		"Nothing came back for '\{question}' about \{open_paths.at_or(which, "")}\n",
+	)
+	return null
+}
+
+/** Ask something of a process of its own, which is stopped again: about a text that the file could have, or something slow. **/
+func ask_apart = (int which, string job, string question, string source, out string?) {
+	const was_pid = open_pid.at(which)
+	const was_to = open_to.at(which)
+	const was_back = open_back.at(which)
+	const had = open_texts.at_or(which, "").copy()
+	open_texts.set_or_panic(which, source.copy())
+	open_pid.set(which, 0)
+	start_process(which, job)
+	const said = if open_pid.at(which) > 0 -> ask(which, question) else -> null
+	stop_process(which)
+	open_texts.set_or_panic(which, had.copy())
+	open_pid.set(which, was_pid)
+	open_to.set(which, was_to)
+	open_back.set(which, was_back)
+	return said
+}
+
+// ---- Files
+
+func is_plain_byte = (
+	int c,
+	out bool
+) => is_word_byte(c) || c == 45 || c == 46 || c == 47 || c == 126
+
+/** The address of a file. **/
+pub func uri_of = (string path, out string) {
+	var made = StringBuilder()
+	made.append("file://")
+	var i = 0
+	while i < path.length; i += 1 {
+		const c = path.at(i) as int & 255
+		if is_plain_byte(c) {
+			made.append_char(path.at(i))
+		} else {
+			made.append("%\{hex_upper(c / 16)}\{hex_upper(c % 16)}")
+		}
+	}
+	return made.to_string()
+}
+
+func hex_upper = (int n, out string) => "0123456789ABCDEF".substring(n, n + 1)
+
+func hex_number = (int c, out int) => switch {
+	case c >= 48 && c <= 57 -> c - 48
+	case c >= 65 && c <= 70 -> c - 55
+	case c >= 97 && c <= 102 -> c - 87
+	case _ -> -1
+}
+
+func path_of_uri = (string uri, out string) {
+	var from = 0
+	if uri.starts_with("file://") {
+		const slash = uri.index_of_from("/", 7)
+		from = if slash < 0 -> 7 else -> slash
+	}
+	var made = StringBuilder()
+	var i = from
+	while i < uri.length {
+		const c = uri.at_or(i, ' ')
+		const high = hex_number(uri.at_or(i + 1, ' ') as int)
+		const low = hex_number(uri.at_or(i + 2, ' ') as int)
+		if c == '%' && high >= 0 && low >= 0 {
+			made.append_char((high * 16 + low) as char)
+			i += 3
+		} else {
+			made.append_char(c)
+			i += 1
+		}
+	}
+	return made.to_string()
+}
+
+func open_file = (string uri, string source, int version) {
+	close_file(uri)
+	open_uris.push(uri.copy())
+	open_paths.push(path_of_uri(uri))
+	open_texts.push(source.copy())
+	open_folders.push("")
+	open_versions.push(version)
+	open_due.push(0)
+	open_pid.push(0)
+	open_to.push(0)
+	open_back.push(0)
+}
+
+func close_file = (string uri) {
+	const which = open_uris.index_of(uri)
+	if which < 0 {
+		return
+	}
+	stop_process(which)
+	const last = open_uris.length - 1
+	open_versions.set(which, open_versions.at(last))
+	open_due.set(which, open_due.at(last))
+	open_pid.set(which, open_pid.at(last))
+	open_to.set(which, open_to.at(last))
+	open_back.set(which, open_back.at(last))
+	open_versions.cut(last)
+	open_due.cut(last)
+	open_pid.cut(last)
+	open_to.cut(last)
+	open_back.cut(last)
+	move_last(ref open_uris, which)
+	move_last(ref open_paths, which)
+	move_last(ref open_texts, which)
+	move_last(ref open_folders, which)
+}
+
+/** Take something out of a list, and put the last in its place. **/
+func move_last = (ref List<string> list, int which) {
+	const last = list.pop()
+	if which < list.length {
+		list.set_or_panic(which, last.copy())
+	}
+}
+
+/** The place in a text of a line and a column, as an editor counts them. **/
+func text_place = (string source, int line, int column, out int) {
+	var i = 0
+	var at_line = 0
+	while at_line < line && i < source.length; i += 1 {
+		if source.at(i) == '\n' {
+			at_line += 1
+		}
+	}
+	var at_column = 0
+	while at_column < column && i < source.length && source.at_or(i, '\n') != '\n' {
+		at_column += width_of(source.at_or(i, ' ') as int & 255)
+		i += 1
+		while i < source.length && (source.at_or(i, ' ') as int & 192) == 128; i += 1 {}
+	}
+	return i
+}
+
+/** A program changed: what else is open and uses it is checked again. **/
+func note_changed = (string path) {
+	var i = 0
+	while i < open_paths.length; i += 1 {
+		if open_paths.at_or(i, "") != path && can_change(i, path) {
+			stop_process(i)
+			open_due.set(i, now_ms() + CHANGE_MS)
+		}
+	}
+}
+
+/** Whether what is said about an open file can change with another file. **/
+func can_change = (int which, string path, out bool) {
+	const folder = folder_of(path)
+	if Path.file_name(path) == "package.jsonc" {
+		return open_paths.at_or(which, "").starts_with(folder)
+	}
+	if !path.ends_with(".nm") || path.ends_with(".test.nm") {
+		return false
+	}
+	return open_folders.at_or(which, "").contains("\n\{bare_folder(folder)}\n")
+}
+
+// ---- Messages
+
+func send = (string body) {
+	if !write_to(1, "Content-Length: \{body.length}\r\n\r\n\{body}") {
+		stop_server()
+	}
+}
+
+func stop_server = () {
+	var i = 0
+	while i < open_pid.length; i += 1 {
+		stop_process(i)
+	}
+	_exit(0)
+}
+
+func respond = (string id, string result) {
+	send("{\"jsonrpc\":\"2.0\",\"id\":\{id},\"result\":\{result}}")
+}
+
+func request = (string method, string params) {
+	request_number += 1
+	send("{\"jsonrpc\":\"2.0\",\"id\":\"nomen-\{request_number}\",\"method\":\"\{method}\",\"params\":\{params}}")
+}
+
+func ask_settings = () {
+	request("workspace/configuration", "{\"items\":[{\"section\":\"nomen\"}]}")
+}
+
+/** Check a file and tell the editor what was found. **/
+func publish = (int which) {
+	open_due.set(which, 0)
+	var found = "[]"
+	if checks_when != "off" {
+		found = ask(
+			which,
+			"diagnostics",
+		) ?? "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"message\":\"The compiler stopped while it checked this file\",\"severity\":1,\"source\":\"nomen\"}]"
+		const folders = ask(which, "folders") ?? ""
+		open_folders.set_or_panic(which, "\n\{folders}")
+	}
+	send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\{Json.serialize(open_uris.at_or(which, ""))},\"version\":\{open_versions.at(which)},\"diagnostics\":\{found}}}")
+}
+
+func publish_all = () {
+	var i = 0
+	while i < open_uris.length; i += 1 {
+		publish(i)
+	}
+}
+
+func is_true = (JsonTree tree, int at, out bool) => at >= 0 && tree.get_kind(at) == 1
+
+func number_in = (JsonTree tree, int from, string name, out int) {
+	const at = json_member(tree, from, name)
+	return if at >= 0 && tree.get_kind(at) == 2 -> tree.get_int(at) else -> 0
+}
+
+func read_editor_settings = (JsonTree tree, int from) {
+	if from < 0 || tree.get_kind(from) != 5 {
+		return
+	}
+	const when = json_text(tree, from, "diagnostics")
+	checks_when = if when == "onSave" || when == "off" -> when else -> "onType"
+	const whole = json_member(tree, from, "format.force")
+	formats_anyway = is_true(
+		tree,
+		if whole >= 0 -> whole else -> json_member(
+			tree,
+			json_member(tree, from, "format"),
+			"force",
+		),
+	)
+}
+
+const CAPABILITIES = "{\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"documentFormattingProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},\"codeLensProvider\":{\"resolveProvider\":false},\"executeCommandProvider\":{\"commands\":[\"nomen.server.forceFormat\"]},\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true}}}"
+
+func start_session = (JsonTree tree, int params, out string) {
+	const can = json_member(tree, params, "capabilities")
+	asks_settings = is_true(
+		tree,
+		json_member(tree, json_member(tree, can, "workspace"), "configuration"),
+	)
+	const items = json_member(
+		tree,
+		json_member(tree, json_member(tree, can, "textDocument"), "completion"),
+		"completionItem",
+	)
+	has_snippets = is_true(tree, json_member(tree, items, "snippetSupport"))
+	const given = json_member(tree, params, "initializationOptions")
+	can_run = is_true(tree, json_member(tree, given, "runCommands"))
+	const settings = json_member(tree, given, "settings")
+	const named = json_member(tree, given, "nomen")
+	read_editor_settings(
+		tree,
+		if settings >= 0 -> settings else -> (if named >= 0 -> named else -> given),
+	)
+	return "{\"capabilities\":\{CAPABILITIES},\"serverInfo\":{\"name\":\"nomen\"}}"
+}
+
+func change_text = (JsonTree tree, int params) {
+	const about = json_member(tree, params, "textDocument")
+	const which = open_uris.index_of(json_text(tree, about, "uri"))
+	if which < 0 {
+		return
+	}
+	var source = open_texts.at_or(which, "").copy()
+	const changes = json_member(tree, params, "contentChanges")
+	var change = if changes >= 0 -> tree.get_child(changes) else -> -1
+	while change >= 0 {
+		const range = json_member(tree, change, "range")
+		const new_text = json_text(tree, change, "text")
+		if range >= 0 && tree.get_kind(range) == 5 {
+			const start = json_member(tree, range, "start")
+			const end = json_member(tree, range, "end")
+			const from = text_place(
+				source,
+				number_in(tree, start, "line"),
+				number_in(tree, start, "character"),
+			)
+			const to = text_place(
+				source,
+				number_in(tree, end, "line"),
+				number_in(tree, end, "character"),
+			)
+			source = "\{source.substring(0, from)}\{new_text}\{source.substring(to, source.length)}"
+		} else {
+			source = new_text.copy()
+		}
+		change = tree.get_next(change)
+	}
+	open_versions.set(which, number_in(tree, about, "version"))
+	stop_process(which)
+	open_texts.set_or_panic(which, source.copy())
+	if checks_when == "onType" {
+		open_due.set(which, now_ms() + CHANGE_MS)
+		note_changed(open_paths.at_or(which, ""))
+	}
+}
+
+/** The edits that format a file. **/
+func format_edits = (int which, bool forces, out string) {
+	const source = open_texts.at_or(which, "").copy()
+	const was = formats_anyway
+	formats_anyway = forces
+	const made = ask_apart(which, "format", "format", source) ?? source.copy()
+	formats_anyway = was
+	if made == source {
+		return "[]"
+	}
+	var line = 0
+	var column = 0
+	var i = 0
+	while i < source.length; i += 1 {
+		if source.at(i) == '\n' {
+			line += 1
+			column = 0
+		} else {
+			column += width_of(source.at(i) as int & 255)
+		}
+	}
+	return "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":\{line},\"character\":\{column}}},\"newText\":\{Json.serialize(made)}}]"
+}
+
+/** What can come after the `.` before a place. The text with it seldom is a program, so it is looked at without the `.`. **/
+func complete = (int which, int line, int column, out string) {
+	const source = open_texts.at_or(which, "").copy()
+	const at = text_place(source, line, column)
+	var dot = at
+	while dot > 0 && is_word_byte(source.at_or(dot - 1, ' ') as int); dot -= 1 {}
+	while dot > 0 && (source.at_or(
+		dot - 1,
+		'x',
+	) == ' ' || source.at_or(dot - 1, 'x') == '\t'); dot -= 1 {}
+	if dot == 0 || source.at_or(dot - 1, ' ') != '.' {
+		return "[]"
+	}
+	dot -= 1
+	const before = source.substring(0, dot)
+	const start = before.last_index_of("\n") + 1
+	var dot_column = 0
+	var i = start
+	while i < dot; i += 1 {
+		dot_column += width_of(source.at_or(i, ' ') as int & 255)
+	}
+	const question = "members \{line} \{dot_column} \{if has_snippets -> 1 else -> 0}"
+	const plain = "\{before} \{source.substring(at, source.length)}"
+	const first = ask_apart(which, "look", question, plain) ?? ""
+	if first != "" {
+		return first
+	}
+	// (Perhaps what comes after it on the line is what is wrong.)
+	var end = at
+	while end < source.length && source.at_or(end, '\n') != '\n'; end += 1 {}
+	const second = ask_apart(
+		which,
+		"look",
+		question,
+		"\{before}\{source.substring(end, source.length)}",
+	) ?? ""
+	return if second != "" -> second else -> "[]"
+}
+
+/** What can be run from a file: its `main`. **/
+func lenses = (int which, out string) {
+	if !can_run {
+		return "[]"
+	}
+	var said = StringBuilder()
+	said.append("[")
+	var line = 0
+	const uri = Json.serialize(open_uris.at_or(which, ""))
+	for row of open_texts.at_or(which, "").split("\n") {
+		const text_ = row.to_string().trim()
+		const bare_ = if text_.starts_with("pub ") -> text_.substring(
+			4,
+			text_.length,
+		).trim_start() else -> text_.copy()
+		if bare_.starts_with("func main") && !is_word_byte(bare_.at_or(9, ' ') as int) {
+			said.append("\{if said.length() > 1 -> "," else -> ""}{\"range\":{\"start\":{\"line\":\{line},\"character\":0},\"end\":{\"line\":\{line},\"character\":\{row.length}}},\"command\":{\"title\":\"Run\",\"command\":\"nomen.run\",\"arguments\":[\{uri}]}}")
+		}
+		line += 1
+	}
+	said.append("]")
+	return said.to_string()
+}
+
+/** Answer a question about an open file. **/
+func answer_request = (JsonTree tree, string method, int params, out string) {
+	const about = json_member(tree, params, "textDocument")
+	const which = open_uris.index_of(json_text(tree, about, "uri"))
+	const has_list = method != "textDocument/hover" && method != "textDocument/definition"
+	const nothing = if has_list -> "[]" else -> "null"
+	if which < 0 {
+		return nothing
+	}
+	const at = json_member(tree, params, "position")
+	const line = number_in(tree, at, "line")
+	const column = number_in(tree, at, "character")
+	match method {
+		case "textDocument/hover" {
+			return ask(which, "hover \{line} \{column}") ?? nothing
+		}
+		case "textDocument/definition" {
+			return ask(which, "definition \{line} \{column}") ?? nothing
+		}
+		case "textDocument/references" {
+			const with_it = is_true(
+				tree,
+				json_member(tree, json_member(tree, params, "context"), "includeDeclaration"),
+			)
+			const question = "references \{line} \{column} \{if with_it -> 1 else -> 0}"
+			// (The library's own functions are only gone over when something of the library is asked about.)
+			const is_far = ask(which, "far \{line} \{column}") ?? ""
+			if is_far == "yes" {
+				return ask_apart(
+					which,
+					"far",
+					question,
+					open_texts.at_or(which, "").copy(),
+				) ?? nothing
+			}
+			return ask(which, question) ?? nothing
+		}
+		case "textDocument/completion" {
+			return complete(which, line, column)
+		}
+		case "textDocument/formatting" {
+			return format_edits(which, formats_anyway)
+		}
+		case "textDocument/codeLens" {
+			return lenses(which)
+		}
+		case "textDocument/codeAction" {
+			return "[]"
+		}
+		case _ {}
+	}
+	return nothing
+}
+
+func take_message = (string body) {
+	var tree = JsonTree()
+	const root = Json.parse(body, ref tree)
+	if root < 0 || tree.get_kind(root) != 5 {
+		return
+	}
+	const method = json_text(tree, root, "method")
+	const params = json_member(tree, root, "params")
+	const id_at = json_member(tree, root, "id")
+	const id = if id_at >= 0 -> Json.stringify(ref tree, id_at) else -> ""
+	if method == "" {
+		// An answer: only the settings are asked for in a way that needs one.
+		const result = json_member(tree, root, "result")
+		if result >= 0 && tree.get_kind(result) == 4 {
+			const first = tree.get_child(result)
+			if first >= 0 {
+				const had = checks_when.copy()
+				read_editor_settings(tree, first)
+				if checks_when != had {
+					publish_all()
+				}
+			}
+		}
+		return
+	}
+	const about = json_member(tree, params, "textDocument")
+	const uri = json_text(tree, about, "uri")
+	match method {
+		case "initialize" -> respond(id, start_session(tree, params))
+		case "initialized" {
+			if asks_settings {
+				ask_settings()
+			}
+		}
+		case "shutdown" -> respond(id, "null")
+		case "exit" -> stop_server()
+		case "textDocument/didOpen" {
+			open_file(uri, json_text(tree, about, "text"), number_in(tree, about, "version"))
+			publish(open_uris.length - 1)
+		}
+		case "textDocument/didChange" -> change_text(tree, params)
+		case "textDocument/didSave" {
+			const which = open_uris.index_of(uri)
+			if which >= 0 {
+				publish(which)
+				note_changed(open_paths.at_or(which, ""))
+			}
+		}
+		case "textDocument/didClose" {
+			const path = path_of_uri(uri)
+			close_file(uri)
+			note_changed(path)
+			send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\{Json.serialize(uri)},\"diagnostics\":[]}}")
+		}
+		case "workspace/didChangeConfiguration" {
+			if asks_settings {
+				ask_settings()
+			} else {
+				const settings = json_member(tree, params, "settings")
+				read_editor_settings(tree, json_member(tree, settings, "nomen"))
+				publish_all()
+			}
+		}
+		case "workspace/didChangeWatchedFiles" {
+			const changes = json_member(tree, params, "changes")
+			var change = if changes >= 0 -> tree.get_child(changes) else -> -1
+			while change >= 0 {
+				note_changed(path_of_uri(json_text(tree, change, "uri")))
+				change = tree.get_next(change)
+			}
+		}
+		case "workspace/executeCommand" {
+			const arguments = json_member(tree, params, "arguments")
+			const first = if arguments >= 0 -> tree.get_child(arguments) else -> -1
+			const given = if first >= 0 && tree.get_kind(first) == 3 -> tree.get_text(first) else -> ""
+			const which = open_uris.index_of(given)
+			if which >= 0 && json_text(tree, params, "command") == "nomen.server.forceFormat" {
+				const edits = format_edits(which, true)
+				if edits != "[]" {
+					request(
+						"workspace/applyEdit",
+						"{\"label\":\"Force format\",\"edit\":{\"changes\":{\{Json.serialize(given)}:\{edits}}}}",
+					)
+				}
+			}
+			respond(id, "null")
+		}
+		case _ {
+			switch {
+				case id == "" {}
+				case method.starts_with("textDocument/") -> respond(
+					id,
+					answer_request(tree, method, params),
+				)
+				case _ -> send("{\"jsonrpc\":\"2.0\",\"id\":\{id},\"error\":{\"code\":-32601,\"message\":\"Not something this server does\"}}")
+			}
+		}
+	}
+}
+
+/** How long until something is to be checked, or -1. **/
+func next_due = (out int) {
+	var soonest = -1
+	const now_ = now_ms()
+	var i = 0
+	while i < open_due.length; i += 1 {
+		if open_due.at(i) > 0 {
+			const left = if open_due.at(i) > now_ -> open_due.at(i) - now_ else -> 0
+			soonest = if soonest < 0 || left < soonest -> left else -> soonest
+		}
+	}
+	return soonest
+}
+
+pub func serve_editor = () {
+	// (A process that is gone is found out when it doesn't answer.)
+	var _ = signal(13, 1)
+	var inbox = Inbox(0)
+	while true {
+		const wait = next_due()
+		if inbox.at == inbox.bytes.length && wait >= 0 && !can_read(0, wait) {
+			var i = 0
+			while i < open_due.length; i += 1 {
+				if open_due.at(i) > 0 && open_due.at(i) <= now_ms() {
+					publish(i)
+				}
+			}
+			continue
+		}
+		// The lines before a message say how long it is.
+		var size = -1
+		while true {
+			const line = take_line(ref inbox, -1)
+			if line == null {
+				stop_server()
+				return
+			}
+			const said = line.trim()
+			if said == "" {
+				break
+			}
+			if said.to_lowercase().starts_with("content-length:") {
+				size = int.parse(said.substring(15, said.length).trim())
+			}
+		}
+		if size >= 0 {
+			const body = take_bytes(ref inbox, size, -1)
+			if body == null {
+				stop_server()
+				return
+			}
+			take_message(body)
+		}
+	}
+}

@@ -369,8 +369,31 @@ func open_bracket = (int kind, int at) {
 	add_token(kind, 0, at)
 }
 
+func is_pair = (int from, int to, out bool) => match from {
+	case T_LPAREN -> to == T_RPAREN
+	case T_LBRACK -> to == T_RBRACK
+	case _ -> to == T_RBRACE
+}
+
 func close_bracket = (int kind, int at) {
-	if open.length > 0 && open.top() != OPEN_PART {
+	if open.length > 0 && open.top() != OPEN_PART && is_pair(kind_of(open.top()), kind) {
+		const from = open.pop()
+		toks.set(from, kind_of(from) | (toks.length << 6))
+		add_token(kind, from, at)
+		return
+	}
+	// (One further out may be the one that this is for: then those in it weren't closed.)
+	var i = open.length - 1
+	while i >= 0 && i < open.length && open.at(i) != OPEN_PART && !is_pair(
+		kind_of(open.at(i)),
+		kind,
+	); i -= 1 {}
+	if i >= 0 && open.at(i) != OPEN_PART {
+		error_at(start_of(open.top()), "This bracket has no match")
+		while open.length > i + 1 {
+			const inner = open.pop()
+			toks.set(inner, kind_of(inner) | ((toks.length - 1) << 6))
+		}
 		const from = open.pop()
 		toks.set(from, kind_of(from) | (toks.length << 6))
 		add_token(kind, from, at)
@@ -899,11 +922,24 @@ pub func lex = (int from) {
 		}
 	}
 	begins_line = 1
-	add_token(T_EOF, 0, i)
+	// (More than once: what is looked at may be some way after the last token.)
+	var ends = 0
+	while ends < 5; ends += 1 {
+		// (As a bracket that ends where it starts, for what skips one that isn't there.)
+		add_token(T_EOF, toks.length, i)
+	}
 }
+
+/** Files that are open in an editor: what they say there counts, rather than what is on disk. **/
+pub var open_paths = List<string>()
+pub var open_texts = List<string>()
 
 /** Read a file and add its text and tokens. Gives its first token. **/
 pub func add_file = (string path, out int) {
+	const open_ = open_paths.index_of(path)
+	if open_ >= 0 {
+		return add_file_text(path, open_texts.at_or(open_, ""))
+	}
 	match File.read_all(path) {
 		case .ok(source) {
 			return add_file_text(path, source)

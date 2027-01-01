@@ -93,7 +93,10 @@ pub func json_text = (JsonTree tree, int from, string name, out string) {
 func bare_folder = (
 	string folder,
 	out string
-) => if folder.length > 1 && folder.ends_with("/") -> folder.substring(0, folder.length - 1) else -> folder.copy()
+) => if folder.length > 1 && folder.ends_with("/") -> folder.substring(
+	0,
+	folder.length - 1,
+) else -> folder.copy()
 
 /** The folder at or above a path that has a package.jsonc, or "". **/
 pub func project_of = (string path, out string) {

@@ -187,6 +187,11 @@ func expect = (int kind, string what) {
 	error_tok(p, "Expected \{what}")
 }
 
+/** The end of the bracket at `p`: if there is none, that is where it ends. **/
+func end_here = (
+	out int
+) => if at_kind(T_LBRACE) || at_kind(T_LPAREN) || at_kind(T_LBRACK) -> value_of(p) else -> p
+
 func parse_name = (out int) {
 	if at_kind(T_NAME) {
 		p += 1
@@ -374,7 +379,7 @@ func parse_casts = (int from, out int) {
 }
 
 func parse_args = (out int) {
-	const end = value_of(p)
+	const end = end_here()
 	p += 1
 	var first = -1
 	var last = -1
@@ -451,7 +456,7 @@ func parse_postfix = (int from, out int) {
 				if begins(p) {
 					return left
 				}
-				const end = value_of(p)
+				const end = end_here()
 				p += 1
 				left = node(N_INDEX, at, left, parse_expression(), 0)
 				n_v.set(left, 1)
@@ -496,7 +501,7 @@ func parse_primary = (out int) {
 			return parse_interpolation()
 		}
 		case T_LPAREN {
-			const end = value_of(p)
+			const end = end_here()
 			if kind_of(end + 1) == T_FAT {
 				return parse_lambda()
 			}
@@ -693,7 +698,7 @@ func parse_interpolation = (out int) {
 
 func parse_array = (out int) {
 	const at = p
-	const end = value_of(p)
+	const end = end_here()
 	p += 1
 	if at_kind(T_RANGE) || (at_kind(T_NAME) && kind_of(p + 1) == T_SET) {
 		var base = -1
@@ -748,7 +753,7 @@ func parse_array = (out int) {
 
 func parse_lambda = (out int) {
 	const at = p
-	const end = value_of(p)
+	const end = end_here()
 	p += 1
 	var first = -1
 	var last = -1
@@ -828,7 +833,7 @@ func parse_if = (out int) {
 func parse_switch = (out int) {
 	const at = p
 	p += 1
-	const end = value_of(p)
+	const end = end_here()
 	expect(T_LBRACE, "'{'")
 	var first = -1
 	var last = -1
@@ -870,7 +875,7 @@ func parse_pattern = (out int) {
 		const name = parse_name()
 		var first = -1
 		if at_kind(T_LPAREN) {
-			const end = value_of(p)
+			const end = end_here()
 			p += 1
 			var last = -1
 			while p < end {
@@ -890,7 +895,7 @@ func parse_pattern = (out int) {
 		return node(N_P_CASE, at, name, first, 0)
 	}
 	if at_kind(T_LBRACK) {
-		const end = value_of(p)
+		const end = end_here()
 		p += 1
 		var first = -1
 		var last = -1
@@ -949,7 +954,7 @@ func parse_try = (out int) {
 
 /** `{ case … }`: gives the first. **/
 func parse_cases = (out int) {
-	const end = value_of(p)
+	const end = end_here()
 	expect(T_LBRACE, "'{'")
 	var first = -1
 	var last = -1
@@ -1001,7 +1006,11 @@ var block_start = 0
 
 func parse_statements = (bool is_open, out int) {
 	const at = p
-	const end = value_of(p)
+	if !at_kind(T_LBRACE) {
+		error_tok(p, "Expected '{'")
+		return node(N_BLOCK, at, -1, 0, 0)
+	}
+	const end = end_here()
 	p += 1
 	const was_start = block_start
 	block_start = p
@@ -1051,7 +1060,7 @@ func parse_declaration = (out int) {
 	}
 	if at_kind(T_LBRACK) && kind_of(value_of(p) + 1) == T_SET {
 		// `var [mv k, mv v] = pair`.
-		const end = value_of(p)
+		const end = end_here()
 		p += 1
 		var first = -1
 		var last = -1
@@ -1143,7 +1152,7 @@ func parse_for = (out int) {
 	}
 	var first = -1
 	if at_kind(T_LBRACK) {
-		const end = value_of(p)
+		const end = end_here()
 		p += 1
 		var last = -1
 		while p < end {
@@ -1236,6 +1245,11 @@ func parse_statement = (out int) {
 			}
 			var _ = local_scope(block_start, end, cx_file.at(cx))
 			after = after_local(p)
+		}
+		if after < 0 {
+			error_tok(p, "This declaration can't be read")
+			p += 1
+			return -1
 		}
 		enter_local(p)
 		p = after

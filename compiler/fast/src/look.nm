@@ -1,0 +1,621 @@
+import System
+import System::IO
+import System::Text
+
+// What an editor asks about one version of a file. A process of its own checks the program that the file is in, and then
+// answers questions about it until it is stopped.
+
+/** The file that is asked about, its first token, and where its text starts. **/
+var look_path = ""
+var look_uri = ""
+var look_file = -1
+var look_from = 0
+
+/** For each token of a declared name: the declaration, or the field. **/
+var dm_decl = Vec()
+var dm_field = Vec()
+
+/** Check the program around a file. With `goes_far`, the library's own functions too. **/
+pub func look_at_program = (string path, string uri, bool goes_far) {
+	look_path = path.copy()
+	look_uri = uri.copy()
+	keeps_reports = true
+	only_checks = true
+	notes_names = true
+	trusts_library = !goes_far
+	library_folder = library_near(path)
+	looks_above = true
+	find_packages(project_of(path))
+	if path.ends_with(".test.nm") {
+		const folder = folder_of(path)
+		for place of ["\{folder}src", "\{folder}../src"] {
+			if tests_folder == "" && Directory.exists(place) {
+				tests_folder = Path.normalize(place)
+			}
+		}
+	}
+	start_program(path)
+	look_file = file_paths.index_of(path)
+	look_from = file_starts.at(look_file)
+	finish_program("")
+	map_names()
+}
+
+func library_near = (string path, out string) {
+	const root = project_of(path)
+	if root != "" {
+		var tree = JsonTree()
+		const json = read_json("\{root}/package.jsonc", ref tree)
+		const own = json_text(tree, json_member(tree, json, "imports"), "System")
+		const folder = if own.starts_with("/") -> own.copy() else -> "\{root}/\{own}"
+		if own != "" && File.exists("\{folder}/runtime.bin") {
+			return folder
+		}
+	}
+	return if cmd_lib != "" -> cmd_lib.copy() else -> bundled("target")
+}
+
+func map_names = () {
+	dm_decl.fill_to(toks.length)
+	dm_field.fill_to(toks.length)
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		const at = d_at.at(decl)
+		if at > 0 && at < dm_decl.length && dm_decl.at(at) == 0 && d_name.at(decl) != 0 {
+			dm_decl.set(at, decl)
+		}
+		const kind = d_kind.at(decl)
+		if kind != D_STRUCT && kind != D_ENUM && kind != D_TRAIT {
+			continue
+		}
+		var i = d_first.at(decl)
+		const end = i + d_count.at(decl)
+		while i < end; i += 1 {
+			// (A field that comes from a trait is the trait's.)
+			if fd_at.at(i) > d_tok.at(decl) && fd_at.at(i) < value_of(d_tok.at(decl)) {
+				dm_field.set(fd_at.at(i), i)
+				dm_decl.set(fd_at.at(i), decl)
+			}
+		}
+	}
+}
+
+// ---- Places
+
+/** How much of a line an editor counts for a byte: letters outside the first plane are two. **/
+func width_of = (int c, out int) => if c >= 240 -> 2 else -> (if c < 128 || c >= 192 -> 1 else -> 0)
+
+/** The place in the text of a line and a column, as an editor counts them. **/
+func spot_at = (int line, int column, out int) {
+	var i = look_from
+	var at_line = 0
+	while at_line < line && byte_at(i) != 0; i += 1 {
+		if byte_at(i) == 10 {
+			at_line += 1
+		}
+	}
+	var at_column = 0
+	while at_column < column && byte_at(i) != 0 && byte_at(i) != 10 {
+		at_column += width_of(byte_at(i))
+		i += 1
+		while byte_at(i) >= 128 && byte_at(i) < 192; i += 1 {}
+	}
+	return i
+}
+
+func position_json = (int at, out string) {
+	const place = line_place(at)
+	return "{\"line\":\{place.line - 1},\"character\":\{place.column - 1}}"
+}
+
+func range_json = (
+	int from,
+	int to,
+	out string
+) => "{\"start\":\{position_json(from)},\"end\":\{position_json(to)}}"
+
+/** The token of the name that is at a place, or touches it, or -1. **/
+func name_token = (int at, out int) {
+	var found = -1
+	var i = file_first.at(look_file)
+	while i < toks.length && kind_of(i) != T_EOF && start_of(i) <= at; i += 1 {
+		if (kind_of(i) == T_NAME || kind_of(i) == T_HASH) && name_end(i) >= at {
+			found = i
+		}
+	}
+	return found
+}
+
+func name_end = (int tok, out int) {
+	var i = start_of(tok)
+	if byte_at(i) == 35 {
+		i += 1
+	}
+	while is_word_byte(byte_at(i)); i += 1 {}
+	return i
+}
+
+/** Whether a token is in what someone wrote, and not in what the compiler did. **/
+func is_written = (int tok, out bool) {
+	const file = file_of(start_of(tok))
+	const first = file_paths.index_of(file_paths.at_or(file, ""))
+	return first == file && byte_at(start_of(tok)) != 0
+}
+
+func location_json = (int tok, out string) {
+	const from = start_of(tok)
+	const path = file_paths.at_or(file_of(from), "").copy()
+	const uri = if path == look_path -> look_uri.copy() else -> uri_of(path)
+	return "{\"uri\":\{Json.serialize(uri)},\"range\":\{range_json(from, name_end(tok))}}"
+}
+
+// ---- What something is
+
+func is_start_word = (
+	int word,
+	out bool
+) => word == K_pub || word == K_internal || word == K_unsafe || word == K_inline || word == K_checked || word == K_foreign || word == K_readonly || word == K_final || word == K_var || word == K_const || word == K_mv || word == K_ref || word == K_view || word == K_func
+
+/** The first token of a declaration, before the words it starts with. **/
+func first_word_of = (int tok, out int) {
+	var i = tok
+	while !begins(i) && i > 1 && kind_of(i - 1) == T_NAME && is_start_word(value_of(i - 1)); i -= 1 {}
+	return i
+}
+
+/** The first attribute before a declaration, or the declaration itself. **/
+func first_attr_of = (int first, out int) {
+	var made = first
+	var i = first - 1
+	while i > 0 && first - i < 200 && kind_of(i) != T_RBRACE && kind_of(i) != T_LBRACE; i -= 1 {
+		if kind_of(i) == T_AT && after_attr(i) == made {
+			made = i
+		}
+	}
+	return made
+}
+
+/** Where a field's or a variable's type is written, or its name if it isn't. **/
+func type_start = (
+	int field,
+	out int
+) => if fd_type.at(field) > 0 -> fd_type.at(field) else -> fd_at.at(field)
+
+/** How what is declared at a token is written, on one line. **/
+func signature_of = (int tok, int type_, out string) {
+	const decl = dm_decl.at(tok)
+	const field = dm_field.at(tok)
+	if decl == 0 {
+		return variable_text(tok, type_)
+	}
+	if field != 0 && d_kind.at(decl) == D_ENUM {
+		const has_values = kind_of(tok + 1) == T_LPAREN && !begins(tok + 1)
+		const to = if has_values -> start_of(value_of(tok + 1)) + 1 else -> name_end(tok)
+		return "\{name_text(d_name.at(decl))}.\{on_one_line(start_of(tok), to)}"
+	}
+	if field != 0 || d_kind.at(decl) == D_GLOBAL {
+		return slot_text(if field != 0 -> field else -> d_first.at(decl), type_)
+	}
+	if d_kind.at(decl) == D_FUNC {
+		const from = start_of(first_word_of(tok))
+		var open_ = start_of(tok)
+		while byte_at(open_) != 0 && byte_at(open_) != 61; open_ += 1 {}
+		while byte_at(open_) != 0 && byte_at(open_) != 40; open_ += 1 {}
+		return on_one_line(from, outer_byte(open_ + 1, 41) + 1)
+	}
+	const from = start_of(first_word_of(tok - 1))
+	if d_kind.at(decl) == D_TYPE {
+		var to = from
+		while byte_at(to) != 0 && byte_at(to) != 10; to += 1 {}
+		return on_one_line(from, to)
+	}
+	return on_one_line(from, outer_byte(from, 123))
+}
+
+/** A field or a global: its words, its type and its name. **/
+func slot_text = (int field, int type_, out string) {
+	const name = fd_at.at(field)
+	const from = type_start(field)
+	const words = on_one_line(start_of(first_word_of(from)), start_of(from))
+	const gap = if words == "" -> "" else -> " "
+	if fd_type.at(field) > 0 {
+		return "\{words.trim()}\{gap}\{on_one_line(start_of(from), name_end(name))}"
+	}
+	return "\{words.trim()}\{gap}\{if type_ > 0 -> "\{type_text(type_)} " else -> ""}\{name_text(fd_name.at(field))}"
+}
+
+/** A variable, or a parameter. **/
+func variable_text = (int tok, int type_, out string) {
+	const seen_ = word_seen(tok)
+	const word = seen_ & (SAW_GENERIC - 1)
+	const shown = if type_ > 0 && (seen_ & SAW_GENERIC) == 0 -> "\{type_text(type_)} " else -> ""
+	const name = name_text(value_of(tok)).copy()
+	if word == 0 {
+		// As it is between the commas.
+		var from = tok
+		var depth_ = 0
+		while from > 1 {
+			const before = kind_of(from - 1)
+			if depth_ == 0 && (before == T_LPAREN || before == T_COMMA || before == T_EOF) {
+				break
+			}
+			if before == T_GT || before == T_RBRACK || before == T_RPAREN {
+				depth_ += 1
+			}
+			if before == T_LT || before == T_LBRACK || before == T_LPAREN {
+				depth_ -= 1
+			}
+			from -= 1
+		}
+		var to = tok + 1
+		while kind_of(to) != T_COMMA && kind_of(to) != T_RPAREN && kind_of(to) != T_SET && kind_of(to) != T_EOF {
+			to = past_part(to)
+		}
+		const written = on_one_line(start_of(from), start_of(to))
+		return if from == tok && value_of(tok) != K_self -> "\{shown}\{written}" else -> written
+	}
+	const keyword = name_text(word).copy()
+	// (Its type, if that is written.)
+	const first = first_word_of(tok)
+	var from = tok
+	while from > 1 && !begins(from) && !(kind_of(from - 1) == T_NAME && is_start_word(value_of(from - 1))) && kind_of(from - 1) != T_LBRACE && kind_of(from - 1) != T_LPAREN; from -= 1 {}
+	if first == tok && from < tok && kind_of(from - 1) == T_NAME && value_of(from - 1) == word {
+		return "\{keyword} \{on_one_line(start_of(from), name_end(tok))}"
+	}
+	return "\{keyword} \{if word == K_view && shown.starts_with("view ") -> shown.substring(5, shown.length) else -> shown}\{name}"
+}
+
+func doc_at = (int tok, out string) {
+	const decl = dm_decl.at(tok)
+	if decl == 0 || !is_written(tok) {
+		return ""
+	}
+	const field = dm_field.at(tok)
+	if field != 0 && d_kind.at(decl) == D_ENUM {
+		if kind_of(tok - 1) != T_NAME || value_of(tok - 1) != K_case {
+			return ""
+		}
+		return doc_before(first_attr_of(tok - 1), tok - 1)
+	}
+	var start = tok
+	if field != 0 || d_kind.at(decl) == D_GLOBAL {
+		start = type_start(if field != 0 -> field else -> d_first.at(decl))
+	}
+	if field == 0 && d_kind.at(decl) != D_GLOBAL && d_kind.at(decl) != D_FUNC {
+		start = tok - 1
+	}
+	const first = first_word_of(start)
+	return doc_before(first_attr_of(first), first)
+}
+
+/** What is asked about: the token that it is declared at, or 0. **/
+func declared_near = (int tok, out int) {
+	if tok < 0 {
+		return 0
+	}
+	const at = declared_at(tok)
+	if at > 0 {
+		return at
+	}
+	return if tok < dm_decl.length && dm_decl.at(tok) != 0 -> tok else -> 0
+}
+
+/** The type of a name: what it is there, or else where it is used. **/
+func type_near = (int tok, int declared, out int) {
+	if type_seen(tok) != 0 {
+		return type_seen(tok)
+	}
+	const decl = dm_decl.at(declared)
+	if decl != 0 && d_kind.at(decl) == D_GLOBAL {
+		return g_type.at(decl)
+	}
+	var i = 1
+	while i < toks.length; i += 1 {
+		if declared_at(i) == declared && type_seen(i) != 0 {
+			return type_seen(i)
+		}
+	}
+	return 0
+}
+
+// ---- Answers
+
+func hover_json = (int at, out string) {
+	const tok = name_token(at)
+	const declared = declared_near(tok)
+	if declared == 0 {
+		return "null"
+	}
+	const decl = dm_decl.at(declared)
+	const field = dm_field.at(declared)
+	var said = StringBuilder()
+	said.append("```nomen\n\{signature_of(declared, type_near(tok, declared))}\n```\n")
+	const owner = if field != 0 -> decl else -> (if decl != 0 -> d_parent.at(decl) else -> 0)
+	if owner != 0 {
+		const kind = if field == 0 -> "method" else -> (if d_kind.at(owner) == D_ENUM -> "case" else -> "field")
+		said.append("_\{kind} of `\{name_text(d_name.at(owner))}`_\n\n")
+	}
+	said.append("\{doc_at(declared)}")
+	const value = said.to_string()
+	return "{\"contents\":{\"kind\":\"markdown\",\"value\":\{Json.serialize(value)}},\"range\":\{range_json(start_of(tok), name_end(tok))}}"
+}
+
+func definition_json = (int at, out string) {
+	const declared = declared_near(name_token(at))
+	return if declared == 0 || !is_written(declared) -> "null" else -> location_json(declared)
+}
+
+func references_json = (int at, bool with_declaration, out string) {
+	const declared = declared_near(name_token(at))
+	if declared == 0 {
+		return "[]"
+	}
+	var said = StringBuilder()
+	said.append("[")
+	if with_declaration && is_written(declared) {
+		said.append("\{location_json(declared)}")
+	}
+	var places = Vec()
+	var i = 1
+	while i < toks.length; i += 1 {
+		if declared_at(i) != declared || i == declared || places.has(start_of(i)) || !is_written(i) {
+			continue
+		}
+		places.push(start_of(i))
+		if said.length() > 1 {
+			said.append(",")
+		}
+		said.append("\{location_json(i)}")
+	}
+	said.append("]")
+	return said.to_string()
+}
+
+func diagnostics_json = (out string) {
+	var said = StringBuilder()
+	said.append("[")
+	const all = reports.copy()
+	for it of all {
+		if it.at < 0 || file_of(it.at) != look_file {
+			continue
+		}
+		var to = it.at
+		while is_word_byte(byte_at(to)); to += 1 {}
+		if to == it.at && byte_at(to) != 10 && byte_at(to) != 0 {
+			to += 1
+		}
+		if said.length() > 1 {
+			said.append(",")
+		}
+		said.append("{\"range\":\{range_json(it.at, to)},\"message\":\{Json.serialize(it.message)},")
+		if it.code != "" {
+			said.append("\"code\":\{Json.serialize(it.code)},\"codeDescription\":{\"href\":\{Json.serialize("https://nomenlang.dev/errors#\{it.code}")}},")
+		}
+		said.append("\"severity\":\{if it.is_error -> 1 else -> 2},\"source\":\"nomen\"}")
+	}
+	said.append("]")
+	return said.to_string()
+}
+
+// ---- Members
+
+/** The type of what ends right before a place, and whether that is a type itself: 1, or 2 for a type. **/
+var chain_type = 0
+
+func read_chain = (int at, out int) {
+	chain_type = 0
+	var last = -1
+	var i = file_first.at(look_file)
+	while i < toks.length && kind_of(i) != T_EOF && start_of(i) < at; i += 1 {
+		last = i
+	}
+	if last < 0 {
+		return 0
+	}
+	var inside = 0
+	if kind_of(last) == T_STR || kind_of(last) == T_TAIL {
+		chain_type = TY_STRING
+		return 1
+	}
+	while kind_of(last) == T_RPAREN || kind_of(last) == T_RBRACK {
+		var open_ = last - 1
+		while open_ > 1 && !((kind_of(open_) == T_LPAREN || kind_of(open_) == T_LBRACK) && value_of(open_) == last); open_ -= 1 {}
+		if kind_of(open_) == T_LBRACK {
+			inside += 1
+		}
+		last = open_ - 1
+		if kind_of(last) == T_GT {
+			// (`List<int>()`)
+			var depth_ = 1
+			last -= 1
+			while last > 1 && depth_ > 0; last -= 1 {
+				if kind_of(last) == T_GT {
+					depth_ += 1
+				}
+				if kind_of(last) == T_LT {
+					depth_ -= 1
+				}
+			}
+		}
+		if kind_of(open_) == T_LPAREN && kind_of(last) == T_NAME {
+			chain_type = type_seen(last)
+			const made = declared_at(last)
+			if chain_type == 0 && made > 0 && dm_decl.at(made) != 0 && d_param_count.at(dm_decl.at(made)) == 0 && d_kind.at(dm_decl.at(made)) == D_STRUCT {
+				chain_type = declared_type(dm_decl.at(made), 0)
+			}
+			take_inside(inside)
+			return if chain_type > 0 -> 1 else -> 0
+		}
+	}
+	if kind_of(last) != T_NAME && kind_of(last) != T_HASH {
+		return 0
+	}
+	chain_type = type_seen(last)
+	const declared = declared_at(last)
+	const decl = if declared > 0 -> dm_decl.at(declared) else -> 0
+	if decl != 0 && dm_field.at(declared) == 0 && (d_kind.at(decl) == D_STRUCT || d_kind.at(decl) == D_ENUM || d_kind.at(decl) == D_TRAIT) {
+		if chain_type == 0 && d_kind.at(decl) != D_TRAIT {
+			chain_type = declared_type(decl, stand_ins(decl))
+		}
+		return if chain_type > 0 -> 2 else -> 0
+	}
+	take_inside(inside)
+	return if chain_type > 0 -> 1 else -> 0
+}
+
+func take_inside = (int count) {
+	var i = 0
+	while i < count && chain_type > 0; i += 1 {
+		const type_ = not_null(chain_type)
+		chain_type = if ty_kind.at(type_) == TK_VIEW -> ty_a.at(type_) else -> (if is_array(type_) -> arg_of(
+				type_,
+				0,
+			) else -> 0)
+	}
+}
+
+var members_made = StringBuilder()
+var members_had = Vec()
+
+func add_member = (int tok, int name, int type_, int kind, bool snippets) {
+	if name == 0 || members_had.has(name) || name_text(name).starts_with("fast_") {
+		return
+	}
+	members_had.push(name)
+	if members_made.length() > 1 {
+		members_made.append(",")
+	}
+	const label = name_text(name).copy()
+	const signature = if tok > 0 -> signature_of(tok, type_) else -> "\{type_text(type_)} \{label}"
+	members_made.append("{\"label\":\{Json.serialize(label)},\"kind\":\{kind},\"detail\":\{Json.serialize(signature)}")
+	const doc = if tok > 0 -> doc_at(tok) else -> ""
+	if doc != "" {
+		members_made.append(",\"documentation\":{\"kind\":\"markdown\",\"value\":\{Json.serialize(doc)}}")
+	}
+	if kind == 2 && snippets {
+		members_made.append(",\"insertText\":\{Json.serialize("\{label}($0)")},\"insertTextFormat\":2")
+	}
+	members_made.append("}")
+}
+
+func offer_methods = (int decl, bool wants_static, bool snippets) {
+	var i = 1
+	while i < d_kind.length; i += 1 {
+		if d_kind.at(i) != D_FUNC || d_parent.at(i) != decl || is_static(i) != wants_static || kind_of(d_at.at(i)) != T_NAME {
+			continue
+		}
+		if (d_flags.at(i) & DF_INTERNAL) != 0 && (d_flags.at(i) & DF_LIBRARY) != 0 {
+			continue
+		}
+		add_member(d_at.at(i), d_name.at(i), 0, 2, snippets)
+	}
+	i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		const trait_ = trait_at(decl, trait_toks.at(d_traits.at(decl) + i))
+		if trait_ != 0 {
+			offer_methods(trait_, wants_static, snippets)
+		}
+	}
+}
+
+/** What can come after the `.` that was at a place. **/
+func members_json = (int at, bool snippets, out string) {
+	const what = read_chain(at)
+	if what == 0 {
+		return ""
+	}
+	var type_ = not_null(chain_type)
+	while ty_kind.at(type_) == TK_RULED {
+		type_ = ty_b.at(type_)
+	}
+	members_made.truncate(0)
+	members_had.cut(0)
+	members_made.append("[")
+	if is_box(type_) {
+		add_member(0, K_value_, arg_of(type_, 0), 5, snippets)
+		type_ = arg_of(type_, 0)
+	}
+	lay_out(type_)
+	const kind = ty_kind.at(type_)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	if kind == TK_STRUCT && what == 1 {
+		while i < end; i += 1 {
+			const field = f_decl.at(i)
+			if field > 0 && (fd_flags.at(field) & DF_INTERNAL) != 0 && fd_at.at(field) > 0 && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 {
+				continue
+			}
+			add_member(
+				if field > 0 -> fd_at.at(field) else -> 0,
+				f_name.at(i),
+				f_type.at(i),
+				5,
+				snippets,
+			)
+		}
+	}
+	if kind == TK_ENUM && what == 2 {
+		while i < end; i += 1 {
+			add_member(case_at(type_, i), c_name.at(i), type_, 20, snippets)
+		}
+	}
+	if has_length(type_) && what == 1 {
+		add_member(0, K_length, TY_INT, 5, snippets)
+	}
+	const decl = methods_decl(type_)
+	if decl != 0 {
+		offer_methods(decl, what == 2, snippets)
+	}
+	members_made.append("]")
+	return members_made.to_string()
+}
+
+/** The folders that the program's files are in, or would be: a new file there can change it. **/
+func folders_text = (out string) {
+	var made = StringBuilder()
+	var i = 0
+	while i < ns_folder.length; i += 1 {
+		if i != NS_SYSTEM && ns_folder.at_or(i, "") != "" {
+			made.append("\{Path.normalize(ns_folder.at_or(i, ""))}\n")
+		}
+	}
+	made.append("\{Path.normalize("\{folder_of(look_path)}..")}\n")
+	if tests_folder != "" {
+		made.append("\{tests_folder}\n")
+	}
+	return made.to_string()
+}
+
+/** Answer one question: a word, and then a line, a column and whether something else is wanted. **/
+pub func answer_for = (string question, out string) {
+	var numbers = Vec()
+	var what = ""
+	for word of question.split(" ") {
+		if what == "" {
+			what = word.to_string()
+		} else {
+			numbers.push(int.parse(word.to_string()))
+		}
+	}
+	while numbers.length < 3 {
+		numbers.push(0)
+	}
+	if look_file < 0 {
+		return "null"
+	}
+	const at = spot_at(numbers.at(0), numbers.at(1))
+	const more = numbers.at(2) != 0
+	return match what {
+		case "hover" -> hover_json(at)
+		case "definition" -> definition_json(at)
+		case "references" -> references_json(at, more)
+		case "far" {
+			const declared = declared_near(name_token(at))
+			return if declared != 0 && dm_decl.at(declared) != 0 && (d_flags.at(dm_decl.at(declared)) & DF_LIBRARY) != 0 -> "yes" else -> "no"
+		}
+		case "members" -> members_json(at, more)
+		case "diagnostics" -> diagnostics_json()
+		case "folders" -> folders_text()
+		case _ -> "null"
+	}
+}

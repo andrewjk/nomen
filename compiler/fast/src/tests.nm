@@ -243,9 +243,9 @@ func find_tests = () {
 						it.target = value_of(second)
 						if kind_of(second + 1) == T_COMMA {
 							const count = int.parse(text_between(
-								start_of(second + 2),
-								start_of(close),
-							).replace_all("_", "").trim())
+									start_of(second + 2),
+									start_of(close),
+								).replace_all("_", "").trim())
 							it.samples = if count <= 0 -> 1000 else -> (if count > 4096 -> 4096 else -> count)
 						}
 					}
@@ -253,10 +253,10 @@ func find_tests = () {
 				case "expect_error" {
 					if second == i + 6 && kind_of(i + 4) == T_STR && kind_of(second) == T_STR {
 						wanted_errors.push(WantedError(
-							name_text(it.name).copy(),
-							string_text(i + 4),
-							string_text(second),
-						))
+								name_text(it.name).copy(),
+								string_text(i + 4),
+								string_text(second),
+							))
 					}
 				}
 				case _ {}

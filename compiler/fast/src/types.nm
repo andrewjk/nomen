@@ -798,6 +798,12 @@ func lay_out_struct = (int type_) {
 			f_dims.fill_to(first + i + 1)
 			f_dims.set(first + i, dims_before(p))
 		} else {
+			if fd_value.at(from + i) < 0 {
+				error_tok(
+					fd_at.at(from + i),
+					"'\{name_text(fd_name.at(from + i))}' needs a type or a value",
+				)
+			}
 			made = type_of_value(fd_value.at(from + i))
 			f_size.fill_to(first + i + 1)
 			f_size.set(first + i, if is_array(made) -> -1 else -> 0)
@@ -1059,7 +1065,7 @@ pub func parse_type_args = (out int) {
 
 /** `(A a, ref B, out R)` after `func`. **/
 func parse_func_type = (out int) {
-	const end = value_of(p)
+	const end = end_here()
 	const base = type_stack.length
 	type_stack.push(TY_VOID)
 	type_stack.push(0)
@@ -1156,6 +1162,7 @@ func parse_type_name = (out int) {
 		)
 	}
 	if name >= K_void && name <= K_string {
+		note_name(at, name, d_at.at(find_in(NS_SYSTEM, name)), 0)
 		return plain_type(name)
 	}
 	const bound = bound_type(name)
@@ -1186,6 +1193,7 @@ func parse_type_name = (out int) {
 		return TY_NONE
 	}
 	note_access(at, cx_file.at(cx), decl)
+	note_name(at, d_name.at(decl), d_at.at(decl), 0)
 	if lists.at(list) != d_param_count.at(decl) && d_kind.at(decl) != D_TYPE {
 		if list == 0 && cx_decl.at(cx) == decl {
 			// Its own name inside a generic type.
@@ -1241,7 +1249,7 @@ pub func parse_type = (out int) {
 		}
 		if kind == T_LBRACK && !begins(p) {
 			// `T[]`, and `T[4]`, whose length only matters where it is made.
-			const end = value_of(p)
+			const end = end_here()
 			if end == p + 1 || kind_of(p + 1) == T_INT || kind_of(p + 1) == T_NAME {
 				array_size = if end == p + 1 -> -1 else -> p + 1
 				p = end + 1

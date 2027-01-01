@@ -278,9 +278,9 @@ func walk_tokens = (int from, int end, int decl, int what, int field, int had, o
 					state = step_into(
 						callee,
 						if callee == 0 || d_kind.at(callee) != D_FUNC -> 0 else -> name_or_none(param_token(
-							callee,
-							place,
-						)),
+								callee,
+								place,
+							)),
 						field,
 					)
 				}

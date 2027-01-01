@@ -175,7 +175,10 @@ pub func check_stricter = (int mine, int theirs, int trait_) {
 		if rule > 0 && !rule_holds(
 			rule,
 			true,
-		) && !((d_flags.at(trait_) & DF_LIBRARY) != 0 && open_name(trait_, fi_decl.at(theirs)) > 0) {
+		) && !((d_flags.at(trait_) & DF_LIBRARY) != 0 && open_name(
+			trait_,
+			fi_decl.at(theirs),
+		) > 0) {
 			error_tok(
 				d_tok.at(fi_decl.at(mine)),
 				"'\{name_text(d_name.at(fi_decl.at(mine)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but the trait '\{name_text(d_name.at(trait_))}' doesn't, so a call through the trait wouldn't be checked: add the constraint to the trait's method, or handle every value here",
@@ -201,7 +204,10 @@ pub func check_field_rules = (int type_, int trait_type) {
 		if full_at(
 			f_full,
 			found,
-		) == full_at(f_full, ty_first.at(trait_type) + i) && rule_of(mine) == rule_of(theirs) || full_at(f_full, found) == full_at(f_full, ty_first.at(trait_type) + i) && (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
+		) == full_at(
+			f_full,
+			ty_first.at(trait_type) + i,
+		) && rule_of(mine) == rule_of(theirs) || full_at(f_full, found) == full_at(f_full, ty_first.at(trait_type) + i) && (rule_of(mine) != 0 && rule_of(theirs) != 0 && rule_source(rule_of(mine)) == rule_source(rule_of(theirs))) {
 			continue
 		}
 		const trait_name = name_text(d_name.at(ty_a.at(trait_type)))
@@ -373,7 +379,12 @@ func check_steady = (int tok) {
 		if !same_sum(
 			sum,
 			steady_was.at(i),
-		) && !is_effect(place) && !is_impossible && !compare_holds(T_EQ, sum, steady_was.at(i), true) {
+		) && !is_effect(place) && !is_impossible && !compare_holds(
+			T_EQ,
+			sum,
+			steady_was.at(i),
+			true,
+		) {
 			say_wrong(
 				tok,
 				"'\{name_text(d_name.at(fi_decl.at(now_inst)))}' changes '\{place_text(place)}', which callers take to stay as it is: say how it changes after 'out:'",
@@ -541,9 +552,9 @@ func needs_to_change = (int n, out bool) {
 		match n_kind.at(i) {
 			case N_NAME {
 				return n_x.at(i) == R_GLOBAL && (rule_of(d_first.at(n_d.at(i))) != 0 || full_at(
-					g_full,
-					n_d.at(i),
-				) != 0 || is_array(not_null(n_type.at(i))))
+						g_full,
+						n_d.at(i),
+					) != 0 || is_array(not_null(n_type.at(i))))
 			}
 			case N_FIELD {
 				if needs_to_make(not_null(n_type.at(n_a.at(i)))) {
@@ -575,9 +586,9 @@ func needs_at_end = (int inst, out bool) {
 	var i = 0
 	while i < fi_count.at(inst); i += 1 {
 		if p_how.at(from + i) == BY_REF && (p_fields.at(from + i) != 0 || p_rule.at(from + i) != 0 || full_at(
-			p_full,
-			from + i,
-		) != 0 || is_array(p_type.at(from + i)) || has_steady(p_type.at(from + i)) || (i == 0 && d_name.at(fi_decl.at(inst)) == K_init && is_ruled(p_type.at(from + i)))) {
+				p_full,
+				from + i,
+			) != 0 || is_array(p_type.at(from + i)) || has_steady(p_type.at(from + i)) || (i == 0 && d_name.at(fi_decl.at(inst)) == K_init && is_ruled(p_type.at(from + i)))) {
 			return true
 		}
 	}
@@ -1515,9 +1526,9 @@ func copy_known = (int from, int to) {
 	}
 	const type_ = not_null(pl_type.at(from))
 	if has_length(type_) || (ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 && find_field(
-		type_,
-		K_length,
-	) != 0) {
+			type_,
+			K_length,
+		) != 0) {
 		var _ = read_number(part_place(from, K_length, TY_INT))
 	}
 	var i = pl_child.at(from)
@@ -1908,9 +1919,9 @@ func check_root = (int place, int tok) {
 		}
 		const rule = rule_of_param(now_inst, i)
 		if rule > 0 && (i == local || rule_names(
-			rule,
-			l_name.at(local),
-		)) && !is_let_go(now_inst, rule) {
+				rule,
+				l_name.at(local),
+			)) && !is_let_go(now_inst, rule) {
 			check_root_rule(rule, local_place(i), p_name.at(from + i), true, tok)
 		}
 	}
@@ -1949,10 +1960,10 @@ func prove_rule_of = (int object, int field, int rule, int tok) {
 		return
 	}
 	if is_nullable(f_type.at(field)) && is_null_now(part_place(
-		object,
-		f_name.at(field),
-		f_type.at(field),
-	)) {
+			object,
+			f_name.at(field),
+			f_type.at(field),
+		)) {
 		return
 	}
 	const had = start_env()
@@ -2088,7 +2099,10 @@ func change_given = (int inst, int i, int first) {
 			if !is_steady(
 				type_,
 				name_,
-			) && !(type_ == TY_STRING && name_ == K_length) && (name_ < 0 || in_set(fields, name_) || !can_displace(pl_type.at(part))) {
+			) && !(type_ == TY_STRING && name_ == K_length) && (name_ < 0 || in_set(
+				fields,
+				name_,
+			) || !can_displace(pl_type.at(part))) {
 				forget_value(part)
 			}
 		}
@@ -2605,9 +2619,9 @@ func holds_after = (int n, int type_, int own, int rule, out bool) {
 	while i < ty_count.at(type_); i += 1 {
 		const field = ty_first.at(type_) + i
 		if (field == own || rule_names(
-			rule,
-			f_name.at(field),
-		)) && unset_in(n, f_name.at(field)) == DOES_NOTHING {
+				rule,
+				f_name.at(field),
+			)) && unset_in(n, f_name.at(field)) == DOES_NOTHING {
 			return false
 		}
 	}
@@ -4376,9 +4390,9 @@ func check_index = (int n, int at) {
 	const is_so = holds(at) && holds(add_fixed(add_times(length, at, -1), -1))
 	if !is_so {
 		const is_surely_not = at != 0 && (holds(from_fixed(
-			-1,
-			at,
-		)) || length != 0 && holds(add_times(at, length, -1)))
+					-1,
+					at,
+				)) || length != 0 && holds(add_times(at, length, -1)))
 		say_wrong(
 			n_tok.at(n_b.at(n)),
 			"Parameter constraint \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: index",

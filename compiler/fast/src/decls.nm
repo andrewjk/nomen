@@ -36,6 +36,8 @@ pub var d_name = Vec()
 pub var d_file = Vec()
 /** A function's `(`, a type's `{`, or the first token of a global's type or name. **/
 pub var d_tok = Vec()
+/** The token of its name. **/
+pub var d_at = Vec()
 pub var d_flags = Vec()
 /** Its type parameters: where their names are in `param_names`, and how many. **/
 pub var d_params = Vec()
@@ -54,6 +56,8 @@ pub var param_names = Vec()
 pub var trait_toks = Vec()
 
 pub var fd_name = Vec()
+/** The token of its name. **/
+pub var fd_at = Vec()
 /** The first token of the type, or -1 to infer it. For a case, its `(` or -1. **/
 pub var fd_type = Vec()
 pub var fd_value = Vec()
@@ -139,6 +143,7 @@ func add_decl = (int kind, int name, int file, int tok, int flags, int parent, o
 	d_name.push(name)
 	d_file.push(file)
 	d_tok.push(tok)
+	d_at.push(tok)
 	d_flags.push(flags | (if file_ns.at(file) != NS_ROOT && is_library_ns(file_ns.at(file)) -> DF_LIBRARY else -> 0))
 	d_params.push(0)
 	d_param_count.push(0)
@@ -186,6 +191,7 @@ pub func init_decls = () {
 	d_name.push(0)
 	d_file.push(0)
 	d_tok.push(0)
+	d_at.push(0)
 	d_flags.push(0)
 	d_params.push(0)
 	d_param_count.push(0)
@@ -198,6 +204,7 @@ pub func init_decls = () {
 	var _ = add_ns(-1, 0, "")
 	var _ = add_ns(-1, K_System, library_folder + "/System")
 	fd_name.push(0)
+	fd_at.push(0)
 	fd_type.push(-1)
 	fd_value.push(-1)
 	fd_flags.push(0)
@@ -330,6 +337,7 @@ func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 	}
 	i += 1
 	const decl = add_decl(D_FUNC, name, file, 0, flags, parent)
+	d_at.set(decl, at)
 	i = scan_params(i, decl)
 	if kind_of(i) == T_SET && kind_of(i + 1) == T_LPAREN && parent == 0 {
 		scan_type_params(i + 1, decl)
@@ -410,6 +418,7 @@ func scan_slot = (int at, int flags, out int) {
 		i = skip_one(i)
 	}
 	fd_name.push(value_of(name))
+	fd_at.push(name)
 	fd_type.push(if name == at -> -1 else -> at)
 	fd_flags.push(flags)
 	if kind_of(name) != T_NAME {
@@ -440,7 +449,7 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 	var i = from
 	const scope = TYPE_SCOPE + decl
 	var attrs = 0
-	while i < end {
+	while i < end && kind_of(i) != T_EOF {
 		const at = i
 		const fields = fd_name.length
 		const kind = kind_of(i)
@@ -536,6 +545,7 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 				i += 1
 				while true {
 					fd_name.push(value_of(i))
+					fd_at.push(i)
 					fd_flags.push(0)
 					fd_value.push(-1)
 					i += 1
@@ -605,6 +615,10 @@ func scan_traits = (int from, int decl, out int) {
 
 func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
 	var i = at
+	if kind_of(i) != T_NAME {
+		error_tok(i, "Expected a name")
+		return skip_to_decl(i + 1)
+	}
 	const name = value_of(i)
 	const decl = add_decl(kind, name, file, i, flags, 0)
 	i = scan_params(i + 1, decl)
@@ -632,6 +646,10 @@ func scan_type = (int kind, int at, int scope, int file, int flags, out int) {
 func scan_import = (int at, int file, out int) {
 	var i = at
 	var ns = NS_ROOT
+	if kind_of(i) != T_NAME {
+		error_tok(i, "Expected a name")
+		return i
+	}
 	if value_of(i) == K_System {
 		ns = NS_SYSTEM
 		i += 1
@@ -643,6 +661,10 @@ func scan_import = (int at, int file, out int) {
 		i += 1
 	}
 	while kind_of(i) == T_PATH {
+		if kind_of(i + 1) != T_NAME {
+			error_tok(i + 1, "Expected a name")
+			return i + 1
+		}
 		ns = open_ns(ns, i + 1)
 		i += 2
 	}
@@ -951,6 +973,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 			case word == K_type && !is_slot && kind_of(i + 1) == T_NAME {
 				any_named = true
 				const decl = add_decl(D_TYPE, value_of(i + 1), file, i + 3, flags, 0)
+				d_at.set(decl, i + 1)
 				add_symbol(scope, value_of(i + 1), decl)
 				i = skip_to_decl(i + 3)
 			}
@@ -961,6 +984,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 				const name = fd_name.at(field)
 				const decl = add_decl(D_GLOBAL, name, file, first, flags, 0)
 				d_first.set(decl, field)
+				d_at.set(decl, fd_at.at(field))
 				if name != K_underscore {
 					add_symbol(scope, name, decl)
 				}
@@ -1148,6 +1172,7 @@ func add_fields_of = (int decl, int trait_) {
 
 func copy_field = (int from) {
 	fd_name.push(fd_name.at(from))
+	fd_at.push(fd_at.at(from))
 	fd_type.push(fd_type.at(from))
 	fd_value.push(fd_value.at(from))
 	fd_flags.push(fd_flags.at(from))
@@ -1171,6 +1196,7 @@ func add_extend = (int tok, int file) {
 		error_tok(i, "Unknown type")
 		return
 	}
+	note_name(i, value_of(i), d_at.at(decl), 0)
 	i = scan_params(i + 1, add_decl(D_TYPE, 0, file, i, 0, 0))
 	if kind_of(i) == T_COLON {
 		// Its traits go after those it has.

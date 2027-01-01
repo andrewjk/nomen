@@ -224,13 +224,13 @@ func read_lock = (string root, mv out List<Locked>) {
 			stop_packages("\{path}: invalid lock file (\"\{tree.get_text(key)}\" has no commit)")
 		}
 		found.push(Locked(
-			tree.get_text(key),
-			json_text(tree, at, "url"),
-			json_text(tree, at, "folder"),
-			json_text(tree, at, "ref"),
-			json_text(tree, at, "branch"),
-			json_text(tree, at, "commit"),
-		))
+				tree.get_text(key),
+				json_text(tree, at, "url"),
+				json_text(tree, at, "folder"),
+				json_text(tree, at, "ref"),
+				json_text(tree, at, "branch"),
+				json_text(tree, at, "commit"),
+			))
 		key = tree.get_next(key)
 	}
 	return found
@@ -283,9 +283,9 @@ func git = (List<string> args, string url, string folder, bool may_fail, out str
 			}
 			if !may_fail {
 				stop_packages(git_failure(
-					url,
-					if made.stderr.trim() != "" -> made.stderr else -> made.stdout,
-				))
+						url,
+						if made.stderr.trim() != "" -> made.stderr else -> made.stdout,
+					))
 			}
 		}
 		case .fail(_) -> stop_packages("git is not installed (or not on PATH); it is needed to fetch dependencies")
@@ -392,11 +392,11 @@ func fetch_commit = (string root, string name, string url, string wanted, out st
 		var _ = git(args, url, made, false)
 	}
 	const commit = (git(
-		words_of("rev-parse --verify -q \{wanted}^{commit}"),
-		url,
-		made,
-		true,
-	) ?? "").trim()
+			words_of("rev-parse --verify -q \{wanted}^{commit}"),
+			url,
+			made,
+			true,
+		) ?? "").trim()
 	if commit == "" {
 		var _ = Directory.remove_all(made)
 		stop_packages("commit \{wanted} not found in \{url}")
@@ -554,9 +554,9 @@ func install_packages = (string root, out bool) {
 func is_checkout_name = (string name, out bool) {
 	const at = name.last_index_of("-")
 	return at > 0 && name.length == at + 13 && is_commit(name.substring(
-		at + 1,
-		name.length,
-	)) && is_identifier(name.substring(0, at))
+			at + 1,
+			name.length,
+		)) && is_identifier(name.substring(0, at))
 }
 
 pub func install_command = (bool is_update) {

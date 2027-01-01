@@ -12,8 +12,18 @@ func default_node = (int tok, int context, int type_, out int) {
 	cx = was_cx
 	p = was_p
 	const made = node(N_IN, tok, value, context, 0)
-	return check_as(made, type_)
+	if values_open.has(tok) {
+		error_tok(tok, "This value is made with another of itself, and so on without an end")
+		return made
+	}
+	values_open.push(tok)
+	const checked = check_as(made, type_)
+	values_open.cut(values_open.length - 1)
+	return checked
 }
+
+/** Where the values start that are being checked because they aren't given. **/
+var values_open = Vec()
 
 /** The value of a field without one: zeros, for an array of a certain length. **/
 func fixed_node = (int field, int context, out int) {
@@ -111,9 +121,9 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 				)
 				n_a.set(arg, only)
 				if n_type.at(only) == type_ || (ty_kind.at(n_type.at(only)) == TK_VIEW && ty_a.at(n_type.at(only)) == arg_of(
-					type_,
-					0,
-				)) {
+						type_,
+						0,
+					)) {
 					bound.set(base + place, coerce(only, type_))
 					break
 				}
@@ -879,10 +889,10 @@ pub func check_make = (int n, int type_, int first, out int) {
 			const field = ty_first.at(type_) + i
 			const value = fd_value.at(f_decl.at(field))
 			bound.push(if value >= 0 -> default_node(
-				value,
-				context,
-				field_type(field),
-			) else -> fixed_node(field, context))
+					value,
+					context,
+					field_type(field),
+				) else -> fixed_node(field, context))
 		}
 		n_a.set(n, args.length)
 		i = base
@@ -996,7 +1006,7 @@ func infer_make = (int n, int decl, int first, out int) {
 			if n_b.at(arg) != 0 {
 				place = find_field(pattern, n_b.at(arg))
 			}
-			want = f_type.at(place)
+			want = if place < ty_first.at(pattern) + ty_count.at(pattern) -> f_type.at(place) else -> 0
 		}
 		var inner = n_a.at(arg)
 		if ty_kind.at(want) == TK_TUPLE && n_kind.at(inner) == N_ARRAY && fill_in(want, base) == 0 {
@@ -1233,6 +1243,7 @@ pub func check_call = (int n, int want, out int) {
 				)
 				return n
 			}
+			note_name(n_tok.at(callee), n_a.at(callee), case_at(type_, found), whole_enum(type_))
 			return check_case_call(n, type_, found, first)
 		}
 		case kind == N_NULL_FIELD {
@@ -1301,14 +1312,16 @@ pub func check_call = (int n, int want, out int) {
 				return check_make(n, type_, first)
 			}
 			if what == R_FUNC {
-				return call_decl(
+				const decl = n_d.at(target)
+				const made = call_decl(
 					n,
-					n_d.at(target),
+					decl,
 					0,
 					if n_c.at(callee) > 0 -> n_c.at(callee) else -> 0,
 					-1,
 					first,
 				)
+				return call_named(n, callee, name, made, decl)
 			}
 			return call_on_value(n, target, first)
 		}
@@ -1380,6 +1393,7 @@ func check_callee = (int n, int want, out int) {
 		) else -> find_name(cx_file.at(cx), name)
 		if decl != 0 && d_kind.at(decl) == D_FUNC {
 			note_access(n_tok.at(n), cx_file.at(cx), decl)
+			note_name(n_tok.at(n), name, d_at.at(decl), 0)
 			n_x.set(n, R_FUNC)
 			n_d.set(n, decl)
 			return n
@@ -1397,7 +1411,21 @@ func named_decl = (int n, out int) {
 		n_b.at(n),
 		n_a.at(n),
 	) else -> find_name(cx_file.at(cx), n_a.at(n))
-	return if decl != 0 && d_kind.at(decl) == D_TYPE -> decl else -> 0
+	if decl == 0 || d_kind.at(decl) != D_TYPE {
+		return 0
+	}
+	note_name(n_tok.at(n), n_a.at(n), d_at.at(decl), 0)
+	return decl
+}
+
+/** Note which function a name that is called turned out to be, for an editor. **/
+func call_named = (int n, int callee, int name, int made, int decl, out int) {
+	if notes_names && decl != 0 {
+		const is_call = n_kind.at(made) == N_CALL && (n_x.at(made) == C_FUNC || n_x.at(made) == C_TRAIT)
+		const one = if is_call && fi_decl.at(n_d.at(made)) != 0 -> fi_decl.at(n_d.at(made)) else -> decl
+		note_callee(n_tok.at(callee), name, d_at.at(one), n_type.at(made))
+	}
+	return made
 }
 
 /** `a.b(…)`. **/
@@ -1427,6 +1455,7 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		}
 		const found = find_case(type_, name)
 		if found >= 0 {
+			note_name(n_tok.at(callee), name, case_at(type_, found), whole_enum(type_))
 			return check_case_call(n, type_, found, first)
 		}
 		const decl = find_method(type_, name)
@@ -1434,7 +1463,13 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 			error_tok(n_tok.at(callee), "\{type_text(type_)} has no function '\{name_text(name)}'")
 			return n
 		}
-		return call_decl(n, decl, method_owner(type_), list, -1, first)
+		return call_named(
+			n,
+			callee,
+			name,
+			call_decl(n, decl, method_owner(type_), list, -1, first),
+			decl,
+		)
 	}
 	if name == K_copy && first < 0 {
 		note_copy()
@@ -1538,7 +1573,7 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 	if owner != type_ {
 		object = coerce_given(object, owner)
 	}
-	return call_decl(n, decl, owner, list, object, first)
+	return call_named(n, callee, name, call_decl(n, decl, owner, list, object, first), decl)
 }
 
 /** The type of `Type.name(…)` for a generic type without its arguments. **/

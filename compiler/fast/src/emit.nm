@@ -419,7 +419,8 @@ func is_new = (int n, out bool) {
 		case N_CALL {
 			match n_x.at(n) {
 				case C_FUNC, C_TRAIT {
-					return fi_lends.at(n_d.at(n)) == 0
+					// (Something that is wrong may be no function.)
+					return n_d.at(n) < 0 || fi_lends.at(n_d.at(n)) == 0
 				}
 				case C_VALUE {
 					return lists.at(ty_a.at(n_type.at(n_a.at(n))) + 2) == 0
@@ -472,7 +473,7 @@ func is_new = (int n, out bool) {
 	}
 }
 
-func arm_is_new = (int n, out bool) => n_type.at(n) != TY_NEVER && is_new(n)
+func arm_is_new = (int n, out bool) => n >= 0 && n_type.at(n) != TY_NEVER && is_new(n)
 
 /** Whether a value is somewhere already, so that it has an address. **/
 func is_place = (int n, out bool) {
@@ -2157,9 +2158,9 @@ func gen = (int n) {
 		case N_MV {
 			const inner = n_a.at(n)
 			if owns(type_) && is_place(inner) && !is_new(inner) && !(skip_local >= 0 && is_local(
-				inner,
-				skip_local,
-			)) {
+					inner,
+					skip_local,
+				)) {
 				gen_place(inner)
 				const at = top()
 				const base = reg_of(at)

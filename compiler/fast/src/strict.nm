@@ -294,11 +294,11 @@ func check_conforms = (int decl, int type_) {
 				const a = p_type.at(fi_params.at(mine) + j)
 				const b = p_type.at(fi_params.at(theirs) + j)
 				same = (j == 0 || fits_result(
-					a,
-					b,
-					type_,
-					as_trait,
-				)) && (p_how.at(fi_params.at(mine) + j) == p_how.at(fi_params.at(theirs) + j) || (j > 0 && !owns(a)))
+						a,
+						b,
+						type_,
+						as_trait,
+					)) && (p_how.at(fi_params.at(mine) + j) == p_how.at(fi_params.at(theirs) + j) || (j > 0 && !owns(a)))
 			}
 			if !same {
 				error_tok(

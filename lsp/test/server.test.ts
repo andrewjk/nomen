@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,11 +52,18 @@ beforeAll(async () => {
 	const to_server = new PassThrough();
 	const from_server = new PassThrough();
 	const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-	const connection = start_server(to_server, from_server, {
-		bundled_lib_dir: path.join(repo, "core"),
-	});
-	dispose = () => connection.dispose();
-	client = new LspClient(from_server, to_server);
+	// (`NOMEN_LSP` is another compiler to try: its `lsp` command answers instead.)
+	if (process.env.NOMEN_LSP) {
+		const server = spawn(process.env.NOMEN_LSP, ["lsp"], { stdio: ["pipe", "pipe", "inherit"] });
+		dispose = () => server.kill();
+		client = new LspClient(server.stdout, server.stdin);
+	} else {
+		const connection = start_server(to_server, from_server, {
+			bundled_lib_dir: path.join(repo, "core"),
+		});
+		dispose = () => connection.dispose();
+		client = new LspClient(from_server, to_server);
+	}
 	client.settings = { diagnostics: "onType", format: { force: false } };
 
 	init_result = await client.request("initialize", {

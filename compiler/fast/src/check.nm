@@ -187,6 +187,7 @@ pub func add_local = (int name, int type_, int word, int flags, out int) {
 	l_from.push(0)
 	l_rule.push(0)
 	l_full.push(if ruled(type_) != 0 -> type_ else -> 0)
+	forget_variable(made)
 	if name != K_underscore && name != 0 {
 		name_local.set(name, made + 1)
 	}
@@ -414,9 +415,9 @@ pub func coerce = (int n, int wanted, out int) {
 		return coerce(wrap(n, AS_INSIDE, arg_of(has, 0)), want)
 	}
 	if ty_kind.at(has) == TK_FUNC && kind == TK_FUNC && (in_library() || same_func(
-		ty_a.at(has),
-		ty_a.at(want),
-	)) {
+			ty_a.at(has),
+			ty_a.at(want),
+		)) {
 		return wrap(n, AS_SAME, want)
 	}
 	if ty_kind.at(has) == TK_PTR && (kind == TK_PTR || want == TY_UINT) {
@@ -600,9 +601,9 @@ pub func check_statement = (int n) {
 				)
 			}
 			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && is_result(arg_of(
-				type_,
-				0,
-			)) {
+					type_,
+					0,
+				)) {
 				error_node(
 					n,
 					"What this task gives can be an error, which has to be looked at: keep the task and use its 'result()', or say '_ = …'",
@@ -735,6 +736,7 @@ func check_decl = (int n) {
 	)
 	n_d.set(n, local)
 	l_at.set(local, n_tok.at(n))
+	note_variable(n_tok.at(n), local, word)
 	// (A Box that is taken from something is the one that is there.)
 	if (word == K_ref || is_box(type_)) && n_a.at(n) >= 0 {
 		l_from.set(local, root_local(n_a.at(n)) + 1)
@@ -804,6 +806,12 @@ func check_decl_word = (int n, int value, int word, bool has_type, bool is_plain
 	}
 }
 
+/** Whether a declaration starts with `const`. **/
+func says_const = (
+	int n,
+	out bool
+) => kind_of(n_tok.at(n)) == T_NAME && value_of(n_tok.at(n)) == K_const
+
 func check_unpack = (int n) {
 	const value = check(n_b.at(n), 0)
 	n_b.set(n, value)
@@ -816,7 +824,7 @@ func check_unpack = (int n) {
 		error_node(n, "A \{type_text(type_)} can't be taken apart")
 		return
 	}
-	bind_parts(n_a.at(n), type_, K_var)
+	bind_parts(n_a.at(n), type_, if says_const(n) -> K_const else -> K_var)
 	if !is_new(value) && n_kind.at(value) != N_MV {
 		// (Setting such a name would change what the tuple is kept in.)
 		var i = n_a.at(n)
@@ -843,6 +851,7 @@ func bind_parts = (int first, int type_, int word) {
 		n_type.set(i, bare(has))
 		n_b.set(i, part)
 		n_d.set(i, add_bound(n_a.at(i), has, word))
+		note_variable(n_tok.at(i), n_d.at(i), word)
 		part += 1
 	}
 }
@@ -878,6 +887,7 @@ func check_for = (int n) {
 		n_type.set(name, type_)
 		n_v.set(n, OVER_RANGE)
 		n_d.set(name, add_bound(n_a.at(name), type_, K_const))
+		note_variable(n_tok.at(name), n_d.at(name), K_const)
 	} else {
 		var value = check(list, 0)
 		var type_ = n_type.at(value)
@@ -977,13 +987,14 @@ func check_for_items = (int n, int type_, int word) {
 	const kind = ty_kind.at(type_)
 	if type_ == 0 {
 		n_d.set(name, add_local(n_a.at(name), 0, word, 0))
+		note_variable(n_tok.at(name), n_d.at(name), word)
 		return
 	}
 	if kind == TK_VIEW || is_array(type_) || type_ == TY_STRING || type_ == TY_TEXT {
 		const elem = if kind == TK_VIEW -> ty_a.at(type_) else -> (if is_array(type_) -> arg_of(
-			type_,
-			0,
-		) else -> TY_CHAR)
+				type_,
+				0,
+			) else -> TY_CHAR)
 		n_v.set(n, OVER_SPAN)
 		bind_item(n, elem, word)
 		return
@@ -1081,7 +1092,13 @@ func check_for_items = (int n, int type_, int word) {
 			if find_field(
 				type_,
 				counted,
-			) != 0 -> node(N_FIELD, tok, local_node(tok, holder), counted, 0) else -> method_call(tok, local_node(tok, holder), counted, -1),
+			) != 0 -> node(
+				N_FIELD,
+				tok,
+				local_node(tok, holder),
+				counted,
+				0,
+			) else -> method_call(tok, local_node(tok, holder), counted, -1),
 			0,
 		)
 		n_next.set(item, length)
@@ -1148,6 +1165,7 @@ func bind_item = (int n, int type_, int word) {
 	}
 	n_type.set(name, bare(type_))
 	n_d.set(name, add_bound(n_a.at(name), type_, word))
+	note_variable(n_tok.at(name), n_d.at(name), word)
 }
 
 /** The type two values can both be, or 0. **/
@@ -1391,6 +1409,7 @@ func check_pattern = (int n, int type_) {
 				}
 				return
 			}
+			note_name(n_tok.at(n), n_a.at(n), case_at(inner, found), whole_enum(inner))
 			var field = c_first.at(found)
 			const end = field + c_count.at(found)
 			var i = n_b.at(n)
@@ -1426,6 +1445,9 @@ func check_pattern = (int n, int type_) {
 					return
 				}
 				n_v.set(i, field)
+				if f_decl.at(field) > 0 {
+					note_name(n_tok.at(i), n_a.at(i), fd_at.at(f_decl.at(field)), f_type.at(field))
+				}
 				if n_b.at(i) >= 0 {
 					check_inner_pattern(n_b.at(i), field_type(field))
 				} else {
@@ -1439,6 +1461,7 @@ func check_pattern = (int n, int type_) {
 						),
 					)
 					l_from.set(n_d.at(i), match_root)
+					note_variable(n_tok.at(i), n_d.at(i), K_const)
 				}
 			}
 		}
@@ -1463,6 +1486,7 @@ func check_inner_pattern = (int n, int type_) {
 				),
 			)
 			l_from.set(n_d.at(n), match_root)
+			note_variable(n_tok.at(value), n_d.at(n), K_const)
 			return
 		}
 	}
@@ -1981,9 +2005,9 @@ func check_interpolation = (int n, out int) {
 		}
 		if type_ != TY_STRING && type_ != TY_TEXT && type_ != TY_INT && type_ != 0 && type_ != TY_CHAR {
 			if is_whole(type_) && type_ != TY_UINT || (ty_kind.at(type_) == TK_ENUM && is_scalar(type_) && find_method(
-				type_,
-				K_to_string,
-			) == 0) {
+					type_,
+					K_to_string,
+				) == 0) {
 				const shown = node(N_CAST, n_tok.at(i), value, 0, TY_INT)
 				value = check(shown, 0)
 			} else {
@@ -2313,11 +2337,13 @@ func check_name = (int n, int want, out int) {
 		if local >= 0 && l_known.at(local) != 0 {
 			n_x.set(n, R_CONST)
 			n_v.set(n, l_value.at(local))
+			note_name(n_tok.at(n), name, variable_at(local), l_type.at(local))
 			return set_type(n, l_type.at(local))
 		}
 		if local >= 0 {
 			n_x.set(n, R_LOCAL)
 			n_d.set(n, local)
+			note_name(n_tok.at(n), name, variable_at(local), l_type.at(local))
 			if l_depth.at(local) != depth {
 				note_capture(local)
 			}
@@ -2355,9 +2381,12 @@ func check_name = (int n, int want, out int) {
 		return n
 	}
 	note_access(n_tok.at(n), cx_file.at(cx), decl)
+	note_name(n_tok.at(n), name, d_at.at(decl), 0)
 	match d_kind.at(decl) {
 		case D_GLOBAL {
-			return check_global(n, decl)
+			const made = check_global(n, decl)
+			note_type(n_tok.at(n), name, g_type.at(decl))
+			return made
 		}
 		case D_FUNC {
 			n_x.set(n, R_FUNC)
@@ -2383,6 +2412,7 @@ func check_name = (int n, int want, out int) {
 				)
 			}
 			check_bounds(n_tok.at(n), decl, list)
+			note_type(n_tok.at(n), name, declared_type(decl, list))
 			return set_type(n, declared_type(decl, list))
 		}
 	}
@@ -2395,10 +2425,10 @@ func overload_for = (int decl, int want, out int) {
 	var one = decl
 	while one != 0 && want != 0 && d_next.at(decl) != 0; one = d_next.at(one) {
 		if d_kind.at(one) == D_FUNC && d_param_count.at(one) == 0 && func_type(inst_of(
-			one,
-			0,
-			0,
-		)) == want {
+				one,
+				0,
+				0,
+			)) == want {
 			return one
 		}
 	}
@@ -2525,11 +2555,11 @@ func check_global = (int n, int decl, out int) {
 
 /** The type of a value that starts at a token, in the context in use. **/
 pub func type_of_value = (int tok, out int) {
-	const kind = kind_of(tok)
-	const next = tok + 1
 	if tok < 0 {
 		return TY_NONE
 	}
+	const kind = kind_of(tok)
+	const next = tok + 1
 	const ends = begins(next) || kind_of(next) == T_COMMA || kind_of(next) == T_RPAREN || kind_of(next) == T_RBRACE
 	if ends {
 		switch {
@@ -2577,6 +2607,7 @@ func check_dot_case = (int n, int want, out int) {
 
 /** A case without fields. **/
 func make_case = (int n, int type_, int found, out int) {
+	note_name(n_tok.at(n), c_name.at(found), case_at(type_, found), whole_enum(type_))
 	if c_count.at(found) > 0 {
 		error_node(n, "This case has fields: give them in '( )'")
 	}
@@ -2646,6 +2677,7 @@ func check_field = (int n, int want, out int) {
 				n_x.set(n, R_FUNC)
 				n_d.set(n, inst)
 				n_c.set(n, -1)
+				note_name(n_tok.at(n), name, d_at.at(own), made)
 				return set_type(n, made)
 			}
 		}
@@ -2682,6 +2714,12 @@ func check_field = (int n, int want, out int) {
 	}
 	n_d.set(n, field)
 	const has = f_type.at(field)
+	note_name(
+		n_tok.at(n),
+		name,
+		if f_decl.at(field) > 0 -> fd_at.at(f_decl.at(field)) else -> 0,
+		has,
+	)
 	if ty_kind.at(has) == TK_PTR && f_decl.at(field) > 0 && (fd_flags.at(f_decl.at(field)) & DF_REF) != 0 {
 		// A `ref` field is what it points at.
 		n_type.set(n, has)
@@ -3068,7 +3106,7 @@ func check_is_kept = (int n) {
 	while n_kind.at(i) == N_FIELD || n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN {
 		i = n_a.at(i)
 	}
-	if n_kind.at(i) == N_NAME || ty_kind.at(not_null(n_type.at(i))) == TK_PTR || is_place(i) {
+	if n_kind.at(i) == N_NAME || ty_kind.at(not_null(n_type.at(i))) == TK_PTR || (n_kind.at(i) != N_MV && is_place(i)) {
 		return
 	}
 	error_node(
@@ -3200,9 +3238,9 @@ func change_fault = (int n, out string) {
 		return "'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}"
 	}
 	if (flags & LF_REST) != 0 && is_array(l_type.at(local)) && is_trait(arg_of(
-		l_type.at(local),
-		0,
-	)) {
+			l_type.at(local),
+			0,
+		)) {
 		return "What '\{name}' has are copies of what was given, so changing one here is lost: take a 'ref' parameter instead"
 	}
 	if (flags & LF_PARAM) != 0 && (flags & (LF_REF | LF_TAKEN | LF_REST)) == 0 {
@@ -3349,15 +3387,15 @@ func check_binary = (int n, int want, out int) {
 			const signs_differ = compares && !is_float(a) && !is_float(b)
 			switch {
 				case is_loose(right) && !is_float(b) && (is_float(a) || fits_value(
-					n_v.at(right),
-					a,
-				)) && a != TY_CHAR {
+						n_v.at(right),
+						a,
+					)) && a != TY_CHAR {
 					right = coerce(right, a)
 				}
 				case is_loose(left) && !is_float(a) && (is_float(b) || fits_value(
-					n_v.at(left),
-					b,
-				)) && b != TY_CHAR {
+						n_v.at(left),
+						b,
+					)) && b != TY_CHAR {
 					left = coerce(left, b)
 				}
 				case fits_type(a, b) {
@@ -3454,6 +3492,10 @@ func check_operator = (int n, int op, out int) {
 	}
 	const name = op_method(op)
 	if name == 0 || find_method(a, name) == 0 {
+		if n_type.at(right) == TY_NONE && error_count > 0 {
+			// (What is on the right is what is wrong.)
+			return n
+		}
 		error_node(n, "\{type_text(a)} has no such operator")
 		return n
 	}
@@ -3578,6 +3620,7 @@ func check_lambda = (int n, int wanted, out int) {
 				LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0))),
 			),
 		)
+		note_variable(last_name(n_tok.at(i)), n_d.at(i), 0)
 		func_stack.push(type_)
 		func_stack.push(how)
 		at += 2
