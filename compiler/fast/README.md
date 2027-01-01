@@ -189,6 +189,7 @@ It needs the port first (`compiler/tools/dev/build.sh`).
 - `gui.mjs [--c] [--release] [--audit] [filter]`: the tests of the controls, without showing windows in the Dock.
   `reach.py FUNCTION GLOBAL`: how a function of the compiler comes to change a global
 - `bench.sh try`, `speed.sh`, `js_bench.sh`: output and speed of the programs in `bench/`
+- `fences.mjs [-v] [file…]`: does every example in `docs/` do what the text says? With `-v`: the error it names, next to the real one
 - `quick.sh`: build the compiler with the last one that worked (`build/nomenf.ok`), in a second
 - `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
 - `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see

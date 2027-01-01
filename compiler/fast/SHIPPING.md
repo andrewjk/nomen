@@ -53,10 +53,12 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 
 ### 4. The documents
 
-- [ ] The 19 examples: change the example, or the compiler
-- [ ] `SPEC.md`, `docs/MEMORY.md`, `docs/CLI.md`, `README.md` and `NOMEN_AGENTS.md` say what this compiler does. Kept as new
-      text beside the old until the switch, as the current tests read those files
-- [ ] The list of breaking changes, each with what to write instead
+- [x] The examples: every one in the documents is checked by `dev/fences.mjs`, and does what the text says
+- [x] `SPEC.md`, `MEMORY.md`, `CLI.md`, `README.md` and `NOMEN_AGENTS.md` say what this compiler does. They are in `docs/` here
+      until the switch, as the current tests read the old ones. A change to the old ones on `main` has to be made here too
+      (the copies are from `95cb552c5`)
+- [x] The list of breaking changes, each with what to write instead (`docs/UPGRADING.md`)
+- [ ] The README's benchmark figures, measured again just before the release
 
 ### 5. The editor and the site
 

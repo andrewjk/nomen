@@ -145,7 +145,7 @@ changed back on its own; the ones that need a decision come first.
 - Methods on a generic enum, a nullable enum with data, and `ref` to what a `Box` holds are accepted.
 - A closure inside another can use what the outer one only borrowed.
 - A struct with arrays of arrays of lists or structs has a `copy()`.
-- A nested function may use the variables around it.
+- A nested function may use a `const` around it that is a known number.
 - An `out view` may come from a plain parameter. The result then borrows from that argument.
 - A nullable string or array read from something that then changes is a copy, not an error.
 - Text given to a task is copied, so it doesn't have to outlive the `async` block.
@@ -213,7 +213,7 @@ source, so:
 - `docs --in` a path that isn't there is an error. The handle types made for `#handle` aren't listed.
 - `check --fix` makes the changes that move something last. One is undone if it leads to an error about the name it moves.
   "Insert 'mv'" and "Leave out the 'mv'" are offered for calls too.
-- `--trace`, `--fast-math`, `--audit` with `--arch js` and other platforms are refused.
+- `--audit` with `--arch js`, and platforms other than `macos` and `linux`, are refused.
 
 - `test --arch c` and `test --arch js` run the tests that way. A test whose program ends before the test does has failed.
 - The tests in a folder of a package without a `src` beside it are about the package itself: they don't get `../src`.
@@ -234,7 +234,7 @@ source, so:
 
 ## Not there yet
 
-- C code in a program (`#raw("c")`), and anything but macOS and Linux on arm64.
+- C code in a program (`#raw("c")`), and anything but macOS and Linux.
 - Source maps for JavaScript. The playground on the site uses the current compiler.
 - A function that runs once, with a long loop in it, is only optimised by Node with `node --no-liftoff`.
 - The errors have the codes of the current compiler where there is one. The 41 others are in `new_codes.txt`, and have no
