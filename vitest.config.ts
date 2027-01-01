@@ -12,6 +12,8 @@ export default defineConfig({
 			"./test/out/**",
 			// The Nomen port's build folder, which can hold copies of the source.
 			"./compiler/build/**",
+			// The same of the fast compiler, and its own tests, made into JavaScript.
+			"./compiler/fast/**",
 			"**/.claude/**",
 		],
 		// Build the single precompiled system.o once before all tests; every
