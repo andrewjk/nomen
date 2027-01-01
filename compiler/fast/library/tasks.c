@@ -566,7 +566,8 @@ void __nomen_pool_shutdown(void) {
 	pthread_cond_broadcast(&__nomen_pool_cv);
 	pthread_mutex_unlock(&__nomen_pool_mu);
 	for (int i = 0; i < __nomen_pool_nworkers; i++) {
-		pthread_join(__nomen_pool_workers[i], NULL);
+		// (A worker may be what ends the process, as for a deadlock. musl has one that joins itself wait for ever.)
+		if (!pthread_equal(__nomen_pool_workers[i], pthread_self())) pthread_join(__nomen_pool_workers[i], NULL);
 	}
 	free(__nomen_pool_workers);
 	__nomen_pool_workers = NULL;
