@@ -1135,3 +1135,61 @@ pub func main = () {
 	for i of 0..a.length { a.set(i, a.at(i) + "!") }
 	Console.write(a.at(1))
 }
+== q_v57n1: 3 2
+pub func main = () {
+	var t = [[[1, 2], [3]], [[4]]]
+	t.set(1, [[5, 6, 7], [8]])
+	t.at(0).set(1, [9, 9])
+	Console.write("\{t.at(1).at(0).length} \{t.at(0).at(1).length}")
+}
+== q_v57n8: 2
+pub func main = () {
+	var g = [[1, 2], [3]]
+	g.set(1, [5, 6, 7])
+	g.set(1, g.at(0))
+	Console.write("\{g.at(1).at(1)}")
+}
+== q_v58m7: ab5ab!wxy13
+func f = ([int, string] p) { var [n, s] = p  n = 5 Console.write("\{s}\{n}") }
+pub func main = () {
+	var p = [1, "a" + "b"]
+	f(p)
+	var [k, t] = mv p
+	t = t + "!"
+	var [j, u] = [3, "x" + "y"]
+	u = "w" + u
+	Console.write("\{t}\{u}\{k}\{j}")
+}
+== q_v59o3: b
+pub func main = () {
+	const w = [["a", "b"], ["c"]]
+	var r = [["a", "b"], ["c"]]
+	r.set(0, ["q"])
+	Console.write(w.at(0).at(1))
+}
+== q_v59o4: bb
+pub func main = () {
+	const w = [["a", "b"], ["c"]]
+	var r = [["a", "b"], ["c"]]
+	r.set(1, ["q"])
+	Console.write(w.at(0).at(1) + r.at(0).at(1))
+}
+== q_v59o9: 2
+func f = (int[][] w, ref int[][] r: w.length > 0 && r.length > 0) {
+	if w.at(0).length > 1 { r.set(0, [1]) Console.write("\{w.at(0).at(1)}") }
+}
+pub func main = () {
+	var t = [[1, 2], [2, 3]]
+	f([[1, 2]], ref t)
+}
+== q_v60a1: x3failed
+error Bad { case no }
+mv struct Out { var int code mv string text }
+func get = (string arg, int n, out Out ! Bad) { if n < 0 { return .no } return Out(n, "\{arg}\{n}") }
+func matched = (string arg, int n, out Out) {
+	return match async { let Thread(get(arg, n)).start() } {
+		case .ok(v) -> v
+		case .fail(_) -> Out(0, "failed")
+	}
+}
+pub func main = () { Console.write(matched("x", 3).text + matched("x", -3).text) }

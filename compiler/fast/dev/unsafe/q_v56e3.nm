@@ -1,0 +1,6 @@
+import System
+func give = (string s, out string) { var [n, t] = [1, s] return t }
+pub func main = () {
+	const a = "a" + "b"
+	Console.write(give(a) + a)
+}

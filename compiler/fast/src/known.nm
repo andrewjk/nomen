@@ -650,7 +650,7 @@ pub func part_place = (int parent, int name, int type_, out int) {
 	pl_next.set(made, pl_child.at(parent))
 	pl_child.set(parent, made)
 	if name < 0 {
-		pl_shared.set(made, if is_kept_aside(parent) -> 0 else -> 1)
+		pl_shared.set(made, if is_kept_aside(parent) || is_settled(parent, type_) -> 0 else -> 1)
 		set_item_dims(made, parent)
 	}
 	const owner = not_null(pl_type.at(parent))
@@ -681,6 +681,25 @@ func is_kept_aside = (int place, out bool) {
 		i = pl_parent.at(i)
 	}
 	return pl_type.at(i) == TY_VOID
+}
+
+/** Whether an element is in an array (of arrays) that is a const of its own: nothing can change it. **/
+func is_settled = (int parent, int type_, out bool) {
+	if !is_array(type_) && !is_counted(type_) && type_ != TY_STRING {
+		return false
+	}
+	var i = parent
+	while is_array(pl_type.at(i)) && pl_parent.at(i) != 0 {
+		i = pl_parent.at(i)
+	}
+	const owner = pl_owner.at(i)
+	if !is_array(pl_type.at(i)) || pl_shared.at(i) != 0 || owner == 0 {
+		return false
+	}
+	if owner < 0 {
+		return (d_flags.at(0 - owner) & DF_CONST) != 0
+	}
+	return l_word.at(owner - 1) == K_const && (l_flags.at(owner - 1) & LF_CONST) != 0 && (l_flags.at(owner - 1) & (LF_PARAM | LF_LENT)) == 0
 }
 
 pub func set_dims = (int place, int at, int context) {

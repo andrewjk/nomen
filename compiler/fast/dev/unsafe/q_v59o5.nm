@@ -1,0 +1,8 @@
+import System
+func pick = (out int) => 1
+pub func main = () {
+	var t = [["a", "b"], ["c", "d"]]
+	const i = pick()
+	if i >= 0 && i < 2 { t.set(i, ["q"]) }
+	Console.write(t.at(1).at(1))
+}

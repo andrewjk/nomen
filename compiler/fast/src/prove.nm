@@ -1914,6 +1914,7 @@ func change_given = (int n, int inst, int i, int first) {
 	const name = if inst == 0 -> 0 else -> p_name.at(params + i)
 	const type_ = not_null(pl_type.at(place))
 	const from = kept_place.length
+	keep_other_rows(place)
 	if fields != 0 {
 		// (What doesn't own anything may change without being in the set.)
 		var part = pl_child.at(place)
@@ -1955,6 +1956,34 @@ func change_given = (int n, int inst, int i, int first) {
 	}
 	forget_value(place)
 	put_back(from)
+}
+
+/** What is known of `t.at(1)` stays when it is `t.at(0)` that changes. **/
+func keep_other_rows = (int place) {
+	var i = place
+	while pl_parent.at(i) != 0; i = pl_parent.at(i) {
+		if pl_name.at(i) >= 0 || FIRST_ITEM - pl_name.at(i) >= CERTAIN_ITEMS || !is_array(pl_type.at(i)) || !is_array(pl_type.at(pl_parent.at(i))) {
+			continue
+		}
+		var other = pl_child.at(pl_parent.at(i))
+		while other != 0; other = pl_next.at(other) {
+			if other != i {
+				keep_lengths(other)
+			}
+		}
+	}
+}
+
+func keep_lengths = (int place) {
+	if pl_name.at(place) >= 0 || FIRST_ITEM - pl_name.at(place) >= CERTAIN_ITEMS || !is_array(pl_type.at(place)) {
+		return
+	}
+	kept_place.push(part_place(place, K_length, TY_INT))
+	kept_sum.push(read_number(kept_place.top()))
+	var part = pl_child.at(place)
+	while part != 0; part = pl_next.at(part) {
+		keep_lengths(part)
+	}
 }
 
 /** Know again the numbers that were kept. **/

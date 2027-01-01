@@ -748,6 +748,16 @@ func check_unpack = (int n) {
 		return
 	}
 	bind_parts(n_a.at(n), type_, K_var)
+	if !is_new(value) && n_kind.at(value) != N_MV {
+		// (Setting such a name would change what the tuple is kept in.)
+		var i = n_a.at(n)
+		while i >= 0; i = n_next.at(i) {
+			if owns(n_type.at(i)) && n_d.at(i) >= 0 {
+				l_word.set(n_d.at(i), K_const)
+				l_flags.set(n_d.at(i), l_flags.at(n_d.at(i)) | LF_CONST)
+			}
+		}
+	}
 }
 
 /** Declare a name for each part of a tuple. **/

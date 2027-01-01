@@ -430,7 +430,7 @@ func is_new = (int n, out bool) {
 				}
 			}
 		}
-		case N_INTERP, N_ARRAY, N_ZEROS, N_MV, N_SWAP, N_BINARY, N_SPREAD {
+		case N_INTERP, N_ARRAY, N_ZEROS, N_MV, N_SWAP, N_BINARY, N_SPREAD, N_ASYNC {
 			return true
 		}
 		case N_AS {

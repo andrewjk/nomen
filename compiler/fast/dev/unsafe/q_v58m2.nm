@@ -1,0 +1,8 @@
+import System
+pub func main = () {
+	var p = [1, "a" + "b"]
+	var [n, s] = p
+	s = "q" + "r"
+	n = 5
+	Console.write("\{p._0}\{p._1}")
+}
