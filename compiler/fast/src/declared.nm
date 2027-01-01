@@ -99,7 +99,10 @@ func count_types = (int at, out int) {
 func check_type_words = (int decl) {
 	const name = name_text(d_name.at(decl))
 	if MARKERS.contains(" \{name} ") {
-		error_tok(d_tok.at(decl), "'\{name}' is the name of a trait of the library's that the compiler knows: use another")
+		error_tok(
+			d_tok.at(decl),
+			"'\{name}' is the name of a trait of the library's that the compiler knows: use another",
+		)
 	}
 	var i = 0
 	while i < d_trait_count.at(decl); i += 1 {
@@ -112,7 +115,10 @@ func check_type_words = (int decl) {
 		note_access(tok, d_file.at(decl), trait_)
 		const count = count_types(if kind_of(tok + 1) == T_PATH -> tok + 3 else -> tok + 1)
 		if count != d_param_count.at(trait_) {
-			error_tok(tok, "'\{name_text(d_name.at(trait_))}' takes \{d_param_count.at(trait_)} type arguments, not \{count}")
+			error_tok(
+				tok,
+				"'\{name_text(d_name.at(trait_))}' takes \{d_param_count.at(trait_)} type arguments, not \{count}",
+			)
 		}
 		var k = 0
 		while k < i; k += 1 {
@@ -169,7 +175,10 @@ func check_func_words = (int decl) {
 		const word = if kind_of(i) == T_NAME -> value_of(i) else -> 0
 		const is_self = (word == K_var || word == K_ref || word == K_mv) && kind_of(i + 1) == T_NAME && value_of(i + 1) == K_self
 		if is_self && word == K_var {
-			error_tok(i, "'self' can't be 'var': use 'ref self' to change it, or 'mv self' to take it")
+			error_tok(
+				i,
+				"'self' can't be 'var': use 'ref self' to change it, or 'mv self' to take it",
+			)
 		}
 		if is_self && word == K_mv && parent != 0 && d_kind.at(parent) == D_TRAIT {
 			error_tok(i, "A trait's function can't take 'mv self'")
@@ -199,7 +208,11 @@ func check_func_words = (int decl) {
 	}
 	var other = d_next.at(decl)
 	while other != 0; other = d_next.at(other) {
-		if d_param_count.at(other) == 0 && (d_flags.at(other) & DF_LIBRARY) == 0 && is_same_signature(decl, other, parent) {
+		if d_param_count.at(other) == 0 && (d_flags.at(other) & DF_LIBRARY) == 0 && is_same_signature(
+			decl,
+			other,
+			parent,
+		) {
 			error_tok(d_tok.at(other), "'\{name}' is declared twice with these parameters")
 		}
 	}
@@ -258,7 +271,10 @@ func check_named_fields = (int open_, int parent) {
 		var k = 0
 		while k < d_count.at(parent) && fd_name.at(d_first.at(parent) + k) != value_of(i); k += 1 {}
 		if k == d_count.at(parent) {
-			error_tok(i, "'\{name_text(d_name.at(parent))}' has no field '\{name_text(value_of(i))}'")
+			error_tok(
+				i,
+				"'\{name_text(d_name.at(parent))}' has no field '\{name_text(value_of(i))}'",
+			)
 		}
 	}
 }
@@ -269,10 +285,16 @@ pub func check_param_defaults = (int inst) {
 	while i < fi_count.at(inst); i += 1 {
 		const at = fi_params.at(inst) + i
 		if p_how.at(at) == BY_MOVE && p_type.at(at) > 0 && !owns(p_type.at(at)) && !is_moved_only(p_type.at(at)) && !is_trait(not_null(p_type.at(at))) && fi_decl.at(inst) != 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) == 0 && d_trait_count.at(d_parent.at(fi_decl.at(inst))) == 0 && fi_list.at(inst) == 0 && fi_owner.at(inst) >= 0 && (fi_owner.at(inst) == 0 || ty_b.at(fi_owner.at(inst)) == 0) {
-			error_tok(d_tok.at(fi_decl.at(inst)), "'\{name_text(p_name.at(at))}' is a \{type_text(p_type.at(at))}, which is copied: leave out the 'mv'")
+			error_tok(
+				d_tok.at(fi_decl.at(inst)),
+				"'\{name_text(p_name.at(at))}' is a \{type_text(p_type.at(at))}, which is copied: leave out the 'mv'",
+			)
 		}
 		if p_value.at(at) >= 0 && p_type.at(at) > 0 {
-			var _ = check_as(default_node(p_value.at(at), fi_cx.at(inst), p_type.at(at)), p_type.at(at))
+			var _ = check_as(
+				default_node(p_value.at(at), fi_cx.at(inst), p_type.at(at)),
+				p_type.at(at),
+			)
 		}
 	}
 }

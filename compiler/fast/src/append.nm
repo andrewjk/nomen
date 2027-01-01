@@ -21,7 +21,10 @@ func reads_only = (int n, int builder, out bool) {
 		case N_NAME -> n_a.at(n) != builder
 		case N_INT, N_FLOAT, N_CHAR -> true
 		case N_FIELD -> first_name(n) >= 0 && first_name(n) != builder
-		case N_BINARY -> n_x.at(n) != T_ANDS && n_x.at(n) != T_ORS && reads_only(n_a.at(n), builder) && reads_only(n_b.at(n), builder)
+		case N_BINARY -> n_x.at(n) != T_ANDS && n_x.at(n) != T_ORS && reads_only(
+			n_a.at(n),
+			builder,
+		) && reads_only(n_b.at(n), builder)
 		case _ -> false
 	}
 }
@@ -54,9 +57,17 @@ func append_part = (int object, int value, int spec, out int) {
 		append_to = object
 		const done = format_call(shown, spec)
 		append_to = -1
-		return if n_type.at(done) == TY_VOID -> done else -> append_call(object, "append_string_view", done)
+		return if n_type.at(done) == TY_VOID -> done else -> append_call(
+			object,
+			"append_string_view",
+			done,
+		)
 	}
-	return append_call(object, if is_text -> "append_string_view" else -> (if type_ == TY_FLOAT -> "append_float" else -> (if type_ == TY_CHAR -> "append_char" else -> "append_int")), shown)
+	return append_call(
+		object,
+		if is_text -> "append_string_view" else -> (if type_ == TY_FLOAT -> "append_float" else -> (if type_ == TY_CHAR -> "append_char" else -> "append_int")),
+		shown,
+	)
 }
 
 /** Make a block of a call of `append` that is given parts, if they can go in one by one. **/

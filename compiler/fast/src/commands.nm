@@ -24,7 +24,10 @@ var own_path = ""
 
 const COMMANDS = "run build check debug format docs test test-one init install update lib-path lsp help --help -h"
 
-pub func is_command = (string word, out bool) => " \{COMMANDS} ".contains(" \{word} ") || (word.starts_with("-") && word.length > 1)
+pub func is_command = (
+	string word,
+	out bool
+) => " \{COMMANDS} ".contains(" \{word} ") || (word.starts_with("-") && word.length > 1)
 
 func print_help = () {
 	Console.write_line("Usage:
@@ -53,7 +56,7 @@ func print_help = () {
 "  --debug, -g            Debug information (default: on, but not with --release or for test; --no-debug turns it off)
 "  --check                For format: list the files that would change
 "  --json                 For check: print what was found as JSON. For docs: write docs/api.json too
-"  -h, --help             Show this help")
+	"  -h, --help             Show this help")
 }
 
 func stop_with = (string message) {
@@ -275,7 +278,11 @@ func input_file = (string given, out string) {
 		return given.copy()
 	}
 	var tree = JsonTree()
-	const entry = json_text(tree, read_json("\{bare_folder(given)}/package.jsonc", ref tree), "entry")
+	const entry = json_text(
+		tree,
+		read_json("\{bare_folder(given)}/package.jsonc", ref tree),
+		"entry",
+	)
 	if entry != "" {
 		return Path.normalize("\{bare_folder(given)}/\{entry}")
 	}

@@ -171,7 +171,14 @@ func walk_tokens = (int from, int end, int decl, int what, int field, int had, o
 	while i < end && state == ST_UNSET {
 		const kind = kind_of(i)
 		if kind == T_LBRACE {
-			const inner = if head == K_match || head == K_switch -> walk_arms(i, decl, what, field, state, head == K_switch) else -> walk_tokens(i + 1, value_of(i), decl, what, field, state)
+			const inner = if head == K_match || head == K_switch -> walk_arms(
+				i,
+				decl,
+				what,
+				field,
+				state,
+				head == K_switch,
+			) else -> walk_tokens(i + 1, value_of(i), decl, what, field, state)
 			i = value_of(i) + 1
 			switch {
 				case head == K_if {
@@ -226,7 +233,14 @@ func walk_tokens = (int from, int end, int decl, int what, int field, int had, o
 						reads_early = true
 						return ST_SET
 					}
-					const inner = walk_tokens(i + 4, statement_end(i, end), decl, what, field, state)
+					const inner = walk_tokens(
+						i + 4,
+						statement_end(i, end),
+						decl,
+						what,
+						field,
+						state,
+					)
 					return if inner == ST_ENDS -> ST_ENDS else -> ST_SET
 				}
 				if kind_of(i + 3) == T_LPAREN {
@@ -261,7 +275,14 @@ func walk_tokens = (int from, int end, int decl, int what, int field, int had, o
 				state = walk_tokens(i + 2, value_of(i + 1), decl, what, field, state)
 				given_tok = was_given
 				if state == ST_UNSET {
-					state = step_into(callee, if callee == 0 || d_kind.at(callee) != D_FUNC -> 0 else -> name_or_none(param_token(callee, place)), field)
+					state = step_into(
+						callee,
+						if callee == 0 || d_kind.at(callee) != D_FUNC -> 0 else -> name_or_none(param_token(
+							callee,
+							place,
+						)),
+						field,
+					)
 				}
 				i = value_of(i + 1) + 1
 				continue
@@ -292,7 +313,14 @@ func go_into = (int decl, int what, int field, out int) {
 	}
 	leaves_unset = false
 	const at = body_start(decl)
-	const state = walk_tokens(if kind_of(at) == T_LBRACE || kind_of(at) == T_FAT -> at + 1 else -> at, body_end(decl), decl, what, field, ST_UNSET)
+	const state = walk_tokens(
+		if kind_of(at) == T_LBRACE || kind_of(at) == T_FAT -> at + 1 else -> at,
+		body_end(decl),
+		decl,
+		what,
+		field,
+		ST_UNSET,
+	)
 	seen_bodies.cut(if seen_bodies.length > 2 -> seen_bodies.length - 2 else -> 0)
 	return switch {
 		case reads_early -> DOES_READ
@@ -311,7 +339,10 @@ pub func does_with = (int decl, int what, int field, out int) {
 
 /** Whether a function takes the lock that `what` (or its field) is: one of its parameters, or a global. **/
 func locks = (int decl, int what, int field, bool is_global, out bool) {
-	if decl == 0 || what == 0 || d_kind.at(decl) != D_FUNC || (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) != 0 || !note_seen(decl, what) {
+	if decl == 0 || what == 0 || d_kind.at(decl) != D_FUNC || (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) != 0 || !note_seen(
+		decl,
+		what,
+	) {
 		return false
 	}
 	const end = body_end(decl)
@@ -320,12 +351,21 @@ func locks = (int decl, int what, int field, bool is_global, out bool) {
 		if kind_of(i) != T_NAME {
 			continue
 		}
-		if value_of(i) == K_with && kind_of(i + 1) == T_LPAREN && argument_of(i + 1, what, field) == 0 {
+		if value_of(i) == K_with && kind_of(i + 1) == T_LPAREN && argument_of(
+			i + 1,
+			what,
+			field,
+		) == 0 {
 			return true
 		}
 		if value_of(i) == what && field != 0 && kind_of(i - 1) != T_DOT && kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME && kind_of(i + 3) == T_LPAREN {
 			const owner = param_owner(decl, what)
-			if owner != 0 && locks(find_in(TYPE_SCOPE + owner, value_of(i + 2)), K_self, field, false) {
+			if owner != 0 && locks(
+				find_in(TYPE_SCOPE + owner, value_of(i + 2)),
+				K_self,
+				field,
+				false,
+			) {
 				return true
 			}
 		}
@@ -381,7 +421,11 @@ func shows = (int decl, int what, int type_, out bool) {
 			if field != 0 && has_view(f_type.at(field)) && kind_of(i + 3) != T_SET {
 				return true
 			}
-			if kind_of(i + 3) == T_LPAREN && field == 0 && shows(find_in(TYPE_SCOPE + ty_a.at(type_), value_of(i + 2)), K_self, type_) {
+			if kind_of(i + 3) == T_LPAREN && field == 0 && shows(
+				find_in(TYPE_SCOPE + ty_a.at(type_), value_of(i + 2)),
+				K_self,
+				type_,
+			) {
 				return true
 			}
 		}

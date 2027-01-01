@@ -76,7 +76,12 @@ pub func read_json = (string path, ref JsonTree tree, out int) {
 	return -1
 }
 
-pub func json_member = (JsonTree tree, int from, string name, out int) => if from >= 0 && tree.get_kind(from) == 5 -> tree.get_member(from, name) else -> -1
+pub func json_member = (
+	JsonTree tree,
+	int from,
+	string name,
+	out int
+) => if from >= 0 && tree.get_kind(from) == 5 -> tree.get_member(from, name) else -> -1
 
 /** A text that is a member, or "". **/
 pub func json_text = (JsonTree tree, int from, string name, out string) {
@@ -85,7 +90,10 @@ pub func json_text = (JsonTree tree, int from, string name, out string) {
 }
 
 /** A folder without the `/` at its end. **/
-func bare_folder = (string folder, out string) => if folder.length > 1 && folder.ends_with("/") -> folder.substring(0, folder.length - 1) else -> folder.copy()
+func bare_folder = (
+	string folder,
+	out string
+) => if folder.length > 1 && folder.ends_with("/") -> folder.substring(0, folder.length - 1) else -> folder.copy()
 
 /** The folder at or above a path that has a package.jsonc, or "". **/
 pub func project_of = (string path, out string) {

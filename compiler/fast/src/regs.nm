@@ -128,7 +128,10 @@ pub func new_reg = (bool is_for_float, out int) {
 	return FIRST_V + v_float.length - 1
 }
 
-pub func is_float_reg = (int reg, out bool) => if reg >= FIRST_V -> v_float.at(reg - FIRST_V) != 0 else -> reg >= F0
+pub func is_float_reg = (
+	int reg,
+	out bool
+) => if reg >= FIRST_V -> v_float.at(reg - FIRST_V) != 0 else -> reg >= F0
 
 // ---- Loops
 
@@ -478,7 +481,10 @@ const CALLER_INTS = 10
 const FIRST_SAVED = 19
 const LAST_SAVED = 28
 
-func is_saved_reg = (int r, out bool) => (r >= FIRST_SAVED && r <= LAST_SAVED) || (r >= F0 + 8 && r < F0 + 16)
+func is_saved_reg = (
+	int r,
+	out bool
+) => (r >= FIRST_SAVED && r <= LAST_SAVED) || (r >= F0 + 8 && r < F0 + 16)
 
 func is_free = (int r, int from, int to, bool crosses, out bool) {
 	if r_until.at(r) > from {
@@ -527,7 +533,10 @@ func assign = (int v, int at) {
 	if hint >= FIRST_V {
 		hint = v_at.at(hint - FIRST_V)
 	}
-	if hint >= 0 && hint != 31 && (hint >= F0) == floats && can_give(hint, floats) && is_free(hint, at, to, crosses) {
+	if hint >= 0 && hint != 31 && (hint >= F0) == floats && can_give(
+		hint,
+		floats,
+	) && is_free(hint, at, to, crosses) {
 		give(v, hint)
 		return
 	}
@@ -679,7 +688,10 @@ func reach_slot = (bool stores, int r, int slot, bool is_pair) {
 }
 
 /** Whether a register is always the same number, which needn't be kept in the frame. **/
-func is_number_reg = (int reg, out bool) => reg >= FIRST_V && v_is_const.at(reg - FIRST_V) != 0 && v_defs.at(reg - FIRST_V) == 1
+func is_number_reg = (
+	int reg,
+	out bool
+) => reg >= FIRST_V && v_is_const.at(reg - FIRST_V) != 0 && v_defs.at(reg - FIRST_V) == 1
 
 /** The register that has `reg` for this instruction. **/
 func take_in = (int reg, int spare, out int) {

@@ -5,7 +5,10 @@ import System
 /** For each type: 1 if it can't hold a task, 2 if it can. **/
 var task_types = Vec()
 
-func is_task = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
+func is_task = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
 
 /** Whether a value of this type is a task, or has one in it. **/
 pub func holds_task = (int type_, out bool) {

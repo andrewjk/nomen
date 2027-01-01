@@ -24,7 +24,10 @@ var rt_bound = Vec()
 
 const RT_HEAD = 32
 
-func rt_word = (int at, out int) => rt_file.at(at) | (rt_file.at(at + 1) << 8) | (rt_file.at(at + 2) << 16) | (rt_file.at(at + 3) << 24)
+func rt_word = (
+	int at,
+	out int
+) => rt_file.at(at) | (rt_file.at(at + 1) << 8) | (rt_file.at(at + 2) << 16) | (rt_file.at(at + 3) << 24)
 
 inline func rt_size = (int which, out int) => rt_word(4 + which * 4)
 
@@ -154,7 +157,10 @@ func add_runtime = () {
 		const place = places + i * 16
 		if rt_word(place + 4) == 1 {
 			const from = rt_code + rt_word(place) / 4
-			code.set(from, (code.at(from) & 0xFC000000) | ((stubs + rt_word(place + 12) * 3 - from) & 0x3FFFFFF))
+			code.set(
+				from,
+				(code.at(from) & 0xFC000000) | ((stubs + rt_word(place + 12) * 3 - from) & 0x3FFFFFF),
+			)
 		}
 	}
 }
@@ -218,7 +224,10 @@ func settle_runtime = (int code_from, int data_from, int zero_from, int bound_fr
 		const word = code.at(from) & 0xFFFFFFFF
 		if kind == 2 {
 			const pages = (to >> 12) - ((code_from + from * 4) >> 12)
-			code.set(from, (word & 0x9F00001F) | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5))
+			code.set(
+				from,
+				(word & 0x9F00001F) | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5),
+			)
 		}
 		if kind == 3 {
 			var shift = 0

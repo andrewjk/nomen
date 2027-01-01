@@ -35,7 +35,12 @@ func stop_packages = (string message) {
 
 func short_commit = (string commit, out string) => commit.substring(0, 12)
 
-func checkout_of = (string root, string name, string commit, out string) => "\{root}/.nomen/packages/\{name}-\{short_commit(commit)}"
+func checkout_of = (
+	string root,
+	string name,
+	string commit,
+	out string
+) => "\{root}/.nomen/packages/\{name}-\{short_commit(commit)}"
 
 func is_identifier = (string name, out bool) {
 	for i of 0..name.length {
@@ -92,7 +97,10 @@ func plain_package_folder = (string folder, out string) {
 	return if made == "." -> "" else -> made
 }
 
-func package_key = (Dependency it, out string) => if it.folder == "" -> plain_url(it.url) else -> "\{plain_url(it.url)}#\{it.folder}"
+func package_key = (
+	Dependency it,
+	out string
+) => if it.folder == "" -> plain_url(it.url) else -> "\{plain_url(it.url)}#\{it.folder}"
 
 func wanted_ref = (Dependency it, out string) => switch {
 	case it.commit != "" -> "commit:\{it.commit}"
@@ -215,7 +223,14 @@ func read_lock = (string root, mv out List<Locked>) {
 		if !is_identifier(tree.get_text(key)) || !is_commit(json_text(tree, at, "commit")) {
 			stop_packages("\{path}: invalid lock file (\"\{tree.get_text(key)}\" has no commit)")
 		}
-		found.push(Locked(tree.get_text(key), json_text(tree, at, "url"), json_text(tree, at, "folder"), json_text(tree, at, "ref"), json_text(tree, at, "branch"), json_text(tree, at, "commit")))
+		found.push(Locked(
+			tree.get_text(key),
+			json_text(tree, at, "url"),
+			json_text(tree, at, "folder"),
+			json_text(tree, at, "ref"),
+			json_text(tree, at, "branch"),
+			json_text(tree, at, "commit"),
+		))
 		key = tree.get_next(key)
 	}
 	return found
@@ -267,7 +282,10 @@ func git = (List<string> args, string url, string folder, bool may_fail, out str
 				return made.stdout.copy()
 			}
 			if !may_fail {
-				stop_packages(git_failure(url, if made.stderr.trim() != "" -> made.stderr else -> made.stdout))
+				stop_packages(git_failure(
+					url,
+					if made.stderr.trim() != "" -> made.stderr else -> made.stdout,
+				))
 			}
 		}
 		case .fail(_) -> stop_packages("git is not installed (or not on PATH); it is needed to fetch dependencies")
@@ -321,7 +339,14 @@ func remote_ref = (string url, string refs, out string?) {
 
 /** What a dependency is now, at its source. **/
 func settle_remote = (Dependency it, mv out Locked) {
-	var made = Locked(it.name.copy(), it.url.copy(), it.folder.copy(), wanted_ref(it), it.branch.copy(), "")
+	var made = Locked(
+		it.name.copy(),
+		it.url.copy(),
+		it.folder.copy(),
+		wanted_ref(it),
+		it.branch.copy(),
+		"",
+	)
 	const refs = switch {
 		// (Of a tag with a note, the one with `^{}` is the commit.)
 		case it.tag != "" -> "refs/tags/\{it.tag}^{} refs/tags/\{it.tag}"
@@ -331,10 +356,10 @@ func settle_remote = (Dependency it, mv out Locked) {
 	const found = remote_ref(it.url, refs) ?? ""
 	if found == "" {
 		stop_packages(switch {
-			case it.tag != "" -> "tag \"\{it.tag}\" not found in \{it.url}"
-			case it.branch != "" -> "branch \"\{it.branch}\" not found in \{it.url}"
-			case _ -> "\{it.url} has neither a \"main\" nor a \"master\" branch — set \"branch\" for dependency \"\{it.name}\""
-		})
+				case it.tag != "" -> "tag \"\{it.tag}\" not found in \{it.url}"
+				case it.branch != "" -> "branch \"\{it.branch}\" not found in \{it.url}"
+				case _ -> "\{it.url} has neither a \"main\" nor a \"master\" branch — set \"branch\" for dependency \"\{it.name}\""
+			})
 	}
 	const gap = found.index_of(" ")
 	made.commit = found.substring(0, gap)
@@ -366,12 +391,22 @@ func fetch_commit = (string root, string name, string url, string wanted, out st
 		args.set_or_panic(3, url.copy())
 		var _ = git(args, url, made, false)
 	}
-	const commit = (git(words_of("rev-parse --verify -q \{wanted}^{commit}"), url, made, true) ?? "").trim()
+	const commit = (git(
+		words_of("rev-parse --verify -q \{wanted}^{commit}"),
+		url,
+		made,
+		true,
+	) ?? "").trim()
 	if commit == "" {
 		var _ = Directory.remove_all(made)
 		stop_packages("commit \{wanted} not found in \{url}")
 	}
-	var _ = git(words_of("-c advice.detachedHead=false checkout -q --detach \{commit}"), url, made, false)
+	var _ = git(
+		words_of("-c advice.detachedHead=false checkout -q --detach \{commit}"),
+		url,
+		made,
+		false,
+	)
 	var _ = Directory.remove_all("\{made}/.git")
 	const to = checkout_of(root, name, commit)
 	if Directory.exists(to) {
@@ -518,7 +553,10 @@ func install_packages = (string root, out bool) {
 
 func is_checkout_name = (string name, out bool) {
 	const at = name.last_index_of("-")
-	return at > 0 && name.length == at + 13 && is_commit(name.substring(at + 1, name.length)) && is_identifier(name.substring(0, at))
+	return at > 0 && name.length == at + 13 && is_commit(name.substring(
+		at + 1,
+		name.length,
+	)) && is_identifier(name.substring(0, at))
 }
 
 pub func install_command = (bool is_update) {
@@ -544,7 +582,11 @@ pub func ready_packages = (string root, out bool) {
 	}
 	was_ready = true
 	var tree = JsonTree()
-	if File.exists("\{root}/\{LOCK_FILE}") || json_member(tree, read_json("\{root}/package.jsonc", ref tree), "dependencies") >= 0 {
+	if File.exists("\{root}/\{LOCK_FILE}") || json_member(
+		tree,
+		read_json("\{root}/package.jsonc", ref tree),
+		"dependencies",
+	) >= 0 {
 		var _ = install_packages(root)
 	}
 	return true

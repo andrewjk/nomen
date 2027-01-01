@@ -152,7 +152,10 @@ func mark_before = (Vec from, int first, int lines_, int at, out int) {
 var called_from = 0
 
 /** Where to say that something went wrong: where the program called the library, if it did. **/
-func own_token = (int tok, out int) => if called_from > 0 && is_library_ns(file_ns.at(file_of(start_of(tok)))) -> called_from else -> tok
+func own_token = (
+	int tok,
+	out int
+) => if called_from > 0 && is_library_ns(file_ns.at(file_of(start_of(tok)))) -> called_from else -> tok
 
 /** Keep the registers of variables until the end of their blocks. **/
 func keep_shown = () {
@@ -342,7 +345,10 @@ func line_of_token = (int tok, int file, out int) {
 	return k - first + 1
 }
 
-func end_of_file = (int file, out int) => if file + 1 < file_starts.length -> file_starts.at(file + 1) else -> text.length
+func end_of_file = (
+	int file,
+	out int
+) => if file + 1 < file_starts.length -> file_starts.at(file + 1) else -> text.length
 
 // ---- Types
 
@@ -497,7 +503,11 @@ func info_enum = (int type_, string name) {
 		var k = 0
 		while k < c_count.at(i); k += 1 {
 			const field = c_first.at(i) + k
-			info_field(if f_name.at(field) > 0 -> name_text(f_name.at(field)).copy() else -> "_\{k}", f_type.at(field), f_offset.at(field))
+			info_field(
+				if f_name.at(field) > 0 -> name_text(f_name.at(field)).copy() else -> "_\{k}",
+				f_type.at(field),
+				f_offset.at(field),
+			)
 		}
 		info.push(0)
 	}
@@ -537,7 +547,11 @@ func info_write_type = (int type_) {
 		}
 		case is_float(type_) || is_whole(type_) {
 			// (Debuggers go by the size and give it C's name, so this has its own on top.)
-			info_base(name, if is_float(type_) -> 4 else -> if is_signed(type_) -> 5 else -> 7, size_of(type_))
+			info_base(
+				name,
+				if is_float(type_) -> 4 else -> if is_signed(type_) -> 5 else -> 7,
+				size_of(type_),
+			)
 			const under = ty_shown.at(type_)
 			ty_shown.set(type_, info.length)
 			uleb(ref info, A_NAME)
@@ -587,8 +601,15 @@ func info_write_type = (int type_) {
 			while i < end; i += 1 {
 				if f_type.at(i) > 0 && size_of(f_type.at(i)) > 0 {
 					// (A buffer has an address, and this says of what.)
-					const is_items = kind == TK_STRUCT && f_name.at(i) == name_of("data") && is_struct_of(type_, name_of("Buffer"))
-					info_field(name_text(f_name.at(i)), if is_items -> type_of(TK_PTR, arg_of(type_, 0), 0) else -> f_type.at(i), f_offset.at(i))
+					const is_items = kind == TK_STRUCT && f_name.at(i) == name_of("data") && is_struct_of(
+						type_,
+						name_of("Buffer"),
+					)
+					info_field(
+						name_text(f_name.at(i)),
+						if is_items -> type_of(TK_PTR, arg_of(type_, 0), 0) else -> f_type.at(i),
+						f_offset.at(i),
+					)
 				}
 			}
 			info.push(0)

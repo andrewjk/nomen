@@ -65,7 +65,11 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			// (Tasks share an Atomic, so what has one as a part needn't be there to change.)
 			if ty_kind.at(fi_result.at(inst)) != TK_PTR && !(n_kind.at(object) == N_FIELD && is_shared(n_type.at(object))) {
 				check_can_change(object)
-				mark_change(object, false, n_kind.at(object) == N_NAME && p_fields.at(fi_params.at(inst)) != 0 && value_of(p_fields.at(fi_params.at(inst))) == p_fields.at(fi_params.at(inst)) + 1)
+				mark_change(
+					object,
+					false,
+					n_kind.at(object) == N_NAME && p_fields.at(fi_params.at(inst)) != 0 && value_of(p_fields.at(fi_params.at(inst))) == p_fields.at(fi_params.at(inst)) + 1,
+				)
 			}
 		}
 		at = 1
@@ -101,9 +105,15 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 				}
 			}
 			if next < 0 {
-				const only = if is_checked -> n_a.at(arg) else -> check(n_a.at(arg), arg_of(type_, 0))
+				const only = if is_checked -> n_a.at(arg) else -> check(
+					n_a.at(arg),
+					arg_of(type_, 0),
+				)
 				n_a.set(arg, only)
-				if n_type.at(only) == type_ || (ty_kind.at(n_type.at(only)) == TK_VIEW && ty_a.at(n_type.at(only)) == arg_of(type_, 0)) {
+				if n_type.at(only) == type_ || (ty_kind.at(n_type.at(only)) == TK_VIEW && ty_a.at(n_type.at(only)) == arg_of(
+					type_,
+					0,
+				)) {
 					bound.set(base + place, coerce(only, type_))
 					break
 				}
@@ -132,14 +142,23 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			n_type.set(moved, n_type.at(value))
 			value = moved
 		}
-		if value >= 0 && n_kind.at(value) == N_LAMBDA && calls_only(fi_decl.at(inst), p_name.at(from + place)) {
+		if value >= 0 && n_kind.at(value) == N_LAMBDA && calls_only(
+			fi_decl.at(inst),
+			p_name.at(from + place),
+		) {
 			note_only_called(value)
 		}
 		if n_c.at(arg) == BY_REF && p_how.at(from + place) != BY_REF && !is_trusted() {
-			error_tok(n_tok.at(arg), "'\{name_text(p_name.at(from + place))}' isn't changed there: leave out the 'ref'")
+			error_tok(
+				n_tok.at(arg),
+				"'\{name_text(p_name.at(from + place))}' isn't changed there: leave out the 'ref'",
+			)
 		}
 		if n_c.at(arg) == BY_MOVE && p_how.at(from + place) == BY_LOAN && !is_trusted() && cx_func_list.at(cx) == 0 && cx_list.at(cx) == 0 {
-			error_tok(n_tok.at(arg), "'\{name_text(p_name.at(from + place))}' only borrows what it is given: leave out the 'mv'")
+			error_tok(
+				n_tok.at(arg),
+				"'\{name_text(p_name.at(from + place))}' only borrows what it is given: leave out the 'mv'",
+			)
 		}
 		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
 			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
@@ -147,7 +166,10 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			mark_change(value, false, false)
 			check_not_part(value)
 			if !is_trusted() && (n_kind.at(value) == N_INT || n_kind.at(value) == N_FLOAT || n_kind.at(value) == N_BOOL || n_kind.at(value) == N_STR) {
-				error_node(n_a.at(arg), "This is a const: it can't be changed, so it can't be given with 'ref'")
+				error_node(
+					n_a.at(arg),
+					"This is a const: it can't be changed, so it can't be given with 'ref'",
+				)
 			}
 		}
 		if type_ == TY_STRING && value >= 0 && n_type.at(value) == TY_TEXT {
@@ -155,14 +177,23 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		}
 		if value >= 0 && n_type.at(value) != 0 && !is_checked && !is_trusted() && (n_kind.at(value) == N_NAME || n_kind.at(value) == N_FIELD) {
 			if p_how.at(from + place) == BY_REF && n_c.at(arg) != BY_REF {
-				error_node(value, "'\{name_text(p_name.at(from + place))}' can be changed there: say 'ref'")
+				error_node(
+					value,
+					"'\{name_text(p_name.at(from + place))}' can be changed there: say 'ref'",
+				)
 			}
 			if p_how.at(from + place) == BY_MOVE && must_say_move(value) {
-				error_node(value, "'\{name_text(p_name.at(from + place))}' takes what it is given: say 'mv', or use '.copy()'")
+				error_node(
+					value,
+					"'\{name_text(p_name.at(from + place))}' takes what it is given: say 'mv', or use '.copy()'",
+				)
 			}
 		}
 		if value >= 0 && n_kind.at(value) == N_SWAP && n_c.at(arg) != BY_MOVE && !is_trusted() {
-			error_node(value, "'swap' goes with 'mv': 'mv a swap b' takes 'a' away and leaves 'b' there")
+			error_node(
+				value,
+				"'swap' goes with 'mv': 'mv a swap b' takes 'a' away and leaves 'b' there",
+			)
 		}
 		bound.set(base + place, coerce_given(value, type_))
 		if name == 0 {
@@ -285,7 +316,10 @@ func match_score = (int inst, int first, bool has_object, out int) {
 
 /** Whether the code being checked is for more than one type: then it can't say `mv` just for some. **/
 /** Whether a name or field that is given to something that takes it needs a 'mv'. **/
-func must_say_move = (int value, out bool) => (owns(n_type.at(value)) || is_moved_only(n_type.at(value))) && !is_new(value) && n_x.at(value) != R_CASE && !is_generic_here() && !(is_array(n_type.at(value)) && is_sized(value))
+func must_say_move = (
+	int value,
+	out bool
+) => (owns(n_type.at(value)) || is_moved_only(n_type.at(value))) && !is_new(value) && n_x.at(value) != R_CASE && !is_generic_here() && !(is_array(n_type.at(value)) && is_sized(value))
 
 func is_generic_here = (out bool) => cx_func_list.at(cx) != 0 || (cx_decl.at(cx) != 0 && cx_list.at(cx) != 0)
 
@@ -313,7 +347,10 @@ func check_whole = (int value, int inst, int name) {
 			return
 		}
 	}
-	error_node(value, "This is a 'view string', and '\{name_text(name)}' is a string: use '.to_string()'")
+	error_node(
+		value,
+		"This is a 'view string', and '\{name_text(name)}' is a string: use '.to_string()'",
+	)
 }
 
 /** Whether a function may give its parameter another value, as far as its tokens say. **/
@@ -342,16 +379,25 @@ func check_same_place = (int value, int want, int decl, int name) {
 		return
 	}
 	if has != want && has == not_null(want) && may_set(decl, name) {
-		error_node(value, "This can be set to null there, so it has to be declared as \{type_text(want)}")
+		error_node(
+			value,
+			"This can be set to null there, so it has to be declared as \{type_text(want)}",
+		)
 		return
 	}
 	if n_kind.at(value) == N_CALL && is_scalar(has) && !(n_c.at(value) > 0 && args.at(n_b.at(value)) >= 0 && is_array(n_type.at(args.at(n_b.at(value))))) {
-		error_node(value, "This is a copy, so changes to it would be lost: put it in a 'var', and store that afterwards")
+		error_node(
+			value,
+			"This is a copy, so changes to it would be lost: put it in a 'var', and store that afterwards",
+		)
 		return
 	}
 	const kind = n_kind.at(value)
 	if kind == N_INT || kind == N_FLOAT || kind == N_BOOL || kind == N_STR || kind == N_BINARY || kind == N_NEG || kind == N_NOT || kind == N_AND || kind == N_OR || kind == N_INTERP {
-		error_node(value, "This is a new value, so changes to it would be lost: put it in a 'var' first")
+		error_node(
+			value,
+			"This is a new value, so changes to it would be lost: put it in a 'var' first",
+		)
 		return
 	}
 	if has != want && has != not_null(want) && ((is_scalar(has) && is_scalar(want)) || ty_case.at(has) != ty_case.at(not_null(want))) {
@@ -526,7 +572,10 @@ func zero_value = (int tok, int from, out int) {
 			return first_case(tok, type_)
 		}
 		case _ {
-			error_tok(asked_at(tok), "This may have to give a value of zeros, which \{type_text(type_)} doesn't have")
+			error_tok(
+				asked_at(tok),
+				"This may have to give a value of zeros, which \{type_text(type_)} doesn't have",
+			)
 		}
 	}
 	return made
@@ -577,7 +626,10 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 		}
 		case _ {
 			if list != 0 && lists.at(list) != d_param_count.at(decl) {
-				error_tok(n_tok.at(n), "'\{name_text(d_name.at(decl))}' takes \{d_param_count.at(decl)} type arguments, not \{lists.at(list)}")
+				error_tok(
+					n_tok.at(n),
+					"'\{name_text(d_name.at(decl))}' takes \{d_param_count.at(decl)} type arguments, not \{lists.at(list)}",
+				)
 				return n
 			}
 			check_bounds(n_tok.at(n), decl, list)
@@ -586,12 +638,29 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 	}
 	if object >= 0 && fi_count.at(inst) > 0 && p_how.at(fi_params.at(inst)) == BY_MOVE && !is_new(object) && n_kind.at(object) != N_MV && (owner == 0 || !is_trait(owner)) {
 		const moved = node(N_MV, n_tok.at(object), object, 0, 0)
-		return finish_call(n, inst, owner, decl, set_type(moved, n_type.at(object)), first, is_checked)
+		return finish_call(
+			n,
+			inst,
+			owner,
+			decl,
+			set_type(moved, n_type.at(object)),
+			first,
+			is_checked,
+		)
 	}
 	return finish_call(n, inst, owner, decl, object, first, is_checked)
 }
 
-func finish_call = (int n, int inst, int owner, int decl, int object, int first, bool is_checked, out int) {
+func finish_call = (
+	int n,
+	int inst,
+	int owner,
+	int decl,
+	int object,
+	int first,
+	bool is_checked,
+	out int
+) {
 	if owner != 0 && is_trait(owner) && object >= 0 {
 		bind_args(n, inst, object, first, is_checked)
 		keep_call(n, inst)
@@ -599,7 +668,10 @@ func finish_call = (int n, int inst, int owner, int decl, int object, int first,
 		n_x.set(n, C_TRAIT)
 		n_a.set(n, method_slot(ty_a.at(owner), decl))
 		n_d.set(n, inst)
-		var _ = set_type(n, if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst))
+		var _ = set_type(
+			n,
+			if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst),
+		)
 		return n
 	}
 	if fi_queued.at(inst) == 0 {
@@ -613,7 +685,10 @@ func finish_call = (int n, int inst, int owner, int decl, int object, int first,
 	need(inst)
 	n_x.set(n, C_FUNC)
 	n_d.set(n, inst)
-	var _ = set_type(n, if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst))
+	var _ = set_type(
+		n,
+		if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst),
+	)
 	return n
 }
 
@@ -700,7 +775,11 @@ func fill_in = (int pattern, int base, out int) {
 			fill_stack.push(filled)
 		}
 		const made = list_of(ref fill_stack, fill_stack.length - start)
-		return if kind == TK_FUNC -> type_of(kind, made, 0) else -> type_of(kind, ty_a.at(pattern), made)
+		return if kind == TK_FUNC -> type_of(
+			kind,
+			made,
+			0,
+		) else -> type_of(kind, ty_a.at(pattern), made)
 	}
 	return pattern
 }
@@ -764,7 +843,10 @@ func infer_call = (int n, int decl, int owner, int object, int first, int given,
 	while i < count; i += 1 {
 		if bound.at(base + i) == 0 {
 			if !infers_quietly {
-				error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
+				error_tok(
+					n_tok.at(n),
+					"There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here",
+				)
 			}
 			bound.cut(base)
 			fill_stack.cut(start)
@@ -796,7 +878,11 @@ pub func check_make = (int n, int type_, int first, out int) {
 		while i < ty_count.at(type_); i += 1 {
 			const field = ty_first.at(type_) + i
 			const value = fd_value.at(f_decl.at(field))
-			bound.push(if value >= 0 -> default_node(value, context, field_type(field)) else -> fixed_node(field, context))
+			bound.push(if value >= 0 -> default_node(
+				value,
+				context,
+				field_type(field),
+			) else -> fixed_node(field, context))
 		}
 		n_a.set(n, args.length)
 		i = base
@@ -934,7 +1020,10 @@ func infer_make = (int n, int decl, int first, out int) {
 	i = 0
 	while i < count; i += 1 {
 		if bound.at(base + i) == 0 {
-			error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
+			error_tok(
+				n_tok.at(n),
+				"There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here",
+			)
 			bound.cut(base)
 			fill_stack.cut(start)
 			return 0
@@ -1026,7 +1115,10 @@ func check_slot_call = (int n, int name, int first, out int) {
 	return n
 }
 
-func is_map = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Map && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
+func is_map = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Map && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
 
 func in_library = (out bool) => is_library_ns(file_ns.at(cx_file.at(cx)))
 
@@ -1050,15 +1142,15 @@ func check_asm_call = (int n, int name, int first, out int) {
 		}
 	}
 	n_type.set(n, match name {
-		case K_slot_place -> n_type.at(one)
-		case K_asm_clz, K_asm_ctz -> TY_INT
-		case K_asm_umulh, K_asm_bits, K_asm_words, K_asm_match, K_asm_address -> TY_UINT
-		case K_asm_sqrt, K_asm_float -> TY_FLOAT
-		case K_asm_text -> TY_STRING
-		case K_asm_view -> span_of(elem)
-		case K_asm_array -> array_of(elem)
-		case _ -> TY_BOOL
-	})
+			case K_slot_place -> n_type.at(one)
+			case K_asm_clz, K_asm_ctz -> TY_INT
+			case K_asm_umulh, K_asm_bits, K_asm_words, K_asm_match, K_asm_address -> TY_UINT
+			case K_asm_sqrt, K_asm_float -> TY_FLOAT
+			case K_asm_text -> TY_STRING
+			case K_asm_view -> span_of(elem)
+			case K_asm_array -> array_of(elem)
+			case _ -> TY_BOOL
+		})
 	return n
 }
 
@@ -1075,7 +1167,10 @@ func call_value = (int n, int callee, int first, out int) {
 			break
 		}
 		if n_b.at(arg) > 0 {
-			error_tok(n_tok.at(arg), "A function that is a value doesn't have names for its arguments: leave out '\{name_text(n_b.at(arg))} ='")
+			error_tok(
+				n_tok.at(arg),
+				"A function that is a value doesn't have names for its arguments: leave out '\{name_text(n_b.at(arg))} ='",
+			)
 		}
 		const how = lists.at(list + 4 + i * 2)
 		var value = check_as(n_a.at(arg), lists.at(list + 3 + i * 2))
@@ -1132,7 +1227,10 @@ pub func check_call = (int n, int want, out int) {
 			const type_ = enum_with(want, n_a.at(callee))
 			const found = find_case(type_, n_a.at(callee))
 			if found < 0 {
-				error_tok(n_tok.at(n), if type_ == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(callee))}'")
+				error_tok(
+					n_tok.at(n),
+					if type_ == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(callee))}'",
+				)
 				return n
 			}
 			return check_case_call(n, type_, found, first)
@@ -1161,7 +1259,10 @@ pub func check_call = (int n, int want, out int) {
 				return check(n, if list > 0 -> array_of(lists.at(list + 1)) else -> want)
 			}
 			if any_named && named_decl(callee) != 0 {
-				error_tok(n_tok.at(callee), "\{name_text(name)} can't be made like this: '\{name_text(name)}.check(…)' gives one, or null if the value isn't one")
+				error_tok(
+					n_tok.at(callee),
+					"\{name_text(name)} can't be made like this: '\{name_text(name)}.check(…)' gives one, or null if the value isn't one",
+				)
 				return n
 			}
 			const target = check_callee(callee, want)
@@ -1200,7 +1301,14 @@ pub func check_call = (int n, int want, out int) {
 				return check_make(n, type_, first)
 			}
 			if what == R_FUNC {
-				return call_decl(n, n_d.at(target), 0, if n_c.at(callee) > 0 -> n_c.at(callee) else -> 0, -1, first)
+				return call_decl(
+					n,
+					n_d.at(target),
+					0,
+					if n_c.at(callee) > 0 -> n_c.at(callee) else -> 0,
+					-1,
+					first,
+				)
 			}
 			return call_on_value(n, target, first)
 		}
@@ -1214,14 +1322,20 @@ func check_spawn = (int n, int decl, int type_, int first, out int) {
 	if n_kind.at(inner) != N_CALL || (n_x.at(inner) != C_FUNC && n_x.at(inner) != C_VALUE && n_x.at(inner) != C_TRAIT) {
 		if ty_kind.at(n_type.at(inner)) != TK_FUNC {
 			if n_type.at(inner) != 0 {
-				error_tok(n_tok.at(n), "\{name_text(d_name.at(decl))} needs the call to make, as in \{name_text(d_name.at(decl))}(work(1))")
+				error_tok(
+					n_tok.at(n),
+					"\{name_text(d_name.at(decl))} needs the call to make, as in \{name_text(d_name.at(decl))}(work(1))",
+				)
 			}
 			return n
 		}
 		inner = call_value(node(N_CALL, n_tok.at(first), inner, -1, 0), inner, -1)
 	}
 	if n_x.at(inner) == C_FUNC && (d_flags.at(fi_decl.at(n_d.at(inner))) & DF_FOREIGN) != 0 {
-		error_tok(n_tok.at(n), "A foreign function can't be called by a task: call it in a function of your own")
+		error_tok(
+			n_tok.at(n),
+			"A foreign function can't be called by a task: call it in a function of your own",
+		)
 	}
 	note_task(n, inner)
 	n_x.set(n, C_SPAWN)
@@ -1260,7 +1374,10 @@ func is_callable = (int name, out bool) {
 func check_callee = (int n, int want, out int) {
 	const name = n_a.at(n)
 	if n_b.at(n) == -1 && (!has_local(name) || !is_callable(name)) || n_b.at(n) >= 0 {
-		const decl = if n_b.at(n) >= 0 -> find_in(n_b.at(n), name) else -> find_name(cx_file.at(cx), name)
+		const decl = if n_b.at(n) >= 0 -> find_in(
+			n_b.at(n),
+			name,
+		) else -> find_name(cx_file.at(cx), name)
 		if decl != 0 && d_kind.at(decl) == D_FUNC {
 			note_access(n_tok.at(n), cx_file.at(cx), decl)
 			n_x.set(n, R_FUNC)
@@ -1276,7 +1393,10 @@ func named_decl = (int n, out int) {
 	if n_kind.at(n) != N_NAME || n_b.at(n) == -2 || n_b.at(n) == -1 && (has_local(n_a.at(n)) || bound_type(n_a.at(n)) >= 0) {
 		return 0
 	}
-	const decl = if n_b.at(n) >= 0 -> find_in(n_b.at(n), n_a.at(n)) else -> find_name(cx_file.at(cx), n_a.at(n))
+	const decl = if n_b.at(n) >= 0 -> find_in(
+		n_b.at(n),
+		n_a.at(n),
+	) else -> find_name(cx_file.at(cx), n_a.at(n))
 	return if decl != 0 && d_kind.at(decl) == D_TYPE -> decl else -> 0
 }
 
@@ -1295,7 +1415,12 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		var type_ = n_type.at(object)
 		if type_ == 0 && n_d.at(object) != 0 {
 			// `Array.with(0, 10)`: what it is of comes from what is wanted, or from the arguments.
-			type_ = if ty_a.at(not_null(want)) == n_d.at(object) -> not_null(want) else -> infer_static(n, n_d.at(object), name, first)
+			type_ = if ty_a.at(not_null(want)) == n_d.at(object) -> not_null(want) else -> infer_static(
+				n,
+				n_d.at(object),
+				name,
+				first,
+			)
 			if type_ == 0 {
 				return n
 			}
@@ -1320,7 +1445,10 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		n_b.set(n, args.length)
 		n_c.set(n, 1)
 		args.push(object)
-		n_type.set(n, if n_type.at(object) == nullable(TY_TEXT) -> nullable(TY_STRING) else -> n_type.at(object))
+		n_type.set(
+			n,
+			if n_type.at(object) == nullable(TY_TEXT) -> nullable(TY_STRING) else -> n_type.at(object),
+		)
 		return n
 	}
 	if name == K_hash && is_nullable(n_type.at(object)) {
@@ -1332,20 +1460,29 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		return n
 	}
 	if name == K_start && first < 0 && async_depth == 0 && ty_kind.at(type_) == TK_STRUCT && (d_name.at(ty_a.at(type_)) == K_Thread || d_name.at(ty_a.at(type_)) == K_Coroutine) && !in_library() {
-		error_tok(n_tok.at(n), "'.start()' needs an 'async' block around it, which waits for the task (or start it in a 'ref Nursery', or use '.detach()')")
+		error_tok(
+			n_tok.at(n),
+			"'.start()' needs an 'async' block around it, which waits for the task (or start it in a 'ref Nursery', or use '.detach()')",
+		)
 	}
 	if n_kind.at(object) == N_CALL && n_x.at(object) == C_SPAWN && (name == name_of("detach") || async_depth == 0) {
 		// (Nothing here waits for it.)
 		n_v.set(object, 1)
 		const inner = args.at(n_b.at(object))
 		if name != K_start && is_result(n_type.at(inner)) && !in_library() {
-			error_node(object, "This task can fail, and a detached one can't tell anyone: handle the error in the function, or use '.start()' and '.result()'")
+			error_node(
+				object,
+				"This task can fail, and a detached one can't tell anyone: handle the error in the function, or use '.start()' and '.result()'",
+			)
 		}
 		var i = 0
 		while name != K_start && n_kind.at(inner) == N_CALL && i < n_c.at(inner); i += 1 {
 			const arg = args.at(n_b.at(inner) + i)
 			if arg >= 0 && holds_task(n_type.at(arg)) {
-				error_node(arg, "A detached task can't take a task: that belongs to the 'async' block it was started in, which may be over before this")
+				error_node(
+					arg,
+					"A detached task can't take a task: that belongs to the 'async' block it was started in, which may be over before this",
+				)
 			}
 		}
 	}
@@ -1357,14 +1494,20 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		// `pool.start(Thread(…))`
 		const task = check(n_a.at(first), 0)
 		n_a.set(first, task)
-		decl = find_method(type_, name_of(if d_name.at(ty_a.at(not_null(n_type.at(task)))) == K_Coroutine -> "start_light" else -> "start_thread"))
+		decl = find_method(
+			type_,
+			name_of(if d_name.at(ty_a.at(not_null(n_type.at(task)))) == K_Coroutine -> "start_light" else -> "start_thread"),
+		)
 	}
 	if name == K_copy && first < 0 && (decl == 0 || type_ == TY_STRING || type_ == TY_TEXT) {
 		n_x.set(n, C_COPY)
 		n_b.set(n, args.length)
 		n_c.set(n, 1)
 		args.push(object)
-		n_type.set(n, if type_ == TY_TEXT -> TY_STRING else -> (if ty_kind.at(type_) == TK_VIEW -> array_of(ty_a.at(type_)) else -> type_))
+		n_type.set(
+			n,
+			if type_ == TY_TEXT -> TY_STRING else -> (if ty_kind.at(type_) == TK_VIEW -> array_of(ty_a.at(type_)) else -> type_),
+		)
 		return n
 	}
 	if decl == 0 {
@@ -1380,7 +1523,10 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 		error_tok(n_tok.at(callee), "'\{name_text(name)}' is called on the type, not on a value")
 		return n
 	}
-	if name == K_add && first >= 0 && n_c.at(first) != BY_MOVE && is_map(type_) && arg_of(type_, 0) == TY_STRING {
+	if name == K_add && first >= 0 && n_c.at(first) != BY_MOVE && is_map(type_) && arg_of(
+		type_,
+		0,
+	) == TY_STRING {
 		// A key that isn't the map's to keep is only copied when it is a new one.
 		const key = check(n_a.at(first), 0)
 		n_a.set(first, key)
@@ -1431,7 +1577,10 @@ func infer_static = (int n, int decl, int name, int first, out int) {
 			}
 		}
 		if bound.at(base + i) == 0 {
-			error_tok(n_tok.at(n), "There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here")
+			error_tok(
+				n_tok.at(n),
+				"There is no telling what '\{name_text(param_names.at(d_params.at(decl) + i))}' is here",
+			)
 			bound.cut(base)
 			fill_stack.cut(start)
 			return 0

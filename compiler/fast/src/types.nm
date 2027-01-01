@@ -50,8 +50,14 @@ pub const TK_RULED = 29
 pub var ty_bare = Vec()
 var ty_ruled = Vec()
 
-pub inline func bare = (int type_, out int) => if any_ruled && type_ > 0 -> ty_bare.at(type_) else -> type_
-pub inline func ruled = (int type_, out int) => if any_ruled && type_ > 0 -> ty_ruled.at(type_) else -> 0
+pub inline func bare = (
+	int type_,
+	out int
+) => if any_ruled && type_ > 0 -> ty_bare.at(type_) else -> type_
+pub inline func ruled = (
+	int type_,
+	out int
+) => if any_ruled && type_ > 0 -> ty_ruled.at(type_) else -> 0
 
 /** For each field: its type with such a name, or 0. **/
 pub var f_full = Vec()
@@ -102,7 +108,15 @@ pub var cx = 0
 /** The token being read. **/
 pub var p = 0
 
-pub func add_context = (int file, int decl, int list, int func_, int func_list, int self_type, out int) {
+pub func add_context = (
+	int file,
+	int decl,
+	int list,
+	int func_,
+	int func_list,
+	int self_type,
+	out int
+) {
 	cx_file.push(file)
 	cx_decl.push(decl)
 	cx_list.push(list)
@@ -136,7 +150,10 @@ pub func case_type = (int base, int name, out int) {
 }
 
 /** The enum itself, for a type that names a case. **/
-pub func whole_enum = (int type_, out int) => if ty_case.at(type_) == 0 -> type_ else -> type_of(TK_ENUM, ty_a.at(type_), ty_b.at(type_))
+pub func whole_enum = (
+	int type_,
+	out int
+) => if ty_case.at(type_) == 0 -> type_ else -> type_of(TK_ENUM, ty_a.at(type_), ty_b.at(type_))
 
 func push_type = (int kind, int a, int b, out int) {
 	ty_kind.push(kind)
@@ -219,7 +236,10 @@ pub func type_of = (int kind, int a, int b, out int) {
 		ty_deep.set(made, deep)
 		if deep > MOST_DEEP && (kind == TK_STRUCT || kind == TK_ENUM) {
 			is_about_name = true
-			error_tok(d_tok.at(a), "This makes types of types without end: \{MOST_DEEP} are inside each other already")
+			error_tok(
+				d_tok.at(a),
+				"This makes types of types without end: \{MOST_DEEP} are inside each other already",
+			)
 			return TY_NONE
 		}
 	}
@@ -323,9 +343,18 @@ pub func is_struct_of = (int type_, int name, out bool) {
 	return (kind == TK_STRUCT || kind == TK_ENUM) && d_name.at(ty_a.at(type_)) == name && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0
 }
 
-pub func is_box = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && ty_a.at(type_) == box_decl
-pub func is_array = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && ty_a.at(type_) == array_decl
-pub func is_result = (int type_, out bool) => ty_kind.at(type_) == TK_ENUM && (ty_a.at(type_) == result_decl || ty_a.at(type_) == unit_result_decl)
+pub func is_box = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_STRUCT && ty_a.at(type_) == box_decl
+pub func is_array = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_STRUCT && ty_a.at(type_) == array_decl
+pub func is_result = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_ENUM && (ty_a.at(type_) == result_decl || ty_a.at(type_) == unit_result_decl)
 
 /** Type argument `i`. **/
 pub func arg_of = (int type_, int i, out int) {
@@ -360,7 +389,10 @@ pub func array_of = (int elem, out int) => made_of(array_decl, elem)
 /** A view of an array's items. **/
 pub func span_of = (int elem, out int) => type_of(TK_VIEW, elem, 0)
 
-pub func view_of = (int elem, out int) => if elem == TY_STRING -> TY_TEXT else -> type_of(TK_VIEW, elem, 0)
+pub func view_of = (
+	int elem,
+	out int
+) => if elem == TY_STRING -> TY_TEXT else -> type_of(TK_VIEW, elem, 0)
 
 pub inline func is_whole = (int type_, out bool) => type_ >= TY_CHAR && type_ <= TY_UINT
 pub inline func is_float = (int type_, out bool) => type_ == TY_FLOAT || type_ == TY_FLOAT32
@@ -437,7 +469,10 @@ pub func size_of = (int type_, out int) {
 				// (It is being laid out right now.)
 				if ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_ENUM {
 					is_about_name = true
-					error_tok(d_tok.at(ty_a.at(type_)), "\{type_text(type_)} would have another \{type_text(type_)} in it, without end: use a 'Box<\{type_text(type_)}>'")
+					error_tok(
+						d_tok.at(ty_a.at(type_)),
+						"\{type_text(type_)} would have another \{type_text(type_)} in it, without end: use a 'Box<\{type_text(type_)}>'",
+					)
 				}
 				ty_size.set(type_, 8)
 				ty_align.set(type_, 8)
@@ -767,7 +802,11 @@ func lay_out_struct = (int type_) {
 			f_size.fill_to(first + i + 1)
 			f_size.set(first + i, if is_array(made) -> -1 else -> 0)
 			if (fd_flags.at(from + i) & DF_VIEW) != 0 {
-				made = if is_array(made) -> type_of(TK_VIEW, arg_of(made, 0), 0) else -> if made == TY_STRING -> TY_TEXT else -> made
+				made = if is_array(made) -> type_of(
+					TK_VIEW,
+					arg_of(made, 0),
+					0,
+				) else -> if made == TY_STRING -> TY_TEXT else -> made
 			}
 		}
 		cx = inner
@@ -1111,7 +1150,10 @@ func parse_type_name = (out int) {
 		return parse_func_type()
 	}
 	if name == K_void && !in_library() {
-		error_tok(at, "There are no values of 'void': leave out the 'out' of a function that gives nothing")
+		error_tok(
+			at,
+			"There are no values of 'void': leave out the 'out' of a function that gives nothing",
+		)
 	}
 	if name >= K_void && name <= K_string {
 		return plain_type(name)
@@ -1236,7 +1278,10 @@ pub func result_with = (int made, int err, out int) {
 	add_errors(base, err)
 	const all = if type_stack.length == base + 1 -> type_stack.at(base) else -> set_of(base)
 	type_stack.cut(base)
-	return if ty_a.at(made) == unit_result_decl -> made_of(unit_result_decl, all) else -> result_with(arg_of(made, 0), all)
+	return if ty_a.at(made) == unit_result_decl -> made_of(
+		unit_result_decl,
+		all,
+	) else -> result_with(arg_of(made, 0), all)
 }
 
 /** Add a type's members to those in `type_stack` from `base` on. **/
@@ -1259,14 +1304,20 @@ func add_errors = (int base, int err) {
 	type_stack.push(err)
 }
 
-func shown_as = (int type_, out int) => if is_array(type_) -> span_of(arg_of(type_, 0)) else -> view_of(type_)
+func shown_as = (
+	int type_,
+	out int
+) => if is_array(type_) -> span_of(arg_of(type_, 0)) else -> view_of(type_)
 
 /** The error of `T ! E`, or the set of `T ! A, B`. **/
 pub func parse_error_type = (out int) {
 	const at = p
 	const made = parse_type_name()
 	if ty_kind.at(made) == TK_ENUM && (d_flags.at(ty_a.at(made)) & (DF_CHECKED | DF_LIBRARY)) == 0 && !is_trusted() {
-		error_tok(at, "'!' is for an error type: declare it with 'error \{name_text(d_name.at(ty_a.at(made)))}'")
+		error_tok(
+			at,
+			"'!' is for an error type: declare it with 'error \{name_text(d_name.at(ty_a.at(made)))}'",
+		)
 	}
 	const base = type_stack.length
 	while kind_of(p) == T_COMMA && kind_of(p + 1) == T_NAME && (kind_of(p + 2) == T_COMMA || kind_of(p + 2) == T_RPAREN) {

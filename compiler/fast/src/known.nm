@@ -67,9 +67,23 @@ func keep_rule = (int n, out int) {
 		}
 		case N_NAME {
 			return switch {
-				case n_x.at(n) == R_LOCAL -> push_rule(RU_NAME, l_name.at(n_d.at(n)), if keeps_locals -> n_d.at(n) + 1 else -> 0, 0, type_, 0)
+				case n_x.at(n) == R_LOCAL -> push_rule(
+					RU_NAME,
+					l_name.at(n_d.at(n)),
+					if keeps_locals -> n_d.at(n) + 1 else -> 0,
+					0,
+					type_,
+					0,
+				)
 				case n_x.at(n) == R_GLOBAL -> push_rule(RU_GLOBAL, n_d.at(n), 0, 0, type_, 0)
-				case n_x.at(n) == R_CONST || n_x.at(n) == R_CASE -> push_rule(RU_NUMBER, 0, 0, 0, type_, if is_float(type_) -> float_rank(n_v.at(n)) else -> n_v.at(n))
+				case n_x.at(n) == R_CONST || n_x.at(n) == R_CASE -> push_rule(
+					RU_NUMBER,
+					0,
+					0,
+					0,
+					type_,
+					if is_float(type_) -> float_rank(n_v.at(n)) else -> n_v.at(n),
+				)
 				case _ -> push_rule(RU_OTHER, 0, 0, 0, type_, 0)
 			}
 		}
@@ -103,7 +117,14 @@ func keep_rule = (int n, out int) {
 			}
 			const a = keep_rule(n_a.at(n))
 			const b = keep_rule(n_b.at(n))
-			return push_rule(if is_compare(n_x.at(n)) -> RU_COMPARE else -> RU_MATH, a, b, n_x.at(n), type_, 0)
+			return push_rule(
+				if is_compare(n_x.at(n)) -> RU_COMPARE else -> RU_MATH,
+				a,
+				b,
+				n_x.at(n),
+				type_,
+				0,
+			)
 		}
 		case _ {
 			return push_rule(RU_OTHER, 0, 0, 0, type_, 0)
@@ -163,7 +184,14 @@ func rule_of_param = (int inst, int i, out int) {
 			scope_hidden = was_hidden
 			keeps_locals = was_keeps
 		}
-		p_read.set(at, with_name(full_at(p_full, at), push_rule(RU_NAME, p_name.at(at), 0, 0, p_type.at(at), 0), read))
+		p_read.set(
+			at,
+			with_name(
+				full_at(p_full, at),
+				push_rule(RU_NAME, p_name.at(at), 0, 0, p_type.at(at), 0),
+				read,
+			),
+		)
 	}
 	return p_read.at(at)
 }
@@ -194,7 +222,14 @@ func on_other = (int rule, int on, out int) {
 		return if ru_a.at(rule) == K_self -> on else -> rule
 	}
 	if kind == RU_PART || kind == RU_NOT {
-		return push_rule(kind, on_other(ru_a.at(rule), on), ru_b.at(rule), ru_x.at(rule), ru_type.at(rule), 0)
+		return push_rule(
+			kind,
+			on_other(ru_a.at(rule), on),
+			ru_b.at(rule),
+			ru_x.at(rule),
+			ru_type.at(rule),
+			0,
+		)
 	}
 	if kind == RU_MATH || kind == RU_COMPARE || kind == RU_AND || kind == RU_OR {
 		const a = on_other(ru_a.at(rule), on)
@@ -284,7 +319,14 @@ func rule_of_field = (int field, int type_, out int) {
 			keeps_locals = was_keeps
 		}
 		const whole = push_rule(RU_NAME, K_self, 0, 0, type_, 0)
-		f_read.set(field, with_name(full_at(f_full, field), push_rule(RU_PART, whole, f_name.at(field), 0, f_type.at(field), 0), read))
+		f_read.set(
+			field,
+			with_name(
+				full_at(f_full, field),
+				push_rule(RU_PART, whole, f_name.at(field), 0, f_type.at(field), 0),
+				read,
+			),
+		)
 	}
 	return f_read.at(field)
 }
@@ -298,7 +340,14 @@ pub func read_local_rule = (int local) {
 		read = read_condition(l_rule.at(local))
 		keeps_locals = false
 	}
-	l_read.set(local, with_name(l_full.at(local), push_rule(RU_NAME, l_name.at(local), local + 1, 0, l_type.at(local), 0), read))
+	l_read.set(
+		local,
+		with_name(
+			l_full.at(local),
+			push_rule(RU_NAME, l_name.at(local), local + 1, 0, l_type.at(local), 0),
+			read,
+		),
+	)
 }
 
 pub func cut_local_rules = (int count) {
@@ -340,7 +389,14 @@ func rule_of_global = (int decl, out int) {
 			scope_hidden = was_hidden
 			keeps_locals = was_keeps
 		}
-		g_read.set(decl, with_name(full_at(g_full, decl), push_rule(RU_NAME, d_name.at(decl), 0, 0, g_type.at(decl), 0), read))
+		g_read.set(
+			decl,
+			with_name(
+				full_at(g_full, decl),
+				push_rule(RU_NAME, d_name.at(decl), 0, 0, g_type.at(decl), 0),
+				read,
+			),
+		)
 	}
 	return g_read.at(decl)
 }
@@ -359,7 +415,10 @@ func read_out = (int inst) {
 		return
 	}
 	if full_at(fi_full, inst) != 0 {
-		out_read.set(inst, with_name(fi_full.at(inst), push_rule(RU_NAME, K_out, 0, 0, fi_result.at(inst), 0), -1))
+		out_read.set(
+			inst,
+			with_name(fi_full.at(inst), push_rule(RU_NAME, K_out, 0, 0, fi_result.at(inst), 0), -1),
+		)
 	}
 	const open_ = d_tok.at(decl)
 	const end = value_of(open_)
@@ -419,7 +478,10 @@ func read_out = (int inst) {
 	scope_hidden = was_hidden
 	keeps_locals = was_keeps
 	if rule >= 0 && result_ == TY_VOID && (d_flags.at(decl) & DF_LIBRARY) == 0 {
-		error_tok(i, "This function gives nothing back, so after 'out:' it can only say how it changes something: with '=', '+=' or '-='")
+		error_tok(
+			i,
+			"This function gives nothing back, so after 'out:' it can only say how it changes something: with '=', '+=' or '-='",
+		)
 		rule = -1
 	}
 	out_read.set(inst, both_rules(out_read.at(inst), rule))
@@ -443,7 +505,10 @@ func rule_names = (int rule, int name, out bool) {
 	}
 	return switch {
 		case kind == RU_PART || kind == RU_NOT -> rule_names(ru_a.at(rule), name)
-		case kind == RU_MATH || kind == RU_COMPARE || kind == RU_AND || kind == RU_OR -> rule_names(ru_a.at(rule), name) || rule_names(ru_b.at(rule), name)
+		case kind == RU_MATH || kind == RU_COMPARE || kind == RU_AND || kind == RU_OR -> rule_names(
+			ru_a.at(rule),
+			name,
+		) || rule_names(ru_b.at(rule), name)
 		case _ -> false
 	}
 }
@@ -459,7 +524,10 @@ pub func is_ruled = (int type_, out bool) {
 		lay_out(type_)
 		var i = 0
 		while i < ty_count.at(type_); i += 1 {
-			if rule_of(f_decl.at(ty_first.at(type_) + i)) != 0 || full_at(f_full, ty_first.at(type_) + i) != 0 {
+			if rule_of(f_decl.at(ty_first.at(type_) + i)) != 0 || full_at(
+				f_full,
+				ty_first.at(type_) + i,
+			) != 0 {
 				ruled_types.set(type_, 2)
 			}
 		}
@@ -853,7 +921,10 @@ pub func is_counted = (int type_, out bool) {
 }
 
 /** Whether an enum is only its cases: then a value of it is the number of one. **/
-pub func is_plain_enum = (int type_, out bool) => ty_kind.at(type_) == TK_ENUM && !has_payload(type_)
+pub func is_plain_enum = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_ENUM && !has_payload(type_)
 
 /** Some number of a type. **/
 pub func number_of = (int from, out int) {
@@ -967,7 +1038,10 @@ func assume_fields = (int object, int type_, int name, int under) {
 	while i < ty_count.at(type_); i += 1 {
 		const field = ty_first.at(type_) + i
 		const rule = rule_of_field(field, type_)
-		if rule > 0 && (f_name.at(field) == name || rule_names(rule, name)) && (under == 0 || rule_names(rule, under)) {
+		if rule > 0 && (f_name.at(field) == name || rule_names(
+			rule,
+			name,
+		)) && (under == 0 || rule_names(rule, under)) {
 			const had = start_env()
 			name_value(K_self, -1, 0, object)
 			assume_rule(rule, true)
@@ -1158,10 +1232,16 @@ pub func rule_sum = (int rule, out int) {
 /** A literal text as a number: the same text has the same one. **/
 pub func text_number = (int n, out int) => name_of(string_text(n_tok.at(n)))
 
-pub func is_any_text = (int type_, out bool) => not_null(type_) == TY_STRING || not_null(type_) == TY_TEXT
+pub func is_any_text = (
+	int type_,
+	out bool
+) => not_null(type_) == TY_STRING || not_null(type_) == TY_TEXT
 
 /** The number of the text in a place: only another text with all the same characters has it too. **/
-pub func text_sum = (int place, out int) => if place == 0 -> 0 else -> read_number(part_place(place, K_op_eq, TY_INT))
+pub func text_sum = (
+	int place,
+	out int
+) => if place == 0 -> 0 else -> read_number(part_place(place, K_op_eq, TY_INT))
 
 /** One side of a comparison in a rule. **/
 func side_number = (int rule, int op, out int) {
@@ -1354,7 +1434,10 @@ pub func fit = (int sum, int from, out int) {
 	const upper = if more < 0 && high == MOST -> add_fixed(sum, 0 - more) else -> sum
 	const under = if more > 0 && low < 0 -> add_fixed(sum, 0 - more) else -> sum
 	// (Again with some room, so that what is found on the way fits as well.)
-	const is_fine = (holds(from_fixed(high, upper)) || high == MOST && holds(from_fixed(high - ROOM, upper)) || high == MOST && is_within(sum, 1)) && (holds(add_fixed(under, 0 - low)) || low == 0 - MOST && holds(add_fixed(under, MOST - ROOM)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
+	const is_fine = (holds(from_fixed(
+		high,
+		upper,
+	)) || high == MOST && holds(from_fixed(high - ROOM, upper)) || high == MOST && is_within(sum, 1)) && (holds(add_fixed(under, 0 - low)) || low == 0 - MOST && holds(add_fixed(under, MOST - ROOM)) || low == 0 - MOST && (more > 0 && only_unknown(sum) != 0 || is_within(sum, -1)))
 	return if is_fine -> sum else -> number_of(type_)
 }
 
@@ -1398,7 +1481,10 @@ func multiply = (int a, int b, int type_, out int) {
 	const low = if is_positive -> lowest(a) * lowest(b) else -> 0 - size_a * size_b
 	const high = size_a * size_b
 	var i = 0
-	while i < pr_sum.length && !(same_sum(pr_a.at(i), a) && same_sum(pr_b.at(i), b)) && !(same_sum(pr_a.at(i), b) && same_sum(pr_b.at(i), a)); i += 1 {}
+	while i < pr_sum.length && !(same_sum(
+		pr_a.at(i),
+		a,
+	) && same_sum(pr_b.at(i), b)) && !(same_sum(pr_a.at(i), b) && same_sum(pr_b.at(i), a)); i += 1 {}
 	const had = i
 	if had == pr_sum.length {
 		pr_a.push(a)
@@ -1421,7 +1507,10 @@ func multiply = (int a, int b, int type_, out int) {
 
 /** What is known of a * by against an earlier product with `by` in it. **/
 func compare_products = (int a, int by, int sum, int i) {
-	const other = if same_sum(pr_b.at(i), by) -> pr_a.at(i) else -> (if same_sum(pr_a.at(i), by) -> pr_b.at(i) else -> 0)
+	const other = if same_sum(
+		pr_b.at(i),
+		by,
+	) -> pr_a.at(i) else -> (if same_sum(pr_a.at(i), by) -> pr_b.at(i) else -> 0)
 	if other == 0 || !holds(by) {
 		return
 	}
@@ -1466,7 +1555,12 @@ func divide = (int a, int b, int type_, out int) {
 }
 
 /** sum * by - less **/
-func from_times = (int sum, int by, int less, out int) => add_times(add_times(fixed_sum(0), sum, by), less, -1)
+func from_times = (
+	int sum,
+	int by,
+	int less,
+	out int
+) => add_times(add_times(fixed_sum(0), sum, by), less, -1)
 
 func remain = (int a, int b, int type_, out int) {
 	if is_fixed_sum(a) && is_fixed_sum(b) {

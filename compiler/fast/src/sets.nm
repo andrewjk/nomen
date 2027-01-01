@@ -46,7 +46,10 @@ func has_same_cases = (int a, int b, out bool) {
 }
 
 /** Whether a type is a set of error types: a case for each, that holds it. **/
-pub func is_set = (int type_, out bool) => ty_kind.at(type_) == TK_NAMED && toks.at(ty_a.at(type_) - 1) == T_TYPE
+pub func is_set = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_NAMED && toks.at(ty_a.at(type_) - 1) == T_TYPE
 
 /** The set of the types from `base` on in `type_stack`. **/
 pub func set_of = (int base, out int) {
@@ -88,7 +91,10 @@ pub func set_of = (int base, out int) {
 }
 
 /** The error type of a result. **/
-pub func error_of = (int type_, out int) => arg_of(type_, if ty_a.at(type_) == unit_result_decl -> 0 else -> 1)
+pub func error_of = (
+	int type_,
+	out int
+) => arg_of(type_, if ty_a.at(type_) == unit_result_decl -> 0 else -> 1)
 
 /** The enum that `.name` is of, where one of type `want` is wanted. **/
 pub func enum_with = (int want, int name, out int) {
@@ -99,7 +105,10 @@ pub func enum_with = (int want, int name, out int) {
 		}
 		const value = if ty_a.at(type_) == unit_result_decl -> 0 else -> not_null(arg_of(type_, 0))
 		type_ = error_of(type_)
-		if find_member(type_, name) < 0 && find_case(type_, name) < 0 && find_case(value, name) >= 0 {
+		if find_member(
+			type_,
+			name,
+		) < 0 && find_case(type_, name) < 0 && find_case(value, name) >= 0 {
 			return value
 		}
 	}
@@ -177,7 +186,12 @@ pub func into_set = (int n, int set, out int) {
 	var i = ty_first.at(has) + ty_count.at(has) - 1
 	const name = name_of("error in a set")
 	while i >= ty_first.at(has); i -= 1 {
-		const arm = hidden_arm(tok, c_name.at(i), name, node(N_MV, tok, hidden_name(tok, name), 0, 0))
+		const arm = hidden_arm(
+			tok,
+			c_name.at(i),
+			name,
+			node(N_MV, tok, hidden_name(tok, name), 0, 0),
+		)
 		n_next.set(arm, first)
 		first = arm
 	}
@@ -202,7 +216,12 @@ func lower_catch = (int n, int want, bool is_value) {
 	const value = name_of("caught value")
 	const errors = node(N_MATCH, tok, hidden_name(tok, name), n_b.at(n), 0)
 	const fail = hidden_arm(tok, K_fail, name, errors)
-	const ok = if is_unit -> hidden_arm(tok, K_ok, 0, node(N_BLOCK, tok, -1, 0, 0)) else -> hidden_arm(tok, K_ok, value, node(N_MV, tok, hidden_name(tok, value), 0, 0))
+	const ok = if is_unit -> hidden_arm(
+		tok,
+		K_ok,
+		0,
+		node(N_BLOCK, tok, -1, 0, 0),
+	) else -> hidden_arm(tok, K_ok, value, node(N_MV, tok, hidden_name(tok, value), 0, 0))
 	n_next.set(ok, fail)
 	n_kind.set(n, N_MATCH)
 	n_a.set(n, subject)
@@ -235,8 +254,18 @@ func lower_try = (int n, int subject) {
 	const is_unit = ty_a.at(n_type.at(subject)) == unit_result_decl
 	const name = name_of("passed error")
 	const value = name_of("passed value")
-	const fail = hidden_arm(tok, K_fail, name, node(N_RETURN, tok, node(N_MV, tok, hidden_name(tok, name), 0, 0), 0, 0))
-	const ok = if is_unit -> hidden_arm(tok, K_ok, 0, node(N_BLOCK, tok, -1, 0, 0)) else -> hidden_arm(tok, K_ok, value, node(N_MV, tok, hidden_name(tok, value), 0, 0))
+	const fail = hidden_arm(
+		tok,
+		K_fail,
+		name,
+		node(N_RETURN, tok, node(N_MV, tok, hidden_name(tok, name), 0, 0), 0, 0),
+	)
+	const ok = if is_unit -> hidden_arm(
+		tok,
+		K_ok,
+		0,
+		node(N_BLOCK, tok, -1, 0, 0),
+	) else -> hidden_arm(tok, K_ok, value, node(N_MV, tok, hidden_name(tok, value), 0, 0))
 	n_next.set(ok, fail)
 	n_kind.set(n, N_MATCH)
 	n_a.set(n, subject)
@@ -293,7 +322,10 @@ pub func settle_pattern = (int n, int type_) {
 		}
 		return
 	}
-	if kind == TK_ENUM && (is_call || find_name(cx_file.at(cx), owner) == ty_a.at(inner)) && find_case(inner, name) >= 0 {
+	if kind == TK_ENUM && (is_call || find_name(
+		cx_file.at(cx),
+		owner,
+	) == ty_a.at(inner)) && find_case(inner, name) >= 0 {
 		n_kind.set(n, N_P_CASE)
 		n_a.set(n, name)
 		n_b.set(n, inside)
@@ -414,6 +446,9 @@ func is_value_name = (int n, out bool) {
 	if n_b.at(n) == -1 && has_local(name) {
 		return true
 	}
-	const decl = if n_b.at(n) >= 0 -> find_in(n_b.at(n), name) else -> find_name(cx_file.at(cx), name)
+	const decl = if n_b.at(n) >= 0 -> find_in(
+		n_b.at(n),
+		name,
+	) else -> find_name(cx_file.at(cx), name)
 	return decl != 0 && d_kind.at(decl) == D_GLOBAL
 }

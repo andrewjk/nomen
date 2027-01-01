@@ -19,7 +19,11 @@ pub func keep_call = (int n, int inst) {
 		mark_tok(open_, W_CALL, call_inst.length)
 		const decl = fi_decl.at(inst)
 		if (d_flags.at(decl) & DF_LIBRARY) != 0 && name_text(d_name.at(decl)) == "result_uint64" {
-			warn(open_ - 1, "deprecated_method", "'result_uint64' is deprecated — use 'result()', which returns the task's own type")
+			warn(
+				open_ - 1,
+				"deprecated_method",
+				"'result_uint64' is deprecated — use 'result()', which returns the task's own type",
+			)
 		}
 	}
 }
@@ -54,7 +58,10 @@ pub func note_task = (int n, int call) {
 }
 
 /** Whether a result can say that the task was cancelled. **/
-func says_cancelled = (int type_, out bool) => type_ > 0 && is_result(type_) && can_be_cancelled(error_of(type_), 0)
+func says_cancelled = (
+	int type_,
+	out bool
+) => type_ > 0 && is_result(type_) && can_be_cancelled(error_of(type_), 0)
 
 func can_be_cancelled = (int type_, int deep, out bool) {
 	const kind = ty_kind.at(type_)
@@ -65,7 +72,10 @@ func can_be_cancelled = (int type_, int deep, out bool) {
 	var i = ty_first.at(type_)
 	const end = i + ty_count.at(type_)
 	while i < end; i += 1 {
-		if name_text(c_name.at(i)) == "cancelled" || c_count.at(i) > 0 && can_be_cancelled(f_type.at(c_first.at(i)), deep + 1) {
+		if name_text(c_name.at(i)) == "cancelled" || c_count.at(i) > 0 && can_be_cancelled(
+			f_type.at(c_first.at(i)),
+			deep + 1,
+		) {
 			return true
 		}
 	}
@@ -160,7 +170,10 @@ pub func end_of_body = (int decl, out int) {
 	}
 }
 
-func is_own = (int decl, out bool) => d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0
+func is_own = (
+	int decl,
+	out bool
+) => d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0
 
 pub func look_at_loops = () {
 	if task_runs.length == 0 {
@@ -247,14 +260,25 @@ func say_loop = (int from, int to) {
 		i += 1
 	}
 	if sleep == "" {
-		warn(from, "loop_ignores_cancellation", "This loop runs in a task but never checks for cancellation — add `Task.check_cancelled()!` (or poll `Task.current_cancelled()`)")
+		warn(
+			from,
+			"loop_ignores_cancellation",
+			"This loop runs in a task but never checks for cancellation — add `Task.check_cancelled()!` (or poll `Task.current_cancelled()`)",
+		)
 		return
 	}
 	const instead = if sleep == "sleep" -> "Task.sleep(length)!" else -> "Task.sleep_ms(ms)!"
-	warn(from, "loop_ignores_cancellation", "This loop runs in a task but never checks for cancellation — its `Time.\{sleep}` returns early once the task is cancelled; use `\{instead}`")
+	warn(
+		from,
+		"loop_ignores_cancellation",
+		"This loop runs in a task but never checks for cancellation — its `Time.\{sleep}` returns early once the task is cancelled; use `\{instead}`",
+	)
 }
 
-func is_time = (int decl, out bool) => decl != 0 && (d_flags.at(decl) & DF_LIBRARY) != 0 && name_text(d_name.at(decl)) == "Time"
+func is_time = (
+	int decl,
+	out bool
+) => decl != 0 && (d_flags.at(decl) & DF_LIBRARY) != 0 && name_text(d_name.at(decl)) == "Time"
 
 /** Whether a call waits for something: its name as it is said, or nothing. **/
 func waiting_name = (int inst, out string) {
@@ -297,8 +321,15 @@ pub func look_at_locks = () {
 			if (marks & W_CALL) != 0 {
 				const name = waiting_name(call_inst.at(w_other.at(i) - 1))
 				if name != "" {
-					const what = text_between(start_of(lock + 1), start_of(value_of(lock))).trim().to_string()
-					warn(start_of_chain(i), "waits_while_locked", "'\{name}' waits while '\{what}' is locked — every other task that needs the lock waits too; copy what you need out and wait after the 'with' block")
+					const what = text_between(
+						start_of(lock + 1),
+						start_of(value_of(lock)),
+					).trim().to_string()
+					warn(
+						start_of_chain(i),
+						"waits_while_locked",
+						"'\{name}' waits while '\{what}' is locked — every other task that needs the lock waits too; copy what you need out and wait after the 'with' block",
+					)
 				}
 			}
 			i += 1
@@ -378,7 +409,11 @@ pub func end_returns = (int inst) {
 	if is_scalar(not_null(result)) || not_null(result) == TY_STRING || result == TY_TEXT || ty_kind.at(result) == TK_VIEW || kind_of(d_tok.at(fi_decl.at(inst)) - 2) == T_HASH {
 		return
 	}
-	warn(lent_call, "missing_ref_out", "'\{name}' returns a borrowed element as a copy --> declare 'ref out \{type_text(result)}' to lend it instead")
+	warn(
+		lent_call,
+		"missing_ref_out",
+		"'\{name}' returns a borrowed element as a copy --> declare 'ref out \{type_text(result)}' to lend it instead",
+	)
 }
 
 // ---- Tasks that change the same global
@@ -455,7 +490,11 @@ func is_lock = (int open_, string name, out bool) {
 	return (d_flags.at(decl) & DF_LIBRARY) != 0 && name_text(d_name.at(decl)) == name && d_parent.at(decl) != 0 && name_text(d_name.at(d_parent.at(decl))) == "Mutex"
 }
 
-func are_same_place = (string a, string b, out bool) => a == b || a.starts_with("\{b}.") || b.starts_with("\{a}.")
+func are_same_place = (
+	string a,
+	string b,
+	out bool
+) => a == b || a.starts_with("\{b}.") || b.starts_with("\{a}.")
 
 /** The `{` around a token, or 0. **/
 func block_around = (int tok, out int) {
@@ -577,16 +616,27 @@ pub func look_at_races = () {
 		var path = ""
 		var k = 0
 		while k < task_at.length && path == ""; k += 1 {
-			if waits.at(k) == by && task_at.at(k) < tok && !is_waited(task_at.at(k), tok) && !are_either(task_at.at(k), tok) {
+			if waits.at(k) == by && task_at.at(k) < tok && !is_waited(
+				task_at.at(k),
+				tok,
+			) && !are_either(task_at.at(k), tok) {
 				path = shared_place(changed.at_or_panic(i), changed.at_or_panic(k))
 			}
 		}
 		if path != "" {
-			warn(tok, "task_race", "another task writes the global '\{path}' at the same time as this one --> return the result instead, or share it through a Locked<T>, Atomic or Channel")
+			warn(
+				tok,
+				"task_race",
+				"another task writes the global '\{path}' at the same time as this one --> return the result instead, or share it through a Locked<T>, Atomic or Channel",
+			)
 			continue
 		}
 		if changed.at_or_panic(i).length > 0 && is_repeated(tok, if by < 0 -> 0 - by else -> by) {
-			warn(tok, "task_race", "each pass of this loop starts a task that writes the global '\{changed.at_or_panic(i).at_or_panic(0)}', and they run at the same time --> return the result instead, or share it through a Locked<T>, Atomic or Channel")
+			warn(
+				tok,
+				"task_race",
+				"each pass of this loop starts a task that writes the global '\{changed.at_or_panic(i).at_or_panic(0)}', and they run at the same time --> return the result instead, or share it through a Locked<T>, Atomic or Channel",
+			)
 		}
 	}
 }
@@ -633,7 +683,11 @@ pub func look_at_bounds = (int decl) {
 		const param = param_names.at(d_params.at(decl) + i)
 		const at = ordered_at(decl, param)
 		if at > 0 {
-			warn(at, "generic_needs_bound", "'\{name_text(d_name.at(decl))}' orders '\{name_text(param)}' values, but its signature doesn't say so — declare '\{name_text(param)}: Comparable'")
+			warn(
+				at,
+				"generic_needs_bound",
+				"'\{name_text(d_name.at(decl))}' orders '\{name_text(param)}' values, but its signature doesn't say so — declare '\{name_text(param)}: Comparable'",
+			)
 		}
 	}
 }

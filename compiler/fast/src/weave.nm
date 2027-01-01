@@ -30,7 +30,7 @@ const HD_EXIT = 11
 const HD_FRAME = 12
 const HD_HAS_CALLS = 13
 /** For a small function: the registers for its arguments (nine), then for its results (two). For others: how many
- instructions take the arguments. **/
+instructions take the arguments. **/
 const HD_ARGS = 14
 const HD_SLOTS = 15
 /** Its lines and variables, for a debugger. **/
@@ -477,7 +477,10 @@ func weave = (int h, out int) {
 		const at = pending.rest.at(r_fixes + i * 2)
 		const to = pending.rest.at(r_labels + pending.rest.at(r_fixes + i * 2 + 1))
 		if to >= 0 {
-			is_label.set(to, if to <= at && at > is_label.at(to) -> at else -> (if is_label.at(to) == 0 -> 1 else -> is_label.at(to)))
+			is_label.set(
+				to,
+				if to <= at && at > is_label.at(to) -> at else -> (if is_label.at(to) == 0 -> 1 else -> is_label.at(to)),
+			)
 		}
 	}
 	new_at.cut(0)
@@ -502,7 +505,10 @@ func weave = (int h, out int) {
 			const inst = pending.rest.at(spot + 2)
 			const start = pending.rest.at(spot + 1)
 			spot += 3
-			if state_of(inst) == IR_KEPT && (inst == pending.head.at(h + HD_INST) || is_worth(ir_at.at(inst), i <= loop_to)) {
+			if state_of(inst) == IR_KEPT && (inst == pending.head.at(h + HD_INST) || is_worth(
+				ir_at.at(inst),
+				i <= loop_to,
+			)) {
 				const k = ir_at.at(inst)
 				const regs = v_float.length
 				const args_ = kept.head.at(k + HD_ARGS) + regs
@@ -615,7 +621,11 @@ func weave = (int h, out int) {
 }
 
 /** Whether to put a small function in here. **/
-func is_worth = (int h, bool in_loop, out bool) => kept.head.at(h + HD_COUNT) <= (if in_loop || for_release -> most_kept() else -> 18)
+func is_worth = (
+	int h,
+	bool in_loop,
+	out bool
+) => kept.head.at(h + HD_COUNT) <= (if in_loop || for_release -> most_kept() else -> 18)
 
 // ---- Finishing
 

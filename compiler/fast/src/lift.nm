@@ -116,7 +116,10 @@ func lift_all = () {
 	turn_loops()
 }
 
-inline func is_plain_reach = (int word, out bool) => (word & 0x3B000000) == 0x39000000 || (word & 0x3B200C00) == 0x38200800
+inline func is_plain_reach = (
+	int word,
+	out bool
+) => (word & 0x3B000000) == 0x39000000 || (word & 0x3B200C00) == 0x38200800
 
 /** Look at what is in the loop: gives whether anything can be lifted. **/
 func look_at_loop = (out bool) {
@@ -277,7 +280,10 @@ func lift_list = (int first, int at, bool is_sure, out int) {
 }
 
 /** Whether a register keeps its value for the whole loop. **/
-inline func is_steady_reg = (int reg, out bool) => reg < 0 || reg == 31 || (reg >= FIRST_V && set_in.at(reg - FIRST_V) != up_loop)
+inline func is_steady_reg = (
+	int reg,
+	out bool
+) => reg < 0 || reg == 31 || (reg >= FIRST_V && set_in.at(reg - FIRST_V) != up_loop)
 
 func lift_one = (int i, bool is_sure, out bool) {
 	const how = i_how.at(i)
@@ -758,9 +764,16 @@ var kp_load = Vec()
 var kp_reg = Vec()
 
 /** Whether two instructions work on the same place. **/
-func is_same_place = (int i, int j, out bool) => ((i_word.at(i) ^ i_word.at(j)) & 0xFF3FFFFF) == 0 && i_n.at(i) == i_n.at(j) && i_m.at(i) == i_m.at(j) && v_float_of(i_d.at(i)) == v_float_of(i_d.at(j))
+func is_same_place = (
+	int i,
+	int j,
+	out bool
+) => ((i_word.at(i) ^ i_word.at(j)) & 0xFF3FFFFF) == 0 && i_n.at(i) == i_n.at(j) && i_m.at(i) == i_m.at(j) && v_float_of(i_d.at(i)) == v_float_of(i_d.at(j))
 
-inline func v_float_of = (int reg, out int) => if reg >= FIRST_V -> v_float.at(reg - FIRST_V) else -> 0
+inline func v_float_of = (
+	int reg,
+	out int
+) => if reg >= FIRST_V -> v_float.at(reg - FIRST_V) else -> 0
 
 /** Whether a register has where the items are of a list that is in the frame itself: nothing else has those. **/
 func is_own_list = (int reg, out bool) {
@@ -829,7 +842,10 @@ func are_apart = (int i, int j, out bool) {
 		}
 		return start_byte(one) + (1 << size_shift(one)) <= start_byte(two_) || start_byte(two_) + (1 << size_shift(two_)) <= start_byte(one)
 	}
-	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_own_list(i_n.at(i)) || is_own_list(i_n.at(j)) || are_own_heads(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(j), i_n.at(i)))
+	return i_n.at(i) >= FIRST_V && i_n.at(j) >= FIRST_V && (is_own_list(i_n.at(i)) || is_own_list(i_n.at(j)) || are_own_heads(
+		i_n.at(i),
+		i_n.at(j),
+	) || is_apart_in_frame(i_n.at(i), i_n.at(j)) || is_apart_in_frame(i_n.at(j), i_n.at(i)))
 }
 
 /** Whether what a turn stores is in places that stay the same, where it loads from too: gives how many those are. **/
@@ -875,7 +891,11 @@ func count_places = (int from, int end, out int) {
 		}
 		const n = i_n.at(at)
 		const m = i_m.at(at)
-		const stays = load_ >= 0 && (n == 31 || (n >= FIRST_V && !is_set_between(n, from, end))) && (m < 0 || (m >= FIRST_V && !is_set_between(m, from, end)))
+		const stays = load_ >= 0 && (n == 31 || (n >= FIRST_V && !is_set_between(
+			n,
+			from,
+			end,
+		))) && (m < 0 || (m >= FIRST_V && !is_set_between(m, from, end)))
 		var fine = stays
 		k = 0
 		while k < others.length && fine; k += 1 {
@@ -918,7 +938,10 @@ var pr_kind = Vec()
 /** The register for the pair, or that has the address. **/
 var pr_reg = Vec()
 
-func pair_kind = (int reg, out int) => if reg >= FIRST_V && reg - FIRST_V < pr_kind.length -> pr_kind.at(reg - FIRST_V) else -> 0
+func pair_kind = (
+	int reg,
+	out int
+) => if reg >= FIRST_V && reg - FIRST_V < pr_kind.length -> pr_kind.at(reg - FIRST_V) else -> 0
 
 /** Whether each turn only works on item `count` of lists, and on floats that it makes from them. **/
 func can_be_pairs = (int from, int end, int count, out bool) {
@@ -959,7 +982,11 @@ func can_be_pairs = (int from, int end, int count, out bool) {
 			counts += 1
 			continue
 		}
-		if word == (ADD | (3 << 10)) && m == count && n >= FIRST_V && n != count && v_defs.at(d - FIRST_V) == 1 && !is_set_between(n, from, end) {
+		if word == (ADD | (3 << 10)) && m == count && n >= FIRST_V && n != count && v_defs.at(d - FIRST_V) == 1 && !is_set_between(
+			n,
+			from,
+			end,
+		) {
 			pr_kind.set(d - FIRST_V, 2)
 			continue
 		}
@@ -988,7 +1015,11 @@ func can_be_pairs = (int from, int end, int count, out bool) {
 			}
 			continue
 		}
-		if pair_op(word) == 0 || v_defs.at(d - FIRST_V) != 1 || !can_pair(n, from, end) || (m >= 0 && !can_pair(m, from, end)) {
+		if pair_op(word) == 0 || v_defs.at(d - FIRST_V) != 1 || !can_pair(
+			n,
+			from,
+			end,
+		) || (m >= 0 && !can_pair(m, from, end)) {
 			return false
 		}
 		pr_kind.set(d - FIRST_V, 1)
@@ -1010,7 +1041,12 @@ func can_be_pairs = (int from, int end, int count, out bool) {
 	return true
 }
 
-func can_pair = (int reg, int from, int end, out bool) => reg >= FIRST_V && is_float_reg(reg) && (pair_kind(reg) == 1 || !is_set_between(reg, from, end))
+func can_pair = (
+	int reg,
+	int from,
+	int end,
+	out bool
+) => reg >= FIRST_V && is_float_reg(reg) && (pair_kind(reg) == 1 || !is_set_between(reg, from, end))
 
 func pair_reg = (int reg, out int) => pr_reg.at(reg - FIRST_V)
 
@@ -1108,7 +1144,13 @@ func add_all_turns = (int t, int turns) {
 				}
 				case _ {
 					const made = late_pair()
-					add_new(pair_op(word), D_DEF, made, pair_reg(n), if m >= 0 -> pair_reg(m) else -> -1)
+					add_new(
+						pair_op(word),
+						D_DEF,
+						made,
+						pair_reg(n),
+						if m >= 0 -> pair_reg(m) else -> -1,
+					)
 					pr_reg.set(d - FIRST_V, made)
 				}
 			}
@@ -1200,7 +1242,13 @@ func add_pairs = (int t) {
 			}
 			case _ {
 				const made = late_pair()
-				add_new(pair_op(word), D_DEF, made, pair_reg(n), if m >= 0 -> pair_reg(m) else -> -1)
+				add_new(
+					pair_op(word),
+					D_DEF,
+					made,
+					pair_reg(n),
+					if m >= 0 -> pair_reg(m) else -> -1,
+				)
 				pr_reg.set(d - FIRST_V, made)
 			}
 		}
@@ -1331,7 +1379,11 @@ func put_turned = () {
 		if next_pairs < tu_top.length && tu_top.at(next_pairs) == i {
 			if tu_kind.at(next_pairs) == TU_PAIRS {
 				// (Which are pairs was only noted for the last that was looked at.)
-				const again = can_be_pairs(tu_body.at(next_pairs), tu_end.at(next_pairs), tu_reg.at(next_pairs))
+				const again = can_be_pairs(
+					tu_body.at(next_pairs),
+					tu_end.at(next_pairs),
+					tu_reg.at(next_pairs),
+				)
 				if again {
 					const turns = all_turns(next_pairs)
 					if turns > 0 {
@@ -1387,7 +1439,13 @@ func put_turned = () {
 					const load_ = kp_load.at(k)
 					// (The same without the bits that make it a load.)
 					const is_pair = v_float.at(kp_reg.at(k) - FIRST_V) == 2
-					add_new(if is_pair -> i_word.at(load_) & -4194305 else -> i_word.at(load_) & -12582913, D_USE, kp_reg.at(k), i_n.at(load_), i_m.at(load_))
+					add_new(
+						if is_pair -> i_word.at(load_) & -4194305 else -> i_word.at(load_) & -12582913,
+						D_USE,
+						kp_reg.at(k),
+						i_n.at(load_),
+						i_m.at(load_),
+					)
 				}
 				keeps = -1
 			}

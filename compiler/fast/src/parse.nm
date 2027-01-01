@@ -164,9 +164,15 @@ func note_set = (int name) {
 	set_marks.set(name, mark)
 }
 
-pub func is_set_later = (int name, out bool) => name < set_marks.length && set_marks.at(name) == mark
+pub func is_set_later = (
+	int name,
+	out bool
+) => name < set_marks.length && set_marks.at(name) == mark
 
-pub func is_in_memory = (int name, out bool) => name < name_marks.length && name_marks.at(name) == mark
+pub func is_in_memory = (
+	int name,
+	out bool
+) => name < name_marks.length && name_marks.at(name) == mark
 
 inline func at_kind = (int kind, out bool) => kind_of(p) == kind
 
@@ -223,7 +229,13 @@ func parse_swap = (out int) {
 	const left = parse_binary(1)
 	if at_word(K_swap) {
 		p += 1
-		return node(N_SWAP, at, if n_kind.at(left) == N_MV -> n_a.at(left) else -> left, parse_binary(1), 0)
+		return node(
+			N_SWAP,
+			at,
+			if n_kind.at(left) == N_MV -> n_a.at(left) else -> left,
+			parse_binary(1),
+			0,
+		)
 	}
 	return left
 }
@@ -266,7 +278,13 @@ pub func parse_binary = (int least, out int) {
 				left = node(if kind == T_ELSE_NULL -> N_ELSE else -> N_ELSE_ERR, at, left, right, 0)
 			}
 			case kind == T_ANDS || kind == T_ORS {
-				left = node(if kind == T_ANDS -> N_AND else -> N_OR, at, left, parse_binary(binds + 1), 0)
+				left = node(
+					if kind == T_ANDS -> N_AND else -> N_OR,
+					at,
+					left,
+					parse_binary(binds + 1),
+					0,
+				)
 			}
 			case kind == T_RANGE {
 				left = node(N_RANGE, at, left, parse_binary(binds + 1), 0)
@@ -514,7 +532,10 @@ func parse_primary = (out int) {
 				return made
 			}
 			if value_of(at) == K_embed_file && at_kind(T_LPAREN) {
-				const made = if kind_of(p + 1) == T_STR && value_of(p) == p + 2 -> embed_file(at, string_text(p + 1)) else -> -1
+				const made = if kind_of(p + 1) == T_STR && value_of(p) == p + 2 -> embed_file(
+					at,
+					string_text(p + 1),
+				) else -> -1
 				if kind_of(p + 1) != T_STR || value_of(p) != p + 2 {
 					error_tok(at, "'#embed_file' takes the path of a file, as a literal")
 				}
@@ -1184,7 +1205,14 @@ func parse_while = (out int) {
 func enter_local = (int at) {
 	const file = file_with(at)
 	if file >= 0 && cx_file.at(cx) != file {
-		cx = add_context(file, cx_decl.at(cx), cx_list.at(cx), cx_func.at(cx), cx_func_list.at(cx), cx_self.at(cx))
+		cx = add_context(
+			file,
+			cx_decl.at(cx),
+			cx_list.at(cx),
+			cx_func.at(cx),
+			cx_func_list.at(cx),
+			cx_self.at(cx),
+		)
 	}
 }
 
@@ -1195,7 +1223,10 @@ func parse_statement = (out int) {
 	const at = p
 	if (at_kind(T_NAME) || at_kind(T_AT)) && starts_local(p) {
 		if value_of(p) == K_type && kind_of(p + 1) == T_NAME && kind_of(p + 2) == T_SET {
-			error_tok(p, "A named type can only be declared at the top level of a file: \{name_text(value_of(p + 1))}")
+			error_tok(
+				p,
+				"A named type can only be declared at the top level of a file: \{name_text(value_of(p + 1))}",
+			)
 		}
 		var after = after_local(p)
 		if after < 0 {
@@ -1297,7 +1328,10 @@ func parse_with = (out int) {
 	var root = locked
 	while n_kind.at(root) == N_FIELD; root = n_a.at(root) {}
 	if n_kind.at(root) != N_NAME {
-		error_tok(lock, "'with' takes a variable or field: a lock made here is gone before the block starts")
+		error_tok(
+			lock,
+			"'with' takes a variable or field: a lock made here is gone before the block starts",
+		)
 	}
 	const callee = node(N_FIELD, at, locked, name_of("fast_hold"), 0)
 	const hold = node(N_DECL, at, node(N_CALL, at, callee, -1, 0), 0, 0)
@@ -1321,7 +1355,13 @@ func parse_with = (out int) {
 		// (What is locked is a variable or a field, so it can be read again.)
 		p = lock + 1
 		const slot = node(N_FIELD, at, parse_expression(), name_of("fast_slot"), 0)
-		const value = node(N_INDEX, name_at, node(N_CALL, at, slot, -1, 0), node(N_INT, at, 0, 0, 0), 0)
+		const value = node(
+			N_INDEX,
+			name_at,
+			node(N_CALL, at, slot, -1, 0),
+			node(N_INT, at, 0, 0, 0),
+			0,
+		)
 		last = node(N_DECL, name_at, value, name, type_)
 		n_x.set(last, K_ref)
 		n_next.set(hold, last)

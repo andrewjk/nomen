@@ -30,13 +30,19 @@ pub func must_finish = (int type_, out bool) {
 		if has_final.length < d_name.length {
 			find_finals()
 		}
-		ends_kind.set(type_, if has_final.at(ty_a.at(type_)) == 1 && destroyer(type_) == 0 -> 2 else -> 1)
+		ends_kind.set(
+			type_,
+			if has_final.at(ty_a.at(type_)) == 1 && destroyer(type_) == 0 -> 2 else -> 1,
+		)
 	}
 	return ends_kind.at(type_) == 2
 }
 
 /** Whether a value of this type has to be finished, or emptied. **/
-pub func must_end = (int type_, out bool) => must_finish(type_) || is_list_of(type_, K_List) && must_finish(arg_of(type_, 0))
+pub func must_end = (
+	int type_,
+	out bool
+) => must_finish(type_) || is_list_of(type_, K_List) && must_finish(arg_of(type_, 0))
 
 /** Its finishers: `commit() or rollback()`. **/
 func finishers = (int type_, out string) {
@@ -93,7 +99,10 @@ func stuck_inside = (int type_, int most, out int) {
 pub func check_holds = (int tok, int type_) {
 	const inside = stuck_inside(type_, 6)
 	if inside != 0 {
-		error_tok(tok, "A \{type_text(inside)} can't be in a \{type_text(type_)}: it has to be finished with \{finishers(inside)}, so keep it in a variable, a parameter or a List")
+		error_tok(
+			tok,
+			"A \{type_text(inside)} can't be in a \{type_text(type_)}: it has to be finished with \{finishers(inside)}, so keep it in a variable, a parameter or a List",
+		)
 	}
 }
 
@@ -103,8 +112,14 @@ pub func check_held_fields = (int tok, int type_) {
 	const end = i + ty_count.at(type_)
 	while i < end; i += 1 {
 		if must_end(f_type.at(i)) && !must_finish(type_) {
-			const what = if must_finish(f_type.at(i)) -> f_type.at(i) else -> arg_of(f_type.at(i), 0)
-			error_tok(tok, "'\{name_text(f_name.at(i))}' has to be finished with \{finishers(what)}: give \{type_text(type_)} a 'final func' that moves it out and finishes it, and no '#destroy'")
+			const what = if must_finish(f_type.at(i)) -> f_type.at(i) else -> arg_of(
+				f_type.at(i),
+				0,
+			)
+			error_tok(
+				tok,
+				"'\{name_text(f_name.at(i))}' has to be finished with \{finishers(what)}: give \{type_text(type_)} a 'final func' that moves it out and finishes it, and no '#destroy'",
+			)
 		} else {
 			check_holds(tok, f_type.at(i))
 		}

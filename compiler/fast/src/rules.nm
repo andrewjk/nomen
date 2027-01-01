@@ -13,7 +13,10 @@ pub var trusts_library = true
 /** The library's own code was checked when it was written. **/
 pub func is_trusted = (out bool) => trusts_library && is_library_ns(file_ns.at(cx_file.at(cx)))
 
-pub func rule_of = (int field, out int) => if field >= 0 && field < fd_rule.length -> fd_rule.at(field) else -> 0
+pub func rule_of = (
+	int field,
+	out int
+) => if field >= 0 && field < fd_rule.length -> fd_rule.at(field) else -> 0
 
 pub func has_rules = (int inst, out bool) {
 	const from = fi_params.at(inst)
@@ -85,10 +88,16 @@ pub func rule_end = (int rule, out int) {
 }
 
 /** What a rule says, as it is written. **/
-pub func rule_source = (int rule, out string) => text_between(start_of(rule), start_of(rule_end(rule))).trim().to_string()
+pub func rule_source = (
+	int rule,
+	out string
+) => text_between(start_of(rule), start_of(rule_end(rule))).trim().to_string()
 
 /** The rule on a parameter as it is written, or the named type that has it. **/
-pub func param_rule_text = (int param, out string) => if p_rule.at(param) != 0 -> rule_source(p_rule.at(param)) else -> type_text(full_at(p_full, param))
+pub func param_rule_text = (
+	int param,
+	out string
+) => if p_rule.at(param) != 0 -> rule_source(p_rule.at(param)) else -> type_text(full_at(p_full, param))
 
 /** A function with rules can't be used where nothing says that it has them. **/
 pub func refuse_rules = (int inst, int tok) {
@@ -97,7 +106,10 @@ pub func refuse_rules = (int inst, int tok) {
 	while i < fi_count.at(inst); i += 1 {
 		const rule = p_rule.at(from + i)
 		if rule != 0 || full_at(p_full, from + i) != 0 {
-			error_tok(tok, "'\{name_text(d_name.at(fi_decl.at(inst)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but a function type can't carry that, so calls through it wouldn't be checked: wrap it in a lambda that checks the value first")
+			error_tok(
+				tok,
+				"'\{name_text(d_name.at(fi_decl.at(inst)))}' constrains '\{name_text(p_name.at(from + i))}' (\{param_rule_text(from + i)}), but a function type can't carry that, so calls through it wouldn't be checked: wrap it in a lambda that checks the value first",
+			)
 			return
 		}
 	}
@@ -112,7 +124,10 @@ pub func check_open = (int tok, int trait_, int decl) {
 	}
 	const name = open_name(trait_, decl)
 	if name > 0 {
-		error_tok(tok, "'\{name_text(d_name.at(decl))}' can't be called through '\{name_text(d_name.at(trait_))}': the types that have it constrain '\{name_text(name)}', and the trait doesn't, so the call wouldn't be checked: take a type that states the constraint, such as 'List<T>'")
+		error_tok(
+			tok,
+			"'\{name_text(d_name.at(decl))}' can't be called through '\{name_text(d_name.at(trait_))}': the types that have it constrain '\{name_text(name)}', and the trait doesn't, so the call wouldn't be checked: take a type that states the constraint, such as 'List<T>'",
+		)
 	}
 }
 
@@ -124,7 +139,10 @@ pub func open_name = (int trait_, int decl, out int) {
 		var i = 1
 		while i < d_kind.length; i += 1 {
 			const parent = d_parent.at(i)
-			if d_kind.at(i) == D_FUNC && d_name.at(i) == d_name.at(decl) && parent != 0 && i != decl && (d_flags.at(i) & DF_LIBRARY) != 0 && d_kind.at(parent) != D_TRAIT && has_trait_named(parent, trait_) && ruled_param(i) != 0 {
+			if d_kind.at(i) == D_FUNC && d_name.at(i) == d_name.at(decl) && parent != 0 && i != decl && (d_flags.at(i) & DF_LIBRARY) != 0 && d_kind.at(parent) != D_TRAIT && has_trait_named(
+				parent,
+				trait_,
+			) && ruled_param(i) != 0 {
 				open_method.set(decl, ruled_param(i) + 1)
 			}
 		}

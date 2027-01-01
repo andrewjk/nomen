@@ -43,7 +43,10 @@ func belongs_with = (int one, int other, out bool) {
 }
 
 /** Where in the frame a load or store of eight bytes goes, or -1. **/
-inline func plain_slot = (int word, out int) => if (word & 0xFB800000) == 0xF9000000 -> ((word >> 10) & 4095) * 8 else -> -1
+inline func plain_slot = (
+	int word,
+	out int
+) => if (word & 0xFB800000) == 0xF9000000 -> ((word >> 10) & 4095) * 8 else -> -1
 
 func find_slots = (int size, out bool) {
 	w_joined.cut(0)
@@ -83,7 +86,10 @@ func find_slots = (int size, out bool) {
 					// (Nothing was put there yet, as far as can be seen.)
 					w_stays.set(w, 1)
 				}
-				w_count.set(w, w_count.at(w) + (if (word & 0x04000000) != 0 -> (1 << 32) + 1 else -> 1))
+				w_count.set(
+					w,
+					w_count.at(w) + (if (word & 0x04000000) != 0 -> (1 << 32) + 1 else -> 1),
+				)
 				continue
 			}
 			const shift = size_shift(word)
@@ -223,7 +229,10 @@ func lift_refs = (out bool) {
 	var k = 0
 	while k < fi_count.at(inst) && k < 8; k += 1 {
 		const type_ = p_type.at(params + k)
-		if p_how.at(params + k) == BY_REF && (type_ == TY_INT || type_ == TY_UINT || type_ == TY_FLOAT) && lift_ref(k, count) {
+		if p_how.at(params + k) == BY_REF && (type_ == TY_INT || type_ == TY_UINT || type_ == TY_FLOAT) && lift_ref(
+			k,
+			count,
+		) {
 			any = true
 		}
 	}

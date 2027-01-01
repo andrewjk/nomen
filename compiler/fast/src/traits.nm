@@ -13,7 +13,10 @@ pub const G_TABLE = 100
 /** `G_THUNK - i`: function `i` for a value whose address is given. **/
 pub const G_THUNK = -1
 
-pub func is_trait = (int type_, out bool) => ty_kind.at(type_) == TK_STRUCT && d_kind.at(ty_a.at(type_)) == D_TRAIT
+pub func is_trait = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_STRUCT && d_kind.at(ty_a.at(type_)) == D_TRAIT
 
 /** The trait that a token in a type's list of them names, or 0. **/
 pub func trait_at = (int decl, int tok, out int) {
@@ -38,7 +41,10 @@ pub func conforms = (int type_, int want, out bool) {
 		if has == ty_a.at(want) && (ty_b.at(want) == 0 || trait_list(type_, has) == ty_b.at(want)) {
 			return true
 		}
-		if has != 0 && d_trait_count.at(has) > 0 && conforms(type_of(TK_STRUCT, has, trait_list(type_, has)), want) {
+		if has != 0 && d_trait_count.at(has) > 0 && conforms(
+			type_of(TK_STRUCT, has, trait_list(type_, has)),
+			want,
+		) {
 			return true
 		}
 	}
@@ -142,7 +148,11 @@ pub func point_at_field = (int type_, int field) {
 	const at = take_temp()
 	load_word(X16, from, off + 8)
 	load_word(at, from, off)
-	two(0xB9800000 | ((TABLE_METHODS + tm_count.at(ty_a.at(type_)) + f_offset.at(field)) << 10), X17, X16)
+	two(
+		0xB9800000 | ((TABLE_METHODS + tm_count.at(ty_a.at(type_)) + f_offset.at(field)) << 10),
+		X17,
+		X16,
+	)
 	const place = take_temp()
 	three(ADD, place, at, X17)
 	pop_value()
@@ -171,7 +181,13 @@ pub func write_table = (int inst) {
 			continue
 		}
 		need(made)
-		put_entry(start, if is_scalar(type_) && p_how.at(fi_params.at(made)) != BY_REF -> glue_of(G_THUNK - made, type_) else -> made)
+		put_entry(
+			start,
+			if is_scalar(type_) && p_how.at(fi_params.at(made)) != BY_REF -> glue_of(
+				G_THUNK - made,
+				type_,
+			) else -> made,
+		)
 	}
 	// Where the trait's fields are.
 	const want = fi_list.at(inst) - G_TABLE
@@ -184,7 +200,10 @@ pub func write_table = (int inst) {
 }
 
 /** Whether nothing in a type says that it can't be copied. **/
-func can_copy = (int type_, out bool) => ty_kind.at(type_) != TK_STRUCT || destroyer(type_) == 0 || find_method(type_, K_copy) != 0
+func can_copy = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) != TK_STRUCT || destroyer(type_) == 0 || find_method(type_, K_copy) != 0
 
 pub func write_thunk = (int inst) {
 	begin_function()

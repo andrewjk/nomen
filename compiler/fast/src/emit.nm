@@ -126,7 +126,10 @@ func reg_of = (int i, out int) {
 }
 
 /** The same, but a zero needs none. **/
-func reg_or_zero = (int i, out int) => if s_kind.at(i) == S_INT && s_val.at(i) == 0 -> ZR else -> reg_of(i)
+func reg_or_zero = (
+	int i,
+	out int
+) => if s_kind.at(i) == S_INT && s_val.at(i) == 0 -> ZR else -> reg_of(i)
 
 /** Put a value, or an address, in a certain register. **/
 func move_to = (int i, int reg) {
@@ -831,7 +834,10 @@ func check_copy = (int n, int type_) {
 		return
 	}
 	if shows_copies || (fn_is_ours && must_say_copy(n, type_)) {
-		error_tok(n_tok.at(n), "This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'")
+		error_tok(
+			n_tok.at(n),
+			"This would copy \{type_text(type_)}, which owns memory: use 'mv', or '.copy()'",
+		)
 	}
 }
 
@@ -1311,7 +1317,11 @@ func gen_call = (int n, int dest, int off) {
 		const list = ty_a.at(n_type.at(n_a.at(n)))
 		var i = 0
 		while i < count; i += 1 {
-			gen_arg(args.at(first + i), bare(lists.at(list + 3 + i * 2)), lists.at(list + 4 + i * 2))
+			gen_arg(
+				args.at(first + i),
+				bare(lists.at(list + 3 + i * 2)),
+				lists.at(list + 4 + i * 2),
+			)
 		}
 		pass_args(base + 1, count)
 		if dest >= 0 {
@@ -2146,7 +2156,10 @@ func gen = (int n) {
 		}
 		case N_MV {
 			const inner = n_a.at(n)
-			if owns(type_) && is_place(inner) && !is_new(inner) && !(skip_local >= 0 && is_local(inner, skip_local)) {
+			if owns(type_) && is_place(inner) && !is_new(inner) && !(skip_local >= 0 && is_local(
+				inner,
+				skip_local,
+			)) {
 				gen_place(inner)
 				const at = top()
 				const base = reg_of(at)
@@ -2547,7 +2560,11 @@ func put_spawn = (int n, int dest, int off) {
 	const to = push_value(S_MEM, reg, 0)
 	put_word(count, to, 8)
 	const result = if what == C_VALUE -> n_type.at(inner) else -> fi_result.at(inst)
-	put_word(if result == TY_VOID || result == TY_NEVER -> -1 else -> (if is_scalar(result) -> size_of(result) else -> 0), to, 16)
+	put_word(
+		if result == TY_VOID || result == TY_NEVER -> -1 else -> (if is_scalar(result) -> size_of(result) else -> 0),
+		to,
+		16,
+	)
 	put_word(drops, to, 48)
 	if what == C_VALUE {
 		put(n_a.at(inner), to, place, true)
@@ -2621,7 +2638,11 @@ func put_spawn = (int n, int dest, int off) {
 	}
 	const type_ = n_type.at(n)
 	const given = bare_arg(type_, 0)
-	address_of(4, REF_TEXT, name_place(if what == C_FUNC -> d_name.at(fi_decl.at(inst)) else -> K_Task))
+	address_of(
+		4,
+		REF_TEXT,
+		name_place(if what == C_FUNC -> d_name.at(fi_decl.at(inst)) else -> K_Task),
+	)
 	if owns(given) {
 		address_of(3, REF_CODE, glue_of(G_DROP, given))
 	} else {
@@ -2795,7 +2816,13 @@ func give_payload = (int type_, int mode, int dest, int off, bool own, bool was_
 			load_top(type_)
 			store_as(reg_of(top()), reg_of(dest), s_off.at(dest) + off, type_)
 		} else {
-			copy_bytes(reg_of(dest), s_off.at(dest) + off, reg_of(from), s_off.at(from), size_of(type_))
+			copy_bytes(
+				reg_of(dest),
+				s_off.at(dest) + off,
+				reg_of(from),
+				s_off.at(from),
+				size_of(type_),
+			)
 		}
 	}
 	pop_value()
@@ -2880,7 +2907,13 @@ func gen_checked = (int n, int mode, int dest, int off, bool own, int end) {
 			pop_value()
 			push_local_result()
 		} else {
-			copy_bytes(reg_of(at), s_off.at(at) + f_offset.at(c_first.at(to)), SP, slot + f_offset.at(c_first.at(fail)), size_of(err))
+			copy_bytes(
+				reg_of(at),
+				s_off.at(at) + f_offset.at(c_first.at(to)),
+				SP,
+				slot + f_offset.at(c_first.at(fail)),
+				size_of(err),
+			)
 		}
 		put_word(c_value.at(to), at, 0)
 		pop_value()
@@ -2962,7 +2995,10 @@ func gen_pattern = (int n, int at, int type_, int no) {
 			compare(reg_of(top() - 1), reg_of(top()))
 			pop_value()
 			pop_value()
-			jump_if(if n_x.at(n) == 1 -> (if signed -> GT else -> HI) else -> (if signed -> GE else -> HS), no)
+			jump_if(
+				if n_x.at(n) == 1 -> (if signed -> GT else -> HI) else -> (if signed -> GE else -> HS),
+				no,
+			)
 		}
 		case N_P_STRUCT {
 			var i = n_a.at(n)
@@ -3025,7 +3061,13 @@ func gen_value_pattern = (int value, int at, int type_, int no) {
 		const b = top()
 		if is_float(inner) {
 			const y = float_of(b)
-			put_ins(if inner == TY_FLOAT32 -> 0x1E202000 else -> 0x1E602000, 0, -1, float_of(b - 1), y)
+			put_ins(
+				if inner == TY_FLOAT32 -> 0x1E202000 else -> 0x1E602000,
+				0,
+				-1,
+				float_of(b - 1),
+				y,
+			)
 		} else {
 			if s_kind.at(b) == S_INT {
 				compare_int(reg_of(b - 1), s_val.at(b))
@@ -3710,7 +3752,10 @@ func find_near = () {
 	}
 }
 
-func f_is_set = (int inst, out bool) => fi_decl.at(inst) != 0 && d_name.at(fi_decl.at(inst)) == K_set
+func f_is_set = (
+	int inst,
+	out bool
+) => fi_decl.at(inst) != 0 && d_name.at(fi_decl.at(inst)) == K_set
 
 /** Put a small list in the frame with all that is in it, if it stays there. **/
 func put_near = (int value, int local, int type_, out bool) {
@@ -4129,7 +4174,7 @@ func gen_items = (int n, int start, int end, int next) {
 		bind_item_at(n, if more < 0 -> slot + after_null(item_type) else -> slot)
 		loop_body(n, end, next, had)
 		meet(next)
-	gen_step(n)
+		gen_step(n)
 		if !is_dead {
 			frame_top = had_top
 		}
@@ -4162,7 +4207,7 @@ func gen_items = (int n, int start, int end, int next) {
 		frame_top = had_top
 		home_regs.cut(had_homes)
 		meet(next)
-	gen_step(n)
+		gen_step(n)
 		step_local(at)
 		jump(start)
 		meet(end)
@@ -4521,7 +4566,10 @@ func put_lambda = (int n, int dest, int off, bool own) {
 	size = round_up(size, 8)
 	const owners = size
 	if shared && !own && (n >= only_called.length || only_called.at(n) == 0) {
-		error_node(n, "This takes a value that can't be copied, and is only lent here: put the function in a variable first, and give that")
+		error_node(
+			n,
+			"This takes a value that can't be copied, and is only lent here: put the function in a variable first, and give that",
+		)
 	}
 	var at = 0
 	if own {
@@ -5182,7 +5230,10 @@ func compare_parts = (int type_, int a, int a_off, int b, int b_off, int no) {
 }
 
 /** Whether `==` looks at what is in an enum's cases, rather than only at which it is. **/
-func compares_fields = (int type_, out bool) => ty_kind.at(type_) != TK_ENUM || has_trait(type_, "Equatable")
+func compares_fields = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) != TK_ENUM || has_trait(type_, "Equatable")
 
 func compare_inner = (int type_, int a, int b, int no) {
 	move_reg(0, a)
@@ -5226,7 +5277,10 @@ pub var use_calls = Vec()
 pub var lambda_uses = 0
 
 /** What happens when a global ends is part of what the program does. (Memory alone isn't freed: the program is over.) **/
-pub func is_ended = (int decl, out bool) => (d_flags.at(decl) & DF_LIBRARY) == 0 && g_type.at(decl) > 0 && owns(g_type.at(decl)) && is_loud(g_type.at(decl))
+pub func is_ended = (
+	int decl,
+	out bool
+) => (d_flags.at(decl) & DF_LIBRARY) == 0 && g_type.at(decl) > 0 && owns(g_type.at(decl)) && is_loud(g_type.at(decl))
 
 pub func is_used_global = (int decl, out bool) => decl < g_place.length && g_place.at(decl) != 0
 

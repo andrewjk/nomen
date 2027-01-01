@@ -279,7 +279,10 @@ pub func note_reads = (int from, int to) {
 	}
 }
 
-func is_mentioned = (int name, out bool) => name < in_stretch.length && in_stretch.at(name) == which_stretch
+func is_mentioned = (
+	int name,
+	out bool
+) => name < in_stretch.length && in_stretch.at(name) == which_stretch
 
 func is_discard = (int name, out bool) => byte_at_name(name) == 95
 
@@ -329,12 +332,20 @@ func look_at_name = (int tok, int marks) {
 	}
 	if (marks & W_VIEW) != 0 || value_of(w_other.at(tok) + 1) == K_view {
 		if value_of(w_other.at(tok)) == K_var {
-			warn(tok, "view_never_repointed", "View '\{text}' is never re-pointed, consider dropping 'var' (use 'view \{text} = ...')")
+			warn(
+				tok,
+				"view_never_repointed",
+				"View '\{text}' is never re-pointed, consider dropping 'var' (use 'view \{text} = ...')",
+			)
 		}
 		return
 	}
 	if (marks & W_VAR) != 0 {
-		warn(tok, "variable_never_changed", "Variable '\{text}' is never changed, consider using const")
+		warn(
+			tok,
+			"variable_never_changed",
+			"Variable '\{text}' is never changed, consider using const",
+		)
 	}
 }
 
@@ -379,7 +390,11 @@ func look_at_type = (int at, int file) {
 			case _ -> false
 		}
 	}
-	if kind_of(value) == T_NAME && kind_of(value + count) == T_LPAREN && is_same_text(at, value, count) {
+	if kind_of(value) == T_NAME && kind_of(value + count) == T_LPAREN && is_same_text(
+		at,
+		value,
+		count,
+	) {
 		// (Only if that makes one, and is all of the value.)
 		const after = value_of(value + count) + 1
 		// (One that is declared in a function isn't found from here, but a function of that name would be.)
@@ -389,7 +404,11 @@ func look_at_type = (int at, int file) {
 	if same {
 		const type_ = text_between(start_of(at), start_of(tok)).trim().to_string()
 		const text = name_text(value_of(tok)).copy()
-		warn(at, "type_annotation_redundant", "Type annotation on '\{text}' is redundant — '\{type_}' is already inferred; run 'nomen format' to drop it")
+		warn(
+			at,
+			"type_annotation_redundant",
+			"Type annotation on '\{text}' is redundant — '\{type_}' is already inferred; run 'nomen format' to drop it",
+		)
 	}
 }
 
@@ -447,7 +466,11 @@ func look_at_params = (int decl) {
 		const text = name_text(name).copy()
 		if word == K_ref {
 			if (marks & (W_SET | W_CHANGED)) == 0 && is_mentioned(name) && is_own_choice(decl) {
-				warn(tok, "ref_parameter_never_written", "Ref parameter '\{text}' is only read — drop 'ref' here and where it is passed")
+				warn(
+					tok,
+					"ref_parameter_never_written",
+					"Ref parameter '\{text}' is only read — drop 'ref' here and where it is passed",
+				)
 			}
 			if is_mentioned(name) {
 				continue
@@ -524,17 +547,28 @@ func look_at_self = (int decl, int from, int tok, int marks) {
 		if is_asked_for(decl) {
 			return
 		}
-		warn(from, "receiver_never_mutated", "Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'")
+		warn(
+			from,
+			"receiver_never_mutated",
+			"Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'",
+		)
 		return
 	}
 	if has_set || (marks & W_HEAP) != 0 || kind_of(d_tok.at(decl) - 2) == T_HASH {
 		return
 	}
 	const parent = d_parent.at(decl)
-	if parent == 0 || d_param_count.at(parent) == 0 && (d_flags.at(parent) & DF_MV) == 0 && !any_displaces(declared_type(parent, 0)) {
+	if parent == 0 || d_param_count.at(parent) == 0 && (d_flags.at(parent) & DF_MV) == 0 && !any_displaces(declared_type(
+		parent,
+		0,
+	)) {
 		return
 	}
-	warn(from, "receiver_needs_empty_field_set", "Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive")
+	warn(
+		from,
+		"receiver_needs_empty_field_set",
+		"Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive",
+	)
 }
 
 /** The name that a function is declared with. **/
@@ -556,7 +590,10 @@ func first_word = (int decl, out int) {
 	return i
 }
 
-func is_func_word = (int name, out bool) => name == K_func || name == K_pub || name == K_internal || name == K_unsafe || name == K_inline
+func is_func_word = (
+	int name,
+	out bool
+) => name == K_func || name == K_pub || name == K_internal || name == K_unsafe || name == K_inline
 
 func says_pub = (int decl, out bool) {
 	var i = first_word(decl)
@@ -639,7 +676,11 @@ pub func give_warnings = () {
 			while i < value_of(from); i += 1 {
 				const marks = marks_of(i)
 				if (marks & W_PARAM) != 0 && (marks & W_REF) == 0 && !is_discard(value_of(i)) && !is_mentioned(value_of(i)) {
-					warn(i, "parameter_never_used", "Parameter '\{name_text(value_of(i))}' is never used")
+					warn(
+						i,
+						"parameter_never_used",
+						"Parameter '\{name_text(value_of(i))}' is never used",
+					)
 				}
 			}
 			go_over_body(value_of(from) + 1, to)
@@ -678,7 +719,11 @@ func say_found = () {
 		if i > 0 && was_said(order, i) {
 			continue
 		}
-		say_warning(found_at.at(which), found_code.at_or_panic(which), found_text.at_or_panic(which))
+		say_warning(
+			found_at.at(which),
+			found_code.at_or_panic(which),
+			found_text.at_or_panic(which),
+		)
 	}
 }
 

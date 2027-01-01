@@ -229,13 +229,19 @@ func check_start = () {
 		const name = name_text(d_name.at(early_found))
 		switch {
 			case early_in != 0 {
-				error_tok(d_tok.at(decl), "'\{name_text(d_name.at(early_in))}' uses '\{name}', which isn't set yet when this runs: move the declaration of '\{name}' above it")
+				error_tok(
+					d_tok.at(decl),
+					"'\{name_text(d_name.at(early_in))}' uses '\{name}', which isn't set yet when this runs: move the declaration of '\{name}' above it",
+				)
 			}
 			case early_found == decl {
 				error_tok(d_tok.at(decl), "'\{name}' is used in its own first value")
 			}
 			case _ {
-				error_tok(d_tok.at(decl), "'\{name}' isn't set yet here: move its declaration above this one")
+				error_tok(
+					d_tok.at(decl),
+					"'\{name}' isn't set yet here: move its declaration above this one",
+				)
 			}
 		}
 	}
@@ -380,7 +386,11 @@ func check_library = () {
 		}
 		clear_nodes()
 		clear_locals()
-		const inst = inst_of(decl, if parent == 0 -> 0 else -> declared_type(parent, stand_ins(parent)), stand_ins(decl))
+		const inst = inst_of(
+			decl,
+			if parent == 0 -> 0 else -> declared_type(parent, stand_ins(parent)),
+			stand_ins(decl),
+		)
 		if inst >= gone_over || fi_queued.at(inst) == 0 {
 			fi_queued.set(inst, 1)
 			only_check(inst)
@@ -397,7 +407,11 @@ func check_names = (int decl) {
 	clear_nodes()
 	clear_locals()
 	if d_kind.at(decl) != D_FUNC {
-		var _ = size_of(if d_kind.at(decl) == D_TRAIT -> type_of(TK_STRUCT, decl, stand_ins(decl)) else -> declared_type(decl, stand_ins(decl)))
+		var _ = size_of(if d_kind.at(decl) == D_TRAIT -> type_of(
+			TK_STRUCT,
+			decl,
+			stand_ins(decl),
+		) else -> declared_type(decl, stand_ins(decl)))
 		return
 	}
 	const owner = switch {
@@ -426,7 +440,11 @@ func stand_ins = (int decl, out int) {
 	while i < count; i += 1 {
 		const at = if d_params.at(decl) + i < param_bound.length -> param_bound.at(d_params.at(decl) + i) else -> 0
 		const trait_ = if at > 0 && kind_of(at) == T_NAME -> trait_at(decl, at) else -> 0
-		stands.push(if trait_ != 0 && d_param_count.at(trait_) == 0 && (d_flags.at(trait_) & DF_LIBRARY) == 0 -> type_of(TK_STRUCT, trait_, 0) else -> TY_INT)
+		stands.push(if trait_ != 0 && d_param_count.at(trait_) == 0 && (d_flags.at(trait_) & DF_LIBRARY) == 0 -> type_of(
+			TK_STRUCT,
+			trait_,
+			0,
+		) else -> TY_INT)
 	}
 	return list_of(ref stands, count)
 }

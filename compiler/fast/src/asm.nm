@@ -405,7 +405,13 @@ pub func load_as = (int reg, int base, int off, int type_) {
 			load_word(reg, base, off)
 		}
 		case size == 4 {
-			reach(if is_float_reg(reg) -> 0xBD400000 else -> (if type_ == TY_INT32 -> 0xB9800000 else -> 0xB9400000), reg, base, off, 4)
+			reach(
+				if is_float_reg(reg) -> 0xBD400000 else -> (if type_ == TY_INT32 -> 0xB9800000 else -> 0xB9400000),
+				reg,
+				base,
+				off,
+				4,
+			)
 		}
 		case size == 2 {
 			reach(if type_ == TY_INT16 -> 0x79800000 else -> 0x79400000, reg, base, off, 2)
@@ -483,4 +489,3 @@ pub func zero_block = (int to, int off, int size) {
 		at += 1
 	}
 }
-

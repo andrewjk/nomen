@@ -23,7 +23,16 @@ func push_name = (ref Bytes to, string name, int size) {
 
 func up = (int n, int to: to > 0, out int) => (n + to - 1) / to * to
 
-func segment = (ref Bytes to, string name, int address, int size, int from, int length, int prot, int sections) {
+func segment = (
+	ref Bytes to,
+	string name,
+	int address,
+	int size,
+	int from,
+	int length,
+	int prot,
+	int sections
+) {
 	to.push32(0x19)
 	to.push32(72 + sections * 80)
 	push_name(ref to, name, 16)
@@ -37,7 +46,16 @@ func segment = (ref Bytes to, string name, int address, int size, int from, int 
 	to.push32(0)
 }
 
-func section = (ref Bytes to, string name, string in_, int address, int size, int from, int align, int flags) {
+func section = (
+	ref Bytes to,
+	string name,
+	string in_,
+	int address,
+	int size,
+	int from,
+	int align,
+	int flags
+) {
 	push_name(ref to, name, 16)
 	push_name(ref to, in_, 16)
 	to.push64(address)
@@ -244,21 +262,75 @@ pub func write_program = (string path, int entry) {
 	var count = 0
 	segment(ref head, "__PAGEZERO", 0, TEXT_AT, 0, 0, 0, 0)
 	segment(ref head, "__TEXT", TEXT_AT, text_end, 0, text_end, 5, 2)
-	section(ref head, "__text", "__TEXT", TEXT_AT + HEADER_ROOM, code_size, HEADER_ROOM, 2, 0x80000400)
+	section(
+		ref head,
+		"__text",
+		"__TEXT",
+		TEXT_AT + HEADER_ROOM,
+		code_size,
+		HEADER_ROOM,
+		2,
+		0x80000400,
+	)
 	section(ref head, "__cstring", "__TEXT", TEXT_AT + text_from, literals.length, text_from, 0, 0)
 	segment(ref head, "__DATA", data_at, debug_at - data_at, text_end, data_file, 3, 2)
 	section(ref head, "__got", "__DATA", data_at, names_size_ + own_size, text_end, 3, 0)
 	section(ref head, "__bss", "__DATA", zero_at, zeros_length, 0, 4, 1)
 	if is_debug {
 		segment(ref head, "__DWARF", debug_at, up(debug_size, PAGE), debug_from, debug_size, 1, 4)
-		section(ref head, "__debug_abbrev", "__DWARF", debug_at, abbrevs.length, debug_from, 0, 0x02000000)
-		section(ref head, "__debug_line", "__DWARF", debug_at + abbrevs.length, lines.length, debug_from + abbrevs.length, 0, 0x02000000)
-		section(ref head, "__debug_info", "__DWARF", debug_at + abbrevs.length + lines.length, info.length, debug_from + abbrevs.length + lines.length, 0, 0x02000000)
+		section(
+			ref head,
+			"__debug_abbrev",
+			"__DWARF",
+			debug_at,
+			abbrevs.length,
+			debug_from,
+			0,
+			0x02000000,
+		)
+		section(
+			ref head,
+			"__debug_line",
+			"__DWARF",
+			debug_at + abbrevs.length,
+			lines.length,
+			debug_from + abbrevs.length,
+			0,
+			0x02000000,
+		)
+		section(
+			ref head,
+			"__debug_info",
+			"__DWARF",
+			debug_at + abbrevs.length + lines.length,
+			info.length,
+			debug_from + abbrevs.length + lines.length,
+			0,
+			0x02000000,
+		)
 		const so_far = abbrevs.length + lines.length + info.length
-		section(ref head, "__debug_frame", "__DWARF", debug_at + so_far, frames.length, debug_from + so_far, 0, 0x02000000)
+		section(
+			ref head,
+			"__debug_frame",
+			"__DWARF",
+			debug_at + so_far,
+			frames.length,
+			debug_from + so_far,
+			0,
+			0x02000000,
+		)
 		count += 1
 	}
-	segment(ref head, "__LINKEDIT", link_at, up(link.length + sign_size, PAGE), link_from, link.length + sign_size, 1, 0)
+	segment(
+		ref head,
+		"__LINKEDIT",
+		link_at,
+		up(link.length + sign_size, PAGE),
+		link_from,
+		link.length + sign_size,
+		1,
+		0,
+	)
 	count += 4
 	// LC_DYLD_INFO_ONLY
 	head.push32(0x80000022)

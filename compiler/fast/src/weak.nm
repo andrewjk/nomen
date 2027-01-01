@@ -119,7 +119,10 @@ pub func globals_hold = (int what, out bool) => holding_global(what) != 0
 func holding_global = (int what, out int) {
 	var decl = 1
 	while decl < d_kind.length; decl += 1 {
-		if d_kind.at(decl) == D_GLOBAL && (d_flags.at(decl) & DF_LIBRARY) == 0 && g_type.at(decl) > 0 && could_hold(g_type.at(decl), what) {
+		if d_kind.at(decl) == D_GLOBAL && (d_flags.at(decl) & DF_LIBRARY) == 0 && g_type.at(decl) > 0 && could_hold(
+			g_type.at(decl),
+			what,
+		) {
 			return decl
 		}
 	}
@@ -160,18 +163,27 @@ pub func check_weak = () {
 		var k = 0
 		while k < crossed_tok.length; k += 1 {
 			if could_hold(crossed_type.at(k), type_) {
-				error_tok(crossed_tok.at(k), if is_weak_type(type_) -> "A task can't have a WeakHandle: the object could be freed while it uses it" else -> "A task can't have what may hold a \{type_text(type_)}: this program has a WeakHandle to one, and the task could free it while that is used")
+				error_tok(
+					crossed_tok.at(k),
+					if is_weak_type(type_) -> "A task can't have a WeakHandle: the object could be freed while it uses it" else -> "A task can't have what may hold a \{type_text(type_)}: this program has a WeakHandle to one, and the task could free it while that is used",
+				)
 			}
 		}
 		k = 0
 		while k < taken_tok.length && !is_weak_type(type_); k += 1 {
 			if could_hold(type_, taken_type.at(k)) {
-				error_tok(taken_tok.at(k), "This can't be moved out of the Box: a WeakHandle can still find what is left. Use 'mv … swap …', or '.copy()'")
+				error_tok(
+					taken_tok.at(k),
+					"This can't be moved out of the Box: a WeakHandle can still find what is left. Use 'mv … swap …', or '.copy()'",
+				)
 			}
 		}
 		const global = if spawns_any -> holding_global(type_) else -> 0
 		if global != 0 {
-			error_tok(d_tok.at(global), "'\{name_text(d_name.at(global))}' can hold a \{type_text(type_)}, which the program's tasks could free while a WeakHandle to it is used: keep it in a variable")
+			error_tok(
+				d_tok.at(global),
+				"'\{name_text(d_name.at(global))}' can hold a \{type_text(type_)}, which the program's tasks could free while a WeakHandle to it is used: keep it in a variable",
+			)
 		}
 	}
 }

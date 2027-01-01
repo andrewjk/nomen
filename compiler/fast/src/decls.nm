@@ -305,7 +305,10 @@ func scan_type_params = (int open_, int decl) {
 			d_param_count.set(decl, d_param_count.at(decl) + 1)
 			d_flags.set(decl, d_flags.at(decl) | DF_TYPES)
 			if kind_of(i + 2) == T_COLON {
-				error_tok(i + 2, "A 'type' parameter can't have a constraint: test the type with '#if' instead")
+				error_tok(
+					i + 2,
+					"A 'type' parameter can't have a constraint: test the type with '#if' instead",
+				)
 			}
 			if kind_of(i + 2) == T_SET {
 				error_tok(i + 2, "A 'type' parameter can't have a default")
@@ -392,7 +395,10 @@ func has_self = (int i, out bool) {
 
 /** `[type] name [: rule] [= value]`: notes where each is, in a field. Gives the token after it. **/
 /** Whether another field starts here, on the same line. **/
-func starts_field = (int i, out bool) => kind_of(i) == T_NAME && kind_of(i - 1) == T_NAME && value_of(i - 1) > K_LAST && (value_of(i) == K_var || value_of(i) == K_const || value_of(i) == K_mv || value_of(i) == K_pub || value_of(i) == K_readonly || value_of(i) == K_internal || (value_of(i) == K_func && kind_of(i + 1) == T_NAME))
+func starts_field = (
+	int i,
+	out bool
+) => kind_of(i) == T_NAME && kind_of(i - 1) == T_NAME && value_of(i - 1) > K_LAST && (value_of(i) == K_var || value_of(i) == K_const || value_of(i) == K_mv || value_of(i) == K_pub || value_of(i) == K_readonly || value_of(i) == K_internal || (value_of(i) == K_func && kind_of(i + 1) == T_NAME))
 
 func scan_slot = (int at, int flags, out int) {
 	var i = at
@@ -918,7 +924,13 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 				i = scan_type(D_TRAIT, i + 1, scope, file, flags)
 			}
 			case (word == K_enum || word == K_error) && kind_of(i + 1) == T_NAME {
-				i = scan_type(D_ENUM, i + 1, scope, file, flags | (if word == K_error -> DF_CHECKED else -> 0))
+				i = scan_type(
+					D_ENUM,
+					i + 1,
+					scope,
+					file,
+					flags | (if word == K_error -> DF_CHECKED else -> 0),
+				)
 			}
 			case word == K_bitset {
 				i = scan_type(D_ENUM, i + 1, scope, file, flags | DF_BITSET)
@@ -1335,7 +1347,10 @@ pub func note_access = (int tok, int file, int decl) {
 			ns = ns_parent.at(ns)
 		}
 	}
-	error_tok(tok, "'\{name_text(d_name.at(decl))}' is \{if (flags & DF_INTERNAL) != 0 -> "internal to its package" else -> "private to its namespace"}")
+	error_tok(
+		tok,
+		"'\{name_text(d_name.at(decl))}' is \{if (flags & DF_INTERNAL) != 0 -> "internal to its package" else -> "private to its namespace"}",
+	)
 }
 
 /** The namespace a file calls `name` in `name::other`. **/

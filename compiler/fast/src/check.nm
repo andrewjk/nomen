@@ -198,7 +198,10 @@ pub func add_local = (int name, int type_, int word, int flags, out int) {
 	return made
 }
 
-pub func has_local = (int name, out bool) => name < name_local.length && name_local.at(name) > scope_hidden
+pub func has_local = (
+	int name,
+	out bool
+) => name < name_local.length && name_local.at(name) > scope_hidden
 
 func start_scope = (out int) => in_scope.length
 
@@ -360,11 +363,17 @@ pub func coerce = (int n, int wanted, out int) {
 			return wrap(n, AS_SAME, want)
 		}
 		if !makes_text {
-			error_node(n, "This is a 'view string', and a string is needed here: use '.to_string()'")
+			error_node(
+				n,
+				"This is a 'view string', and a string is needed here: use '.to_string()'",
+			)
 			return n
 		}
 		// (Part of a text becomes one of its own.)
-		return check(method_call(n_tok.at(n), wrap(n, AS_SAME, want), name_of("to_string"), -1), want)
+		return check(
+			method_call(n_tok.at(n), wrap(n, AS_SAME, want), name_of("to_string"), -1),
+			want,
+		)
 	}
 	if n_kind.at(n) == N_INT && n_v.at(n) == 0 && (!is_scalar(want) || kind == TK_ENUM) && in_library() {
 		// (`return 0` in a generic function: a value of zeros.)
@@ -404,7 +413,10 @@ pub func coerce = (int n, int wanted, out int) {
 	if is_box(has) && !is_box(want) {
 		return coerce(wrap(n, AS_INSIDE, arg_of(has, 0)), want)
 	}
-	if ty_kind.at(has) == TK_FUNC && kind == TK_FUNC && (in_library() || same_func(ty_a.at(has), ty_a.at(want))) {
+	if ty_kind.at(has) == TK_FUNC && kind == TK_FUNC && (in_library() || same_func(
+		ty_a.at(has),
+		ty_a.at(want),
+	)) {
 		return wrap(n, AS_SAME, want)
 	}
 	if ty_kind.at(has) == TK_PTR && (kind == TK_PTR || want == TY_UINT) {
@@ -563,7 +575,10 @@ pub func check_statement = (int n) {
 			n_a.set(n, coerce(made, let_wanted))
 			const given = n_type.at(n_a.at(n))
 			if let_type == TY_NONE && given > 0 && must_look_at(given) {
-				error_node(n, "This \{type_text(given)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'")
+				error_node(
+					n,
+					"This \{type_text(given)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'",
+				)
 			}
 			if let_type == TY_NEVER {
 				let_type = given
@@ -579,10 +594,19 @@ pub func check_statement = (int n) {
 			const made = check(n, 0)
 			const type_ = n_type.at(made)
 			if n_kind.at(made) == N_CALL && type_ > 0 && must_look_at(type_) {
-				error_node(n, "This \{type_text(type_)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'")
+				error_node(
+					n,
+					"This \{type_text(type_)} has to be looked at: use '!', 'try' or 'match', or say '_ = …'",
+				)
 			}
-			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && is_result(arg_of(type_, 0)) {
-				error_node(n, "What this task gives can be an error, which has to be looked at: keep the task and use its 'result()', or say '_ = …'")
+			if n_kind.at(made) == N_CALL && !is_trusted() && ty_kind.at(type_) == TK_STRUCT && d_name.at(ty_a.at(type_)) == K_Task && is_result(arg_of(
+				type_,
+				0,
+			)) {
+				error_node(
+					n,
+					"What this task gives can be an error, which has to be looked at: keep the task and use its 'result()', or say '_ = …'",
+				)
 			}
 			// (A statement keeps its number: others link to it.)
 			if made != n {
@@ -591,7 +615,15 @@ pub func check_statement = (int n) {
 			if stores_new(made) {
 				// `a.set(i, new)` of an array would copy what nothing else has: `a.at(i) = new` doesn't.
 				const first = n_b.at(n)
-				const left = check(method_call(n_tok.at(n), args.at(first), K_at, node(N_ARG, n_tok.at(n), args.at(first + 1), 0, 0)), 0)
+				const left = check(
+					method_call(
+						n_tok.at(n),
+						args.at(first),
+						K_at,
+						node(N_ARG, n_tok.at(n), args.at(first + 1), 0, 0),
+					),
+					0,
+				)
 				const stored = node(N_ASSIGN, n_tok.at(n), left, args.at(first + 2), 0)
 				n_type.set(stored, n_type.at(left))
 				n_kind.set(n, N_BLOCK)
@@ -633,7 +665,10 @@ func check_decl = (int n) {
 		if uses_weak && weak_get_of(value) >= 0 {
 			// (What a handle gives can only be read.)
 			if word == K_ref || word == K_mv {
-				error_node(n, "What a WeakHandle gives is only lent, to read: declare it with 'const'")
+				error_node(
+					n,
+					"What a WeakHandle gives is only lent, to read: declare it with 'const'",
+				)
 			}
 			word = K_const
 			n_x.set(n, word)
@@ -692,7 +727,12 @@ func check_decl = (int n) {
 	n_type.set(n, type_)
 	check_name_of(n_tok.at(n), n_b.at(n))
 	check_not_here(n_tok.at(n), n_b.at(n))
-	const local = add_local(n_b.at(n), if ruled(declared_full) != 0 -> declared_full else -> type_, word, if word == K_view && !says_var(n_tok.at(n)) -> LF_CONST else -> 0)
+	const local = add_local(
+		n_b.at(n),
+		if ruled(declared_full) != 0 -> declared_full else -> type_,
+		word,
+		if word == K_view && !says_var(n_tok.at(n)) -> LF_CONST else -> 0,
+	)
 	n_d.set(n, local)
 	l_at.set(local, n_tok.at(n))
 	// (A Box that is taken from something is the one that is there.)
@@ -743,7 +783,10 @@ func check_decl_word = (int n, int value, int word, bool has_type, bool is_plain
 				error_node(n, "\{type_text(type_)} is copied, not moved: leave out the 'mv'")
 			}
 			case is_plain_call || kind == N_STR || kind == N_ARRAY {
-				error_node(n, "This is a new value, so there is nothing to move it from: use 'var' or 'const' instead of 'mv'")
+				error_node(
+					n,
+					"This is a new value, so there is nothing to move it from: use 'var' or 'const' instead of 'mv'",
+				)
 			}
 		}
 	}
@@ -751,7 +794,10 @@ func check_decl_word = (int n, int value, int word, bool has_type, bool is_plain
 		error_node(n, "A 'ref' can't name a function: use 'const'")
 	}
 	if word == K_view && (is_new(value) || kind == N_STR) && (type_ == TY_STRING || is_array(type_)) {
-		error_node(n, "Nothing else has this, so there is nothing to have a view of: use 'const' instead of 'view'")
+		error_node(
+			n,
+			"Nothing else has this, so there is nothing to have a view of: use 'const' instead of 'view'",
+		)
 	}
 	if word != K_view && word != K_ref && !has_type && kind == N_CALL && (type_ == TY_TEXT || ty_kind.at(type_) == TK_VIEW) {
 		error_node(n, "This is a view of something: declare it with 'view'")
@@ -837,7 +883,10 @@ func check_for = (int n) {
 		var type_ = n_type.at(value)
 		if find_method(type_, name_of("fast_drain")) != 0 {
 			if word == K_ref {
-				error_tok(n_tok.at(list), "What a Channel gives is the loop's own already: leave out the 'ref'")
+				error_tok(
+					n_tok.at(list),
+					"What a Channel gives is the loop's own already: leave out the 'ref'",
+				)
 			}
 			value = check(method_call(n_tok.at(list), value, name_of("fast_drain"), -1), 0)
 			type_ = n_type.at(value)
@@ -897,7 +946,10 @@ func check_loop = (int n, int value, int type_, int word) {
 		return
 	}
 	if is_map(type_) && n_next.at(n_a.at(n)) < 0 {
-		error_node(n_a.at(n), "A Map's loop gives a key and a value: 'for [key, value] of …', with '_' for one that isn't needed")
+		error_node(
+			n_a.at(n),
+			"A Map's loop gives a key and a value: 'for [key, value] of …', with '_' for one that isn't needed",
+		)
 	}
 	if word != K_ref {
 		return
@@ -907,7 +959,10 @@ func check_loop = (int n, int value, int type_, int word) {
 			error_node(value, "What a view shows can't be changed, so this can't be a 'ref' loop")
 		}
 		case ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 && (d_name.at(ty_a.at(type_)) == K_Set || name_text(d_name.at(ty_a.at(type_))) == "Channel") {
-			error_node(value, "The values of a \{type_text(type_)} can't be changed in place, so this can't be a 'ref' loop")
+			error_node(
+				value,
+				"The values of a \{type_text(type_)} can't be changed in place, so this can't be a 'ref' loop",
+			)
 		}
 		case _ {
 			check_can_change(value)
@@ -925,13 +980,19 @@ func check_for_items = (int n, int type_, int word) {
 		return
 	}
 	if kind == TK_VIEW || is_array(type_) || type_ == TY_STRING || type_ == TY_TEXT {
-		const elem = if kind == TK_VIEW -> ty_a.at(type_) else -> (if is_array(type_) -> arg_of(type_, 0) else -> TY_CHAR)
+		const elem = if kind == TK_VIEW -> ty_a.at(type_) else -> (if is_array(type_) -> arg_of(
+			type_,
+			0,
+		) else -> TY_CHAR)
 		n_v.set(n, OVER_SPAN)
 		bind_item(n, elem, word)
 		return
 	}
 	// The rest go by the library's own methods, called on a hidden variable.
-	if !is_new(n_b.at(n)) && !owns(type_) && find_method(type_, name_of("next")) != 0 && find_method(type_, K_at) == 0 {
+	if !is_new(n_b.at(n)) && !owns(type_) && find_method(
+		type_,
+		name_of("next"),
+	) != 0 && find_method(type_, K_at) == 0 {
 		// (Each loop starts from what it is given, which stays as it is.)
 		const copied = node(N_CALL, tok, 0, args.length, 1)
 		n_x.set(copied, C_COPY)
@@ -945,11 +1006,30 @@ func check_for_items = (int n, int type_, int word) {
 		n_v.set(n, OVER_SLOTS)
 		const at = add_local(0, TY_INT, K_var, 0)
 		var _ = add_local(0, TY_INT, K_var, 0)
-		const step = check(method_call(tok, local_node(tok, holder), name_of("next_slot"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+		const step = check(
+			method_call(
+				tok,
+				local_node(tok, holder),
+				name_of("next_slot"),
+				node(N_ARG, tok, local_node(tok, at), 0, 0),
+			),
+			0,
+		)
 		n_next.set(n_b.at(n), step)
 		const end = check(node(N_FIELD, tok, local_node(tok, holder), K_length, 0), 0)
 		n_next.set(step, end)
-		const key = check(method_call(tok, local_node(tok, holder), if find_method(type_, name_of("key_at")) != 0 -> name_of("key_at") else -> name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+		const key = check(
+			method_call(
+				tok,
+				local_node(tok, holder),
+				if find_method(
+					type_,
+					name_of("key_at"),
+				) != 0 -> name_of("key_at") else -> name_of("value_at"),
+				node(N_ARG, tok, local_node(tok, at), 0, 0),
+			),
+			0,
+		)
 		n_next.set(end, key)
 		n_type.set(name, n_type.at(key))
 		n_d.set(name, add_bound(n_a.at(name), node_type(key), K_const))
@@ -958,13 +1038,28 @@ func check_for_items = (int n, int type_, int word) {
 		}
 		const second = n_next.at(name)
 		if second >= 0 {
-			const value = check(method_call(tok, local_node(tok, holder), name_of("value_at"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+			const value = check(
+				method_call(
+					tok,
+					local_node(tok, holder),
+					name_of("value_at"),
+					node(N_ARG, tok, local_node(tok, at), 0, 0),
+				),
+				0,
+			)
 			n_next.set(key, value)
 			n_type.set(second, n_type.at(value))
 			if word == K_ref {
 				check_not_part(value)
 			}
-			n_d.set(second, add_bound(n_a.at(second), node_type(value), if word == K_ref -> K_ref else -> K_const))
+			n_d.set(
+				second,
+				add_bound(
+					n_a.at(second),
+					node_type(value),
+					if word == K_ref -> K_ref else -> K_const,
+				),
+			)
 		}
 		return
 	}
@@ -972,9 +1067,23 @@ func check_for_items = (int n, int type_, int word) {
 	if find_method(type_, K_at) != 0 && counted != 0 {
 		n_v.set(n, OVER_ITEMS)
 		const at = add_local(0, TY_INT, K_var, 0)
-		const item = check(method_call(tok, local_node(tok, holder), if word == K_mv -> name_of("take_at") else -> K_at, node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
+		const item = check(
+			method_call(
+				tok,
+				local_node(tok, holder),
+				if word == K_mv -> name_of("take_at") else -> K_at,
+				node(N_ARG, tok, local_node(tok, at), 0, 0),
+			),
+			0,
+		)
 		n_next.set(n_b.at(n), item)
-		const length = check(if find_field(type_, counted) != 0 -> node(N_FIELD, tok, local_node(tok, holder), counted, 0) else -> method_call(tok, local_node(tok, holder), counted, -1), 0)
+		const length = check(
+			if find_field(
+				type_,
+				counted,
+			) != 0 -> node(N_FIELD, tok, local_node(tok, holder), counted, 0) else -> method_call(tok, local_node(tok, holder), counted, -1),
+			0,
+		)
 		n_next.set(item, length)
 		bind_item(n, node_type(item), word)
 		return
@@ -985,7 +1094,10 @@ func check_for_items = (int n, int type_, int word) {
 		const item = check(method_call(tok, local_node(tok, holder), name_of("next"), -1), 0)
 		n_next.set(n_b.at(n), item)
 		if find_method(type_, name_of("has_next")) != 0 {
-			n_next.set(item, check(method_call(tok, local_node(tok, holder), name_of("has_next"), -1), 0))
+			n_next.set(
+				item,
+				check(method_call(tok, local_node(tok, holder), name_of("has_next"), -1), 0),
+			)
 			bind_item(n, node_type(item), K_const)
 			return
 		}
@@ -996,7 +1108,12 @@ func check_for_items = (int n, int type_, int word) {
 }
 
 /** A name of a loop or pattern: it has its value, so without `ref` or `var` it can't get another. **/
-func add_bound = (int name, int type_, int word, out int) => add_local(name, type_, word, if word == K_const -> LF_CONST else -> 0)
+func add_bound = (
+	int name,
+	int type_,
+	int word,
+	out int
+) => add_local(name, type_, word, if word == K_const -> LF_CONST else -> 0)
 
 /** The type of a `view string s`, whose type says only `string`. **/
 func as_view = (int type_, out int) {
@@ -1024,12 +1141,14 @@ func bind_item = (int n, int type_, int word) {
 		return
 	}
 	if word == K_ref && ruled(type_) != 0 && !is_trusted() {
-		error_node(name, "These are \{type_text(ruled(type_))}, so they can't be changed in place: use 'set', which checks the new value")
+		error_node(
+			name,
+			"These are \{type_text(ruled(type_))}, so they can't be changed in place: use 'set', which checks the new value",
+		)
 	}
 	n_type.set(name, bare(type_))
 	n_d.set(name, add_bound(n_a.at(name), type_, word))
 }
-
 
 /** The type two values can both be, or 0. **/
 func join = (int a, int b, out int) {
@@ -1237,7 +1356,10 @@ func check_switch = (int n, int want, out int) {
 		const body = check_arm(n_b.at(i), want)
 		n_b.set(i, body)
 		if want == 0 {
-			type_ = if loose && is_number(type_) && !is_loose(body) && is_number(n_type.at(body)) -> n_type.at(body) else -> join(type_, n_type.at(body))
+			type_ = if loose && is_number(type_) && !is_loose(body) && is_number(n_type.at(body)) -> n_type.at(body) else -> join(
+				type_,
+				n_type.at(body),
+			)
 			loose = loose && is_loose(body)
 		}
 	}
@@ -1307,7 +1429,15 @@ func check_pattern = (int n, int type_) {
 				if n_b.at(i) >= 0 {
 					check_inner_pattern(n_b.at(i), field_type(field))
 				} else {
-					n_d.set(i, add_local(n_a.at(i), field_type(field), K_const, if match_is_fixed -> LF_CONST else -> 0))
+					n_d.set(
+						i,
+						add_local(
+							n_a.at(i),
+							field_type(field),
+							K_const,
+							if match_is_fixed -> LF_CONST else -> 0,
+						),
+					)
 					l_from.set(n_d.at(i), match_root)
 				}
 			}
@@ -1323,7 +1453,15 @@ func check_inner_pattern = (int n, int type_) {
 		if n_kind.at(value) == N_NAME && n_b.at(value) == -1 {
 			n_x.set(n, 1)
 			n_type.set(n, bare(type_))
-			n_d.set(n, add_local(n_a.at(value), type_, K_const, if match_is_fixed && !(is_scalar(bare(type_)) && !owns(bare(type_))) -> LF_CONST else -> 0))
+			n_d.set(
+				n,
+				add_local(
+					n_a.at(value),
+					type_,
+					K_const,
+					if match_is_fixed && !(is_scalar(bare(type_)) && !owns(bare(type_))) -> LF_CONST else -> 0,
+				),
+			)
 			l_from.set(n_d.at(n), match_root)
 			return
 		}
@@ -1429,7 +1567,10 @@ func check_not_copied = (int n, bool names) {
 		i = n_a.at(i)
 	}
 	if (n_kind.at(i) == N_FIELD && !is_new(n_a.at(i))) || (n_kind.at(i) == N_NAME && n_x.at(i) == R_LOCAL && (names || (l_flags.at(n_d.at(i)) & LF_REF) != 0)) {
-		error_node(i, "This would copy \{type_text(type_)}, which is only moved: use 'mv', or '.copy()'")
+		error_node(
+			i,
+			"This would copy \{type_text(type_)}, which is only moved: use 'mv', or '.copy()'",
+		)
 	}
 }
 
@@ -1462,7 +1603,10 @@ pub var is_argument = false
 var makes_text = false
 
 /** Whether a view of a text is known to show all of it. **/
-pub func is_whole_text = (int n, out bool) => n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && (l_flags.at(n_d.at(n)) & LF_WHOLE) != 0
+pub func is_whole_text = (
+	int n,
+	out bool
+) => n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && (l_flags.at(n_d.at(n)) & LF_WHOLE) != 0
 
 /** One side of `&&` or `||`, or what `!` is for: a number there is true unless it is 0. **/
 func check_test = (int n, out int) {
@@ -1557,7 +1701,10 @@ pub func check = (int n, int wanted, out int) {
 			return check_null_field(n, -1)
 		}
 		case N_CALL {
-			return if n_kind.at(n_a.at(n)) == N_FIELD && has_null_link(n_a.at(n_a.at(n))) -> check_chain(n) else -> check_call(n, want)
+			return if n_kind.at(n_a.at(n)) == N_FIELD && has_null_link(n_a.at(n_a.at(n))) -> check_chain(n) else -> check_call(
+				n,
+				want,
+			)
 		}
 		case N_INDEX {
 			const object = check(n_a.at(n), 0)
@@ -1662,7 +1809,13 @@ pub func check = (int n, int wanted, out int) {
 				return n
 			}
 			n_d.set(n, returns)
-			return set_type(n, if ty_a.at(n_type.at(left)) == unit_result_decl -> TY_VOID else -> arg_of(n_type.at(left), 0))
+			return set_type(
+				n,
+				if ty_a.at(n_type.at(left)) == unit_result_decl -> TY_VOID else -> arg_of(
+					n_type.at(left),
+					0,
+				),
+			)
 		}
 		case N_CAST {
 			return check_cast(n)
@@ -1677,7 +1830,10 @@ pub func check = (int n, int wanted, out int) {
 		case N_ZEROS {
 			n_a.set(n, check_as(n_a.at(n), TY_INT))
 			if !is_trusted() && is_array(want) && !zeros_fit(arg_of(want, 0), 0) {
-				error_node(n, "The items of this start as zeros, which breaks a constraint of \{type_text(arg_of(want, 0))}: give it a value")
+				error_node(
+					n,
+					"The items of this start as zeros, which breaks a constraint of \{type_text(arg_of(want, 0))}: give it a value",
+				)
 			}
 			return set_type(n, want)
 		}
@@ -1694,7 +1850,10 @@ pub func check = (int n, int wanted, out int) {
 			const inner = check(n_a.at(n), want)
 			n_a.set(n, inner)
 			if n_v.at(n) == 1 && !is_trusted() && cx_func_list.at(cx) == 0 && (cx_decl.at(cx) == 0 || cx_list.at(cx) == 0) && n_type.at(inner) > 0 && !owns(n_type.at(inner)) && n_type.at(inner) != TY_NEVER && !has_mv_word(n_type.at(inner)) {
-				error_node(n, "\{type_text(n_type.at(inner))} is copied, not moved: leave out the 'mv'")
+				error_node(
+					n,
+					"\{type_text(n_type.at(inner))} is copied, not moved: leave out the 'mv'",
+				)
 			}
 			return set_type(n, n_type.at(inner))
 		}
@@ -1752,7 +1911,10 @@ pub func check = (int n, int wanted, out int) {
 					note_return(value)
 				}
 				if depth == 0 && !infers_return && !is_trusted() && now_checked > 0 && fi_lends.at(now_checked) != 0 && is_new(value) && owns(n_type.at(value)) && !is_nullable(returns) {
-					error_node(value, "This is a new value, and 'ref out' gives one that something else keeps: declare the result with 'out'")
+					error_node(
+						value,
+						"This is a new value, and 'ref out' gives one that something else keeps: declare the result with 'out'",
+					)
 				}
 				if n_kind.at(value) == N_INT && n_v.at(value) == 0 && is_nullable(returns) && in_library() && d_name.at(fi_decl.at(now_checked)) == name_of("get") {
 					// (A key that isn't there.)
@@ -1818,11 +1980,17 @@ func check_interpolation = (int n, out int) {
 			type_ = n_type.at(value)
 		}
 		if type_ != TY_STRING && type_ != TY_TEXT && type_ != TY_INT && type_ != 0 && type_ != TY_CHAR {
-			if is_whole(type_) && type_ != TY_UINT || (ty_kind.at(type_) == TK_ENUM && is_scalar(type_) && find_method(type_, K_to_string) == 0) {
+			if is_whole(type_) && type_ != TY_UINT || (ty_kind.at(type_) == TK_ENUM && is_scalar(type_) && find_method(
+				type_,
+				K_to_string,
+			) == 0) {
 				const shown = node(N_CAST, n_tok.at(i), value, 0, TY_INT)
 				value = check(shown, 0)
 			} else {
-				if (ty_kind.at(type_) == TK_ENUM || ty_kind.at(type_) == TK_NAMED) && find_method(type_, K_to_string) == 0 {
+				if (ty_kind.at(type_) == TK_ENUM || ty_kind.at(type_) == TK_NAMED) && find_method(
+					type_,
+					K_to_string,
+				) == 0 {
 					n_a.set(i, wrap(value, AS_TAG, TY_INT))
 					continue
 				}
@@ -1882,7 +2050,13 @@ func format_call = (int value, int spec, out int) {
 	const shown_width = if is_left -> 0 - width else -> width
 	if is_pattern {
 		const name = if float_ -> "float_pattern" else -> (if signed -> "int_pattern" else -> "uint_pattern")
-		const made = format_with(spec, name, value, text_node(node(N_STR, spec, 0, 0, 0), text_between(at, end)), -1)
+		const made = format_with(
+			spec,
+			name,
+			value,
+			text_node(node(N_STR, spec, 0, 0, 0), text_between(at, end)),
+			-1,
+		)
 		return if width == 0 -> made else -> format_pad(spec, made, shown_width)
 	}
 	var places = -1
@@ -1904,7 +2078,13 @@ func format_call = (int value, int spec, out int) {
 	const is_grouped = mode == 110 || mode == 78
 	const is_exponential = mode == 101 || mode == 69
 	if is_grouped && float_ {
-		const made = format_with(spec, "float_grouped", value, int_node(spec, if places < 0 -> 2 else -> places), -1)
+		const made = format_with(
+			spec,
+			"float_grouped",
+			value,
+			int_node(spec, if places < 0 -> 2 else -> places),
+			-1,
+		)
 		return if width == 0 -> made else -> format_pad(spec, made, shown_width)
 	}
 	if float_ && (places >= 0 || is_exponential) {
@@ -1914,7 +2094,13 @@ func format_call = (int value, int spec, out int) {
 		}
 		how += ".\{if places < 0 -> 6 else -> places}"
 		how += if is_exponential -> (if mode == 101 -> "e" else -> "E") else -> "f"
-		return format_with(spec, "float_fixed", value, text_node(node(N_STR, spec, 0, 0, 0), how), -1)
+		return format_with(
+			spec,
+			"float_fixed",
+			value,
+			text_node(node(N_STR, spec, 0, 0, 0), how),
+			-1,
+		)
 	}
 	if whole && (mode != 0 || is_zero) {
 		const base = match mode {
@@ -1928,7 +2114,16 @@ func format_call = (int value, int spec, out int) {
 		const shown = int_node(spec, if is_grouped -> 0 else -> shown_width)
 		const zero = bool_node(spec, is_zero && !is_grouped)
 		const group = bool_node(spec, is_grouped)
-		const made = format_with(spec, if signed -> "int_base" else -> "uint_base", value, first, upper, shown, zero, group)
+		const made = format_with(
+			spec,
+			if signed -> "int_base" else -> "uint_base",
+			value,
+			first,
+			upper,
+			shown,
+			zero,
+			group,
+		)
 		return if is_grouped && width != 0 -> format_pad(spec, made, shown_width) else -> made
 	}
 	var shown = value
@@ -1950,10 +2145,25 @@ func bool_node = (int tok, bool value, out int) {
 	return made
 }
 
-func format_pad = (int tok, int value, int width, out int) => format_with(tok, "pad", value, int_node(tok, width), -1)
+func format_pad = (
+	int tok,
+	int value,
+	int width,
+	out int
+) => format_with(tok, "pad", value, int_node(tok, width), -1)
 
 /** Call one of the library's `Format` functions. **/
-func format_with = (int tok, string name, int value, int a, int b, int c = -1, int d = -1, int e = -1, out int) {
+func format_with = (
+	int tok,
+	string name,
+	int value,
+	int a,
+	int b,
+	int c = -1,
+	int d = -1,
+	int e = -1,
+	out int
+) {
 	var called = name.copy()
 	var first = node(N_ARG, tok, value, 0, 0)
 	var last = first
@@ -1999,7 +2209,10 @@ func check_type_fact = (int n, int name, out bool) {
 		case "IS_PLAIN" -> value = !owns(bound)
 		case "TAKES_OWNERSHIP" -> value = owns(bound)
 		case "HAS_EQ" -> value = has_equals(bound)
-		case "HAS_ORDER" -> value = is_number(bound) || bound == TY_STRING || find_method(bound, K_op_cmp) != 0
+		case "HAS_ORDER" -> value = is_number(bound) || bound == TY_STRING || find_method(
+			bound,
+			K_op_cmp,
+		) != 0
 		case "IS_NUMBER" -> value = is_number(bound) && bound != TY_CHAR
 		case "NEEDS_STRDUP" -> value = bound == TY_STRING
 		case "IS_RESULT" -> value = is_result(bound)
@@ -2024,7 +2237,10 @@ pub func has_equals = (int type_, out bool) {
 		case kind == TK_NULLABLE -> has_equals(ty_a.at(type_))
 		case kind == TK_ENUM || kind == TK_NAMED -> true
 		case is_box(type_) -> has_equals(arg_of(type_, 0))
-		case kind == TK_STRUCT -> find_method(type_, K_op_eq) != 0 || find_method(type_, K_eq) != 0 || has_trait(type_, "Equatable")
+		case kind == TK_STRUCT -> find_method(
+			type_,
+			K_op_eq,
+		) != 0 || find_method(type_, K_eq) != 0 || has_trait(type_, "Equatable")
 		case _ -> false
 	}
 }
@@ -2161,7 +2377,10 @@ func check_name = (int n, int want, out int) {
 			if list == 0 && d_param_count.at(decl) > 0 {
 				// `Box(x)`: what is in it says which.
 				const like = not_null(want)
-				return set_type(n, if ty_a.at(like) == decl && (ty_kind.at(like) == TK_STRUCT || ty_kind.at(like) == TK_ENUM) -> like else -> TY_NONE)
+				return set_type(
+					n,
+					if ty_a.at(like) == decl && (ty_kind.at(like) == TK_STRUCT || ty_kind.at(like) == TK_ENUM) -> like else -> TY_NONE,
+				)
 			}
 			check_bounds(n_tok.at(n), decl, list)
 			return set_type(n, declared_type(decl, list))
@@ -2175,7 +2394,11 @@ var func_stack = Vec()
 func overload_for = (int decl, int want, out int) {
 	var one = decl
 	while one != 0 && want != 0 && d_next.at(decl) != 0; one = d_next.at(one) {
-		if d_kind.at(one) == D_FUNC && d_param_count.at(one) == 0 && func_type(inst_of(one, 0, 0)) == want {
+		if d_kind.at(one) == D_FUNC && d_param_count.at(one) == 0 && func_type(inst_of(
+			one,
+			0,
+			0,
+		)) == want {
 			return one
 		}
 	}
@@ -2343,7 +2566,10 @@ func check_dot_case = (int n, int want, out int) {
 	const type_ = enum_with(want, n_a.at(n))
 	const found = find_case(type_, n_a.at(n))
 	if found < 0 {
-		error_node(n, if want == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'")
+		error_node(
+			n,
+			if want == 0 -> "There is no telling which enum this is of" else -> "\{type_text(type_)} has no case '\{name_text(n_a.at(n))}'",
+		)
 		return n
 	}
 	return make_case(n, type_, found)
@@ -2445,7 +2671,10 @@ func check_field = (int n, int want, out int) {
 	if is_box(type_) && name == K_value_ {
 		return wrap(object, AS_INSIDE, arg_of(type_, 0))
 	}
-	const field = if ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_TUPLE -> find_field(type_, name) else -> 0
+	const field = if ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_TUPLE -> find_field(
+		type_,
+		name,
+	) else -> 0
 	if field == 0 {
 		is_about_name = ty_kind.at(type_) == TK_STRUCT
 		error_node(n, "\{type_text(type_)} has no field '\{name_text(name)}'")
@@ -2464,7 +2693,10 @@ func check_field = (int n, int want, out int) {
 	return set_type(n, has)
 }
 
-pub func has_length = (int type_, out bool) => type_ == TY_STRING || type_ == TY_TEXT || ty_kind.at(type_) == TK_VIEW || is_array(type_)
+pub func has_length = (
+	int type_,
+	out bool
+) => type_ == TY_STRING || type_ == TY_TEXT || ty_kind.at(type_) == TK_VIEW || is_array(type_)
 
 /** A value without what is around it (null, a Box), to use one of its members. **/
 func open_up = (int from, int name, bool is_call, out int) {
@@ -2478,7 +2710,10 @@ func open_up = (int from, int name, bool is_call, out int) {
 		if is_box(type_) && name == K_value_ {
 			return object
 		}
-		if is_box(type_) && find_field(type_, name) == 0 && find_in(TYPE_SCOPE + box_decl, name) == 0 && (name != K_copy || !is_call) {
+		if is_box(type_) && find_field(
+			type_,
+			name,
+		) == 0 && find_in(TYPE_SCOPE + box_decl, name) == 0 && (name != K_copy || !is_call) {
 			object = wrap(object, AS_INSIDE, arg_of(type_, 0))
 			continue
 		}
@@ -2577,7 +2812,19 @@ func cast_case = (int n, int value, int to, out int) {
 	n_type.set(pattern, type_)
 	const other = node(N_P_ANY, tok, 0, 0, 0)
 	n_type.set(other, type_)
-	const stop = node(N_PANIC, tok, check_as(text_node(node(N_INT, tok, 0, 0, 0), "base to case conversion: the value carries a different variant"), TY_STRING), 0, 0)
+	const stop = node(
+		N_PANIC,
+		tok,
+		check_as(
+			text_node(
+				node(N_INT, tok, 0, 0, 0),
+				"base to case conversion: the value carries a different variant",
+			),
+			TY_STRING,
+		),
+		0,
+		0,
+	)
 	n_type.set(stop, TY_NEVER)
 	const first = node(N_CASE, tok, pattern, whole, -1)
 	n_next.set(first, node(N_CASE, tok, other, stop, -1))
@@ -2661,7 +2908,10 @@ func check_array = (int n, int wanted, out int) {
 		const value = check(n_a.at(i), elem)
 		n_a.set(i, value)
 		if inferred {
-			elem = if elem == 0 || is_same_kind(elem, n_type.at(value)) -> join(elem, n_type.at(value)) else -> elem
+			elem = if elem == 0 || is_same_kind(
+				elem,
+				n_type.at(value),
+			) -> join(elem, n_type.at(value)) else -> elem
 		}
 	}
 	if inferred && elem == TY_NULL {
@@ -2722,7 +2972,10 @@ func check_anon = (int n, int wanted, out int) {
 		return n
 	}
 	if is_array(type_) {
-		error_node(n, "'..' takes the fields of a struct, and this is \{type_text(type_)}: use '+' to join arrays")
+		error_node(
+			n,
+			"'..' takes the fields of a struct, and this is \{type_text(type_)}: use '+' to join arrays",
+		)
 		return n
 	}
 	if base >= 0 {
@@ -2747,17 +3000,30 @@ func check_assign = (int n, out int) {
 	if is_stored_by_key(left) && (op == 0 || op == T_PLUS) {
 		// `m.get(k) = v` is `m.set(k, v)`, and `m.get(k) += v` is `m.add(k, v)`.
 		const given = args.at(n_b.at(left) + 1)
-		const key = if n_type.at(given) == TY_STRING && !is_new(given) && n_kind.at(given) != N_STR -> method_call(n_tok.at(given), given, K_copy, -1) else -> given
+		const key = if n_type.at(given) == TY_STRING && !is_new(given) && n_kind.at(given) != N_STR -> method_call(
+			n_tok.at(given),
+			given,
+			K_copy,
+			-1,
+		) else -> given
 		const first = node(N_ARG, n_tok.at(key), key, 0, 0)
 		n_next.set(first, node(N_ARG, n_tok.at(n_b.at(n)), n_b.at(n), 0, 0))
-		const made = method_call(n_tok.at(n), args.at(n_b.at(left)), name_of(if op == 0 -> "set" else -> "add"), first)
+		const made = method_call(
+			n_tok.at(n),
+			args.at(n_b.at(left)),
+			name_of(if op == 0 -> "set" else -> "add"),
+			first,
+		)
 		check_statement(made)
 		n_kind.set(n, N_BLOCK)
 		n_a.set(n, made)
 		return n
 	}
 	if op == 0 && !is_trusted() && n_kind.at(left) == N_CALL && n_x.at(left) == C_FUNC && fi_lends.at(n_d.at(left)) != 0 && (d_flags.at(fi_decl.at(n_d.at(left))) & DF_LIBRARY) == 0 {
-		error_node(n, "'\{name_text(d_name.at(fi_decl.at(n_d.at(left))))}' lends what it gives, and something else can't be put there: change a part of it, or add a 'set'")
+		error_node(
+			n,
+			"'\{name_text(d_name.at(fi_decl.at(n_d.at(left))))}' lends what it gives, and something else can't be put there: change a part of it, or add a 'set'",
+		)
 	}
 	n_a.set(n, left)
 	const type_ = n_type.at(left)
@@ -2805,7 +3071,10 @@ func check_is_kept = (int n) {
 	if n_kind.at(i) == N_NAME || ty_kind.at(not_null(n_type.at(i))) == TK_PTR || is_place(i) {
 		return
 	}
-	error_node(i, if n_kind.at(i) == N_CALL -> "This call gives a new value, so changing it is lost" else -> "This can't be assigned to")
+	error_node(
+		i,
+		if n_kind.at(i) == N_CALL -> "This call gives a new value, so changing it is lost" else -> "This can't be assigned to",
+	)
 }
 
 /** Check that something may be assigned to: not a `const`, or a field that only its type may set. **/
@@ -2855,7 +3124,10 @@ func is_stored_by_key = (int n, out bool) {
 }
 
 /** Whether a function of the library gives something else if what is asked for isn't there. **/
-func may_give_other = (int name, out bool) => name == K_get || name == name_of("get_or") || name == name_of("at_or")
+func may_give_other = (
+	int name,
+	out bool
+) => name == K_get || name == name_of("get_or") || name == name_of("at_or")
 
 var fault_at = 0
 /** The thing itself gets another value, not a part of it. **/
@@ -2927,7 +3199,10 @@ func change_fault = (int n, out string) {
 	if l_word.at(local) == K_const && (flags & LF_CONST) != 0 {
 		return "'\{name}' is a const: it can't be \{if i == n -> "assigned to" else -> "changed"}"
 	}
-	if (flags & LF_REST) != 0 && is_array(l_type.at(local)) && is_trait(arg_of(l_type.at(local), 0)) {
+	if (flags & LF_REST) != 0 && is_array(l_type.at(local)) && is_trait(arg_of(
+		l_type.at(local),
+		0,
+	)) {
 		return "What '\{name}' has are copies of what was given, so changing one here is lost: take a 'ref' parameter instead"
 	}
 	if (flags & LF_PARAM) != 0 && (flags & (LF_REF | LF_TAKEN | LF_REST)) == 0 {
@@ -3000,9 +3275,15 @@ func check_binary = (int n, int want, out int) {
 	if op == T_PLUS && ty_kind.at(want) == TK_TUPLE && n_kind.at(n_a.at(n)) == N_ARRAY && n_kind.at(n_b.at(n)) == N_ARRAY {
 		return check_joined(n, want)
 	}
-	var left = check(n_a.at(n), if compares || (op == T_PLUS && ty_kind.at(want) == TK_TUPLE) -> 0 else -> want)
+	var left = check(
+		n_a.at(n),
+		if compares || (op == T_PLUS && ty_kind.at(want) == TK_TUPLE) -> 0 else -> want,
+	)
 	const branches = n_kind.at(n_b.at(n)) == N_IF || n_kind.at(n_b.at(n)) == N_SWITCH || n_kind.at(n_b.at(n)) == N_MATCH
-	var right = check(n_b.at(n), if compares -> (if branches -> 0 else -> not_null(n_type.at(left))) else -> (if op == T_SHL || op == T_SHR -> 0 else -> (if want == 0 && ty_kind.at(n_type.at(left)) == TK_ENUM -> n_type.at(left) else -> want)))
+	var right = check(
+		n_b.at(n),
+		if compares -> (if branches -> 0 else -> not_null(n_type.at(left))) else -> (if op == T_SHL || op == T_SHR -> 0 else -> (if want == 0 && ty_kind.at(n_type.at(left)) == TK_ENUM -> n_type.at(left) else -> want)),
+	)
 	var a = n_type.at(left)
 	var b = n_type.at(right)
 	n_a.set(n, left)
@@ -3013,7 +3294,10 @@ func check_binary = (int n, int want, out int) {
 	if n_kind.at(left) == N_STR && n_kind.at(right) == N_STR && (op == T_EQ || op == T_NE || op == T_PLUS) {
 		const one = string_text(n_tok.at(left))
 		const two = string_text(n_tok.at(right))
-		return if op == T_PLUS -> text_node(n, one + two) else -> make_bool(n, (one == two) == (op == T_EQ))
+		return if op == T_PLUS -> text_node(
+			n,
+			one + two,
+		) else -> make_bool(n, (one == two) == (op == T_EQ))
 	}
 	if a == 0 || b == 0 {
 		return set_type(n, if compares -> TY_BOOL else -> 0)
@@ -3064,10 +3348,16 @@ func check_binary = (int n, int want, out int) {
 		if a != b {
 			const signs_differ = compares && !is_float(a) && !is_float(b)
 			switch {
-				case is_loose(right) && !is_float(b) && (is_float(a) || fits_value(n_v.at(right), a)) && a != TY_CHAR {
+				case is_loose(right) && !is_float(b) && (is_float(a) || fits_value(
+					n_v.at(right),
+					a,
+				)) && a != TY_CHAR {
 					right = coerce(right, a)
 				}
-				case is_loose(left) && !is_float(a) && (is_float(b) || fits_value(n_v.at(left), b)) && b != TY_CHAR {
+				case is_loose(left) && !is_float(a) && (is_float(b) || fits_value(
+					n_v.at(left),
+					b,
+				)) && b != TY_CHAR {
 					left = coerce(left, b)
 				}
 				case fits_type(a, b) {
@@ -3076,7 +3366,10 @@ func check_binary = (int n, int want, out int) {
 				case fits_type(b, a) {
 					right = coerce(right, a)
 				}
-				case is_fixed(right) && !is_float(b) && a != TY_CHAR && fits_value(n_v.at(right), a) {
+				case is_fixed(right) && !is_float(b) && a != TY_CHAR && fits_value(
+					n_v.at(right),
+					a,
+				) {
 					right = coerce(right, a)
 				}
 				case is_fixed(left) && !is_float(a) && b != TY_CHAR && fits_value(n_v.at(left), b) {
@@ -3140,7 +3433,10 @@ func check_operator = (int n, int op, out int) {
 		const zero = node(N_INT, tok, 0, 0, 0)
 		n_type.set(zero, n_type.at(call))
 		if n_type.at(call) != TY_INT && n_type.at(call) != 0 {
-			error_node(n, "'#op_cmp' has to give an int (below, at or above zero), and that of \{type_text(a)} gives \{type_text(n_type.at(call))}")
+			error_node(
+				n,
+				"'#op_cmp' has to give an int (below, at or above zero), and that of \{type_text(a)} gives \{type_text(n_type.at(call))}",
+			)
 			return n
 		}
 		n_a.set(n, call)
@@ -3151,7 +3447,10 @@ func check_operator = (int n, int op, out int) {
 		return join_tuples(n, left, right)
 	}
 	if (op == T_PLUS || op == T_STAR) && (is_array(a) || ty_kind.at(a) == TK_VIEW) {
-		return check(method_call(tok, left, if op == T_PLUS -> K_add else -> name_of("mul"), arg), 0)
+		return check(
+			method_call(tok, left, if op == T_PLUS -> K_add else -> name_of("mul"), arg),
+			0,
+		)
 	}
 	const name = op_method(op)
 	if name == 0 || find_method(a, name) == 0 {
@@ -3182,13 +3481,13 @@ func fold = (int n, out int) {
 			return n
 		}
 		return make_bool(n, switch {
-			case op == T_EQ -> a == b
-			case op == T_NE -> a != b
-			case op == T_LT -> a < b
-			case op == T_LE -> a <= b
-			case op == T_GT -> a > b
-			case _ -> a >= b
-		})
+				case op == T_EQ -> a == b
+				case op == T_NE -> a != b
+				case op == T_LT -> a < b
+				case op == T_LE -> a <= b
+				case op == T_GT -> a > b
+				case _ -> a >= b
+			})
 	}
 	var made = 0
 	match op {
@@ -3224,7 +3523,10 @@ func fold = (int n, out int) {
 }
 
 /** A number as it is in the source, or sums of those: not a cast, or a const with a type. **/
-func is_written_number = (int n, out bool) => n_kind.at(n) == N_INT && kind_of(n_tok.at(n)) != T_NAME
+func is_written_number = (
+	int n,
+	out bool
+) => n_kind.at(n) == N_INT && kind_of(n_tok.at(n)) != T_NAME
 
 /** Whether each of a lambda's parameters has its type. **/
 func says_all = (int first, out bool) {
@@ -3267,7 +3569,15 @@ func check_lambda = (int n, int wanted, out int) {
 		}
 		n_type.set(i, bare(type_))
 		n_x.set(i, how)
-		n_d.set(i, add_local(n_a.at(i), type_, 0, LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0)))))
+		n_d.set(
+			i,
+			add_local(
+				n_a.at(i),
+				type_,
+				0,
+				LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0))),
+			),
+		)
 		func_stack.push(type_)
 		func_stack.push(how)
 		at += 2
@@ -3295,7 +3605,10 @@ func check_lambda = (int n, int wanted, out int) {
 			returns = TY_VOID
 		}
 		if n_c.at(n) == 0 && returns != TY_VOID && returns != TY_NEVER && !is_trusted() && says_all(n_a.at(n)) {
-			error_node(n, "This gives a value, so it has to say what: 'func (…, out \{type_text(returns)})'")
+			error_node(
+				n,
+				"This gives a value, so it has to say what: 'func (…, out \{type_text(returns)})'",
+			)
 		}
 	} else {
 		var value = check(body, returns)
@@ -3325,14 +3638,20 @@ func check_lambda = (int n, int wanted, out int) {
 
 /** Check a function's body: gives the node of it. **/
 /** Whether a value of this type can't be left where it is. **/
-func must_look_at = (int type_, out bool) => !is_trusted() && ty_kind.at(type_) == TK_ENUM && (is_result(type_) || (d_flags.at(ty_a.at(type_)) & DF_CHECKED) != 0)
+func must_look_at = (
+	int type_,
+	out bool
+) => !is_trusted() && ty_kind.at(type_) == TK_ENUM && (is_result(type_) || (d_flags.at(ty_a.at(type_)) & DF_CHECKED) != 0)
 
 pub func check_body = (int inst, out int) {
 	now_checked = inst
 	let_type = TY_NONE
 	const decl = fi_decl.at(inst)
 	cx = fi_cx.at(inst)
-	returns = if in_library() && full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst)
+	returns = if in_library() && full_at(
+		fi_full,
+		inst,
+	) != 0 -> fi_full.at(inst) else -> fi_result.at(inst)
 	infers_return = false
 	async_depth = 0
 	scope_hidden = 0
@@ -3363,7 +3682,10 @@ pub func check_body = (int inst, out int) {
 	while i < fi_count.at(inst); i += 1 {
 		const how = p_how.at(from + i)
 		const flags = LF_PARAM | (if how == BY_REF -> LF_REF else -> (if how == BY_MOVE -> LF_TAKEN else -> (if how == BY_REST -> LF_REST else -> 0)))
-		check_name_of(d_tok.at(fi_decl.at(inst)), if p_name.at(from + i) == K_self && i > 0 -> K_true else -> p_name.at(from + i))
+		check_name_of(
+			d_tok.at(fi_decl.at(inst)),
+			if p_name.at(from + i) == K_self && i > 0 -> K_true else -> p_name.at(from + i),
+		)
 		const made = add_local(p_name.at(from + i), p_type.at(from + i), 0, flags)
 		if p_dims.at(from + i) != 0 && has_size(p_dims.at(from + i)) {
 			l_flags.set(made, l_flags.at(made) | LF_SIZED)

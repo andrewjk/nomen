@@ -63,7 +63,12 @@ pub func two_digits = (int n, out string) => if n < 10 -> "0\{n}" else -> "\{n}"
 // ---- All of them
 
 /** Make and run files of tests until there are no more. **/
-func test_worker = (Channel<int> waiting, Channel<string> done, List<string> files, string command) {
+func test_worker = (
+	Channel<int> waiting,
+	Channel<string> done,
+	List<string> files,
+	string command
+) {
 	while true {
 		const i = waiting.receive() !! -1
 		if i < 0 {
@@ -168,7 +173,11 @@ pub func run_tests = () {
 	}
 }
 
-func counts_text = (int good, int bad, out string) => "\{green("\{good} passed")}\{if bad > 0 -> " \{dim("|")} \{red("\{bad} failed")}" else -> ""}\{dim(" (\{good + bad})")}"
+func counts_text = (
+	int good,
+	int bad,
+	out string
+) => "\{green("\{good} passed")}\{if bad > 0 -> " \{dim("|")} \{red("\{bad} failed")}" else -> ""}\{dim(" (\{good + bad})")}"
 
 // ---- One file
 
@@ -233,14 +242,21 @@ func find_tests = () {
 					if it.target == 0 && kind_of(second) == T_NAME && (second + 1 == close || kind_of(second + 1) == T_COMMA) {
 						it.target = value_of(second)
 						if kind_of(second + 1) == T_COMMA {
-							const count = int.parse(text_between(start_of(second + 2), start_of(close)).replace_all("_", "").trim())
+							const count = int.parse(text_between(
+								start_of(second + 2),
+								start_of(close),
+							).replace_all("_", "").trim())
 							it.samples = if count <= 0 -> 1000 else -> (if count > 4096 -> 4096 else -> count)
 						}
 					}
 				}
 				case "expect_error" {
 					if second == i + 6 && kind_of(i + 4) == T_STR && kind_of(second) == T_STR {
-						wanted_errors.push(WantedError(name_text(it.name).copy(), string_text(i + 4), string_text(second)))
+						wanted_errors.push(WantedError(
+							name_text(it.name).copy(),
+							string_text(i + 4),
+							string_text(second),
+						))
 					}
 				}
 				case _ {}
@@ -324,7 +340,10 @@ func bench_loop = (string name, string target, int samples, out string) {
 }
 
 /** A text as the records have it, on one line. **/
-func one_line = (string it, out string) => it.replace_all("\n", "\\n").replace_all("\r", "\\r").replace_all("\t", "\\t")
+func one_line = (
+	string it,
+	out string
+) => it.replace_all("\n", "\\n").replace_all("\r", "\\r").replace_all("\t", "\\t")
 
 /** The parts of a record: the word, a name, and the rest. **/
 func read_records = (string said, ref TestRun run) {

@@ -75,7 +75,10 @@ func allow_last = (int n) {
 	}
 }
 
-pub func is_allowed = (int n, out bool) => n < free_marks.length && (free_marks.at(n) == mark || free_marks.at(n) == 0 - mark)
+pub func is_allowed = (
+	int n,
+	out bool
+) => n < free_marks.length && (free_marks.at(n) == mark || free_marks.at(n) == 0 - mark)
 
 func is_arm = (int n, out bool) => n < free_marks.length && free_marks.at(n) == 0 - mark
 
@@ -131,7 +134,10 @@ func is_sized_global = (int decl, out bool) {
 	if dims != 0 && has_size(dims) {
 		return true
 	}
-	return value > 0 && kind_of(value) == T_LBRACK && !says_array(d_tok.at(decl)) && !owns(arg_of(g_type.at(decl), 0))
+	return value > 0 && kind_of(value) == T_LBRACK && !says_array(d_tok.at(decl)) && !owns(arg_of(
+		g_type.at(decl),
+		0,
+	))
 }
 
 /** Whether copying this has to be said. **/
@@ -148,4 +154,7 @@ pub func must_say_copy = (int n, int type_, out bool) {
 }
 
 /** A `ref` parameter: what it has can go, as long as something is left there. **/
-func is_ref_name = (int n, out bool) => n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && (l_flags.at(n_d.at(n)) & LF_REF) != 0
+func is_ref_name = (
+	int n,
+	out bool
+) => n_kind.at(n) == N_NAME && n_x.at(n) == R_LOCAL && (l_flags.at(n_d.at(n)) & LF_REF) != 0

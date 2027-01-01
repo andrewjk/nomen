@@ -12,7 +12,10 @@ const FITS_SIGN = 2
 const CUT_SIGNED = 0x93407C00
 const CUT_ZERO = 0xD3407C00
 
-func fits_of = (int reg, out int) => if reg >= FIRST_V -> v_fits.at(reg - FIRST_V) else -> (if reg == 31 -> 3 else -> 0)
+func fits_of = (
+	int reg,
+	out int
+) => if reg >= FIRST_V -> v_fits.at(reg - FIRST_V) else -> (if reg == 31 -> 3 else -> 0)
 
 /** What an instruction's result is known to be. **/
 func fits_after = (int i, out int) {

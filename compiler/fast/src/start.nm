@@ -39,10 +39,22 @@ pub func make_project = (string name) {
 	var _ = Directory.create_all("\{name}/src")
 	var _ = Directory.create_all("\{name}/test")
 	put_file("\{name}/.gitignore", "build/\n.nomen/\n")
-	put_file("\{name}/package.jsonc", "{\n\t\"name\": \"\{name}\",\n\t\"entry\": \"src/main.nm\"\n\t// The System library is resolved automatically from your nomen-lang\n\t// install. To pin a local checkout instead, uncomment:\n\t// \"imports\": { \"System\": \"~/Source/nomen/core\" }\n}\n")
-	put_file("\{name}/src/main.nm", "import System\n\npub func add = (int a, int b) => a + b\n\npub func main = (Init init) {\n\tConsole.write(\"Hello world, 2 + 2 is \\{add(2, 2)}!\\n\")\n}\n")
-	put_file("\{name}/test/main.test.nm", "import System\nimport System::Test\n\npub func test_add = (ref Tester t) {\n\tt.expect(add(2, 2) == 4, \"2 + 2 should equal 4\")\n}\n")
-	put_file("\{name}/README.md", "# \{name}\n\nA [Nomen](https://github.com/andrewjk/nomen) project.\n\n## Build\n\n```bash\nnomen build\n```\n\n## Run\n\n```bash\nnomen run\n```\n\n## Test\n\n```bash\nnomen test\n```\n")
+	put_file(
+		"\{name}/package.jsonc",
+		"{\n\t\"name\": \"\{name}\",\n\t\"entry\": \"src/main.nm\"\n\t// The System library is resolved automatically from your nomen-lang\n\t// install. To pin a local checkout instead, uncomment:\n\t// \"imports\": { \"System\": \"~/Source/nomen/core\" }\n}\n",
+	)
+	put_file(
+		"\{name}/src/main.nm",
+		"import System\n\npub func add = (int a, int b) => a + b\n\npub func main = (Init init) {\n\tConsole.write(\"Hello world, 2 + 2 is \\{add(2, 2)}!\\n\")\n}\n",
+	)
+	put_file(
+		"\{name}/test/main.test.nm",
+		"import System\nimport System::Test\n\npub func test_add = (ref Tester t) {\n\tt.expect(add(2, 2) == 4, \"2 + 2 should equal 4\")\n}\n",
+	)
+	put_file(
+		"\{name}/README.md",
+		"# \{name}\n\nA [Nomen](https://github.com/andrewjk/nomen) project.\n\n## Build\n\n```bash\nnomen build\n```\n\n## Run\n\n```bash\nnomen run\n```\n\n## Test\n\n```bash\nnomen test\n```\n",
+	)
 	match File.copy(agents, "\{name}/AGENTS.md") {
 		case .ok(_) {}
 		case .fail(_) -> stop_with("Can't write \{name}/AGENTS.md")

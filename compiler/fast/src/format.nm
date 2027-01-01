@@ -104,7 +104,10 @@ func init_format = () {
 	if word_kinds.length > 0 {
 		return
 	}
-	note_words("pub private internal readonly struct class trait enum error bitset extend func var const mv ref out view import return if else switch match try catch case for of while break continue async panic todo let as swap foreign unsafe", WK_KEYWORD | WK_RESERVED)
+	note_words(
+		"pub private internal readonly struct class trait enum error bitset extend func var const mv ref out view import return if else switch match try catch case for of while break continue async panic todo let as swap foreign unsafe",
+		WK_KEYWORD | WK_RESERVED,
+	)
 	note_words("true false null self", WK_RESERVED)
 	note_words("func struct class trait enum bitset cast panic todo async", WK_CALLED)
 }
@@ -126,7 +129,11 @@ mv struct Layout {
 	mv line_first = Vec()
 	mv line_count = Vec()
 
-	func byte = (self, int i, out int) => if i >= 0 && i < self.bytes.length -> self.bytes.at(i) else -> 0
+	func byte = (
+		self,
+		int i,
+		out int
+	) => if i >= 0 && i < self.bytes.length -> self.bytes.at(i) else -> 0
 
 	func text_of = (self, int from, int to, out string) {
 		var made = StringBuilder()
@@ -160,7 +167,10 @@ func add_piece = (ref Layout it, int kind, int from, int to, int gap) {
 	}
 }
 
-inline func is_word_part = (int c, out bool) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+inline func is_word_part = (
+	int c,
+	out bool
+) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
 inline func is_figure = (int c, out bool) => c >= 48 && c <= 57
 inline func is_gap = (int c, out bool) => c == 32 || c == 9 || (c >= 11 && c <= 13)
 
@@ -517,9 +527,17 @@ func raw_end = (Layout it, int from, out int) {
 
 // ---- The space between pieces (`row` has the pieces of a line, or of a part of one)
 
-inline func code_in = (Layout it, Vec row, int i, out int) => if i >= 0 && i < row.length -> it.code.at(row.at(i)) else -> 0
+inline func code_in = (
+	Layout it,
+	Vec row,
+	int i,
+	out int
+) => if i >= 0 && i < row.length -> it.code.at(row.at(i)) else -> 0
 
-func word_kind = (int code, out int) => if code < 0 && -code < word_kinds.length -> word_kinds.at(-code) else -> 0
+func word_kind = (
+	int code,
+	out int
+) => if code < 0 && -code < word_kinds.length -> word_kinds.at(-code) else -> 0
 
 func is_opener = (int code, out bool) => code == SY_LPAREN || code == SY_LBRACK || code == SY_LBRACE
 func is_closer = (int code, out bool) => code == SY_RPAREN || code == SY_RBRACK || code == SY_RBRACE
@@ -572,13 +590,21 @@ func is_sign_at = (Layout it, Vec row, int i, out bool) {
 	if code != SY_MINUS && code != SY_PLUS {
 		return false
 	}
-	return i == 0 || is_before_sign(code_in(it, row, i - 1)) || (word_kind(code_in(it, row, i - 1)) & WK_KEYWORD) != 0
+	return i == 0 || is_before_sign(code_in(
+		it,
+		row,
+		i - 1,
+	)) || (word_kind(code_in(it, row, i - 1)) & WK_KEYWORD) != 0
 }
 
 /** Whether a `}` ends a `#{name}`. **/
 func ends_splice = (Layout it, Vec row, int i, out bool) {
 	var open = i - 1
-	while open >= 0 && code_in(it, row, open) != SY_LBRACE && code_in(it, row, open) != SY_RBRACE; open -= 1 {}
+	while open >= 0 && code_in(
+		it,
+		row,
+		open,
+	) != SY_LBRACE && code_in(it, row, open) != SY_RBRACE; open -= 1 {}
 	return open >= 1 && code_in(it, row, open) == SY_LBRACE && code_in(it, row, open - 1) == SY_HASH
 }
 
@@ -722,7 +748,11 @@ func join_import = (Layout it, Vec row, out string) {
 
 // ---- Lines
 
-func indent_text = (int level, FormatOptions options, out string) => if options.use_tabs -> "\t".repeat(level) else -> " ".repeat(level * options.tab_width)
+func indent_text = (
+	int level,
+	FormatOptions options,
+	out string
+) => if options.use_tabs -> "\t".repeat(level) else -> " ".repeat(level * options.tab_width)
 
 /** How many columns a text takes, as editors count. **/
 func columns_of = (string it, out int) {
@@ -746,7 +776,11 @@ func is_rest = (Layout it, Vec previous, Vec row, out bool) {
 	if goes_on(last) || first == SY_DOT || first == SY_ARROW {
 		return true
 	}
-	return first == -K_else && last != SY_RBRACE && !is_opener(last) && code_in(it, previous, 0) != -K_case
+	return first == -K_else && last != SY_RBRACE && !is_opener(last) && code_in(
+		it,
+		previous,
+		0,
+	) != -K_case
 }
 
 /** Whether a line starts with an operator, after a value on the line before. **/
@@ -837,7 +871,14 @@ func items_of = (Layout it, Vec row, int from, int to, bool sees_angles, mv out 
 }
 
 /** Add a line, with its list on lines of its own if it is too wide. **/
-func wrap_row = (Layout it, Vec row, int level, FormatOptions options, bool starts_infix, ref List<string> lines_) {
+func wrap_row = (
+	Layout it,
+	Vec row,
+	int level,
+	FormatOptions options,
+	bool starts_infix,
+	ref List<string> lines_
+) {
 	const indent = indent_text(level, options)
 	const whole = join_row(it, row, 0, row.length, starts_infix)
 	if level * options.tab_width + columns_of(whole) > options.print_width {
@@ -953,7 +994,11 @@ func write_layout = (Layout it, Vec order, FormatOptions options, bool strips, o
 			}
 		} else {
 			starts_infix = starts_with_infix(it, previous, after_text, row)
-			if starts_infix || (after_text && (code_in(it, row, 0) == SY_DOT || code_in(it, row, 0) == SY_ARROW || code_in(it, row, 0) == -K_else)) || is_rest(it, previous, row) {
+			if starts_infix || (after_text && (code_in(
+				it,
+				row,
+				0,
+			) == SY_DOT || code_in(it, row, 0) == SY_ARROW || code_in(it, row, 0) == -K_else)) || is_rest(it, previous, row) {
 				level += 1
 			}
 		}
@@ -1000,7 +1045,10 @@ func sorted_lines = (Layout it, bool sorts, mv out Vec) {
 		const moved = order.at(n)
 		const text_ = join_import(it, line_row(it, moved))
 		var to = n
-		while to > 0 && is_import_line(it, order.at(to - 1)) && text_ < join_import(it, line_row(it, order.at(to - 1))); to -= 1 {
+		while to > 0 && is_import_line(
+			it,
+			order.at(to - 1),
+		) && text_ < join_import(it, line_row(it, order.at(to - 1))); to -= 1 {
 			order.set(to, order.at(to - 1))
 		}
 		order.set(to, moved)
@@ -1008,7 +1056,11 @@ func sorted_lines = (Layout it, bool sorts, mv out Vec) {
 	return order
 }
 
-func is_import_line = (Layout it, int line, out bool) => it.line_kind.at(line) == LN_CODE && it.code.at(it.line_first.at(line)) == -K_import
+func is_import_line = (
+	Layout it,
+	int line,
+	out bool
+) => it.line_kind.at(line) == LN_CODE && it.code.at(it.line_first.at(line)) == -K_import
 
 // ---- Types that the value states
 
@@ -1042,7 +1094,11 @@ func without_type = (Layout it, Vec row, mv out Vec) {
 			}
 			i += 1
 		}
-		if is_plain_name(it, row, i) && code_in(it, row, i + 1) == SY_SET && states_type(it, row, from, i, i + 2) {
+		if is_plain_name(
+			it,
+			row,
+			i,
+		) && code_in(it, row, i + 1) == SY_SET && states_type(it, row, from, i, i + 2) {
 			var made = row_part(row, 0, from)
 			while i < row.length; i += 1 {
 				made.push(row.at(i))
@@ -1067,7 +1123,11 @@ func states_type = (Layout it, Vec row, int from, int to, int value, out bool) {
 			return true
 		}
 	}
-	const at = if end == value + 2 && code_in(it, row, value) == SY_MINUS && it.kind.at(row.at(value + 1)) == PK_NUMBER -> value + 1 else -> value
+	const at = if end == value + 2 && code_in(
+		it,
+		row,
+		value,
+	) == SY_MINUS && it.kind.at(row.at(value + 1)) == PK_NUMBER -> value + 1 else -> value
 	if size != 1 || end != at + 1 {
 		return false
 	}
@@ -1134,11 +1194,19 @@ func without_field_sets = (string source, out string) {
 			}
 			if code == SY_LBRACE && depth == 1 && in_declaration && is_word_piece(it, row, j - 1) {
 				var close = j + 1
-				while is_word_piece(it, row, close) || code_in(it, row, close) == SY_COMMA; close += 1 {}
+				while is_word_piece(
+					it,
+					row,
+					close,
+				) || code_in(it, row, close) == SY_COMMA; close += 1 {}
 				if code_in(it, row, close) == SY_RBRACE {
 					const from = it.to.at(row.at(j - 1))
 					const to = it.to.at(row.at(close))
-					if code_in(it, row, j - 1) != -K_self && is_plain_set(it, from, to) && (cuts.length == 0 || cuts.top() <= from) {
+					if code_in(
+						it,
+						row,
+						j - 1,
+					) != -K_self && is_plain_set(it, from, to) && (cuts.length == 0 || cuts.top() <= from) {
 						cuts.push(from)
 						cuts.push(to)
 					}
@@ -1168,9 +1236,17 @@ func without_field_sets = (string source, out string) {
 	return made.to_string()
 }
 
-func is_round = (int code, out bool) => code == SY_LPAREN || code == SY_RPAREN || code == SY_LBRACE || code == SY_RBRACE
+func is_round = (
+	int code,
+	out bool
+) => code == SY_LPAREN || code == SY_RPAREN || code == SY_LBRACE || code == SY_RBRACE
 
-func is_word_piece = (Layout it, Vec row, int i, out bool) => i >= 0 && i < row.length && (it.kind.at(row.at(i)) == PK_WORD || it.kind.at(row.at(i)) == PK_NUMBER)
+func is_word_piece = (
+	Layout it,
+	Vec row,
+	int i,
+	out bool
+) => i >= 0 && i < row.length && (it.kind.at(row.at(i)) == PK_WORD || it.kind.at(row.at(i)) == PK_NUMBER)
 
 func is_plain_set = (Layout it, int from, int to, out bool) {
 	var i = from
@@ -1218,7 +1294,10 @@ func layout_fault = (Layout before, Layout after, out string) {
 		if was != is_ {
 			return "'\{was}' would change to '\{is_}'"
 		}
-		if i < a.length && i < b.length && is_joined_sign(before, a.at(i)) != is_joined_sign(after, b.at(i)) {
+		if i < a.length && i < b.length && is_joined_sign(
+			before,
+			a.at(i),
+		) != is_joined_sign(after, b.at(i)) {
 			const at = a.at(i)
 			var line = 1
 			var k = 0
@@ -1254,7 +1333,12 @@ pub func format_source = (string source, FormatOptions options, out string) {
 		return plain
 	}
 	it.kind.push(PK_SYMBOL)
-	return write_layout(it, sorted_lines(it, options.sort_imports), options, options.strip_redundant_types)
+	return write_layout(
+		it,
+		sorted_lines(it, options.sort_imports),
+		options,
+		options.strip_redundant_types,
+	)
 }
 
 /** What the nearest package.jsonc says about it. **/
@@ -1280,7 +1364,12 @@ func read_format_options = (string start, out FormatOptions) {
 			made.use_tabs = json_flag(tree, at, "use_tabs", made.use_tabs)
 			made.sort_imports = json_flag(tree, at, "sort_imports", made.sort_imports)
 			made.trailing_comma = json_flag(tree, at, "trailing_comma", made.trailing_comma)
-			made.strip_redundant_types = json_flag(tree, at, "strip_redundant_types", made.strip_redundant_types)
+			made.strip_redundant_types = json_flag(
+				tree,
+				at,
+				"strip_redundant_types",
+				made.strip_redundant_types,
+			)
 			return made
 		}
 		folder = folder_above(folder)

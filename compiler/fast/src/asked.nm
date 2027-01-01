@@ -58,7 +58,11 @@ pub func ask_change = (int inst, int decl, int global, int field, int tok, int c
 }
 
 /** Whether it can be told later what a call does: it is of a function, or of a closure that may be any. **/
-pub func can_ask = (int inst, int decl, out bool) => !has_tasks && decl > 0 && (inst != 0 || decl == closure_node)
+pub func can_ask = (
+	int inst,
+	int decl,
+	out bool
+) => !has_tasks && decl > 0 && (inst != 0 || decl == closure_node)
 
 /** Ask later whether a call changes a part of a global: of `inst`, or of any closure if that is 0. `called` is what to
  * name in the report; below 0 it is the name of what shows the part, or -1 for a loop. **/
@@ -72,10 +76,16 @@ pub func ask_later = (int inst, int global, int field, int tok, int called) {
 
 pub func tell_lent = (int tok, int global, int called) {
 	if called < 0 {
-		error_tok(tok, if called == -1 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(0 - called)}' was invalidated: what it borrows from has changed since")
+		error_tok(
+			tok,
+			if called == -1 -> "This is changed while a loop goes over it" else -> "Borrow '\{name_text(0 - called)}' was invalidated: what it borrows from has changed since",
+		)
 		return
 	}
-	error_tok(tok, "This is a part of '\{name_text(d_name.at(global))}', which can change while \{if called == 0 || called == closure_node -> "this call" else -> "'\{name_text(d_name.at(called))}'"} has it: give it a copy, or use only one of the two there")
+	error_tok(
+		tok,
+		"This is a part of '\{name_text(d_name.at(global))}', which can change while \{if called == 0 || called == closure_node -> "this call" else -> "'\{name_text(d_name.at(called))}'"} has it: give it a copy, or use only one of the two there",
+	)
 }
 
 /** For each function: 1 if no code was made for it, but its calls were noted. **/

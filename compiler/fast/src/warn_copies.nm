@@ -167,7 +167,11 @@ func find_source = (int what, out bool) {
 	return false
 }
 
-func is_mention_of = (int e, int local, out bool) => n_kind.at(e_node.at(e)) == N_NAME && n_x.at(e_node.at(e)) == R_LOCAL && n_d.at(e_node.at(e)) == local
+func is_mention_of = (
+	int e,
+	int local,
+	out bool
+) => n_kind.at(e_node.at(e)) == N_NAME && n_x.at(e_node.at(e)) == R_LOCAL && n_d.at(e_node.at(e)) == local
 
 func is_in = (int e, int kind, out bool) {
 	var i = e_in.at(e)
@@ -238,7 +242,10 @@ func only_reads = (int from, bool is_kept, out bool) {
 				if n_x.at(outer) == C_COPY {
 					return true
 				}
-				if taken_as(outer, e) != 0 || e_in.at(in_) >= 0 && n_kind.at(e_node.at(e_in.at(in_))) == N_CALL && n_x.at(e_node.at(e_in.at(in_))) == C_SPAWN {
+				if taken_as(
+					outer,
+					e,
+				) != 0 || e_in.at(in_) >= 0 && n_kind.at(e_node.at(e_in.at(in_))) == N_CALL && n_x.at(e_node.at(e_in.at(in_))) == C_SPAWN {
 					return false
 				}
 				const type_ = n_type.at(outer)
@@ -300,7 +307,10 @@ func has_others = (int local, out bool) {
 	var e = 0
 	while e < e_node.length; e += 1 {
 		const n = e_node.at(e)
-		if n_kind.at(n) == N_DECL && n_x.at(n) == K_ref && n_a.at(n) >= 0 && root_local(n_a.at(n)) == local || is_mention_of(e, local) && is_in(e, N_LAMBDA) {
+		if n_kind.at(n) == N_DECL && n_x.at(n) == K_ref && n_a.at(n) >= 0 && root_local(n_a.at(n)) == local || is_mention_of(
+			e,
+			local,
+		) && is_in(e, N_LAMBDA) {
 			return true
 		}
 	}
@@ -376,7 +386,10 @@ func look_at_copy = (int e) {
 			}
 		}
 		// (Of a variable's last use, no copy is made.)
-		if decl >= 0 && !from_part && !is_read_later && (l_flags.at(from_root) & LF_PARAM) == 0 && !is_in(e, N_FOR) && !is_in(e, N_WHILE) {
+		if decl >= 0 && !from_part && !is_read_later && (l_flags.at(from_root) & LF_PARAM) == 0 && !is_in(
+			e,
+			N_FOR,
+		) && !is_in(e, N_WHILE) {
 			return
 		}
 	}

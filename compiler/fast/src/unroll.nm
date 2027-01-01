@@ -165,7 +165,10 @@ func can_unroll = (int top_, int end, out bool) {
 	return true
 }
 
-func now_reg = (int reg, out int) => if reg < FIRST_V -> reg else -> (if un_reg.at(reg - FIRST_V) != 0 -> un_reg.at(reg - FIRST_V) else -> reg)
+func now_reg = (
+	int reg,
+	out int
+) => if reg < FIRST_V -> reg else -> (if un_reg.at(reg - FIRST_V) != 0 -> un_reg.at(reg - FIRST_V) else -> reg)
 
 /** Write out one small loop: gives whether there was one. **/
 func unroll_one = (out bool) {
@@ -185,7 +188,10 @@ func unroll_one = (out bool) {
 	f = 0
 	while f < fix_at.length; f += 1 {
 		const to = lab_pos.at(fix_label.at(f))
-		if to >= 0 && to <= fix_at.at(f) && to < start && is_jump(fix_at.at(f)) && can_unroll(to, fix_at.at(f)) {
+		if to >= 0 && to <= fix_at.at(f) && to < start && is_jump(fix_at.at(f)) && can_unroll(
+			to,
+			fix_at.at(f),
+		) {
 			found = f
 			start = to
 		}
@@ -349,7 +355,10 @@ func write_turn = (int turn, int first_fix, int labels, ref Vec new_refs) {
 	while l < labels; l += 1 {
 		if un_label.at(l) != 0 {
 			const at = lab_pos.at(l)
-			lab_pos.set(un_label.at(l), if at >= un_count -> up_word.length else -> (if at < un_body -> from else -> starts.at(at - un_body)))
+			lab_pos.set(
+				un_label.at(l),
+				if at >= un_count -> up_word.length else -> (if at < un_body -> from else -> starts.at(at - un_body)),
+			)
 		}
 	}
 }

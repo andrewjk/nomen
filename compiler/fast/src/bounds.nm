@@ -15,9 +15,18 @@ pub func copies = (int type_, int most = 8, out bool) {
 		case type_ < TY_NULL || type_ == TY_STRING || type_ == TY_TEXT -> true
 		case kind == TK_RULED -> true
 		case kind == TK_NULLABLE -> copies(ty_a.at(type_), most - 1)
-		case is_array(type_) || is_box(type_) -> copies(arg_of(type_, 0), most - 1) && !(is_box(type_) && most < 8)
-		case kind == TK_STRUCT && find_method(type_, K_copy) != 0 -> (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 || args_copy(type_, most - 1)
-		case kind == TK_STRUCT && is_moved_only(type_) -> destroyer(type_) == 0 && all_copy(type_, most - 1)
+		case is_array(type_) || is_box(type_) -> copies(
+			arg_of(type_, 0),
+			most - 1,
+		) && !(is_box(type_) && most < 8)
+		case kind == TK_STRUCT && find_method(
+			type_,
+			K_copy,
+		) != 0 -> (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 || args_copy(type_, most - 1)
+		case kind == TK_STRUCT && is_moved_only(type_) -> destroyer(type_) == 0 && all_copy(
+			type_,
+			most - 1,
+		)
 		case _ -> true
 	}
 }
@@ -39,7 +48,10 @@ pub func is_stuck = (int type_, int most = 8, out bool) {
 			}
 		}
 	}
-	if kind != TK_STRUCT && kind != TK_TUPLE || is_array(type_) || is_box(type_) || kind == TK_STRUCT && find_method(type_, K_copy) != 0 {
+	if kind != TK_STRUCT && kind != TK_TUPLE || is_array(type_) || is_box(type_) || kind == TK_STRUCT && find_method(
+		type_,
+		K_copy,
+	) != 0 {
 		return false
 	}
 	if kind == TK_STRUCT && destroyer(type_) != 0 {
@@ -79,7 +91,10 @@ func is_never_copied = (int type_, int most, out bool) {
 	if kind == TK_NULLABLE {
 		return is_never_copied(ty_a.at(type_), most - 1)
 	}
-	if kind != TK_STRUCT || ((d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && find_method(type_, K_copy) != 0) {
+	if kind != TK_STRUCT || ((d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && find_method(
+		type_,
+		K_copy,
+	) != 0) {
 		return false
 	}
 	if is_moved_only(type_) && destroyer(type_) != 0 {
@@ -127,12 +142,18 @@ func meets = (int type_, int tok, int trait_, out bool) {
 	if (d_flags.at(trait_) & DF_LIBRARY) != 0 {
 		switch {
 			case is_called(name, "Comparable") {
-				return is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(type_, K_op_cmp) != 0 || has_trait(type_, "Comparable")
+				return is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(
+					type_,
+					K_op_cmp,
+				) != 0 || has_trait(type_, "Comparable")
 			}
 			case is_called(name, "Copyable") {
 				return !is_array(type_) && !is_nullable(type_) && copies(type_)
 			}
-			case is_nullable(type_) && (is_called(name, "Hashable") || is_called(name, "Equatable")) {
+			case is_nullable(type_) && (is_called(
+				name,
+				"Hashable",
+			) || is_called(name, "Equatable")) {
 				return meets(ty_a.at(type_), tok, trait_)
 			}
 			case is_called(name, "ChannelElement") {
@@ -167,7 +188,10 @@ pub func check_bounds = (int tok, int decl, int list) {
 		while kind_of(at) == T_NAME {
 			const trait_ = trait_at(decl, at)
 			if trait_ != 0 && d_kind.at(trait_) == D_TRAIT && !meets(type_, at, trait_) {
-				error_tok(tok, "\{type_text(type_)} isn't \{name_text(value_of(at))}, which '\{name_text(d_name.at(decl))}' asks of '\{name_text(param_names.at(from + i))}'")
+				error_tok(
+					tok,
+					"\{type_text(type_)} isn't \{name_text(value_of(at))}, which '\{name_text(d_name.at(decl))}' asks of '\{name_text(param_names.at(from + i))}'",
+				)
 			}
 			at = skip_one(at)
 			if kind_of(at) == T_LT {
@@ -182,7 +206,10 @@ pub func check_bounds = (int tok, int decl, int list) {
 	if d_kind.at(decl) == D_STRUCT && (d_flags.at(decl) & (DF_MV | DF_LIBRARY)) == 0 {
 		const made = declared_type(decl, list)
 		if owns(made) {
-			error_tok(tok, "'\{name_text(d_name.at(decl))}' can't be copied when it is \{type_text(made)}: declare it as a 'mv struct'")
+			error_tok(
+				tok,
+				"'\{name_text(d_name.at(decl))}' can't be copied when it is \{type_text(made)}: declare it as a 'mv struct'",
+			)
 		}
 	}
 }
@@ -200,7 +227,10 @@ pub func check_elements = (int tok, int inst, int owner, int decl) {
 		const end = if name == "keys" -> 1 else -> lists.at(list)
 		while i < end; i += 1 {
 			if !copies(lists.at(list + 1 + i)) {
-				error_tok(tok, "'\{name}' copies its elements, and \{type_text(lists.at(list + 1 + i))} can't be copied: give it a 'copy', or keep them in one place")
+				error_tok(
+					tok,
+					"'\{name}' copies its elements, and \{type_text(lists.at(list + 1 + i))} can't be copied: give it a 'copy', or keep them in one place",
+				)
 				return
 			}
 		}
@@ -221,15 +251,24 @@ pub func check_elements = (int tok, int inst, int owner, int decl) {
 			const param = name_text(param_names.at(d_params.at(parent) + i))
 			const word = name_text(value_of(at))
 			if word == param + "_HAS_EQ" && !has_equals(type_) {
-				error_tok(tok, "'\{name}' compares elements with '==', which \{type_text(type_)} doesn't have: give it an '#op_eq', or make it 'Equatable'")
+				error_tok(
+					tok,
+					"'\{name}' compares elements with '==', which \{type_text(type_)} doesn't have: give it an '#op_eq', or make it 'Equatable'",
+				)
 				return
 			}
 			if word == param + "_HAS_ORDER" && !has_order(type_) {
-				error_tok(tok, "'\{name}' compares elements with '<', which \{type_text(type_)} doesn't have: give it an '#op_cmp'")
+				error_tok(
+					tok,
+					"'\{name}' compares elements with '<', which \{type_text(type_)} doesn't have: give it an '#op_cmp'",
+				)
 				return
 			}
 		}
 	}
 }
 
-pub func has_order = (int type_, out bool) => ty_kind.at(type_) == TK_RULED || is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(type_, K_op_cmp) != 0
+pub func has_order = (
+	int type_,
+	out bool
+) => ty_kind.at(type_) == TK_RULED || is_number(type_) || type_ == TY_STRING || type_ == TY_TEXT || find_method(type_, K_op_cmp) != 0
