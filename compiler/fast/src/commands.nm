@@ -313,7 +313,8 @@ pub func run_command = (Init init) {
 	read_arguments(init)
 	own_path = find_own(init.argv.at_or_panic(0))
 	read_settings()
-	if on_x64() && !for_c {
+	// (What a test says is wrong is for arm64 everywhere: nothing is made to see that.)
+	if on_x64() && !for_c && !(cmd == "test-one" && cmd_filter != "") {
 		if !cmd_has_arch {
 			for_c = true
 		}

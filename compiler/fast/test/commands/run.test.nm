@@ -67,7 +67,7 @@ pub func test_crash = (ref Tester t) {
 	it.file("main.nm",
 		"import System
 		"func dive = (int n, out int) {
-		"\treturn dive(n + 1) + 1
+		"\treturn dive(n + 1) * dive(n + 2) + n
 		"}
 		"pub func main = () {
 		"\tConsole.write_line(\"\\{dive(0)}\")

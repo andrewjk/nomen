@@ -144,6 +144,31 @@ pub func test_switch_case_is_selected_when_no_other_arm_matches = (ref Tester t)
 	)
 }
 
+pub func test_an_arm_among_declarations_needs_braces = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"#switch {
+		"	case META.arch == \"aarch64\" -> Console.write_line(\"arm\")
+		"	case _ -> Console.write_line(\"other\")
+		"}
+		"pub func main = () {}",
+		"expected_declaration",
+	)
+}
+
+pub func test_an_else_is_found_after_the_arm_that_is_chosen = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = () {
+		"	#switch {
+		"		case META.arch == \"aarch64\" { Console.write_line(\"arm\") }
+		"		else { Console.write_line(\"other\") }
+		"	}
+		"}",
+		"switch_else_arms",
+	)
+}
+
 pub func test_switch_an_else_arm_is_an_error_inside_or_after_the_braces = (ref Tester t) {
 	t.expect_error(
 		"import System
@@ -255,7 +280,11 @@ pub func test_both_backends_build_the_folded_tree_per_target = (ref Tester t) {
 		Console.write_line(pick())
 	}
 	main()
-	t.expect_output("arm side\n")
+	#if META.arch == "c" {
+		t.expect_output("c side\n")
+	} else {
+		t.expect_output("arm side\n")
+	}
 }
 
 // a function inside a file-scope #if belongs to its file's namespace

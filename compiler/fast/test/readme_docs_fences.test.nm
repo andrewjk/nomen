@@ -790,7 +790,11 @@ pub func test_compile_time_metaprogramming = (ref Tester t) {
 	} else {
 		Console.write_line("not c")
 	}
-	t.expect_output("not c\n")
+	#if META.arch == "c" {
+		t.expect_output("portable path\n")
+	} else {
+		t.expect_output("not c\n")
+	}
 }
 
 // Compile-Time Metaprogramming

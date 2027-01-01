@@ -487,7 +487,7 @@ func scan_members = (int from, int end, int decl, int file, bool is_extend) {
 		if kind == T_HASH {
 			const word = value_of(i)
 			if word == K_if || word == K_switch {
-				const body = chosen_part(i)
+				const body = chosen_declarations(i)
 				if body >= 0 && kind_of(body) == T_LBRACE {
 					scan_members(body + 1, value_of(body), decl, file, is_extend)
 				}
@@ -822,7 +822,9 @@ pub func chosen_part = (int at, out int) {
 			return raw
 		}
 	}
+	// (The arms after the one that is chosen are gone over too: what is wrong in one doesn't depend on the target.)
 	const end = value_of(i)
+	var chosen = -1
 	i += 1
 	while i < end {
 		if value_of(i) == K_else && kind_of(i) == T_NAME {
@@ -831,16 +833,17 @@ pub func chosen_part = (int at, out int) {
 				"switch_else_arms",
 				"A '#switch' has no 'else': write 'case _', as its last arm",
 			)
-			return raw
+			break
 		}
 		const from = i + 1
 		check_last_case(from, end)
 		while kind_of(i) != T_LBRACE && kind_of(i) != T_ARROW && kind_of(i) != T_EOF; i += 1 {}
-		if is_true_here(from, i) {
+		if chosen < 0 && is_true_here(from, i) {
 			if kind_of(i) == T_ARROW || kind_of(i + 1) != T_RAW {
-				return i
+				chosen = i
+			} else {
+				raw = i
 			}
-			raw = i
 		}
 		if kind_of(i) == T_ARROW {
 			while i < end && !(kind_of(i) == T_NAME && value_of(i) == K_case) {
@@ -850,7 +853,17 @@ pub func chosen_part = (int at, out int) {
 		}
 		i = value_of(i) + 1
 	}
-	return raw
+	return if chosen >= 0 -> chosen else -> raw
+}
+
+/** What a `#if` or `#switch` chooses among declarations: as `chosen_part`, and always in braces. **/
+func chosen_declarations = (int at, out int) {
+	const body = chosen_part(at)
+	if body >= 0 && kind_of(body) == T_ARROW {
+		error_tok(body, "expected_declaration", "Declarations go in braces: 'case … { }'")
+		return -1
+	}
+	return body
 }
 
 /** `case _` takes what is left, so nothing can come after it. **/
@@ -969,7 +982,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 			continue
 		}
 		if kind == T_HASH && (value_of(i) == K_if || value_of(i) == K_switch) {
-			const body = chosen_part(i)
+			const body = chosen_declarations(i)
 			if body >= 0 {
 				var _ = scan_file(body + 1, value_of(body), scope, file)
 			}

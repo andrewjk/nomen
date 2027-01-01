@@ -533,7 +533,11 @@ pub func test_if_selects_code_per_compile_target = (ref Tester t) {
 	} else {
 		Console.write_line("not c")
 	}
-	t.expect_output("not c\n")
+	#if META.arch == "c" {
+		t.expect_output("portable path\n")
+	} else {
+		t.expect_output("not c\n")
+	}
 }
 
 pub func test_a_typed_channel_carries_strings_between_tasks = (ref Tester t) {

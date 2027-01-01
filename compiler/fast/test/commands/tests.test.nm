@@ -154,10 +154,10 @@ pub func test_crash_test = (ref Tester t) {
 		"import System::Test
 		"
 		"// An unbounded recursion: the binary dies with a stack-overflow SIGSEGV
-		"// mid-suite, after `test_first` has already reported. The `+ 1` keeps the
-		"// call out of tail position (a tail call would loop forever instead).
+		"// mid-suite, after `test_first` has already reported. It calls itself twice,
+		"// as one call can be made into a loop.
 		"func dive = (int n, out int) {
-		"\treturn dive(n + 1) + 1
+		"\treturn dive(n + 1) * dive(n + 2) + n
 		"}
 		"
 		"pub func test_first = (ref Tester t) {

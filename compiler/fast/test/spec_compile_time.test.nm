@@ -67,7 +67,11 @@ pub func test_if_with_a_bare_else_mirrors_the_runtime_if = (ref Tester t) {
 	} else {
 		Console.write_line("not c")
 	}
-	t.expect_output("not c\n")
+	#if META.arch == "c" {
+		t.expect_output("portable path\n")
+	} else {
+		t.expect_output("not c\n")
+	}
 }
 
 pub func test_equality_against_a_target_constant_compiles_clean = (ref Tester t) {

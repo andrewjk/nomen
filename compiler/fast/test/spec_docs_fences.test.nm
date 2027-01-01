@@ -4212,10 +4212,12 @@ pub func test_shift_counts = (ref Tester t) {
 pub func test_compile_time_conditionals = (ref Tester t) {
 	t.expect_compiles(
 		"import System
-		"#switch {
-		"    case META.arch == \"aarch64\" -> Console.write_line(\"arm\")
-		"    case META.arch == \"c\" { Console.write_line(\"c target\") }
-		"    case _ -> Console.write_line(\"other\")
+		"pub func main = () {
+		"	#switch {
+		"	    case META.arch == \"aarch64\" -> Console.write_line(\"arm\")
+		"	    case META.arch == \"c\" { Console.write_line(\"c target\") }
+		"	    case _ -> Console.write_line(\"other\")
+		"	}
 		"}",
 	)
 }
@@ -4227,15 +4229,21 @@ pub func test_compile_time_conditionals_2 = (ref Tester t) {
 	} else {
 		Console.write_line("not c")
 	}
-	t.expect_output("not c\n")
+	#if META.arch == "c" {
+		t.expect_output("portable path\n")
+	} else {
+		t.expect_output("not c\n")
+	}
 }
 
 // Compile-Time Conditionals
 pub func test_compile_time_conditionals_3 = (ref Tester t) {
 	t.expect_compiles(
 		"import System
-		"#if META.arch == \"c\" && 2 + 3 >= 4 {
-		"    Console.write_line(\"portable path\")
+		"pub func main = () {
+		"	#if META.arch == \"c\" && 2 + 3 >= 4 {
+		"	    Console.write_line(\"portable path\")
+		"	}
 		"}",
 	)
 }
