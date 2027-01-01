@@ -470,9 +470,18 @@
 		return ""
 	}
 	const made = fast_malloc(n + 1)
-	arc4random_buf(made, n)
-	(made as ptr uint8)[n] = 0
-	return asm_text(made, n)
+	// (At most 256 bytes at a time. Every C library has this one.)
+	var size = n
+	var at = 0
+	while at < size {
+		const part = if size - at < 256 -> size - at else -> 256
+		if getentropy(made + at as uint64, part) != 0 {
+			size = 0
+		}
+		at += 256
+	}
+	(made as ptr uint8)[size] = 0
+	return asm_text(made, size)
 
 == Float32 bits_of
 	return fast_float32_bits(x)

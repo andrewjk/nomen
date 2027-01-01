@@ -2,7 +2,7 @@
 
 foreign func memchr = (uint64 address, int value, int bytes, out uint64)
 foreign func usleep = (int us, out int32)
-foreign func arc4random_buf = (uint64 to, int count)
+foreign func getentropy = (uint64 to, int count, out int32)
 foreign func strlen = (uint64 address, out int)
 foreign func malloc_size = (uint64 address, out int)
 foreign func fwrite = (uint64 data, int size, int count, uint64 stream, out int)

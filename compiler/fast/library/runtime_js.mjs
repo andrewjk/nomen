@@ -526,12 +526,11 @@ const host = {
 			return word.includes("nan") ? NaN : word.startsWith("-") ? -Infinity : Infinity;
 		return Number(word);
 	},
-	arc4random_buf(to, count) {
-		for (let at = 0; at < count; at += 65536) {
-			const some = new Uint8Array(Math.min(65536, count - at));
-			crypto.getRandomValues(some);
-			bytes(to + at, some.length).set(some);
-		}
+	getentropy(to, count) {
+		const some = new Uint8Array(count);
+		crypto.getRandomValues(some);
+		bytes(to, count).set(some);
+		return 0;
 	},
 	clock_gettime(clock, to) {
 		const ms = clock === 0 ? real_ms() : performance.now() + 1000;
