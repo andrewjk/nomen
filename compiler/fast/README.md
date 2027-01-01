@@ -53,21 +53,21 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
 
   | Programs | Current compiler | Here                                       |
   | -------- | ---------------- | ------------------------------------------ |
-  | 4,362    | runs             | the same output                            |
-  | 14       | runs             | other output, nearly all from rule changes |
-  | 101      | runs             | rejected (29 have code outside a function) |
-  | 2,502    | rejected         | rejected (the message isn't compared)      |
+  | 4,379    | runs             | the same output                            |
+  | 15       | runs             | other output, nearly all from rule changes |
+  | 102      | runs             | rejected (29 have code outside a function) |
+  | 2,507    | rejected         | rejected (the message isn't compared)      |
   | 70       | rejected         | **accepted**                               |
 
-  The reasons for the 70 and the 101 are in [RULE_CHANGES.md](./RULE_CHANGES.md).
+  The reasons for the 70 and the 102 are in [RULE_CHANGES.md](./RULE_CHANGES.md).
 
-- The 2,325 programs that only the tests' own checks use (`dev/capture.py`): the same verdict for 2,130. Of the others,
-  99 are rejected here and 96 accepted.
+- The 2,364 programs that only the tests' own checks use (`dev/capture.py`): the same verdict for 2,166. Of the others,
+  101 are rejected here and 97 accepted.
 - `dev/guard.py`: the 4,432 programs that run here, and those 96, under guard malloc: no use of freed memory. (Races between
   tasks aren't looked for.)
-- 713 programs written to break it (`dev/unsafe.sh`): it rejects 711. Of the other two, one keeps what it
+- 726 programs written to break it (`dev/unsafe.sh`): it rejects 724. Of the other two, one keeps what it
   reads, and one is two tasks changing one global.
-- 149 small programs that once went wrong (`dev/right.sh`): all print what they should.
+- 161 small programs that once went wrong (`dev/right.sh`): all print what they should.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works

@@ -130,6 +130,7 @@ changed back on its own; the ones that need a decision come first.
 - A global can use one that is declared below it, if it doesn't need itself.
 - Methods on a generic enum, a nullable enum with data, and `ref` to what a `Box` holds are accepted.
 - A closure inside another can use what the outer one only borrowed.
+- A struct with arrays of arrays of lists or structs has a `copy()`.
 - A nested function may use the variables around it.
 - An `out view` may come from a plain parameter. The result then borrows from that argument.
 - A nullable string or array read from something that then changes is a copy, not an error.
