@@ -1,0 +1,552 @@
+import System
+import System::Test
+
+pub func test_nothing_known = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif j > 0 {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Not known: i >= 0 && i < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif j > 0 {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Nothing rules out: i = -1",
+		4,
+	)
+}
+
+pub func test_half_is_shown = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Not known: i < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Known: i >= 0",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Nothing rules out: i = 0, xs.length = 0",
+		4,
+	)
+}
+
+pub func test_one_too_far = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i <= xs.length {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Not known: i < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i <= xs.length {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Known: i >= 0, i <= xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i <= xs.length {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Nothing rules out: i = 0, xs.length = 0",
+		4,
+	)
+}
+
+pub func test_plus_one = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i < xs.length {
+		"\t\treturn xs.at(i + 1)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Not known: i + 1 < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i < xs.length {
+		"\t\treturn xs.at(i + 1)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Known: i >= 0, i < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i < xs.length {
+		"\t\treturn xs.at(i + 1)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Nothing rules out: i = 0, xs.length = 1",
+		4,
+	)
+}
+
+pub func test_another_list = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i < ys.length {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Not known: i < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i < ys.length {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Known: i >= 0, i < ys.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif i >= 0 && i < ys.length {
+		"\t\treturn xs.at(i)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Nothing rules out: i = 0, xs.length = 0, ys.length = 1",
+		4,
+	)
+}
+
+pub func test_never_true = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (out int) {
+		"\tconst int[3] xs = [1, 2, 3]
+		"\treturn xs.at(5)
+		"}
+		"pub func main = () { }",
+		"Not true: 5 < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (out int) {
+		"\tconst int[3] xs = [1, 2, 3]
+		"\treturn xs.at(5)
+		"}
+		"pub func main = () { }",
+		"Known: xs.length == 3",
+		4,
+	)
+}
+
+pub func test_not_zero = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func show = (int n: n > 0) {
+		"\tConsole.write_line(\"\\{n}\")
+		"}
+		"func call = (int n) {
+		"\tif n != 0 {
+		"\t\tshow(n)
+		"\t}
+		"}
+		"pub func main = () { }",
+		"Known: n != 0",
+		7,
+	)
+	t.expect_error(
+		"import System
+		"func show = (int n: n > 0) {
+		"\tConsole.write_line(\"\\{n}\")
+		"}
+		"func call = (int n) {
+		"\tif n != 0 {
+		"\t\tshow(n)
+		"\t}
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: n = -1",
+		7,
+	)
+}
+
+pub func test_undecided = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif xs.length > 0 {
+		"\t\treturn xs.at(i % xs.length)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Not known: i % xs.length >= 0",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif xs.length > 0 {
+		"\t\treturn xs.at(i % xs.length)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"Known: xs.length >= 1",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func read = (List<int> xs, List<int> ys, int i, int j, out int) {
+		"\tif xs.length > 0 {
+		"\t\treturn xs.at(i % xs.length)
+		"\t}
+		"\treturn 0
+		"}
+		"pub func main = () { Console.write_line(\"\\{1}\") }",
+		"The compiler couldn't decide: it may be true, but isn't proved",
+		4,
+	)
+}
+
+pub func test_a_call = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func pick = (int i, out int) => i * 2
+		"func read = (List<int> xs, int i, out int) {
+		"\treturn xs.at(pick(i))
+		"}
+		"pub func main = () { }",
+		"Not known: pick(i) >= 0 && pick(i) < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func pick = (int i, out int) => i * 2
+		"func read = (List<int> xs, int i, out int) {
+		"\treturn xs.at(pick(i))
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: pick(i) = -1",
+		4,
+	)
+}
+
+pub func test_a_divisor = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (int a, int b, out int) {
+		"\treturn a / b
+		"}
+		"pub func main = () { }",
+		"Not known: b != 0",
+		3,
+	)
+	t.expect_error(
+		"import System
+		"func f = (int a, int b, out int) {
+		"\treturn a / b
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: b = 0",
+		3,
+	)
+}
+
+pub func test_a_result = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (int n, out int: out > 0) {
+		"\treturn n
+		"}
+		"pub func main = () { }",
+		"Not known: n > 0",
+		3,
+	)
+	t.expect_error(
+		"import System
+		"func f = (int n, out int: out > 0) {
+		"\treturn n
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: n = 0",
+		3,
+	)
+}
+
+pub func test_a_variable = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (int n) {
+		"\tvar int x: x >= 1 && x < 10 = 3
+		"\tif n > 0 {
+		"\t\tx = n
+		"\t}
+		"\tConsole.write_line(\"\\{x}\")
+		"}
+		"pub func main = () { }",
+		"Not known: n < 10",
+		5,
+	)
+	t.expect_error(
+		"import System
+		"func f = (int n) {
+		"\tvar int x: x >= 1 && x < 10 = 3
+		"\tif n > 0 {
+		"\t\tx = n
+		"\t}
+		"\tConsole.write_line(\"\\{x}\")
+		"}
+		"pub func main = () { }",
+		"Known: n >= 1",
+		5,
+	)
+	t.expect_error(
+		"import System
+		"func f = (int n) {
+		"\tvar int x: x >= 1 && x < 10 = 3
+		"\tif n > 0 {
+		"\t\tx = n
+		"\t}
+		"\tConsole.write_line(\"\\{x}\")
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: n = 10",
+		5,
+	)
+}
+
+pub func test_a_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct Box {
+		"\tvar int size: size > 0
+		"}
+		"func f = (int n, out Box) => Box(n)
+		"func g = (ref Box b, int k) {
+		"\tif k < 5 { b.size = k }
+		"}
+		"pub func main = () { }",
+		"Not known: n > 0",
+		5,
+	)
+	t.expect_error(
+		"import System
+		"struct Box {
+		"\tvar int size: size > 0
+		"}
+		"func f = (int n, out Box) => Box(n)
+		"func g = (ref Box b, int k) {
+		"\tif k < 5 { b.size = k }
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: n = 0",
+		5,
+	)
+	t.expect_error(
+		"import System
+		"struct Box {
+		"\tvar int size: size > 0
+		"}
+		"func f = (int n, out Box) => Box(n)
+		"func g = (ref Box b, int k) {
+		"\tif k < 5 { b.size = k }
+		"}
+		"pub func main = () { }",
+		"Not known: k > 0",
+		7,
+	)
+	t.expect_error(
+		"import System
+		"struct Box {
+		"\tvar int size: size > 0
+		"}
+		"func f = (int n, out Box) => Box(n)
+		"func g = (ref Box b, int k) {
+		"\tif k < 5 { b.size = k }
+		"}
+		"pub func main = () { }",
+		"Known: k <= 4",
+		7,
+	)
+	t.expect_error(
+		"import System
+		"struct Box {
+		"\tvar int size: size > 0
+		"}
+		"func f = (int n, out Box) => Box(n)
+		"func g = (ref Box b, int k) {
+		"\tif k < 5 { b.size = k }
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: k = 0",
+		7,
+	)
+}
+
+pub func test_below_zero = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (int[] xs, int i, out int) {
+		"\tif i < xs.length { return xs.at(i) }
+		"\treturn 0
+		"}
+		"pub func main = () { }",
+		"Not known: i >= 0",
+		3,
+	)
+	t.expect_error(
+		"import System
+		"func f = (int[] xs, int i, out int) {
+		"\tif i < xs.length { return xs.at(i) }
+		"\treturn 0
+		"}
+		"pub func main = () { }",
+		"Known: i < xs.length",
+		3,
+	)
+	t.expect_error(
+		"import System
+		"func f = (int[] xs, int i, out int) {
+		"\tif i < xs.length { return xs.at(i) }
+		"\treturn 0
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: i = -1, xs.length = 0",
+		3,
+	)
+}
+
+pub func test_either = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func half = (int n: n % 2 == 0 || n > 100, out int) => n
+		"func f = (int k, out int) => half(k)
+		"pub func main = () { }",
+		"Not known: k % 2 == 0 || k > 100",
+		3,
+	)
+	t.expect_error(
+		"import System
+		"func half = (int n: n % 2 == 0 || n > 100, out int) => n
+		"func f = (int k, out int) => half(k)
+		"pub func main = () { }",
+		"The compiler couldn't decide: it may be true, but isn't proved",
+		3,
+	)
+}
+
+pub func test_a_loop = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (List<int> xs, out int) {
+		"\tvar sum = 0
+		"\tfor i of 0..xs.length + 1 { sum += xs.at(i) }
+		"\treturn sum
+		"}
+		"pub func main = () { }",
+		"Not known: i < xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func f = (List<int> xs, out int) {
+		"\tvar sum = 0
+		"\tfor i of 0..xs.length + 1 { sum += xs.at(i) }
+		"\treturn sum
+		"}
+		"pub func main = () { }",
+		"Known: i >= 0, i <= xs.length",
+		4,
+	)
+	t.expect_error(
+		"import System
+		"func f = (List<int> xs, out int) {
+		"\tvar sum = 0
+		"\tfor i of 0..xs.length + 1 { sum += xs.at(i) }
+		"\treturn sum
+		"}
+		"pub func main = () { }",
+		"Nothing rules out: i = 0, xs.length = 0",
+		4,
+	)
+}
+
+pub func test_a_flag = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"func f = (bool is_on: is_on, out int) => 1
+		"func g = (bool b, out int) => f(b)
+		"pub func main = () { }",
+		"Not known: b",
+		3,
+	)
+}

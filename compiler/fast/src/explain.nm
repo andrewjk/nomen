@@ -1,0 +1,838 @@
+import System
+
+// What to say of a rule that isn't shown to hold: which part of it, what is known of the names in that part, and values
+// that would break it.
+//
+//	  index >= 0 && index < self.length
+//	  Not known: i < xs.length
+//	  Known: i >= 0
+//	  Nothing rules out: i = 0, xs.length = 0
+
+/** How many facts a message lists. **/
+const MOST_FACTS = 6
+/** A limit this big is the type's or the machine's, not one the code sets. **/
+const FAR = 1 << 31
+
+/** The parts of the rule that aren't known: in words, and the two sums that it compares (0 if it isn't that). **/
+var ex_text = List<string>()
+var ex_op = Vec()
+var ex_a = Vec()
+var ex_b = Vec()
+/** Whether it works something out that isn't a number of the program. **/
+var ex_math = Vec()
+
+/** The numbers of the names in them. **/
+var ex_names = Vec()
+
+/** What unknowns are called: the name, and what has to be added to the unknown to get what it is. **/
+var nm_of = Vec()
+var nm_more = Wide()
+var nm_text = List<string>()
+
+/** Whether the names in a rule are written as the rule has them, not as what they stand for. **/
+var in_own_words = false
+/** What a name stands for had none itself. **/
+var is_unnamed = false
+var has_math = false
+
+func op_words = (int op, out string) {
+	return match op {
+		case T_LT -> "<"
+		case T_LE -> "<="
+		case T_GT -> ">"
+		case T_GE -> ">="
+		case T_EQ -> "=="
+		case T_NE -> "!="
+		case T_PLUS -> "+"
+		case T_MINUS -> "-"
+		case T_STAR -> "*"
+		case T_SLASH -> "/"
+		case T_PERCENT -> "%"
+		case _ -> ""
+	}
+}
+
+func in_brackets = (
+	string text,
+	bool needs,
+	out string
+) => if needs && text.contains(" ") -> "(\{text})" else -> text.copy()
+
+func two_words = (string a, int op, string b, out string) {
+	const how = op_words(op)
+	const is_tight = op == T_STAR || op == T_SLASH || op == T_PERCENT
+	return if a == "" || b == "" || how == "" -> "" else -> "\{in_brackets(a, is_tight)} \{how} \{in_brackets(b, is_tight || op == T_MINUS)}"
+}
+
+/** A name that the program has: those that were made for it start with a `_` or can't be written. **/
+func words_of_name = (int name, out string) {
+	if name <= 0 {
+		return ""
+	}
+	const text = name_text(name)
+	const first = if text.length > 0 -> text.at(0) as int else -> 0
+	const is_letter = (first | 32) >= 97 && (first | 32) <= 122
+	return if is_letter -> text.copy() else -> ""
+}
+
+/** A place as the program would write it, or nothing if it has no name. **/
+func place_words = (int place, out string) {
+	if place <= 0 {
+		return ""
+	}
+	const parent = pl_parent.at(place)
+	if parent != 0 {
+		const above = place_words(parent)
+		const name = if is_hidden(
+			pl_type.at(parent),
+			pl_name.at(place),
+		) -> "" else -> words_of_name(pl_name.at(place))
+		return if above == "" || name == "" -> "" else -> "\{above}.\{name}"
+	}
+	const owner = pl_owner.at(place)
+	return switch {
+		case owner > 0 -> words_of_name(l_name.at(owner - 1))
+		case owner < 0 -> words_of_name(d_name.at(0 - owner))
+		case _ -> ""
+	}
+}
+
+/** Whether a name is the library's own business: a field that isn't 'pub'. **/
+func is_hidden = (int type_, int name, out bool) {
+	const owner = not_null(type_)
+	if ty_kind.at(owner) != TK_STRUCT || (d_flags.at(ty_a.at(owner)) & DF_LIBRARY) == 0 || name == K_length {
+		return false
+	}
+	const field = find_field(owner, name)
+	return field == 0 || (fd_flags.at(f_decl.at(field)) & DF_PUB) == 0
+}
+
+/** What was written for a value, or nothing if that would be too much. **/
+func value_words = (int n, out string) {
+	if n < 0 {
+		return ""
+	}
+	match n_kind.at(n) {
+		case N_INT {
+			return "\{n_v.at(n)}"
+		}
+		case N_NAME {
+			const name = words_of_name(value_of(n_tok.at(n)))
+			note_number_of(n, name)
+			return name
+		}
+		case N_FIELD {
+			const object = value_words(n_a.at(n))
+			const name = words_of_name(n_b.at(n))
+			const words = if object == "" || name == "" -> "" else -> "\{in_brackets(object, true)}.\{name}"
+			note_number_of(n, words)
+			return words
+		}
+		case N_AS {
+			return value_words(n_a.at(n))
+		}
+		case N_NEG {
+			const inner = value_words(n_a.at(n))
+			has_math = true
+			return if inner == "" -> "" else -> "-\{in_brackets(inner, true)}"
+		}
+		case N_BINARY {
+			has_math = true
+			return two_words(value_words(n_a.at(n)), n_x.at(n), value_words(n_b.at(n)))
+		}
+		case N_CALL {
+			return call_words(n_tok.at(n))
+		}
+		case _ {
+			return ""
+		}
+	}
+}
+
+/** A name in a value has a number too: what is known of that is worth saying. **/
+func note_number_of = (int n, string words) {
+	const place = if words == "" || !is_whole(n_type.at(n)) -> 0 else -> place_at(n)
+	const sum = if place == 0 -> 0 else -> read_number(place)
+	if only_unknown(sum) != 0 {
+		ex_names.push(sum)
+		name_unknown(words, sum)
+	}
+}
+
+/** `a.b(c)`, from the name that is called or the bracket after it. **/
+func call_words = (int tok, out string) {
+	const open_ = if kind_of(tok) == T_LPAREN -> tok else -> tok + 1
+	if tok < 2 || kind_of(open_) != T_LPAREN || kind_of(open_ - 1) != T_NAME {
+		return ""
+	}
+	var from = open_ - 1
+	while (kind_of(from - 1) == T_DOT || kind_of(from - 1) == T_PATH) && kind_of(from - 2) == T_NAME; from -= 2 {}
+	if kind_of(from - 1) == T_DOT {
+		return ""
+	}
+	const text = text_between(start_of(from), start_of(value_of(open_)) + 1)
+	if text.length > 60 || text.contains("\n") {
+		return ""
+	}
+	return text
+}
+
+/** A part of a rule that is a value. **/
+func rule_value_words = (int rule, out string) {
+	const kind = ru_kind.at(rule)
+	const type_ = ru_type.at(rule)
+	switch {
+		case kind == RU_NUMBER {
+			return switch {
+				case type_ == TY_BOOL -> (if ru_v.at(rule) != 0 -> "true" else -> "false")
+				case is_any_text(type_) -> "\"\{name_text(ru_v.at(rule))}\""
+				case is_whole(type_) && type_ != TY_CHAR -> "\{ru_v.at(rule)}"
+				case _ -> ""
+			}
+		}
+		case kind == RU_NAME {
+			const own = words_of_name(ru_a.at(rule))
+			if in_own_words {
+				return own
+			}
+			const at = find_named(ru_a.at(rule))
+			if at < 0 {
+				return own
+			}
+			const given = if env_node.at(at) >= 0 -> value_words(env_node.at(at)) else -> place_words(env_place.at(at))
+			if given == "" {
+				is_unnamed = true
+				// (A number that was left out.)
+				if env_node.at(at) < 0 || ru_a.at(rule) == K_self {
+					return own
+				}
+				return ""
+			}
+			return given
+		}
+		case kind == RU_GLOBAL {
+			return words_of_name(d_name.at(ru_a.at(rule)))
+		}
+		case kind == RU_PART {
+			const name = words_of_name(ru_b.at(rule))
+			const was = is_unnamed
+			is_unnamed = false
+			const object = rule_value_words(ru_a.at(rule))
+			const is_alone = is_unnamed
+			is_unnamed = is_unnamed || was
+			return switch {
+				case name == "" || object == "" -> ""
+				case is_alone -> name
+				case _ -> "\{in_brackets(object, true)}.\{name}"
+			}
+		}
+		case kind == RU_MATH {
+			has_math = true
+			if ru_kind.at(ru_a.at(rule)) == RU_NUMBER && ru_v.at(ru_a.at(rule)) == 0 && ru_x.at(rule) == T_MINUS {
+				const inner = rule_value_words(ru_b.at(rule))
+				return if inner == "" -> "" else -> "-\{in_brackets(inner, true)}"
+			}
+			return two_words(
+				rule_value_words(ru_a.at(rule)),
+				ru_x.at(rule),
+				rule_value_words(ru_b.at(rule)),
+			)
+		}
+	}
+	return ""
+}
+
+func rule_words = (int rule, out string) {
+	const kind = ru_kind.at(rule)
+	switch {
+		case kind == RU_NOT {
+			const inner = rule_words(ru_a.at(rule))
+			return if inner == "" -> "" else -> "!\{in_brackets(inner, true)}"
+		}
+		case kind == RU_AND || kind == RU_OR {
+			const a = rule_words(ru_a.at(rule))
+			const b = rule_words(ru_b.at(rule))
+			const other = if kind == RU_AND -> RU_OR else -> RU_AND
+			return if a == "" || b == "" -> "" else -> "\{in_brackets(a, ru_kind.at(ru_a.at(rule)) == other)} \{if kind == RU_AND -> "&&" else -> "||"} \{in_brackets(b, ru_kind.at(ru_b.at(rule)) == other)}"
+		}
+		case kind == RU_COMPARE {
+			return two_words(
+				rule_value_words(ru_a.at(rule)),
+				ru_x.at(rule),
+				rule_value_words(ru_b.at(rule)),
+			)
+		}
+	}
+	return rule_value_words(rule)
+}
+
+// ---- The parts that aren't known
+
+func clear_parts = () {
+	ex_text.clear()
+	ex_op.cut(0)
+	ex_a.cut(0)
+	ex_b.cut(0)
+	ex_math.cut(0)
+	ex_names.cut(0)
+	nm_of.cut(0)
+	nm_more.cut(0)
+	nm_text.clear()
+}
+
+func add_part = (string text, int op, int a, int b, bool is_math) {
+	ex_text.push(text.copy())
+	ex_op.push(op)
+	ex_a.push(a)
+	ex_b.push(b)
+	ex_math.push(if is_math -> 1 else -> 0)
+}
+
+/** What an unknown is called, unless it has a name. **/
+func name_unknown = (string text, int sum) {
+	const which = only_unknown(sum)
+	if which != 0 && text != "" && !nm_of.has(which) {
+		nm_of.push(which)
+		nm_more.push(fixed_part(sum))
+		nm_text.push(text.copy())
+	}
+}
+
+/** One side of a comparison. What has just been given a value goes by what that was. **/
+func side_words = (int rule, int sum, out string) {
+	has_math = false
+	is_unnamed = false
+	const text = rule_value_words(rule)
+	if !has_math && only_unknown(sum) != 0 && (ru_kind.at(rule) == RU_PART || ru_kind.at(rule) == RU_NAME) {
+		const place = rule_place(rule)
+		const given = if place == 0 -> "" else -> given_words(place, sum)
+		if given != "" {
+			name_unknown(given, sum)
+			return given
+		}
+		name_unknown(text, sum)
+	}
+	return text
+}
+
+/** The name of something else with the same number, for what was only just set. **/
+func given_words = (int place, int sum, out string) {
+	var i = 1
+	while i < pl_parent.length; i += 1 {
+		const at = if i == place || is_kept_aside(i) -> 0 else -> value_now(i)
+		if at != 0 && va_sum.at(at) == sum {
+			const text = place_words(i)
+			if text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+func find_parts = (int rule) {
+	const kind = ru_kind.at(rule)
+	if kind == RU_AND {
+		find_parts(ru_a.at(rule))
+		// (As it is when the first half holds.)
+		find_parts(ru_b.at(rule))
+		return
+	}
+	if rule_holds(rule, true) {
+		return
+	}
+	var a = 0
+	var b = 0
+	var op = 0
+	if kind == RU_COMPARE && is_whole(ru_type.at(ru_a.at(rule))) && ru_type.at(ru_a.at(rule)) != TY_CHAR {
+		op = ru_x.at(rule)
+		a = rule_sum(ru_a.at(rule))
+		b = rule_sum(ru_b.at(rule))
+		const left = side_words(ru_a.at(rule), a)
+		var is_math = has_math
+		const right = side_words(ru_b.at(rule), b)
+		is_math = is_math || has_math
+		add_part(two_words(left, op, right), op, a, b, is_math)
+		return
+	}
+	has_math = false
+	const text = rule_words(rule)
+	add_part(text, op, a, b, has_math)
+}
+
+/** Names for the other unknowns: of the variables that have them now. **/
+func name_others = () {
+	var i = 1
+	while i < pl_parent.length; i += 1 {
+		const at = if is_kept_aside(i) -> 0 else -> value_now(i)
+		if at != 0 && only_unknown(va_sum.at(at)) != 0 && !nm_of.has(only_unknown(va_sum.at(at))) {
+			const text = place_words(i)
+			name_unknown(text, va_sum.at(at))
+		}
+	}
+}
+
+func word_at = (int which, out int) {
+	var i = 0
+	while i < nm_of.length && nm_of.at(i) != which; i += 1 {}
+	return if i < nm_of.length -> i else -> -1
+}
+
+// ---- What is known
+
+var known_words = List<string>()
+/** The same, the other way around. **/
+var known_turned = List<string>()
+
+func add_known = (string a, int op, string b) {
+	const text = "\{a} \{op_words(op)} \{b}"
+	if known_words.length >= MOST_FACTS || known_words.contains(text) || known_turned.contains(text) {
+		return
+	}
+	const turned = match op {
+		case T_LT -> T_GT
+		case T_LE -> T_GE
+		case T_GT -> T_LT
+		case T_GE -> T_LE
+		case _ -> op
+	}
+	known_words.push(text.copy())
+	known_turned.push("\{b} \{op_words(turned)} \{a}")
+}
+
+func with_more = (string text, int more, out string) => switch {
+	case more == 0 -> text.copy()
+	case more > 0 -> "\{text} + \{more}"
+	case _ -> "\{text} - \{0 - more}"
+}
+
+/** What a sum of two unknowns that is at least 0 (or isn't 0) says of the first. **/
+func say_fact = (int sum, int which, bool is_not) {
+	const at = su_at.at(sum)
+	if su_n.at(sum) == 1 && is_not {
+		const name = word_at(which)
+		const k = sp_times.at(at)
+		if name >= 0 && (k == 1 || k == -1) {
+			add_known(
+				nm_text.at_or(name, ""),
+				T_NE,
+				"\{nm_more.at(name) + (if k == 1 -> 0 - su_c.at(sum) else -> su_c.at(sum))}",
+			)
+		}
+		return
+	}
+	if su_n.at(sum) != 2 || sp_times.at(at) != 0 - sp_times.at(at + 1) || sp_times.at(at) != 1 && sp_times.at(at) != -1 {
+		return
+	}
+	const mine = if sp_of.at(at) == which -> at else -> at + 1
+	const other = at + at + 1 - mine
+	const a = word_at(which)
+	const b = word_at(sp_of.at(other))
+	if a < 0 || b < 0 {
+		return
+	}
+	const text = nm_text.at_or(a, "").copy()
+	const against = nm_text.at_or(b, "").copy()
+	const sign = sp_times.at(mine)
+	// sign * (a - more_a - b + more_b) + c >= 0
+	const c = su_c.at(sum)
+	const less = nm_more.at(a) - nm_more.at(b)
+	if c > FAR || c < 0 - FAR {
+		return
+	}
+	// (a >= b + less - c, or a <= b + less + c.)
+	const more = if sign > 0 -> less - c else -> less + c
+	switch {
+		case is_not -> add_known(text, T_NE, with_more(against, more))
+		case sign > 0 && more == 1 -> add_known(text, T_GT, against)
+		case sign > 0 -> add_known(text, T_GE, with_more(against, more))
+		case more == -1 -> add_known(text, T_LT, against)
+		case _ -> add_known(text, T_LE, with_more(against, more))
+	}
+}
+
+func say_known_of = (int which) {
+	const name = word_at(which)
+	if name < 0 {
+		return
+	}
+	const text = nm_text.at_or(name, "").copy()
+	const more = nm_more.at(name)
+	const low = un_low.at(which)
+	const high = un_high.at(which)
+	if low == high {
+		add_known(text, T_EQ, "\{low + more}")
+		return
+	}
+	if low > 0 - FAR && !(low + more <= 0 && text.ends_with(".length")) {
+		add_known(text, T_GE, "\{low + more}")
+	}
+	if high < FAR {
+		add_known(text, T_LE, "\{high + more}")
+	}
+	var at = next_fact(which, 0)
+	while at != 0; at = next_fact(which, at) {
+		say_fact(fact_sum(at), which, false)
+	}
+	var i = 0
+	while i < ne_sum.length + ne_always.length; i += 1 {
+		const sum = if i < ne_sum.length -> ne_sum.at(i) else -> ne_always.at(i - ne_sum.length)
+		if has_unknown(sum, which) {
+			say_fact(sum, which, true)
+		}
+	}
+}
+
+func say_known_side = (int sum) {
+	if sum == 0 {
+		return
+	}
+	var i = su_at.at(sum)
+	const end = i + su_n.at(sum)
+	while i < end; i += 1 {
+		say_known_of(sp_of.at(i))
+	}
+}
+
+// ---- Values that break it
+
+var tr_of = Vec()
+var tr_value = Wide()
+/** Sums that have to be at least 0, and those that can't be 0. **/
+var tr_facts = Vec()
+var tr_nots = Vec()
+var tr_left = 0
+const MOST_TRIED = 6
+
+func add_tried = (int sum) {
+	if sum == 0 {
+		return
+	}
+	var i = su_at.at(sum)
+	const end = i + su_n.at(sum)
+	while i < end; i += 1 {
+		if !tr_of.has(sp_of.at(i)) {
+			tr_of.push(sp_of.at(i))
+		}
+	}
+}
+
+/** What a sum is with the values so far. `is_over` is set if one is missing, or it is too big. **/
+func tried_sum = (int sum, out int) {
+	var total = su_c.at(sum)
+	var i = su_at.at(sum)
+	const end = i + su_n.at(sum)
+	while i < end; i += 1 {
+		var at = 0
+		while at < tr_value.length && tr_of.at(at) != sp_of.at(i); at += 1 {}
+		if at >= tr_value.length {
+			is_over = true
+			return 0
+		}
+		total = plus(total, times(sp_times.at(i), tr_value.at(at)))
+	}
+	return total
+}
+
+/** Whether the values so far are ones that the facts allow. **/
+func fits_facts = (out bool) {
+	var i = 0
+	while i < tr_facts.length + tr_nots.length; i += 1 {
+		is_over = false
+		const is_not = i >= tr_facts.length
+		const value = tried_sum(if is_not -> tr_nots.at(i - tr_facts.length) else -> tr_facts.at(i))
+		if !is_over && (if is_not -> value == 0 else -> value < 0) {
+			return false
+		}
+	}
+	return true
+}
+
+func breaks_part = (int op, int a, int b, out bool) {
+	is_over = false
+	const x = tried_sum(a)
+	const y = tried_sum(b)
+	if is_over {
+		return false
+	}
+	return match op {
+		case T_LT -> x >= y
+		case T_LE -> x > y
+		case T_GT -> x <= y
+		case T_GE -> x < y
+		case T_EQ -> x != y
+		case _ -> x == y
+	}
+}
+
+/** Numbers that are worth trying for each, the smallest first. **/
+var tr_numbers = Wide()
+
+func try_number = (int value) {
+	if value > FAR || value < 0 - FAR || tr_numbers.length > 40 {
+		return
+	}
+	const size = if value < 0 -> 0 - value else -> value
+	var i = 0
+	while i < tr_numbers.length; i += 1 {
+		if tr_numbers.at(i) == value {
+			return
+		}
+	}
+	tr_numbers.push(value)
+	i = tr_numbers.length - 1
+	while i > 0; i -= 1 {
+		const before = tr_numbers.at(i - 1)
+		if (if before < 0 -> 0 - before else -> before) <= size {
+			break
+		}
+		tr_numbers.set(i, before)
+		tr_numbers.set(i - 1, value)
+	}
+}
+
+func add_numbers_of = (int sum) {
+	if sum == 0 || su_c.at(sum) > FAR || su_c.at(sum) < 0 - FAR {
+		return
+	}
+	var i = -1
+	while i <= 1; i += 1 {
+		try_number(su_c.at(sum) + i)
+		try_number(i - su_c.at(sum))
+	}
+}
+
+func find_values = (int op, int a, int b, out bool) {
+	const at = tr_value.length
+	if at == tr_of.length {
+		return breaks_part(op, a, b)
+	}
+	const which = tr_of.at(at)
+	// (Its own limits, and then the others.)
+	var i = -2
+	while i < tr_numbers.length && tr_left > 0; i += 1 {
+		const value = if i == -2 -> un_low.at(which) else -> (if i == -1 -> un_high.at(which) else -> tr_numbers.at(i))
+		if i < 0 && (value > 2 || value < -2) || value < un_low.at(which) || value > un_high.at(which) && un_open.at(which) == 0 {
+			continue
+		}
+		tr_left -= 1
+		tr_value.push(value)
+		if fits_facts() && find_values(op, a, b) {
+			return true
+		}
+		tr_value.cut(at)
+	}
+	return false
+}
+
+/** Values for the unknowns in a part, that fit all that is known and break it. **/
+func find_example = (int part, out bool) {
+	tr_of.cut(0)
+	tr_value.cut(0)
+	tr_facts.cut(0)
+	tr_nots.cut(0)
+	tr_numbers.cut(0)
+	const a = ex_a.at(part)
+	const b = ex_b.at(part)
+	if a == 0 || b == 0 {
+		return false
+	}
+	add_tried(a)
+	add_tried(b)
+	var i = 0
+	while i < 3; i += 1 {
+		try_number(i)
+		try_number(0 - i)
+	}
+	add_numbers_of(a)
+	add_numbers_of(b)
+	i = 0
+	while i < tr_of.length; i += 1 {
+		const which = tr_of.at(i)
+		try_number(un_low.at(which))
+		try_number(un_high.at(which))
+		var at = next_fact(which, 0)
+		while at != 0; at = next_fact(which, at) {
+			const sum = fact_sum(at)
+			if !tr_facts.has(sum) {
+				tr_facts.push(sum)
+				add_tried(sum)
+				add_numbers_of(sum)
+			}
+		}
+		if tr_of.length > MOST_TRIED {
+			return false
+		}
+	}
+	i = 0
+	while i < ne_sum.length + ne_always.length; i += 1 {
+		const sum = if i < ne_sum.length -> ne_sum.at(i) else -> ne_always.at(i - ne_sum.length)
+		tr_nots.push(sum)
+	}
+	tr_left = 20000
+	return find_values(ex_op.at(part), a, b)
+}
+
+// ---- The message
+
+/** The lines for the parts that were found. **/
+func part_lines = (string whole, out string) {
+	var missing = ""
+	var i = 0
+	var are_fixed = true
+	while i < ex_text.length; i += 1 {
+		const text = ex_text.at_or(i, "")
+		if text == "" {
+			return ""
+		}
+		missing = if i == 0 -> text.copy() else -> "\{missing} && \{in_brackets(text, text.contains(" || "))}"
+		are_fixed = are_fixed && is_fixed_sum(ex_a.at(i)) && is_fixed_sum(ex_b.at(i))
+	}
+	if i == 0 {
+		return ""
+	}
+	name_others()
+	known_words.clear()
+	known_turned.clear()
+	i = 0
+	while i < ex_text.length; i += 1 {
+		say_known_side(ex_a.at(i))
+		say_known_side(ex_b.at(i))
+	}
+	i = 0
+	while i < ex_names.length; i += 1 {
+		say_known_side(ex_names.at(i))
+	}
+	const all = fixed_words.copy()
+	for text of all {
+		if known_words.length < MOST_FACTS {
+			known_words.push(text.copy())
+		}
+	}
+	var lines = if missing == whole -> "" else -> "\n  \{if are_fixed -> "Not true" else -> "Not known"}: \{missing}"
+	if known_words.length > 0 {
+		lines += "\n  Known: \{joined_words(known_words)}"
+	}
+	if are_fixed {
+		return lines
+	}
+	var example = List<string>()
+	var is_named = true
+	if ex_op.at(0) != 0 && find_example(0) {
+		i = 0
+		while i < tr_of.length; i += 1 {
+			const name = word_at(tr_of.at(i))
+			if name >= 0 {
+				example.push("\{nm_text.at_or(name, "")} = \{tr_value.at(i) + nm_more.at(name)}")
+			} else {
+				is_named = is_named && !has_unknown(
+					ex_a.at(0),
+					tr_of.at(i),
+				) && !has_unknown(ex_b.at(0), tr_of.at(i))
+			}
+		}
+	} else {
+		is_named = false
+	}
+	if is_named && example.length > 0 {
+		return "\{lines}\n  Nothing rules out: \{joined_words(example)}"
+	}
+	return if ex_math.at(0) != 0 -> "\{lines}\n  The compiler couldn't decide: it may be true, but isn't proved" else -> lines
+}
+
+func joined_words = (List<string> words, out string) {
+	var made = StringBuilder()
+	var i = 0
+	while i < words.length; i += 1 {
+		if i > 0 {
+			made.append(", ")
+		}
+		const word = words.at_or(i, "").copy()
+		made.append("\{word}")
+	}
+	return made.to_string()
+}
+
+/** Names in the rule that always have the same number: `xs.length == 3`. **/
+var fixed_words = List<string>()
+
+func note_fixed_in = (int rule) {
+	const kind = ru_kind.at(rule)
+	if kind == RU_AND || kind == RU_OR || kind == RU_COMPARE || kind == RU_MATH {
+		note_fixed_in(ru_a.at(rule))
+		note_fixed_in(ru_b.at(rule))
+		return
+	}
+	if kind != RU_NAME && kind != RU_PART && kind != RU_GLOBAL || !is_whole(ru_type.at(rule)) || ru_type.at(rule) == TY_CHAR {
+		return
+	}
+	const sum = rule_sum(rule)
+	has_math = false
+	is_unnamed = false
+	const text = rule_value_words(rule)
+	note_fixed_value(text, sum, !has_math)
+}
+
+func note_fixed_value = (string text, int sum, bool is_plain) {
+	if !is_fixed_sum(sum) || text == "" || !is_plain {
+		return
+	}
+	const value = "\{fixed_part(sum)}"
+	const words = "\{text} == \{value}"
+	if text != value && !fixed_words.contains(words) {
+		fixed_words.push(words.copy())
+	}
+}
+
+/** What to add to a message about a rule that isn't shown to hold. **/
+pub func explain_rule = (int rule, out string) {
+	clear_parts()
+	fixed_words.clear()
+	find_parts(rule)
+	if ex_text.length == 1 {
+		note_fixed_in(rule)
+	}
+	in_own_words = true
+	const whole = rule_words(rule)
+	in_own_words = false
+	const lines = part_lines(whole)
+	return "\{if whole == "" -> "" else -> "\n  \{whole}"}\{lines}"
+}
+
+pub func explain_index = (int object, int index, int length, int at) {
+	clear_parts()
+	fixed_words.clear()
+	has_math = false
+	const of_what = value_words(object)
+	const whole_ = if of_what == "" -> "" else -> "\{in_brackets(of_what, true)}.length"
+	has_math = false
+	const text = value_words(index)
+	const is_math = has_math
+	name_unknown(if is_math -> "" else -> text, at)
+	name_unknown(whole_, length)
+	if !holds(at) {
+		add_part(two_words(text, T_GE, "0"), T_GE, at, fixed_sum(0), is_math)
+	}
+	if !holds(add_fixed(add_times(length, at, -1), -1)) {
+		add_part(two_words(text, T_LT, whole_), T_LT, at, length, is_math)
+	}
+	note_fixed_value(text, at, !is_math)
+	note_fixed_value(whole_, length, true)
+	const whole = "index >= 0 && index < self.length"
+	explained = "\n  \{whole}\{part_lines(whole)}"
+}
+
+pub func explain_divisor = (int by, int sum) {
+	clear_parts()
+	fixed_words.clear()
+	has_math = false
+	const text = value_words(by)
+	const is_math = has_math
+	name_unknown(if is_math -> "" else -> text, sum)
+	add_part(two_words(text, T_NE, "0"), T_NE, sum, fixed_sum(0), is_math)
+	note_fixed_value(text, sum, !is_math)
+	explained = "\n  divisor != 0\{part_lines("divisor != 0")}"
+}
+
+/** What the last of those two said. **/
+pub var explained = ""

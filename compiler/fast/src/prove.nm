@@ -826,7 +826,7 @@ func say_unproven = (int tok, string what, int name, int rule, bool is_surely_no
 		constraint_code(
 			what,
 			is_surely_not,
-		), "\{what} \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: \{name_text(name)}",
+		), "\{what} \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: \{name_text(name)}\{explain_rule(rule)}",
 	)
 }
 
@@ -3841,12 +3841,15 @@ func check_divisor = (int by, int type_) {
 	const sum = sum_at(by)
 	if !is_not_zero(sum) {
 		const is_surely = sum != 0 && is_fixed_sum(sum) && fixed_part(sum) == 0
+		if !only_lists {
+			explain_divisor(by, sum)
+		}
 		say_wrong(
 			n_tok.at(by),
 			constraint_code(
 				"Parameter constraint",
 				is_surely,
-			), "Parameter constraint \{if is_surely -> "not satisfied" else -> "cannot be verified"}: divisor",
+			), "Parameter constraint \{if is_surely -> "not satisfied" else -> "cannot be verified"}: divisor\{explained}",
 		)
 	}
 }
@@ -4569,12 +4572,15 @@ func check_index = (int n, int at) {
 					-1,
 					at,
 				)) || length != 0 && holds(add_times(at, length, -1)))
+		if !only_lists {
+			explain_index(n_a.at(n), n_b.at(n), length, at)
+		}
 		say_wrong(
 			n_tok.at(n_b.at(n)),
 			constraint_code(
 				"Parameter constraint",
 				is_surely_not,
-			), "Parameter constraint \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: index",
+			), "Parameter constraint \{if is_surely_not -> "not satisfied" else -> "cannot be verified"}: index\{explained}",
 		)
 	}
 }

@@ -16,7 +16,7 @@ if p.returncode not in (0, 1):
     sys.exit(f'library.py: nomenf stopped ({p.returncode})\n{said[-500:]}')
 found, places = {}, {}
 text = {}
-for m in re.finditer(r'^Error: (.*)\n File: (\S+?):(\d+):\d+\n(.*)', said, re.M):
+for m in re.finditer(r'^Error: (.*)\n(?:  .*\n)* File: (\S+?):(\d+):\d+\n(.*)', said, re.M):
     path, line = m[2], int(m[3])
     if path not in text:
         text[path] = open(path).read().split('\n')

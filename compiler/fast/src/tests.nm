@@ -604,7 +604,9 @@ func check_wanted = (WantedError it, int which, string file, out string) {
 			return ""
 		}
 		if first == "" {
-			first = "\"\{message}\" (\{code_}) on line \{at}"
+			// (Not all that it says of a constraint.)
+			const says = message.index_of("\\n")
+			first = "\"\{if says < 0 -> message else -> message.substring(0, says)}\" (\{code_}) on line \{at}"
 		}
 	}
 	const code_ = it.source.trim()

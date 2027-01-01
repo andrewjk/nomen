@@ -73,7 +73,7 @@ def follow(item):
     open(new, "w").write("\n".join(lines))
     r = build(new, f"t/adv/{k}.out", runs)
     if r.returncode:
-        return path, done, new, re.findall(r"^Error: (.*)\n File: \S*?(:\d+:\d+)", r.stdout + r.stderr, re.M)[:1] or [(r.stdout + r.stderr)[-200:]]
+        return path, done, new, re.findall(r"^Error: (.*)\n(?:  .*\n)* File: \S*?(:\d+:\d+)", r.stdout + r.stderr, re.M)[:1] or [(r.stdout + r.stderr)[-200:]]
     if runs and build(path, f"t/adv/{k}.out", True).said != r.said:
         return path, done, new, ["prints something else"]
     os.remove(new)
