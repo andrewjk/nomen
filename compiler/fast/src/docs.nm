@@ -1,0 +1,732 @@
+import System
+import System::IO
+import System::Text
+
+// `nomen docs`: what a package gives others, with the comments on it, as Markdown (and as JSON)
+
+/** A part of a type that others can use. **/
+mv struct DocMember {
+	mv string kind
+	mv string name
+	/** How it is written, without `pub`, on one line. **/
+	mv string signature
+	mv string doc
+	var int line
+}
+
+mv struct DocEntry {
+	mv string kind
+	mv string name
+	mv string namespace
+	mv string file
+	mv string signature
+	mv string doc
+	var int line
+	mv type_params = List<string>()
+	mv traits = List<string>()
+	mv members = List<DocMember>()
+}
+
+var doc_entries = List<DocEntry>()
+
+// ---- Comments
+
+/** The comment for what starts at the token `start`, where its modifiers and attributes start at `first`. **/
+func doc_before = (int first, int start, out string) {
+	const own = start_of(first)
+	const to = start_of(start)
+	var from = -1
+	var end = 0
+	var i = if first > 1 -> start_of(first - 1) else -> 0
+	const file = file_starts.at(file_of(own))
+	if i < file {
+		i = file
+	}
+	while i < to {
+		const c = byte_at(i)
+		const next = byte_at(i + 1)
+		switch {
+			case c == 47 && next == 47 {
+				while i < to && byte_at(i) != 10; i += 1 {}
+			}
+			case c == 47 && next == 42 {
+				const at = i
+				var depth = 0
+				while i < to {
+					if byte_at(i) == 47 && byte_at(i + 1) == 42 {
+						depth += 1
+						i += 1
+					}
+					if byte_at(i) == 42 && byte_at(i + 1) == 47 {
+						depth -= 1
+						i += 1
+					}
+					i += 1
+					if depth == 0 {
+						break
+					}
+				}
+				from = if byte_at(at + 2) == 42 -> at else -> -1
+				end = i
+			}
+			case c == 34 {
+				i += 1
+				while i < to && byte_at(i) != 34; i += 1 {
+					if byte_at(i) == 92 {
+						i += 1
+					}
+				}
+				i += 1
+			}
+			case _ {
+				if c > 32 && i < own {
+					from = -1
+				}
+				i += 1
+			}
+		}
+	}
+	return if from < 0 -> "" else -> clean_comment(text_between(from, end))
+}
+
+/** A comment without its marks. **/
+func clean_comment = (string raw, out string) {
+	var from = 1
+	while from < raw.length && raw.at(from) == '*'; from += 1 {}
+	var to = raw.length - 1
+	while to > from && to > 0 && raw.at_or(to - 1, ' ') == '*'; to -= 1 {}
+	var lines_ = List<string>()
+	for line of raw.substring(from, to).split("\n") {
+		const bare = line.to_string().trim_start()
+		if bare.starts_with("*") {
+			lines_.push(bare.substring(if bare.starts_with("* ") -> 2 else -> 1, bare.length))
+		} else {
+			lines_.push(line.to_string())
+		}
+	}
+	var made = StringBuilder()
+	var is_first = true
+	for line of lines_ {
+		if is_first && line.trim() == "" {
+			continue
+		}
+		if !is_first {
+			made.append_char('\n')
+		}
+		is_first = false
+		made.append(line)
+	}
+	return made.to_string().trim()
+}
+
+// ---- How things are written
+
+/** Where a character is from `from` on, outside any brackets, strings and comments. **/
+func outer_byte = (int from, int wanted, out int) {
+	var depth = 0
+	var i = from
+	while byte_at(i) != 0; i += 1 {
+		const c = byte_at(i)
+		if c == 34 || c == 39 || c == 96 {
+			i += 1
+			while byte_at(i) != 0 && byte_at(i) != c; i += 1 {
+				if byte_at(i) == 92 {
+					i += 1
+				}
+			}
+			continue
+		}
+		if c == 47 && byte_at(i + 1) == 47 {
+			while byte_at(i + 1) != 0 && byte_at(i + 1) != 10; i += 1 {}
+			continue
+		}
+		if depth == 0 && c == wanted {
+			return i
+		}
+		if c == 40 || c == 91 || c == 123 {
+			depth += 1
+		}
+		if c == 41 || c == 93 || c == 125 {
+			depth -= 1
+		}
+	}
+	return i
+}
+
+/** The text on one line, without `pub` and `inline`. **/
+func tidy_header = (int from, int to, out string) {
+	var made = StringBuilder()
+	var i = from
+	while i < to {
+		const c = byte_at(i)
+		if c > 32 {
+			made.append_char(c as char)
+			i += 1
+			continue
+		}
+		var end = i
+		var breaks = false
+		while end < to && byte_at(end) <= 32; end += 1 {
+			breaks = breaks || byte_at(end) == 10
+		}
+		const before = if i > from -> byte_at(i - 1) else -> 40
+		const after = if end < to -> byte_at(end) else -> 41
+		if before != 40 && after != 41 {
+			// (Only a line break is made one space.)
+			made.append(if breaks -> " " else -> text_between(i, end))
+		}
+		i = end
+	}
+	var line = made.to_string().replace_all(",)", ")")
+	while line.starts_with("pub ") || line.starts_with("inline ") {
+		line = line.substring(if line.starts_with("pub ") -> 4 else -> 7, line.length).trim_start()
+	}
+	return line
+}
+
+func line_from = (int at, out int) {
+	var i = at
+	const first = file_starts.at(file_of(at))
+	while i > first && byte_at(i - 1) != 10; i -= 1 {}
+	return i
+}
+
+func func_header = (int start, out string) {
+	const from = start_of(start)
+	var equals = from
+	while byte_at(equals) != 0 && byte_at(equals) != 61; equals += 1 {}
+	var open = equals
+	while byte_at(open) != 0 && byte_at(open) != 40; open += 1 {}
+	const between = if open > equals -> text_between(equals + 1, open).trim() else -> "?"
+	if byte_at(open) == 0 || (between != "" && !(between.starts_with("<") && between.index_of(">") == between.length - 1)) {
+		return ""
+	}
+	return tidy_header(line_from(from), outer_byte(open + 1, 41) + 1)
+}
+
+/** A line, without the comment at its end. **/
+func line_header = (int start, out string) {
+	const from = line_from(start_of(start))
+	var i = from
+	var quote = 0
+	while byte_at(i) != 0 && byte_at(i) != 10; i += 1 {
+		const c = byte_at(i)
+		switch {
+			case quote != 0 {
+				if c == 92 {
+					i += 1
+				}
+				if c == quote {
+					quote = 0
+				}
+			}
+			case c == 34 || c == 39 || c == 96 {
+				quote = c
+			}
+			case c == 47 && byte_at(i + 1) == 47 {
+				break
+			}
+			case _ {}
+		}
+	}
+	return tidy_header(from, i)
+}
+
+// ---- What there is
+
+/** The names of the type parameters at a `<`. **/
+func type_param_names = (int open, mv out List<string>) {
+	var made = List<string>()
+	if kind_of(open) != T_LT {
+		return made
+	}
+	var depth = 1
+	var i = open + 1
+	var is_start = true
+	while depth > 0 && kind_of(i) != T_EOF && kind_of(i) != T_LBRACE; i += 1 {
+		match kind_of(i) {
+			case T_LT {
+				depth += 1
+			}
+			case T_GT {
+				depth -= 1
+			}
+			case T_COMMA {
+				is_start = depth == 1
+			}
+			case T_NAME {
+				if is_start {
+					made.push(name_text(value_of(i)).copy())
+				}
+				is_start = false
+			}
+			case _ {}
+		}
+	}
+	return made
+}
+
+/** The names of the traits after a type's `:`. **/
+func trait_names = (int name, mv out List<string>) {
+	var made = List<string>()
+	var i = name + 1
+	var depth = 0
+	var is_start = false
+	while kind_of(i) != T_EOF && kind_of(i) != T_LBRACE; i += 1 {
+		match kind_of(i) {
+			case T_LT {
+				depth += 1
+			}
+			case T_GT {
+				depth -= 1
+			}
+			case T_COLON, T_COMMA {
+				is_start = depth == 0
+			}
+			case T_NAME {
+				if is_start && kind_of(i + 1) != T_PATH {
+					made.push(name_text(value_of(i)).copy())
+					is_start = false
+				}
+			}
+			case _ {}
+		}
+	}
+	return made
+}
+
+/** The token after the words before a declaration, which `var`, `const` and `mv` start already. **/
+func past_modifiers = (int from, out int) {
+	var i = from
+	while kind_of(i) == T_NAME {
+		match value_of(i) {
+			case K_pub, K_internal, K_unsafe, K_inline, K_checked, K_foreign, K_readonly, K_final {
+				i += 1
+			}
+			case K_mv, K_ref {
+				if kind_of(i + 1) != T_NAME || kind_of(i + 2) == T_SET {
+					return i
+				}
+				match value_of(i + 1) {
+					case K_struct, K_enum, K_error, K_trait, K_bitset, K_func, K_mv, K_ref {
+						i += 1
+					}
+					case _ {
+						return i
+					}
+				}
+			}
+			case _ {
+				return i
+			}
+		}
+	}
+	return i
+}
+
+func has_word = (int from, int to, int word, out bool) {
+	var i = from
+	while i < to; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == word {
+			return true
+		}
+	}
+	return false
+}
+
+/** What `#if`s choose at `i`, or the token after something else that isn't a declaration. Gives -1 for a declaration. **/
+func past_pragma = (int i, out int) {
+	if kind_of(i) == T_RAW {
+		return i + 1
+	}
+	if kind_of(i) != T_HASH || (value_of(i) != K_for && value_of(i) != K_error) {
+		return -1
+	}
+	if value_of(i) == K_error {
+		return i + 2
+	}
+	var at = i
+	while kind_of(at) != T_LBRACE && kind_of(at) != T_EOF {
+		at = skip_one(at)
+	}
+	return value_of(at) + 1
+}
+
+func doc_type = (int start, int first, string kind, string namespace, string file) {
+	const name = start + 1
+	const from = start_of(start)
+	var it = DocEntry(
+		kind.copy(),
+		name_text(value_of(name)).copy(),
+		namespace.copy(),
+		file.copy(),
+		tidy_header(line_from(from), outer_byte(from, 123)),
+		doc_before(first, start),
+		line_of(from),
+	)
+	it.type_params = type_param_names(name + 1)
+	if kind != "trait" {
+		it.traits = trait_names(name)
+	}
+	var open = name + 1
+	while kind_of(open) != T_LBRACE && kind_of(open) != T_EOF; open += 1 {}
+	var methods = List<DocMember>()
+	doc_members(open + 1, value_of(open), ref it.members, ref methods)
+	for mv method of methods {
+		it.members.push(mv method)
+	}
+	doc_entries.push(mv it)
+}
+
+func doc_members = (int from, int end, ref List<DocMember> slots, ref List<DocMember> methods) {
+	var i = from
+	var first = from
+	while i < end {
+		if kind_of(i) == T_AT {
+			i = after_attr(i)
+			continue
+		}
+		if kind_of(i) == T_HASH && (value_of(i) == K_if || value_of(i) == K_switch) {
+			const body = chosen_part(i)
+			if body >= 0 && kind_of(body) == T_LBRACE {
+				doc_members(body + 1, value_of(body), ref slots, ref methods)
+			}
+			i = after_choice(i)
+			first = i
+			continue
+		}
+		const past = past_pragma(i)
+		if past >= 0 {
+			i = past
+			first = i
+			continue
+		}
+		const start = past_modifiers(i)
+		const hides = has_word(i, start, K_internal)
+		const word = if kind_of(start) == T_NAME -> value_of(start) else -> 0
+		switch {
+			case word == K_func && kind_of(start + 1) != T_LPAREN && kind_of(start + 1) != T_QUEST {
+				const is_hook = kind_of(start + 1) == T_HASH
+				var open = start + 1
+				while kind_of(open) != T_SET && kind_of(open) != T_EOF; open += 1 {}
+				open += 1
+				const signature = func_header(start)
+				const is_made = is_hook && value_of(start + 1) == K_init
+				const word_ = name_text(value_of(start + 1)).copy()
+				if !hides && (!is_hook || is_made || word_.starts_with("op_")) && signature != "" {
+					const name = if is_made -> "#init" else -> (if is_hook -> word_.substring(3, word_.length) else -> word_)
+					methods.push(
+						DocMember(
+							if is_made -> "constructor" else -> (if has_word(open + 1, open + 4, K_self) -> "method" else -> "static"),
+							name.copy(),
+							signature.copy(),
+							doc_before(first, start),
+							line_of(start_of(start)),
+						),
+					)
+				}
+				i = skip_to_decl(start + 1)
+			}
+			case word == K_case {
+				i = start + 1
+				var is_first = true
+				while kind_of(i) == T_NAME {
+					const has_values = kind_of(i + 1) == T_LPAREN
+					const name = name_text(value_of(i)).copy()
+					const to = if has_values -> start_of(value_of(i + 1)) + 1 else -> 0
+					slots.push(
+						DocMember(
+							"case",
+							name.copy(),
+							"case \{name}\{if has_values -> tidy_header(start_of(i + 1), to) else -> ""}",
+							if is_first -> doc_before(first, start) else -> "",
+							line_of(start_of(if is_first -> start else -> i)),
+						),
+					)
+					is_first = false
+					i = if has_values -> value_of(i + 1) + 1 else -> i + 1
+					if kind_of(i) != T_COMMA {
+						break
+					}
+					i += 1
+				}
+				i = if i < end -> skip_to_decl(i) else -> i
+			}
+			case _ {
+				// (The name is the last before the value.)
+				var name = start
+				var k = start
+				while kind_of(k) != T_SET && kind_of(k) != T_COLON && kind_of(k) != T_RBRACE && kind_of(k) != T_EOF && (k == start || !begins(k)) {
+					if kind_of(k) == T_NAME {
+						name = k
+					}
+					k = skip_one(k)
+				}
+				if !hides && kind_of(start) == T_NAME {
+					slots.push(
+						DocMember(
+							"field",
+							name_text(value_of(name)).copy(),
+							line_header(start),
+							doc_before(first, start),
+							line_of(start_of(start)),
+						),
+					)
+				}
+				i = skip_to_decl(start + 1)
+			}
+		}
+		if i <= first {
+			i = first + 1
+		}
+		first = i
+	}
+}
+
+func doc_decls = (int from, int end, string namespace, string file, ref List<DocEntry> types_) {
+	var i = from
+	var first = from
+	while i < end && kind_of(i) != T_EOF {
+		if kind_of(i) == T_AT {
+			i = after_attr(i)
+			continue
+		}
+		if kind_of(i) == T_HASH && (value_of(i) == K_if || value_of(i) == K_switch) {
+			const body = chosen_part(i)
+			if body >= 0 && kind_of(body) == T_LBRACE {
+				doc_decls(body + 1, value_of(body), namespace, file, ref types_)
+			}
+			i = after_choice(i)
+			first = i
+			continue
+		}
+		const past = past_pragma(i)
+		if past >= 0 {
+			i = past
+			first = i
+			continue
+		}
+		const start = past_modifiers(i)
+		const is_pub = has_word(i, start, K_pub)
+		const word = if kind_of(start) == T_NAME -> value_of(start) else -> 0
+		const kind = match word {
+			case K_struct -> "struct"
+			case K_trait -> "trait"
+			case K_enum, K_error -> "enum"
+			case K_bitset -> "bitset"
+			case K_func -> "func"
+			case K_type -> "type"
+			case K_var, K_const, K_mv -> "const"
+			case _ -> ""
+		}
+		switch {
+			case word == K_struct || word == K_trait || word == K_enum || word == K_error || word == K_bitset {
+				if is_pub {
+					doc_type(start, first, kind, namespace, file)
+				}
+				i = start
+				while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+				i = value_of(i) + 1
+			}
+			case word == K_extend {
+				i = start
+				while kind_of(i) != T_LBRACE && kind_of(i) != T_EOF; i += 1 {}
+				i = value_of(i) + 1
+			}
+			case _ {
+				var name = start + 1
+				if kind == "const" {
+					while kind_of(name + 1) != T_SET && kind_of(name + 1) != T_EOF && !begins(name + 1); name += 1 {}
+				}
+				if is_pub && kind != "" {
+					var it = DocEntry(
+						kind.copy(),
+						name_text(value_of(name)).copy(),
+						namespace.copy(),
+						file.copy(),
+						if word == K_func -> func_header(start) else -> line_header(start),
+						doc_before(first, start),
+						line_of(start_of(start)),
+					)
+					if kind == "type" {
+						types_.push(mv it)
+					} else {
+						doc_entries.push(mv it)
+					}
+				}
+				i = skip_to_decl(start + 1)
+			}
+		}
+		if i <= first {
+			i = first + 1
+		}
+		first = i
+	}
+}
+
+// ---- Written out
+
+/** What a comment starts with, on one line. **/
+func first_paragraph = (string doc, out string) {
+	var made = StringBuilder()
+	for line of doc.split("\n") {
+		const bare = line.to_string().trim()
+		if bare == "" {
+			break
+		}
+		if made.length() > 0 {
+			made.append_char(' ')
+		}
+		made.append(bare)
+	}
+	return made.to_string()
+}
+
+func page_of = (string file, int from, int to, out string) {
+	var made = StringBuilder()
+	made.append("# \{Path.stem(file)}\n\n")
+	var i = from
+	while i >= 0 && i < to && i < doc_entries.length; i += 1 {
+		const it = doc_entries.at(i).copy()
+		made.append("## `\{it.signature}`\n\n\{if it.doc == "" -> "_No documentation._" else -> it.doc}\n\n")
+		if it.members.length > 0 {
+			made.append("**Members:**\n\n")
+			for member of it.members {
+				const said = first_paragraph(member.doc)
+				made.append("- `\{member.signature}`\{if said == "" -> "" else -> " — "}\{said}\n")
+			}
+			made.append("\n")
+		}
+	}
+	const whole = made.to_string()
+	return whole.substring(0, whole.length - 1)
+}
+
+func json_list = (List<string> all, string indent, out string) {
+	if all.length == 0 {
+		return "[]"
+	}
+	var made = StringBuilder()
+	made.append("[")
+	var is_first = true
+	for it of all {
+		made.append("\{if is_first -> "" else -> ","}\n\{indent}\t\{Json.serialize(it)}")
+		is_first = false
+	}
+	made.append("\n\{indent}]")
+	return made.to_string()
+}
+
+func docs_json = (List<string> warnings_, out string) {
+	var made = StringBuilder()
+	made.append("{\n\t\"entries\": [")
+	const all = doc_entries.copy()
+	var is_first = true
+	for it of all {
+		made.append("\{if is_first -> "" else -> ","}\n\t\t{\n")
+		is_first = false
+		made.append("\t\t\t\"kind\": \"\{it.kind}\",\n\t\t\t\"name\": \{Json.serialize(it.name)},\n")
+		made.append("\t\t\t\"namespace\": \{Json.serialize(it.namespace)},\n\t\t\t\"file\": \{Json.serialize(it.file)},\n")
+		made.append("\t\t\t\"line\": \{it.line},\n\t\t\t\"signature\": \{Json.serialize(it.signature)},\n")
+		if it.doc != "" {
+			made.append("\t\t\t\"doc\": \{Json.serialize(it.doc)},\n")
+		}
+		made.append("\t\t\t\"type_params\": \{json_list(it.type_params, "\t\t\t")},\n")
+		made.append("\t\t\t\"traits\": \{json_list(it.traits, "\t\t\t")},\n\t\t\t\"members\": [")
+		var is_first_member = true
+		for member of it.members {
+			made.append("\{if is_first_member -> "" else -> ","}\n\t\t\t\t{\n")
+			is_first_member = false
+			made.append("\t\t\t\t\t\"kind\": \"\{member.kind}\",\n\t\t\t\t\t\"name\": \{Json.serialize(member.name)},\n")
+			made.append("\t\t\t\t\t\"signature\": \{Json.serialize(member.signature)},\n")
+			if member.doc != "" {
+				made.append("\t\t\t\t\t\"doc\": \{Json.serialize(member.doc)},\n")
+			}
+			made.append("\t\t\t\t\t\"line\": \{member.line}\n\t\t\t\t}")
+		}
+		made.append(if is_first_member -> "]\n\t\t}" else -> "\n\t\t\t]\n\t\t}")
+	}
+	made.append(if is_first -> "],\n" else -> "\n\t],\n")
+	made.append("\t\"warnings\": \{json_list(warnings_, "\t")}\n}\n")
+	return made.to_string()
+}
+
+pub func docs_command = (string given, bool wants_json) {
+	const at = full_path(if given == "" -> "." else -> given)
+	if at == "" {
+		stop_with("Path not found: \{given}")
+	}
+	var root = if Directory.exists(at) -> at.copy() else -> bare_folder(folder_of(at))
+	var out_root = "\{root}/docs"
+	// The files: those that a library gives, or those of the program's folder.
+	var files = List<string>()
+	var tree = JsonTree()
+	const json = if Directory.exists(at) -> read_json("\{root}/package.jsonc", ref tree) else -> -1
+	const exports = json_member(tree, json, "exports")
+	if exports >= 0 {
+		var next = tree.get_child(exports)
+		while next >= 0 {
+			var pattern = tree.get_text(if tree.get_kind(exports) == 5 -> tree.get_val(next) else -> next)
+			if pattern.starts_with("./") {
+				pattern = pattern.substring(2, pattern.length)
+			}
+			if pattern.ends_with("*") {
+				pattern = bare_folder(pattern.substring(0, pattern.length - 1))
+			}
+			for path of files_in("\{root}/\{pattern}") {
+				files.push(path.copy())
+			}
+			next = tree.get_next(next)
+		}
+	} else {
+		const entry = json_text(tree, json, "entry")
+		if entry != "" {
+			root = bare_folder(folder_of(Path.normalize("\{root}/\{entry}")))
+		}
+		for path of files_in(root) {
+			files.push(path.copy())
+		}
+	}
+	init_names()
+	init_decls()
+	var warnings_ = List<string>()
+	var pages = 0
+	for path of files {
+		const file = path.substring(root.length + 1, path.length)
+		const folder = folder_of(file)
+		const namespace = if folder == "" -> "" else -> bare_folder(folder).replace_all("/", "::")
+		const from = doc_entries.length
+		const first = add_file(path)
+		var types_ = List<DocEntry>()
+		doc_decls(first, toks.length, namespace, file, ref types_)
+		for mv it of types_ {
+			doc_entries.push(mv it)
+		}
+		if doc_entries.length == from {
+			continue
+		}
+		var i = from
+		while i >= 0 && i < doc_entries.length; i += 1 {
+			const it = doc_entries.at(i).copy()
+			if it.doc == "" {
+				warnings_.push("\{it.kind} `\{it.name}` has no doc comment (\{Path.file_name(file)}:\{it.line})")
+			}
+		}
+		const page = "\{out_root}/\{file.substring(0, file.length - 3)}.md"
+		var _ = Directory.create_all(folder_of(page))
+		put_file(page, page_of(file, from, doc_entries.length))
+		pages += 1
+	}
+	if doc_entries.length == 0 {
+		Console.write_line("No documented .nm files found under \{root}")
+		return
+	}
+	for warning of warnings_ {
+		Console.write_line("  warning: \{warning}")
+	}
+	if wants_json {
+		put_file("\{out_root}/api.json", docs_json(warnings_))
+	}
+	const count = warnings_.length
+	Console.write_line("Wrote \{pages} doc file(s)\{if wants_json -> " and api.json" else -> ""} to \{shown_path(out_root)}\{if count > 0 -> " with \{count} warning(s)" else -> ""}")
+}

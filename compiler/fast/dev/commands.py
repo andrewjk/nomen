@@ -22,6 +22,9 @@ def fixture(name):
         if os.path.exists(f"{folder}/{name}"):
             return open(f"{folder}/{name}").read()
 
+# The sources in the tests of the current one.
+DOCS = [it for it in re.findall(r"`(/\*\*.*?\n)`", open(f"{ROOT}/test/docs_cli.test.ts").read(), re.S)]
+
 # name: files, then the commands
 CASES = {
     "run": ({"main.nm": HI}, ["run --in main.nm", "run", "run --in ."]),
@@ -51,6 +54,10 @@ CASES = {
     "expectations": ({"expectations.test.nm": fixture("expectations.test.nm")}, ["test"]),
     "spawn": ({"spawn.test.nm": fixture("spawn.test.nm")}, ["test"]),
     "fileio": ({"fileio.test.nm": fixture("fileio.test.nm")}, ["test"]),
+    "docs": ({"package.jsonc": '{ "name": "Lib", "exports": ["./Lib/*", "./Lib/Text/*"] }', "Lib/Stack.nm": DOCS[0], "Lib/Text/Words.nm": DOCS[1]},
+        ["docs --json --in .", "!cat docs/Lib/*.md docs/Lib/Text/*.md docs/api.json"]),
+    "docs_app": ({"package.jsonc": PACK, "src/main.nm": HI, "src/side.nm": DOCS[2], ".nomen/packages/x/src/x.nm": HI}, ["docs", "!cat docs/*.md; ls src"]),
+    "docs_none": ({"a.txt": ""}, ["docs", "docs --in nope"]),
     # (A command that starts with "!" is only for getting ready.)
     "packages": ({"app/package.jsonc": '{\n\t"name": "app",\n\t"entry": "main.nm",\n\t"dependencies": { "Words": { "url": "HERE/words" } }\n}\n',
         "app/main.nm": "import Words\nimport Words::More\n" + HI.replace('"hi"', '"\\{word()} \\{more()}"'),

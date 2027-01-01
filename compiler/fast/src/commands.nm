@@ -248,7 +248,8 @@ pub func run_command = (Init init) {
 		}
 		case "help" -> print_help()
 		case "format" -> format_command(cmd_in, cmd_only_looks)
-		case "docs", "lsp" -> stop_with("This compiler doesn't have '\{cmd}' yet")
+		case "docs" -> docs_command(cmd_in, cmd_json)
+		case "lsp" -> stop_with("This compiler doesn't have '\{cmd}' yet")
 		case _ {
 			print_help()
 			Process.exit(1)
