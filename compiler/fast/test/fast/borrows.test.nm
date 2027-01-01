@@ -1,0 +1,210 @@
+import System
+import System::Test
+
+pub func test_ref_out_temp = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	mv name = \"shelf\".copy()
+		"	func first = (self, ref out string) {
+		"		return self.titles.at_or(0, self.name + \"!\")
+		"	}
+		"}
+		"pub func main = () {
+		"	const s = Shelf()
+		"	Console.write_line(s.first())
+		"}",
+		"borrow_temporary_freed",
+		7,
+	)
+}
+
+pub func test_ref_out_temp_if = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Shelf {
+		"	mv titles = List<string>()
+		"	mv name = \"shelf\".copy()
+		"	func first = (self, bool b, ref out string) {
+		"		return if b -> self.name else -> self.titles.at_or(0, \"\\{b}\")
+		"	}
+		"}
+		"pub func main = () {
+		"	const s = Shelf()
+		"	Console.write_line(s.first(false))
+		"}",
+		"borrow_temporary_freed",
+		7,
+	)
+}
+
+pub func test_ref_out_const = (ref Tester t) {
+	mv struct Shelf {
+		mv titles = List<string>()
+		mv name = "shelf".copy()
+		func first = (self, ref out string) {
+			return self.titles.at_or(0, "none")
+		}
+		func second = (self, ref out string) {
+			return self.titles.at_or(0, self.name)
+		}
+	}
+	func run = () {
+		const s = Shelf()
+		Console.write_line(s.first() + s.second())
+	}
+	run()
+	t.expect_output("noneshelf\n")
+}
+
+pub func test_mv_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell { mv string v }
+		"var p = Box<Cell>(Cell(\"a\\{1}\"))
+		"pub func main = () {
+		"	const q = mv p
+		"	Console.write_line(q.v)
+		"	Console.write_line(p.v)
+		"}",
+		"mv_field_needs_swap",
+		6,
+	)
+}
+
+pub func test_mv_global_twice = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell { mv string v }
+		"var p = Box<Cell>(Cell(\"a\\{1}\"))
+		"func f = () {
+		"	const q = mv p
+		"	Console.write_line(q.v)
+		"}
+		"pub func main = () {
+		"	f()
+		"	Console.write_line(p.v)
+		"}",
+		"mv_field_needs_swap",
+		6,
+	)
+}
+
+pub func test_mv_global_struct = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell { mv Box<string> v }
+		"var p = Cell(Box<string>(\"a\\{1}\"))
+		"func f = () {
+		"	const q = mv p
+		"	Console.write_line(q.v)
+		"}
+		"pub func main = () {
+		"	f()
+		"	Console.write_line(p.v)
+		"}",
+		"mv_field_needs_swap",
+		6,
+	)
+}
+
+pub func test_mv_global_init_list = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"var p = [\"a\\{1}\"]
+		"var q = mv p
+		"pub func main = () {
+		"	Console.write_line(\"\\{q.length} \\{p.length}\")
+		"}",
+	)
+}
+
+pub func test_mv_global_box = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell { mv string v }
+		"var p = Box<Cell>(Cell(\"a\\{1}\"))
+		"mv q = mv p
+		"pub func main = () {
+		"	Console.write_line(q.v)
+		"	Console.write_line(p.v)
+		"}",
+		"mv_field_needs_swap",
+		5,
+	)
+}
+
+pub func test_mv_global_fresh = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv n = \"bob\"
+		"var mv m = \"bob\"
+		"pub func main = () {
+		"	Console.write_line(n + m)
+		"}",
+		"mv_transfers_nothing",
+		3,
+	)
+}
+
+pub func test_ref_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"var n = \"bob\"
+		"ref m = n
+		"pub func main = () {
+		"	Console.write_line(n + m)
+		"}",
+		"ref_to_copy",
+		4,
+	)
+}
+
+pub func test_weak_global = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Cell {
+		"	var int id
+		"}
+		"var h = WeakHandle<Box<Cell>>(Box<Cell>(Cell(5)))
+		"pub func main = () {
+		"	const live = h.get()
+		"	if live != null { Console.write_line(\"\\{live.id}\") }
+		"}",
+		"weakhandle_tracks_object",
+		6,
+	)
+}
+
+pub func test_global_fine = (ref Tester t) {
+	t.expect_compiles(
+		"import System
+		"
+		"mv struct Cell {
+		"	var int id
+		"}
+		"var c = Box<Cell>(Cell(5))
+		"var h = WeakHandle<Box<Cell>>(c)
+		"var xs = [\"a\", \"b\"] + [\"c\"]
+		"const n = xs.length
+		"var s = xs.at_or(0, \"x\\{n}\")
+		"var f = (int a) => a + 1
+		"var t = (if n > 2 -> \"big\" else -> \"small\").copy()
+		"pub func main = () {
+		"	const live = h.get()
+		"	if live != null { Console.write_line(\"\\{live.id}\") }
+		"	Console.write_line(\"\\{n}\\{s}\\{f(1)}\\{t}\")
+		"}",
+	)
+}

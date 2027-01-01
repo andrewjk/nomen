@@ -910,6 +910,12 @@ func find_lenders = (int n) {
 			var i = 0
 			while i < n_c.at(n); i += 1 {
 				const arg = args.at(n_b.at(n) + i)
+				if arg >= 0 && !viewing && is_new(arg) && owns(n_type.at(arg)) && can_lend(
+					n_type.at(arg),
+					type_,
+				) && !is_other_param(n, i) {
+					lends_new = true
+				}
 				if arg >= 0 && can_borrow(n_type.at(arg)) && (viewing || !is_value_new(arg)) && can_lend(
 					n_type.at(arg),
 					type_,
@@ -996,6 +1002,9 @@ func last_of = (int n, out int) {
 	}
 	return -1
 }
+
+/** What `find_lenders` went over can be a new value that a call was given and lends on. **/
+var lends_new = false
 
 /** What `find_lenders` went over shows a value that nothing has: it is gone after the statement. **/
 var shows_new = false
@@ -3221,7 +3230,9 @@ func walk_return = (int n) {
 		if result_type != TY_VOID && (result_lends || has_view(result_type)) {
 			const base = lender.length
 			shows_new = false
+			lends_new = false
 			find_lenders(value)
+			shows_new = shows_new || (lends_new && result_lends)
 			check_shown(n)
 			while lender.length > base {
 				const local = lender.pop()
