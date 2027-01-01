@@ -1254,7 +1254,7 @@ pub func test_methods_and_derived_to_string_hash_copy = (ref Tester t) {
 	t.expect_output("log 5 log 5 Event.log(line=hello) Event.tick(n=3)
 		"6 Shape.rect(w=2, h=3) Shape.dot true false
 		"1 true
-	"")
+		"")
 }
 
 pub func test_equatable_compares_payloads = (ref Tester tester) {
@@ -2326,9 +2326,15 @@ enum Duo<A, B>: Stringable, Equatable {
 pub func test_a_generic_enum_has_methods_and_derives_others = (ref Tester t) {
 	const a = Perhaps<int>.some(4)
 	t.equal(a.to_string(), "Perhaps.some(value=4)")
-	t.equal("\{Perhaps<string>.some("x")} \{Perhaps<int>.none}", "Perhaps.some(value=x) Perhaps.none")
+	t.equal(
+		"\{Perhaps<string>.some("x")} \{Perhaps<int>.none}",
+		"Perhaps.some(value=x) Perhaps.none",
+	)
 	t.expect(a.has() && !Perhaps<int>.none.has(), "its own methods")
-	t.expect(a.hash() == Perhaps<int>.some(4).hash() && a.hash() != Perhaps<int>.some(5).hash(), "hash")
+	t.expect(
+		a.hash() == Perhaps<int>.some(4).hash() && a.hash() != Perhaps<int>.some(5).hash(),
+		"hash",
+	)
 	const both = Duo<int, string>.both(1, "x")
 	t.equal(both.to_string(), "Duo.both(a=1, b=x)")
 	t.expect(both == .both(1, "x") && both != .both(1, "y"), "the data is compared")

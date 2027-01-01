@@ -52,7 +52,12 @@ pub struct EcdsaP256 {
 	// Is signature (raw 64-byte r || s) a valid signature of message under
 	// the PEM P-256 public key (or the public half of a private key)? False
 	// for a malformed key or signature, or a target without platform crypto.
-	pub func verify = (view string public_key_pem, view string message, view string signature, out bool) {
+	pub func verify = (
+		view string public_key_pem,
+		view string message,
+		view string signature,
+		out bool
+	) {
 		const point = ecdsa_public_point(public_key_pem)
 		if point.length != 65 {
 			return false

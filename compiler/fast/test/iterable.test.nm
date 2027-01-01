@@ -123,7 +123,7 @@ pub func test_views_are_parsed_and_looked_up_without_a_copy = (ref Tester t) {
 		"true true 1 0 true 0.0
 		"true true 0 40 false 4.0
 		"1 inf
-	"")
+		"")
 }
 
 pub func test_a_map_copies_a_view_key_only_when_it_is_new = (ref Tester t) {

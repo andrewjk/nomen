@@ -125,20 +125,20 @@ pub func test_structs_of_14_words_keep_their_fields = (ref Tester t) {
 	var list = List<Wide>()
 	for i of 0 .. 40 {
 		list.push(Wide(
-			"n\{i}",
-			i + 0,
-			i + 1,
-			i + 2,
-			i + 3,
-			i + 4,
-			i + 5,
-			i + 6,
-			i + 7,
-			i + 8,
-			i + 9,
-			i + 10,
-			i % 3 == 0,
-		))
+				"n\{i}",
+				i + 0,
+				i + 1,
+				i + 2,
+				i + 3,
+				i + 4,
+				i + 5,
+				i + 6,
+				i + 7,
+				i + 8,
+				i + 9,
+				i + 10,
+				i % 3 == 0,
+			))
 	}
 	_ = list.remove_at_or_panic(7)
 	list.insert_or_panic(
@@ -184,23 +184,23 @@ pub func test_structs_of_17_words_keep_their_fields = (ref Tester t) {
 	var list = List<Wide>()
 	for i of 0 .. 40 {
 		list.push(Wide(
-			"n\{i}",
-			i + 0,
-			i + 1,
-			i + 2,
-			i + 3,
-			i + 4,
-			i + 5,
-			i + 6,
-			i + 7,
-			i + 8,
-			i + 9,
-			i + 10,
-			i + 11,
-			i + 12,
-			i + 13,
-			i % 3 == 0,
-		))
+				"n\{i}",
+				i + 0,
+				i + 1,
+				i + 2,
+				i + 3,
+				i + 4,
+				i + 5,
+				i + 6,
+				i + 7,
+				i + 8,
+				i + 9,
+				i + 10,
+				i + 11,
+				i + 12,
+				i + 13,
+				i % 3 == 0,
+			))
 	}
 	_ = list.remove_at_or_panic(7)
 	list.insert_or_panic(
@@ -249,26 +249,26 @@ pub func test_structs_of_20_words_keep_their_fields = (ref Tester t) {
 	var list = List<Wide>()
 	for i of 0 .. 40 {
 		list.push(Wide(
-			"n\{i}",
-			i + 0,
-			i + 1,
-			i + 2,
-			i + 3,
-			i + 4,
-			i + 5,
-			i + 6,
-			i + 7,
-			i + 8,
-			i + 9,
-			i + 10,
-			i + 11,
-			i + 12,
-			i + 13,
-			i + 14,
-			i + 15,
-			i + 16,
-			i % 3 == 0,
-		))
+				"n\{i}",
+				i + 0,
+				i + 1,
+				i + 2,
+				i + 3,
+				i + 4,
+				i + 5,
+				i + 6,
+				i + 7,
+				i + 8,
+				i + 9,
+				i + 10,
+				i + 11,
+				i + 12,
+				i + 13,
+				i + 14,
+				i + 15,
+				i + 16,
+				i % 3 == 0,
+			))
 	}
 	_ = list.remove_at_or_panic(7)
 	list.insert_or_panic(

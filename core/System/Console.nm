@@ -24,33 +24,7 @@ pub struct Console {
 	 * Print `line` to standard output with no newline after it.
 	 **/
 	pub func write = (string line) {
-		#if META.arch == "c" {
-			#raw {
-				// Fat-string ABI: strings pass their ptr half. fputs stops at the
-				// first embedded NUL on both backends (known display limit).
-				fputs(line.ptr, stdout);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
-			#raw {
-				// As below: glibc's FILE* global is plain `stdout`.
-				adrp x1, _stdout@GOTPAGE
-				ldr x1, [x1, _stdout@GOTPAGEOFF]
-				ldr x1, [x1]
-				bl _fputs
-			}
-		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			#raw {
-				// Fat-string ABI: line = (x0 ptr, x1 len); fputs takes the
-				// NUL-terminated ptr half and the FILE*, loaded through the GOT
-				// (see unbuffered).
-				adrp x1, ___stdoutp@GOTPAGE
-				ldr x1, [x1, ___stdoutp@GOTPAGEOFF]
-				ldr x1, [x1]
-				bl _fputs
-			}
-		}
+		fast_write(line)
 	}
 
 	/**
@@ -86,35 +60,7 @@ pub struct Console {
 	// bytes on an abnormal exit, which used to turn a mid-suite abort into "no records
 	// at all".
 	pub func unbuffered = () {
-		#if META.arch == "c" {
-			#raw {
-				setbuf(stdout, NULL);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
-			#raw {
-				// setbuf(stdout, NULL), in the backend's Mach-O spelling (asm_elf.ts
-				// turns it into ELF's).
-				adrp x0, _stdout@GOTPAGE
-				ldr x0, [x0, _stdout@GOTPAGEOFF]
-				ldr x0, [x0]
-				mov x1, #0
-				bl _setbuf
-			}
-		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			#raw {
-				// setbuf(stdout, NULL): Apple's stdio names the FILE* global
-				// __stdoutp (stdout itself is a macro), so the Mach-O symbol is
-				// ___stdoutp — and it must load through the GOT (@GOTPAGE), the
-				// only relocation the linker accepts for it.
-				adrp x0, ___stdoutp@GOTPAGE
-				ldr x0, [x0, ___stdoutp@GOTPAGEOFF]
-				ldr x0, [x0]
-				mov x1, #0
-				bl _setbuf
-			}
-		}
+		const done = setvbuf(__stdoutp(), 0, 2, 0)
 	}
 
 	/**

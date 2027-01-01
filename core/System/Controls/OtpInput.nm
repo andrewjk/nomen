@@ -59,7 +59,7 @@ pub mv struct OtpInput {
 	 **/
 	pub func code = (self, out string) {
 		return self.f0.get_text() + self.f1.get_text() + self.f2.get_text()
-		+self.f3.get_text() + self.f4.get_text()
+			+ self.f3.get_text() + self.f4.get_text()
 	}
 
 	/**

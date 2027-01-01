@@ -278,7 +278,7 @@ pub func test_a_body_moves_its_values_or_copies_them_with_copyable = (ref Tester
 		"2 2 y
 		"hi
 		"s 31 6
-	"")
+		"")
 }
 
 pub func test_copyable_needs_a_type_that_can_be_copied = (ref Tester t) {

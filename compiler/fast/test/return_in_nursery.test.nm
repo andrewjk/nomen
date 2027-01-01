@@ -233,5 +233,5 @@ pub func test_break_and_continue_out_of_the_block_a_break_inside_it_doesn_t = (r
 		"continue 1 cancelled
 		"continue 2 cancelled
 		"break cancelled
-	"")
+		"")
 }

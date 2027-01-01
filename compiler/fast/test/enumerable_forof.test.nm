@@ -44,7 +44,7 @@ pub func test_working_shapes_stay_admitted_array_range_list_stablelist = (ref Te
 		"1
 		"1
 		"1
-	"")
+		"")
 }
 
 pub func test_for_of_over_the_count_containers_still_runs_both_backends = (ref Tester t) {

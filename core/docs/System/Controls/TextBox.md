@@ -23,9 +23,20 @@ and to focus changes with `on_focus` and `on_blur`.
 - `func intrinsic_size = (self, out Size)` — The control's natural size given unlimited space (`Control` conformance).
 - `func measure = (self, BoxConstraints constraints, out Size)` — The size the control wants, within `constraints` (`Control` conformance).
 
-## `mv struct TextBox: Control`
+## `struct TextBoxHandle`
 
-A single-line text field
+Refers to a TextBox, and can be copied.
 
-Read it with `get_text`. Respond to typing with `on_input`, to Return with `on_submit`,
-and to focus changes with `on_focus` and `on_blur`.
+**Members:**
+
+- `func #init = (self, TextBox from)`
+- `func set_text = (self, string text)`
+- `func set_placeholder = (self, string text)`
+- `func take_click = (self, out bool)`
+- `func take_focus = (self, out bool)`
+- `func take_blur = (self, out bool)`
+- `func take_input = (self, out bool)`
+- `func get_text = (self, out string)`
+- `func take_submit = (self, out bool)`
+- `func intrinsic_size = (self, out Size)`
+- `func measure = (self, BoxConstraints constraints, out Size)`

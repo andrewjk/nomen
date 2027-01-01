@@ -68,6 +68,6 @@ pub func test_a_library_type_through_a_trait_an_extend_gives_it = (ref Tester t)
 		"builderbuilder
 		"own 3
 		"own 3own 3
-	"")
-program()
+		"")
+	program()
 }

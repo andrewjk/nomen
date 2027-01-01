@@ -27,9 +27,9 @@ pub func test_a_local_keeps_its_value_over_a_call_inside_a_switch_expression = (
 		var kept = x0
 		kept = 1
 		var other = (switch { case (work(
-			x1,
-			x1,
-		) as uint32) <= (65535 as uint32) -> (7 * x0) case _ -> (x0 >> 63) })
+						x1,
+						x1,
+					) as uint32) <= (65535 as uint32) -> (7 * x0) case _ -> (x0 >> 63) })
 		return kept
 	}
 	Console.write("\{keep(5, 3)} \{keep(5, 13)}")

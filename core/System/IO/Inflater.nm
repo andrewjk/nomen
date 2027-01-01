@@ -313,7 +313,11 @@ internal mv struct Inflater {
 		if lengths.at_or(
 			256,
 			0,
-		) == 0 || !literals.fill(lengths, 0, literal_count) || !distances.fill(lengths, literal_count, total) {
+		) == 0 || !literals.fill(
+			lengths,
+			0,
+			literal_count,
+		) || !distances.fill(lengths, literal_count, total) {
 			self.failure = 1
 			return
 		}

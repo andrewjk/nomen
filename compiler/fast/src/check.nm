@@ -2378,7 +2378,6 @@ func check_type_fact = (int n, int name, out bool) {
 		case "IS_RESULT" -> value = is_result(bound)
 		case "JOINS" -> value = can_join(bound)
 		case "IS_UNIT" -> value = bound == TY_VOID || can_join(bound) && ty_a.at(bound) == unit_result_decl
-		case "HAS_COPY", "BOX_OWNS", "ENUM_OWNS", "COPY_SHARES", "FAT", "IS_VALUE_STRUCT", "TUPLE_OWNS" -> value = false
 		case _ {
 			return false
 		}

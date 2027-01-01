@@ -30,5 +30,5 @@ internal trait KeyBorrowable<K, V> {
 	 * The address of the value stored under `key`, first storing `make()` there
 	 * when the key is missing.
 	 **/
-	func insert_ptr = (ref self, mv K key, func (out V) make, out ptr V)
+	func insert_ptr = (ref self, mv K key, func(out V) make, out ptr V)
 }

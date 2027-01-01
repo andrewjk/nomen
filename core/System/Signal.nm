@@ -40,49 +40,6 @@ pub struct Signal {
  * The OS layer under `Signal`.
  **/
 internal struct SignalOs {
-	/**
-	 * The SIGINT handler: it may run between any two instructions, so it only stores a flag.
-	 **/
-	func on_interrupt = () {
-		signal_interrupt_seen = 1
-	}
-
-	internal func catch_interrupt = () {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <signal.h>
-			}
-		}
-		#if META.arch == "c" {
-			#raw {
-				signal(SIGINT, (void (*)(int))SignalOs_on_interrupt);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// signal(SIGINT, on_interrupt)
-				mov w0, #2
-				adr x1, SignalOs_on_interrupt
-				bl _signal
-			}
-		}
-	}
-
-	/**
-	 * Read the flag and clear it in one step, so a press in between isn't lost.
-	 **/
-	internal func take_interrupt = (out int) {
-		#if META.arch == "c" {
-			#raw {
-				return __atomic_exchange_n(&signal_interrupt_seen, 0, __ATOMIC_SEQ_CST);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				adrp x9, signal_interrupt_seen@PAGE
-				add x9, x9, signal_interrupt_seen@PAGEOFF
-				swpal xzr, x0, [x9]
-			}
-		}
-	}
+	internal func catch_interrupt = () { fast_catch_interrupt() }
+	internal func take_interrupt = (out int) => fast_take_interrupt()
 }

@@ -42,7 +42,7 @@ pub mv struct HttpServer {
 	/**
 	 * The listening socket's file descriptor, or -1 when it is closed or failed to open.
 	 **/
-	internal var int fd = -1
+	internal var fd = -1
 	/**
 	 * The TLS certificate and key (a handle) for an HTTPS server, or 0 for plain HTTP.
 	 **/
@@ -116,7 +116,7 @@ pub mv struct HttpServer {
 		int backlog,
 		string cert_path,
 		string key_path,
-		mv out HttpServer,
+		mv out HttpServer
 	) {
 		const tls = Tls.server_open(cert_path, key_path)
 		if tls == 0 {

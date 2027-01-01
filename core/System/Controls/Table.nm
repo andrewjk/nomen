@@ -34,655 +34,72 @@ pub mv struct Table: Control {
 	// the delegate class answering the row count and building reusable cell
 	// views.
 	pub func #init = (self, Window window, int cols: cols > 0) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw("file") {
-				#define NOMEN_TABLE_MAX_ROWS 256
-				#define NOMEN_TABLE_MAX_COLS 8
-				static char *g_table_cells[NOMEN_TABLE_MAX_ROWS * NOMEN_TABLE_MAX_COLS];
-				static long long g_table_cols = 0;
-				static long long g_table_rows = 0;
-				static id g_table_delegate = 0;
-
-				// Append an empty row (cells render as "" until set_cell); returns
-				// the new row index or -1 when the pool is full.
-				static long long nomen_table_append_row(void) {
-					if (g_table_rows >= NOMEN_TABLE_MAX_ROWS) return -1;
-					for (long long c = 0; c < g_table_cols; c++) {
-						g_table_cells[g_table_rows * g_table_cols + c] = 0;
-					}
-					g_table_rows += 1;
-					return g_table_rows - 1;
-				}
-
-				static void nomen_table_set_cell(long long row, long long col, const char *text) {
-					if (row < 0 || row >= g_table_rows) return;
-					if (col < 0 || col >= g_table_cols) return;
-					long long i = row * g_table_cols + col;
-					free(g_table_cells[i]);
-					g_table_cells[i] = strdup(text);
-				}
-
-				static void nomen_table_remove_row(long long row) {
-					if (row < 0 || row >= g_table_rows) return;
-					for (long long c = 0; c < g_table_cols; c++) {
-						free(g_table_cells[row * g_table_cols + c]);
-					}
-					// Shift the tail rows left (cols pointers per row).
-					for (long long r = row; r + 1 < g_table_rows; r++) {
-						for (long long c = 0; c < g_table_cols; c++) {
-							g_table_cells[r * g_table_cols + c] =
-								g_table_cells[(r + 1) * g_table_cols + c];
-						}
-					}
-					g_table_rows -= 1;
-				}
-
-				static void nomen_table_clear(void) {
-					for (long long i = 0; i < g_table_rows * g_table_cols; i++) {
-						free(g_table_cells[i]);
-						g_table_cells[i] = 0;
-					}
-					g_table_rows = 0;
-				}
-
-				static long long nomen_table_number_of_rows(id self, SEL cmd, id tv) {
-					(void)self; (void)cmd; (void)tv;
-					return g_table_rows;
-				}
-
-				// The view-based cell: an NSTableCellView identified by its COLUMN,
-				// recycled through makeViewWithIdentifier as rows scroll (the reuse
-				// ListView's cell-based rows didn't have).
-				static id nomen_table_view_for_cell(id self, SEL cmd, id tv, id col, long long row) {
-					(void)self; (void)cmd; (void)tv;
-					// The cell identifier is the COLUMN'S IDENTIFIER STRING (AppKit
-					// parses the identifier into an internal UIID — passing the
-					// NSTableColumn object itself traps in _NSInternalUIIDParse the
-					// first time a cell is actually built).
-					id col_id = ((id(*)(id, SEL))objc_msgSend)(col, sel_registerName("identifier"));
-					id cell = ((id(*)(id, SEL, id, id))objc_msgSend)(
-						tv, sel_registerName("makeViewWithIdentifier:owner:"), col_id, g_table_delegate);
-					if (!cell) {
-						cell = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-							((id(*)(id, SEL))objc_msgSend)(
-								(id)objc_getClass("NSTableCellView"), sel_registerName("alloc")),
-							sel_registerName("initWithFrame:"),
-							((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 22));
-						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("setIdentifier:"), col_id);
-						id tf = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-							((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTextField"), sel_registerName("alloc")),
-							sel_registerName("initWithFrame:"),
-							((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 22));
-						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setBezeled:"), 0);
-						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setDrawsBackground:"), 0);
-						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setEditable:"), 0);
-						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setSelectable:"), 0);
-						((void(*)(id, SEL, long long))objc_msgSend)(tf, sel_registerName("setLineBreakMode:"), 4);
-						((void(*)(id, SEL, unsigned long long))objc_msgSend)(tf, sel_registerName("setAutoresizingMask:"), 2UL);
-						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("setTextField:"), tf);
-						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("addSubview:"), tf);
-						((void(*)(id, SEL))objc_msgSend)(tf, sel_registerName("release"));
-					}
-					long long c = ((long long(*)(id, SEL, id))objc_msgSend)(
-						((id(*)(id, SEL))objc_msgSend)(tv, sel_registerName("tableColumns")),
-						sel_registerName("indexOfObject:"), col);
-					const char *text = "";
-					if (row >= 0 && row < g_table_rows && c >= 0 && c < g_table_cols) {
-						const char *cell_text = g_table_cells[row * g_table_cols + c];
-						if (cell_text) text = cell_text;
-					}
-					id tf = ((id(*)(id, SEL))objc_msgSend)(cell, sel_registerName("textField"));
-					if (tf) {
-						((void(*)(id, SEL, id))objc_msgSend)(
-							tf, sel_registerName("setStringValue:"),
-							((id(*)(id, SEL, const char*))objc_msgSend)(
-								(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text));
-					}
-					return cell;
-				}
-
-				// The delegate's selection hook: every selection change — user click
-				// AND programmatic select_row — pushes the table view's handle into
-				// the shared selection record (the on_select feed; the ring lives
-				// in Control.nm next to the click ring).
-				static void nomen_table_selection_did_change(id self, SEL cmd, id note) {
-					(void)self; (void)cmd;
-					id tv = ((id(*)(id, SEL))objc_msgSend)(note, sel_registerName("object"));
-					extern void nomen_select_push(unsigned long long);
-					nomen_select_push((unsigned long long)(void *)tv);
-				}
-
-				static id nomen_table_delegate_class(void) {
-					Class Td = objc_getClass("NomenTableBridge");
-					if (!Td) {
-						Td = objc_allocateClassPair(objc_getClass("NSObject"), "NomenTableBridge", 0);
-						if (Td) {
-							class_addMethod(Td, sel_registerName("numberOfRowsInTableView:"),
-								(IMP)nomen_table_number_of_rows, "l@:@");
-							class_addMethod(Td, sel_registerName("tableView:viewForTableColumn:row:"),
-								(IMP)nomen_table_view_for_cell, "@@:@@@l");
-							class_addMethod(Td, sel_registerName("tableViewSelectionDidChange:"),
-								(IMP)nomen_table_selection_did_change, "v@:@");
-							objc_registerClassPair(Td);
-						}
-					}
-					if (!g_table_delegate) {
-						g_table_delegate = ((id(*)(id, SEL))objc_msgSend)(Td, sel_registerName("new"));
-					}
-					return g_table_delegate;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c", "file") {
-				#define NOMEN_TABLE_MAX_ROWS 256
-				#define NOMEN_TABLE_MAX_COLS 8
-				static char *g_table_cells[NOMEN_TABLE_MAX_ROWS * NOMEN_TABLE_MAX_COLS];
-				static long long g_table_cols = 0;
-				static long long g_table_rows = 0;
-				static id g_table_delegate = 0;
-
-				// Append an empty row (cells render as "" until set_cell); returns
-				// the new row index or -1 when the pool is full.
-				static long long nomen_table_append_row(void) {
-					if (g_table_rows >= NOMEN_TABLE_MAX_ROWS) return -1;
-					for (long long c = 0; c < g_table_cols; c++) {
-						g_table_cells[g_table_rows * g_table_cols + c] = 0;
-					}
-					g_table_rows += 1;
-					return g_table_rows - 1;
-				}
-
-				static void nomen_table_set_cell(long long row, long long col, const char *text) {
-					if (row < 0 || row >= g_table_rows) return;
-					if (col < 0 || col >= g_table_cols) return;
-					long long i = row * g_table_cols + col;
-					free(g_table_cells[i]);
-					g_table_cells[i] = strdup(text);
-				}
-
-				static void nomen_table_remove_row(long long row) {
-					if (row < 0 || row >= g_table_rows) return;
-					for (long long c = 0; c < g_table_cols; c++) {
-						free(g_table_cells[row * g_table_cols + c]);
-					}
-					// Shift the tail rows left (cols pointers per row).
-					for (long long r = row; r + 1 < g_table_rows; r++) {
-						for (long long c = 0; c < g_table_cols; c++) {
-							g_table_cells[r * g_table_cols + c] =
-								g_table_cells[(r + 1) * g_table_cols + c];
-						}
-					}
-					g_table_rows -= 1;
-				}
-
-				static void nomen_table_clear(void) {
-					for (long long i = 0; i < g_table_rows * g_table_cols; i++) {
-						free(g_table_cells[i]);
-						g_table_cells[i] = 0;
-					}
-					g_table_rows = 0;
-				}
-
-				static long long nomen_table_number_of_rows(id self, SEL cmd, id tv) {
-					(void)self; (void)cmd; (void)tv;
-					return g_table_rows;
-				}
-
-				// The view-based cell: an NSTableCellView identified by its COLUMN,
-				// recycled through makeViewWithIdentifier as rows scroll (the reuse
-				// ListView's cell-based rows didn't have).
-				static id nomen_table_view_for_cell(id self, SEL cmd, id tv, id col, long long row) {
-					(void)self; (void)cmd; (void)tv;
-					// The cell identifier is the COLUMN'S IDENTIFIER STRING (AppKit
-					// parses the identifier into an internal UIID — passing the
-					// NSTableColumn object itself traps in _NSInternalUIIDParse the
-					// first time a cell is actually built).
-					id col_id = ((id(*)(id, SEL))objc_msgSend)(col, sel_registerName("identifier"));
-					id cell = ((id(*)(id, SEL, id, id))objc_msgSend)(
-						tv, sel_registerName("makeViewWithIdentifier:owner:"), col_id, g_table_delegate);
-					if (!cell) {
-						cell = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-							((id(*)(id, SEL))objc_msgSend)(
-								(id)objc_getClass("NSTableCellView"), sel_registerName("alloc")),
-							sel_registerName("initWithFrame:"),
-							((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 22));
-						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("setIdentifier:"), col_id);
-						id tf = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-							((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTextField"), sel_registerName("alloc")),
-							sel_registerName("initWithFrame:"),
-							((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 22));
-						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setBezeled:"), 0);
-						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setDrawsBackground:"), 0);
-						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setEditable:"), 0);
-						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setSelectable:"), 0);
-						((void(*)(id, SEL, long long))objc_msgSend)(tf, sel_registerName("setLineBreakMode:"), 4);
-						((void(*)(id, SEL, unsigned long long))objc_msgSend)(tf, sel_registerName("setAutoresizingMask:"), 2UL);
-						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("setTextField:"), tf);
-						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("addSubview:"), tf);
-						((void(*)(id, SEL))objc_msgSend)(tf, sel_registerName("release"));
-					}
-					long long c = ((long long(*)(id, SEL, id))objc_msgSend)(
-						((id(*)(id, SEL))objc_msgSend)(tv, sel_registerName("tableColumns")),
-						sel_registerName("indexOfObject:"), col);
-					const char *text = "";
-					if (row >= 0 && row < g_table_rows && c >= 0 && c < g_table_cols) {
-						const char *cell_text = g_table_cells[row * g_table_cols + c];
-						if (cell_text) text = cell_text;
-					}
-					id tf = ((id(*)(id, SEL))objc_msgSend)(cell, sel_registerName("textField"));
-					if (tf) {
-						((void(*)(id, SEL, id))objc_msgSend)(
-							tf, sel_registerName("setStringValue:"),
-							((id(*)(id, SEL, const char*))objc_msgSend)(
-								(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text));
-					}
-					return cell;
-				}
-
-				// The delegate's selection hook: every selection change — user click
-				// AND programmatic select_row — pushes the table view's handle into
-				// the shared selection record (the on_select feed; the ring lives
-				// in Control.nm next to the click ring).
-				static void nomen_table_selection_did_change(id self, SEL cmd, id note) {
-					(void)self; (void)cmd;
-					id tv = ((id(*)(id, SEL))objc_msgSend)(note, sel_registerName("object"));
-					extern void nomen_select_push(unsigned long long);
-					nomen_select_push((unsigned long long)(void *)tv);
-				}
-
-				static id nomen_table_delegate_class(void) {
-					Class Td = objc_getClass("NomenTableBridge");
-					if (!Td) {
-						Td = objc_allocateClassPair(objc_getClass("NSObject"), "NomenTableBridge", 0);
-						if (Td) {
-							class_addMethod(Td, sel_registerName("numberOfRowsInTableView:"),
-								(IMP)nomen_table_number_of_rows, "l@:@");
-							class_addMethod(Td, sel_registerName("tableView:viewForTableColumn:row:"),
-								(IMP)nomen_table_view_for_cell, "@@:@@@l");
-							class_addMethod(Td, sel_registerName("tableViewSelectionDidChange:"),
-								(IMP)nomen_table_selection_did_change, "v@:@");
-							objc_registerClassPair(Td);
-						}
-					}
-					if (!g_table_delegate) {
-						g_table_delegate = ((id(*)(id, SEL))objc_msgSend)(Td, sel_registerName("new"));
-					}
-					return g_table_delegate;
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				g_table_cols = (long long)cols;
-				g_table_rows = 0;
-				id sv = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSScrollView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 300, 160));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(sv, sel_registerName("setDrawsBackground:"), 0);
-				id tv = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTableView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 300, 160));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(tv, sel_registerName("setUsesAlternatingRowBackgroundColors:"), 1);
-				((void(*)(id, SEL, double))objc_msgSend)(tv, sel_registerName("setRowHeight:"), 22.0);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(tv, sel_registerName("setAllowsColumnSelection:"), 0);
-				((void(*)(id, SEL, unsigned long long))objc_msgSend)(tv, sel_registerName("setGridStyleMask:"), 0UL);
-				for (long long c = 0; c < (long long)cols; c++) {
-					char ident[16];
-					snprintf(ident, sizeof(ident), "col%lld", c);
-					id col = ((id(*)(id, SEL, id))objc_msgSend)(
-						((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTableColumn"), sel_registerName("alloc")),
-						sel_registerName("initWithIdentifier:"),
-						((id(*)(id, SEL, const char*))objc_msgSend)(
-							(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ident));
-					((void(*)(id, SEL, unsigned long long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
-					((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("addTableColumn:"), col);
-					((void(*)(id, SEL))objc_msgSend)(col, sel_registerName("release"));
-				}
-				((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("setDelegate:"), nomen_table_delegate_class());
-				((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("setDataSource:"), nomen_table_delegate_class());
-				((void(*)(id, SEL, id))objc_msgSend)(sv, sel_registerName("setDocumentView:"), tv);
-				((void(*)(id, SEL))objc_msgSend)(tv, sel_registerName("release"));
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), sv);
-				self.handle = (uint64_t)sv;
-				self.table = (uint64_t)((id(*)(id, SEL))objc_msgSend)(sv, sel_registerName("documentView"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				g_table_cols = (long long)cols;
-				g_table_rows = 0;
-				id sv = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSScrollView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 300, 160));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(sv, sel_registerName("setDrawsBackground:"), 0);
-				id tv = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTableView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 300, 160));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(tv, sel_registerName("setUsesAlternatingRowBackgroundColors:"), 1);
-				((void(*)(id, SEL, double))objc_msgSend)(tv, sel_registerName("setRowHeight:"), 22.0);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(tv, sel_registerName("setAllowsColumnSelection:"), 0);
-				((void(*)(id, SEL, unsigned long long))objc_msgSend)(tv, sel_registerName("setGridStyleMask:"), 0UL);
-				for (long long c = 0; c < (long long)cols; c++) {
-					char ident[16];
-					snprintf(ident, sizeof(ident), "col%lld", c);
-					id col = ((id(*)(id, SEL, id))objc_msgSend)(
-						((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTableColumn"), sel_registerName("alloc")),
-						sel_registerName("initWithIdentifier:"),
-						((id(*)(id, SEL, const char*))objc_msgSend)(
-							(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ident));
-					((void(*)(id, SEL, unsigned long long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
-					((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("addTableColumn:"), col);
-					((void(*)(id, SEL))objc_msgSend)(col, sel_registerName("release"));
-				}
-				((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("setDelegate:"), nomen_table_delegate_class());
-				((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("setDataSource:"), nomen_table_delegate_class());
-				((void(*)(id, SEL, id))objc_msgSend)(sv, sel_registerName("setDocumentView:"), tv);
-				((void(*)(id, SEL))objc_msgSend)(tv, sel_registerName("release"));
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), sv);
-				self->handle = (uint64_t)sv;
-				self->table = (uint64_t)((id(*)(id, SEL))objc_msgSend)(sv, sel_registerName("documentView"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS — UITableView + UITableViewDataSource with reusable
-				 * cells, column composition on top (see GUI_PLAN Tier 2; defer). */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_init(asm_address(self), asm_address(window), cols)
 	}
 
 	/**
 	 * Set the header label of column `col`.
 	 **/
 	pub func set_header = (self, int col, string title) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id cols = ((id(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("tableColumns"));
-				long long n = ((long long(*)(id, SEL))objc_msgSend)(cols, sel_registerName("count"));
-				if (col < 0 || (long long)col >= n) return;
-				id column = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
-					cols, sel_registerName("objectAtIndex:"), (unsigned long long)col);
-				id header = ((id(*)(id, SEL))objc_msgSend)(column, sel_registerName("headerCell"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					header, sel_registerName("setStringValue:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id cols = ((id(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("tableColumns"));
-				long long n = ((long long(*)(id, SEL))objc_msgSend)(cols, sel_registerName("count"));
-				if (col < 0 || (long long)col >= n) return;
-				id column = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
-					cols, sel_registerName("objectAtIndex:"), (unsigned long long)col);
-				id header = ((id(*)(id, SEL))objc_msgSend)(column, sel_registerName("headerCell"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					header, sel_registerName("setStringValue:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_set_header(asm_address(self), col, title, title.length)
 	}
 
 	/**
 	 * Add an empty row at the end; its cells are blank until `set_cell`.
 	 **/
 	pub func add_row = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				nomen_table_append_row();
-				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				nomen_table_append_row();
-				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_add_row(asm_address(self))
 	}
 
 	/**
 	 * Set the text of the cell at `row`, `col`.
 	 **/
 	pub func set_cell = (self, int row, int col, string text) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				nomen_table_set_cell((long long)row, (long long)col, text.ptr);
-				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				nomen_table_set_cell((long long)row, (long long)col, text.ptr);
-				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_set_cell(asm_address(self), row, col, text, text.length)
 	}
 
 	/**
 	 * Remove row `index`.
 	 **/
 	pub func remove_row = (self, int index) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				nomen_table_remove_row((long long)index);
-				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				nomen_table_remove_row((long long)index);
-				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_remove_row(asm_address(self), index)
 	}
 
 	/**
 	 * Remove every row.
 	 **/
 	pub func clear = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				nomen_table_clear();
-				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				nomen_table_clear();
-				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_clear(asm_address(self))
 	}
 
 	/**
 	 * The number of rows.
 	 **/
 	pub func row_count = (self, out int) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				return (int)g_table_rows;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				return (int)g_table_rows;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
+		return fast_gui_Table_row_count()
 	}
 
 	/**
 	 * The number of columns.
 	 **/
 	pub func col_count = (self, out int) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				return (int)g_table_cols;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				return (int)g_table_cols;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
+		return fast_gui_Table_col_count()
 	}
 
 	/**
 	 * The text of the cell at `row`, `col`.
 	 **/
 	pub func cell = (self, int row, int col, out string) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				const char *text = "";
-				if (row >= 0 && (long long)row < g_table_rows && col >= 0 && (long long)col < g_table_cols) {
-					const char *v = g_table_cells[(long long)row * g_table_cols + (long long)col];
-					if (v) text = v;
-				}
-				return (nomen_string){ strdup(text), (long long)strlen(text) };
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				const char *text = "";
-				if (row >= 0 && (long long)row < g_table_rows && col >= 0 && (long long)col < g_table_cols) {
-					const char *v = g_table_cells[(long long)row * g_table_cols + (long long)col];
-					if (v) text = v;
-				}
-				return (nomen_string){ strdup(text), (long long)strlen(text) };
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return (nomen_string){ strdup(""), 0 };
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return (nomen_string){ strdup(""), 0 };
-			}
-		}
+		const to = fast_malloc(64)
+		fast_gui_Table_cell(row, col, to)
+		return fast_take_text(to)
 	}
 
 	/**
 	 * The selected row, or -1 when nothing is selected.
 	 **/
 	pub func selected_row = (self, out int) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				return (int)((long long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				return (int)((long long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return -1;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return -1;
-			}
-		}
+		return fast_gui_Table_selected_row(asm_address(self))
 	}
 
 	/**
@@ -696,84 +113,21 @@ pub mv struct Table: Control {
 	// the row through selected_row(). The record is keyed on the table
 	// view (what the delegate sees), not the scroll wrapper.
 	pub func take_select = (self, out bool) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				extern long long nomen_select_take(unsigned long long);
-				return (long long)nomen_select_take((unsigned long long)self->table);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				extern long long nomen_select_take(unsigned long long);
-				return (long long)nomen_select_take((unsigned long long)self->table);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return false;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return false;
-			}
-		}
+		return fast_gui_Table_take_select(asm_address(self)) != 0
 	}
 
 	/**
 	 * Select row `index`, deselecting any other.
 	 **/
 	pub func select_row = (self, int index) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id indexes = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
-					(id)objc_getClass("NSIndexSet"), sel_registerName("indexSetWithIndex:"),
-					index < 0 ? 0UL : (unsigned long long)index);
-				((void(*)(id, SEL, id, BOOL))objc_msgSend)(
-					(id)self->table, sel_registerName("selectRowIndexes:byExtendingSelection:"),
-					indexes, 0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id indexes = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
-					(id)objc_getClass("NSIndexSet"), sel_registerName("indexSetWithIndex:"),
-					index < 0 ? 0UL : (unsigned long long)index);
-				((void(*)(id, SEL, id, BOOL))objc_msgSend)(
-					(id)self->table, sel_registerName("selectRowIndexes:byExtendingSelection:"),
-					indexes, 0);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_select_row(asm_address(self), index)
 	}
 
 	/**
 	 * Show or hide the control.
 	 **/
 	pub func set_hidden = (self, bool hidden) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
+		fast_gui_Table_set_hidden(asm_address(self), (if hidden -> 1 else -> 0))
 	}
 
 	/**
@@ -782,30 +136,7 @@ pub mv struct Table: Control {
 	 **/
 	// ── Control trait conformance ──
 	pub func set_frame = (ref self {}, int x, int y, int width, int height) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_set_frame(asm_address(self), x, y, width, height)
 	}
 
 	/**
@@ -840,37 +171,6 @@ pub mv struct Table: Control {
 	}
 
 	func #destroy = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				nomen_table_clear();
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-				self->table = 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				nomen_table_clear();
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-				self->table = 0;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Table_destroy(asm_address(self))
 	}
 }

@@ -12,4 +12,5 @@ var Window? live = w.get()
 
 **Members:**
 
-- `func get = (self, out T)` — The object, or null when it has been destroyed. Bind the result to `T?` and check it.
+- `func #init = (ref self, T object)` — A handle to `object`, which something else has to own.
+- `func get = (self, ref out T?)` — The object, or null when it has been destroyed. Bind the result to `T?` and check it.

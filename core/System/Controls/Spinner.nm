@@ -22,80 +22,7 @@ pub mv struct Spinner: Control {
 	 * A stopped activity spinner in `window`.
 	 **/
 	pub func #init = (self, Window window) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id spin = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSProgressIndicator"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 22, 22));
-				((void(*)(id, SEL, long long))objc_msgSend)(
-					spin, sel_registerName("setStyle:"), 1); // NSProgressIndicatorSpinningStyle = 1
-				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
-					spin, sel_registerName("setControlSize:"), 1); // NSControlSizeSmall = 1
-				((void(*)(id, SEL, BOOL))objc_msgSend)(spin, sel_registerName("setIndeterminate:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(spin, sel_registerName("setUsesThreadedAnimation:"), 1);
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), spin);
-				self.handle = (uint64_t)spin;
-				self.spinning = 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id spin = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSProgressIndicator"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 22, 22));
-				((void(*)(id, SEL, long long))objc_msgSend)(
-					spin, sel_registerName("setStyle:"), 1); // NSProgressIndicatorSpinningStyle = 1
-				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
-					spin, sel_registerName("setControlSize:"), 1); // NSControlSizeSmall = 1
-				((void(*)(id, SEL, BOOL))objc_msgSend)(spin, sel_registerName("setIndeterminate:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(spin, sel_registerName("setUsesThreadedAnimation:"), 1);
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), spin);
-				self->handle = (uint64_t)spin;
-				self->spinning = 0;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				id spin = ((id(*)(id, SEL, long long, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIActivityIndicatorView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					100, // UIActivityIndicatorViewStyleMedium = 100
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 20, 20));
-				id parentView = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)(
-						(id)window->handle, sel_registerName("rootViewController")),
-					sel_registerName("view"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					parentView, sel_registerName("addSubview:"), spin);
-				self.handle = (uint64_t)spin;
-				self.spinning = 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				id spin = ((id(*)(id, SEL, long long, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIActivityIndicatorView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					100, // UIActivityIndicatorViewStyleMedium = 100
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 20, 20));
-				id parentView = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)(
-						(id)window->handle, sel_registerName("rootViewController")),
-					sel_registerName("view"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					parentView, sel_registerName("addSubview:"), spin);
-				self->handle = (uint64_t)spin;
-				self->spinning = 0;
-			}
-		}
+		fast_gui_Spinner_init(asm_address(self), asm_address(window))
 	}
 
 	/**
@@ -103,102 +30,21 @@ pub mv struct Spinner: Control {
 	 * call this for you (`Control` conformance).
 	 **/
 	pub func set_frame = (ref self {}, int x, int y, int width, int height) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
+		fast_gui_Spinner_set_frame(asm_address(self), x, y, width, height)
 	}
 
 	/**
 	 * Start the spinning animation.
 	 **/
 	pub func start = (ref self {}) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("startAnimation:"), (id)0);
-				self->spinning = 1;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("startAnimation:"), (id)0);
-				self->spinning = 1;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				((void(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("startAnimating"));
-				self->spinning = 1;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				((void(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("startAnimating"));
-				self->spinning = 1;
-			}
-		}
+		fast_gui_Spinner_start(asm_address(self))
 	}
 
 	/**
 	 * Stop the spinning animation.
 	 **/
 	pub func stop = (ref self {}) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("stopAnimation:"), (id)0);
-				self->spinning = 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("stopAnimation:"), (id)0);
-				self->spinning = 0;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				((void(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("stopAnimating"));
-				self->spinning = 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				((void(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("stopAnimating"));
-				self->spinning = 0;
-			}
-		}
+		fast_gui_Spinner_stop(asm_address(self))
 	}
 
 	/**
@@ -212,30 +58,7 @@ pub mv struct Spinner: Control {
 	 * Show or hide the control.
 	 **/
 	pub func set_hidden = (self, bool hidden) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
+		fast_gui_Spinner_set_hidden(asm_address(self), (if hidden -> 1 else -> 0))
 	}
 
 	/**
@@ -271,45 +94,6 @@ pub mv struct Spinner: Control {
 	}
 
 	func #destroy = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL, id))objc_msgSend)((id)self->handle, sel_registerName("stopAnimation:"), (id)0);
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL, id))objc_msgSend)((id)self->handle, sel_registerName("stopAnimation:"), (id)0);
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("stopAnimating"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("stopAnimating"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
+		fast_gui_Spinner_destroy(asm_address(self))
 	}
 }

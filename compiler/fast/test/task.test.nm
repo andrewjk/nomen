@@ -858,7 +858,7 @@ pub func test_an_empty_handle_s_result_reads_as_the_zero_value = (ref Tester tes
 		"empty uint64 result
 		"empty string result
 		"done
-	"")
+		"")
 }
 
 pub func test_a_consumed_handle_s_second_result_observes_the_zero = (ref Tester t) {

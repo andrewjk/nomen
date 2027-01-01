@@ -105,7 +105,7 @@ pub func test_json_serde_arrays_in_lists_and_arrays_decode_refill_and_skip = (re
 	t.expect_output("{\"rows\":[[1,2],[],[3]],\"names\":[[\"a\",\"b\"]],\"flags\":[[true,false]],\"items\":[[{\"n\":1,\"tags\":[\"x\"]},{\"n\":2,\"tags\":[]}]],\"lists\":[[[1.5],[2.0]],[]],\"grid\":[[1,2],[],[3]],\"words\":[[\"p\"],[\"q\",\"r\"]],\"boxes\":[[{\"n\":7,\"tags\":[\"y\"]}],[]],\"deep\":[[[1],[2,3]]],\"last\":1}
 		"{\"rows\":[[9]],\"names\":[[],[\"z\"]],\"flags\":[],\"items\":[[{\"n\":4,\"tags\":[]}],[]],\"lists\":[[[3.0]]],\"grid\":[[5]],\"words\":[],\"boxes\":[[]],\"deep\":[],\"last\":2}
 		"{\"rows\":[[],[],[6]],\"names\":[[],[\"z\"]],\"flags\":[],\"items\":[[{\"n\":4,\"tags\":[]}],[]],\"lists\":[[[3.0]]],\"grid\":[[1],[],[],[3]],\"words\":[],\"boxes\":[[]],\"deep\":[],\"last\":3}
-	"")
+		"")
 }
 
 // json serde -- structs declared in two functions with the same names
@@ -151,7 +151,7 @@ pub func test_json_serde_structs_declared_in_two_functions_with_the_same_names =
 		"-!
 		"b!
 		"{\"xs\":[{\"n\":3}],\"ys\":[{\"n\":4}]}
-	"")
+		"")
 }
 
 pub func test_json_serde_a_fixed_size_array_field_is_an_error = (ref Tester t) {

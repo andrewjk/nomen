@@ -76,7 +76,7 @@ pub func test_takes_urls_apart_and_refuses_what_is_not_one = (ref Tester t) {
 		"/
 		"null <- http://[::1]x/
 		"null <- http://a<b/
-	"")
+		"")
 }
 
 pub func test_follows_links_rfc_3986_section_5_4 = (ref Tester t) {
@@ -160,5 +160,5 @@ pub func test_percent_encoding_and_query_parameters = (ref Tester t) {
 		"7 a=1&b=x+y%26z&a=2&flag=&=e&bad=%25zz&c=d%3De x y&z 2 true -
 		"b=x+y%26z&flag=&=e&c=d%3De&a=%C3%BC+3 ü 3
 		"a b
-	"")
+		"")
 }

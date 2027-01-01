@@ -760,7 +760,7 @@ pub func test_monomorphized_destroy_calls_the_element_destroy_directly_no_leak =
 		"	}
 		"}
 		"if true {
-		"	var HandleBuffer<Box<Animal>> buf = HandleBuffer<Box<Animal>>()
+		"	var Buffer<Box<Animal>> buf = Buffer<Box<Animal>>()
 		"	buf.alloc_int(4)
 		"}
 		"Console.write(\"done\\n\")",
@@ -777,7 +777,7 @@ pub func test_store_int_rejects_0_val_0_prevents_the_leak_footgun = (ref Tester 
 		"		self.letter = ' '
 		"	}
 		"}
-		"var HandleBuffer<Box<Animal>> buf = HandleBuffer<Box<Animal>>()
+		"var Buffer<Box<Animal>> buf = Buffer<Box<Animal>>()
 		"buf.alloc_int(4)
 		"buf.store_int(0, 0)",
 		"cannot_access_function",

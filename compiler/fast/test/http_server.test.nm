@@ -45,7 +45,7 @@ pub func test_reads_the_request_line_query_headers_and_body = (ref Tester t) {
 	t.expect_output("POST|/items|sort=name|HTTP/1.1|hello
 		"host=example.test missing=none
 		"HTTP/1.1 201 Created|Content-Type: text/plain|Content-Length: 4|Connection: keep-alive||made
-	"")
+		"")
 }
 
 pub func test_a_request_with_no_query_or_body_answered_with_respond_status = (ref Tester t) {
@@ -92,7 +92,7 @@ pub func test_a_request_with_no_query_or_body_answered_with_respond_status = (re
 		"host=spaced missing=none
 		"HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 10|Connection: keep-alive||Not Found
 		"
-	"")
+		"")
 }
 
 pub func test_a_malformed_request_line_fails_with_malformed = (ref Tester t) {
@@ -138,7 +138,7 @@ pub func test_a_malformed_request_line_fails_with_malformed = (ref Tester t) {
 	t.expect_output("fail malformed
 		"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request
 		"
-	"")
+		"")
 }
 
 // The head never ends; the client keeps the socket open until the
@@ -186,7 +186,7 @@ pub func test_a_client_that_stalls_mid_request_fails_with_timed_out = (ref Teste
 	t.expect_output("fail timed_out
 		"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request
 		"
-	"")
+		"")
 }
 
 // keep-alive serves pipelined requests and a chunked body until Connection: close
@@ -239,7 +239,7 @@ pub func test_keep_alive_serves_pipelined_requests_and_a_chunked_body_until = (r
 		"GET /d HTTP/1.1 []
 		"done
 		"HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /aHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /bHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /cHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: close||got /d
-	"")
+		"")
 }
 
 // HTTP/1.0 closes unless it asks for keep-alive; the client closing ends the loop
@@ -287,7 +287,7 @@ pub func test_http_1_0_closes_unless_it_asks_for_keep_alive_the_client = (ref Te
 		"GET /b HTTP/1.0 []
 		"done
 		"HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /aHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: close||got /b
-	"")
+		"")
 }
 
 // Content-Length with Transfer-Encoding, or a bad chunk size, is .malformed (http_server_smuggle)
@@ -335,7 +335,7 @@ pub func test_content_length_with_transfer_encoding_or_a_bad_chunk_size_is = (re
 		"done
 		"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request
 		"
-	"")
+		"")
 }
 
 // Content-Length with Transfer-Encoding, or a bad chunk size, is .malformed (http_server_bad_chunk)
@@ -383,7 +383,7 @@ pub func test_content_length_with_transfer_encoding_or_a_bad_chunk_size_is_2 = (
 		"done
 		"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request
 		"
-	"")
+		"")
 }
 
 // The client sends the head, waits for the interim response, and only
@@ -462,7 +462,7 @@ pub func test_serve_file_serves_a_file_refuses_and_404s_a_missing_one = (ref Tes
 		"/nope.css -> 404
 		"Content-Type: text/plain; charset=utf-8
 		"Not Found
-	"")
+		"")
 }
 
 pub func test_reason_phrase_and_mime_type = (ref Tester t) {
@@ -474,7 +474,7 @@ pub func test_reason_phrase_and_mime_type = (ref Tester t) {
 		"image/png
 		"text/css; charset=utf-8
 		"application/octet-stream
-	"")
+		"")
 }
 
 pub func test_listen_tls_serves_https_with_an_ec_pkcs_8_key = (ref Tester tester) {
@@ -532,7 +532,7 @@ pub func test_listen_tls_serves_https_with_an_ec_pkcs_8_key = (ref Tester tester
 		"[true GET /a ] 0
 		"[true POST /b hello] 0
 		"plain refused true
-	"")
+		"")
 }
 
 pub func test_listen_tls_serves_https_with_an_rsa_key = (ref Tester tester) {
@@ -590,7 +590,7 @@ pub func test_listen_tls_serves_https_with_an_rsa_key = (ref Tester tester) {
 		"[true GET /a ] 0
 		"[true POST /b hello] 0
 		"plain refused true
-	"")
+		"")
 }
 
 pub func test_a_tls_client_that_never_finishes_its_handshake_times_out = (ref Tester t) {
@@ -641,7 +641,7 @@ pub func test_a_tls_client_that_never_finishes_its_handshake_times_out = (ref Te
 		"silent closed true
 		"timed out true
 		"partial closed true
-	"")
+		"")
 }
 
 // listen_tls fails with last_error 7 for a missing file or a key that doesn't match

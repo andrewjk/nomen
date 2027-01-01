@@ -43,5 +43,5 @@ pub func test_regrouped_sums_wrap_carry_and_leave_the_loop_as_before = (ref Test
 		"376 -4005 4985
 		"755 -7010 4988
 		"1230 -8013 4991
-	"")
+		"")
 }

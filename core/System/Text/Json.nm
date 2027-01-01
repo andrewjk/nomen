@@ -80,7 +80,7 @@ pub struct Json {
 	pub func parse = (string s, ref JsonTree tree, out int) {
 		tree.reset()
 		tree.make_room(s.length)
-		var int pos = 0
+		var pos = 0
 		var int len = s.length
 		return json_parse_value(s, ref pos, len, ref tree)
 	}
@@ -100,7 +100,12 @@ pub struct Json {
 // by value, so a caller's scan stays in registers (a `ref int` cursor is a
 // store and a reload at every step). Everything above a space ends the run
 // in one test; below it, a bit set of space, tab, LF and CR.
-func json_ws_end = (string s, int pos, int len, out int) {
+func json_ws_end = (
+	string s,
+	int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	out int: out >= pos && out <= len
+) {
 	const blank = 0x100002600
 	var i = pos
 	while i < len {
@@ -113,7 +118,13 @@ func json_ws_end = (string s, int pos, int len, out int) {
 	return i
 }
 
-func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree, out int) {
+func json_parse_string = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	ref JsonTree tree,
+	out int
+) {
 	var int i = pos
 	i += 1
 	// Fast path: a string with no escapes is one copy of its bytes, with no
@@ -137,7 +148,7 @@ func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree, out
 		// bulk append instead of a per-byte append_char (each of which pays
 		// the builder's capacity check and length bump).
 		var int run_start = i
-		var int code = 0
+		var code = 0
 		while i < len {
 			code = s.at(i) as int
 			if code == 34 || code == 92 {
@@ -162,7 +173,7 @@ func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree, out
 			i = json_decode_escape(s, i, len, ref sb)
 		}
 	}
-	pos = i
+	pos = if i < len -> i else -> len
 	var int n = tree.alloc_kind(3)
 	tree.take_text(n, ref sb)
 	return n
@@ -173,7 +184,13 @@ func json_number_char = (int code, out bool) {
 	return code == 46 || code == 101 || code == 69 || code == 43 || code == 45
 }
 
-func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree, out int) {
+func json_parse_number = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	ref JsonTree tree,
+	out int
+) {
 	const start = pos
 	var i = pos
 	var negative = false
@@ -214,9 +231,14 @@ func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree, out
 	return tree.alloc_number(s.slice(start, end), false, 0, value, long_whole)
 }
 
-func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree, out int) {
-	var int i = pos
-	var int code = s.at(i) as int
+func json_parse_literal = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	int code,
+	ref JsonTree tree,
+	out int
+) {
 	var kind = 0
 	var adv = 4
 	switch {
@@ -228,11 +250,17 @@ func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree, ou
 			adv = 5
 		}
 	}
-	pos = i + adv
+	pos = if pos < len - adv -> pos + adv else -> len
 	return tree.alloc_kind(kind)
 }
 
-func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree, out int) {
+func json_parse_value = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	ref JsonTree tree,
+	out int
+) {
 	pos = json_ws_end(s, pos, len)
 	var int i = pos
 	if i >= len {
@@ -255,14 +283,20 @@ func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree, out 
 		return json_parse_string(s, ref pos, len, ref tree)
 	}
 	if code == 116 || code == 102 || code == 110 {
-		return json_parse_literal(s, ref pos, len, ref tree)
+		return json_parse_literal(s, ref pos, len, code, ref tree)
 	}
 	return json_parse_number(s, ref pos, len, ref tree)
 }
 
 // A loop, not recursion: one frame for the whole array however long it is.
 // Each element links to the next (a fresh node's `next` is already -1).
-func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree, out int) {
+func json_parse_elements = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	ref JsonTree tree,
+	out int
+) {
 	var first = -1
 	var prev = -1
 	while true {
@@ -294,7 +328,13 @@ func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree, o
 }
 
 // A loop like json_parse_elements: each key links to the next.
-func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree, out int) {
+func json_parse_pairs = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	ref JsonTree tree,
+	out int
+) {
 	var first = -1
 	var prev = -1
 	while true {
@@ -450,8 +490,8 @@ func json_ser_value = (ref JsonTree tree, int n, ref StringBuilder sb) {
 // truncated to the new length, its storage retained — the pool reuse that makes a
 // decode cycle allocation-free) and re-fill struct fields in place.
 pub func json_decode_into<T> = (string text, ref T target) {
-	var int pos = 0
-	var int skipped = 0
+	var pos = 0
+	var skipped = 0
 	json_decode_object_into(text, ref pos, text.length, ref target, ref skipped)
 	// One that broke a constraint with another field (`high >= low`) may fit
 	// now that the other has its new value.
@@ -488,7 +528,13 @@ pub func json_encode<T> = (ref T value, out string) {
 // `field.set` (an owned value assigned through a `ref` parameter LEAKS —
 // see FOLLOWUP); struct and container fields recurse by `ref`. Reached
 // with plain-struct T only.
-func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target, ref int skipped) {
+func json_decode_object_into<T> = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	ref T target,
+	ref int skipped
+) {
 	// `p` is the cursor between values: a local, written back to `pos`
 	// only where a reader takes over and on the way out.
 	var p = json_ws_end(s, pos, len)
@@ -523,20 +569,23 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 		if p < len {
 			p += 1
 		}
-		p = json_ws_end(s, p, len) + 1
+		p = json_ws_end(s, p, len)
+		if p < len {
+			p += 1
+		}
 		p = json_ws_end(s, p, len)
 		pos = p
 		// The value's first byte says what kind it is. One the field can't
 		// hold (`null`, a number for a string) is skipped like an unknown
 		// key's, and the field keeps what it had.
 		const kind = json_code_at(s, p, len)
-		var bool matched = false
+		var matched = false
 		#for field of META.info(T).fields {
-			var bool skip_field = false
+			var skip_field = false
 			if field.has_attr("skip") {
 				skip_field = true
 			}
-			var bool hit = false
+			var hit = false
 			if field.has_attr("rename") {
 				hit = json_key_eq(s, key_start, key_end, field.attr("rename"))
 			} else {
@@ -676,7 +725,14 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target,
 // parameter leaks, so fresh elements still decode into a LOCAL.
 //
 // `C` is the container (a `List` or a `StableList`) and `E` its element.
-func json_decode_items_into<C> = (string s, ref int pos, int len, ref C list, ref int skipped, type E) {
+
+func json_decode_list_into<E> = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	ref List<E> list,
+	ref int skipped
+) {
 	// `p` is the cursor between elements: a local, written back to `pos`
 	// only where a reader takes over and on the way out. Numbers and bools
 	// never leave it — they are scanned and parsed by value.
@@ -689,18 +745,22 @@ func json_decode_items_into<C> = (string s, ref int pos, int len, ref C list, re
 		return
 	}
 	p += 1
-	var int idx = 0
+	var idx = 0
 	while true {
 		p = json_ws_end(s, p, len)
 		if p >= len {
 			pos = p
-			list.truncate(idx)
+			if idx < list.length {
+				list.truncate(idx)
+			}
 			return
 		}
 		var int c = s.at(p) as int
 		if c == 93 {
 			pos = p + 1
-			list.truncate(idx)
+			if idx < list.length {
+				list.truncate(idx)
+			}
 			return
 		}
 		if c == 44 {
@@ -779,29 +839,24 @@ func json_decode_items_into<C> = (string s, ref int pos, int len, ref C list, re
 			}
 		}
 		if META.is_array(E) {
-			// The element is held in a struct whose one field is the array.
-			#for field of META.info(E).fields {
-				if c == 91 {
-					const blank = E([])
-					pos = p
-					const value = json_decode_array(s, ref pos, len, field.get(blank), ref skipped)
-					p = pos
-					if idx < list.length {
-						list.set(idx, E(mv value))
-					} else {
-						list.push(E(mv value))
-					}
+			const E blank = []
+			pos = p
+			if c == 91 {
+				const value = json_decode_array(s, ref pos, len, blank, ref skipped)
+				if idx < list.length {
+					list.set(idx, mv value)
 				} else {
-					pos = p
-					json_skip_value(s, ref pos, len)
-					p = pos
-					if idx < list.length {
-						list.set(idx, E([]))
-					} else {
-						list.push(E([]))
-					}
+					list.push(mv value)
+				}
+			} else {
+				json_skip_value(s, ref pos, len)
+				if idx < list.length {
+					list.set(idx, mv blank)
+				} else {
+					list.push(mv blank)
 				}
 			}
+			p = pos
 		}
 		if !META.is_named_type(E) && !META.is_array(E) {
 			if idx < list.length {
@@ -906,7 +961,9 @@ func json_decode_items_into<C> = (string s, ref int pos, int len, ref C list, re
 		// consumes nothing, and the loop would read it forever: drop the
 		// element and stop decoding.
 		if p == elem_start {
-			list.truncate(idx)
+			if idx < list.length {
+				list.truncate(idx)
+			}
 			pos = len
 			return
 		}
@@ -914,31 +971,282 @@ func json_decode_items_into<C> = (string s, ref int pos, int len, ref C list, re
 	}
 }
 
-func json_decode_list_into<E> = (string s, ref int pos, int len, ref List<E> list, ref int skipped) {
-	json_decode_items_into(s, ref pos, len, ref list, ref skipped, E)
-}
-
-func json_decode_stable_into<E> = (string s, ref int pos, int len, ref StableList<E> list, ref int skipped) {
-	json_decode_items_into(s, ref pos, len, ref list, ref skipped, E)
+func json_decode_stable_into<E> = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	ref StableList<E> list,
+	ref int skipped
+) {
+	// `p` is the cursor between elements: a local, written back to `pos`
+	// only where a reader takes over and on the way out. Numbers and bools
+	// never leave it — they are scanned and parsed by value.
+	var p = json_ws_end(s, pos, len)
+	pos = p
+	if p >= len {
+		return
+	}
+	if (s.at(p) as int) != 91 {
+		return
+	}
+	p += 1
+	var idx = 0
+	while true {
+		p = json_ws_end(s, p, len)
+		if p >= len {
+			pos = p
+			if idx < list.length {
+				list.truncate(idx)
+			}
+			return
+		}
+		var int c = s.at(p) as int
+		if c == 93 {
+			pos = p + 1
+			if idx < list.length {
+				list.truncate(idx)
+			}
+			return
+		}
+		if c == 44 {
+			p += 1
+			continue
+		}
+		const elem_start = p
+		if META.is_named_type(E) {
+			// The element is held in a struct whose one field has the type's
+			// constraint. A value that breaks it is left out of the list.
+			#for field of META.info(E).fields {
+				if field.type.name == "string" {
+					pos = p
+					const value = json_read_string_value(s, ref pos, len)
+					p = pos
+					if field.accepts(list, value) {
+						if idx < list.length {
+							list.set(idx, E(mv value))
+						} else {
+							list.push(E(mv value))
+						}
+					} else {
+						if p != elem_start {
+							continue
+						}
+					}
+				}
+				if field.type.name == "int" {
+					var end = p
+					const value = json_int_at(s, p, len, ref end)
+					p = end
+					if field.accepts(list, value) {
+						if idx < list.length {
+							list.set(idx, E(value))
+						} else {
+							list.push(E(value))
+						}
+					} else {
+						if p != elem_start {
+							continue
+						}
+					}
+				}
+				if field.type.name == "float" {
+					var end = p
+					const value = json_float_at(s, p, len, ref end)
+					p = end
+					if field.accepts(list, value) {
+						if idx < list.length {
+							list.set(idx, E(value))
+						} else {
+							list.push(E(value))
+						}
+					} else {
+						if p != elem_start {
+							continue
+						}
+					}
+				}
+				if field.type.name == "bool" {
+					var end = p
+					const value = json_bool_at(s, p, len, ref end)
+					p = end
+					if field.accepts(list, value) {
+						if idx < list.length {
+							list.set(idx, E(value))
+						} else {
+							list.push(E(value))
+						}
+					} else {
+						if p != elem_start {
+							continue
+						}
+					}
+				}
+			}
+		}
+		if META.is_array(E) {
+			const E blank = []
+			pos = p
+			if c == 91 {
+				const value = json_decode_array(s, ref pos, len, blank, ref skipped)
+				if idx < list.length {
+					list.set(idx, mv value)
+				} else {
+					list.push(mv value)
+				}
+			} else {
+				json_skip_value(s, ref pos, len)
+				if idx < list.length {
+					list.set(idx, mv blank)
+				} else {
+					list.push(mv blank)
+				}
+			}
+			p = pos
+		}
+		if !META.is_named_type(E) && !META.is_array(E) {
+			if idx < list.length {
+				// REFILL the slot at idx — the comptime dispatch folds to one
+				// arm per specialization, exactly like the fresh arms below.
+				if META.name(E) == "string" {
+					pos = p
+					list.set(idx, json_read_string_value(s, ref pos, len))
+					p = pos
+				}
+				if META.name(E) == "int" {
+					var end = p
+					list.set(idx, json_int_at(s, p, len, ref end))
+					p = end
+				}
+				if META.name(E) == "float" {
+					var end = p
+					list.set(idx, json_float_at(s, p, len, ref end))
+					p = end
+				}
+				if META.name(E) == "bool" {
+					var end = p
+					list.set(idx, json_bool_at(s, p, len, ref end))
+					p = end
+				}
+				if META.generic_name(E) == "List" {
+					ref elem = list.at(idx)
+					pos = p
+					json_decode_list_into(s, ref pos, len, ref elem, ref skipped)
+					p = pos
+				}
+				if META.is_container(E) && META.generic_name(E) != "List" {
+					ref elem = list.at(idx)
+					pos = p
+					json_decode_stable_into(s, ref pos, len, ref elem, ref skipped)
+					p = pos
+				}
+				if META.is_struct(E) {
+					ref elem = list.at(idx)
+					pos = p
+					json_decode_object_into(s, ref pos, len, ref elem, ref skipped)
+					p = pos
+				}
+			} else {
+				var item = E()
+				if META.name(E) == "string" {
+					pos = p
+					item = json_read_string_value(s, ref pos, len)
+					p = pos
+				}
+				if META.name(E) == "int" {
+					var end = p
+					item = json_int_at(s, p, len, ref end)
+					p = end
+				}
+				if META.name(E) == "float" {
+					var end = p
+					item = json_float_at(s, p, len, ref end)
+					p = end
+				}
+				if META.name(E) == "bool" {
+					var end = p
+					item = json_bool_at(s, p, len, ref end)
+					p = end
+				}
+				if META.generic_name(E) == "List" {
+					pos = p
+					json_decode_list_into(s, ref pos, len, ref item, ref skipped)
+					p = pos
+				}
+				if META.is_container(E) && META.generic_name(E) != "List" {
+					pos = p
+					json_decode_stable_into(s, ref pos, len, ref item, ref skipped)
+					p = pos
+				}
+				if META.is_struct(E) {
+					pos = p
+					json_decode_object_into(s, ref pos, len, ref item, ref skipped)
+					p = pos
+				}
+				if META.is_struct(E) {
+					list.push(mv item)
+				}
+				if META.is_container(E) {
+					list.push(mv item)
+				}
+				if META.name(E) == "string" {
+					list.push(mv item)
+				}
+				if META.name(E) == "int" {
+					list.push(item)
+				}
+				if META.name(E) == "float" {
+					list.push(item)
+				}
+				if META.name(E) == "bool" {
+					list.push(item)
+				}
+			}
+		}
+		// An element its reader can't read (`[1 x]`, `[0x10]`, `[tru]`)
+		// consumes nothing, and the loop would read it forever: drop the
+		// element and stop decoding.
+		if p == elem_start {
+			if idx < list.length {
+				list.truncate(idx)
+			}
+			pos = len
+			return
+		}
+		idx += 1
+	}
 }
 
 // A JSON array as a new array. An array can't grow, so the elements are read into
 // a list first. `old` is only there to say what `E` is.
-func json_decode_array<E> = (string s, ref int pos, int len, Array<E> old, ref int skipped, out Array<E>) {
+func json_decode_array<E> = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	Array<E> old,
+	ref int skipped,
+	out Array<E>
+) {
 	var items = List<E>()
 	json_decode_list_into(s, ref pos, len, ref items, ref skipped)
 	return items.to_array()
 }
 
 // `json_decode_array` for an array of arrays.
-func json_decode_rows<E> = (string s, ref int pos, int len, Array<Array<E>> old, ref int skipped, out Array<Array<E>>) {
+func json_decode_rows<E> = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	Array<Array<E>> old,
+	ref int skipped,
+	out Array<Array<E>>
+) {
 	var rows = List<Array<E>>()
 	json_decode_list_into(s, ref pos, len, ref rows, ref skipped)
 	return rows.to_array()
 }
 
 // The byte at `at`, or 0 past the end.
-func json_code_at = (string s, int at, int len, out int) {
+func json_code_at = (string s, int at: at >= 0 && at <= len, int len: len <= s.length, out int) {
 	if at < len {
 		return s.at(at) as int
 	}
@@ -954,7 +1262,12 @@ func json_starts_number = (int code, out bool) {
 // The index of the quote that closes the key whose first inner byte is at
 // `start` (`len` when it never closes). Escapes are kept raw: comparisons
 // against plain names are exact for unescaped keys.
-func json_key_end = (string s, int start, int len, out int) {
+func json_key_end = (
+	string s,
+	int start: start >= 0 && start <= len,
+	int len: len <= s.length,
+	out int: out >= start && out <= len
+) {
 	var i = start
 	while i < len {
 		const code = s.at(i) as int
@@ -973,7 +1286,13 @@ func json_key_end = (string s, int start, int len, out int) {
 	return i
 }
 
-func json_key_eq = (string s, int start, int end, string expected, out bool) {
+func json_key_eq = (
+	string s,
+	int start: start >= 0 && start <= end,
+	int end: end <= s.length,
+	string expected,
+	out bool
+) {
 	if end - start != expected.length {
 		return false
 	}
@@ -986,7 +1305,12 @@ func json_key_eq = (string s, int start, int end, string expected, out bool) {
 	return true
 }
 
-func json_read_quoted = (string s, ref int pos, int len, out string) {
+func json_read_quoted = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	out string
+) {
 	var int i = pos
 	var sb = StringBuilder()
 	sb.append_char('"')
@@ -1007,13 +1331,18 @@ func json_read_quoted = (string s, ref int pos, int len, out string) {
 			break
 		}
 	}
-	pos = i
+	pos = if i < len -> i else -> len
 	return sb.to_string()
 }
 
 // The string at `pos`. Any other kind of value (a list element that isn't a
 // string) is skipped and reads as "".
-func json_read_string_value = (string s, ref int pos, int len, out string) {
+func json_read_string_value = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	out string
+) {
 	if json_code_at(s, pos, len) != 34 {
 		json_skip_value(s, ref pos, len)
 		return ""
@@ -1046,8 +1375,8 @@ func json_read_string_value = (string s, ref int pos, int len, out string) {
 // `serialize`'s per-character escape, appended straight into `sb`.
 func json_append_quoted = (ref StringBuilder sb, string value) {
 	var int len = value.length
-	var int i = 0
-	var bool plain = true
+	var i = 0
+	var plain = true
 	while i < len; i += 1 {
 		var int code = value.at(i) as int
 		if code == 34 || code == 92 || code < 32 {
@@ -1071,7 +1400,12 @@ func json_append_quoted = (ref StringBuilder sb, string value) {
 
 // The end of the number starting at `pos`: its sign, digits, fraction and
 // exponent characters, so the cursor never stops in the middle of one.
-func json_number_end = (string s, int pos, int len, out int) {
+func json_number_end = (
+	string s,
+	int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	out int: out >= pos && out <= len
+) {
 	var int i = pos
 	var more = true
 	while more {
@@ -1100,7 +1434,12 @@ func json_number_end = (string s, int pos, int len, out int) {
 // An integer field: a plain integer clamps to the int range instead of
 // wrapping, and a number with a fraction or exponent (`1.5`, `2e3`) is read
 // as a float and truncated.
-func json_read_int = (string s, ref int pos, int len, out int) {
+func json_read_int = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	out int
+) {
 	var end = pos
 	const value = json_int_at(s, pos, len, ref end)
 	pos = end
@@ -1108,7 +1447,13 @@ func json_read_int = (string s, ref int pos, int len, out int) {
 }
 
 // The int at `start`, with `end` set just past its text.
-func json_int_at = (string s, int start, int len, ref int end, out int) {
+func json_int_at = (
+	string s,
+	int start: start >= 0 && start <= len,
+	int len: len <= s.length,
+	ref int end: end >= start && end <= len,
+	out int
+) {
 	const stop = json_number_end(s, start, len)
 	var i = start
 	var negative = false
@@ -1116,7 +1461,7 @@ func json_int_at = (string s, int start, int len, ref int end, out int) {
 		negative = true
 		i += 1
 	}
-	var int value = 0
+	var value = 0
 	var overflow = false
 	while i < stop; i += 1 {
 		const code = s.at(i) as int
@@ -1152,7 +1497,12 @@ func json_int_at = (string s, int start, int len, ref int end, out int) {
 
 // A float field: the number's text is parsed whole by `float.parse_at`, so
 // `0.3` is the nearest double and exponents (`2e3`, `1.5E-7`) are honored.
-func json_read_float = (string s, ref int pos, int len, out float) {
+func json_read_float = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	out float
+) {
 	var end = pos
 	const value = json_float_at(s, pos, len, ref end)
 	pos = end
@@ -1160,48 +1510,61 @@ func json_read_float = (string s, ref int pos, int len, out float) {
 }
 
 // The float at `start`, with `end` set just past its text.
-func json_float_at = (string s, int start, int len, ref int end, out float) {
-	#if META.arch != "js" {
-		var stop = start
-		const value = float.parse_at(s, start, len, ref stop)
-		if stop != start {
-			end = stop
-			// Number characters left behind (`1.5.7`, `2e`) still belong to
-			// this token, as they do on the path below.
-			if end < len {
-				const code = s.at(end) as int
-				if code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
-					end = json_number_end(s, end, len)
-				}
+func json_float_at = (
+	string s,
+	int start: start >= 0 && start <= len,
+	int len: len <= s.length,
+	ref int end: end >= start && end <= len,
+	out float
+) {
+	var stop = start
+	const value = float.parse_at(s, start, len, ref stop)
+	if stop != start {
+		end = stop
+		// Number characters left behind (`1.5.7`, `2e`) still belong to
+		// this token, as they do on the path below.
+		if end < len {
+			const code = s.at(end) as int
+			if code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
+				end = json_number_end(s, end, len)
 			}
-			return value
 		}
+		return value
 	}
 	end = json_number_end(s, start, len)
 	return json_float_span(s, start, end, len)
 }
 
 // The float whose text is `s[start..end)`.
-func json_float_span = (string s, int start, int end, int len, out float) {
+func json_float_span = (
+	string s,
+	int start: start >= 0 && start <= len,
+	int end: end >= start && end <= len,
+	int len: len <= s.length,
+	out float
+) {
 	// A byte follows the number inside `s` (the usual case: ',' ']' '}'),
 	// and it is not a number character, so `strtod` stops there: parse in
 	// place, with no copy. A number that ends the text is copied out, since
 	// nothing in `s` terminates it.
-	#if META.arch != "js" {
-		if end < len {
-			return json_strtod_at(s, start)
-		}
+	if end < len {
+		return json_strtod_at(s, start)
 	}
 	return float.parse(s.substring(start, end))
 }
 
 // `strtod` at byte `at` of `s`. The caller guarantees a non-number byte
 // follows the number within `s`.
-unsafe func json_strtod_at = (string s, int at, out float) {
+unsafe func json_strtod_at = (string s, int at: at >= 0 && at <= s.length, out float) {
 	return NumberOs.strtod((s as ptr char) as uint64 + at as uint64, 0)
 }
 
-func json_read_bool = (string s, ref int pos, int len, out bool) {
+func json_read_bool = (
+	string s,
+	ref int pos: pos >= 0 && pos <= len,
+	int len: len <= s.length,
+	out bool
+) {
 	var end = pos
 	const value = json_bool_at(s, pos, len, ref end)
 	pos = end
@@ -1210,10 +1573,16 @@ func json_read_bool = (string s, ref int pos, int len, out bool) {
 
 // The bool at `start`, with `end` set just past its text (left at `start`
 // when there is no room for a `false`).
-func json_bool_at = (string s, int start, int len, ref int end, out bool) {
+func json_bool_at = (
+	string s,
+	int start: start >= 0 && start <= len,
+	int len: len <= s.length,
+	ref int end: end >= start && end <= len,
+	out bool
+) {
 	if start < len {
 		if (s.at(start) as int) == 116 {
-			end = start + 4
+			end = if start < len - 4 -> start + 4 else -> len
 			return true
 		}
 	}
@@ -1225,7 +1594,7 @@ func json_bool_at = (string s, int start, int len, ref int end, out bool) {
 
 // Skip one JSON value (unknown keys): strings to the closing quote,
 // objects/arrays by depth, everything else to a delimiter.
-func json_skip_value = (string s, ref int pos, int len) {
+func json_skip_value = (string s, ref int pos: pos >= 0 && pos <= len, int len: len <= s.length) {
 	pos = json_ws_end(s, pos, len)
 	var int i = pos
 	if i >= len {
@@ -1245,11 +1614,11 @@ func json_skip_value = (string s, ref int pos, int len) {
 				break
 			}
 		}
-		pos = i
+		pos = if i < len -> i else -> len
 		return
 	}
 	if code == 91 || code == 123 {
-		var int depth = 0
+		var depth = 0
 		var in_string = false
 		while i < len; i += 1 {
 			var int c = s.at(i) as int
@@ -1279,7 +1648,7 @@ func json_skip_value = (string s, ref int pos, int len) {
 				}
 			}
 		}
-		pos = i
+		pos = if i < len -> i else -> len
 		return
 	}
 	while i < len; i += 1 {
@@ -1334,11 +1703,8 @@ func json_encode_element<T> = (T value, ref StringBuilder sb) {
 			json_encode_element(field.get(value), ref sb)
 		}
 	}
-	// (An array in a list is held in a struct's one field.)
 	if META.is_array(T) {
-		#for field of META.info(T).fields {
-			json_encode_array(field.get(value), ref sb)
-		}
+		json_encode_array(value, ref sb)
 	}
 }
 
@@ -1359,17 +1725,8 @@ func json_append_float = (ref StringBuilder sb, float v) {
 }
 
 func json_encode_list<E> = (List<E> list, ref StringBuilder sb) {
-	json_encode_items(list, ref sb, E)
-}
-
-func json_encode_stable<E> = (StableList<E> list, ref StringBuilder sb) {
-	json_encode_items(list, ref sb, E)
-}
-
-// `C` is the container (a `List` or a `StableList`) and `E` its element.
-func json_encode_items<C> = (C list, ref StringBuilder sb, type E) {
 	sb.append_char('[')
-	var int i = 0
+	var i = 0
 	while i < list.length; i += 1 {
 		if i > 0 {
 			sb.append_char(',')
@@ -1389,6 +1746,31 @@ func json_encode_items<C> = (C list, ref StringBuilder sb, type E) {
 	}
 	sb.append_char(']')
 }
+
+func json_encode_stable<E> = (StableList<E> list, ref StringBuilder sb) {
+	sb.append_char('[')
+	var i = 0
+	while i < list.length; i += 1 {
+		if i > 0 {
+			sb.append_char(',')
+		}
+		// The element BORROW (`ref` binds the slot — no per-element deep
+		// copy, no scope-exit destroy). The owning load (`var elem =
+		// list.at(i)`) deep-copied every element and freed the copy at
+		// the loop-body scope: for container elements that copy
+		// materialized a full 256-slot chunk per element (Buffer has no
+		// length, so `copy` clones `cap` slots). The borrow is read-only
+		// — encode never mutates the source list — so the aliasing is
+		// sound and the walk is zero-copy (strings included: the slot
+		// store convention landed, so a `ref string` element borrow is
+		// spelled like any other).
+		ref elem = list.at(i)
+		json_encode_element(elem, ref sb)
+	}
+	sb.append_char(']')
+}
+
+// `C` is the container (a `List` or a `StableList`) and `E` its element.
 
 func json_encode_array<E> = (Array<E> items, ref StringBuilder sb) {
 	sb.append_char('[')
@@ -1419,9 +1801,9 @@ func json_encode_rows<E> = (Array<Array<E>> rows, ref StringBuilder sb) {
 
 func json_encode_into<T> = (T value, ref StringBuilder sb) {
 	sb.append_char('{')
-	var bool first = true
+	var first = true
 	#for field of META.info(T).fields {
-		var bool skip_field = false
+		var skip_field = false
 		if field.has_attr("skip") {
 			skip_field = true
 		}
@@ -1461,8 +1843,8 @@ func json_encode_into<T> = (T value, ref StringBuilder sb) {
 // run lands as one bulk append, anything needing escapes goes per character.
 func json_append_quoted_view = (ref StringBuilder sb, view string value) {
 	var int len = value.length
-	var int i = 0
-	var bool plain = true
+	var i = 0
+	var plain = true
 	while i < len; i += 1 {
 		var int code = value.at(i) as int
 		if code == 34 || code == 92 || code < 32 {
@@ -1513,10 +1895,10 @@ func json_append_escaped = (ref StringBuilder sb, char c) {
 			sb.append_string("\x5cf")
 		}
 		case _ {
-		sb.append_string("\x5cu00")
-		sb.append_char(json_hex_digit(code >> 4))
-		sb.append_char(json_hex_digit(code & 15))
-	}
+			sb.append_string("\x5cu00")
+			sb.append_char(json_hex_digit(code >> 4))
+			sb.append_char(json_hex_digit(code & 15))
+		}
 	}
 }
 
@@ -1528,7 +1910,7 @@ func json_hex_digit = (int n, out char) {
 }
 
 // The value of the hex digit at `s[i]`, or -1.
-func json_hex_value = (string s, int i, out int) {
+func json_hex_value = (string s, int i: i >= 0 && i < s.length, out int) {
 	var int c = s.at(i) as int
 	switch {
 		case c >= 48 && c <= 57 {
@@ -1545,10 +1927,7 @@ func json_hex_value = (string s, int i, out int) {
 }
 
 // The code unit of the four hex digits at `s[i..i+4]`, or -1.
-func json_hex4 = (string s, int i, int len, out int) {
-	if i + 4 > len {
-		return -1
-	}
+func json_hex4 = (string s, int i: i >= 0 && i <= s.length - 4, out int) {
 	var value = 0
 	var k = 0
 	while k < 4; k += 1 {
@@ -1565,7 +1944,10 @@ func json_hex4 = (string s, int i, int len, out int) {
 // `sb`, and return the index after it. `\uXXXX` is UTF-8 encoded, a
 // surrogate pair combining into one code point; a lone surrogate becomes
 // U+FFFD. An unknown or malformed escape appends its letter verbatim.
-func json_decode_escape = (string s, int i, int len, ref StringBuilder sb, out int) {
+func json_decode_escape = (
+	string s,
+	int i: i >= 0 && i < len, int len: len <= s.length, ref StringBuilder sb, out int: out > i && out <= len
+) {
 	var char e = s.at(i)
 	var int ec = e as int
 	switch {
@@ -1585,7 +1967,11 @@ func json_decode_escape = (string s, int i, int len, ref StringBuilder sb, out i
 			sb.append_char(12 as char)
 		}
 		case ec == 117 {
-			var int unit = json_hex4(s, i + 1, len)
+			if i + 5 > len {
+				sb.append_char(e)
+				return i + 1
+			}
+			const unit = json_hex4(s, i + 1)
 			if unit < 0 {
 				sb.append_char(e)
 				return i + 1
@@ -1594,8 +1980,8 @@ func json_decode_escape = (string s, int i, int len, ref StringBuilder sb, out i
 			var code = unit
 			if unit >= 0xD800 && unit <= 0xDBFF {
 				code = 0xFFFD
-				if next + 1 < len && (s.at(next) as int) == 92 && (s.at(next + 1) as int) == 117 {
-					var int low = json_hex4(s, next + 2, len)
+				if next + 6 <= len && (s.at(next) as int) == 92 && (s.at(next + 1) as int) == 117 {
+					const low = json_hex4(s, next + 2)
 					if low >= 0xDC00 && low <= 0xDFFF {
 						code = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
 						next = next + 6
@@ -1609,8 +1995,8 @@ func json_decode_escape = (string s, int i, int len, ref StringBuilder sb, out i
 			return next
 		}
 		case _ {
-		sb.append_char(e)
-	}
+			sb.append_char(e)
+		}
 	}
 	return i + 1
 }
@@ -1618,16 +2004,6 @@ func json_decode_escape = (string s, int i, int len, ref StringBuilder sb, out i
 // Append `code` (a valid code point) to `sb` as UTF-8 — on the JS target,
 // whose strings are UTF-16, as its code units.
 func json_append_utf8 = (ref StringBuilder sb, int code) {
-	#if META.arch == "js" {
-		if code < 0x10000 {
-			sb.append_char(code as char)
-			return
-		}
-		var int v = code - 0x10000
-		sb.append_char((0xD800 + (v >> 10)) as char)
-		sb.append_char((0xDC00 + (v & 0x3FF)) as char)
-		return
-	}
 	switch {
 		case code < 0x80 {
 			sb.append_char(code as char)
@@ -1642,10 +2018,10 @@ func json_append_utf8 = (ref StringBuilder sb, int code) {
 			sb.append_char((0x80 | (code & 0x3F)) as char)
 		}
 		case _ {
-		sb.append_char((0xF0 | (code >> 18)) as char)
-		sb.append_char((0x80 | ((code >> 12) & 0x3F)) as char)
-		sb.append_char((0x80 | ((code >> 6) & 0x3F)) as char)
-		sb.append_char((0x80 | (code & 0x3F)) as char)
-	}
+			sb.append_char((0xF0 | (code >> 18)) as char)
+			sb.append_char((0x80 | ((code >> 12) & 0x3F)) as char)
+			sb.append_char((0x80 | ((code >> 6) & 0x3F)) as char)
+			sb.append_char((0x80 | (code & 0x3F)) as char)
+		}
 	}
 }

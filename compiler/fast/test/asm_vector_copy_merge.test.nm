@@ -44,5 +44,5 @@ pub func test_integer_lane_loops_keep_a_temporary_they_read_twice = (ref Tester 
 	}
 	t.expect_output("5,5 4,4 3,3 2,2 1,1 0,0 31,31 38,38 45,45 
 		"-27,27 -12,12 3,-3 -14,-18 -31,-33 -24,-48 -33,-63 -74,-78 -51,-93 
-	"")
+		"")
 }

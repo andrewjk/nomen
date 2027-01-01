@@ -28,7 +28,7 @@ pub mv struct Tree<T>: Enumerable<T>, SlotBorrowable<T> {
 	/**
 	 * The number of nodes.
 	 **/
-	readonly int count: count >= 0 = 0
+	readonly int count: count >= 0 && count <= values.cap && count <= lefts.cap && count <= rights.cap && count <= parents.cap = 0
 
 	/**
 	 * Store `value` as a new node with no parent or children; its index is the node count
@@ -45,7 +45,7 @@ pub mv struct Tree<T>: Enumerable<T>, SlotBorrowable<T> {
 		// that OWNS resources into the fresh slot; anything else (scalars,
 		// strings, non-owning structs) takes the copying store.
 		if T_TAKES_OWNERSHIP {
-			self.values.store_take(idx, value)
+			self.values.store_take(idx, mv value)
 		} else {
 			self.values.store(idx, value)
 		}

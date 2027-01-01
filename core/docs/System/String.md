@@ -21,7 +21,6 @@ receiver unchanged.
 - `func at_or_null = (self, int index, out char?)` — The byte at `index`, or `null` when `index` is out of range.
 - `func slice = (self, int start: start >= 0 && start <= self.length, int end: end >= start && end <= self.length, out view string)` — A borrowed view of the bytes in `[start, end)`, without copying. The view may not outlive the string and is invalidated if the string is reassigned; call `.to_string()` on it for an owned copy. Use `substring` when the bounds might be out of range.
 - `func set = (ref self, int index: index >= 0 && index < self.length, char value)` — Overwrite the byte at `index` with `value`. The index must be provably within `[0, length)`.
-- `func #op_eq = (self, string other, out bool)` — `a == b`: whether the two strings hold exactly the same bytes.
 - `func #op_cmp = (self, string other, out int)` — `a < b` (and `<=`, `>`, `>=`): byte-wise lexicographic order — negative, zero or positive. A string that is a prefix of the other sorts first.
 - `func #op_add = (self, string other, out string)` — `a + b`: a new string holding `a` followed by `b`.
 - `func #op_mul = (self, int count, out string)` — `s * count`: a new string holding `count` copies of `s` back to back. A count below 1 gives `""`, like `repeat`.

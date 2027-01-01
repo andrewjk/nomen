@@ -168,7 +168,13 @@ pub mv struct Process {
 	 * Start the child with each stdio stream set to 0 inherit, 1 pipe or 2 /dev/null
 	 * (internal).
 	 **/
-	internal func start = (self, int in_mode, int out_mode, int err_mode, out ChildProcess ! ProcessError) {
+	internal func start = (
+		self,
+		int in_mode,
+		int out_mode,
+		int err_mode,
+		out ChildProcess ! ProcessError
+	) {
 		const argv = self.packed_argv()
 		var envc = -1
 		const envp = self.packed_env(ref envc)

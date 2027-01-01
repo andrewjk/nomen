@@ -133,11 +133,11 @@ pub func test_of_a_pack_or_an_array_literal = (ref Tester tester) {
 		case _ -> 2
 	}
 	Console.write_line("\{total(k, match n {
-	case 3 -> 30
-	case _ -> 0
+		case 3 -> 30
+		case _ -> 0
 	})}")
-	more(n)
-	Console.write_line(names(Named("p"), if n > 2 -> Named("q\{n}") else -> Named("r")))
+more(n)
+Console.write_line(names(Named("p"), if n > 2 -> Named("q\{n}") else -> Named("r")))
 	tester.expect_output("1
 		"42
 		"a,b3,t3,

@@ -1,7 +1,7 @@
 #!/bin/bash
 # web.sh [TO]: the compiler for a page, in build/web: itself as WebAssembly, the library in one file, and the worker that uses them.
 cd "$(dirname "$0")/../build" || exit 1; ulimit -s 65520; to=${1:-web}; mkdir -p "$to"
-./nomenf target ../src/main.nm --js --no-debug -o "$to/compiler.mjs" > "$to/log" 2>&1 || { grep -A4 Error "$to/log"; exit 1; }
+./nomenf own ../src/main.nm --js --no-debug -o "$to/compiler.mjs" > "$to/log" 2>&1 || { grep -A4 Error "$to/log"; exit 1; }
 rm "$to/log"; cp ../web/*.mjs "$to/"
 node -e '
 const fs = require("fs"), all = {};

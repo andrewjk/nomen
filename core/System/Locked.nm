@@ -30,9 +30,9 @@ pub mv struct Locked<T> {
 	pub func #init = (ref self, mv T value) {
 		self.cell.alloc(1)
 		if T_TAKES_OWNERSHIP {
-			self.cell.store_take(0, value)
+			self.cell.store_take(0, mv value)
 		} else {
-			self.cell.store(0, value)
+			self.cell.store(0, mv value)
 		}
 	}
 

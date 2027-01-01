@@ -173,7 +173,7 @@ pub func test_stable_list_truncate_end_to_end = (ref Tester tester) {
 		"256 256 97920
 		"0 0 0
 		"10 55
-	"")
+		"")
 }
 
 pub func test_stable_list_truncate_map_destroy_at_widths_end_to_end = (ref Tester t) {

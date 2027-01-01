@@ -96,5 +96,5 @@ pub func test_stable_list_frees_slabs_kept_past_its_length = (ref Tester tester)
 		"nameds 300 45940
 		"ps 512 131840
 		"full 300
-	"")
+		"")
 }

@@ -75,6 +75,6 @@ func program = () {
 pub func test_uses_in_loops_matches_ref_arguments_and_beside_locals_of_the = (ref Tester t) {
 	t.expect_output("w1 w2 2w1 n13 3 true true set xy kk7
 		"03 q1 q2 2q1 n13 zz9 3 false false none kk7
-	"mn")
-program()
+		"mn")
+	program()
 }

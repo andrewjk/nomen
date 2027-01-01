@@ -37,140 +37,23 @@ pub mv struct Popover: Control {
 	 * A popover belonging to `window`. Size it, then `show` it next to a control.
 	 **/
 	pub func #init = (self, Window window) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id pop = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSPopover"), sel_registerName("alloc")),
-					sel_registerName("init"));
-				id vc = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSViewController"), sel_registerName("alloc")),
-					sel_registerName("init"));
-				id content = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 120));
-				((void(*)(id, SEL, id))objc_msgSend)(vc, sel_registerName("setView:"), content);
-				((void(*)(id, SEL, id))objc_msgSend)(pop, sel_registerName("setContentViewController:"), vc);
-				((void(*)(id, SEL, double, double))objc_msgSend)(
-					pop, sel_registerName("setContentSize:"), 200.0, 120.0);
-				// The window argument satisfies the Control-constructor shape; the
-				// popover presents relative to an anchor view, not into the window.
-				(void)window->handle;
-				self.handle = (uint64_t)pop;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id pop = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSPopover"), sel_registerName("alloc")),
-					sel_registerName("init"));
-				id vc = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSViewController"), sel_registerName("alloc")),
-					sel_registerName("init"));
-				id content = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 120));
-				((void(*)(id, SEL, id))objc_msgSend)(vc, sel_registerName("setView:"), content);
-				((void(*)(id, SEL, id))objc_msgSend)(pop, sel_registerName("setContentViewController:"), vc);
-				((void(*)(id, SEL, double, double))objc_msgSend)(
-					pop, sel_registerName("setContentSize:"), 200.0, 120.0);
-				// The window argument satisfies the Control-constructor shape; the
-				// popover presents relative to an anchor view, not into the window.
-				(void)window->handle;
-				self->handle = (uint64_t)pop;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS — UIPopoverPresentationController needs a source view +
-				 * presenting controller (see GUI_PLAN Tier 1 #21; defer). */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS — UIPopoverPresentationController needs a source view +
-				 * presenting controller (see GUI_PLAN Tier 1 #21; defer). */
-			}
-		}
+		fast_gui_Popover_init(asm_address(self), asm_address(window))
 	}
 
 	/**
 	 * Set the size of the popover's content area, in points.
 	 **/
 	pub func set_content_size = (self, int width, int height) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, double, double))objc_msgSend)(
-					(id)self->handle, sel_registerName("setContentSize:"),
-					(double)width, (double)height);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, double, double))objc_msgSend)(
-					(id)self->handle, sel_registerName("setContentSize:"),
-					(double)width, (double)height);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Popover_set_content_size(asm_address(self), width, height)
 	}
 
 	/**
 	 * The size of the content area.
 	 **/
 	pub func content_size = (self, out PopSize) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				CGSize sz = ((CGSize(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("contentSize"));
-				struct PopSize r;
-				r.width = (int)sz.width;
-				r.height = (int)sz.height;
-				return r;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				CGSize sz = ((CGSize(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("contentSize"));
-				struct PopSize r;
-				r.width = (int)sz.width;
-				r.height = (int)sz.height;
-				return r;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				{
-					struct PopSize r;
-					r.width = 0;
-					r.height = 0;
-					return r;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				{
-					struct PopSize r;
-					r.width = 0;
-					r.height = 0;
-					return r;
-				}
-			}
-		}
+		const to = fast_malloc(64)
+		fast_gui_Popover_content_size(asm_address(self), to)
+		return fast_gui_take<PopSize>(to)
 	}
 
 	/**
@@ -178,94 +61,21 @@ pub mv struct Popover: Control {
 	 * popover closes when the user clicks elsewhere.
 	 **/
 	pub func show = (self, uint64 anchor) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id view = (id)anchor;
-				CGRect bounds = ((CGRect(*)(id, SEL))objc_msgSend)(view, sel_registerName("bounds"));
-				((void(*)(id, SEL, CGRect, id, long long))objc_msgSend)(
-					(id)self->handle, sel_registerName("showRelativeToRect:ofView:preferredEdge:"),
-					bounds, view, 3); // NSRectEdgeMaxY = 3 (anchor above)
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id view = (id)anchor;
-				CGRect bounds = ((CGRect(*)(id, SEL))objc_msgSend)(view, sel_registerName("bounds"));
-				((void(*)(id, SEL, CGRect, id, long long))objc_msgSend)(
-					(id)self->handle, sel_registerName("showRelativeToRect:ofView:preferredEdge:"),
-					bounds, view, 3); // NSRectEdgeMaxY = 3 (anchor above)
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Popover_show(asm_address(self), anchor)
 	}
 
 	/**
 	 * Close the popover.
 	 **/
 	pub func dismiss = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("close"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("close"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Popover_dismiss(asm_address(self))
 	}
 
 	/**
 	 * Whether the popover is on screen.
 	 **/
 	pub func is_shown = (self, out bool) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				BOOL shown = ((BOOL(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("isShown"));
-				return shown ? 1 : 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				BOOL shown = ((BOOL(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("isShown"));
-				return shown ? 1 : 0;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
+		return fast_gui_Popover_is_shown(asm_address(self)) != 0
 	}
 
 	/**
@@ -295,33 +105,6 @@ pub mv struct Popover: Control {
 	}
 
 	func #destroy = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("close"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("close"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Popover_destroy(asm_address(self))
 	}
 }

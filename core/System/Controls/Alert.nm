@@ -27,40 +27,12 @@ pub mv struct Alert: Control {
 	// The `#handle` hook synthesizes `NameHandle` — a copyable, non-owning
 	// twin (same public bare-self methods, no destroy) so closures can
 	// capture this control without moving it. See GUI.md, "Handles".
-	#handle = () { }
 
 	/**
 	 * A new alert dialog. Give it a title, message and buttons, then `run` it.
 	 **/
 	pub func #init = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id alert = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSAlert"), sel_registerName("alloc")),
-					sel_registerName("init"));
-				self.handle = (uint64_t)alert;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id alert = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSAlert"), sel_registerName("alloc")),
-					sel_registerName("init"));
-				self->handle = (uint64_t)alert;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS — UIAlertController needs a presenting view controller
-				 * (see GUI_PLAN Tier 1 #19; defer the iOS block). */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS — UIAlertController needs a presenting view controller
-				 * (see GUI_PLAN Tier 1 #19; defer the iOS block). */
-			}
-		}
+		fast_gui_Alert_init(asm_address(self))
 	}
 
 	/**
@@ -68,140 +40,32 @@ pub mv struct Alert: Control {
 	 **/
 	// The alert's headline (bold first line).
 	pub func set_title = (self, string title) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setMessageText:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setMessageText:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Alert_set_title(asm_address(self), title, title.length)
 	}
 
 	/**
 	 * The alert's title.
 	 **/
 	pub func title = (self, out string) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id str = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("messageText"));
-				if (!str) return (nomen_string){ strdup(""), 0 };
-				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
-					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id str = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("messageText"));
-				if (!str) return (nomen_string){ strdup(""), 0 };
-				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
-					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return (nomen_string){ strdup(""), 0 };
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return (nomen_string){ strdup(""), 0 };
-			}
-		}
+		const to = fast_malloc(64)
+		fast_gui_Alert_title(asm_address(self), to)
+		return fast_take_text(to)
 	}
 
 	/**
 	 * Set the explanatory text shown under the title.
 	 **/
 	pub func set_message = (self, string message) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setInformativeText:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), message.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setInformativeText:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), message.ptr));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Alert_set_message(asm_address(self), message, message.length)
 	}
 
 	/**
 	 * The explanatory text.
 	 **/
 	pub func message = (self, out string) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id str = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("informativeText"));
-				if (!str) return (nomen_string){ strdup(""), 0 };
-				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
-					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id str = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("informativeText"));
-				if (!str) return (nomen_string){ strdup(""), 0 };
-				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
-					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return (nomen_string){ strdup(""), 0 };
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return (nomen_string){ strdup(""), 0 };
-			}
-		}
+		const to = fast_malloc(64)
+		fast_gui_Alert_message(asm_address(self), to)
+		return fast_take_text(to)
 	}
 
 	/**
@@ -213,64 +77,14 @@ pub mv struct Alert: Control {
 	// NSAlert carries one default button ("OK") — the first
 	// `add_button` REPLACES it, so the count stays what the app adds.
 	pub func add_button = (self, string title) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("addButtonWithTitle:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("addButtonWithTitle:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Alert_add_button(asm_address(self), title, title.length)
 	}
 
 	/**
 	 * The number of buttons.
 	 **/
 	pub func button_count = (self, out int) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id buttons = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("buttons"));
-				return (int)((long long(*)(id, SEL))objc_msgSend)(buttons, sel_registerName("count"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id buttons = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("buttons"));
-				return (int)((long long(*)(id, SEL))objc_msgSend)(buttons, sel_registerName("count"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
+		return fast_gui_Alert_button_count(asm_address(self))
 	}
 
 	/**
@@ -282,32 +96,7 @@ pub mv struct Alert: Control {
 	// call it from the event thread when the manual loop can afford to
 	// pause (NSAlert pumps its own events, so the UI stays live).
 	pub func run = (self, out int) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				long long code = ((long long(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("runModal"));
-				return (int)(code - 1000); // NSModalResponseOK = 1000 + button index
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				long long code = ((long long(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("runModal"));
-				return (int)(code - 1000); // NSModalResponseOK = 1000 + button index
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
+		return fast_gui_Alert_run(asm_address(self))
 	}
 
 	/**
@@ -339,31 +128,57 @@ pub mv struct Alert: Control {
 	}
 
 	func #destroy = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Alert_destroy(asm_address(self))
+	}
+}
+
+/** Refers to a Alert, and can be copied. **/
+pub struct AlertHandle {
+	internal var uint64 handle = 0
+
+	pub func #init = (self, Alert from) {
+		self.handle = from.handle
+	}
+
+	pub func set_title = (self, string title) {
+		fast_gui_Alert_set_title(asm_address(self), title, title.length)
+	}
+
+	pub func title = (self, out string) {
+		const to = fast_malloc(64)
+		fast_gui_Alert_title(asm_address(self), to)
+		return fast_take_text(to)
+	}
+
+	pub func set_message = (self, string message) {
+		fast_gui_Alert_set_message(asm_address(self), message, message.length)
+	}
+
+	pub func message = (self, out string) {
+		const to = fast_malloc(64)
+		fast_gui_Alert_message(asm_address(self), to)
+		return fast_take_text(to)
+	}
+
+	pub func add_button = (self, string title) {
+		fast_gui_Alert_add_button(asm_address(self), title, title.length)
+	}
+
+	pub func button_count = (self, out int) {
+		return fast_gui_Alert_button_count(asm_address(self))
+	}
+
+	pub func run = (self, out int) {
+		return fast_gui_Alert_run(asm_address(self))
+	}
+
+	pub func intrinsic_size = (self, out Size) {
+		var s = Size()
+		return s
+	}
+
+	pub func measure = (self, BoxConstraints constraints, out Size) {
+		var s = Size()
+		return s
 	}
 }

@@ -965,7 +965,7 @@ pub func test_process = (ref Tester t) {
 		"missing: not found on PATH
 		"sleeper: running=true
 		"sleeper: stopped with exit code 137
-	"")
+		"")
 }
 
 pub func test_terminal = (ref Tester t) {

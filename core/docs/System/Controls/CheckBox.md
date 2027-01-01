@@ -20,8 +20,18 @@ Read its state with `is_checked`, or respond to changes with `on_click`.
 - `func intrinsic_size = (self, out Size)` — The control's natural size given unlimited space (`Control` conformance).
 - `func measure = (self, BoxConstraints constraints, out Size)` — The size the control wants, within `constraints` (`Control` conformance).
 
-## `mv struct CheckBox: Control`
+## `struct CheckBoxHandle`
 
-A checkbox with a title
+Refers to a CheckBox, and can be copied.
 
-Read its state with `is_checked`, or respond to changes with `on_click`.
+**Members:**
+
+- `func #init = (self, CheckBox from)`
+- `func set_title = (self, string title)`
+- `func set_checked = (self, bool checked)`
+- `func is_checked = (self, out bool)`
+- `func set_hidden = (self, bool hidden)`
+- `func was_clicked = (self, out bool)`
+- `func take_click = (self, out bool)`
+- `func intrinsic_size = (self, out Size)`
+- `func measure = (self, BoxConstraints constraints, out Size)`

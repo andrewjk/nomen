@@ -92,7 +92,7 @@ pub func test_numeric_arguments_render_exactly_both_backends_audit_on = (ref Tes
 		"pct 100% of 42
 		"struct field 5
 		"high n 42 1.5 n -7 -2.25 n 5
-	"")
+		"")
 }
 
 pub func test_the_call_site_passes_numerics_raw_no_per_argument_to_string = (ref Tester t) {
@@ -143,7 +143,7 @@ pub func test_the_call_site_passes_numerics_raw_no_per_argument_to_string = (ref
 		"pct 100% of 42
 		"struct field 5
 		"high n 42 1.5 n -7 -2.25 n 5
-	"")
+		"")
 }
 
 pub func test_all_string_interpolations_keep_the_unsuffixed_helper = (ref Tester t) {

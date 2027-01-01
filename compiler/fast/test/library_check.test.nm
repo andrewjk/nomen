@@ -61,7 +61,6 @@ pub func test_the_whole_system_library_checks_for_js = (ref Tester t) {
 		"	var int Env = 0
 		"	var int Format = 0
 		"	var int Graph = 0
-		"	var int HandleBuffer = 0
 		"	var int Indexable = 0
 		"	var int Init = 0
 		"	var int Instant = 0

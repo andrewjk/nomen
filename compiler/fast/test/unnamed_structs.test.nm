@@ -131,7 +131,7 @@ pub func test_methods_chains_and_arms = (ref Tester t) {
 		"c0
 		"3
 		"true e
-	"")
+		"")
 }
 
 pub func test_elements_of_a_list_of_nullables = (ref Tester t) {

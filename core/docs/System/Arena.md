@@ -7,8 +7,8 @@ reused slot distinguishable from the one this handle was issued for.
 
 **Members:**
 
-- `var int index = -1` — The slot index (-1 for a null handle).
-- `var int generation = -1` — The slot generation this handle was issued for.
+- `var index = -1` — The slot index (-1 for a null handle).
+- `var generation = -1` — The slot generation this handle was issued for.
 - `func is_null = (self, out bool)` — Whether this is a null handle (one that was never issued by an arena).
 
 ## `mv struct Arena<T>`
@@ -18,7 +18,7 @@ copyable `ArenaRef<T>` handles.
 
 **Members:**
 
-- `readonly free_count = 0` — The number of freed slots available for reuse.
+- `readonly int free_count: free_count >= 0 = 0` — The number of freed slots available for reuse.
 - `readonly int count: count >= 0 = 0` — The number of slots ever allocated (live or freed).
 - `func #init = (ref self { free_indices, generations, values })` — A fresh arena with no slots.
 - `func alloc = (ref self { generations, values }, mv T value, out ArenaRef<T>)` — Store `value` in a slot (reusing a freed slot when one is available) and return a handle to it.

@@ -280,9 +280,9 @@ internal mv struct Deflater {
 		}
 		for i of 0..self.distance_uses.length {
 			size += self.distance_uses.at(i) * (distances.at_or_panic(i) + INFLATE_DISTANCE_BITS.at_or(
-				i,
-				0,
-			))
+					i,
+					0,
+				))
 		}
 		return size
 	}
@@ -372,9 +372,9 @@ func deflate_filled = (int count, int value, mv out List<int>) {
 
 func deflate_hash = (string data, int i, out int) {
 	const three = (data.char_code_at_or(
-		i,
-		0,
-	) << 16) | (data.char_code_at_or(i + 1, 0) << 8) | data.char_code_at_or(i + 2, 0)
+			i,
+			0,
+		) << 16) | (data.char_code_at_or(i + 1, 0) << 8) | data.char_code_at_or(i + 2, 0)
 	return ((three * 40503) >> 7) & (DEFLATE_HASH_SIZE - 1)
 }
 

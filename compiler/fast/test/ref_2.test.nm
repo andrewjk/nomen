@@ -195,7 +195,7 @@ pub func test_branch_store_transfers_too_allmark_repro_d = (ref Tester t) {
 	main()
 	t.expect_output("D short a=x (expected x)
 		"D long a=[hello] (expected [hello])
-	"")
+		"")
 }
 
 pub func test_switch_case_store_transfers = (ref Tester t) {

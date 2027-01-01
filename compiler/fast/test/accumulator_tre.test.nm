@@ -218,130 +218,130 @@ pub func test_accumulator_tre_results_and_call_order_match_the_recursion = (ref 
 		"usum 5050
 		"flag 30
 		"fsum 5.0
-	"")
-func fib = (int n, out int) {
-	if n < 2 {
+		"")
+	func fib = (int n, out int) {
+		if n < 2 {
+			return n
+		}
+		return fib(n - 1) + fib(n - 2)
+	}
+
+	func trib = (int n, out int) {
+		if n < 3 {
+			return 1
+		}
+		return trib(n - 1) + trib(n - 2) + trib(n - 3)
+	}
+
+	func sum_to = (int n, out int) {
+		if n == 0 {
+			return 0
+		}
+		return n + sum_to(n - 1)
+	}
+
+	func count_down = (int n, out int) {
+		if n <= 0 {
+			return 0
+		}
+		return count_down(n - 1) + 1
+	}
+
+	// wraps past 2^63
+	func fact = (int n, out int) {
+		if n <= 1 {
+			return 1
+		}
+		return n * fact(n - 1)
+	}
+
+	func note = (int n, out int) {
+		Console.write("\{n} ")
 		return n
 	}
-	return fib(n - 1) + fib(n - 2)
-}
 
-func trib = (int n, out int) {
-	if n < 3 {
-		return 1
+	// every call prints on entry: the order must be the recursion's
+	func trace = (int n, out int) {
+		const t = note(n)
+		if t < 2 {
+			return t
+		}
+		return trace(n - 1) + trace(n - 2)
 	}
-	return trib(n - 1) + trib(n - 2) + trib(n - 3)
-}
 
-func sum_to = (int n, out int) {
-	if n == 0 {
-		return 0
+	func left_note = (int n, out int) {
+		if n <= 0 {
+			return 0
+		}
+		return note(n) + left_note(n - 1)
 	}
-	return n + sum_to(n - 1)
-}
 
-func count_down = (int n, out int) {
-	if n <= 0 {
-		return 0
+	// arguments read each other's parameters
+	func pairs = (int a, int b, int n, out int) {
+		if n == 0 {
+			return a
+		}
+		return a + pairs(b, a + b, n - 1)
 	}
-	return count_down(n - 1) + 1
-}
 
-// wraps past 2^63
-func fact = (int n, out int) {
-	if n <= 1 {
-		return 1
+	// a non-associative return, a plain tail call and an accumulating return
+	func mixed = (int n, out int) {
+		if n < 2 {
+			return n
+		}
+		if n % 3 == 0 {
+			return mixed(n - 1) - mixed(n - 2)
+		}
+		if n % 5 == 0 {
+			return mixed(n - 3)
+		}
+		return mixed(n - 1) + mixed(n - 2)
 	}
-	return n * fact(n - 1)
-}
 
-func note = (int n, out int) {
-	Console.write("\{n} ")
-	return n
-}
+	func xors = (int n, out int) {
+		if n == 0 {
+			return 7
+		}
+		return (n * 31) ^ xors(n - 1)
+	}
 
-// every call prints on entry: the order must be the recursion's
-func trace = (int n, out int) {
-	const t = note(n)
-	if t < 2 {
-		return t
+	func usum = (uint n, out uint) {
+		if n == 0 {
+			return 0
+		}
+		return n + usum(n - 1)
 	}
-	return trace(n - 1) + trace(n - 2)
-}
 
-func left_note = (int n, out int) {
-	if n <= 0 {
-		return 0
+	func flag_sum = (int n, bool odd, out int) {
+		if n == 0 {
+			return 0
+		}
+		if odd {
+			return n + flag_sum(n - 1, false)
+		}
+		return flag_sum(n - 1, true)
 	}
-	return note(n) + left_note(n - 1)
-}
 
-// arguments read each other's parameters
-func pairs = (int a, int b, int n, out int) {
-	if n == 0 {
-		return a
+	func fsum = (float x, int n, out float) {
+		if n == 0 {
+			return 0.0
+		}
+		return x + fsum(x, n - 1)
 	}
-	return a + pairs(b, a + b, n - 1)
-}
 
-// a non-associative return, a plain tail call and an accumulating return
-func mixed = (int n, out int) {
-	if n < 2 {
-		return n
-	}
-	if n % 3 == 0 {
-		return mixed(n - 1) - mixed(n - 2)
-	}
-	if n % 5 == 0 {
-		return mixed(n - 3)
-	}
-	return mixed(n - 1) + mixed(n - 2)
-}
-
-func xors = (int n, out int) {
-	if n == 0 {
-		return 7
-	}
-	return (n * 31) ^ xors(n - 1)
-}
-
-func usum = (uint n, out uint) {
-	if n == 0 {
-		return 0
-	}
-	return n + usum(n - 1)
-}
-
-func flag_sum = (int n, bool odd, out int) {
-	if n == 0 {
-		return 0
-	}
-	if odd {
-		return n + flag_sum(n - 1, false)
-	}
-	return flag_sum(n - 1, true)
-}
-
-func fsum = (float x, int n, out float) {
-	if n == 0 {
-		return 0.0
-	}
-	return x + fsum(x, n - 1)
-}
-
-Console.write_line("fib \{fib(25)}")
-Console.write_line("trib \{trib(20)}")
-Console.write_line("sum \{sum_to(1000)}")
-Console.write_line("count \{count_down(500)}")
-Console.write_line("fact \{fact(25)}")
-const tr = trace(5)
-Console.write_line("trace \{tr}")
-const ln = left_note(4)
-Console.write_line("left \{ln}")
-Console.write_line("pairs \{pairs(0, 1, 30)}")
-Console.write_line("mixed \{mixed(20)}")
-Console.write_line("xors \{xors(100)}")
-Console.write_line("usum \{usum(100)}")
-Console.write_line("flag \{flag_sum(10, true)}")
-Console.write_line("fsum \{fsum(0.5, 10)}")
+	Console.write_line("fib \{fib(25)}")
+	Console.write_line("trib \{trib(20)}")
+	Console.write_line("sum \{sum_to(1000)}")
+	Console.write_line("count \{count_down(500)}")
+	Console.write_line("fact \{fact(25)}")
+	const tr = trace(5)
+	Console.write_line("trace \{tr}")
+	const ln = left_note(4)
+	Console.write_line("left \{ln}")
+	Console.write_line("pairs \{pairs(0, 1, 30)}")
+	Console.write_line("mixed \{mixed(20)}")
+	Console.write_line("xors \{xors(100)}")
+	Console.write_line("usum \{usum(100)}")
+	Console.write_line("flag \{flag_sum(10, true)}")
+	Console.write_line("fsum \{fsum(0.5, 10)}")
 }

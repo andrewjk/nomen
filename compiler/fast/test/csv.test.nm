@@ -74,5 +74,5 @@ pub func test_quotes_line_endings_separators_errors_and_back_to_text = (ref Test
 		"([a][ü]) 1 true
 		",a b,\"c,d\",\"e\"\"f\",\"g
 		"h\"
-	"")
+		"")
 }

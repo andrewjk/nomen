@@ -51,30 +51,43 @@ internal struct ProcessOs {
 	foreign func opendir = (string path, out uint64)
 	foreign func fflush = (uint64 stream, out int)
 	foreign func closedir = (uint64 dir, out int)
-	foreign func posix_spawnp = (uint64 pid, uint64 file, uint64 actions, uint64 attrs, uint64 argv, uint64 envp, out int)
+	foreign func posix_spawnp = (
+		uint64 pid,
+		uint64 file,
+		uint64 actions,
+		uint64 attrs,
+		uint64 argv,
+		uint64 envp,
+		out int
+	)
 	foreign func posix_spawn_file_actions_init = (uint64 actions, out int)
 	foreign func posix_spawn_file_actions_destroy = (uint64 actions, out int)
 	foreign func posix_spawn_file_actions_adddup2 = (uint64 actions, int fd, int target, out int)
 	foreign func posix_spawn_file_actions_addclose = (uint64 actions, int fd, out int)
-	foreign func posix_spawn_file_actions_addopen = (uint64 actions, int fd, string path, int flags, int mode, out int)
+	foreign func posix_spawn_file_actions_addopen = (
+		uint64 actions,
+		int fd,
+		string path,
+		int flags,
+		int mode,
+		out int
+	)
 	foreign func posix_spawnattr_init = (uint64 attrs, out int)
 	foreign func posix_spawnattr_destroy = (uint64 attrs, out int)
 	// The aarch64 bodies build over libc what the C arms do with the platform's
 	// headers; the C arms' own spellings are beside them.
-	#if META.arch == "aarch64" {
-		foreign func openpty = (
-			uint64 master,
-			uint64 slave,
-			uint64 name,
-			uint64 termp,
-			uint64 winp,
-			out int
-		)
-		foreign func posix_spawnattr_setsigdefault = (uint64 attrs, uint64 set, out int)
-		foreign func posix_spawnattr_setsigmask = (uint64 attrs, uint64 set, out int)
-		foreign func posix_spawnattr_setflags = (uint64 attrs, int flags, out int)
-	}
-	#if META.arch == "aarch64" && META.platform == "linux" {
+	foreign func openpty = (
+		uint64 master,
+		uint64 slave,
+		uint64 name,
+		uint64 termp,
+		uint64 winp,
+		out int
+	)
+	foreign func posix_spawnattr_setsigdefault = (uint64 attrs, uint64 set, out int)
+	foreign func posix_spawnattr_setsigmask = (uint64 attrs, uint64 set, out int)
+	foreign func posix_spawnattr_setflags = (uint64 attrs, int flags, out int)
+	#if META.platform == "linux" {
 		foreign func __errno_location = (out uint64)
 		foreign func pipe2 = (uint64 fds, int flags, out int)
 		foreign func epoll_create1 = (int flags, out int)
@@ -84,9 +97,17 @@ internal struct ProcessOs {
 		foreign func ioctl = (int fd, uint64 request, uint64 argument, out int)
 		foreign func syscall = (int number, int first, int second, out int)
 	}
-	#if META.arch == "aarch64" && META.platform != "linux" {
+	#if META.platform != "linux" {
 		foreign func kqueue = (out int)
-		foreign func kevent = (int kq, uint64 changes, int nchanges, uint64 events, int nevents, uint64 timeout, out int)
+		foreign func kevent = (
+			int kq,
+			uint64 changes,
+			int nchanges,
+			uint64 events,
+			int nevents,
+			uint64 timeout,
+			out int
+		)
 
 		/**
 		 * A kqueue watching `a` and `b` for reading and `pid` for exit (each -1 to skip),
@@ -169,19 +190,7 @@ internal struct ProcessOs {
 	 * the netpoller, blocks a plain thread. 1 when ready, 0 when the task was cancelled.
 	 **/
 	func io_wait = (int fd, int want_write, out int) {
-		#if META.arch == "c" {
-			#raw {
-				return __nomen_io_wait((int)fd, (int)want_write);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl ___nomen_io_wait
-				sxtw x0, w0
-				b .return_ProcessOs_io_wait
-			}
-		}
-		return 1
+		return fast_io_wait(fd, want_write)
 	}
 
 	/**
@@ -189,27 +198,11 @@ internal struct ProcessOs {
 	 * EAGAIN instead of blocking and the wait can park.
 	 **/
 	func set_nonblocking = (int fd) {
-		#if META.arch == "c" {
-			#raw {
-				fcntl((int)fd, F_SETFL, fcntl((int)fd, F_GETFL, 0) | O_NONBLOCK);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
+		#if META.platform == "linux" {
 			// F_SETFL, O_NONBLOCK: a fresh pipe end has no other status flags to keep.
 			var _ = ProcessOs.fcntl(fd, 4, 2048)
-		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			#raw {
-				// fcntl(fd, F_SETFL, O_NONBLOCK): a fresh pipe end has no other status
-				// flags to keep. Apple's arm64 ABI passes the variadic third argument on
-				// the stack.
-				sub sp, sp, #16
-				mov x9, #4
-				str x9, [sp]
-				mov w1, #4
-				bl _fcntl
-				add sp, sp, #16
-			}
+		} else {
+			const _ = fast_fcntl(fd, 4, 4)
 		}
 	}
 
@@ -218,33 +211,7 @@ internal struct ProcessOs {
 	 * on both at once: a kqueue (an epoll set on Linux) the caller closes. -1 on failure.
 	 **/
 	func readable_set = (int a, int b, out int) {
-		#if META.arch == "c" {
-			#raw {
-				#ifdef __APPLE__
-				int q = kqueue();
-				if (q < 0) return -1;
-				struct kevent ch[2];
-				int n = 0;
-				if (a >= 0) { EV_SET(&ch[n], (int)a, EVFILT_READ, EV_ADD, 0, 0, NULL); n++; }
-				if (b >= 0) { EV_SET(&ch[n], (int)b, EVFILT_READ, EV_ADD, 0, 0, NULL); n++; }
-				if (kevent(q, ch, n, NULL, 0, NULL) < 0) { close(q); return -1; }
-				return q;
-				#else
-				int q = epoll_create1(EPOLL_CLOEXEC);
-				if (q < 0) return -1;
-				int fds[2] = { (int)a, (int)b };
-				for (int i = 0; i < 2; i++) {
-					if (fds[i] < 0) continue;
-					struct epoll_event ev;
-					ev.events = EPOLLIN;
-					ev.data.fd = fds[i];
-					if (epoll_ctl(q, EPOLL_CTL_ADD, fds[i], &ev) < 0) { close(q); return -1; }
-				}
-				return q;
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
+		#if META.platform == "linux" {
 			// EPOLL_CLOEXEC.
 			const q = ProcessOs.cint(ProcessOs.epoll_create1(524288))
 			if q < 0 {
@@ -275,7 +242,7 @@ internal struct ProcessOs {
 			}
 			return q
 		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
+		#if META.platform != "linux" {
 			return ProcessOs.kqueue_watch(a, b, -1)
 		}
 		return -1
@@ -287,28 +254,11 @@ internal struct ProcessOs {
 	 * or the platform can't watch it (Linux before 5.3).
 	 **/
 	func exit_watch = (int pid, out int) {
-		#if META.arch == "c" {
-			#raw {
-				#ifdef __APPLE__
-				int q = kqueue();
-				if (q < 0) return -1;
-				struct kevent ch;
-				EV_SET(&ch, (int)pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
-				if (kevent(q, &ch, 1, NULL, 0, NULL) < 0) { close(q); return -1; }
-				return q;
-				#else
-				#ifndef SYS_pidfd_open
-				#define SYS_pidfd_open 434
-				#endif
-				return (int)syscall(SYS_pidfd_open, (int)pid, 0);
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
+		#if META.platform == "linux" {
 			// pidfd_open.
 			return ProcessOs.cint(ProcessOs.syscall(434, pid, 0))
 		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
+		#if META.platform != "linux" {
 			return ProcessOs.kqueue_watch(-1, -1, pid)
 		}
 		return -1
@@ -348,84 +298,20 @@ internal struct ProcessOs {
 	 * The calling thread's errno.
 	 **/
 	func errno = (out int) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <dirent.h>
-				#include <errno.h>
-				#include <fcntl.h>
-				#include <poll.h>
-				#include <signal.h>
-				#include <spawn.h>
-				#include <sys/ioctl.h>
-				#include <sys/wait.h>
-				#include <termios.h>
-				#ifdef __APPLE__
-				#include <sys/event.h>
-				#else
-				#include <sys/epoll.h>
-				#include <sys/syscall.h>
-				#include <unistd.h>
-				#endif
-				#ifdef __linux__
-				// glibc only declares these under _GNU_SOURCE / _XOPEN_SOURCE.
-				extern int pipe2(int *, int);
-				extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *, const char *);
-				extern int posix_openpt(int);
-				extern int grantpt(int);
-				extern int unlockpt(int);
-				extern char *ptsname(int);
-				#ifndef POSIX_SPAWN_SETSID
-				#define POSIX_SPAWN_SETSID 0x80
-				#endif
-				#endif
-			}
-		}
-		#if META.arch == "c" {
-			#raw {
-				return errno;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
+		#if META.platform == "linux" {
 			unsafe {
 				return (ProcessOs.__errno_location() as ptr int32)[0] as int
 			}
+		} else {
+			return fast_errno()
 		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			#raw {
-				bl ___error
-				ldrsw x0, [x0]
-				b .return_ProcessOs_errno
-			}
-		}
-		return 0
 	}
 
 	/**
 	 * The parent's environment block (`char**`).
 	 **/
 	func environ_block = (out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				extern char **environ;
-				return (unsigned long long)environ;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
-			#raw {
-				adrp x0, _environ@GOTPAGE
-				ldr x0, [x0, _environ@GOTPAGEOFF]
-				ldr x0, [x0]
-				b .return_ProcessOs_environ_block
-			}
-		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			#raw {
-				bl __NSGetEnviron
-				ldr x0, [x0]
-				b .return_ProcessOs_environ_block
-			}
-		}
-		return 0
+		return fast_environ()
 	}
 
 	/**
@@ -433,22 +319,10 @@ internal struct ProcessOs {
 	 * descriptor the file actions don't name. Nothing to do elsewhere.
 	 **/
 	func inherit_fd = (uint64 actions, int fd) {
-		#if META.arch == "c" {
-			#raw {
-				#ifdef __APPLE__
-				posix_spawn_file_actions_addinherit_np((posix_spawn_file_actions_t *)(size_t)actions, (int)fd);
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			#raw {
-				bl _posix_spawn_file_actions_addinherit_np
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
-			#raw {
-				// Nothing to do.
-			}
+		#if META.platform == "linux" {
+
+		} else {
+			const _ = fast_inherit(actions, fd as int32)
 		}
 	}
 
@@ -456,22 +330,7 @@ internal struct ProcessOs {
 	 * Have the child start in `path` (a NUL-terminated copy).
 	 **/
 	func add_chdir = (uint64 actions, string path) {
-		#if META.arch == "c" {
-			#raw {
-				// The _np spelling works on every macOS since 10.15 and glibc 2.29;
-				// macOS 26 deprecates it for the newer POSIX name.
-				#pragma GCC diagnostic push
-				#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-				posix_spawn_file_actions_addchdir_np((posix_spawn_file_actions_t *)(size_t)actions, path.ptr);
-				#pragma GCC diagnostic pop
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// actions = x0, path = (x1 ptr, x2 len).
-				bl _posix_spawn_file_actions_addchdir_np
-			}
-		}
+		const _ = fast_chdir(actions, path)
 	}
 
 	/**
@@ -480,20 +339,10 @@ internal struct ProcessOs {
 	 * close-on-exec pipes (`open_pipe`).
 	 **/
 	func close_other_fds = (uint64 attrs) {
-		#if META.arch == "c" {
-			#raw {
-				#ifdef __APPLE__
-				posix_spawnattr_setflags((posix_spawnattr_t *)(size_t)attrs, POSIX_SPAWN_CLOEXEC_DEFAULT);
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			var _ = ProcessOs.posix_spawnattr_setflags(attrs, 16384)
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
-			#raw {
-				// Nothing to do.
-			}
+		#if META.platform == "linux" {
+
+		} else {
+			const _ = fast_setflags(attrs, 16384)
 		}
 	}
 
@@ -538,7 +387,13 @@ internal struct ProcessOs {
 				if fd == 0 {
 					flags = 0
 				}
-				var _ = ProcessOs.posix_spawn_file_actions_addopen(actions, fd, "/dev/null", flags, 0)
+				var _ = ProcessOs.posix_spawn_file_actions_addopen(
+					actions,
+					fd,
+					"/dev/null",
+					flags,
+					0,
+				)
 			}
 			case _ {
 				ProcessOs.inherit_fd(actions, fd)
@@ -551,25 +406,13 @@ internal struct ProcessOs {
 	 * are close-on-exec, so no other child inherits them. 0 or the errno.
 	 **/
 	func open_pipe = (uint64 fds, int slot, out int) {
-		#if META.arch == "c" {
-			#raw {
-				int *p = (int *)(size_t)fds + slot;
-				#ifdef __linux__
-				int rc = pipe2(p, O_CLOEXEC);
-				#else
-				// macOS: POSIX_SPAWN_CLOEXEC_DEFAULT keeps pipes out of other children.
-				int rc = pipe(p);
-				#endif
-				return rc == 0 ? 0 : errno;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
+		#if META.platform == "linux" {
 			// O_CLOEXEC.
 			if ProcessOs.cint(ProcessOs.pipe2(fds + (slot * 4) as uint64, 524288)) != 0 {
 				return ProcessOs.errno()
 			}
 		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
+		#if META.platform != "linux" {
 			// macOS: POSIX_SPAWN_CLOEXEC_DEFAULT keeps pipes out of other children.
 			if ProcessOs.cint(ProcessOs.pipe(fds + (slot * 4) as uint64)) != 0 {
 				return ProcessOs.errno()
@@ -657,7 +500,14 @@ internal struct ProcessOs {
 				}
 				const pid_slot = calloc(1, 8)
 				const file = (args as ptr uint64)[0]
-				rc = ProcessOs.cint(ProcessOs.posix_spawnp(pid_slot, file, actions, attrs, args, env))
+				rc = ProcessOs.cint(ProcessOs.posix_spawnp(
+						pid_slot,
+						file,
+						actions,
+						attrs,
+						args,
+						env,
+					))
 				if rc == 0 {
 					pid = (pid_slot as ptr int32)[0] as int
 				}
@@ -704,52 +554,24 @@ internal struct ProcessOs {
 	 * buffer) the slave's device path. 0 or the errno.
 	 **/
 	func open_pty = (uint64 fds, uint64 name, int cols, int rows, out int) {
-		#if META.arch == "c" {
-			#raw {
-				int *p = (int *)(size_t)fds;
-				char *nm = (char *)(size_t)name;
-				int m = posix_openpt(O_RDWR | O_NOCTTY);
-				if (m < 0) return errno;
-				if (grantpt(m) != 0 || unlockpt(m) != 0) { int e = errno; close(m); return e; }
-				const char *sn = ptsname(m);
-				if (!sn) { int e = errno; close(m); return e; }
-				strncpy(nm, sn, 1023);
-				nm[1023] = 0;
-				// Hold the slave open until the child has opened it itself.
-				int s = open(nm, O_RDWR | O_NOCTTY);
-				if (s < 0) { int e = errno; close(m); return e; }
-				fcntl(m, F_SETFD, FD_CLOEXEC);
-				fcntl(s, F_SETFD, FD_CLOEXEC);
-				struct winsize ws;
-				memset(&ws, 0, sizeof ws);
-				ws.ws_row = (unsigned short)rows;
-				ws.ws_col = (unsigned short)cols;
-				ioctl(m, TIOCSWINSZ, &ws);
-				p[0] = m;
-				p[1] = s;
-				return 0;
-			}
+		// struct winsize { ushort row, col, xpixel, ypixel }.
+		const ws = calloc(1, 8)
+		unsafe {
+			var ptr uint16 halves = ws as ptr uint16
+			halves[0] = rows as uint16
+			halves[1] = cols as uint16
 		}
-		#if META.arch == "aarch64" {
-			// struct winsize { ushort row, col, xpixel, ypixel }.
-			const ws = calloc(1, 8)
+		const rc = ProcessOs.cint(ProcessOs.openpty(fds, fds + 4 as uint64, name, 0, ws))
+		free(ws)
+		if rc != 0 {
+			return ProcessOs.errno()
+		}
+		#if META.platform == "linux" {
+			// No other child inherits either end: F_SETFD, FD_CLOEXEC.
 			unsafe {
-				var ptr uint16 halves = ws as ptr uint16
-				halves[0] = rows as uint16
-				halves[1] = cols as uint16
-			}
-			const rc = ProcessOs.cint(ProcessOs.openpty(fds, fds + 4 as uint64, name, 0, ws))
-			free(ws)
-			if rc != 0 {
-				return ProcessOs.errno()
-			}
-			#if META.platform == "linux" {
-				// No other child inherits either end: F_SETFD, FD_CLOEXEC.
-				unsafe {
-					var ptr int32 ends = fds as ptr int32
-					var _ = ProcessOs.fcntl(ends[0] as int, 2, 1)
-					var _ = ProcessOs.fcntl(ends[1] as int, 2, 1)
-				}
+				var ptr int32 ends = fds as ptr int32
+				var _ = ProcessOs.fcntl(ends[0] as int, 2, 1)
+				var _ = ProcessOs.fcntl(ends[1] as int, 2, 1)
 			}
 		}
 		return 0
@@ -762,47 +584,28 @@ internal struct ProcessOs {
 	 * only the descriptors the file actions name.
 	 **/
 	func pty_attrs = (uint64 attrs) {
-		#if META.arch == "c" {
-			#raw {
-				posix_spawnattr_t *a = (posix_spawnattr_t *)(size_t)attrs;
-				sigset_t all, none;
-				sigfillset(&all);
-				sigdelset(&all, SIGKILL);
-				sigdelset(&all, SIGSTOP);
-				sigemptyset(&none);
-				posix_spawnattr_setsigdefault(a, &all);
-				posix_spawnattr_setsigmask(a, &none);
-				short flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
-				#ifdef __APPLE__
-				flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
-				#endif
-				posix_spawnattr_setflags(a, flags);
+		// sigset_t is a mask with bit n - 1 for signal n: 32 bits on macOS, up to
+		// 128 bytes on Linux. Every signal but SIGKILL (9) and SIGSTOP (17, or 19 on
+		// Linux) gets its default handler, as do all but libc's own 32 and 33 on
+		// Linux; none is masked.
+		const sets = calloc(2, 128)
+		// POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK
+		// | POSIX_SPAWN_SETSIGDEF.
+		var flags = 17420
+		unsafe {
+			var ptr uint32 words = sets as ptr uint32
+			words[0] = 4294901503 as uint32
+			#if META.platform == "linux" {
+				words[0] = 2147221247 as uint32
+				words[1] = 4294967294 as uint32
+				// The same without the macOS-only CLOEXEC_DEFAULT.
+				flags = 140
 			}
 		}
-		#if META.arch == "aarch64" {
-			// sigset_t is a mask with bit n - 1 for signal n: 32 bits on macOS, up to
-			// 128 bytes on Linux. Every signal but SIGKILL (9) and SIGSTOP (17, or 19 on
-			// Linux) gets its default handler, as do all but libc's own 32 and 33 on
-			// Linux; none is masked.
-			const sets = calloc(2, 128)
-			// POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK
-			// | POSIX_SPAWN_SETSIGDEF.
-			var flags = 17420
-			unsafe {
-				var ptr uint32 words = sets as ptr uint32
-				words[0] = 4294901503 as uint32
-				#if META.platform == "linux" {
-					words[0] = 2147221247 as uint32
-					words[1] = 4294967294 as uint32
-					// The same without the macOS-only CLOEXEC_DEFAULT.
-					flags = 140
-				}
-			}
-			var _ = ProcessOs.posix_spawnattr_setsigdefault(attrs, sets)
-			var _ = ProcessOs.posix_spawnattr_setsigmask(attrs, sets + 128 as uint64)
-			free(sets)
-			var _ = ProcessOs.posix_spawnattr_setflags(attrs, flags)
-		}
+		var _ = ProcessOs.posix_spawnattr_setsigdefault(attrs, sets)
+		var _ = ProcessOs.posix_spawnattr_setsigmask(attrs, sets + 128 as uint64)
+		free(sets)
+		var _ = ProcessOs.posix_spawnattr_setflags(attrs, flags)
 	}
 
 	/**
@@ -888,13 +691,13 @@ internal struct ProcessOs {
 				const pid_slot = calloc(1, 8)
 				const file = (args as ptr uint64)[0]
 				rc = ProcessOs.cint(ProcessOs.posix_spawnp(
-					pid_slot,
-					file,
-					actions,
-					attrs,
-					args,
-					env,
-				))
+						pid_slot,
+						file,
+						actions,
+						attrs,
+						args,
+						env,
+					))
 				if rc == 0 {
 					pid = (pid_slot as ptr int32)[0] as int
 				}
@@ -927,16 +730,7 @@ internal struct ProcessOs {
 	 * which sends SIGWINCH to its foreground processes.
 	 **/
 	internal func set_winsize = (int fd, int cols, int rows) {
-		#if META.arch == "c" {
-			#raw {
-				struct winsize ws;
-				memset(&ws, 0, sizeof ws);
-				ws.ws_row = (unsigned short)rows;
-				ws.ws_col = (unsigned short)cols;
-				ioctl((int)fd, TIOCSWINSZ, &ws);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
+		#if META.platform == "linux" {
 			const ws = calloc(1, 8)
 			unsafe {
 				var ptr uint16 halves = ws as ptr uint16
@@ -946,24 +740,8 @@ internal struct ProcessOs {
 			// TIOCSWINSZ.
 			var _ = ProcessOs.ioctl(fd, 21524 as uint64, ws)
 			free(ws)
-		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			#raw {
-				// fd = x0, cols = x1, rows = x2. The struct winsize { row, col, xpixel,
-				// ypixel } sits on the stack above the variadic argument (its address),
-				// which Apple's arm64 ABI passes on the stack.
-				sub sp, sp, #32
-				and x2, x2, #0xffff
-				and x1, x1, #0xffff
-				orr x9, x2, x1, lsl #16
-				str x9, [sp, #16]
-				add x9, sp, #16
-				str x9, [sp]
-				movz x1, #0x7467
-				movk x1, #0x8008, lsl #16
-				bl _ioctl
-				add sp, sp, #32
-			}
+		} else {
+			fast_set_winsize(fd, cols, rows)
 		}
 	}
 

@@ -45,24 +45,27 @@ pub struct WeakHandle<T> : WeakReferable {
 	 * The slot generation captured at creation (internal).
 	 **/
 	internal var uint64 gen = 0
+	/**
+	 * Where the object is (internal).
+	 **/
+	internal var uint64 object = 0
+
+	/**
+	 * A handle to `object`, which something else has to own.
+	 **/
+	pub func #init = (ref self, T object) {
+		fast_weak_note(asm_address(self), (asm_address(object) as ptr uint64)[0])
+	}
 
 	/**
 	 * The object, or null when it has been destroyed. Bind the result to `T?` and check it.
 	 **/
 	// Offsets skip the leading `_vt` slot the auto-derived `to_string` (Stringable
 	// conformance) puts on every struct: id at +8, gen at +16.
-	pub func get = (self, out T) {
-		#if META.arch == "c" {
-			#raw {
-				return __nomen_weak_get(self->id, self->gen);
-			}
+	pub func get = (self, ref out T?) {
+		if fast_weak_is_live(self.id, self.gen) == 0 {
+			return null
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				ldr x1, [x0, #16]
-				ldr x0, [x0, #8]
-				bl ___nomen_weak_get
-			}
-		}
+		return slot_ref(asm_address(self.object) as ptr T, 0)
 	}
 }

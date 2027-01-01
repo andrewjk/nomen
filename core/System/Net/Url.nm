@@ -429,15 +429,8 @@ func url_encode = (string text, bool plus, mv out string) {
 				i += 1
 			}
 			case _ {
-				#if META.arch == "js" {
-					// A string here holds UTF-16, so go by whole characters.
-					const char = Utf8.decode_at(text, i)
-					url_append_utf8(ref sb, char.code_point)
-					i += char.byte_length
-				} else {
-					url_append_byte(ref sb, code)
-					i += 1
-				}
+				url_append_byte(ref sb, code)
+				i += 1
 			}
 		}
 	}
@@ -449,26 +442,6 @@ func url_append_byte = (ref StringBuilder sb, int byte) {
 	sb.append("%")
 	sb.append(digits.at_or((byte >> 4) & 15, '0'))
 	sb.append(digits.at_or(byte & 15, '0'))
-}
-
-#if META.arch == "js" {
-	func url_append_utf8 = (ref StringBuilder sb, int code) {
-		switch {
-			case code < 2048 {
-				url_append_byte(ref sb, 192 | (code >> 6))
-			}
-			case code < 65536 {
-				url_append_byte(ref sb, 224 | (code >> 12))
-				url_append_byte(ref sb, 128 | ((code >> 6) & 63))
-			}
-			case _ {
-				url_append_byte(ref sb, 240 | (code >> 18))
-				url_append_byte(ref sb, 128 | ((code >> 12) & 63))
-				url_append_byte(ref sb, 128 | ((code >> 6) & 63))
-			}
-		}
-		url_append_byte(ref sb, 128 | (code & 63))
-	}
 }
 
 // `text` with its `%XX`s read, and each `+` as a space when `plus`. A `%` without two hex
@@ -486,37 +459,7 @@ func url_decode = (string text, bool plus, mv out string) {
 		if code == 37 && high >= 0 && low >= 0 {
 			const byte = high * 16 + low
 			i += 3
-			#if META.arch == "js" {
-				switch {
-					case byte < 128 {
-						sb.append(byte as char)
-						left = 0
-					}
-					case byte < 192 {
-						if left > 0 {
-							point = (point << 6) | (byte & 63)
-							left -= 1
-							if left == 0 {
-								sb.append(Utf8.encode(point))
-							}
-						}
-					}
-					case byte < 224 {
-						point = byte & 31
-						left = 1
-					}
-					case byte < 240 {
-						point = byte & 15
-						left = 2
-					}
-					case _ {
-						point = byte & 7
-						left = 3
-					}
-				}
-			} else {
-				sb.append(byte as char)
-			}
+			sb.append(byte as char)
 		} else {
 			if plus && code == 43 {
 				sb.append(" ")

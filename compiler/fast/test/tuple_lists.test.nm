@@ -64,7 +64,7 @@ pub func test_an_element_after_a_copied_string_keeps_its_value = (ref Tester tes
 		"3 abc x abc
 		"1 bag 1 4 abc
 		"1 bag
-	"")
+		"")
 }
 
 // The generated `copy` freed the source's string on aarch64, and leaked its own.

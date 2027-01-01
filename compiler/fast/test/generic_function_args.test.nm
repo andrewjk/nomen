@@ -562,7 +562,7 @@ pub func test_a_generic_static_on_a_generic_struct_with_and_without_a = (ref Tes
 		"pair 4
 		"destroy 7
 		"destroy 4
-	"")
+		"")
 }
 
 pub func test_variadic_statics_on_a_plain_struct = (ref Tester tester) {

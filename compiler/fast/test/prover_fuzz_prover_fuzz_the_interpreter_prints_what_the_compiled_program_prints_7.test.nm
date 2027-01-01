@@ -1388,6 +1388,6 @@ pub func test_the_interpreter_prints_what_the_compiled_program_prints_7 = (ref T
 		"64
 		"7
 		"111
-	"")
-program()
+		"")
+	program()
 }

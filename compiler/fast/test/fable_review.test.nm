@@ -157,7 +157,7 @@ pub func test_27_float_to_int_casts_saturate_at_every_target_width = (ref Tester
 		"32767 -32768 65535 0
 		"127 -128 0 254
 		"18446744073709551615 0 -127 0
-	"")
+		"")
 }
 
 pub func test_5_sized_arithmetic_wraps_before_a_comparison = (ref Tester t) {
@@ -264,7 +264,7 @@ pub func test_18_interpolating_a_computed_or_nested_array = (ref Tester t) {
 	main()
 	t.expect_output("312312 312312 1.52.5 1.52.51.52.5 truefalsetruefalse abc abcabc
 		"a long string that outgrows the first bufferand another one just like it
-	"123 123 1234 abcd abcd")
+		"123 123 1234 abcd abcd")
 }
 
 pub func test_19_array_literal_inside_an_interpolation = (ref Tester t) {

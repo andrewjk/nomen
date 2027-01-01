@@ -18,9 +18,15 @@ own. Read it with `get_text`.
 - `func intrinsic_size = (self, out Size)` — The control's natural size given unlimited space (`Control` conformance).
 - `func measure = (self, BoxConstraints constraints, out Size)` — The size the control wants, within `constraints` (`Control` conformance).
 
-## `mv struct TextView: Control`
+## `struct TextViewHandle`
 
-A scrolling, multi-line text editor
+Refers to a TextView, and can be copied.
 
-Give it an explicit size when adding it to a `Container`; it has no natural size of its
-own. Read it with `get_text`.
+**Members:**
+
+- `func #init = (self, TextView from)`
+- `func set_text = (self, string text)`
+- `func set_placeholder = (self, string text)`
+- `func get_text = (self, out string)`
+- `func intrinsic_size = (self, out Size)`
+- `func measure = (self, BoxConstraints constraints, out Size)`

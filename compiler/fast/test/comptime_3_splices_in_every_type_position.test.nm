@@ -90,6 +90,6 @@ pub func test_splices_in_every_type_position = (ref Tester tester) {
 		"4 9
 		"0
 		"1 2 0 -2 44
-	"")
-program()
+		"")
+	program()
 }

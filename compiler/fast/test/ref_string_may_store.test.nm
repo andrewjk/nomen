@@ -99,7 +99,7 @@ pub func test_a_stored_string_is_freed_and_a_kept_literal_isn_t = (ref Tester te
 		"r
 		"fzzz
 		"h+
-	"")
+		"")
 }
 
 pub func test_a_method_or_function_value_that_stores_into_a_ref_string = (ref Tester tester) {
@@ -181,7 +181,7 @@ pub func test_a_method_or_function_value_that_stores_into_a_ref_string = (ref Te
 		"r
 		"alw
 		"alw
-	"")
+		"")
 }
 
 pub func test_a_ref_string_stored_more_than_once_or_in_a_loop = (ref Tester t) {

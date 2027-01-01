@@ -272,5 +272,5 @@ pub func test_moves_its_bytes_and_frees_them_once = (ref Tester t) {
 		"14 5 new 0
 		"5 none
 		"two 2 and more|one 1
-	"")
+		"")
 }

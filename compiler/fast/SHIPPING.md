@@ -83,7 +83,8 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 
 **This needs your go-ahead: it deletes the other compilers and changes what ships.**
 
-- [ ] `core/` becomes the library that `library.mjs` makes from it now
+- [x] `core/` is the library: Nomen for everything but TLS, P-256, hidden input and the controls, which are in
+      `library/native.c` and `library/controls.m`
 - [ ] `compiler/fast/src` becomes `compiler/src`, and `src/`, `cli/src`, `lsp/src` and the port go
 - [ ] `npm test` runs `nomen test`, and what is left in Vitest (grammar, extension, site)
 - [ ] `AGENTS.md`, the release scripts and the bump files

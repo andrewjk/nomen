@@ -128,12 +128,12 @@ pub mv struct FrameEvents {
 	/**
 	 * The click's x in the window's content area (-1 when there was no click).
 	 **/
-	pub var int click_x = -1
+	pub var click_x = -1
 	/**
 	 * The click's y in the window's content area, from the top (-1 when there was no
 	 * click).
 	 **/
-	pub var int click_y = -1
+	pub var click_y = -1
 	/**
 	 * The mouse button pressed this frame: 1 left, 2 right, 3 middle, 4 and up for extra
 	 * buttons, 0 for none.
@@ -161,7 +161,7 @@ pub mv struct FrameEvents {
 	 * Return 36, the arrows 123–126, and the letters a–z 0–25. Typed text arrives through
 	 * `on_input`, not here.
 	 **/
-	pub var int key_code = -1
+	pub var key_code = -1
 	/**
 	 * The modifier keys held at the key-down (the same bits as `mouse_modifiers`).
 	 **/
@@ -173,15 +173,15 @@ pub mv struct FrameEvents {
 	/**
 	 * The hardware key code of this frame's last key-up, or -1 if none.
 	 **/
-	pub var int key_up_code = -1
+	pub var key_up_code = -1
 	/**
 	 * The pointer's x, if it moved this frame (-1 if it didn't).
 	 **/
-	pub var int mouse_x = -1
+	pub var mouse_x = -1
 	/**
 	 * The pointer's y, if it moved this frame (-1 if it didn't).
 	 **/
-	pub var int mouse_y = -1
+	pub var mouse_y = -1
 	/**
 	 * Milliseconds since the previous frame (0 on the first): the animation clock.
 	 **/

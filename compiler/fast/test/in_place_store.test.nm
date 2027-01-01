@@ -421,7 +421,7 @@ pub func test_list_elements_map_values_and_for_ref_items = (ref Tester tester) {
 		"m 2
 		"y 1
 		"y 1
-	"")
+		"")
 }
 
 pub func test_a_with_binding_from_a_fresh_value_a_copy_of_itself_or_a_move = (ref Tester t) {

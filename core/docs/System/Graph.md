@@ -8,8 +8,8 @@ node's outgoing edges with `edges_of` and `next_edge` until -1.
 
 **Members:**
 
-- `readonly node_count = 0` — The number of nodes.
-- `readonly edge_count = 0` — The number of edges.
+- `readonly int node_count: node_count >= 0 = 0` — The number of nodes.
+- `readonly int edge_count: edge_count >= 0 = 0` — The number of edges.
 - `func add_node = (ref self { head_edge, values }, mv T value)` — Store `value` as a new node with no edges; its index is the node count before the call.
 - `func add_edge = (ref self { edge_next, edge_target, head_edge }, int from, int to)` — Add a directed edge from node `from` to node `to`. Panics when an index is out of range.
 - `func edges_of = (self, int node, out int: out >= -1 && out < self.edge_count)` — The first outgoing edge of `node`, or -1 when it has none. Follow `next_edge` for the rest. Panics when `node` is out of range.

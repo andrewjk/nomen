@@ -513,7 +513,7 @@ pub func test_methods_bind_their_own_type_parameters_on_every_backend = (ref Tes
 		"#7true
 		"1 6
 		"b
-	"")
+		"")
 }
 
 pub func test_a_written_type_argument_count_must_match = (ref Tester t) {

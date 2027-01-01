@@ -4,11 +4,11 @@
 
 Hex (base16) encoding of bytes — lowercase `encode`, case-insensitive `decode`
 
-    Console.write(Hex.encode("\xDE\xAD"))   // "dead"
-    match Hex.decode("DEad") {
-    	case .ok(bytes) -> Console.write("\{bytes.length}")   // 2
-    	case .fail(e) -> Console.write("bad hex")
-    }
+	Console.write(Hex.encode("\xDE\xAD"))   // "dead"
+	match Hex.decode("DEad") {
+		case .ok(bytes) -> Console.write("\{bytes.length}")   // 2
+		case .fail(e) -> Console.write("bad hex")
+	}
 
 **Members:**
 

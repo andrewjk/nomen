@@ -90,9 +90,9 @@ pub func test_seed_1_aarch64_prints_what_c_prints = (ref Tester t) {
 					w21 += 1
 					r16 -= ((2147483648 << 32) | (2147483648 >> 32))
 					r16 = (((switch { case (255 as uint32) > (65535 as uint32) -> x0 case _ -> x0 }) * 65535) ^ f1(
-						7,
-						(w21 & 31),
-					))
+							7,
+							(w21 & 31),
+						))
 				}
 				if ((r16 as uint8) * 31) <= ((129 as uint8) | (86 as uint8)) {
 					var p22 = Pair(x0, ((v19 & v19)) as int32)
@@ -206,7 +206,7 @@ pub func test_seed_1_aarch64_prints_what_c_prints = (ref Tester t) {
 		"f3 -66542960986
 		"f3 -66455723478
 		"f3 -66454606294
-	"")
+		"")
 }
 
 // seed 1: aarch64 prints what C prints
@@ -300,9 +300,9 @@ pub func test_seed_1_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 					w21 += 1
 					r16 -= ((2147483648 << 32) | (2147483648 >> 32))
 					r16 = (((switch { case (255 as uint32) > (65535 as uint32) -> x0 case _ -> x0 }) * 65535) ^ f1(
-						7,
-						(w21 & 31),
-					))
+							7,
+							(w21 & 31),
+						))
 				}
 				if ((r16 as uint8) * 31) <= ((129 as uint8) | (86 as uint8)) {
 					var p22 = Pair(x0, ((v19 & v19)) as int32)
@@ -416,7 +416,7 @@ pub func test_seed_1_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		"f3 -66542960986
 		"f3 -66455723478
 		"f3 -66454606294
-	"")
+		"")
 }
 
 pub func test_seed_2_aarch64_prints_what_c_prints = (ref Tester t) {
@@ -506,9 +506,9 @@ pub func test_seed_2_aarch64_prints_what_c_prints = (ref Tester t) {
 			r14 = mix(p16)
 			r14 -= r14
 			r14 -= (switch { case (f1(
-				r14,
-				r14,
-			) as int32) != ((x1 as int32) + (-1 as int32)) -> (switch { case (x0 as uint8) != (40 as uint8) -> w15 case _ -> w15 }) case _ -> (switch { case (65535 as uint32) >= (1 as uint32) -> 1000003 case _ -> 0 }) })
+							r14,
+							r14,
+						) as int32) != ((x1 as int32) + (-1 as int32)) -> (switch { case (x0 as uint8) != (40 as uint8) -> w15 case _ -> w15 }) case _ -> (switch { case (65535 as uint32) >= (1 as uint32) -> 1000003 case _ -> 0 }) })
 			r14 -= ((3 - w15) ^ f0(r14))
 		}
 		r14 *= r14
@@ -568,7 +568,7 @@ pub func test_seed_2_aarch64_prints_what_c_prints = (ref Tester t) {
 		"f3 59
 		"f3 0
 		"f3 -3
-	"")
+		"")
 }
 
 // seed 2: aarch64 prints what C prints
@@ -660,9 +660,9 @@ pub func test_seed_2_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 			r14 = mix(p16)
 			r14 -= r14
 			r14 -= (switch { case (f1(
-				r14,
-				r14,
-			) as int32) != ((x1 as int32) + (-1 as int32)) -> (switch { case (x0 as uint8) != (40 as uint8) -> w15 case _ -> w15 }) case _ -> (switch { case (65535 as uint32) >= (1 as uint32) -> 1000003 case _ -> 0 }) })
+							r14,
+							r14,
+						) as int32) != ((x1 as int32) + (-1 as int32)) -> (switch { case (x0 as uint8) != (40 as uint8) -> w15 case _ -> w15 }) case _ -> (switch { case (65535 as uint32) >= (1 as uint32) -> 1000003 case _ -> 0 }) })
 			r14 -= ((3 - w15) ^ f0(r14))
 		}
 		r14 *= r14
@@ -722,7 +722,7 @@ pub func test_seed_2_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		"f3 59
 		"f3 0
 		"f3 -3
-	"")
+		"")
 }
 
 pub func test_seed_3_aarch64_prints_what_c_prints = (ref Tester t) {
@@ -962,7 +962,7 @@ pub func test_seed_3_aarch64_prints_what_c_prints = (ref Tester t) {
 		"f3 7
 		"f3 -100
 		"f3 3
-	"")
+		"")
 }
 
 // seed 3: aarch64 prints what C prints
@@ -1204,7 +1204,7 @@ pub func test_seed_3_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		"f3 7
 		"f3 -100
 		"f3 3
-	"")
+		"")
 }
 
 pub func test_seed_4_aarch64_prints_what_c_prints = (ref Tester t) {
@@ -1278,10 +1278,10 @@ pub func test_seed_4_aarch64_prints_what_c_prints = (ref Tester t) {
 		r14 = f0(((switch { case (0 as uint32) > (x0 as uint32) -> r14 case _ -> r14 }) >> 45))
 		var v15 = ((((1 as int32) << 23) | ((1 as int32) >> 9))) as int32
 		v15 = (((v15 << 8) ^ (v15 >> 24)) + (switch { case ((f0(x0) as int32) < (f0(2147483648) as int32)) || (3 == r14) -> (f1(
-			-1,
-			x0,
-			7,
-		) as int32) case _ -> (switch { case r14 < 255 -> v15 case _ -> v15 }) }))
+							-1,
+							x0,
+							7,
+						) as int32) case _ -> (switch { case r14 < 255 -> v15 case _ -> v15 }) }))
 		var v16 = ((65535 as uint32)) as uint32
 		v16 = ((v16 << 7) | (v16 >> 25))
 		for i17 of 0..7 {
@@ -1477,7 +1477,7 @@ pub func test_seed_4_aarch64_prints_what_c_prints = (ref Tester t) {
 		"f4 -5629752789937682811
 		"f4 -1700425495923911334
 		"f4 0
-	"")
+		"")
 }
 
 // seed 4: aarch64 prints what C prints
@@ -1553,10 +1553,10 @@ pub func test_seed_4_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		r14 = f0(((switch { case (0 as uint32) > (x0 as uint32) -> r14 case _ -> r14 }) >> 45))
 		var v15 = ((((1 as int32) << 23) | ((1 as int32) >> 9))) as int32
 		v15 = (((v15 << 8) ^ (v15 >> 24)) + (switch { case ((f0(x0) as int32) < (f0(2147483648) as int32)) || (3 == r14) -> (f1(
-			-1,
-			x0,
-			7,
-		) as int32) case _ -> (switch { case r14 < 255 -> v15 case _ -> v15 }) }))
+							-1,
+							x0,
+							7,
+						) as int32) case _ -> (switch { case r14 < 255 -> v15 case _ -> v15 }) }))
 		var v16 = ((65535 as uint32)) as uint32
 		v16 = ((v16 << 7) | (v16 >> 25))
 		for i17 of 0..7 {
@@ -1752,7 +1752,7 @@ pub func test_seed_4_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		"f4 -5629752789937682811
 		"f4 -1700425495923911334
 		"f4 0
-	"")
+		"")
 }
 
 pub func test_seed_5_aarch64_prints_what_c_prints = (ref Tester t) {
@@ -1835,10 +1835,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints = (ref Tester t) {
 					w15 += 1
 					r12 = ((((i14 << 49) ^ (i14 >> 15)) >> 45) << 25)
 					r12 = (((x0 | r12) & (switch { case (-1 as int32) <= (255 as int32) -> 0 case _ -> x2 })) * a13.at(f0(
-						-100,
-						-100,
-						w15,
-					) & 7))
+								-100,
+								-100,
+								w15,
+							) & 7))
 					r12 = ((x2 << 60) | (x2 >> 4))
 					var v16 = (r12 | 3)
 				}
@@ -1886,10 +1886,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints = (ref Tester t) {
 		r12 += x0
 		r12 = f0(
 			(switch { case ((r12 as int32) < (f0(
-				r12,
-				r12,
-				1,
-			) as int32)) || ((1 as uint32) > (2 as uint32)) -> (x2 | x2) case _ -> (r12 & x0) }),
+								r12,
+								r12,
+								1,
+							) as int32)) || ((1 as uint32) > (2 as uint32)) -> (x2 | x2) case _ -> (r12 & x0) }),
 			x0,
 			((x1 ^ r12) * (r12 * x0)),
 		)
@@ -1904,10 +1904,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints = (ref Tester t) {
 			var v27 = ((1 as uint32)) as uint32
 			v27 *= ((switch { case v27 <= v27 -> v27 case _ -> v27 }) * (switch { case v27 >= v27 -> (255 as uint32) case _ -> v27 }))
 			var v28 = ((switch { case (switch { case (v27 as uint8) >= (70 as uint8) -> (31 as int32) case _ -> (65535 as int32) }) <= ((7 as int32) * (1 as int32)) -> (f0(
-				1,
-				w26,
-				w26,
-			) as int32) case _ -> (switch { case x0 < w26 -> (r25 as int32) case _ -> (1000 as int32) }) })) as int32
+								1,
+								w26,
+								w26,
+							) as int32) case _ -> (switch { case x0 < w26 -> (r25 as int32) case _ -> (1000 as int32) }) })) as int32
 		}
 		if (switch { case (x0 as uint8) == (r25 as uint8) -> (31 as uint32) case _ -> (x0 as uint32) }) != ((65535 as uint32) - 31) {
 			var p29 = Pair(((r25 << 19) ^ (r25 >> 45)), (((x0 as int32) & (1 as int32))) as int32)
@@ -1924,10 +1924,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints = (ref Tester t) {
 					r25 += ((x0 - 31) & (r25 | w32))
 					var v33 = (switch { case (r25 << 45) == (switch { case w32 == x0 -> r25 case _ -> x0 }) -> (w32 * 65537) case _ -> (255 >> 4) })
 					v31 = (switch { case (4294967295 as uint32) == (((r25 as uint32) << 3) ^ ((r25 as uint32) >> 29)) -> (1000 as int32) case _ -> (f1(
-						(w32 * x0),
-						(switch { case x0 != r25 -> v33 case _ -> -3 }),
-						(switch { case (r25 as uint8) > (117 as uint8) -> 63 case _ -> v33 }),
-					) as int32) })
+									(w32 * x0),
+									(switch { case x0 != r25 -> v33 case _ -> -3 }),
+									(switch { case (r25 as uint8) > (117 as uint8) -> 63 case _ -> v33 }),
+								) as int32) })
 					r25 *= ((switch { case v31 >= v31 -> w32 case _ -> w32 }) + (v31 as int))
 				}
 				var p34 = Pair(
@@ -1938,10 +1938,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints = (ref Tester t) {
 				v31 = (mix(p34) as int32)
 			}
 			r25 = ((f0(
-				(switch { case (r25 as uint32) >= (x0 as uint32) -> x0 case _ -> r25 }),
-				((1 << 47) ^ (1 >> 17)),
-				r25,
-			) as uint32) as int)
+						(switch { case (r25 as uint32) >= (x0 as uint32) -> x0 case _ -> r25 }),
+						((1 << 47) ^ (1 >> 17)),
+						r25,
+					) as uint32) as int)
 			v31 = v31
 			r25 *= ((x0 << 9) + 3)
 		}
@@ -2010,7 +2010,7 @@ pub func test_seed_5_aarch64_prints_what_c_prints = (ref Tester t) {
 		"f3 0
 		"f3 0
 		"f3 0
-	"")
+		"")
 }
 
 // seed 5: aarch64 prints what C prints
@@ -2095,10 +2095,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 					w15 += 1
 					r12 = ((((i14 << 49) ^ (i14 >> 15)) >> 45) << 25)
 					r12 = (((x0 | r12) & (switch { case (-1 as int32) <= (255 as int32) -> 0 case _ -> x2 })) * a13.at(f0(
-						-100,
-						-100,
-						w15,
-					) & 7))
+								-100,
+								-100,
+								w15,
+							) & 7))
 					r12 = ((x2 << 60) | (x2 >> 4))
 					var v16 = (r12 | 3)
 				}
@@ -2146,10 +2146,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		r12 += x0
 		r12 = f0(
 			(switch { case ((r12 as int32) < (f0(
-				r12,
-				r12,
-				1,
-			) as int32)) || ((1 as uint32) > (2 as uint32)) -> (x2 | x2) case _ -> (r12 & x0) }),
+								r12,
+								r12,
+								1,
+							) as int32)) || ((1 as uint32) > (2 as uint32)) -> (x2 | x2) case _ -> (r12 & x0) }),
 			x0,
 			((x1 ^ r12) * (r12 * x0)),
 		)
@@ -2164,10 +2164,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 			var v27 = ((1 as uint32)) as uint32
 			v27 *= ((switch { case v27 <= v27 -> v27 case _ -> v27 }) * (switch { case v27 >= v27 -> (255 as uint32) case _ -> v27 }))
 			var v28 = ((switch { case (switch { case (v27 as uint8) >= (70 as uint8) -> (31 as int32) case _ -> (65535 as int32) }) <= ((7 as int32) * (1 as int32)) -> (f0(
-				1,
-				w26,
-				w26,
-			) as int32) case _ -> (switch { case x0 < w26 -> (r25 as int32) case _ -> (1000 as int32) }) })) as int32
+								1,
+								w26,
+								w26,
+							) as int32) case _ -> (switch { case x0 < w26 -> (r25 as int32) case _ -> (1000 as int32) }) })) as int32
 		}
 		if (switch { case (x0 as uint8) == (r25 as uint8) -> (31 as uint32) case _ -> (x0 as uint32) }) != ((65535 as uint32) - 31) {
 			var p29 = Pair(((r25 << 19) ^ (r25 >> 45)), (((x0 as int32) & (1 as int32))) as int32)
@@ -2184,10 +2184,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 					r25 += ((x0 - 31) & (r25 | w32))
 					var v33 = (switch { case (r25 << 45) == (switch { case w32 == x0 -> r25 case _ -> x0 }) -> (w32 * 65537) case _ -> (255 >> 4) })
 					v31 = (switch { case (4294967295 as uint32) == (((r25 as uint32) << 3) ^ ((r25 as uint32) >> 29)) -> (1000 as int32) case _ -> (f1(
-						(w32 * x0),
-						(switch { case x0 != r25 -> v33 case _ -> -3 }),
-						(switch { case (r25 as uint8) > (117 as uint8) -> 63 case _ -> v33 }),
-					) as int32) })
+									(w32 * x0),
+									(switch { case x0 != r25 -> v33 case _ -> -3 }),
+									(switch { case (r25 as uint8) > (117 as uint8) -> 63 case _ -> v33 }),
+								) as int32) })
 					r25 *= ((switch { case v31 >= v31 -> w32 case _ -> w32 }) + (v31 as int))
 				}
 				var p34 = Pair(
@@ -2198,10 +2198,10 @@ pub func test_seed_5_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 				v31 = (mix(p34) as int32)
 			}
 			r25 = ((f0(
-				(switch { case (r25 as uint32) >= (x0 as uint32) -> x0 case _ -> r25 }),
-				((1 << 47) ^ (1 >> 17)),
-				r25,
-			) as uint32) as int)
+						(switch { case (r25 as uint32) >= (x0 as uint32) -> x0 case _ -> r25 }),
+						((1 << 47) ^ (1 >> 17)),
+						r25,
+					) as uint32) as int)
 			v31 = v31
 			r25 *= ((x0 << 9) + 3)
 		}
@@ -2270,7 +2270,7 @@ pub func test_seed_5_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		"f3 0
 		"f3 0
 		"f3 0
-	"")
+		"")
 }
 
 pub func test_seed_6_aarch64_prints_what_c_prints = (ref Tester t) {
@@ -2641,9 +2641,12 @@ pub func test_seed_5113_aarch64_prints_what_c_prints = (ref Tester t) {
 	func f1 = (int x0, int x1, out int) {
 		var r7 = x0
 		r7 = (switch { case (f0(
-			x1,
-			x0,
-		) as uint32) >= ((r7 as uint32) + (2 as uint32)) -> (((-1 << 51) ^ (-1 >> 13)) ^ 1000) case _ -> (switch { case (185 as uint8) >= (x0 as uint8) -> ((x1 << 47) | (x1 >> 17)) case _ -> f0(3, 1) }) })
+						x1,
+						x0,
+					) as uint32) >= ((r7 as uint32) + (2 as uint32)) -> (((-1 << 51) ^ (-1 >> 13)) ^ 1000) case _ -> (switch { case (185 as uint8) >= (x0 as uint8) -> ((x1 << 47) | (x1 >> 17)) case _ -> f0(
+						3,
+						1,
+					) }) })
 		if ((x1 >> 42) <= f0(r7, x1)) || (((r7 << 5) ^ (r7 >> 59)) >= (x1 >> 43)) {
 			for i8 of 0..5 {
 				const d9 = i8
@@ -2696,15 +2699,15 @@ pub func test_seed_5113_aarch64_prints_what_c_prints = (ref Tester t) {
 			]
 		}
 		if (f0(
-			1000003,
-			r7,
-		) < ((-1 << 11) | (-1 >> 53))) || (((switch { case r7 == 4096 -> x0 case _ -> r7 }) <= (x1 * 7)) || ((x1 as int32) != (x0 as int32))) {
+				1000003,
+				r7,
+			) < ((-1 << 11) | (-1 >> 53))) || (((switch { case r7 == 4096 -> x0 case _ -> r7 }) <= (x1 * 7)) || ((x1 as int32) != (x0 as int32))) {
 			if (x0 * r7) < (r7 & x1) {
 				r7 = (x1 ^ 65537)
 				r7 = (switch { case ((x1 as uint8) as uint32) > (0 as uint32) -> (switch { case f0(
-					7,
-					x1,
-				) <= (r7 - x0) -> (switch { case (65535 as uint32) == (x0 as uint32) -> x0 case _ -> 255 }) case _ -> (switch { case (2 as int32) < (-1000 as int32) -> r7 case _ -> 1000003 }) }) case _ -> (x1 + ((12 as uint8) as int)) })
+									7,
+									x1,
+								) <= (r7 - x0) -> (switch { case (65535 as uint32) == (x0 as uint32) -> x0 case _ -> 255 }) case _ -> (switch { case (2 as int32) < (-1000 as int32) -> r7 case _ -> 1000003 }) }) case _ -> (x1 + ((12 as uint8) as int)) })
 				var v24 = (((85 as uint8) as int) | (x1 ^ r7))
 			} else {
 				const d25 = (r7 - x0)
@@ -2868,9 +2871,9 @@ pub func test_seed_5113_aarch64_prints_what_c_prints = (ref Tester t) {
 		}
 		var v60 = ((-7 as int32)) as int32
 		r53 = (switch { case (f2(
-			(v60 as int),
-			r53,
-		) as uint8) >= ((119 as uint8) & (v60 as uint8)) -> (switch { case (0 as uint32) != (v60 as uint32) -> r53 case _ -> x1 }) case _ -> ((v60 as int) ^ -3) })
+						(v60 as int),
+						r53,
+					) as uint8) >= ((119 as uint8) & (v60 as uint8)) -> (switch { case (0 as uint32) != (v60 as uint32) -> r53 case _ -> x1 }) case _ -> ((v60 as int) ^ -3) })
 		if ((v60 as uint32) * (1 as uint32)) < (f2(r53, (v60 as int)) as uint32) {
 			var v61 = (x0 & 1)
 			var v62 = (((((2 as int32) << 27) | ((2 as int32) >> 5)) as uint32)) as uint32
@@ -2943,7 +2946,7 @@ pub func test_seed_5113_aarch64_prints_what_c_prints = (ref Tester t) {
 		"f3 -17025
 		"f3 -158591
 		"f3 -31384
-	"")
+		"")
 }
 
 // seed 5113: aarch64 prints what C prints
@@ -3004,9 +3007,12 @@ pub func test_seed_5113_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 	func f1 = (int x0, int x1, out int) {
 		var r7 = x0
 		r7 = (switch { case (f0(
-			x1,
-			x0,
-		) as uint32) >= ((r7 as uint32) + (2 as uint32)) -> (((-1 << 51) ^ (-1 >> 13)) ^ 1000) case _ -> (switch { case (185 as uint8) >= (x0 as uint8) -> ((x1 << 47) | (x1 >> 17)) case _ -> f0(3, 1) }) })
+						x1,
+						x0,
+					) as uint32) >= ((r7 as uint32) + (2 as uint32)) -> (((-1 << 51) ^ (-1 >> 13)) ^ 1000) case _ -> (switch { case (185 as uint8) >= (x0 as uint8) -> ((x1 << 47) | (x1 >> 17)) case _ -> f0(
+						3,
+						1,
+					) }) })
 		if ((x1 >> 42) <= f0(r7, x1)) || (((r7 << 5) ^ (r7 >> 59)) >= (x1 >> 43)) {
 			for i8 of 0..5 {
 				const d9 = i8
@@ -3059,15 +3065,15 @@ pub func test_seed_5113_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 			]
 		}
 		if (f0(
-			1000003,
-			r7,
-		) < ((-1 << 11) | (-1 >> 53))) || (((switch { case r7 == 4096 -> x0 case _ -> r7 }) <= (x1 * 7)) || ((x1 as int32) != (x0 as int32))) {
+				1000003,
+				r7,
+			) < ((-1 << 11) | (-1 >> 53))) || (((switch { case r7 == 4096 -> x0 case _ -> r7 }) <= (x1 * 7)) || ((x1 as int32) != (x0 as int32))) {
 			if (x0 * r7) < (r7 & x1) {
 				r7 = (x1 ^ 65537)
 				r7 = (switch { case ((x1 as uint8) as uint32) > (0 as uint32) -> (switch { case f0(
-					7,
-					x1,
-				) <= (r7 - x0) -> (switch { case (65535 as uint32) == (x0 as uint32) -> x0 case _ -> 255 }) case _ -> (switch { case (2 as int32) < (-1000 as int32) -> r7 case _ -> 1000003 }) }) case _ -> (x1 + ((12 as uint8) as int)) })
+									7,
+									x1,
+								) <= (r7 - x0) -> (switch { case (65535 as uint32) == (x0 as uint32) -> x0 case _ -> 255 }) case _ -> (switch { case (2 as int32) < (-1000 as int32) -> r7 case _ -> 1000003 }) }) case _ -> (x1 + ((12 as uint8) as int)) })
 				var v24 = (((85 as uint8) as int) | (x1 ^ r7))
 			} else {
 				const d25 = (r7 - x0)
@@ -3231,9 +3237,9 @@ pub func test_seed_5113_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		}
 		var v60 = ((-7 as int32)) as int32
 		r53 = (switch { case (f2(
-			(v60 as int),
-			r53,
-		) as uint8) >= ((119 as uint8) & (v60 as uint8)) -> (switch { case (0 as uint32) != (v60 as uint32) -> r53 case _ -> x1 }) case _ -> ((v60 as int) ^ -3) })
+						(v60 as int),
+						r53,
+					) as uint8) >= ((119 as uint8) & (v60 as uint8)) -> (switch { case (0 as uint32) != (v60 as uint32) -> r53 case _ -> x1 }) case _ -> ((v60 as int) ^ -3) })
 		if ((v60 as uint32) * (1 as uint32)) < (f2(r53, (v60 as int)) as uint32) {
 			var v61 = (x0 & 1)
 			var v62 = (((((2 as int32) << 27) | ((2 as int32) >> 5)) as uint32)) as uint32
@@ -3306,5 +3312,5 @@ pub func test_seed_5113_aarch64_prints_what_c_prints_2 = (ref Tester t) {
 		"f3 -17025
 		"f3 -158591
 		"f3 -31384
-	"")
+		"")
 }

@@ -57,7 +57,7 @@ pub func test_guards_run_on_every_backend = (ref Tester t) {
 		"empty circle
 		"circle 3
 		"not a circle
-	"")
+		"")
 }
 
 pub func test_a_guard_narrows_like_an_if_condition = (ref Tester t) {
@@ -169,7 +169,7 @@ pub func test_alternatives_share_one_arm_on_every_backend = (ref Tester t) {
 		"small
 		"other
 		"true false false
-	"")
+		"")
 }
 
 pub func test_alternatives_must_bind_the_same_names = (ref Tester t) {
@@ -269,7 +269,7 @@ pub func test_patterns_nest_through_payloads_and_struct_fields = (ref Tester t) 
 		"x axis 6
 		"diagonal 2
 		"elsewhere
-	"")
+		"")
 }
 
 pub func test_a_nested_refinement_needs_a_fallback_arm = (ref Tester t) {
@@ -362,7 +362,7 @@ pub func test_ranges_test_a_half_open_or_closed_interval_on_every_backend = (ref
 		"big rect
 		"rect
 		"true true true false
-	"")
+		"")
 }
 
 pub func test_a_range_over_a_non_numeric_value_is_an_error = (ref Tester t) {

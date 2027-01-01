@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // runtime.mts: compile the task runtime and library/runtime.c into one file that the fast compiler links programs
 // with. Usage: node runtime.mts <to> [--native] [--gui] [--audit] [--c [--x64]] [--linux]. With --native it has the library's functions that are
-// written in C too, with --gui the controls, and with --audit it counts what is allocated, for it and for the program (audit.c).
+// written in C too (native.c), with --gui the controls (controls.m), and with --audit it counts what is allocated, for it and for the program (audit.c).
 //
 // The file: "NRT1", then 32-bit numbers: the sizes of code, data, zeros, imports (count), exports (count),
 // places to fill in (count) and names (bytes); then the code, the data, the places (4 numbers each: where it is,
@@ -12,8 +12,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import read_elf from "./elf.mts";
-import controls from "./gui.mjs";
-import natives from "./native.mjs";
 const to = process.argv[2];
 const with_native = process.argv.includes("--native");
 const with_gui = process.argv.includes("--gui");
@@ -66,8 +64,8 @@ extern int __cxa_atexit(void (*)(void *), void *, void *);
 ${audit}
 ${fs.readFileSync(path.join(here, "tasks.c"), "utf8")}
 ${fs.readFileSync(path.join(here, "runtime.c"), "utf8")}
-${with_native ? natives(path.join(here, "../../../core"), for_linux ? "linux" : "macos").c : ""}
-${with_gui ? controls(path.join(here, "../../../core"), "") : ""}`;
+${with_native ? fs.readFileSync(path.join(here, "native.c"), "utf8") : ""}
+${with_gui ? fs.readFileSync(path.join(here, "controls.m"), "utf8") : ""}`;
 const file = `${to}.${with_gui ? "m" : "c"}`;
 fs.writeFileSync(file, source);
 if (for_c) {

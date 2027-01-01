@@ -23,7 +23,7 @@ pub mv struct PriorityQueue<T, TP: Comparable>: Copyable {
 	/**
 	 * The number of values in the queue.
 	 **/
-	readonly int length: length >= 0 = 0
+	readonly int length: length >= 0 && length <= values.cap && length <= priorities.cap && length <= arrivals.cap = 0
 	/**
 	 * The values, in heap order (internal storage).
 	 **/
@@ -56,6 +56,7 @@ pub mv struct PriorityQueue<T, TP: Comparable>: Copyable {
 		self.arrivals.grow_int(needed)
 		// The newest entry goes behind its equals, so only a smaller priority passes one.
 		var hole = self.length
+		self.length += 1
 		while hole > 0 {
 			const parent = (hole - 1) / 2
 			if !self.is_below(priority, parent) {
@@ -65,18 +66,18 @@ pub mv struct PriorityQueue<T, TP: Comparable>: Copyable {
 			hole = parent
 		}
 		if T_TAKES_OWNERSHIP {
-			self.values.store_take(hole, value)
+			self.values.store_take(hole, mv value)
 		} else {
 			self.values.store(hole, value)
 		}
 		if TP_TAKES_OWNERSHIP {
-			self.priorities.store_take(hole, priority)
+			self.priorities.store_take(hole, mv priority)
 		} else {
 			self.priorities.store(hole, priority)
 		}
 		self.arrivals.store_int(hole, self.next_arrival)
 		self.next_arrival += 1
-		self.length += 1
+
 	}
 
 	/**
@@ -170,17 +171,8 @@ pub mv struct PriorityQueue<T, TP: Comparable>: Copyable {
 	 **/
 	pub func copy = (self, out PriorityQueue<T, TP>) {
 		var dst = PriorityQueue<T, TP>()
-		// Never called for a value that can't be copied: the checker rejects it.
-		if T_COPY_SHARES {
-			panic("copy() would share the values")
-		} else {
-			dst.values = self.values.copy()
-		}
-		if TP_COPY_SHARES {
-			panic("copy() would share the priorities")
-		} else {
-			dst.priorities = self.priorities.copy()
-		}
+		dst.values = self.values.copy()
+		dst.priorities = self.priorities.copy()
 		dst.arrivals = self.arrivals.copy()
 		dst.next_arrival = self.next_arrival
 		dst.length = self.length
@@ -190,6 +182,9 @@ pub mv struct PriorityQueue<T, TP: Comparable>: Copyable {
 	// Fill slot 0, whose value has moved out, before `length` drops: walk the hole
 	// down past the smaller child until the last entry fits in it.
 	internal func close_top = (ref self { arrivals, priorities, values }, out: self.length += 0) {
+		if self.length < 1 {
+			return
+		}
 		self.priorities.destroy_at(0)
 		const last = self.length - 1
 		if last == 0 {
@@ -210,14 +205,16 @@ pub mv struct PriorityQueue<T, TP: Comparable>: Copyable {
 			self.shift_entry(hole, child)
 			hole = child
 		}
-		self.shift_entry(hole, last)
+		if hole < last {
+			self.shift_entry(hole, last)
+		}
 	}
 
 	internal func shift_entry = (
 		ref self { arrivals, priorities, values },
-		int to,
-		int from,
-		out: self.length += 0
+		int to: to >= 0 && to < self.values.cap && to < self.priorities.cap && to < self.arrivals.cap,
+		int from: from >= 0 && from < self.values.cap && from < self.priorities.cap && from < self.arrivals.cap,
+		out: self.length += 0 && self.values.cap += 0 && self.priorities.cap += 0 && self.arrivals.cap += 0
 	) {
 		self.values.shift(to, from)
 		self.priorities.shift(to, from)
@@ -226,36 +223,25 @@ pub mv struct PriorityQueue<T, TP: Comparable>: Copyable {
 
 	// Whether entry `i` comes out before entry `j`. A struct priority is borrowed in its
 	// slot: `load` would copy it, strings and all, for every comparison.
-	internal func goes_first = (self, int i, int j, out bool) {
-		if TP_IS_VALUE_STRUCT {
-			ref a = self.priorities.at(i)
-			ref b = self.priorities.at(j)
-			if a < b {
-				return true
-			}
-			if b < a {
-				return false
-			}
-		} else {
-			const a = self.priorities.load(i)
-			const b = self.priorities.load(j)
-			if a < b {
-				return true
-			}
-			if b < a {
-				return false
-			}
+	internal func goes_first = (
+		self,
+		int i: i >= 0 && i < self.length,
+		int j: j >= 0 && j < self.length,
+		out bool
+	) {
+		const a = self.priorities.load(i)
+		const b = self.priorities.load(j)
+		if a < b {
+			return true
+		}
+		if b < a {
+			return false
 		}
 		return self.arrivals.load_int(i) < self.arrivals.load_int(j)
 	}
 
 	// Whether `priority` is smaller than entry `i`'s.
-	internal func is_below = (self, TP priority, int i, out bool) {
-		if TP_IS_VALUE_STRUCT {
-			ref other = self.priorities.at(i)
-			return priority < other
-		} else {
-			return priority < self.priorities.load(i)
-		}
+	internal func is_below = (self, TP priority, int i: i >= 0 && i < self.length, out bool) {
+		return priority < self.priorities.load(i)
 	}
 }

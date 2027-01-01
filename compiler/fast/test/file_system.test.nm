@@ -21,7 +21,7 @@ pub func test_join_puts_one_slash_between_its_parts = (ref Tester t) {
 		"[/b]
 		"[a/../b]
 		"[a]
-	"")
+		"")
 }
 
 pub func test_parent_file_name_stem_and_extension = (ref Tester t) {
@@ -61,7 +61,7 @@ pub func test_parent_file_name_stem_and_extension = (ref Tester t) {
 		".|..|..|
 		"a|..|..|
 		".|end.|end|.
-	"")
+		"")
 }
 
 pub func test_normalize_and_is_absolute = (ref Tester t) {
@@ -99,7 +99,7 @@ pub func test_normalize_and_is_absolute = (ref Tester t) {
 		"a..b/..c
 		".
 		"true false false
-	"")
+		"")
 }
 
 // info gives the size, time, kind and mode; link_info looks at the link
@@ -191,7 +191,7 @@ pub func test_info_gives_the_size_time_kind_and_mode_link_info_looks_at_the = (r
 		"1950-01-02T03:04:05Z
 		"true
 		"true false
-	"")
+		"")
 }
 
 pub func test_copy_keeps_the_contents_and_mode_and_replaces_the_target = (ref Tester t) {
@@ -322,7 +322,7 @@ pub func test_copy_refuses_a_missing_file_a_directory_and_the_file_itself = (ref
 		"other kept
 		"other kept
 		"other kept
-	"")
+		"")
 }
 
 pub func test_append_all_adds_to_the_end_creating_the_file_first = (ref Tester t) {
@@ -633,7 +633,7 @@ pub func test_create_all_makes_the_folders_above = (ref Tester t) {
 		"true true
 		"already_exists other
 		"true true not_found
-	"")
+		"")
 }
 
 pub func test_remove_reports_a_directory_that_isn_t_empty = (ref Tester t) {
@@ -932,5 +932,5 @@ pub func test_walk_lists_the_tree_in_order_without_following_symlinks = (ref Tes
 		"/link/a /link/a/2 /link/b /link/b/1 /link/b/deep /link/b/deep/x /link/b/up /link/c /link/dangling /link/empty 10
 		"true false
 		"false true
-	"")
+		"")
 }

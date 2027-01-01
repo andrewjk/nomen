@@ -7,7 +7,7 @@ if [ ! -s $R ] || [ -n "$(find library/runtime.c library/tasks.c library/runtime
 	node library/runtime.mts "$PWD/$R" || exit 1
 fi
 N=build/native.bin
-if [ ! -s $N ] || [ $R -nt $N ] || [ library/native.mjs -nt $N ] || [ -n "$(find ../../core/System/Net/Tls.nm ../../core/System/Crypto/CryptoOs.nm ../../core/System/ConsoleOs.nm -newer $N -print -quit)" ]; then
+if [ ! -s $N ] || [ $R -nt $N ] || [ library/native.c -nt $N ]; then
 	node library/runtime.mts "$PWD/$N" --native || exit 1
 fi
 A=build/audit.bin
@@ -16,7 +16,7 @@ if [ ! -s $A ] || [ $N -nt $A ] || [ library/audit.c -nt $A ] || [ library/trace
 fi
 for K in gui audit_gui; do
 	G=build/$K.bin
-	if [ ! -s $G ] || [ build/audit.bin -nt $G ] || [ library/gui.mjs -nt $G ] || [ -n "$(find ../../core/System/Controls -newer $G -print -quit)" ]; then
+	if [ ! -s $G ] || [ build/audit.bin -nt $G ] || [ library/controls.m -nt $G ]; then
 		node library/runtime.mts "$PWD/$G" --native --gui $([ $K = audit_gui ] && echo --audit) || exit 1
 	fi
 done
@@ -52,7 +52,7 @@ mkdir -p build/js
 if command -v zig > /dev/null && { [ ! -s build/js/js_names.txt ] || [ -n "$(find library/runtime_js.c library/runtime_js.mjs library/js.sh library/js.mjs -newer build/js/js_names.txt -print -quit)" ]; }; then
 	library/js.sh "$PWD/build/js" || exit 1
 fi
-node library.mjs ../../core build/target && cp build/{runtime,native,audit,gui,audit_gui}.bin build/{,x64_}{native,audit,gui,audit_gui}_c.o build/target/ || exit 1
+rm -rf build/target && mkdir build/target && cp -R ../../core/{System,assets,package.jsonc} build/target/ && cp build/{runtime,native,audit,gui,audit_gui}.bin build/{,x64_}{native,audit,gui,audit_gui}_c.o build/target/ || exit 1
 [ ! -s $L ] || cp build/linux_*.bin build/linux_*_c.o build/target/
 [ ! -s build/js/js_names.txt ] || cp build/js/js_names.txt build/js/js_runtime.mjs build/target/
 # What is different from last time has to be shown to be right (or be in library/unproven.txt).

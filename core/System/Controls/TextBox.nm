@@ -14,106 +14,12 @@ pub mv struct TextBox: Control {
 	// The `#handle` hook synthesizes `NameHandle` — a copyable, non-owning
 	// twin (same public bare-self methods, no destroy) so closures can
 	// capture this control without moving it. See GUI.md, "Handles".
-	#handle = () { }
 
 	/**
 	 * An empty single-line text field in `window`.
 	 **/
 	pub func #init = (self, Window window) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id field = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTextField"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 24));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setEditable:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setSelectable:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setBordered:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setBezeled:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setDrawsBackground:"), 1);
-				((void(*)(id, SEL, id))objc_msgSend)(
-					field, sel_registerName("setStringValue:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ""));
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), field);
-				// NSTextField sends its action on the USER commit (Return) — arm it
-				// so on_submit drains fire (programmatic set_text stays silent).
-				extern void nomen_control_arm_submits(unsigned long long);
-				nomen_control_arm_submits((unsigned long long)field);
-				self.handle = (uint64_t)field;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id field = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTextField"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 24));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setEditable:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setSelectable:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setBordered:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setBezeled:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setDrawsBackground:"), 1);
-				((void(*)(id, SEL, id))objc_msgSend)(
-					field, sel_registerName("setStringValue:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ""));
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), field);
-				extern void nomen_control_arm_submits(unsigned long long) __asm__("nomen_control_arm_submits");
-				nomen_control_arm_submits((unsigned long long)field);
-				self->handle = (uint64_t)field;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				id field = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UITextField"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 30));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setBorderStyle:"), 1); // UITextBorderStyleRoundedRect = 1
-				id parentView = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)(
-						(id)window->handle, sel_registerName("rootViewController")),
-					sel_registerName("view"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					parentView, sel_registerName("addSubview:"), field);
-				self.handle = (uint64_t)field;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				id field = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UITextField"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 30));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					field, sel_registerName("setBorderStyle:"), 1); // UITextBorderStyleRoundedRect = 1
-				id parentView = ((id(*)(id, SEL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)(
-						(id)window->handle, sel_registerName("rootViewController")),
-					sel_registerName("view"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					parentView, sel_registerName("addSubview:"), field);
-				self->handle = (uint64_t)field;
-			}
-		}
+		fast_gui_TextBox_init(asm_address(self), asm_address(window))
 	}
 
 	/**
@@ -121,72 +27,14 @@ pub mv struct TextBox: Control {
 	 * call this for you (`Control` conformance).
 	 **/
 	pub func set_frame = (ref self {}, int x, int y, int width, int height) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
+		fast_gui_TextBox_set_frame(asm_address(self), x, y, width, height)
 	}
 
 	/**
 	 * Replace the control's text.
 	 **/
 	pub func set_text = (self, string text) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setStringValue:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setStringValue:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text.ptr));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setText:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setText:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text.ptr));
-			}
-		}
+		fast_gui_TextBox_set_text(asm_address(self), text, text.length)
 	}
 
 	/**
@@ -196,38 +44,7 @@ pub mv struct TextBox: Control {
 	// set_text, it is not the field's value — get_text still reports "" until
 	// the user types.
 	pub func set_placeholder = (self, string text) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setPlaceholderString:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setPlaceholderString:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text.ptr));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setPlaceholder:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("setPlaceholder:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text.ptr));
-			}
-		}
+		fast_gui_TextBox_set_placeholder(asm_address(self), text, text.length)
 	}
 
 	// ── Event drains (docs/HANDLERS.md): the on_click / on_focus / on_blur /
@@ -277,42 +94,9 @@ pub mv struct TextBox: Control {
 	 * The control's current text.
 	 **/
 	pub func get_text = (self, out string) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id str = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("stringValue"));
-				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
-					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id str = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("stringValue"));
-				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
-					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				id str = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("text"));
-				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
-					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				id str = ((id(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("text"));
-				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
-					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
-			}
-		}
+		const to = fast_malloc(64)
+		fast_gui_TextBox_get_text(asm_address(self), to)
+		return fast_take_text(to)
 	}
 
 	/**
@@ -326,30 +110,7 @@ pub mv struct TextBox: Control {
 	// silent). The handler body reads the committed text through
 	// get_text().
 	pub func take_submit = (self, out bool) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				extern long long nomen_submit_take(unsigned long long);
-				return (long long)nomen_submit_take((unsigned long long)self->handle);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				extern long long nomen_submit_take(unsigned long long);
-				return (long long)nomen_submit_take((unsigned long long)self->handle);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return false;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return false;
-			}
-		}
+		return fast_gui_TextBox_take_submit(asm_address(self)) != 0
 	}
 
 	/**
@@ -385,41 +146,75 @@ pub mv struct TextBox: Control {
 	}
 
 	func #destroy = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
+		fast_gui_TextBox_destroy(asm_address(self))
+	}
+}
+
+/** Refers to a TextBox, and can be copied. **/
+pub struct TextBoxHandle {
+	internal var uint64 handle = 0
+
+	pub func #init = (self, TextBox from) {
+		self.handle = from.handle
+	}
+
+	pub func set_text = (self, string text) {
+		fast_gui_TextBox_set_text(asm_address(self), text, text.length)
+	}
+
+	pub func set_placeholder = (self, string text) {
+		fast_gui_TextBox_set_placeholder(asm_address(self), text, text.length)
+	}
+
+	pub func take_click = (self, out bool) {
+		nomen_window_clicks_init(self.handle)
+		return nomen_control_take_click(self.handle)
+	}
+
+	pub func take_focus = (self, out bool) {
+		return nomen_control_take_focus(self.handle)
+	}
+
+	pub func take_blur = (self, out bool) {
+		return nomen_control_take_blur(self.handle)
+	}
+
+	pub func take_input = (self, out bool) {
+		return nomen_control_take_input(self.handle)
+	}
+
+	pub func get_text = (self, out string) {
+		const to = fast_malloc(64)
+		fast_gui_TextBox_get_text(asm_address(self), to)
+		return fast_take_text(to)
+	}
+
+	pub func take_submit = (self, out bool) {
+		return fast_gui_TextBox_take_submit(asm_address(self)) != 0
+	}
+
+	pub func intrinsic_size = (self, out Size) {
+		var [w, h] = native_intrinsic(self.handle)
+		var s = Size()
+		s.width = w
+		s.height = h
+		return s
+	}
+
+	pub func measure = (self, BoxConstraints constraints, out Size) {
+		var Size s = self.intrinsic_size()
+		if s.width > constraints.max_width {
+			s.width = constraints.max_width
 		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
+		if s.width < constraints.min_width {
+			s.width = constraints.min_width
 		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
+		if s.height > constraints.max_height {
+			s.height = constraints.max_height
 		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
+		if s.height < constraints.min_height {
+			s.height = constraints.min_height
 		}
+		return s
 	}
 }

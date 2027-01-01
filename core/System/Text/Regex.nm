@@ -247,7 +247,7 @@ pub mv struct CompiledRegex {
 				input,
 				start,
 				input.length,
-				ref legacy
+				ref legacy,
 			)
 			if lend >= 0 {
 				emit_captures_legacy(input, self.groups, legacy, ref dst)
@@ -1691,8 +1691,8 @@ func match_group_then_rest = (
 ) {
 	var int g = group_index_at(pattern, atom_start)
 	var int at = last_capture_index(caps, g)
-	var int old_start = -1
-	var int old_end = -1
+	var old_start = -1
+	var old_end = -1
 	if at >= 0 {
 		old_start = caps.at(at + 1)
 		old_end = caps.at(at + 2)
@@ -1818,8 +1818,8 @@ func match_single_atom = (
 		// — or mark the group unset when it had no earlier span here.
 		var int g = group_index_at(pattern, atom_start)
 		var int at = last_capture_index(caps, g)
-		var int old_start = -1
-		var int old_end = -1
+		var old_start = -1
+		var old_end = -1
 		if at >= 0 {
 			old_start = caps.at(at + 1)
 			old_end = caps.at(at + 2)
@@ -2227,8 +2227,8 @@ func match_group_iteration = (
 ) {
 	var int g = group_index_at(pattern, atom_start)
 	var int at = last_capture_index(caps, g)
-	var int old_start = -1
-	var int old_end = -1
+	var old_start = -1
+	var old_end = -1
 	if at >= 0 {
 		old_start = caps.at(at + 1)
 		old_end = caps.at(at + 2)
@@ -2580,7 +2580,7 @@ func record_capture = (ref List<int> caps, int group, int start, int end) {
 // The log index of the LAST entry for `group` in caps, or -1 when the group
 // has no entry. Entries are (group, start, end) triples.
 func last_capture_index = (List<int> caps, int group, out int) {
-	var int best = -1
+	var best = -1
 	var i = 0
 	while i < caps.length; i += 3 {
 		if caps.at(i) == group {
@@ -3129,10 +3129,34 @@ func rx_continue = (
 			r = rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 		}
 		case mode == RX_MODE_STAR {
-			r = rx_star_group(p, atom, if min_count > 0 -> min_count - 1 else -> 0, lazy, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			r = rx_star_group(
+				p,
+				atom,
+				if min_count > 0 -> min_count - 1 else -> 0,
+				lazy,
+				cont_alt,
+				cont_step,
+				input,
+				in_pos,
+				in_len,
+				ref caps,
+			)
 		}
 		case _ {
-			r = rx_counted(p, atom, min_count, max_count, lazy, count + 1, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			r = rx_counted(
+				p,
+				atom,
+				min_count,
+				max_count,
+				lazy,
+				count + 1,
+				cont_alt,
+				cont_step,
+				input,
+				in_pos,
+				in_len,
+				ref caps,
+			)
 		}
 	}
 	if r < 0 {
@@ -3151,7 +3175,7 @@ func rx_branches = (RxProg p, int atom, out bool) {
 
 // The log index of the LAST entry for `group`, or -1 (old last_capture_index).
 func rx_last_capture = (RxCaps caps, int group, out int) {
-	var int best = -1
+	var best = -1
 	var i = 0
 	while i < caps.n; i += 3 {
 		if caps.slots.load_int(i) == group {
@@ -3673,7 +3697,7 @@ func rx_shift_and_replace = (
 
 // The next alternative in a seq's sibling chain (-1 at the end).
 func rx_next_alt = (RxProg p, int alt, out int) {
-	var int result = -1
+	var result = -1
 	if alt >= 0 {
 		if alt < p.alt_next.cap {
 			result = p.alt_next.load_int(alt)
@@ -3814,7 +3838,20 @@ func rx_match_alt = (
 	if q == RX_Q_COUNTED {
 		var int mn = p.step_min.load_int(st)
 		var int mx = p.step_max.load_int(st)
-		return rx_counted(p, atom, mn, mx, lazy, 0, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_counted(
+			p,
+			atom,
+			mn,
+			mx,
+			lazy,
+			0,
+			alt,
+			step_idx + 1,
+			input,
+			in_pos,
+			in_len,
+			ref caps,
+		)
 	}
 	// No quantifier. Anchors and lookarounds are zero-width; a GROUP atom goes
 	// through the continuation-aware path (JS-style alternative retries).
@@ -3828,7 +3865,17 @@ func rx_match_alt = (
 		return rx_match_alt(p, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
 	if kind == RX_A_GROUP {
-		return rx_group_then_rest(p, atom, false, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_group_then_rest(
+			p,
+			atom,
+			false,
+			alt,
+			step_idx + 1,
+			input,
+			in_pos,
+			in_len,
+			ref caps,
+		)
 	}
 	var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 	if next < 0 {
@@ -3903,8 +3950,8 @@ func rx_single_atom = (
 		// success; on failure restore the span this path started with.
 		var int g = p.atom_v0.load_int(atom)
 		var int at = rx_last_capture(caps, g)
-		var int old_start = -1
-		var int old_end = -1
+		var old_start = -1
+		var old_end = -1
 		if at >= 0 {
 			old_start = caps.slots.load_int(at + 1)
 			old_end = caps.slots.load_int(at + 2)
@@ -3954,8 +4001,8 @@ func rx_group_then_rest = (
 ) {
 	var int g = p.atom_v0.load_int(atom)
 	var int at = rx_last_capture(caps, g)
-	var int old_start = -1
-	var int old_end = -1
+	var old_start = -1
+	var old_end = -1
 	if at >= 0 {
 		old_start = caps.slots.load_int(at + 1)
 		old_end = caps.slots.load_int(at + 2)
@@ -3993,7 +4040,18 @@ func rx_group_then_rest = (
 			}
 		}
 		if branches {
-			rx_push_frame(ref caps, if optional -> RX_MODE_OPTIONAL else -> RX_MODE_ONCE, atom, cont_alt, cont_step, 0, 0, 0, 0, in_pos)
+			rx_push_frame(
+				ref caps,
+				if optional -> RX_MODE_OPTIONAL else -> RX_MODE_ONCE,
+				atom,
+				cont_alt,
+				cont_step,
+				0,
+				0,
+				0,
+				0,
+				in_pos,
+			)
 			var int r = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
 			if r >= 0 {
 				return r
@@ -4051,10 +4109,32 @@ func rx_star = (
 ) {
 	var int kind = p.atom_kind.load_int(atom)
 	if kind == RX_A_GROUP {
-		return rx_star_group(p, atom, min_count, lazy, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		return rx_star_group(
+			p,
+			atom,
+			min_count,
+			lazy,
+			cont_alt,
+			cont_step,
+			input,
+			in_pos,
+			in_len,
+			ref caps,
+		)
 	}
 	if kind == RX_A_BACKREF {
-		return rx_star_backref(p, atom, min_count, lazy, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		return rx_star_backref(
+			p,
+			atom,
+			min_count,
+			lazy,
+			cont_alt,
+			cont_step,
+			input,
+			in_pos,
+			in_len,
+			ref caps,
+		)
 	}
 	// Greedily consume the longest run of matching characters. The test is
 	// inlined per atom kind (no per-byte call): the run is the innermost
@@ -4197,8 +4277,8 @@ func rx_group_iteration = (
 ) {
 	var int g = p.atom_v0.load_int(atom)
 	var int at = rx_last_capture(caps, g)
-	var int old_start = -1
-	var int old_end = -1
+	var old_start = -1
+	var old_end = -1
 	if at >= 0 {
 		old_start = caps.slots.load_int(at + 1)
 		old_end = caps.slots.load_int(at + 2)
@@ -4235,7 +4315,18 @@ func rx_group_iteration = (
 			}
 		}
 		if branches {
-			rx_push_frame(ref caps, RX_MODE_STAR, atom, cont_alt, cont_step, min_count, 0, lazy, 0, in_pos)
+			rx_push_frame(
+				ref caps,
+				RX_MODE_STAR,
+				atom,
+				cont_alt,
+				cont_step,
+				min_count,
+				0,
+				lazy,
+				0,
+				in_pos,
+			)
 			var int r = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
 			if r >= 0 {
 				return r
@@ -4252,7 +4343,18 @@ func rx_group_iteration = (
 				if min_count > 0 {
 					new_min = min_count - 1
 				}
-				var int r = rx_star_group(p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
+				var int r = rx_star_group(
+					p,
+					atom,
+					new_min,
+					lazy,
+					cont_alt,
+					cont_step,
+					input,
+					next,
+					in_len,
+					ref caps,
+				)
 				if r >= 0 {
 					return r
 				}
@@ -4284,9 +4386,31 @@ func rx_star_group = (
 				return stop
 			}
 		}
-		return rx_group_iteration(p, atom, cont_alt, cont_step, min_count, lazy, input, in_pos, in_len, ref caps)
+		return rx_group_iteration(
+			p,
+			atom,
+			cont_alt,
+			cont_step,
+			min_count,
+			lazy,
+			input,
+			in_pos,
+			in_len,
+			ref caps,
+		)
 	}
-	var int r = rx_group_iteration(p, atom, cont_alt, cont_step, min_count, lazy, input, in_pos, in_len, ref caps)
+	var int r = rx_group_iteration(
+		p,
+		atom,
+		cont_alt,
+		cont_step,
+		min_count,
+		lazy,
+		input,
+		in_pos,
+		in_len,
+		ref caps,
+	)
 	if r >= 0 {
 		return r
 	}
@@ -4325,7 +4449,18 @@ func rx_star_backref = (
 				if min_count > 0 {
 					new_min = min_count - 1
 				}
-				return rx_star_backref(p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
+				return rx_star_backref(
+					p,
+					atom,
+					new_min,
+					lazy,
+					cont_alt,
+					cont_step,
+					input,
+					next,
+					in_len,
+					ref caps,
+				)
 			}
 		}
 		return -1
@@ -4337,7 +4472,18 @@ func rx_star_backref = (
 			if min_count > 0 {
 				new_min = min_count - 1
 			}
-			var int r = rx_star_backref(p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
+			var int r = rx_star_backref(
+				p,
+				atom,
+				new_min,
+				lazy,
+				cont_alt,
+				cont_step,
+				input,
+				next,
+				in_len,
+				ref caps,
+			)
 			if r >= 0 {
 				return r
 			}
@@ -4378,7 +4524,18 @@ func rx_counted = (
 			const seq = p.atom_v1.load_int(atom)
 			var alt_k = p.seq_alt0.load_int(seq)
 			for _ of 0..p.seq_nalt.load_int(seq) {
-				rx_push_frame(ref caps, RX_MODE_COUNTED, atom, cont_alt, cont_step, min_count, max_count, lazy, count, in_pos)
+				rx_push_frame(
+					ref caps,
+					RX_MODE_COUNTED,
+					atom,
+					cont_alt,
+					cont_step,
+					min_count,
+					max_count,
+					lazy,
+					count,
+					in_pos,
+				)
 				const r = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
 				if r >= 0 {
 					return r
@@ -4403,7 +4560,20 @@ func rx_counted = (
 			var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 			if next >= 0 {
 				if next != in_pos {
-					return rx_counted(p, atom, min_count, max_count, lazy, count + 1, cont_alt, cont_step, input, next, in_len, ref caps)
+					return rx_counted(
+						p,
+						atom,
+						min_count,
+						max_count,
+						lazy,
+						count + 1,
+						cont_alt,
+						cont_step,
+						input,
+						next,
+						in_len,
+						ref caps,
+					)
 				}
 			}
 		}
@@ -4413,7 +4583,20 @@ func rx_counted = (
 		var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 		if next >= 0 {
 			if next != in_pos {
-				var int r = rx_counted(p, atom, min_count, max_count, lazy, count + 1, cont_alt, cont_step, input, next, in_len, ref caps)
+				var int r = rx_counted(
+					p,
+					atom,
+					min_count,
+					max_count,
+					lazy,
+					count + 1,
+					cont_alt,
+					cont_step,
+					input,
+					next,
+					in_len,
+					ref caps,
+				)
 				if r >= 0 {
 					return r
 				}
@@ -4446,7 +4629,17 @@ func rx_optional = (
 			return skip
 		}
 		if kind == RX_A_GROUP {
-			return rx_group_then_rest(p, atom, true, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			return rx_group_then_rest(
+				p,
+				atom,
+				true,
+				cont_alt,
+				cont_step,
+				input,
+				in_pos,
+				in_len,
+				ref caps,
+			)
 		}
 		var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 		if next >= 0 {
@@ -4455,7 +4648,17 @@ func rx_optional = (
 		return -1
 	}
 	if kind == RX_A_GROUP {
-		var int grouped = rx_group_then_rest(p, atom, true, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		var int grouped = rx_group_then_rest(
+			p,
+			atom,
+			true,
+			cont_alt,
+			cont_step,
+			input,
+			in_pos,
+			in_len,
+			ref caps,
+		)
 		if grouped >= 0 {
 			return grouped
 		}
@@ -4643,9 +4846,9 @@ func rx_compile_seq = (string pattern, int s, int e, ref RxProg p, out int) {
 	// Placeholders; patched below once the alt range is known.
 	p.seq_alt0.store_int(seq_id, 0)
 	p.seq_nalt.store_int(seq_id, 0)
-	var int first_alt = -1
-	var int prev_alt = -1
-	var int nalt = 0
+	var first_alt = -1
+	var prev_alt = -1
+	var nalt = 0
 	var a = s
 	while true {
 		var int bar = next_top_level_alt(pattern, a, e)
@@ -4741,7 +4944,7 @@ func rx_compile_alt = (string pattern, int s, int e, ref RxProg p, out int) {
 	var i = s
 	while i < e {
 		var char c = pattern.at(i)
-		var int atom = -1
+		var atom = -1
 		var int consumed = i + 1
 		var no_quant = false
 		if c == '^' {
@@ -4819,10 +5022,20 @@ func rx_compile_alt = (string pattern, int s, int e, ref RxProg p, out int) {
 										atom = rx_push_atom(ref p, RX_A_CLASS, cls, 0)
 									} else {
 										if is_boundary_escape(ec) {
-											atom = rx_push_atom(ref p, RX_A_WORD, if ec == 'b' -> 1 else -> 0, 0)
+											atom = rx_push_atom(
+												ref p,
+												RX_A_WORD,
+												if ec == 'b' -> 1 else -> 0,
+												0,
+											)
 											no_quant = true
 										} else {
-											atom = rx_push_atom(ref p, RX_A_LIT, escaped_byte_value(ec), 0)
+											atom = rx_push_atom(
+												ref p,
+												RX_A_LIT,
+												escaped_byte_value(ec),
+												0,
+											)
 										}
 									}
 								}
@@ -4850,8 +5063,8 @@ func rx_compile_alt = (string pattern, int s, int e, ref RxProg p, out int) {
 		// engine's ordering).
 		var int q = RX_Q_NONE
 		var lazy = 0
-		var int mn = 0
-		var int mx = 0
+		var mn = 0
+		var mx = 0
 		if no_quant == false {
 			consumed = rx_parse_quant(pattern, consumed, e, ref q, ref lazy, ref mn, ref mx)
 		}
@@ -5091,7 +5304,6 @@ func rx_set_bit = (ref RxProg p, int cls, int code: code >= 0 && code < 256) {
 	var int word = p.bits.load_int(cls * 4 + (code >> 6))
 	p.bits.store_int(cls * 4 + (code >> 6), word | (1 << (code & 63)))
 }
-
 
 // The lowercase member set of shorthand class `kind`, expressed as bitmap
 // mutations: complement shorthands (uppercase) fill everything EXCEPT the

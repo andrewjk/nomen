@@ -72,7 +72,7 @@ pub func test_signed_and_unsigned_quotients_and_remainders_by_literals = (ref Te
 		"1844674407370955161 5 184467440737 4479923745225474757
 		"-3276 3276 -1
 		"-1005
-	"")
+		"")
 }
 
 pub func test_quotients_and_remainders_by_powers_of_two_and_consts = (ref Tester t) {
@@ -134,5 +134,5 @@ pub func test_quotients_and_remainders_by_powers_of_two_and_consts = (ref Tester
 		"2305843009213693951 3 -9221120230598635524 13837309855095853053 -228332501107680039
 		"-2305843009213693952 0 -4613937822536040450 4613937818241073153 228332501107684140
 		"1363713826 2034863
-	"")
+		"")
 }

@@ -155,7 +155,7 @@ pub func test_a_call_may_read_the_value_its_result_replaces = (ref Tester tester
 		"string c??
 		"list l??
 		"local class t???
-	"")
+		"")
 }
 
 pub func test_match_arms_can_call_functions_that_return_nothing = (ref Tester t) {

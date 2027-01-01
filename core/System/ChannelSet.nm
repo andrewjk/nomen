@@ -57,32 +57,12 @@ pub mv struct ChannelSet {
 	}
 
 	internal func open = (ref self {}) {
-		#if META.arch == "c" {
-			#raw {
-				__nomen_select_open((struct nomen_select *)self);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x0, x19
-				bl ___nomen_select_open
-			}
-		}
+		fast_select_open(asm_address(self))
 	}
 
 	// Watch the channel at `chan` (Channel.add_to): returns its index.
 	internal func push = (self, uint64 chan, out int) {
-		#if META.arch == "c" {
-			#raw {
-				return (long long)__nomen_select_push((struct nomen_select *)self, chan);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x0, x19
-				bl ___nomen_select_push
-			}
-		}
+		return fast_select_push(asm_address(self), chan)
 	}
 
 	/**
@@ -137,32 +117,12 @@ pub mv struct ChannelSet {
 	// The runtime wait with a deadline: an index, -1 (all closed), -2
 	// (cancelled) or -3 (timed out).
 	internal func pick_for = (self, int ms, out int) {
-		#if META.arch == "c" {
-			#raw {
-				return (long long)__nomen_select_wait_for((struct nomen_select *)self, (long long)ms);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x0, x19
-				bl ___nomen_select_wait_for
-			}
-		}
+		return fast_select_wait_for(asm_address(self), ms)
 	}
 
 	// The runtime wait: an index, -1 (all closed) or -2 (cancelled).
 	internal func pick = (self, out int) {
-		#if META.arch == "c" {
-			#raw {
-				return (long long)__nomen_select_wait((struct nomen_select *)self);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x0, x19
-				bl ___nomen_select_wait
-			}
-		}
+		return fast_select_wait(asm_address(self))
 	}
 
 	/**
@@ -170,16 +130,6 @@ pub mv struct ChannelSet {
 	 * touched.
 	 **/
 	pub func #destroy = (self) {
-		#if META.arch == "c" {
-			#raw {
-				__nomen_select_close((struct nomen_select *)self);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x0, x19
-				bl ___nomen_select_close
-			}
-		}
+		fast_select_close(asm_address(self))
 	}
 }

@@ -19,12 +19,12 @@ pub func test_plain_elements_over_a_dirty_heap = (ref Tester t) {
 			var cells = StableList<Cell>()
 			for i of 0..256 {
 				cells.push([
-					..Cell(-7),
-					small = true,
-					tag = 99 as int16,
-					weight = 7.5,
-					next = 12345,
-				])
+						..Cell(-7),
+						small = true,
+						tag = 99 as int16,
+						weight = 7.5,
+						next = 12345,
+					])
 			}
 		}
 	}

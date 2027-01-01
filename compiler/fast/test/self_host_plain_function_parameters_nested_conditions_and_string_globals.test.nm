@@ -56,6 +56,6 @@ pub func test_plain_function_parameters_nested_conditions_and_string_globals = (
 		"x
 		"literal
 		"both
-	"")
-program()
+		"")
+	program()
 }

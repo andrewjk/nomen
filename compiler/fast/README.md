@@ -168,8 +168,9 @@ Only signatures are kept. One pass over the tokens finds which functions change 
   It needs Node and `clang`, and `zig` for what's for Linux and JavaScript
 - `build/nomenf COMMAND`: `run`, `build`, `check`, `debug`, `test`, `format`, `docs`, `init`, `install`, `update` and `lsp`, as
   `nomen` has them. `nomenf help` lists the options
-- `dev/library.py`: what of the library can't be shown to be right, against `library/unproven.txt` (`library.sh` runs it);
-  `dev/shown.py edit`, change `build/shown`, then `dev/shown.py save`: give the library constraints of its own
+- `dev/library.py`: what of the library can't be shown to be right, against `library/unproven.txt` (`library.sh` runs it)
+- `dev/kernels.mjs [edit]`: are the machine instructions in `BigInt.nm` those of `library/kernels.s`?
+- `library/own`: what only the compiler itself may use of the library, which `dev/own.sh` adds for it
 - `build/nomenf target x.nm -o x`: compile a program. `--release` takes about 4 times as long and makes faster
   programs, without debug information. `--c` goes through C (and with `--names` leaves it there, in `x.c`). `--js` writes JavaScript. `--no-debug` only leaves that out. `--times` shows where the time goes, and `--names` keeps names for crash reports.
 

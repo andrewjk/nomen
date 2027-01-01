@@ -17,8 +17,15 @@ Set its text with `set_text` and its weight with `set_bold`.
 - `func intrinsic_size = (self, out Size)` — The control's natural size given unlimited space (`Control` conformance).
 - `func set_frame = (ref self {}, int x, int y, int width, int height)` — Place the control at (`x`, `y`) with the given size, in points. Layout containers call this for you (`Control` conformance).
 
-## `mv struct Text: Control`
+## `struct TextHandle`
 
-A text label
+Refers to a Text, and can be copied.
 
-Set its text with `set_text` and its weight with `set_bold`.
+**Members:**
+
+- `func #init = (self, Text from)`
+- `func set_text = (self, string text)`
+- `func get_text = (self, out string)`
+- `func set_bold = (self, bool bold)`
+- `func measure = (self, BoxConstraints constraints, out Size)`
+- `func intrinsic_size = (self, out Size)`

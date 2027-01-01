@@ -349,10 +349,10 @@ pub func test_every_hoisted_argument_is_emitted = (ref Tester t) {
 			)
 			total += v
 			total = (switch { case (total & i) == -1 -> three(
-				one(total),
-				(switch { case i <= total -> 1 case _ -> 2 }),
-				3,
-			) case _ -> total })
+						one(total),
+						(switch { case i <= total -> 1 case _ -> 2 }),
+						3,
+					) case _ -> total })
 		}
 		return total
 	}

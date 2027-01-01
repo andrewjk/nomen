@@ -43,19 +43,6 @@ internal struct FileOs {
 	 * The directory descriptor that stands for the working directory (AT_FDCWD).
 	 **/
 	internal func working_directory = (out int) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <dirent.h>
-				#include <fcntl.h>
-				#include <sys/file.h>
-				#include <sys/stat.h>
-				#ifdef __linux__
-				// glibc only declares it under _GNU_SOURCE.
-				struct statx;
-				extern int statx(int, const char *restrict, int, unsigned int, struct statx *restrict);
-				#endif
-			}
-		}
 		#if META.platform == "linux" {
 			return -100
 		} else {

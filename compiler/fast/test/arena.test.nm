@@ -31,7 +31,7 @@ pub func test_alloc_get_free_is_valid_stale_handle_detected_slot_reused = (ref T
 		"r0idx=0 r2idx=0
 		"r0_still_stale=false
 		"reused
-	"")
+		"")
 }
 
 // Value-struct payloads exercise the mv-struct load/binding interplay:

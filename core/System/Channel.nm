@@ -144,66 +144,7 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 
 	// Allocate and initialize the mutex and condition variable.
 	internal func open = (ref self {}) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <pthread.h>
-				#ifndef NOMEN_CHANNEL_NODE_DEFINED
-				#define NOMEN_CHANNEL_NODE_DEFINED
-				struct nomen_channel_node {
-					struct nomen_channel_node *next;
-					unsigned long long value[2]; // the payload: T-sized (a string's fat pair)
-				};
-				#endif
-			}
-		}
-		#if META.arch == "c" {
-			#raw {
-				self->mu = (unsigned long long)malloc(sizeof(pthread_mutex_t));
-				self->not_empty_cv = (unsigned long long)malloc(sizeof(pthread_cond_t));
-				pthread_mutex_init((pthread_mutex_t *)self->mu, NULL);
-				pthread_cond_init((pthread_cond_t *)self->not_empty_cv, NULL);
-				self->not_full_cv = (unsigned long long)malloc(sizeof(pthread_cond_t));
-				pthread_cond_init((pthread_cond_t *)self->not_full_cv, NULL);
-				self->head = 0;
-				self->tail = 0;
-				self->waiters = 0;
-				self->closed = 0;
-				self->capacity = 0;
-				self->count = 0;
-				self->send_waiters = 0;
-				self->selects = 0;
-				self->spare = 0;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (set by prologue)
-				mov x0, #64
-				bl _malloc
-				str x0, [x19, #8]
-				mov x1, #0
-				bl _pthread_mutex_init
-				mov x0, #64
-				bl _malloc
-				str x0, [x19, #16]
-				mov x1, #0
-				bl _pthread_cond_init
-				str xzr, [x19, #24]
-				str xzr, [x19, #32]
-				mov x0, #64
-				bl _malloc
-				str x0, [x19, #72]        // not_full_cv
-				mov x1, #0
-				bl _pthread_cond_init
-				str xzr, [x19, #40]
-				str xzr, [x19, #48]
-				str xzr, [x19, #56]       // capacity
-				str xzr, [x19, #64]       // count
-				str xzr, [x19, #80]       // send_waiters
-				str xzr, [x19, #88]       // selects
-				str xzr, [x19, #96]       // spare
-			}
-		}
+		fast_channel_open(asm_address(self))
 	}
 
 	/**
@@ -213,201 +154,9 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	 * channel, or on a full one that is closed while the sender waits, aborts the program.
 	 **/
 	pub func send = (self, mv T value) {
-		#if META.arch == "c" {
-			#raw {
-				// The payload area is sized for T (at least the two-word default).
-				size_t _bytes = sizeof(T) > sizeof(unsigned long long[2]) ? sizeof(T) : sizeof(unsigned long long[2]);
-				struct nomen_channel_node *n = (struct nomen_channel_node *)__atomic_exchange_n(
-					&self->spare, 0, __ATOMIC_ACQUIRE);
-				if (!n) n = (struct nomen_channel_node *)malloc(
-					sizeof(struct nomen_channel_node *) + _bytes);
-				memset(n->value, 0, _bytes);
-				T _v = value;
-				#if T_NEEDS_STRDUP
-				// Owned copy by length (strings may hold NUL bytes): the node owns
-				// its buffer, so the message survives the sender's scope exit.
-				if (_v.ptr) _v = nomen_str_dup(_v);
-				#endif
-				#if T_ENUM_OWNS
-				// A `mv enum` keeps the enum copy convention: the node owns a deep
-				// copy of the payloads, the sender frees its own.
-				_v = T_enum_copy(_v);
-				#endif
-				#if T_TUPLE_OWNS
-				// A tuple holding strings: the node owns copies of them, the sender
-				// frees its own.
-				T_tuple_copy(&_v);
-				#endif
-				memcpy(n->value, &_v, sizeof(T));
-				#if T_TAKES_OWNERSHIP
-				// A `mv` struct moved in: the node owns its resources now, so zero
-				// the sender's storage (its scope-exit destroy becomes a no-op).
-				memset((void *)&(*value), 0, sizeof(T));
-				#endif
-				n->next = NULL;
-				pthread_mutex_lock((pthread_mutex_t *)self->mu);
-				for (;;) {
-					if (self->closed) {
-						pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-						__nomen_channel_send_closed_abort();
-					}
-					if (!self->capacity || self->count < self->capacity) break;
-					// Full: wait for room. A cancelled sender stops waiting and
-					// queues its message anyway (nothing is lost).
-					if (!__nomen_fiber_waitq_park(
-							(struct nomen_fiber **)&self->send_waiters, (void *)self->mu, (void *)self->not_full_cv)) {
-						break;
-					}
-				}
-				if (self->tail) {
-					((struct nomen_channel_node *)self->tail)->next = n;
-				} else {
-					self->head = (unsigned long long)n;
-				}
-				self->tail = (unsigned long long)n;
-				self->count++;
-				pthread_cond_signal((pthread_cond_t *)self->not_empty_cv);
-				if (self->selects) __nomen_channel_notify(&self->selects);
-				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->waiters);
-				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (set by prologue), x1 = value: a scalar's bits (a
-				// float's too), a string's ptr (x2 = len), or a value struct's
-				// ADDRESS. The T_* flags fold to constant branches per
-				// instantiation. Node = { next, payload }, payload >= 2 words.
-				sub sp, sp, #32           // [sp]=word0 [sp+8]=word1 [sp+16]=node
-				mov x9, #T_IS_AGGREGATE
-				cmp x9, #0
-				b.ne 5f
-				mov x9, #T_FAT
-				cmp x9, #0
-				b.ne 1f
-				mov x2, #0                // one-word payload: second word is zero
-				1:
-				stp x1, x2, [sp, #0]
-				add x9, x19, #96          // reuse the spare node, if any
-				swpal xzr, x0, [x9]
-				cbnz x0, 20f
-				mov x0, #24               // node = { next, value[2] }
-				bl _malloc
-				20:
-				str x0, [sp, #16]         // save node across the copy call
-				mov x9, #T_FAT
-				cmp x9, #0
-				b.eq 2f
-				ldr x1, [sp, #0]          // value.ptr
-				cbz x1, 2f
-				// Owned copy by length (strings may hold NUL bytes):
-				// x0 = malloc(len + 1); memcpy(x0, ptr, len); x0[len] = 0
-				ldr x0, [sp, #8]          // value.len
-				add x0, x0, #1
-				bl _malloc
-				ldr x1, [sp, #0]          // value.ptr
-				ldr x2, [sp, #8]          // value.len
-				bl _memcpy                // x0 = owned copy (node owns its buffer)
-				ldr x2, [sp, #8]
-				strb wzr, [x0, x2]
-				str x0, [sp, #0]          // the payload is the copy
-				2:
-				ldr x2, [sp, #16]         // node
-				ldp x0, x1, [sp, #0]      // payload words
-				stp x0, x1, [x2, #8]      // node->value = payload
-				b 6f
-				5:
-				// Value struct: byte-copy T_SIZE bytes from its address.
-				str x1, [sp, #0]          // source address
-				add x9, x19, #96          // reuse the spare node, if any
-				swpal xzr, x0, [x9]
-				cbnz x0, 21f
-				mov x0, #T_SIZE
-				add x0, x0, #8            // next + payload
-				bl _malloc
-				21:
-				str x0, [sp, #16]
-				add x0, x0, #8            // dest = node->value
-				ldr x1, [sp, #0]
-				mov x2, #T_SIZE
-				bl _memcpy
-				mov x9, #T_ENUM_OWNS
-				cmp x9, #0
-				b.eq 7f
-				// A `mv enum`: deep-copy the node's payloads in place (the sender
-				// frees its own).
-				ldr x0, [sp, #16]
-				add x0, x0, #8
-				bl T_enum_copy
-				7:
-				mov x9, #T_TUPLE_OWNS
-				cmp x9, #0
-				b.eq 22f
-				// A tuple holding strings: copy them into the node in place (the
-				// sender frees its own).
-				ldr x0, [sp, #16]
-				add x0, x0, #8
-				bl T_tuple_copy
-				22:
-				mov x9, #T_TAKES_OWNERSHIP
-				cmp x9, #0
-				b.eq 6f
-				// A `mv` struct moved in: zero the sender's storage.
-				ldr x0, [sp, #0]
-				mov x1, #0
-				mov x2, #T_SIZE
-				bl _memset
-				6:
-				ldr x2, [sp, #16]         // node
-				str xzr, [x2, #0]         // node->next = NULL
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_lock
-				12:
-				ldr x9, [x19, #48]        // closed?
-				cbz x9, 8f
-				ldr x0, [x19, #8]
-				bl _pthread_mutex_unlock
-				bl ___nomen_channel_send_closed_abort
-				8:
-				ldr x9, [x19, #56]        // capacity (0: unbounded)
-				cbz x9, 13f
-				ldr x10, [x19, #64]       // count
-				cmp x10, x9
-				b.lo 13f
-				// Full: wait for room, then recheck closed and the count. A
-				// cancelled sender (park returns 0) queues its message anyway.
-				add x0, x19, #80          // &self->send_waiters
-				ldr x1, [x19, #8]         // mu
-				ldr x2, [x19, #72]        // not_full_cv
-				bl ___nomen_fiber_waitq_park
-				cbnz x0, 12b
-				13:
-				ldr x2, [sp, #16]         // restore node
-				ldr x1, [x19, #32]        // tail
-				cbz x1, 3f
-				str x2, [x1, #0]          // tail->next = node
-				b 4f
-				3:
-				str x2, [x19, #24]        // head = node
-				4:
-				str x2, [x19, #32]        // tail = node
-				ldr x9, [x19, #64]
-				add x9, x9, #1
-				str x9, [x19, #64]        // count++
-				ldr x0, [x19, #16]        // not_empty_cv
-				bl _pthread_cond_signal
-				ldr x9, [x19, #88]        // signal waiting ChannelSets
-				cbz x9, 14f
-				add x0, x19, #88
-				bl ___nomen_channel_notify
-				14:
-				add x0, x19, #40          // &self->waiters — wake parked coroutines
-				bl ___nomen_fiber_waitq_wake
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_unlock
-				add sp, sp, #32
-			}
-		}
+		const node = fast_channel_node(asm_address(self), T_SIZE)
+		slot_put((node + 8) as ptr T, 0, mv value)
+		fast_channel_push(asm_address(self), node)
 	}
 
 	/**
@@ -450,17 +199,7 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	// take with a deadline: the node, or 0 (closed and drained), 1 (cancelled)
 	// or 2 (timed out). The runtime lives in src/build_common/channel_set_runtime.ts.
 	internal func take_for = (self, int ms, out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				return __nomen_channel_take_for((struct nomen_channel_hdr *)self, (long long)ms);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x0, x19
-				bl ___nomen_channel_take_for
-			}
-		}
+		return fast_channel_take_for(asm_address(self), ms)
 	}
 
 	/**
@@ -471,42 +210,7 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	 * Closing twice is harmless.
 	 **/
 	pub func close = (self) {
-		#if META.arch == "c" {
-			#raw {
-				pthread_mutex_lock((pthread_mutex_t *)self->mu);
-				self->closed = 1;
-				pthread_cond_broadcast((pthread_cond_t *)self->not_empty_cv);
-				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->waiters);
-				pthread_cond_broadcast((pthread_cond_t *)self->not_full_cv);
-				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->send_waiters);
-				if (self->selects) __nomen_channel_notify(&self->selects);
-				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (set by prologue)
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_lock
-				mov x9, #1
-				str x9, [x19, #48]        // closed = 1
-				ldr x0, [x19, #16]        // not_empty_cv: wake blocked threads
-				bl _pthread_cond_broadcast
-				add x0, x19, #40          // &self->waiters: wake parked coroutines
-				bl ___nomen_fiber_waitq_wake
-				ldr x0, [x19, #72]        // not_full_cv: wake blocked senders
-				bl _pthread_cond_broadcast
-				add x0, x19, #80          // &self->send_waiters
-				bl ___nomen_fiber_waitq_wake
-				ldr x9, [x19, #88]        // signal waiting ChannelSets
-				cbz x9, 1f
-				add x0, x19, #88
-				bl ___nomen_channel_notify
-				1:
-				ldr x0, [x19, #8]
-				bl _pthread_mutex_unlock
-			}
-		}
+		fast_channel_close(asm_address(self))
 	}
 
 	// Wait for a message and unlink its node: returns the node, or 0 when the
@@ -514,145 +218,14 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	// (a node is a malloc'd pointer, never 0 or 1). A cancelled coroutine
 	// waiting here resumes rather than waiting forever (cooperative cancel).
 	internal func take = (self, out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				pthread_mutex_lock((pthread_mutex_t *)self->mu);
-				while (!self->head) {
-					if (self->closed) {
-						pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-						return 0;
-					}
-					// Coroutines park instead of blocking.
-					if (!__nomen_fiber_waitq_park(
-							(struct nomen_fiber **)&self->waiters, (void *)self->mu, (void *)self->not_empty_cv)) {
-						pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-						return 1;
-					}
-				}
-				struct nomen_channel_node *n = (struct nomen_channel_node *)self->head;
-				self->head = (unsigned long long)n->next;
-				if (!self->head) self->tail = 0;
-				self->count--;
-				if (self->capacity) {
-					// Room for a waiting sender.
-					pthread_cond_signal((pthread_cond_t *)self->not_full_cv);
-					__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->send_waiters);
-				}
-				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-				return (unsigned long long)n;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (set by prologue). Returns the node (or 0 / 1) in x0.
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_lock
-				1:
-				ldr x1, [x19, #24]        // head
-				cbnz x1, 3f
-				ldr x9, [x19, #48]        // closed and drained: 0
-				cbnz x9, 5f
-				add x0, x19, #40          // &self->waiters
-				ldr x1, [x19, #8]         // mu
-				ldr x2, [x19, #16]        // not_empty_cv
-				bl ___nomen_fiber_waitq_park
-				cbnz x0, 1b
-				mov x9, #1                // cancelled while waiting: 1
-				b 6f
-				5:
-				mov x9, #0
-				b 6f
-				3:
-				// x1 = node: unlink it
-				ldr x2, [x1, #0]          // node->next
-				str x2, [x19, #24]        // head = node->next
-				cbnz x2, 4f
-				str xzr, [x19, #32]       // tail = 0
-				4:
-				ldr x9, [x19, #64]
-				sub x9, x9, #1
-				str x9, [x19, #64]        // count--
-				ldr x9, [x19, #56]        // bounded: room for a waiting sender
-				cbz x9, 7f
-				str x1, [sp, #-16]!       // keep the node across the calls
-				ldr x0, [x19, #72]        // not_full_cv
-				bl _pthread_cond_signal
-				add x0, x19, #80          // &self->send_waiters
-				bl ___nomen_fiber_waitq_wake
-				ldr x1, [sp], #16
-				7:
-				mov x9, x1
-				6:
-				str x9, [sp, #-16]!       // keep the result across the unlock
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_unlock
-				ldr x0, [sp], #16
-			}
-		}
+		return fast_channel_take(asm_address(self))
 	}
 
 	// Move the payload out of a node `take` returned, and free the node.
 	internal func unpack = (self, uint64 node, mv out T) {
-		#if META.arch == "c" {
-			#raw {
-				struct nomen_channel_node *n = (struct nomen_channel_node *)node;
-				T _r;
-				memcpy(&_r, n->value, sizeof(T));
-				// Keep the node for the next send; free the one it replaces.
-				n = (struct nomen_channel_node *)__atomic_exchange_n(
-					&self->spare, (unsigned long long)n, __ATOMIC_RELEASE);
-				if (n) free(n);
-				return _r;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (set by prologue), x1 = node. Returns the payload: a
-				// scalar in x0 (a float in d0), a string's fat pair in x0/x1, or a
-				// value struct copied into the caller's buffer at x8 (saved first —
-				// the calls clobber it).
-				str x8, [sp, #-16]!
-				str x1, [sp, #8]          // node
-				mov x9, #T_IS_AGGREGATE
-				cmp x9, #0
-				b.eq 6f
-				// Value struct: copy the payload into the result buffer.
-				ldr x0, [sp, #0]          // dest = result buffer
-				add x1, x1, #8            // src = node->value
-				mov x2, #T_SIZE
-				bl _memcpy
-				ldr x0, [sp, #8]          // node: keep it for the next send
-				add x9, x19, #96
-				swpal x0, x10, [x9]       // x10 = the spare it replaces
-				mov x0, x10
-				cbz x0, 4f
-				bl _free
-				b 4f
-				6:
-				ldp x0, x2, [x1, #8]      // payload words
-				stp x0, x2, [sp, #-16]!   // push payload
-				mov x0, x1                // x0 = node — the payload moved out
-				add x9, x19, #96          // keep it for the next send
-				swpal x0, x10, [x9]       // x10 = the spare it replaces
-				mov x0, x10
-				cbz x0, 22f
-				bl _free
-				22:
-				ldp x0, x1, [sp], #16     // pop payload → x0/x1 (return)
-				4:
-				ldr x8, [sp], #16         // restore the result buffer
-				mov x9, #T_IS_AGGREGATE
-				cmp x9, #0
-				b.eq 8f
-				mov x0, x8                // a struct result: x0 = its buffer
-				8:
-				mov x9, #T_IS_FLOAT
-				cmp x9, #0
-				b.eq 9f
-				fmov d0, x0               // a float result rides d0
-				9:
-			}
-		}
+		const value = slot_take((node + 8) as ptr T, 0)
+		fast_channel_spare(asm_address(self), node)
+		return value
 	}
 
 	/**
@@ -666,16 +239,7 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	// The channel's address (a ChannelSet watches the channel itself, never a
 	// copy).
 	internal func address = (self, out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				return (unsigned long long)self;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x0, x19
-			}
-		}
+		return asm_address(self)
 	}
 
 	/**
@@ -683,140 +247,13 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	 * of scope.
 	 **/
 	pub func #destroy = (self) {
-		#if META.arch == "c" {
-			#raw {
-				if (self->mu) {
-					// Drain any pending nodes. A string payload that was never
-					// received still owns its buffer — free it with the node. Any
-					// other payload is a plain value, never a pointer.
-					struct nomen_channel_node *n = (struct nomen_channel_node *)self->head;
-					while (n) {
-						struct nomen_channel_node *next = n->next;
-						#if T_NEEDS_STRDUP
-						if (n->value[0]) free((void *)n->value[0]);
-						#endif
-						#if T_TAKES_OWNERSHIP
-						T_drop((T *)n->value);
-						#endif
-						#if T_ENUM_OWNS
-						T_enum_free((T *)n->value);
-						#endif
-						#if T_TUPLE_OWNS
-						T_tuple_free((T *)n->value);
-						#endif
-						#if T_BOX_OWNS
-						// A `Box<T>` moved in: the node owns the wrapper and its pointee.
-						if (n->value[0]) {
-							T_box_destroy((T)n->value[0]);
-							free((void *)n->value[0]);
-						}
-						#endif
-						free(n);
-						n = next;
-					}
-					if (self->spare) free((void *)self->spare);
-					self->spare = 0;
-					pthread_mutex_destroy((pthread_mutex_t *)self->mu);
-					pthread_cond_destroy((pthread_cond_t *)self->not_empty_cv);
-					pthread_cond_destroy((pthread_cond_t *)self->not_full_cv);
-					free((void *)self->mu);
-					free((void *)self->not_empty_cv);
-					free((void *)self->not_full_cv);
-					self->mu = 0;
-					self->not_empty_cv = 0;
-					self->not_full_cv = 0;
-					self->count = 0;
-					self->head = 0;
-					self->tail = 0;
-					self->closed = 0;
-				}
-			}
+		var node = self.head
+		while node != 0 {
+			const next = (node as ptr uint64)[0]
+			slot_drop((node + 8) as ptr T, 0)
+			free(node)
+			node = next
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (set by prologue)
-				ldr x0, [x19, #8]         // self->mu
-				cbz x0, 9f
-				// Drain nodes (freeing string payloads only; any other payload
-				// is a plain value, never a pointer)
-				ldr x1, [x19, #24]        // head
-				1:
-				cbz x1, 3f
-				ldr x2, [x1, #0]          // next (before calls clobber x1)
-				stp x1, x2, [sp, #-16]!   // save node + next
-				mov x9, #T_FAT
-				cmp x9, #0
-				b.eq 2f
-				ldr x0, [x1, #8]          // payload ptr
-				cbz x0, 2f
-				bl _free
-				2:
-				mov x9, #T_TAKES_OWNERSHIP
-				cmp x9, #0
-				b.eq 10f
-				ldr x0, [sp, #0]          // node
-				add x0, x0, #8            // &node->value: a `mv` struct's destroy
-				bl T_drop
-				10:
-				mov x9, #T_ENUM_OWNS
-				cmp x9, #0
-				b.eq 11f
-				ldr x0, [sp, #0]          // node
-				add x0, x0, #8            // &node->value: a `mv enum`'s payloads
-				bl T_enum_free
-				11:
-				mov x9, #T_TUPLE_OWNS
-				cmp x9, #0
-				b.eq 23f
-				ldr x0, [sp, #0]          // node
-				add x0, x0, #8            // &node->value: a tuple's strings
-				bl T_tuple_free
-				23:
-				mov x9, #T_BOX_OWNS
-				cmp x9, #0
-				b.eq 15f
-				// A `Box<T>` moved in: destroy and free the wrapper.
-				ldr x0, [sp, #0]          // node
-				ldr x0, [x0, #8]          // the wrapper pointer
-				cbz x0, 15f
-				str x0, [sp, #-16]!
-				bl T_box_destroy
-				ldr x0, [sp], #16
-				bl _free
-				15:
-				ldr x0, [sp, #0]          // node
-				bl _free
-				ldr x1, [sp, #8]          // next
-				add sp, sp, #16
-				b 1b
-				3:
-				// Destroy mutex and condvar
-				ldr x0, [x19, #8]
-				bl _pthread_mutex_destroy
-				ldr x0, [x19, #16]
-				bl _pthread_cond_destroy
-				ldr x0, [x19, #72]
-				bl _pthread_cond_destroy
-				// Free mutex and condvar allocations, and the spare node
-				ldr x0, [x19, #96]
-				bl _free                  // free(NULL) is a no-op
-				str xzr, [x19, #96]
-				ldr x0, [x19, #8]
-				bl _free
-				ldr x0, [x19, #16]
-				bl _free
-				ldr x0, [x19, #72]
-				bl _free
-				// Zero all fields
-				str xzr, [x19, #8]
-				str xzr, [x19, #16]
-				str xzr, [x19, #24]
-				str xzr, [x19, #32]
-				str xzr, [x19, #48]
-				str xzr, [x19, #64]
-				str xzr, [x19, #72]
-				9:
-			}
-		}
+		fast_channel_free(asm_address(self))
 	}
 }

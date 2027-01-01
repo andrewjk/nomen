@@ -1670,9 +1670,9 @@ pub func test_arms_of_an_if = (ref Tester t) {
 		var yes = names.length == 0
 		var arr = Array<int>.with(3, 1)
 		async { if yes { Thread(add(
-			ref names,
-			2,
-		)).start() } else { Thread(add(ref names, 2)).start() } }
+						ref names,
+						2,
+					)).start() } else { Thread(add(ref names, 2)).start() } }
 		show(names.length + other.length + pair.a.length + n + arr.length)
 		if yes { return }
 	}

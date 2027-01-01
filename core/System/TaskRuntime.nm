@@ -43,18 +43,7 @@ pub struct TaskRuntime {
 	// must still hold a reference (see future_set_refs) — read BEFORE the
 	// final release, which frees the slot.
 	pub func future_result_uint64 = (uint64 future, out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				return *(unsigned long long *)(void *)((struct nomen_future *)(void *)future)->result_slot;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x0 = future; result_slot at #128
-				ldr x0, [x0, #128]
-				ldr x0, [x0]
-			}
-		}
+		return (fast_result_slot(future) as ptr uint64)[0]
 	}
 
 	/**
@@ -66,17 +55,7 @@ pub struct TaskRuntime {
 	// running task's completion drops one; the join drops the last (the
 	// future frees its slot, flag, and packed closure at zero).
 	pub func future_set_refs = (uint64 future, int refs) {
-		#if META.arch == "c" {
-			#raw {
-				((struct nomen_future *)(void *)future)->refs = refs;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x0 = future, x1 = refs (refs is at #116)
-				str w1, [x0, #116]
-			}
-		}
+		fast_set_refs(future, refs)
 	}
 
 	/**

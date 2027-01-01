@@ -35,101 +35,7 @@ pub mv struct Scrollable: Control {
 	// with `self` so Window-expecting constructors add their controls to the
 	// document view (registered once, like NomenResizeDelegate).
 	pub func #init = (self, Window window) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw("file") {
-				static id nomen_doc_content_view(id self, SEL cmd) {
-					(void)cmd;
-					return self;
-				}
-				static id nomen_document_view_class(void) {
-					Class Dv = objc_getClass("NomenDocumentView");
-					if (!Dv) {
-						Dv = objc_allocateClassPair(objc_getClass("NSView"), "NomenDocumentView", 0);
-						if (Dv) {
-							class_addMethod(Dv, sel_registerName("contentView"), (IMP)nomen_doc_content_view, "@@:");
-							objc_registerClassPair(Dv);
-						}
-					}
-					return Dv;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c", "file") {
-				static id nomen_doc_content_view(id self, SEL cmd) {
-					(void)cmd;
-					return self;
-				}
-				static id nomen_document_view_class(void) {
-					Class Dv = objc_getClass("NomenDocumentView");
-					if (!Dv) {
-						Dv = objc_allocateClassPair(objc_getClass("NSView"), "NomenDocumentView", 0);
-						if (Dv) {
-							class_addMethod(Dv, sel_registerName("contentView"), (IMP)nomen_doc_content_view, "@@:");
-							objc_registerClassPair(Dv);
-						}
-					}
-					return Dv;
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id sv = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSScrollView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 240, 160));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(sv, sel_registerName("setHasVerticalScroller:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(sv, sel_registerName("setDrawsBackground:"), 0);
-				id doc = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)(nomen_document_view_class(), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 0, 0));
-				((void(*)(id, SEL, id))objc_msgSend)(sv, sel_registerName("setDocumentView:"), doc);
-				((void(*)(id, SEL))objc_msgSend)(doc, sel_registerName("release"));
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), sv);
-				self.handle = (uint64_t)sv;
-				self.doc = (uint64_t)((id(*)(id, SEL))objc_msgSend)(sv, sel_registerName("documentView"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id sv = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSScrollView"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 240, 160));
-				((void(*)(id, SEL, BOOL))objc_msgSend)(sv, sel_registerName("setHasVerticalScroller:"), 1);
-				((void(*)(id, SEL, BOOL))objc_msgSend)(sv, sel_registerName("setDrawsBackground:"), 0);
-				id doc = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)(nomen_document_view_class(), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 0, 0));
-				((void(*)(id, SEL, id))objc_msgSend)(sv, sel_registerName("setDocumentView:"), doc);
-				((void(*)(id, SEL))objc_msgSend)(doc, sel_registerName("release"));
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), sv);
-				self->handle = (uint64_t)sv;
-				self->doc = (uint64_t)((id(*)(id, SEL))objc_msgSend)(sv, sel_registerName("documentView"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS — UIScrollView + a UIView document view; the constructors'
-				 * rootViewController.view path expects a UIWindow, so content_window
-				 * needs the same `-contentView` trick on a UIView subclass (see
-				 * GUI_PLAN Tier 2; defer with the other iOS stubs). */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Scrollable_init(asm_address(self), asm_address(window))
 	}
 
 	/**
@@ -139,50 +45,9 @@ pub mv struct Scrollable: Control {
 	// The value retains the document view (+1), so its scope-exit `#destroy` releases
 	// its OWN reference and the Scrollable's stays balanced.
 	pub func content_window = (self, out Window) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				extern void *_Window_traits[];
-				struct Window w;
-				w._vt = (void *)&_Window_traits;
-				w.handle = self->doc;
-				((id(*)(id, SEL))objc_msgSend)((id)self->doc, sel_registerName("retain"));
-				return w;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				extern void *Window_traits;
-				struct Window w;
-				w._vt = (void *)&Window_traits;
-				w.handle = self->doc;
-				((id(*)(id, SEL))objc_msgSend)((id)self->doc, sel_registerName("retain"));
-				return w;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				{
-					extern void *_Window_traits[];
-					struct Window w;
-					w._vt = (void *)&_Window_traits;
-					w.handle = 0;
-					return w;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				{
-					extern void *Window_traits;
-					struct Window w;
-					w._vt = (void *)&Window_traits;
-					w.handle = 0;
-					return w;
-				}
-			}
-		}
+		const to = fast_malloc(64)
+		fast_gui_Scrollable_content_window(asm_address(self), to)
+		return fast_gui_take<Window>(to)
 	}
 
 	/**
@@ -210,38 +75,7 @@ pub mv struct Scrollable: Control {
 	// render bunched at the bottom of the scroll region — filling the
 	// viewport keeps the content top-anchored (and drops the scrollbar).
 	pub func set_content_size = (self, int width, int height) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id clip = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("contentView"));
-				CGRect clip_bounds = ((CGRect(*)(id, SEL))objc_msgSend)(clip, sel_registerName("bounds"));
-				double frame_h = (double)height;
-				if (frame_h < clip_bounds.size.height) frame_h = clip_bounds.size.height;
-				((void(*)(id, SEL, CGSize))objc_msgSend)(
-					(id)self->doc, sel_registerName("setFrameSize:"),
-					((CGSize(*)(double, double))CGSizeMake)((double)width, frame_h));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id clip = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("contentView"));
-				CGRect clip_bounds = ((CGRect(*)(id, SEL))objc_msgSend)(clip, sel_registerName("bounds"));
-				double frame_h = (double)height;
-				if (frame_h < clip_bounds.size.height) frame_h = clip_bounds.size.height;
-				((void(*)(id, SEL, CGSize))objc_msgSend)(
-					(id)self->doc, sel_registerName("setFrameSize:"),
-					((CGSize(*)(double, double))CGSizeMake)((double)width, frame_h));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Scrollable_set_content_size(asm_address(self), width, height)
 	}
 
 	/**
@@ -253,48 +87,7 @@ pub mv struct Scrollable: Control {
 	// initially shows an unflipped document's bottom-left corner — call once
 	// after the first layout.
 	pub func scroll_to_top = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id clip = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("contentView"));
-				id doc = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("documentView"));
-				CGRect doc_frame = ((CGRect(*)(id, SEL))objc_msgSend)(doc, sel_registerName("frame"));
-				CGRect clip_bounds = ((CGRect(*)(id, SEL))objc_msgSend)(clip, sel_registerName("bounds"));
-				// Set the clip's bounds origin directly — the one primitive the live
-				// scroll machinery can't constrain short of the edge. The unflipped
-				// document's top edge is at doc height; the visible origin sits
-				// `doc_h - clip_h` up from the bottom.
-				CGPoint origin = ((CGPoint(*)(double, double))CGPointMake)(
-					0, doc_frame.size.height - clip_bounds.size.height);
-				((void(*)(id, SEL, CGPoint))objc_msgSend)(clip, sel_registerName("setBoundsOrigin:"), origin);
-				((void(*)(id, SEL, id))objc_msgSend)((id)self->handle, sel_registerName("reflectScrolledClipView:"), clip);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id clip = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("contentView"));
-				id doc = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("documentView"));
-				CGRect doc_frame = ((CGRect(*)(id, SEL))objc_msgSend)(doc, sel_registerName("frame"));
-				CGRect clip_bounds = ((CGRect(*)(id, SEL))objc_msgSend)(clip, sel_registerName("bounds"));
-				// Set the clip's bounds origin directly — the one primitive the live
-				// scroll machinery can't constrain short of the edge. The unflipped
-				// document's top edge is at doc height; the visible origin sits
-				// `doc_h - clip_h` up from the bottom.
-				CGPoint origin = ((CGPoint(*)(double, double))CGPointMake)(
-					0, doc_frame.size.height - clip_bounds.size.height);
-				((void(*)(id, SEL, CGPoint))objc_msgSend)(clip, sel_registerName("setBoundsOrigin:"), origin);
-				((void(*)(id, SEL, id))objc_msgSend)((id)self->handle, sel_registerName("reflectScrolledClipView:"), clip);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Scrollable_scroll_to_top(asm_address(self))
 	}
 
 	/**
@@ -306,38 +99,7 @@ pub mv struct Scrollable: Control {
 	// own origin) before hit-testing content children — see the Scrollable
 	// design note in GUI.md.
 	pub func scroll_offset_y = (self, out int) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id clip = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("contentView"));
-				id doc = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("documentView"));
-				CGRect doc_frame = ((CGRect(*)(id, SEL))objc_msgSend)(doc, sel_registerName("frame"));
-				CGRect clip_bounds = ((CGRect(*)(id, SEL))objc_msgSend)(clip, sel_registerName("bounds"));
-				int offset = (int)(doc_frame.size.height - clip_bounds.size.height - clip_bounds.origin.y);
-				return offset < 0 ? 0 : offset; // content shorter than the viewport can't scroll
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id clip = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("contentView"));
-				id doc = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("documentView"));
-				CGRect doc_frame = ((CGRect(*)(id, SEL))objc_msgSend)(doc, sel_registerName("frame"));
-				CGRect clip_bounds = ((CGRect(*)(id, SEL))objc_msgSend)(clip, sel_registerName("bounds"));
-				int offset = (int)(doc_frame.size.height - clip_bounds.size.height - clip_bounds.origin.y);
-				return offset < 0 ? 0 : offset; // content shorter than the viewport can't scroll
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
+		return fast_gui_Scrollable_scroll_offset_y(asm_address(self))
 	}
 
 	/**
@@ -347,70 +109,14 @@ pub mv struct Scrollable: Control {
 	// shows its bottom by default, so this restores the initial view after a
 	// `scroll_to_top`).
 	pub func scroll_to_bottom = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id clip = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("contentView"));
-				// Set the clip's bounds origin directly — the one primitive the live
-				// scroll machinery can't constrain short of the edge. (0, 0) is the
-				// unflipped document's bottom-left corner.
-				((void(*)(id, SEL, CGPoint))objc_msgSend)(
-					clip, sel_registerName("setBoundsOrigin:"),
-					((CGPoint(*)(double, double))CGPointMake)(0, 0));
-				((void(*)(id, SEL, id))objc_msgSend)((id)self->handle, sel_registerName("reflectScrolledClipView:"), clip);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id clip = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("contentView"));
-				// Set the clip's bounds origin directly — the one primitive the live
-				// scroll machinery can't constrain short of the edge. (0, 0) is the
-				// unflipped document's bottom-left corner.
-				((void(*)(id, SEL, CGPoint))objc_msgSend)(
-					clip, sel_registerName("setBoundsOrigin:"),
-					((CGPoint(*)(double, double))CGPointMake)(0, 0));
-				((void(*)(id, SEL, id))objc_msgSend)((id)self->handle, sel_registerName("reflectScrolledClipView:"), clip);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Scrollable_scroll_to_bottom(asm_address(self))
 	}
 
 	/**
 	 * Show or hide the control.
 	 **/
 	pub func set_hidden = (self, bool hidden) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
+		fast_gui_Scrollable_set_hidden(asm_address(self), (if hidden -> 1 else -> 0))
 	}
 
 	/**
@@ -419,30 +125,7 @@ pub mv struct Scrollable: Control {
 	 **/
 	// ── Control trait conformance ──
 	pub func set_frame = (ref self {}, int x, int y, int width, int height) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Scrollable_set_frame(asm_address(self), x, y, width, height)
 	}
 
 	/**
@@ -477,36 +160,7 @@ pub mv struct Scrollable: Control {
 	}
 
 	func #destroy = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-				self->doc = 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-				self->doc = 0;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Scrollable_destroy(asm_address(self))
 	}
 
 	/**
@@ -524,30 +178,7 @@ pub mv struct Scrollable: Control {
 	// care about WHICH scrollable route by hit-testing or by reading
 	// `self.scroll_offset_y()` deltas.
 	pub func take_scroll = (self, out bool) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				extern double nomen_scroll_dx_acc;
-				extern double nomen_scroll_dy_acc;
-				return (nomen_scroll_dx_acc != 0.0) || (nomen_scroll_dy_acc != 0.0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				extern double nomen_scroll_dx_acc;
-				extern double nomen_scroll_dy_acc;
-				return (nomen_scroll_dx_acc != 0.0) || (nomen_scroll_dy_acc != 0.0);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				return 0;
-			}
-		}
+		return fast_gui_Scrollable_take_scroll() != 0
 	}
 }
 
@@ -561,68 +192,7 @@ pub mv struct Scrollable: Control {
 // raw-block-backed method returning a tuple fails the checker's destructuring —
 // native_intrinsic's free-function shape works.
 pub func content_click = (Scrollable scroll, int cx, int cy, out [int, int]) {
-	#if META.arch == "c" && META.platform == "macos" {
-		#raw {
-			id clip = ((id(*)(id, SEL))objc_msgSend)((id)scroll->handle, sel_registerName("contentView"));
-			id win = ((id(*)(id, SEL))objc_msgSend)((id)scroll->handle, sel_registerName("window"));
-			id cv = ((id(*)(id, SEL))objc_msgSend)(win, sel_registerName("contentView"));
-			CGRect cv_frame = ((CGRect(*)(id, SEL))objc_msgSend)(cv, sel_registerName("frame"));
-			CGRect clip_bounds = ((CGRect(*)(id, SEL))objc_msgSend)(clip, sel_registerName("bounds"));
-			// The visible rect in the window's content view (bottom-left origin).
-			CGRect visible = ((CGRect(*)(id, SEL, CGRect, id))objc_msgSend)(
-				clip, sel_registerName("convertRect:toView:"), clip_bounds, cv);
-			id doc = ((id(*)(id, SEL))objc_msgSend)((id)scroll->handle, sel_registerName("documentView"));
-			CGRect doc_frame = ((CGRect(*)(id, SEL))objc_msgSend)(doc, sel_registerName("frame"));
-			int visible_top = (int)(cv_frame.size.height - (visible.origin.y + visible.size.height));
-			int offset = (int)(doc_frame.size.height - clip_bounds.size.height - clip_bounds.origin.y);
-			if (offset < 0) offset = 0;
-			struct _Tuple_int_int r;
-			r._0 = cx - (int)visible.origin.x + (int)clip_bounds.origin.x;
-			r._1 = cy - visible_top + offset;
-			return r;
-		}
-	}
-	#if META.arch == "aarch64" && META.platform == "macos" {
-		#raw("c") {
-			id clip = ((id(*)(id, SEL))objc_msgSend)((id)scroll->handle, sel_registerName("contentView"));
-			id win = ((id(*)(id, SEL))objc_msgSend)((id)scroll->handle, sel_registerName("window"));
-			id cv = ((id(*)(id, SEL))objc_msgSend)(win, sel_registerName("contentView"));
-			CGRect cv_frame = ((CGRect(*)(id, SEL))objc_msgSend)(cv, sel_registerName("frame"));
-			CGRect clip_bounds = ((CGRect(*)(id, SEL))objc_msgSend)(clip, sel_registerName("bounds"));
-			// The visible rect in the window's content view (bottom-left origin).
-			CGRect visible = ((CGRect(*)(id, SEL, CGRect, id))objc_msgSend)(
-				clip, sel_registerName("convertRect:toView:"), clip_bounds, cv);
-			id doc = ((id(*)(id, SEL))objc_msgSend)((id)scroll->handle, sel_registerName("documentView"));
-			CGRect doc_frame = ((CGRect(*)(id, SEL))objc_msgSend)(doc, sel_registerName("frame"));
-			int visible_top = (int)(cv_frame.size.height - (visible.origin.y + visible.size.height));
-			int offset = (int)(doc_frame.size.height - clip_bounds.size.height - clip_bounds.origin.y);
-			if (offset < 0) offset = 0;
-			struct _Tuple_int_int r;
-			r._0 = cx - (int)visible.origin.x + (int)clip_bounds.origin.x;
-			r._1 = cy - visible_top + offset;
-			return r;
-		}
-	}
-	#if META.arch == "c" && META.platform == "ios" {
-		#raw {
-			/* TODO: iOS (see #init) */
-			{
-				struct _Tuple_int_int r;
-				r._0 = 0;
-				r._1 = 0;
-				return r;
-			}
-		}
-	}
-	#if META.arch == "aarch64" && META.platform == "ios" {
-		#raw("c") {
-			/* TODO: iOS (see #init) */
-			{
-				struct _Tuple_int_int r;
-				r._0 = 0;
-				r._1 = 0;
-				return r;
-			}
-		}
-	}
+	const to = fast_malloc(64)
+	fast_gui_content_click(asm_address(scroll), cx, cy, to)
+	return fast_gui_take<[int, int]>(to)
 }

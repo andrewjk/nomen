@@ -649,7 +649,7 @@ pub func test_they_copy_alone_and_in_containers_and_json_decodes_arrays_of = (re
 		"2 1.5
 		"1 2
 		"{\"items\":[{\"n\":1,\"on\":true},{\"n\":2,\"on\":false}],\"rows\":[[{\"n\":3,\"on\":false}],[]],\"grid\":[[{\"n\":4,\"on\":false},{\"n\":0,\"on\":true}]],\"deep\":[[],[{\"n\":5,\"on\":false}]],\"list\":[{\"n\":6,\"on\":false}],\"one\":{\"n\":7,\"on\":false}}
-	"")
+		"")
 }
 
 pub func test_a_struct_copies_when_it_holds_a_plain_struct_alone_or_in_a_list = (ref Tester t) {

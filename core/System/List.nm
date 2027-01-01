@@ -5,7 +5,7 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	/**
 	 * The number of elements in the list.
 	 **/
-	readonly int length: length >= 0 = 0
+	readonly int length: length >= 0 && length <= items.cap = 0
 	/**
 	 * The backing storage. Use the list's methods rather than touching it directly.
 	 **/
@@ -25,18 +25,18 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 			// caller's copy — it keeps the copying store, like strings and
 			// scalars.
 			if T_TAKES_OWNERSHIP {
-				self.items.store_take(self.length, value)
+				self.items.store_take(self.length, mv value)
 			} else {
-				self.items.store(self.length, value)
+				self.items.store(self.length, mv value)
 			}
 			self.length += 1
 			return
 		}
 		self.reserve(1)
 		if T_TAKES_OWNERSHIP {
-			self.items.store_take(self.length, value)
+			self.items.store_take(self.length, mv value)
 		} else {
-			self.items.store(self.length, value)
+			self.items.store(self.length, mv value)
 		}
 		self.length += 1
 	}
@@ -54,17 +54,17 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	internal func reserve = (
 		ref self { items },
 		int extra: extra >= 0,
-		out int: self.length += 0
+		out int: self.length += 0 && self.items.cap >= self.length + extra
 	) {
 		if self.length + extra <= self.items.cap {
 			return self.items.cap
 		}
-		var int new_cap = 4
+		var new_cap = 4
 		var int old_cap = self.items.cap
 		if old_cap >= 4 {
 			new_cap = old_cap * 2
 		}
-		while new_cap < self.length + extra; new_cap *= 2 { }
+		while new_cap < self.length + extra; new_cap *= 2 {}
 		self.items.grow(new_cap)
 		return self.items.cap
 	}
@@ -75,7 +75,7 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	 **/
 	pub func pop = (ref self { items }, mv out T: self.length -= 1) {
 		if self.length <= 0 {
-			return self.items.move(0)
+			panic("the list is empty")
 		}
 		var int idx = self.length - 1
 		self.length = idx
@@ -146,7 +146,7 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 		mv T value,
 		out: self.length += 0
 	) {
-		self.items.replace(i, value)
+		self.items.replace(i, mv value)
 	}
 
 	/**
@@ -157,35 +157,10 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	// `set`'s parameter constraint).
 	pub func set_or_panic = (ref self { items }, int i, mv T value, out: self.length += 0) {
 		if i >= 0 && i < self.length {
-			self.set(i, value)
+			self.set(i, mv value)
 			return
 		}
 		panic("index out of range")
-	}
-
-	// Address of the APPEND slot (element `length`) — the in-place push
-	// lowering's destination primitive, the in-place push contract). reserve must have
-	// run, so the slot exists. Offsets mirror the mono layout: length @8,
-	// items.data @24 (the Buffer mono is {_vt, data, cap} = 24 bytes).
-	internal func append_slot_ptr = (ref self { items }, out ptr T) {
-		#if META.arch == "c" {
-			#raw {
-				// Byte math + void* — the body must compile for EVERY element kind
-				// (values, strings, class/trait handles), so it never names T.
-				// T_SIZE substitutes to the element's real stride.
-				return (void *)((unsigned long long)self->items.data +
-					(unsigned long long)self->length * T_SIZE);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x0 = self (stack-less raw: read from x0). Returns x0 = slot address.
-				ldr x9, [x0, #8]
-				ldr x10, [x0, #24]
-				mov x11, #T_SIZE
-				madd x0, x9, x11, x10
-			}
-		}
 	}
 
 	// Address of element `i` (INTERNAL — the ELEMENT BORROW primitive):
@@ -250,7 +225,7 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 		self.reserve(1)
 		self.items.shift_up(i, self.length - i)
 		if T_TAKES_OWNERSHIP {
-			self.items.store_take(i, value)
+			self.items.store_take(i, mv value)
 		} else {
 			self.items.store(i, value)
 		}
@@ -268,9 +243,9 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 		self.reserve(1)
 		self.items.shift_up(i, self.length - i)
 		if T_TAKES_OWNERSHIP {
-			self.items.store_take(i, value)
+			self.items.store_take(i, mv value)
 		} else {
-			self.items.store(i, value)
+			self.items.store(i, mv value)
 		}
 		self.length += 1
 	}
@@ -340,11 +315,6 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	// keeps its one owner throughout, and the scratch slab owns nothing (`borrow_slots`).
 	pub func sort = (ref self { items }, out: self.length += 0) {
 		if T_HAS_ORDER {
-			if T_IS_VALUE_STRUCT {
-				// Compares its elements in their slots: see `comes_before`.
-				self.sort_by((a, b) => a < b)
-				return
-			}
 			const count = self.length
 			if count < 2 {
 				return
@@ -383,7 +353,11 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 						hi = count
 					}
 					if self.items.load(mid) < self.items.load(mid - 1) {
-						memcpy(scratch.items.data, self.items.data + (lo * T_SIZE) as uint64, width * T_SIZE)
+						memcpy(
+							scratch.items.data,
+							self.items.data + (lo * T_SIZE) as uint64,
+							width * T_SIZE,
+						)
 						var left = 0
 						var right = mid
 						var to = lo
@@ -397,7 +371,11 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 							}
 						}
 						// What is left of the right half is already in place.
-						memcpy(self.items.data + (to * T_SIZE) as uint64, scratch.items.data + (left * T_SIZE) as uint64, (width - left) * T_SIZE)
+						memcpy(
+							self.items.data + (to * T_SIZE) as uint64,
+							scratch.items.data + (left * T_SIZE) as uint64,
+							(width - left) * T_SIZE,
+						)
 					}
 				}
 			}
@@ -416,7 +394,11 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	 **/
 	// The same sort as `sort`, spelled twice so that `sort` compares numbers and strings
 	// without a closure call.
-	pub func sort_by = (ref self { items }, func (T a, T b, out bool) before, out: self.length += 0) {
+	pub func sort_by = (
+		ref self { items },
+		func(T a, T b, out bool) before,
+		out: self.length += 0
+	) {
 		const count = self.length
 		if count < 2 {
 			return
@@ -455,7 +437,11 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 					hi = count
 				}
 				if self.comes_before(mid, self, mid - 1, before) {
-					memcpy(scratch.items.data, self.items.data + (lo * T_SIZE) as uint64, width * T_SIZE)
+					memcpy(
+						scratch.items.data,
+						self.items.data + (lo * T_SIZE) as uint64,
+						width * T_SIZE,
+					)
 					var left = 0
 					var right = mid
 					var to = lo
@@ -469,7 +455,11 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 						}
 					}
 					// What is left of the right half is already in place.
-					memcpy(self.items.data + (to * T_SIZE) as uint64, scratch.items.data + (left * T_SIZE) as uint64, (width - left) * T_SIZE)
+					memcpy(
+						self.items.data + (to * T_SIZE) as uint64,
+						scratch.items.data + (left * T_SIZE) as uint64,
+						(width - left) * T_SIZE,
+					)
 				}
 			}
 		}
@@ -478,19 +468,20 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 
 	// Whether `before` puts element `i` ahead of element `j` of `other`. A struct element is
 	// borrowed in its slot: `load` would copy it, strings and all, for every comparison.
-	internal func comes_before = (self, int i, List<T> other, int j, func (T a, T b, out bool) before, out bool) {
-		if T_IS_VALUE_STRUCT {
-			ref a = self.at(i)
-			ref b = other.at(j)
-			return before(a, b)
-		} else {
-			return before(self.items.load(i), other.items.load(j))
-		}
+	internal func comes_before = (
+		self,
+		int i: i >= 0 && i < self.items.cap && i < self.length,
+		List<T> other,
+		int j: j >= 0 && j < other.items.cap && j < other.length,
+		func(T a, T b, out bool) before,
+		out bool
+	) {
+		return before(self.items.load(i), other.items.load(j))
 	}
 
 	// `Map.keys`, `Map.values` and `Set.to_list` (INTERNAL): `items` holds a copy of a hash
 	// table's slab, whose filled slots are the nonzero words of `used`. Close the gaps.
-	internal func pack = (ref self { items }, Buffer<int> used) {
+	internal func pack = (ref self { items }, Buffer<int> used: used.cap >= self.items.cap) {
 		var count = 0
 		var i = 0
 		while i < self.items.cap; i += 1 {
@@ -506,17 +497,22 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	// Scratch slots for `sort` and `reverse` (INTERNAL): elements pass through them as raw
 	// bytes that the sorted list still owns, so `return_slots` frees the slab without
 	// destroying what it last held.
-	internal func borrow_slots = (ref self { items }, int count) {
+	internal func borrow_slots = (
+		ref self { items },
+		int count,
+		out: self.length = count && self.items.cap >= count
+	) {
 		if count < 0 {
 			panic("List: negative count")
 		}
+		self.length = 0
 		self.items.init_view(calloc(count, T_SIZE), count)
 		self.length = count
 	}
-	internal func return_slots = (ref self { items }) {
+	internal func return_slots = (ref self { items }, out: self.length = 0) {
 		free(self.items.data)
-		self.items.clear_view()
 		self.length = 0
+		self.items.clear_view()
 	}
 
 	/**
@@ -529,173 +525,13 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	// here would never resolve to the `Array` mono. Offsets mirror the mono layout
 	// (length @8, items.data @24).
 	pub func to_array = (self, out Array<T>: out.length == self.length) {
-		#if META.arch == "c" {
-			#raw {
-				long long _header = 16;
-				long long _len = self->length;
-				void* _result = malloc(_header + _len * T_SIZE);
-				((long long*)_result)[0] = 0;
-				((long long*)_result)[1] = _len;
-				T* _data = (T*)((char*)_result + _header);
-				T* _src = (T*)(unsigned long long)self->items.data;
-				for (long long i = 0; i < _len; i++) {
-					#if T_HAS_COPY
-						_data[i] = T_copy(&_src[i]);
-					#elif T_ENUM_OWNS
-						_data[i] = T_enum_copy(_src[i]);
-					#elif T_BOX_OWNS
-						_data[i] = T_box_clone(_src[i]);
-					#elif T_NEEDS_STRDUP
-						_data[i] = nomen_str_dup(_src[i]);
-					#else
-						_data[i] = _src[i];
-					#endif
-				}
-				#if T_UNWRAP
-					// A generic-argument wrapper of an array (`int[]`): keep each
-					// copied slot's `value` (after the 8-byte vtable word), packed
-					// to the element stride.
-					for (long long i = 0; i < _len; i++) {
-						memmove((char*)_data + i * (T_SIZE - 8), (char*)_data + i * T_SIZE + 8,
-							T_SIZE - 8);
-					}
-				#endif
-				return _result;
-			}
+		const count = self.length
+		const made = malloc(count * META.size_of(T) + 1) as ptr T
+		var i = 0
+		while i < count; i += 1 {
+			slot_put(made, i, self.at_or_panic(i).copy())
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self. Returns x0 = heap-allocated array pointer
-				// ([ptr]=length, [ptr+8..]=data).
-				stp x20, x21, [sp, #-16]!
-				stp x22, x23, [sp, #-16]!
-				stp x24, x25, [sp, #-16]!
-				ldr x21, [x19, #8]          // x21 = length
-				ldr x24, [x19, #24]         // x24 = the list's slab
-
-				// ptr = malloc(8 + length * T_SIZE)
-				mov x2, #T_SIZE
-				mul x0, x21, x2
-				add x0, x0, #8
-				bl _malloc
-				mov x20, x0                 // x20 = base pointer
-				str x21, [x20]              // [ptr] = length
-
-				// memcpy(ptr + 8, slab, length * T_SIZE)
-				add x0, x20, #8
-				mov x1, x24
-				mov x2, #T_SIZE
-				mul x2, x21, x2
-				bl _memcpy
-
-				// T_FAT (string): give each slot its own copy of the bytes
-				// (length-based, so NUL bytes survive).
-				mov x7, #T_FAT
-				cmp x7, #1
-				b.ne .Llist_to_array_structs
-				mov x22, #0                 // i = 0
-				.Llist_to_array_loop:
-				cmp x22, x21
-				b.ge .Llist_to_array_end
-				add x23, x20, #8
-				add x23, x23, x22, lsl #4   // x23 = &slot[i]
-				ldr x0, [x23]
-				cbz x0, .Llist_to_array_next
-				ldr x0, [x23, #8]
-				add x0, x0, #1
-				bl _malloc                  // malloc(len + 1)
-				ldr x1, [x23]
-				ldr x2, [x23, #8]
-				bl _memcpy                  // returns the destination
-				ldr x2, [x23, #8]
-				strb wzr, [x0, x2]
-				str x0, [x23]
-				.Llist_to_array_next:
-				add x22, x22, #1
-				b .Llist_to_array_loop
-
-				// T_HAS_COPY (a struct with its own copy()): rebuild each
-				// slot through T_copy(x0 = &src[i], x8 = &dst[i]), over the
-				// memcpy'd bytes (they are the list's, never freed here).
-				.Llist_to_array_structs:
-				mov x7, #T_HAS_COPY
-				cmp x7, #1
-				b.ne .Llist_to_array_end
-				mov x22, #0                 // i = 0
-				.Llist_to_array_struct_loop:
-				cmp x22, x21
-				b.ge .Llist_to_array_end
-				mov x2, #T_SIZE
-				mul x23, x22, x2            // x23 = i * T_SIZE
-				add x0, x24, x23            // &src[i]
-				add x8, x20, #8
-				add x8, x8, x23             // &dst[i]
-				bl T_copy
-				add x22, x22, #1
-				b .Llist_to_array_struct_loop
-
-				.Llist_to_array_end:
-				// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the list's
-				// after the byte copy — give each slot its own, in place.
-				mov x7, #T_ENUM_OWNS
-				cmp x7, #1
-				b.ne .Llist_to_array_enum_done
-				mov x22, #0
-				.Llist_to_array_enum_loop:
-				cmp x22, x21
-				b.ge .Llist_to_array_enum_done
-				mov x2, #T_SIZE
-				mul x0, x22, x2
-				add x0, x0, x20
-				add x0, x0, #8              // &slot[i]
-				bl T_enum_copy
-				add x22, x22, #1
-				b .Llist_to_array_enum_loop
-				.Llist_to_array_enum_done:
-				// T_BOX_OWNS (a Box): every slot holds the list's wrapper after
-				// the byte copy — give each slot its own clone.
-				mov x7, #T_BOX_OWNS
-				cmp x7, #1
-				b.ne .Llist_to_array_box_done
-				mov x22, #0
-				.Llist_to_array_box_loop:
-				cmp x22, x21
-				b.ge .Llist_to_array_box_done
-				add x9, x20, #8
-				ldr x0, [x9, x22, lsl #3]
-				bl T_box_clone
-				add x9, x20, #8
-				str x0, [x9, x22, lsl #3]
-				add x22, x22, #1
-				b .Llist_to_array_box_loop
-				.Llist_to_array_box_done:
-				// T_UNWRAP (a generic-argument wrapper of an array, `int[]`):
-				// keep each copied slot's `value` (after the 8-byte vtable
-				// word), packed to the element stride.
-				mov x7, #T_UNWRAP
-				cbz x7, .Llist_to_array_unwrap_done
-				mov x22, #0
-				.Llist_to_array_unwrap_loop:
-				cmp x22, x21
-				b.ge .Llist_to_array_unwrap_done
-				mov x2, #T_SIZE
-				mul x1, x22, x2
-				add x1, x1, x20
-				add x1, x1, #16             // &slot[i].value
-				sub x2, x2, #8
-				mul x0, x22, x2
-				add x0, x0, x20
-				add x0, x0, #8              // &out[i]
-				bl _memmove
-				add x22, x22, #1
-				b .Llist_to_array_unwrap_loop
-				.Llist_to_array_unwrap_done:
-				mov x0, x20                 // return heap pointer
-				ldp x24, x25, [sp], #16
-				ldp x22, x23, [sp], #16
-				ldp x20, x21, [sp], #16
-			}
-		}
+		return asm_array(made, count)
 	}
 
 	/**
@@ -727,93 +563,14 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	// rejects class/trait element types (the copy would share the stored instances). The element
 	// is bound to a local before push — the monomorphized body is never re-checked, so it can't
 	// rely on check-time call-arg hoisting for struct element types.
-	// A `Box<T>` element (T_BOX_OWNS) is a handle each list frees on destroy, so the copy pushes
-	// a clone of every wrapper instead (`box_clone_at`).
-	// A struct element with its own `copy()` (T_HAS_COPY) — a nullable or array element's
-	// wrapper among them — is rebuilt through it (`copy_at`): a byte copy would share the
-	// slot's heap state.
 	pub func copy = (self, out List<T>) {
 		var dst = List<T>()
 		var i = 0
 		while i < self.length {
-			switch {
-				case T_BOX_OWNS {
-					var T c = self.box_clone_at(i)
-					dst.push(mv c)
-				}
-				case T_HAS_COPY {
-					var T copied = self.copy_at(i)
-					dst.push(copied)
-				}
-				case T_COPY_SHARES {
-					// Never called: the checker rejects copy() for such an element.
-					panic("copy() would share the elements")
-				}
-				case _ {
-					var T v = self.at(i)
-					dst.push(v)
-				}
-			}
+			var T v = self.at(i)
+			dst.push(v)
 			i += 1
 		}
 		return dst
-	}
-
-	// An independent copy of the struct in slot `i` through its own `copy()` (T_HAS_COPY
-	// only). Offsets mirror the mono layout (items.data @24).
-	internal func copy_at = (self, int i: i >= 0 && i < self.length, out T) {
-		#if META.arch == "c" {
-			#raw {
-				#if T_HAS_COPY
-					return T_copy(&((T*)(unsigned long long)self->items.data)[i]);
-				#else
-					// Never called (copy() folds the call away).
-					__builtin_trap();
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self, x1 = i, x8 = the return buffer (a struct always
-				// returns through it). T_copy takes x0 = &slot, x8 = &result.
-				mov x7, #T_HAS_COPY
-				cbz x7, .Llist_copy_at_done
-				ldr x9, [x19, #24]
-				mov x10, #T_SIZE
-				madd x0, x1, x10, x9
-				bl T_copy
-				.Llist_copy_at_done:
-			}
-		}
-	}
-
-	// An independent clone of the `Box<T>` wrapper in slot `i` (T_BOX_OWNS only): a fresh
-	// wrapper with its own copies of the pointee's owned fields (`<Box_T>_box_clone`, the
-	// helper `Array.copy()` uses). Offsets mirror the mono layout (items.data @24).
-	internal func box_clone_at = (self, int i: i >= 0 && i < self.length, mv out T) {
-		#if META.arch == "c" {
-			#raw {
-				#if T_BOX_OWNS
-					return T_box_clone(((T*)(unsigned long long)self->items.data)[i]);
-				#else
-					// Never called (copy() folds the call away), and `T` doesn't
-					// always spell the return type (a trait's is a pointer), so
-					// name no type here.
-					__builtin_trap();
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self, x1 = i. Returns x0 = the clone (the slot itself
-				// for a non-Box element, whose clone symbol is dead).
-				ldr x9, [x19, #24]
-				ldr x0, [x9, x1, lsl #3]
-				mov x7, #T_BOX_OWNS
-				cbz x7, .Llist_box_clone_at_done
-				bl T_box_clone
-				.Llist_box_clone_at_done:
-			}
-		}
 	}
 }

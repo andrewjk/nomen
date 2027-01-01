@@ -37,5 +37,5 @@ pub func test_levels_named_values_quoting_and_json_in_a_file = (ref Tester teste
 		"
 		"true \",\"level\":\"info\",\"message\":\"j\\\"son\\\\\",\"id\":\"1\",\"ü\":\"tab\\t\"}
 		"
-	"")
+		"")
 }

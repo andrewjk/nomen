@@ -262,5 +262,5 @@ pub func test_bigint_operators = (ref Tester t) {
 		"210 34 0 17
 		"true 17 0 -17 0 true
 		"ok
-	"")
+		"")
 }

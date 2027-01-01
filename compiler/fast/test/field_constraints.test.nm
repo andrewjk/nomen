@@ -1444,7 +1444,7 @@ pub func test_json_that_breaks_a_constraint_is_skipped = (ref Tester t) {
 		"5 bc 30 40 2.5 -7
 		"5 bc 1 2 2.5 -7
 		"5 bc 1 8 2.5 -7
-	"")
+		"")
 }
 
 pub func test_kept_if_i_0_i_p_a_p_set_100_return_p_at_i = (ref Tester t) {

@@ -90,5 +90,5 @@ pub func test_pushes_in_loops_keep_their_lists_right_as_they_grow = (ref Tester 
 		"112629358504 -179659354 37507 168
 		"27368952865748 -4489324104 75808 224
 		"59855900494145451 -112220069604 152509 288
-	"")
+		"")
 }

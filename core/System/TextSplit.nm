@@ -38,18 +38,12 @@ pub struct TextSplit: Iterable<view string> {
 			panic("no more pieces; check has_next first")
 		}
 		var end = -1
-		#if META.arch == "js" {
-			if self.separator.length > 0 {
-				end = self.text.index_of_from(self.separator, start)
-			}
-		} else {
-			// One byte is the usual separator, and needs no search for the rest.
-			if self.separator.length == 1 {
-				end = find_byte(self.text, self.separator.at(0), start)
-			}
-			if self.separator.length > 1 {
-				end = self.text.index_of_from(self.separator, start)
-			}
+		// One byte is the usual separator, and needs no search for the rest.
+		if self.separator.length == 1 {
+			end = find_byte(self.text, self.separator.at(0), start)
+		}
+		if self.separator.length > 1 {
+			end = self.text.index_of_from(self.separator, start)
 		}
 		if end >= start && end <= self.text.length {
 			self.at = end + self.separator.length

@@ -21,9 +21,18 @@ Create it with its title, add its `handle` to a `Container`, and respond to clic
 - `func intrinsic_size = (self, out Size)` — The control's natural size given unlimited space (`Control` conformance).
 - `func measure = (self, BoxConstraints constraints, out Size)` — The size the control wants, within `constraints` (`Control` conformance).
 
-## `mv struct Button: Control`
+## `struct ButtonHandle`
 
-A push button
+Refers to a Button, and can be copied.
 
-Create it with its title, add its `handle` to a `Container`, and respond to clicks with
-`on_click`.
+**Members:**
+
+- `func #init = (self, Button from)`
+- `func set_title = (self, string title)`
+- `func get_title = (self, out string)`
+- `func set_hidden = (self, bool hidden)`
+- `func is_hidden = (self, out bool)`
+- `func was_clicked = (self, out bool)`
+- `func take_click = (self, out bool)`
+- `func intrinsic_size = (self, out Size)`
+- `func measure = (self, BoxConstraints constraints, out Size)`

@@ -79,7 +79,7 @@ pub func test_passes_a_set_on_into_a_larger_one = (ref Tester t) {
 		"7 8 9
 		"extra
 		"unit failed
-	"")
+		"")
 }
 
 pub func test_a_case_named_by_its_enum_is_returned_into_an_owning_set = (ref Tester t) {

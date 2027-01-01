@@ -799,7 +799,7 @@ pub func test_a_trait_declared_array_field_through_a_trait_value_lengths = (ref 
 		"4 3 1
 		"2 1
 		"2 1 1
-	"")
+		"")
 }
 
 pub func test_a_trait_declared_fixed_size_array_field_through_a_trait_value = (ref Tester tester) {

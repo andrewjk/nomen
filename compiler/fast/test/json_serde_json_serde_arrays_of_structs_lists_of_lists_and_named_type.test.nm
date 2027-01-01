@@ -36,6 +36,6 @@ pub func test_json_serde_arrays_of_structs_lists_of_lists_and_named_type = (ref 
 		"{\"items\":[{\"n\":1,\"s\":\"x\",\"tags\":[\"t\"]},{\"n\":2,\"s\":\"\",\"tags\":[]}],\"lists\":[[1],[2,3]],\"ports\":[80,443],\"few\":[\"a\",\"b\"],\"fs\":[1.5,2.0]}
 		"{\"items\":[{\"n\":1,\"s\":\"x\",\"tags\":[\"t\"]},{\"n\":2,\"s\":\"\",\"tags\":[]}],\"lists\":[[1],[2,3]],\"ports\":[80,443],\"few\":[\"a\",\"b\"],\"fs\":[1.5,2.0]}
 		"{\"items\":[{\"n\":1,\"s\":\"x\",\"tags\":[\"t\"]},{\"n\":2,\"s\":\"\",\"tags\":[]}],\"lists\":[[1],[2,3]],\"ports\":[80,443],\"few\":[\"a\",\"b\"],\"fs\":[1.0]}
-	"")
-program()
+		"")
+	program()
 }

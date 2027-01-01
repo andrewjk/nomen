@@ -37,9 +37,9 @@ struct JsonNode {
 	var int inum
 	var float fnum
 	var bool verbatim
-	var int child = -1
-	var int next = -1
-	var int val = -1
+	var child = -1
+	var next = -1
+	var val = -1
 }
 
 /**
@@ -95,7 +95,7 @@ pub mv struct JsonTree {
 		int inum,
 		float fnum,
 		bool verbatim,
-		out int,
+		out int
 	) {
 		self.nodes.push(
 			JsonNode(
@@ -105,8 +105,8 @@ pub mv struct JsonTree {
 				integral,
 				inum,
 				fnum,
-				verbatim
-			)
+				verbatim,
+			),
 		)
 		self.arena.append_string_view(text)
 		return self.nodes.length - 1

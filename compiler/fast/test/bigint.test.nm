@@ -771,7 +771,7 @@ pub func test_cmp_the_doc_s_negative_comparison_failure = (ref Tester t) {
 		"0
 		"1
 		"-1
-	"")
+		"")
 }
 
 pub func test_add_to_same_and_opposite_signs = (ref Tester t) {
@@ -815,7 +815,7 @@ pub func test_sub_to_the_flip_path_and_mixed_signs = (ref Tester t) {
 		"1
 		"0
 		"-1
-	"")
+		"")
 }
 
 pub func test_equal_magnitude_opposite_signs_produce_the_canonical_zero = (ref Tester t) {
@@ -873,7 +873,7 @@ pub func test_div_to_truncating_signs_for_quotient_and_remainder = (ref Tester t
 		"0
 		"0
 		"0
-	"")
+		"")
 }
 
 pub func test_multi_limb_round_trip_q_b_rem_a_with_negatives = (ref Tester t) {
@@ -1335,14 +1335,14 @@ pub func test_behavioral_single_limb_division_sweep_matches_on_both_backends = (
 				if pi == 8 { emit_limb(ref a, ref p64, ref scratch, 7, 7, 7, 7) }
 				if pi == 9 { emit_limb(ref a, ref p64, ref scratch, 0, max, 0, max) }
 				if pi == 10 { emit_limb(
-					ref a,
-					ref p64,
-					ref scratch,
-					18446744073709551614,
-					max,
-					0,
-					5,
-				) }
+						ref a,
+						ref p64,
+						ref scratch,
+						18446744073709551614,
+						max,
+						0,
+						5,
+					) }
 				if pi == 11 {
 					emit_limb(ref a, ref p64, ref scratch, 1, 2, 3, 4)
 					append_limb(ref a, ref p64, ref scratch, max)
@@ -1795,7 +1795,7 @@ pub func test_bigint_pow_to_and_to_string_both_backends = (ref Tester tester) {
 		"9543 digits, sum 42426, slow 42426
 		"5000 digits, sum 45000, slow 45000
 		"9544 - 42426
-	"")
+		"")
 }
 
 pub func test_gate_crossing_700_limb_squaring_identity_a_a_2_4_a_a = (ref Tester t) {

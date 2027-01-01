@@ -24,11 +24,11 @@ pub mv struct LinkedList<T>: Enumerable<T>, SlotBorrowable<T> {
 	/**
 	 * The index of the first node added, or -1 when the list is empty.
 	 **/
-	var int head = -1
+	var head = -1
 	/**
 	 * The number of nodes.
 	 **/
-	readonly int count: count >= 0 = 0
+	readonly int count: count >= 0 && count <= values.cap && count <= nexts.cap && count <= prevs.cap = 0
 
 	/**
 	 * Store `value` as a new, unlinked node; its index is the node count before the call.
@@ -43,9 +43,9 @@ pub mv struct LinkedList<T>: Enumerable<T>, SlotBorrowable<T> {
 		// argument, so it keeps the copying store; strings keep the
 		// deep-copying store too (their pair arrives by value).
 		if T_TAKES_OWNERSHIP {
-			self.values.store_take(idx, value)
+			self.values.store_take(idx, mv value)
 		} else {
-			self.values.store(idx, value)
+			self.values.store(idx, mv value)
 		}
 		self.nexts.grow_int(idx + 1)
 		self.nexts.store_int(idx, -1)

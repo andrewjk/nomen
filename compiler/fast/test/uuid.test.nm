@@ -40,5 +40,5 @@ pub func test_make_read_write_and_compare = (ref Tester t) {
 		"true true true true true 
 		"true false true
 		"101 true
-	"")
+		"")
 }

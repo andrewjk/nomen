@@ -16,7 +16,7 @@ internal struct TtyOs {
 	foreign func tcgetattr = (int fd, uint64 termios, out int)
 	foreign func tcsetattr = (int fd, int action, uint64 termios, out int)
 	foreign func cfmakeraw = (uint64 termios)
-	#if META.arch == "aarch64" && META.platform == "linux" {
+	#if META.platform == "linux" {
 		// Variadic in C; Linux passes those arguments in registers like any others.
 		foreign func ioctl = (int fd, uint64 request, uint64 argument, out int)
 	}
@@ -54,24 +54,7 @@ internal struct TtyOs {
 	 * isn't a terminal.
 	 **/
 	internal func winsize_word = (int fd, out int) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <sys/ioctl.h>
-				#include <termios.h>
-				#ifdef __linux__
-				// glibc only declares it under _DEFAULT_SOURCE.
-				extern void cfmakeraw(struct termios *);
-				#endif
-			}
-		}
-		#if META.arch == "c" {
-			#raw {
-				struct winsize ws;
-				if (ioctl((int)fd, TIOCGWINSZ, &ws) != 0) return -1;
-				return (long long)ws.ws_row | ((long long)ws.ws_col << 16);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "linux" {
+		#if META.platform == "linux" {
 			// row | col << 16 in the low word (little-endian).
 			const ws = calloc(1, 8)
 			var word = -1
@@ -83,30 +66,9 @@ internal struct TtyOs {
 			}
 			free(ws)
 			return word
+		} else {
+			return fast_winsize(fd)
 		}
-		#if META.arch == "aarch64" && META.platform != "linux" {
-			#raw {
-				// fd = x0; the struct winsize goes on the stack, its address as the
-				// variadic argument below it.
-				sub sp, sp, #32
-				str xzr, [sp, #16]
-				add x9, sp, #16
-				str x9, [sp]
-				movz x1, #0x7468
-				movk x1, #0x4008, lsl #16
-				bl _ioctl
-				cbnz w0, .Ltty_os_winsize_fail
-				// row | col << 16 in the low word (little-endian).
-				ldr w0, [sp, #16]
-				add sp, sp, #32
-				b .return_TtyOs_winsize_word
-				.Ltty_os_winsize_fail:
-				add sp, sp, #32
-				mov x0, #-1
-				b .return_TtyOs_winsize_word
-			}
-		}
-		return -1
 	}
 
 	/**
@@ -115,16 +77,6 @@ internal struct TtyOs {
 	 * still starts a new line. False when `fd` isn't a terminal or the change failed.
 	 **/
 	internal func set_raw = (int fd, bool on, out bool) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <sys/ioctl.h>
-				#include <termios.h>
-				#ifdef __linux__
-				// glibc only declares it under _DEFAULT_SOURCE.
-				extern void cfmakeraw(struct termios *);
-				#endif
-			}
-		}
 		if TtyOs.cint(TtyOs.isatty(fd)) == 0 {
 			return false
 		}

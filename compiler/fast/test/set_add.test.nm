@@ -47,5 +47,5 @@ pub func test_set_add_with_new_repeated_and_re_added_values = (ref Tester t) {
 		"25 true false
 		"13 true false
 		"7 true false
-	"")
+		"")
 }

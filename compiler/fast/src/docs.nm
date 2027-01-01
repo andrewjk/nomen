@@ -383,7 +383,49 @@ func doc_type = (int start, int first, string kind, string namespace, string fil
 	doc_entries.push(mv it)
 }
 
+/** A header without the parts of its constraints that are about fields nobody else can see. **/
+func without_hidden = (string header, List<string> hidden, out string) {
+	var made = StringBuilder()
+	var at = 0
+	while at < header.length {
+		const next = header.index_of_from(" && ", at)
+		if next < 0 {
+			break
+		}
+		var end = next + 4
+		var depth = 0
+		while end < header.length; end += 1 {
+			const c = header.at_or(end, ' ')
+			if c == '(' {
+				depth += 1
+			}
+			if c == ')' {
+				depth -= 1
+			}
+			const is_last = c == ' ' && (header.index_of_from(
+				" && ",
+				end,
+			) == end || header.index_of_from(" = ", end) == end)
+			if depth < 0 || c == ',' && depth == 0 || is_last {
+				break
+			}
+		}
+		const part = header.substring(next + 4, end)
+		var hides = false
+		for name of hidden {
+			hides = hides || " \{part}".contains(" \{name}.") || part.contains("self.\{name}.")
+		}
+		made.append(header.substring(at, if hides -> next else -> end))
+		at = end
+	}
+	made.append(header.substring(at, header.length))
+	return made.to_string()
+}
+
 func doc_members = (int from, int end, ref List<DocMember> slots, ref List<DocMember> methods) {
+	var hidden = List<string>()
+	const slots_before = slots.length
+	const methods_before = methods.length
 	var i = from
 	var first = from
 	while i < end {
@@ -485,6 +527,9 @@ func doc_members = (int from, int end, ref List<DocMember> slots, ref List<DocMe
 						),
 					)
 				}
+				if hides && kind_of(name) == T_NAME {
+					hidden.push(name_text(value_of(name)).copy())
+				}
 				i = skip_to_decl(start + 1)
 			}
 		}
@@ -492,6 +537,14 @@ func doc_members = (int from, int end, ref List<DocMember> slots, ref List<DocMe
 			i = first + 1
 		}
 		first = i
+	}
+	for k of slots_before..slots.length {
+		ref it = slots.at_or_panic(k)
+		it.signature = without_hidden(it.signature, hidden)
+	}
+	for k of methods_before..methods.length {
+		ref it = methods.at_or_panic(k)
+		it.signature = without_hidden(it.signature, hidden)
 	}
 }
 

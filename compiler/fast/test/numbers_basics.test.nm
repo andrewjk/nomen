@@ -99,7 +99,7 @@ pub func test_the_functions_agree_on_every_backend = (ref Tester t) {
 		"3.0 -3.0 0.0 -2.0 -1.0 -1.0
 		"1.4142135623730951 5.0 0.7853981633974483 1.4142135623730951 3.0 1024 3.141592653589793 2.718281828459045
 		"3.0 3.0 0.0 1.0 0.0 1.0 0.0 0.0 0.0 0.0
-	"true false true false false 2.0 2.0")
+		"true false true false false 2.0 2.0")
 }
 
 pub func test_every_width_has_parse_and_parse_or_null = (ref Tester t) {
@@ -129,5 +129,5 @@ pub func test_every_width_has_parse_and_parse_or_null = (ref Tester t) {
 		"65535 65535 true
 		"4294967295 4294967295 true
 		"0.5 2.5 true false true
-	"")
+		"")
 }

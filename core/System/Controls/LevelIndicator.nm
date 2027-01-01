@@ -18,54 +18,7 @@ pub mv struct LevelIndicator: Control {
 	 * A level indicator in `window`.
 	 **/
 	pub func #init = (self, Window window) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id li = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSLevelIndicator"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 80, 22));
-				((void(*)(id, SEL, long long))objc_msgSend)(
-					li, sel_registerName("setLevelIndicatorStyle:"), 3); // NSRatingLevelIndicatorStyle = 3
-				((void(*)(id, SEL, double))objc_msgSend)(li, sel_registerName("setMinValue:"), 0.0);
-				((void(*)(id, SEL, double))objc_msgSend)(li, sel_registerName("setMaxValue:"), 5.0);
-				((void(*)(id, SEL, double))objc_msgSend)(li, sel_registerName("setDoubleValue:"), 0.0);
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), li);
-				self.handle = (uint64_t)li;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id li = ((id(*)(id, SEL, CGRect))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSLevelIndicator"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 80, 22));
-				((void(*)(id, SEL, long long))objc_msgSend)(
-					li, sel_registerName("setLevelIndicatorStyle:"), 3); // NSRatingLevelIndicatorStyle = 3
-				((void(*)(id, SEL, double))objc_msgSend)(li, sel_registerName("setMinValue:"), 0.0);
-				((void(*)(id, SEL, double))objc_msgSend)(li, sel_registerName("setMaxValue:"), 5.0);
-				((void(*)(id, SEL, double))objc_msgSend)(li, sel_registerName("setDoubleValue:"), 0.0);
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), li);
-				self->handle = (uint64_t)li;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS — no native level indicator (see GUI_PLAN Tier 1 #16;
-				 * compose from a Button row of symbols if needed). */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS — no native level indicator (see GUI_PLAN Tier 1 #16;
-				 * compose from a Button row of symbols if needed). */
-			}
-		}
+		fast_gui_LevelIndicator_init(asm_address(self), asm_address(window))
 	}
 
 	/**
@@ -73,30 +26,7 @@ pub mv struct LevelIndicator: Control {
 	 * call this for you (`Control` conformance).
 	 **/
 	pub func set_frame = (ref self {}, int x, int y, int width, int height) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_LevelIndicator_set_frame(asm_address(self), x, y, width, height)
 	}
 
 	/**
@@ -104,172 +34,42 @@ pub mv struct LevelIndicator: Control {
 	 * rating.
 	 **/
 	pub func set_style = (self, int style) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, long long))objc_msgSend)(
-					(id)self->handle, sel_registerName("setLevelIndicatorStyle:"), (long long)style);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, long long))objc_msgSend)(
-					(id)self->handle, sel_registerName("setLevelIndicatorStyle:"), (long long)style);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_LevelIndicator_set_style(asm_address(self), style)
 	}
 
 	/**
 	 * Set the value that shows as full.
 	 **/
 	pub func set_max = (self, float max) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, double))objc_msgSend)(
-					(id)self->handle, sel_registerName("setMaxValue:"), max);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, double))objc_msgSend)(
-					(id)self->handle, sel_registerName("setMaxValue:"), max);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_LevelIndicator_set_max(asm_address(self), max)
 	}
 
 	/**
 	 * Set the level, from 0 to `max()`.
 	 **/
 	pub func set_value = (self, float value) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, double))objc_msgSend)(
-					(id)self->handle, sel_registerName("setDoubleValue:"), value);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, double))objc_msgSend)(
-					(id)self->handle, sel_registerName("setDoubleValue:"), value);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_LevelIndicator_set_value(asm_address(self), value)
 	}
 
 	/**
 	 * The current level.
 	 **/
 	pub func value = (self, out float) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				return ((double(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("doubleValue"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				return ((double(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("doubleValue"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0.0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0.0;
-			}
-		}
+		return fast_gui_LevelIndicator_value(asm_address(self))
 	}
 
 	/**
 	 * The value that shows as full.
 	 **/
 	pub func max = (self, out float) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				return ((double(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("maxValue"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				return ((double(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("maxValue"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0.0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0.0;
-			}
-		}
+		return fast_gui_LevelIndicator_max(asm_address(self))
 	}
 
 	/**
 	 * Show or hide the control.
 	 **/
 	pub func set_hidden = (self, bool hidden) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_LevelIndicator_set_hidden(asm_address(self), (if hidden -> 1 else -> 0))
 	}
 
 	/**
@@ -305,33 +105,6 @@ pub mv struct LevelIndicator: Control {
 	}
 
 	func #destroy = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_LevelIndicator_destroy(asm_address(self))
 	}
 }

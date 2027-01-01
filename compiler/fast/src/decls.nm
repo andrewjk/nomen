@@ -1537,6 +1537,10 @@ pub func note_access = (int tok, int file, int decl) {
 		if !in_other_package(file, d_file.at(decl)) {
 			return
 		}
+		// (Some of the language calls these, which isn't the program's doing: `1 .. n`.)
+		if value_of(tok) != d_name.at(decl) && name_text(d_name.at(decl)).starts_with("fast_") {
+			return
+		}
 	} else {
 		while ns >= 0 {
 			if ns == home {

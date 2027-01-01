@@ -122,7 +122,7 @@ pub func test_named_arguments_run_in_the_order_written = (ref Tester tester) {
 		"1 2 3 3 w2 1
 		"1 2 201
 		"1 2 2
-	"")
+		"")
 }
 
 // `[ .. base, x = … ]` reads left to right too, so the base runs first.
@@ -242,7 +242,7 @@ pub func test_a_spread_base_runs_before_the_overrides = (ref Tester tester) {
 		"3 3 4 3 w3 w4
 		"3 4 5 305
 		"1 1 6 6 7 8 6 w6 w7 8
-	"")
+		"")
 }
 
 // C freed the moved base's strings again at scope exit.

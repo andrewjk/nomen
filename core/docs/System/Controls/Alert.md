@@ -30,17 +30,19 @@ const choice = alert.run()
 - `func intrinsic_size = (self, out Size)` — The control's natural size given unlimited space (`Control` conformance).
 - `func measure = (self, BoxConstraints constraints, out Size)` — The size the control wants, within `constraints` (`Control` conformance).
 
-## `mv struct Alert: Control`
+## `struct AlertHandle`
 
-A system alert dialog
+Refers to a Alert, and can be copied.
 
-Set a title, message and buttons, then call `run`, which shows the alert, waits for the
-user to pick a button and returns its index:
+**Members:**
 
-```
-const alert = Alert()
-alert.set_title("Delete the file?")
-alert.add_button("Delete")
-alert.add_button("Cancel")
-const choice = alert.run()
-```
+- `func #init = (self, Alert from)`
+- `func set_title = (self, string title)`
+- `func title = (self, out string)`
+- `func set_message = (self, string message)`
+- `func message = (self, out string)`
+- `func add_button = (self, string title)`
+- `func button_count = (self, out int)`
+- `func run = (self, out int)`
+- `func intrinsic_size = (self, out Size)`
+- `func measure = (self, BoxConstraints constraints, out Size)`

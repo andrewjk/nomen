@@ -21,7 +21,7 @@ pub func test_every_sized_type_prints_its_value = (ref Tester t) {
 	Console.write(m.to_string() + " " + n.to_string() + " " + o.to_string() + " " + (0 as uint).to_string() + " " + (10 as uint64).to_string())
 	t.expect_output("5 -300 -70000 -5000000000 18446744073709551615
 		"200 65535 4294967295 18446744073709551615 x true false
-	"-128 9223372036854775808 9223372036854775807 0 10")
+		"-128 9223372036854775808 9223372036854775807 0 10")
 }
 
 // All 64 bits: C's `atoi` would wrap at 32.

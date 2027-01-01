@@ -59,19 +59,19 @@ pub mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, Sl
 			if TK_TAKES_OWNERSHIP {
 				self.drop_key(mv key)
 			}
-			self.values.replace(place, value)
+			self.values.replace(place, mv value)
 			return
 		}
 		const node = self.add_node(place)
 		if TK_TAKES_OWNERSHIP {
-			self.keys.store_take(node, key)
+			self.keys.store_take(node, mv key)
 		} else {
-			self.keys.store(node, key)
+			self.keys.store(node, mv key)
 		}
 		if TV_TAKES_OWNERSHIP {
-			self.values.store_take(node, value)
+			self.values.store_take(node, mv value)
 		} else {
-			self.values.store(node, value)
+			self.values.store(node, mv value)
 		}
 	}
 
@@ -95,9 +95,9 @@ pub mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, Sl
 		}
 		const node = self.add_node(place)
 		if TK_TAKES_OWNERSHIP {
-			self.keys.store_take(node, key)
+			self.keys.store_take(node, mv key)
 		} else {
-			self.keys.store(node, key)
+			self.keys.store(node, mv key)
 		}
 		self.values.store(node, amount)
 	}
@@ -248,17 +248,8 @@ pub mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, Sl
 	 **/
 	pub func copy = (self, out SortedMap<TK, TV>) {
 		var dst = SortedMap<TK, TV>()
-		// Never called for keys or values that can't be copied: the checker rejects it.
-		if TK_COPY_SHARES {
-			panic("copy() would share the keys")
-		} else {
-			dst.keys = self.keys.copy()
-		}
-		if TV_COPY_SHARES {
-			panic("copy() would share the values")
-		} else {
-			dst.values = self.values.copy()
-		}
+		dst.keys = self.keys.copy()
+		dst.values = self.values.copy()
 		dst.tree = self.tree.copy()
 		dst.length = self.length
 		return dst
@@ -269,16 +260,11 @@ pub mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, Sl
 	 **/
 	pub func keys = (self, out List<TK>) {
 		var dst = List<TK>()
-		// Never called for keys that can't be copied: the checker rejects it.
-		if TK_COPY_SHARES {
-			panic("keys() would share the elements")
-		} else {
-			var copied = self.keys.copy()
-			var node = self.next_slot(-1)
-			while node >= 0; node = self.next_slot(node) {
-				var TK key = copied.move(node)
-				dst.push(mv key)
-			}
+		var copied = self.keys.copy()
+		var node = self.next_slot(-1)
+		while node >= 0; node = self.next_slot(node) {
+			var TK key = copied.move(node)
+			dst.push(mv key)
 		}
 		return dst
 	}
@@ -288,16 +274,11 @@ pub mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, Sl
 	 **/
 	pub func values = (self, out List<TV>) {
 		var dst = List<TV>()
-		// Never called for values that can't be copied: the checker rejects it.
-		if TV_COPY_SHARES {
-			panic("values() would share the elements")
-		} else {
-			var copied = self.values.copy()
-			var node = self.next_slot(-1)
-			while node >= 0; node = self.next_slot(node) {
-				var TV value = copied.move(node)
-				dst.push(mv value)
-			}
+		var copied = self.values.copy()
+		var node = self.next_slot(-1)
+		while node >= 0; node = self.next_slot(node) {
+			var TV value = copied.move(node)
+			dst.push(mv value)
 		}
 		return dst
 	}
@@ -373,12 +354,12 @@ pub mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, Sl
 		var TV value = make()
 		const node = self.add_node(place)
 		if TK_TAKES_OWNERSHIP {
-			self.keys.store_take(node, key)
+			self.keys.store_take(node, mv key)
 		} else {
 			self.keys.store(node, key)
 		}
 		if TV_TAKES_OWNERSHIP {
-			self.values.store_take(node, value)
+			self.values.store_take(node, mv value)
 		} else {
 			self.values.store(node, value)
 		}
@@ -450,20 +431,10 @@ pub mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, Sl
 	// Whether node `node`'s key comes before `key`, or after it. A struct key is borrowed in
 	// its slot: `load` would copy it, strings and all, for every comparison.
 	internal func key_is_below = (self, int node, TK key, out bool) {
-		if TK_IS_VALUE_STRUCT {
-			ref k = self.keys.at(node)
-			return k < key
-		} else {
-			return self.keys.load(node) < key
-		}
+		return self.keys.load(node) < key
 	}
 	internal func key_is_above = (self, int node, TK key, out bool) {
-		if TK_IS_VALUE_STRUCT {
-			ref k = self.keys.at(node)
-			return key < k
-		} else {
-			return key < self.keys.load(node)
-		}
+		return key < self.keys.load(node)
 	}
 
 	internal func key_or_null = (self, int node, ref out TK?) {

@@ -30,7 +30,7 @@ pub func test_swap_a_ref_string = (ref Tester t) {
 		"new4
 		"new4 new5
 		"new5
-	"")
+		"")
 }
 
 pub func test_swap_a_ref_struct_and_locals = (ref Tester tester) {
@@ -203,7 +203,7 @@ pub func test_swaps_in_arguments_and_loops = (ref Tester t) {
 		"h1 g0
 		"g0 h0
 		"i1 h0
-	"")
+		"")
 }
 
 pub func test_swap_locals_and_fields_in_arguments = (ref Tester tester) {
@@ -243,7 +243,7 @@ pub func test_swap_locals_and_fields_in_arguments = (ref Tester tester) {
 		"z! new 2.5
 		"0.5 u
 		"u
-	"")
+		"")
 }
 
 pub func test_swap_a_struct_with_no_strings = (ref Tester t) {

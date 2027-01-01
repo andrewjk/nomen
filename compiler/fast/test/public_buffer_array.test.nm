@@ -151,7 +151,7 @@ pub func test_buffer_load_set_on_scalar_elements_and_through_a_ref_buffer = (ref
 		"uint8 255
 		"uint32 4000000000 2000000000
 		"struct 4.0
-	"")
+		"")
 }
 
 pub func test_array_at_set_on_float_int_and_uint8_elements = (ref Tester t) {

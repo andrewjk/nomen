@@ -512,7 +512,7 @@ pub func test_length_ends_with_chomp_truncate = (ref Tester t) {
 		"<p>
 		"0
 		"done
-	"")
+		"")
 }
 
 pub func test_take_since_extracts_a_section_and_rewinds_the_mark = (ref Tester t) {
@@ -944,7 +944,7 @@ pub func test_chains_print_the_same_text_both_backends_audit_on = (ref Tester te
 		"abc<abc>1abc-grown
 		"plain abc-grown field pat again abc-grown
 		"order abc-grown 1 abc-grown-grown
-	"")
+		"")
 }
 
 pub func test_chains_and_interpolation_inside_a_generic_struct_s_methods = (ref Tester t) {

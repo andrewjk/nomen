@@ -166,7 +166,7 @@ pub func test_behavioral_the_expanded_chain_keeps_capacity_semantics_on_both = (
 		"cap at 1: 32768
 		"cap at 2: 32768
 		"cap at 3: 32768
-	"")
+		"")
 }
 
 // splice hygiene: a spliced call ahead of a loop leaves the loop untouched

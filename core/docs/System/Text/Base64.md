@@ -4,12 +4,12 @@
 
 Base64 encoding of bytes (RFC 4648) — standard (`encode`/`decode`) and URL-safe (`encode_url`/`decode_url`) alphabets
 
-    Console.write(Base64.encode("foobar"))       // "Zm9vYmFy"
-    Console.write(Base64.encode_url("\xFB\xFF"))  // "-_8" (no padding)
-    match Base64.decode("Zm9vYg==") {
-    	case .ok(bytes) -> Console.write(bytes)    // "foob"
-    	case .fail(e) -> Console.write("bad base64")
-    }
+	Console.write(Base64.encode("foobar"))       // "Zm9vYmFy"
+	Console.write(Base64.encode_url("\xFB\xFF"))  // "-_8" (no padding)
+	match Base64.decode("Zm9vYg==") {
+		case .ok(bytes) -> Console.write(bytes)    // "foob"
+		case .fail(e) -> Console.write("bad base64")
+	}
 
 `encode` always pads to a multiple of four characters with `=`;
 `decode` requires that padding. `encode_url` omits padding (the usual

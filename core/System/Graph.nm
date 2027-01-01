@@ -28,11 +28,11 @@ pub mv struct Graph<T>: Enumerable<T>, SlotBorrowable<T> {
 	/**
 	 * The number of nodes.
 	 **/
-	readonly node_count = 0
+	readonly int node_count: node_count >= 0 && node_count <= values.cap && node_count <= head_edge.cap = 0
 	/**
 	 * The number of edges.
 	 **/
-	readonly edge_count = 0
+	readonly int edge_count: edge_count >= 0 && edge_count <= edge_target.cap && edge_count <= edge_next.cap = 0
 
 	/**
 	 * Store `value` as a new node with no edges; its index is the node count before the
@@ -41,7 +41,7 @@ pub mv struct Graph<T>: Enumerable<T>, SlotBorrowable<T> {
 	pub func add_node = (ref self { head_edge, values }, mv T value) {
 		var int idx = self.node_count
 		self.values.grow(idx + 1)
-		self.values.store(idx, value)
+		self.values.store(idx, mv value)
 		self.head_edge.grow_int(idx + 1)
 		self.head_edge.store_int(idx, -1)
 		self.node_count = self.node_count + 1
@@ -114,7 +114,11 @@ pub mv struct Graph<T>: Enumerable<T>, SlotBorrowable<T> {
 	// `ref x = c.at(i)` and `for ref x of c` lower to this, binding the slot
 	// itself. Any `ref self` call on the container (an `add` may grow the
 	// buffer) invalidates the borrow through the ordinary rules.
-	internal func slot_ptr = (ref self { values }, int i: i >= 0 && i < self.node_count, out ptr T) {
+	internal func slot_ptr = (
+		ref self { values },
+		int i: i >= 0 && i < self.node_count,
+		out ptr T
+	) {
 		return self.values.slot_ptr(i)
 	}
 

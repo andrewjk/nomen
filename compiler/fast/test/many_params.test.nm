@@ -191,18 +191,18 @@ pub func test_11_ref_int_params_overflow_spill_plus_reads_and_writes = (ref Test
 		var j = 100
 		var k = 100
 		Console.write_line(wide(
-			ref a,
-			ref b,
-			ref c,
-			ref d,
-			ref e,
-			ref f,
-			ref g,
-			ref h,
-			ref i,
-			ref j,
-			ref k,
-		))
+				ref a,
+				ref b,
+				ref c,
+				ref d,
+				ref e,
+				ref f,
+				ref g,
+				ref h,
+				ref i,
+				ref j,
+				ref k,
+			))
 	}
 	main()
 	t.expect_output("101 100 100 100 100 100 100 100 100 100 201\n")

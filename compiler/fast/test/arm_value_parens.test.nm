@@ -63,9 +63,9 @@ pub func test_an_arm_s_value_can_start_with_a_parenthesized_branch = (ref Tester
 	}
 	func k = (int n, out int) {
 		const s = if n < 3 -> 10 * (if same(
-			word(n),
-			"w2",
-		) -> say(7) else -> 3) else -> (if n > 3 -> 1 else -> 2) + (if n > 4 -> 10 else -> say(20))
+				word(n),
+				"w2",
+			) -> say(7) else -> 3) else -> (if n > 3 -> 1 else -> 2) + (if n > 4 -> 10 else -> say(20))
 		return s
 	}
 	func main = () {

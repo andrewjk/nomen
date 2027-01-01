@@ -21,9 +21,18 @@ others in its group with `set_checked`.
 - `func intrinsic_size = (self, out Size)` — The control's natural size given unlimited space (`Control` conformance).
 - `func measure = (self, BoxConstraints constraints, out Size)` — The size the control wants, within `constraints` (`Control` conformance).
 
-## `mv struct Radio: Control`
+## `struct RadioHandle`
 
-A radio button
+Refers to a Radio, and can be copied.
 
-Radio buttons don't group themselves: when one is clicked, check it and uncheck the
-others in its group with `set_checked`.
+**Members:**
+
+- `func #init = (self, Radio from)`
+- `func set_title = (self, string title)`
+- `func set_checked = (self, bool checked)`
+- `func is_checked = (self, out bool)`
+- `func set_hidden = (self, bool hidden)`
+- `func was_clicked = (self, out bool)`
+- `func take_click = (self, out bool)`
+- `func intrinsic_size = (self, out Size)`
+- `func measure = (self, BoxConstraints constraints, out Size)`

@@ -27,7 +27,7 @@ pub func test_end_to_end_escape_runs_decode_identically_on_both_backends = (ref 
 		"line2]
 		"nl=10 bs=92
 		"done
-	"")
+		"")
 }
 
 // The emitters re-encode `\xHH` as 3-digit octal (capped at 3 digits in
@@ -292,7 +292,7 @@ pub func test_edge_cases_empty_needle_empty_replacement_empty_text = (ref Tester
 		"E
 		"hi
 		"eND
-	"")
+		"")
 }
 
 pub func test_view_needle_and_replacement_pass_straight_in = (ref Tester t) {
@@ -887,7 +887,7 @@ pub func test_split = (ref Tester t) {
 		"the
 		"quick
 		"fox
-	"")
+		"")
 }
 
 pub func test_repeat = (ref Tester t) {
@@ -971,7 +971,7 @@ pub func test_trim_trim_start_trim_end = (ref Tester tester) {
 		"[hi]
 		"[hi  ]
 		"[  hi]
-	"")
+		"")
 }
 
 pub func test_to_lowercase_and_to_uppercase_are_ascii_only = (ref Tester t) {
@@ -1191,7 +1191,7 @@ pub func test_copies_returns_fields_and_concatenation_keep_every_byte = (ref Tes
 		"97 0 98 99 
 		"97 0 98 
 		"97 0 98 
-	"")
+		"")
 }
 
 pub func test_containers_and_channels_keep_every_byte = (ref Tester t) {
@@ -1442,5 +1442,5 @@ pub func test_substring_search_edges = (ref Tester tester) {
 	tester.expect_output("6 0 3 -1 0 -1 -1
 		"XX Yaa 1 3
 		"x+y+z x-y--z x--y--z x--y--z true false
-	"")
+		"")
 }

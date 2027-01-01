@@ -23,11 +23,11 @@ pub struct ArenaRef<T> {
 	/**
 	 * The slot index (-1 for a null handle).
 	 **/
-	var int index = -1
+	var index = -1
 	/**
 	 * The slot generation this handle was issued for.
 	 **/
-	var int generation = -1
+	var generation = -1
 
 	/**
 	 * Whether this is a null handle (one that was never issued by an arena).
@@ -65,20 +65,18 @@ pub mv struct Arena<T> {
 	/**
 	 * The number of freed slots available for reuse.
 	 **/
-	readonly free_count = 0
+	readonly int free_count: free_count >= 0 && free_count <= free_indices.cap = 0
 	/**
 	 * The number of slots ever allocated (live or freed).
 	 **/
 	// High-water mark: every index < count has a slot (live or free).
-	readonly int count: count >= 0 = 0
+	readonly int count: count >= 0 && count <= values.cap && count <= generations.cap = 0
 
 	/**
 	 * A fresh arena with no slots.
 	 **/
 	pub func #init = (ref self { free_indices, generations, values }) {
-		self.values = Buffer<T>()
-		self.generations = Buffer<int>()
-		self.free_indices = Buffer<int>()
+
 		self.free_count = 0
 		self.count = 0
 	}
@@ -88,7 +86,7 @@ pub mv struct Arena<T> {
 	 * return a handle to it.
 	 **/
 	pub func alloc = (ref self { generations, values }, mv T value, out ArenaRef<T>) {
-		var int index = -1
+		var index = -1
 		if self.free_count > 0 {
 			// Reuse a freed slot. Its generation was already bumped by `free`,
 			// so stale handles to it are already invalid.
@@ -96,20 +94,22 @@ pub mv struct Arena<T> {
 			index = self.free_indices.load_int(self.free_count)
 		} else {
 			index = self.count
-			self.count = index + 1
+
 			self.generations.grow_int(index + 1)
 			self.generations.store_int(index, 0)
+			self.values.grow(index + 1)
+			self.count = index + 1
 		}
-		self.values.grow(index + 1)
+
 		// The value arrives owned (`mv T value`): move a value-struct element
 		// that OWNS resources into the fresh slot (the caller's storage
 		// zeroes, no deep copy). A non-owning value struct is a legal bare
 		// argument, so it keeps the copying store; strings keep the
 		// deep-copying store too (their pair arrives by value).
 		if T_TAKES_OWNERSHIP {
-			self.values.store_take(index, value)
+			self.values.store_take(index, mv value)
 		} else {
-			self.values.store(index, value)
+			self.values.store(index, mv value)
 		}
 		var handle = ArenaRef<T>()
 		handle.index = index
@@ -122,11 +122,12 @@ pub mv struct Arena<T> {
 	 * generation so every outstanding handle to that slot becomes stale.
 	 **/
 	pub func free = (ref self { free_indices, generations, values }, ArenaRef<T> handle) {
-		if !self.is_valid(handle) {
+		const at = self.live_index(handle)
+		if at < 0 {
 			panic("arena: free of a stale handle")
 		}
-		var T discarded = self.values.move(handle.index)
-		self.generations.store_int(handle.index, handle.generation + 1)
+		var T discarded = self.values.move(at)
+		self.generations.store_int(at, handle.generation + 1)
 		self.free_indices.grow_int(self.free_count + 1)
 		self.free_indices.store_int(self.free_count, handle.index)
 		self.free_count = self.free_count + 1
@@ -137,6 +138,15 @@ pub mv struct Arena<T> {
 	 **/
 	pub func generation_of = (self, int index: index >= 0 && index < self.count, out int) {
 		return self.generations.load_int(index)
+	}
+
+	// The slot that `handle` names, or -1 if it is stale.
+	internal func live_index = (self, ArenaRef<T> handle, out int: out < self.count) {
+		const at = handle.index
+		if at < 0 || at >= self.count || self.generations.load_int(at) != handle.generation {
+			return -1
+		}
+		return at
 	}
 
 	/**
@@ -154,30 +164,33 @@ pub mv struct Arena<T> {
 	 * bug, not a case — use `is_valid` / `get_or` when absence is expected).
 	 **/
 	pub func get = (self, ArenaRef<T> handle, ref out T) {
-		if !self.is_valid(handle) {
+		const at = self.live_index(handle)
+		if at < 0 {
 			panic("arena: get of a stale handle")
 		}
-		return self.values.load(handle.index)
+		return self.values.load(at)
 	}
 
 	/**
 	 * The value `handle` names, or `fallback` when the handle is stale.
 	 **/
 	pub func get_or = (self, ArenaRef<T> handle, T fallback, ref out T) {
-		if !self.is_valid(handle) {
+		const at = self.live_index(handle)
+		if at < 0 {
 			return fallback
 		}
-		return self.values.load(handle.index)
+		return self.values.load(at)
 	}
 
 	/**
 	 * Replace the value `handle` names (same slot, same handle).
 	 **/
 	pub func set = (ref self { values }, ArenaRef<T> handle, mv T value) {
-		if !self.is_valid(handle) {
+		const at = self.live_index(handle)
+		if at < 0 {
 			panic("arena: set through a stale handle")
 		}
-		self.values.replace(handle.index, value)
+		self.values.replace(at, mv value)
 	}
 
 	/**

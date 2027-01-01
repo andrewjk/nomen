@@ -127,62 +127,7 @@ pub struct Font {
 	// Falls back to the system monospaced font when the name is empty or
 	// unknown, and to the plain face when the family has no such trait.
 	internal func load = (view string name, float size, int traits, out uint64) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				@autoreleasepool {
-					NSFont *f = nil;
-					if (name.len > 0) {
-						NSString *n = [[[NSString alloc] initWithBytes:name.ptr length:(NSUInteger)name.len
-							encoding:NSUTF8StringEncoding] autorelease];
-						if (n) f = [NSFont fontWithName:n size:size];
-					}
-					if (!f) f = [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
-					if (traits) {
-						NSFontTraitMask mask = 0;
-						if (traits & 1) mask |= NSItalicFontMask;
-						if (traits & 2) mask |= NSBoldFontMask;
-						NSFont *t = [[NSFontManager sharedFontManager] convertFont:f toHaveTrait:mask];
-						if (t) f = t;
-					}
-					return (uint64_t)[f retain];
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				@autoreleasepool {
-					NSFont *f = nil;
-					if (name.len > 0) {
-						NSString *n = [[[NSString alloc] initWithBytes:name.ptr length:(NSUInteger)name.len
-							encoding:NSUTF8StringEncoding] autorelease];
-						if (n) f = [NSFont fontWithName:n size:size];
-					}
-					if (!f) f = [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
-					if (traits) {
-						NSFontTraitMask mask = 0;
-						if (traits & 1) mask |= NSItalicFontMask;
-						if (traits & 2) mask |= NSBoldFontMask;
-						NSFont *t = [[NSFontManager sharedFontManager] convertFont:f toHaveTrait:mask];
-						if (t) f = t;
-					}
-					return (uint64_t)[f retain];
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (UIFont) */
-				(void)name; (void)size; (void)traits;
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (UIFont) */
-				(void)name; (void)size; (void)traits;
-				return 0;
-			}
-		}
+		return fast_gui_Font_load(name.copy(), name.length, size, traits)
 	}
 
 	/**
@@ -190,47 +135,6 @@ pub struct Font {
 	 * 3 the regular advance.
 	 **/
 	internal func metric = (uint64 font, int which, out float) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				@autoreleasepool {
-					NSFont *f = (NSFont *)font;
-					if (!f) return 0.0;
-					double advance = [@"M" sizeWithAttributes:@{ NSFontAttributeName: f }].width;
-					switch (which) {
-						case 0: return ceil(advance);
-						case 1: return ceil(f.ascender - f.descender + f.leading);
-						case 2: return f.ascender;
-						default: return advance;
-					}
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				@autoreleasepool {
-					NSFont *f = (NSFont *)font;
-					if (!f) return 0.0;
-					double advance = [@"M" sizeWithAttributes:@{ NSFontAttributeName: f }].width;
-					switch (which) {
-						case 0: return ceil(advance);
-						case 1: return ceil(f.ascender - f.descender + f.leading);
-						case 2: return f.ascender;
-						default: return advance;
-					}
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				(void)font; (void)which;
-				return 0.0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				(void)font; (void)which;
-				return 0.0;
-			}
-		}
+		return fast_gui_Font_metric(font, which)
 	}
 }

@@ -105,5 +105,5 @@ pub func test_scans_that_select_halve_and_look_back = (ref Tester t) {
 		"20025 2 3
 		"0 1
 		"0:70:0 1:0:32 2:1:24 0:1:-24 8:0:63 0:0:-56 1:10:0 0:12:0 853836037783
-	"")
+		"")
 }

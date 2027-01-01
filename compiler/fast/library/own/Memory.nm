@@ -1,5 +1,5 @@
-// Plain reads and writes at an address. The compiler in `compiler/fast` keeps its tables in blocks of its
-// own, and reads its source text as bytes, through these.
+// Plain reads and writes at an address. The compiler keeps its tables in blocks of its own, and reads its source text
+// as bytes, through these. It isn't in the library that programs get (dev/own.sh).
 
 pub struct Memory {
 	pub inline func load8 = (uint64 at, int i, out int) {

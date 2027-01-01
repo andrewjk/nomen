@@ -76,6 +76,10 @@ pub mv struct Tester {
 	 * Whether the current test said it would panic (internal).
 	 **/
 	internal var expects_panic = false
+	/**
+	 * Whether the current test said it would end the program (internal).
+	 **/
+	internal var expects_exit = false
 
 	/**
 	 * The number of failures across the whole file (internal).
@@ -123,17 +127,7 @@ pub mv struct Tester {
 	// file-level exit-time count. The audit runtime is linked into every
 	// test build; in other binaries the counter simply never moves.
 	pub func audit_count = (out int64) {
-		#if META.arch == "c" {
-			#raw {
-				extern long long nomen_audit_count(void);
-				return (long long)nomen_audit_count();
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl _nomen_audit_count
-			}
-		}
+		return nomen_audit_count()
 	}
 
 	/**
@@ -145,6 +139,7 @@ pub mv struct Tester {
 		self.passed = 0
 		self.failed = 0
 		self.expects_panic = false
+		self.expects_exit = false
 		self.current = name.copy()
 		Console.write_line("\\nomen|start|" + name)
 		self.started = Instant.now()
@@ -157,12 +152,15 @@ pub mv struct Tester {
 		if self.expects_panic {
 			self.fail("expected a panic, but the test reached its end")
 		}
+		if self.expects_exit {
+			self.fail("expected the program to end, but the test reached its end")
+		}
 		if self.passed == 0 && self.failed == 0 {
 			self.record_failure("nothing was checked: no 't.equal', 't.expect' or other check ran")
 		}
 		const elapsed = self.started.elapsed().to_nanoseconds()
 		Console.write_line(
-			"\\nomen|done|" + self.current + "|\{self.passed}|\{self.failed}|\{elapsed}",
+			"\n\\nomen|done|" + self.current + "|\{self.passed}|\{self.failed}|\{elapsed}",
 		)
 	}
 
@@ -243,14 +241,69 @@ pub mv struct Tester {
 	}
 
 	/**
+	 * Expect this test to print `text`, and nothing else. It is compared when the test has ended, so this can be
+	 * anywhere in it. What goes to stderr doesn't count.
+	 *
+	 *	pub func test_greets = (ref Tester t) {
+	 *		greet("Ann")
+	 *		t.expect_output("Hello Ann\n")
+	 *	}
+	 **/
+	pub func expect_output = (ref self {}, string text) {
+		// (`nomen test` compares it. What was printed before may not have ended its line.)
+		Console.write_line("\n\\nomen|expect_output|" + self.current + "|" + shown(text, false))
+		self.expect(true, "")
+	}
+
+	/**
+	 * Expect the rest of this test to end the program with this exit code. The other tests in the file still run.
+	 *
+	 *	t.expect_exit(3)
+	 *	Process.exit(3)
+	 **/
+	pub func expect_exit = (ref self {}, int code) {
+		self.expects_exit = true
+		Console.write_line("\\nomen|expect_exit|" + self.current + "|\{code}")
+	}
+
+	/**
+	 * Expect `source` to compile. It is written as for `expect_error`.
+	 **/
+	pub func expect_compiles = (ref self {}, string source) {
+		// (`nomen test` fails the test if it doesn't.)
+		Console.write_line("\\nomen|expect_error|" + self.current + "|" + shown(source, false))
+		self.expect(true, "")
+	}
+
+	/**
+	 * Expect `source` to compile with a warning whose message contains `message`, or whose code is `message`. It is
+	 * written as for `expect_error`.
+	 **/
+	pub func expect_warning = (ref self {}, string source, string message, int line = 0) {
+		Console.write_line("\\nomen|expect_error|" + self.current + "|" + shown(source, false))
+		self.expect(true, message)
+	}
+
+	/**
+	 * Expect `source` to compile without warnings. It is written as for `expect_error`.
+	 **/
+	pub func expect_no_warnings = (ref self {}, string source) {
+		Console.write_line("\\nomen|expect_error|" + self.current + "|" + shown(source, false))
+		self.expect(true, "")
+	}
+
+	/**
 	 * Expect `source` not to compile, with an error whose message contains `message` or whose
 	 * code is `message`. `source` is what the body of a function in this file could hold, and
 	 * is written as a string literal, because `nomen test` compiles it with the file.
 	 *
 	 *	t.expect_error("set_age(-1)", "constraint not satisfied")
 	 *	t.expect_error("const n = missing", "unknown_value")
+	 *
+	 * A source with imports of its own is a whole file, and is compiled by itself. With `line`, the error also has to be
+	 * on that line of the source.
 	 **/
-	pub func expect_error = (ref self {}, string source, string message) {
+	pub func expect_error = (ref self {}, string source, string message, int line = 0) {
 		// (`nomen test` fails the test if the source compiled.)
 		Console.write_line("\\nomen|expect_error|" + self.current + "|" + shown(source, false))
 		self.expect(true, message)

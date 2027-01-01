@@ -4,15 +4,15 @@
 
 ECDSA P-256 / SHA-256 signatures (JWS `ES256`) — `sign` with a PEM private key, `verify` with a PEM public key
 
-    const pem = "-----BEGIN EC PRIVATE KEY-----\n…\n-----END EC PRIVATE KEY-----\n"
-    const input = "\{header}.\{payload}"
-    match EcdsaP256.sign(pem, input) {
-    	case .ok(signature) -> Console.write(input + "." + Base64.encode_url(signature))
-    	case .fail(e) -> Console.write("can't sign")
-    }
-    if EcdsaP256.verify(public_pem, input, signature) {
-    	Console.write("authentic")
-    }
+	const pem = "-----BEGIN EC PRIVATE KEY-----\n…\n-----END EC PRIVATE KEY-----\n"
+	const input = "\{header}.\{payload}"
+	match EcdsaP256.sign(pem, input) {
+		case .ok(signature) -> Console.write(input + "." + Base64.encode_url(signature))
+		case .fail(e) -> Console.write("can't sign")
+	}
+	if EcdsaP256.verify(public_pem, input, signature) {
+		Console.write("authentic")
+	}
 
 Private keys are PEM, either SEC1 (`BEGIN EC PRIVATE KEY`, what
 `openssl ecparam -genkey` and Coinbase's API keys use) or unencrypted

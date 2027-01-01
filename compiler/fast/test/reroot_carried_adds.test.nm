@@ -138,5 +138,5 @@ pub func test_behavioral_re_rooted_chains_compute_the_same_values = (ref Tester 
 		"-4611686018427387898 -9223372036854775799
 		"72 587
 		"25 1150 29
-	"")
+		"")
 }

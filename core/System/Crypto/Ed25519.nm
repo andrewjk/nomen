@@ -106,7 +106,12 @@ pub struct Ed25519 {
 
 	// Is signature a valid signature of message under public_key? False for a
 	// malformed key or signature.
-	pub func verify = (view string public_key, view string message, view string signature, out bool) {
+	pub func verify = (
+		view string public_key,
+		view string message,
+		view string signature,
+		out bool
+	) {
 		const key = ed_public_bytes(public_key)
 		if key.length != 32 || signature.length != 64 {
 			return false
@@ -413,7 +418,16 @@ func ed_pow2523 = (int[16] a, out int[16]) {
 // ---- Points ----
 
 // p += q (the unified addition law; q may be p).
-func ed_add = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[16] p3, int[16] q0, int[16] q1, int[16] q2, int[16] q3) {
+func ed_add = (
+	ref int[16] p0,
+	ref int[16] p1,
+	ref int[16] p2,
+	ref int[16] p3,
+	int[16] q0,
+	int[16] q1,
+	int[16] q2,
+	int[16] q3
+) {
 	var a = ed_gf()
 	var b = ed_gf()
 	var c = ed_gf()
@@ -444,7 +458,17 @@ func ed_add = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[16] p3, i
 }
 
 // Swap points p and q when b is 1, in constant time.
-func ed_cswap = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[16] p3, ref int[16] q0, ref int[16] q1, ref int[16] q2, ref int[16] q3, int b) {
+func ed_cswap = (
+	ref int[16] p0,
+	ref int[16] p1,
+	ref int[16] p2,
+	ref int[16] p3,
+	ref int[16] q0,
+	ref int[16] q1,
+	ref int[16] q2,
+	ref int[16] q3,
+	int b
+) {
 	ed_sel(ref p0, ref q0, b)
 	ed_sel(ref p1, ref q1, b)
 	ed_sel(ref p2, ref q2, b)
@@ -464,7 +488,17 @@ func ed_pack = (int[16] p0, int[16] p1, int[16] p2, int[16] p3, out int[32]) {
 }
 
 // p = s * q (a constant-time ladder over all 256 bits; q is clobbered).
-func ed_scalar_mult = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[16] p3, ref int[16] q0, ref int[16] q1, ref int[16] q2, ref int[16] q3, int[32] s) {
+func ed_scalar_mult = (
+	ref int[16] p0,
+	ref int[16] p1,
+	ref int[16] p2,
+	ref int[16] p3,
+	ref int[16] q0,
+	ref int[16] q1,
+	ref int[16] q2,
+	ref int[16] q3,
+	int[32] s
+) {
 	ed_copy(ref p0, ed_gf())
 	ed_copy(ref p1, ed_gf1())
 	ed_copy(ref p2, ed_gf1())
@@ -495,7 +529,14 @@ func ed_scalar_base = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[1
 
 // Decode a point and negate it (verification needs -A); false when the
 // bytes don't encode a curve point.
-func ed_unpack_neg = (ref int[16] r0, ref int[16] r1, ref int[16] r2, ref int[16] r3, int[32] p, out bool) {
+func ed_unpack_neg = (
+	ref int[16] r0,
+	ref int[16] r1,
+	ref int[16] r2,
+	ref int[16] r3,
+	int[32] p,
+	out bool
+) {
 	var t = ed_gf()
 	var chk = ed_gf()
 	var num = ed_gf()
@@ -585,7 +626,7 @@ func ed_reduce = (int[64] h, out int[32]) {
 func ed_zero32 = (out int[32]) {
 	return [
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	]
 }
 
@@ -594,7 +635,7 @@ func ed_zero64 = (out int[64]) {
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	]
 }
 

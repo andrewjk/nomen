@@ -11,31 +11,7 @@ pub struct Array<T>: Viewable {
 	 * An array holding `items` in order (what an array literal like `[1, 2, 3]` creates).
 	 **/
 	pub func #init = (self, ...T items) {
-		#if META.arch == "c" {
-			#raw {
-				self->length = _items_len;
-				T* data = (T*)((char*)self + sizeof(*self));
-				for (int i = 0; i < _items_len; i++) data[i] = items[i];
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (struct pointer), variadic items packed at call site
-				// _items_len at [x29, #0], items ptr at [x29, #8]
-
-				// Store length
-				ldr x0, [x29, #0]
-				str x0, [x19, #8]
-
-				// Copy items: memcpy(self + 16, items, len * T_SIZE)
-				ldr x2, [x29, #0]
-				mov x3, #T_SIZE
-				mul x2, x2, x3
-				add x0, x19, #16
-				ldr x1, [x29, #8]
-				bl _memcpy
-			}
-		}
+		panic("an array is made with [ ]")
 	}
 
 	/**
@@ -70,137 +46,7 @@ pub struct Array<T>: Viewable {
 	// monomorphizer substitutes (true for string, false otherwise) and folds,
 	// so each mono body keeps only its arm.
 	pub func set = (ref self {}, int index: index >= 0 && index < self.length, T value) {
-		if T_TAKES_OWNERSHIP {
-			self.set_owned(index, value)
-			return
-		}
-		if T_ENUM_OWNS {
-			self.set_enum(index, value)
-			return
-		}
-		if T_BOX_OWNS {
-			self.set_box(index, value)
-			return
-		}
-		unsafe {
-			if T_NEEDS_STRDUP {
-				// T is string: a fat value whose backing bytes must be
-				// heap-copied per slot — otherwise the slot would share the
-				// incoming pointer and auto_free would double-free it. Free
-				// the displaced slot's bytes (no local: a named copy would be
-				// auto-freed too), then store a fresh deep copy.
-				free((self[index] as ptr char) as uint64)
-				self[index] = value.copy()
-			} else {
-				self[index] = value
-			}
-		}
-	}
-
-	// `set` for an element that OWNS resources (T_TAKES_OWNERSHIP): `value`
-	// is a borrow the caller still owns and destroys, so the slot takes its
-	// own copy (T_copy), after the element it replaces is destroyed
-	// (T_drop). An owning element without a copy() keeps the plain byte
-	// store.
-	internal func set_owned = (ref self {}, int index, T value) {
-		#if META.arch == "c" {
-			#raw {
-				T* _slot = &((T*)((char*)self + sizeof(*self)))[index];
-				#if T_HAS_COPY
-					T_drop(_slot);
-					*_slot = T_copy(&(value));
-				#else
-					*_slot = value;
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (first elem), x1 = index, x2 = &value (a struct).
-				mov x3, #T_SIZE
-				mul x4, x1, x3
-				add x0, x19, x4             // x0 = &slot
-				mov x7, #T_HAS_COPY
-				cmp x7, #1
-				b.ne .Larray_set_owned_bytes
-				stp x0, x2, [sp, #-16]!
-				bl T_drop                   // destroy the displaced element
-				ldp x8, x0, [sp], #16       // x8 = &slot, x0 = &value
-				bl T_copy
-				b .Larray_set_owned_end
-				.Larray_set_owned_bytes:
-				mov x1, x2
-				mov x2, x3
-				bl _memcpy
-				.Larray_set_owned_end:
-			}
-		}
-	}
-
-	// `set` for a `mv enum` element (T_ENUM_OWNS): the enum copy convention
-	// — the slot frees the payloads it held and keeps its own deep copy of
-	// `value`'s (the caller frees its own).
-	internal func set_enum = (ref self {}, int index, T value) {
-		#if META.arch == "c" {
-			#raw {
-				#if T_ENUM_OWNS
-					T* _slot = &((T*)((char*)self + sizeof(*self)))[index];
-					T_enum_free(_slot);
-					*_slot = T_enum_copy(value);
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (first elem), x1 = index, x2 = &value.
-				mov x3, #T_SIZE
-				mul x4, x1, x3
-				add x0, x19, x4             // x0 = &slot
-				stp x0, x2, [sp, #-16]!
-				bl T_enum_free              // free the displaced payloads
-				ldp x0, x1, [sp]
-				mov x2, #T_SIZE
-				bl _memcpy
-				ldp x0, x1, [sp], #16
-				bl T_enum_copy              // the slot's own payloads, in place
-			}
-		}
-	}
-
-	// `set` for a `Box<T>` element (T_BOX_OWNS): the slot destroys and frees
-	// the wrapper it held and keeps its own clone of `value` (the caller
-	// frees its own).
-	internal func set_box = (ref self {}, int index, T value) {
-		#if META.arch == "c" {
-			#raw {
-				#if T_BOX_OWNS
-					T* _slot = &((T*)((char*)self + sizeof(*self)))[index];
-					if (*_slot) {
-						T_box_destroy(*_slot);
-						free(*_slot);
-					}
-					*_slot = T_box_clone(value);
-				#endif
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (first elem), x1 = index, x2 = value (the wrapper).
-				add x9, x19, x1, lsl #3     // x9 = &slot
-				stp x9, x2, [sp, #-16]!
-				ldr x0, [x9]
-				cbz x0, .Larray_set_box_new
-				str x0, [sp, #-16]!
-				bl T_box_destroy            // the displaced wrapper's fields
-				ldr x0, [sp], #16
-				bl _free
-				.Larray_set_box_new:
-				ldr x0, [sp, #8]
-				bl T_box_clone
-				ldp x9, x2, [sp], #16
-				str x0, [x9]
-			}
-		}
+		self[index] = value
 	}
 
 	/**
@@ -259,267 +105,24 @@ pub struct Array<T>: Viewable {
 		int end: end >= start && end <= self.length,
 		out view T
 	) {
-		#if META.arch == "c" {
-			#raw {
-				nomen_view _r;
-				T* _data = (T*)((char*)self + sizeof(*self));
-				_r.ptr = (void*)(_data + start);
-				_r.len = (long long)(end - start);
-				return _r;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (first elem), x1 = start, x2 = end.
-				// Return (ptr, len) in x0/x1.
-				mov x3, #T_SIZE
-				madd x0, x1, x3, x19
-				sub x1, x2, x1
-			}
-		}
+		return asm_view(slot_place(self as ptr T, start), end - start)
 	}
 
 	/**
 	 * A new array of `count` elements, each a copy of `value` (`Array.with(0, 10)`).
 	 **/
 	pub func with = (T value, int count: count >= 0, out Array<T>: out.length == count) {
-		#if META.arch == "c" {
-			#raw {
-				long long _header = 16;
-				void* _result = malloc(_header + count * T_SIZE);
-				((long long*)_result)[1] = count;
-				T* _data = (T*)((char*)_result + _header);
-				for (long long i = 0; i < count; i++) {
-					// T_NEEDS_STRDUP is 1 when T is string (a fat value whose backing
-					// bytes must be heap-copied per slot — otherwise all n slots would
-					// share one pointer and auto_free would n-free it). For all other
-					// T it is 0 and the plain assignment runs.
-					#if T_NEEDS_STRDUP
-						_data[i] = nomen_str_dup(value);
-					#elif T_HAS_COPY
-						// An owning struct: every slot gets its own copy (the
-						// caller still owns, and destroys, the seed).
-						_data[i] = T_copy(&(value));
-					#elif T_ENUM_OWNS
-						_data[i] = T_enum_copy(value);
-					#elif T_BOX_OWNS
-						// A Box: every slot owns its own wrapper (a clone).
-						_data[i] = T_box_clone(value);
-					#else
-						_data[i] = value;
-					#endif
-				}
-				return _result;
-			}
+		const items = malloc(count * T_SIZE)
+		if T_IS_PLAIN && count > 8 {
+			slot_put(items as ptr T, 0, value)
+			fast_repeat(items, T_SIZE, count * T_SIZE)
+			return asm_array(items as ptr T, count)
 		}
-	#if META.arch == "aarch64" {
-		#raw {
-			// Returns x0 = heap-allocated array pointer ([ptr]=length, [ptr+8..]=data).
-			// Entry dispatch (the asm twin of the C body's #if T_NEEDS_STRDUP): a
-			// FAT T (string) arrives as the (ptr, len) pair in x0/x1 with the count
-			// in x2; a thin T arrives as the value in x0 with the count in x1.
-			// STRUCT_PLAN_3 B1 cutover: a FAT seed must be strdup'd per slot — every
-			// slot sharing one pointer would be freed n times by the mv
-			// set/destroy paths (pre-B1 the displaced-set free was record-guarded,
-			// so a raw rodata seed was simply never freed).
-			stp x19, x20, [sp, #-16]!
-			mov x7, #T_FAT
-			cmp x7, #1
-			b.eq .Larray_with_fat_entry
-			// Thin: [sp] = value, count in x1.
-			stp xzr, x0, [sp, #-16]!
-			mov x19, x1
-			b .Larray_with_counted
-			.Larray_with_fat_entry:
-			// Fat: [sp] = len, [sp+8] = ptr; count in x2.
-			stp x1, x0, [sp, #-16]!
-			mov x19, x2
-			.Larray_with_counted:
-
-			// ptr = malloc(8 + count * T_SIZE)
-			mov x2, #T_SIZE
-			mul x0, x19, x2
-			add x0, x0, #8
-			bl _malloc
-			mov x20, x0                 // x20 = base pointer
-			str x19, [x20]              // [ptr] = count
-
-			cbz x19, .Larray_with_end
-
-			// A scalar seed (thin, T_SIZE <= 8) that is zero, or any one-byte
-			// seed, fills with one memset instead of a store per slot (the C
-			// backend's compiler turns its loop into the same call): an
-			// `Array.with(0 as uint8, n)` sieve or a zeroed counts array.
-			mov x7, #T_FAT
-			cmp x7, #1
-			b.eq .Larray_with_fill
-			mov x3, #T_SIZE
-			cmp x3, #8
-			b.gt .Larray_with_fill
-			ldr x1, [sp, #8]
-			cmp x3, #1
-			b.eq .Larray_with_memset
-			cbnz x1, .Larray_with_fill
-			.Larray_with_memset:
-			add x0, x20, #8
-			mul x2, x19, x3
-			bl _memset
-			b .Larray_with_end
-
-			.Larray_with_fill:
-			mov x2, #0                  // i = 0
-			.Larray_with_loop:
-			mov x3, #T_SIZE
-			mul x4, x2, x3
-			add x5, x20, #8
-			add x5, x5, x4              // addr = data + offset
-
-			// T_FAT (string): strdup the seed's ptr half into each slot.
-			mov x7, #T_FAT
-			cmp x7, #1
-			b.ne .Larray_with_plain
-			ldr x0, [sp, #8]
-			cbz x0, .Larray_with_pair
-			// An empty seed shares the never-freed empty buffer: no
-			// allocation per slot (the frees skip it).
-			ldr x1, [sp]
-			cbz x1, .Larray_with_empty
-			bl _strdup
-			ldr x1, [sp]
-			str x0, [x5]
-			str x1, [x5, #8]
-			b .Larray_with_next
-			.Larray_with_empty:
-			adrp x0, _nomen_empty_buf@PAGE
-			add x0, x0, _nomen_empty_buf@PAGEOFF
-			stp x0, xzr, [x5]
-			b .Larray_with_next
-			.Larray_with_pair:
-			stp xzr, xzr, [x5]
-			b .Larray_with_next
-
-			.Larray_with_plain:
-			// Store the value (parked at [sp+8]) using a width that matches
-			// T_SIZE. For T_SIZE <= 8 the value is a scalar; T_SIZE > 8 (a
-			// non-fat struct) byte-copies from the parked pointer. Reload
-			// T_SIZE after the label so the constant folder (which forgets
-			// registers at labels) can resolve this dispatch.
-			mov x3, #T_SIZE
-			cmp x3, #8
-			b.gt .Larray_with_copy_loop
-			cmp x3, #4
-			b.eq .Larray_with_store4
-			cmp x3, #2
-			b.eq .Larray_with_store2
-			cmp x3, #1
-			b.eq .Larray_with_store1
-			ldr x0, [sp, #8]
-			str x0, [x5]
-			b .Larray_with_next
-			.Larray_with_store4:
-			ldr x0, [sp, #8]
-			str w0, [x5]
-			b .Larray_with_next
-			.Larray_with_store2:
-			ldr x0, [sp, #8]
-			strh w0, [x5]
-			b .Larray_with_next
-			.Larray_with_store1:
-			ldr x0, [sp, #8]
-			strb w0, [x5]
-			b .Larray_with_next
-
-			.Larray_with_copy_loop:
-			// Struct element (T_SIZE > 8): [sp+8] is a pointer to the bytes —
-			// copy them one by one so adjacent slots aren't clobbered.
-			mov x6, #0
-			ldr x0, [sp, #8]
-			.Larray_with_byte:
-			ldrb w7, [x0, x6]
-			strb w7, [x5, x6]
-			add x6, x6, #1
-			cmp x6, x3
-			blt .Larray_with_byte
-
-			.Larray_with_next:
-			add x2, x2, #1
-			cmp x2, x19
-			blt .Larray_with_loop
-
-			// T_HAS_COPY (an owning struct with its own copy()): the byte
-			// copies above all share the seed's heap state. Rebuild every
-			// slot through T_copy(x0 = &seed, x8 = &slot[i]) — the aarch64
-			// caller still owns (and destroys) the seed after the call.
-			mov x7, #T_HAS_COPY
-			cmp x7, #1
-			b.ne .Larray_with_end
-			mov x3, #T_SIZE
-			cmp x3, #8
-			b.le .Larray_with_end
-			stp x21, x22, [sp, #-16]!
-			mov x22, #0
-			.Larray_with_struct_copy:
-			cmp x22, x19
-			b.ge .Larray_with_struct_done
-			ldr x0, [sp, #24]           // the parked seed pointer
-			mov x2, #T_SIZE
-			mul x8, x22, x2
-			add x8, x8, x20
-			add x8, x8, #8              // &slot[i]
-			bl T_copy
-			add x22, x22, #1
-			b .Larray_with_struct_copy
-			.Larray_with_struct_done:
-			ldp x21, x22, [sp], #16
-
-			.Larray_with_end:
-			// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the source's
-			// after the byte copy — give each slot its own, in place.
-			mov x7, #T_ENUM_OWNS
-			cmp x7, #1
-			b.ne .Larray_with_enum_done
-			stp x21, x22, [sp, #-16]!
-			mov x21, #0
-			.Larray_with_enum_loop:
-			cmp x21, x19
-			b.ge .Larray_with_enum_popped
-			mov x2, #T_SIZE
-			mul x0, x21, x2
-			add x0, x0, x20
-			add x0, x0, #8              // &slot[i]
-			bl T_enum_copy
-			add x21, x21, #1
-			b .Larray_with_enum_loop
-			.Larray_with_enum_popped:
-			ldp x21, x22, [sp], #16
-			.Larray_with_enum_done:
-			// T_BOX_OWNS (a Box): every slot holds the source's wrapper after
-			// the byte copy — give each slot its own clone.
-			mov x7, #T_BOX_OWNS
-			cmp x7, #1
-			b.ne .Larray_with_box_done
-			stp x21, x22, [sp, #-16]!
-			mov x21, #0
-			.Larray_with_box_loop:
-			cmp x21, x19
-			b.ge .Larray_with_box_end
-			add x9, x20, #8
-			ldr x0, [x9, x21, lsl #3]
-			bl T_box_clone
-			add x9, x20, #8
-			str x0, [x9, x21, lsl #3]
-			add x21, x21, #1
-			b .Larray_with_box_loop
-			.Larray_with_box_end:
-			ldp x21, x22, [sp], #16
-			.Larray_with_box_done:
-			mov x0, x20                 // return heap pointer
-			add sp, sp, #16             // pop the parked value pair
-			ldp x19, x20, [sp], #16
-			// Fall through to the builder's .return epilogue (it pops the raw
-			// block's stack frame) — a bare `ret` here would skip it.
+		var i = 0
+		while i < count; i += 1 {
+			slot_put(items as ptr T, i, value)
 		}
-	}
+		return asm_array(items as ptr T, count)
 	}
 
 	/**
@@ -527,141 +130,16 @@ pub struct Array<T>: Viewable {
 	 * (each slot gets its own bytes); other elements are copied by value.
 	 **/
 	pub func copy = (self, out Array<T>: out.length == self.length) {
-		#if META.arch == "c" {
-			#raw {
-				long long _header = sizeof(*self);
-				long long _len = self->length;
-				void* _result = malloc(_header + _len * T_SIZE);
-				((long long*)_result)[0] = 0;
-				((long long*)_result)[1] = _len;
-				T* _data = (T*)((char*)_result + _header);
-				T* _src = (T*)((char*)self + _header);
-				for (long long i = 0; i < _len; i++) {
-					#if T_HAS_COPY
-						_data[i] = T_copy(&_src[i]);
-					#elif T_ENUM_OWNS
-						_data[i] = T_enum_copy(_src[i]);
-					#elif T_BOX_OWNS
-						_data[i] = T_box_clone(_src[i]);
-					#elif T_NEEDS_STRDUP
-						_data[i] = nomen_str_dup(_src[i]);
-					#else
-						_data[i] = _src[i];
-					#endif
-				}
-				return _result;
-			}
+		const items = malloc(self.length * T_SIZE)
+		if T_IS_PLAIN {
+			memcpy(items, (self as ptr T) as uint64, self.length * T_SIZE)
+			return asm_array(items as ptr T, self.length)
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (first elem), length at [x19, #-8].
-				// Returns x0 = heap-allocated array pointer ([ptr]=length, [ptr+8..]=data).
-				stp x20, x21, [sp, #-16]!
-				stp x22, x23, [sp, #-16]!
-				ldr x21, [x19, #-8]         // x21 = length
-
-				// ptr = malloc(8 + length * T_SIZE)
-				mov x2, #T_SIZE
-				mul x0, x21, x2
-				add x0, x0, #8
-				bl _malloc
-				mov x20, x0                 // x20 = base pointer
-				str x21, [x20]              // [ptr] = length
-
-				// memcpy(ptr + 8, self, length * T_SIZE)
-				add x0, x20, #8
-				mov x1, x19
-				mov x2, #T_SIZE
-				mul x2, x21, x2
-				bl _memcpy
-
-				// T_FAT (string): give each slot its own copy of the bytes
-				// (length-based, so NUL bytes survive).
-				mov x7, #T_FAT
-				cmp x7, #1
-				b.ne .Larray_copy_structs
-				mov x22, #0                 // i = 0
-				.Larray_copy_loop:
-				cmp x22, x21
-				b.ge .Larray_copy_end
-				add x23, x20, #8
-				add x23, x23, x22, lsl #4   // x23 = &slot[i]
-				ldr x0, [x23]
-				cbz x0, .Larray_copy_next
-				ldr x0, [x23, #8]
-				add x0, x0, #1
-				bl _malloc                  // malloc(len + 1)
-				ldr x1, [x23]
-				ldr x2, [x23, #8]
-				bl _memcpy                  // returns the destination
-				ldr x2, [x23, #8]
-				strb wzr, [x0, x2]
-				str x0, [x23]
-				.Larray_copy_next:
-				add x22, x22, #1
-				b .Larray_copy_loop
-
-				// T_HAS_COPY (a struct with its own copy()): rebuild each
-				// slot through T_copy(x0 = &src[i], x8 = &dst[i]), over the
-				// memcpy'd bytes (they are the source's, never freed here).
-				.Larray_copy_structs:
-				mov x7, #T_HAS_COPY
-				cmp x7, #1
-				b.ne .Larray_copy_end
-				mov x22, #0                 // i = 0
-				.Larray_copy_struct_loop:
-				cmp x22, x21
-				b.ge .Larray_copy_end
-				mov x2, #T_SIZE
-				mul x23, x22, x2            // x23 = i * T_SIZE
-				add x0, x19, x23            // &src[i]
-				add x8, x20, #8
-				add x8, x8, x23             // &dst[i]
-				bl T_copy
-				add x22, x22, #1
-				b .Larray_copy_struct_loop
-
-				.Larray_copy_end:
-				// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the source's
-				// after the byte copy — give each slot its own, in place.
-				mov x7, #T_ENUM_OWNS
-				cmp x7, #1
-				b.ne .Larray_copy_enum_done
-				mov x22, #0
-				.Larray_copy_enum_loop:
-				cmp x22, x21
-				b.ge .Larray_copy_enum_done
-				mov x2, #T_SIZE
-				mul x0, x22, x2
-				add x0, x0, x20
-				add x0, x0, #8              // &slot[i]
-				bl T_enum_copy
-				add x22, x22, #1
-				b .Larray_copy_enum_loop
-				.Larray_copy_enum_done:
-				// T_BOX_OWNS (a Box): every slot holds the source's wrapper after
-				// the byte copy — give each slot its own clone.
-				mov x7, #T_BOX_OWNS
-				cmp x7, #1
-				b.ne .Larray_copy_box_done
-				mov x22, #0
-				.Larray_copy_box_loop:
-				cmp x22, x21
-				b.ge .Larray_copy_box_end
-				add x9, x20, #8
-				ldr x0, [x9, x22, lsl #3]
-				bl T_box_clone
-				add x9, x20, #8
-				str x0, [x9, x22, lsl #3]
-				add x22, x22, #1
-				b .Larray_copy_box_loop
-				.Larray_copy_box_end:
-				.Larray_copy_box_done:
-				mov x0, x20                 // return heap pointer
-				ldp x22, x23, [sp], #16
-				ldp x20, x21, [sp], #16
-			}
+		var i = 0
+		while i < self.length; i += 1 {
+			slot_put(items as ptr T, i, self[i].copy())
 		}
+		return asm_array(items as ptr T, self.length)
 	}
 
 	/**
@@ -670,166 +148,22 @@ pub struct Array<T>: Viewable {
 	 * `copy()` goes through it.
 	 **/
 	pub func add = (self, Array<T> other, out Array<T>: out.length == self.length + other.length) {
-		#if META.arch == "c" {
-			#raw {
-				long long _self_len = self->length;
-				long long _other_len = other->length;
-				long long _len = _self_len + _other_len;
-				long long _header = sizeof(*self);
-				void* _result = malloc(_header + _len * T_SIZE);
-				((long long*)_result)[0] = 0;
-				((long long*)_result)[1] = _len;
-				T* _data = (T*)((char*)_result + _header);
-				T* _a = (T*)((char*)self + _header);
-				T* _b = (T*)((char*)other + _header);
-				for (long long i = 0; i < _len; i++) {
-					T* _src = i < _self_len ? &_a[i] : &_b[i - _self_len];
-					#if T_HAS_COPY
-						_data[i] = T_copy(_src);
-					#elif T_ENUM_OWNS
-						_data[i] = T_enum_copy(*_src);
-					#elif T_BOX_OWNS
-						_data[i] = T_box_clone(*_src);
-					#elif T_NEEDS_STRDUP
-						_data[i] = nomen_str_dup(*_src);
-					#else
-						_data[i] = *_src;
-					#endif
-				}
-				return _result;
-			}
+		const count = self.length + other.length
+		const items = malloc(count * T_SIZE)
+		if T_IS_PLAIN {
+			const bytes = self.length * T_SIZE
+			memcpy(items, (self as ptr T) as uint64, bytes)
+			memcpy(items + bytes as uint64, (other as ptr T) as uint64, other.length * T_SIZE)
+			return asm_array(items as ptr T, count)
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (first elem, length at [-8]); x1 = other's base
-				// pointer (an Array<T> param: [ptr]=length, [ptr+8..]=data).
-				// Returns x0 = heap-allocated array pointer ([ptr]=length, [ptr+8..]=data).
-				stp x20, x21, [sp, #-16]!
-				stp x22, x23, [sp, #-16]!
-				stp x24, x25, [sp, #-16]!
-				stp x26, x27, [sp, #-16]!
-				add x20, x1, #8             // x20 = other (first elem; survives the calls)
-				ldr x21, [x19, #-8]         // x21 = self length
-				ldr x22, [x20, #-8]         // x22 = other length
-				add x23, x21, x22           // x23 = result length
-
-				mov x2, #T_SIZE
-				mul x0, x23, x2
-				add x0, x0, #8
-				bl _malloc
-				mov x24, x0                 // x24 = base pointer
-				str x23, [x24]
-
-				// memcpy(base + 8, self, self_len * T_SIZE)
-				add x0, x24, #8
-				mov x1, x19
-				mov x2, #T_SIZE
-				mul x2, x21, x2
-				bl _memcpy
-				// memcpy(base + 8 + self_bytes, other, other_len * T_SIZE)
-				mov x2, #T_SIZE
-				mul x3, x21, x2
-				add x0, x24, #8
-				add x0, x0, x3
-				mov x1, x20
-				mul x2, x22, x2
-				bl _memcpy
-
-				// T_FAT (string): give each slot its own copy of the bytes.
-				mov x7, #T_FAT
-				cmp x7, #1
-				b.ne .Larray_add_structs
-				mov x25, #0
-				.Larray_add_loop:
-				cmp x25, x23
-				b.ge .Larray_add_end
-				add x26, x24, #8
-				add x26, x26, x25, lsl #4   // x26 = &slot[i]
-				ldr x0, [x26]
-				cbz x0, .Larray_add_next
-				ldr x0, [x26, #8]
-				add x0, x0, #1
-				bl _malloc                  // malloc(len + 1)
-				ldr x1, [x26]
-				ldr x2, [x26, #8]
-				bl _memcpy
-				ldr x2, [x26, #8]
-				strb wzr, [x0, x2]
-				str x0, [x26]
-				.Larray_add_next:
-				add x25, x25, #1
-				b .Larray_add_loop
-
-				// T_HAS_COPY: rebuild each slot through T_copy(x0 = &src, x8 = &dst).
-				.Larray_add_structs:
-				mov x7, #T_HAS_COPY
-				cmp x7, #1
-				b.ne .Larray_add_end
-				mov x25, #0
-				.Larray_add_struct_loop:
-				cmp x25, x23
-				b.ge .Larray_add_end
-				mov x2, #T_SIZE
-				cmp x25, x21
-				b.ge .Larray_add_struct_other
-				mul x3, x25, x2
-				add x0, x19, x3
-				b .Larray_add_struct_dst
-				.Larray_add_struct_other:
-				sub x3, x25, x21
-				mul x3, x3, x2
-				add x0, x20, x3
-				.Larray_add_struct_dst:
-				mul x3, x25, x2
-				add x8, x24, #8
-				add x8, x8, x3
-				bl T_copy
-				add x25, x25, #1
-				b .Larray_add_struct_loop
-
-				.Larray_add_end:
-				// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the source's
-				// after the byte copy — give each slot its own, in place.
-				mov x7, #T_ENUM_OWNS
-				cmp x7, #1
-				b.ne .Larray_add_enum_done
-				mov x25, #0
-				.Larray_add_enum_loop:
-				cmp x25, x23
-				b.ge .Larray_add_enum_done
-				mov x2, #T_SIZE
-				mul x0, x25, x2
-				add x0, x0, x24
-				add x0, x0, #8              // &slot[i]
-				bl T_enum_copy
-				add x25, x25, #1
-				b .Larray_add_enum_loop
-				.Larray_add_enum_done:
-				// T_BOX_OWNS (a Box): every slot holds the source's wrapper after
-				// the byte copy — give each slot its own clone.
-				mov x7, #T_BOX_OWNS
-				cmp x7, #1
-				b.ne .Larray_add_box_done
-				mov x25, #0
-				.Larray_add_box_loop:
-				cmp x25, x23
-				b.ge .Larray_add_box_end
-				add x9, x24, #8
-				ldr x0, [x9, x25, lsl #3]
-				bl T_box_clone
-				add x9, x24, #8
-				str x0, [x9, x25, lsl #3]
-				add x25, x25, #1
-				b .Larray_add_box_loop
-				.Larray_add_box_end:
-				.Larray_add_box_done:
-				mov x0, x24
-				ldp x26, x27, [sp], #16
-				ldp x24, x25, [sp], #16
-				ldp x22, x23, [sp], #16
-				ldp x20, x21, [sp], #16
-			}
+		var i = 0
+		while i < self.length; i += 1 {
+			slot_put(items as ptr T, i, self[i].copy())
 		}
+		while i < count; i += 1 {
+			slot_put(items as ptr T, i, other[i - self.length].copy())
+		}
+		return asm_array(items as ptr T, count)
 	}
 
 	/**
@@ -837,157 +171,17 @@ pub struct Array<T>: Viewable {
 	 * a count below 1 gives an empty array. Elements are copied like `copy()`.
 	 **/
 	pub func mul = (self, int count, out Array<T>) {
-		#if META.arch == "c" {
-			#raw {
-				long long _self_len = self->length;
-				long long _count = count < 0 ? 0 : count;
-				long long _len = _self_len * _count;
-				long long _header = sizeof(*self);
-				void* _result = malloc(_header + _len * T_SIZE);
-				((long long*)_result)[0] = 0;
-				((long long*)_result)[1] = _len;
-				T* _data = (T*)((char*)_result + _header);
-				T* _a = (T*)((char*)self + _header);
-				for (long long i = 0; i < _len; i++) {
-					T* _src = &_a[i % _self_len];
-					#if T_HAS_COPY
-						_data[i] = T_copy(_src);
-					#elif T_ENUM_OWNS
-						_data[i] = T_enum_copy(*_src);
-					#elif T_BOX_OWNS
-						_data[i] = T_box_clone(*_src);
-					#elif T_NEEDS_STRDUP
-						_data[i] = nomen_str_dup(*_src);
-					#else
-						_data[i] = *_src;
-					#endif
-				}
-				return _result;
+		const total = self.length * (if count < 0 -> 0 else -> count)
+		const items = malloc(total * T_SIZE)
+		var i = 0
+		var from = 0
+		while i < total; i += 1 {
+			slot_put(items as ptr T, i, self[from])
+			from += 1
+			if from == self.length {
+				from = 0
 			}
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (first elem), x1 = count.
-				// Returns x0 = heap-allocated array pointer ([ptr]=length, [ptr+8..]=data).
-				stp x21, x22, [sp, #-16]!
-				stp x23, x24, [sp, #-16]!
-				stp x25, x26, [sp, #-16]!
-				mov x22, x1
-				cmp x22, #0
-				csel x22, x22, xzr, gt      // x22 = max(count, 0)
-				ldr x21, [x19, #-8]         // x21 = self length
-				mul x23, x21, x22           // x23 = result length
-
-				mov x2, #T_SIZE
-				mul x0, x23, x2
-				add x0, x0, #8
-				bl _malloc
-				mov x24, x0                 // x24 = base pointer
-				str x23, [x24]
-
-				// memcpy(base + 8 + k * self_bytes, self, self_bytes) per repeat
-				mov x25, #0
-				.Larray_mul_copy:
-				cmp x25, x22
-				b.ge .Larray_mul_copied
-				mov x2, #T_SIZE
-				mul x2, x21, x2
-				mul x3, x25, x2
-				add x0, x24, #8
-				add x0, x0, x3
-				mov x1, x19
-				bl _memcpy
-				add x25, x25, #1
-				b .Larray_mul_copy
-				.Larray_mul_copied:
-
-				// T_FAT (string): give each slot its own copy of the bytes.
-				mov x7, #T_FAT
-				cmp x7, #1
-				b.ne .Larray_mul_structs
-				mov x25, #0
-				.Larray_mul_loop:
-				cmp x25, x23
-				b.ge .Larray_mul_end
-				add x26, x24, #8
-				add x26, x26, x25, lsl #4   // x26 = &slot[i]
-				ldr x0, [x26]
-				cbz x0, .Larray_mul_next
-				ldr x0, [x26, #8]
-				add x0, x0, #1
-				bl _malloc                  // malloc(len + 1)
-				ldr x1, [x26]
-				ldr x2, [x26, #8]
-				bl _memcpy
-				ldr x2, [x26, #8]
-				strb wzr, [x0, x2]
-				str x0, [x26]
-				.Larray_mul_next:
-				add x25, x25, #1
-				b .Larray_mul_loop
-
-				// T_HAS_COPY: rebuild each slot through T_copy(x0 = &src, x8 = &dst).
-				.Larray_mul_structs:
-				mov x7, #T_HAS_COPY
-				cmp x7, #1
-				b.ne .Larray_mul_end
-				mov x25, #0
-				.Larray_mul_struct_loop:
-				cmp x25, x23
-				b.ge .Larray_mul_end
-				udiv x3, x25, x21
-				msub x3, x3, x21, x25       // x3 = i % self_len
-				mov x2, #T_SIZE
-				mul x3, x3, x2
-				add x0, x19, x3
-				mul x3, x25, x2
-				add x8, x24, #8
-				add x8, x8, x3
-				bl T_copy
-				add x25, x25, #1
-				b .Larray_mul_struct_loop
-
-				.Larray_mul_end:
-				// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the source's
-				// after the byte copy — give each slot its own, in place.
-				mov x7, #T_ENUM_OWNS
-				cmp x7, #1
-				b.ne .Larray_mul_enum_done
-				mov x25, #0
-				.Larray_mul_enum_loop:
-				cmp x25, x23
-				b.ge .Larray_mul_enum_done
-				mov x2, #T_SIZE
-				mul x0, x25, x2
-				add x0, x0, x24
-				add x0, x0, #8              // &slot[i]
-				bl T_enum_copy
-				add x25, x25, #1
-				b .Larray_mul_enum_loop
-				.Larray_mul_enum_done:
-				// T_BOX_OWNS (a Box): every slot holds the source's wrapper after
-				// the byte copy — give each slot its own clone.
-				mov x7, #T_BOX_OWNS
-				cmp x7, #1
-				b.ne .Larray_mul_box_done
-				mov x25, #0
-				.Larray_mul_box_loop:
-				cmp x25, x23
-				b.ge .Larray_mul_box_end
-				add x9, x24, #8
-				ldr x0, [x9, x25, lsl #3]
-				bl T_box_clone
-				add x9, x24, #8
-				str x0, [x9, x25, lsl #3]
-				add x25, x25, #1
-				b .Larray_mul_box_loop
-				.Larray_mul_box_end:
-				.Larray_mul_box_done:
-				mov x0, x24
-				ldp x25, x26, [sp], #16
-				ldp x23, x24, [sp], #16
-				ldp x21, x22, [sp], #16
-			}
-		}
+		return asm_array(items as ptr T, total)
 	}
 }

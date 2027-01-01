@@ -4,13 +4,13 @@
 
 ChaCha20-Poly1305 authenticated encryption (RFC 8439) — `seal` encrypts and tags, `open` checks and decrypts
 
-    const key = SecureRandom.bytes(32)
-    const nonce = SecureRandom.bytes(12)
-    const sealed = ChaCha20Poly1305.seal(key, nonce, "attack at dawn") !! ""
-    match ChaCha20Poly1305.open(key, nonce, sealed) {
-    	case .ok(plain) -> Console.write(plain)          // "attack at dawn"
-    	case .fail(e) -> Console.write("tampered")
-    }
+	const key = SecureRandom.bytes(32)
+	const nonce = SecureRandom.bytes(12)
+	const sealed = ChaCha20Poly1305.seal(key, nonce, "attack at dawn") !! ""
+	match ChaCha20Poly1305.open(key, nonce, sealed) {
+		case .ok(plain) -> Console.write(plain)          // "attack at dawn"
+		case .fail(e) -> Console.write("tampered")
+	}
 
 The key is 32 bytes and the nonce 12. `seal` returns the ciphertext (as
 long as the plaintext) followed by a 16-byte tag. `aad` is extra data
@@ -34,10 +34,10 @@ safe to pick at random.
 
 XChaCha20-Poly1305 authenticated encryption — ChaCha20-Poly1305 with a 24-byte nonce that is safe to pick at random
 
-    const key = SecureRandom.bytes(32)
-    const nonce = SecureRandom.bytes(24)
-    const sealed = XChaCha20Poly1305.seal(key, nonce, secret) !! ""
-    const plain = XChaCha20Poly1305.open(key, nonce, sealed) !! ""
+	const key = SecureRandom.bytes(32)
+	const nonce = SecureRandom.bytes(24)
+	const sealed = XChaCha20Poly1305.seal(key, nonce, secret) !! ""
+	const plain = XChaCha20Poly1305.open(key, nonce, sealed) !! ""
 
 Works as `ChaCha20Poly1305` (32-byte key, 16-byte tag after the
 ciphertext, `.not_authentic` from `open` for anything changed), but the

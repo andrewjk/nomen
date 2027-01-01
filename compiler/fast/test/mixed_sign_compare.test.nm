@@ -167,7 +167,7 @@ pub func test_compare_the_values_on_every_backend = (ref Tester t) {
 		"01 01 10 10 00 11
 		"00 11 00 11 11 00
 		"10 10 01 01 00 11
-	"")
+		"")
 }
 
 pub func test_both_sides_computed_by_calls_is_an_error = (ref Tester t) {

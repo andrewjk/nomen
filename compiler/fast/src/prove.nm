@@ -337,7 +337,7 @@ func is_steady = (int owner, int name, out bool) {
 		return true
 	}
 	const decl = ty_a.at(owner)
-	return (flags & DF_READONLY) != 0 && ((d_flags.at(decl) & DF_LIBRARY) == 0 || name_text(d_name.at(decl)) == "Buffer" || name_text(d_name.at(decl)) == "HandleBuffer")
+	return (flags & DF_READONLY) != 0 && ((d_flags.at(decl) & DF_LIBRARY) == 0 || name_text(d_name.at(decl)) == "Buffer")
 }
 
 /** Those of what the function was given by 'ref', and what each was at the start. **/

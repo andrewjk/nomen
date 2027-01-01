@@ -373,25 +373,25 @@ pub func test_func_value_taking_structs_traits_enums_and_refs = (ref Tester test
 		Console.write_line("\{f(local)}")
 		Console.write_line("\{bump(func (ref int n) { n = 7 })}")
 		Console.write_line("\{use_enum(func (Res r, out int) {
-		return match r {
-			case .ok(n) -> n
-			case .bad -> 0
-		}
+			return match r {
+				case .ok(n) -> n
+				case .bad -> 0
+			}
 		})}")
-		Console.write_line("\{fwd(Square(4), (Shape s, out int) => s.area())}")
-		const op = Op((Star s, out int) => s.x * 10 + s.y)
-		const st = Star(3, 9)
-		Console.write_line("\{op.run(st)}")
-		Console.write_line("\{op.run(Star(1, 5))}")
-		Console.write_line("\{say("four", (string n, Star s, out int) => n.length + s.y)}")
-		const r = swap (Star(1, 2), (Star s, out Star) => Star(s.y, s.x + 10))
-		Console.write_line("\{r.x} \{r.y}")
-		const change = Change(func(ref Star s) { s.x = 88 })
-		var changed = Star(1, 1)
-		change.run(ref changed)
-		Console.write_line("\{changed.x}")
-	}
-	main()
+Console.write_line("\{fwd(Square(4), (Shape s, out int) => s.area())}")
+const op = Op((Star s, out int) => s.x * 10 + s.y)
+const st = Star(3, 9)
+Console.write_line("\{op.run(st)}")
+Console.write_line("\{op.run(Star(1, 5))}")
+Console.write_line("\{say("four", (string n, Star s, out int) => n.length + s.y)}")
+const r = swap (Star(1, 2), (Star s, out Star) => Star(s.y, s.x + 10))
+Console.write_line("\{r.x} \{r.y}")
+const change = Change(func(ref Star s) { s.x = 88 })
+var changed = Star(1, 1)
+change.run(ref changed)
+Console.write_line("\{changed.x}")
+}
+main()
 	tester.expect_output("12
 		"56
 		"34

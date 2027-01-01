@@ -17,7 +17,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	/**
 	 * The number of values in the set.
 	 **/
-	readonly int length: length >= 0 = 0
+	readonly int length: length >= 0 && slots.cap <= used.cap = 0
 	/**
 	 * The value slots of the hash table (internal storage).
 	 **/
@@ -46,7 +46,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 				// non-owning one just drops.
 				if T_TAKES_OWNERSHIP {
 					self.slots.destroy_at(idx)
-					self.slots.store_take(idx, value)
+					self.slots.store_take(idx, mv value)
 				}
 				return
 			}
@@ -57,14 +57,19 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	// `add`'s miss path. `h` is the value's hash tag and `probed` the empty slot
 	// `add` found for it (-1 when the table was unallocated); the slot is probed
 	// again only when the table is allocated or grows here.
-	internal func add_insert = (ref self { slots, used }, mv T value, uint32 h, int probed) {
+	internal func add_insert = (
+		ref self { slots, used },
+		mv T value,
+		uint32 h,
+		int probed: probed < self.slots.cap
+	) {
 		var int cap = self.slots.cap
 		var idx = probed
 		// The first insert allocates through rehash: an empty set's load
 		// test (0 >= 0) passes, and rehash allocates the empty table.
 		// `new_cap` is annotated: a generic mono body is not re-checked, so an
 		// inferred `cap * 2` would reach the C backend untyped.
-		if self.length * 4 >= cap * 3 {
+		if self.length >= cap - cap / 4 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -85,9 +90,9 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		// still owns its buffer), and a class/trait handle is a pointer
 		// store either way.
 		if T_TAKES_OWNERSHIP {
-			self.slots.store_take(idx, value)
+			self.slots.store_take(idx, mv value)
 		} else {
-			self.slots.store(idx, value)
+			self.slots.store(idx, mv value)
 		}
 		self.length += 1
 	}
@@ -102,7 +107,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		}
 		const h = hash_tag(value.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap != 8 {
+		if cap > 8 {
 			const last = cap - 8
 			var g = (h as int) & last
 			while true {
@@ -144,7 +149,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap != 8 {
+		if cap > 8 {
 			const last = cap - 8
 			var g = (h as int) & last
 			while true {
@@ -184,7 +189,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap != 8 {
+		if cap > 8 {
 			const last = cap - 8
 			var g = (h as int) & last
 			while true {
@@ -247,7 +252,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		// No tombstones, so lookups never slow down as entries come and go. An
 		// entry's home comes from its tag, which moves with it.
 		var gap = idx
-		if cap == 8 {
+		if cap <= 8 {
 			// Slot by slot: `k` scans ahead of the gap, and an entry moves back
 			// if the gap is on its way from its home. The rest stay put, but the
 			// scan goes on, since a later one may still belong behind the gap.
@@ -322,11 +327,15 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	// cannot be a trait without trait-conformance syntax).
 	pub func copy = (self, out Set<T>) {
 		var dst = Set<T>()
-		dst.slots = self.slots.copy()
+
 		const cap = self.slots.cap
 		if cap > 0 {
-			dst.slots.data = realloc(dst.slots.data, cap * (T_SIZE + 4))
-			dst.used.init_view(dst.slots.data + (cap * T_SIZE) as uint64, cap)
+			var slots = self.slots.copy()
+			const block = realloc(slots.data, cap * (T_SIZE + 4))
+			slots.clear_view()
+			dst.slots.clear_view()
+			dst.used.init_view(block + (cap * T_SIZE) as uint64, cap)
+			dst.slots.init_view(block, cap)
 			memcpy(dst.used.data, self.used.data, cap * 4)
 		}
 		dst.length = self.length
@@ -338,18 +347,16 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	 **/
 	pub func to_list = (self, out List<T>) {
 		var dst = List<T>()
-		// Never called for an element that can't be copied: the checker rejects it.
-		if T_COPY_SHARES {
-			panic("to_list() would share the elements")
-		} else {
-			dst.items = self.slots.copy()
-			dst.pack(self.used)
-		}
+		dst.items = self.slots.copy()
+		dst.pack(self.used)
 		return dst
 	}
 
 	// The walk `for … of` takes (`SlotWalkable`): the first filled slot after `slot`.
-	internal func next_slot = (self, int slot, out int) {
+	internal func next_slot = (
+		self,
+		int slot: slot >= -1 && slot < self.slots.cap, out int: out > slot
+	) {
 		var i = slot + 1
 		while i < self.slots.cap; i += 1 {
 			if self.used.load_u32(i) != 0 {
@@ -360,7 +367,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	}
 
 	// The value in slot `slot`, which `next_slot` returned, and its address.
-	internal func value_at = (self, int slot, ref out T) {
+	internal func value_at = (self, int slot: slot >= 0 && slot < self.slots.cap, ref out T) {
 		return self.slots.load(slot)
 	}
 	internal func value_ptr = (self, int slot, out ptr T) {
@@ -372,12 +379,18 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	/**
 	 * Internal: the slot holding `value`, or the empty slot where it would go.
 	 **/
-	internal func find_slot = (self, T value, uint32 h, int cap, out int: out >= 0 && out < cap) {
+	internal func find_slot = (
+		self,
+		T value,
+		uint32 h,
+		int cap: cap > 0 && cap <= self.slots.cap,
+		out int: out >= 0 && out < cap
+	) {
 		// `cap` is a power of two and at least 8, so `& last` gives the first
 		// slot of a group. One comparison looks at a group's 8 tags: a match
 		// still goes through `==`, and a group with an empty slot ends the
 		// walk, since an entry only moves on from a group that was full.
-		if cap != 8 {
+		if cap > 8 {
 			const last = cap - 8
 			var g = (h as int) & last
 			while true {
@@ -409,8 +422,13 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	}
 
 	// The empty slot where a key that isn't in the table yet goes.
-	internal func free_slot = (self, uint32 h, int cap, out int: out >= 0 && out < cap) {
-		if cap == 8 {
+	internal func free_slot = (
+		self,
+		uint32 h,
+		int cap: cap > 0 && cap <= self.slots.cap,
+		out int: out >= 0 && out < cap
+	) {
+		if cap <= 8 {
 			var i = (h as int) & (cap - 1)
 			while self.used.load_u32(i) != 0 {
 				i = (i + 1) & (cap - 1)
@@ -442,15 +460,24 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	// compares (values arrive unique — they came from a valid set). The old
 	// form re-inserted via `self.add(mv v)`, re-hashing every value and
 	// re-comparing values on every probed slot.
-	internal func rehash = (ref self { slots, used }, int new_cap) {
+	internal func rehash = (
+		ref self { slots, used },
+		int new_cap,
+		out int: self.slots.cap = new_cap && self.slots.cap >= 8
+	) {
+		if new_cap < 8 || new_cap > 1152921504606846976 {
+			panic("Set: too many entries")
+		}
 		// The old block is only read from and freed, so its addresses are enough.
 		const old_slots = self.slots.data
 		const old_used = self.used.data
 		const old_cap = self.slots.cap
 
 		// One zeroed block: the values, then the tags.
-		self.slots.init_view(calloc(new_cap, T_SIZE + 4), new_cap)
-		self.used.init_view(self.slots.data + (new_cap * T_SIZE) as uint64, new_cap)
+		const block = calloc(new_cap, T_SIZE + 4)
+		self.slots.clear_view()
+		self.used.init_view(block + (new_cap * T_SIZE) as uint64, new_cap)
+		self.slots.init_view(block, new_cap)
 
 		// Each value moves as raw bytes: nothing is copied deeply, and no `#destroy`
 		// runs, since every one of them lives on in the new block.
@@ -464,5 +491,6 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 			}
 		}
 		free(old_slots)
+		return new_cap
 	}
 }

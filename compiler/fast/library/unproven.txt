@@ -7,9 +7,6 @@ alloc 2
 == Array: the code for an array's own storage (its callers pass an index that fits)
 at_end 1
 mul 1
-set_box 1
-set_enum 1
-set_owned 1
 
 == BalancedTree: links to nodes: what a list holds isn't known
 link 1
@@ -54,9 +51,6 @@ pat_shape_frac 1
 edge_target 1
 edges_of 1
 next_edge 1
-
-== HandleBuffer: a chunk of a list that the caller laid out
-store_in_slab 1
 
 == LinkedList: links to nodes: what a list holds isn't known
 next_at 1

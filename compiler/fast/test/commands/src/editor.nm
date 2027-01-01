@@ -141,22 +141,22 @@ func heard = (string all, Workplace it, out string) {
 			continue
 		}
 		made.append("\{message.substring(from, message.length).replace_all(it.folder(), "@").replace_all("{\"jsonrpc\":\"2.0\",", "{")}\n")
+		}
+		// (Places as 'line:column', so that they can be read.)
+		var text = ""
+		for part_ of made.to_string().split("{\"start\":") {
+			const part = part_.to_string()
+			const end = if text == "" -> 0 else -> part.index_of("}}")
+			const place = part.substring(0, end).replace_all("{\"line\":", "").replace_all(
+				",\"character\":",
+				":",
+			).replace_all("},\"end\":", "-")
+			text = if text == "" -> part.copy() else -> "\{text}\{place}\{part.substring(end + 2, part.length)}"
+		}
+		text = Regex.replace_all(
+			",\"codeDescription\":\\{\"href\":\"https://nomenlang.dev/errors#[a-z_0-9]+\"\\}",
+			text,
+			"",
+		)
+		return text.trim_end()
 	}
-	// (Places as 'line:column', so that they can be read.)
-	var text = ""
-	for part_ of made.to_string().split("{\"start\":") {
-		const part = part_.to_string()
-		const end = if text == "" -> 0 else -> part.index_of("}}")
-		const place = part.substring(0, end).replace_all("{\"line\":", "").replace_all(
-			",\"character\":",
-			":",
-		).replace_all("},\"end\":", "-")
-		text = if text == "" -> part.copy() else -> "\{text}\{place}\{part.substring(end + 2, part.length)}"
-	}
-	text = Regex.replace_all(
-		",\"codeDescription\":\\{\"href\":\"https://nomenlang.dev/errors#[a-z_0-9]+\"\\}",
-		text,
-		"",
-	)
-	return text.trim_end()
-}

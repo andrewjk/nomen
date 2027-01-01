@@ -67,7 +67,7 @@ pub func test_lists_of_different_lengths_swapped_and_indexed_both_ways = (ref Te
 		"5 -1 -1
 		"-324 0 0
 		"3 106 110 114
-	"")
+		"")
 }
 
 pub func test_an_element_each_side_of_an_if_stores_is_read_back_right = (ref Tester t) {

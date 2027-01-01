@@ -79,5 +79,5 @@ pub func test_values_kept_across_short_and_long_compares = (ref Tester t) {
 		"32413 30013
 		"32413 30013
 		"32413 30013
-	"")
+		"")
 }

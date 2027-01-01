@@ -543,14 +543,6 @@ internal struct TcpOs {
 	// The C backend needs the socket headers for the calls above; every Tcp
 	// path that makes one also reaches this.
 	internal func errno = (out int) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <sys/socket.h>
-				#include <netdb.h>
-				#include <netinet/in.h>
-				#include <unistd.h>
-			}
-		}
 		return ProcessOs.errno()
 	}
 

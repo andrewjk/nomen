@@ -429,5 +429,5 @@ pub func test_min_max_chains_with_a_carried_candidate_run_the_same_on_both = (re
 	tester.expect_output("3 3 2 5
 		"0 384 13324 248538
 		"9223372036854775807 -9223372036854775804 -9223372036854775808
-	"")
+		"")
 }

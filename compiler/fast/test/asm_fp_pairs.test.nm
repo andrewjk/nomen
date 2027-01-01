@@ -40,7 +40,7 @@ pub func test_both_backends_give_the_same_bodies = (ref Tester t) {
 	main()
 	t.expect_output("26.453993694499 0.002660893856 -0.919110039483 0.142072735259 0.130876582711
 		"21.420728548462 0.007376622480 -0.677548491103 0.318051584187 0.142706293782
-	"")
+		"")
 }
 
 pub func test_both_backends_give_the_same_four_bodies = (ref Tester t) {
@@ -82,5 +82,5 @@ pub func test_both_backends_give_the_same_four_bodies = (ref Tester t) {
 	main()
 	t.expect_output("32.525548362745 0.020577620732 -0.900987570774 0.190992235394 0.181583048697
 		"49.452792470096 0.064571012222 -0.616390019669 0.400817523998 0.218081540720
-	"")
+		"")
 }

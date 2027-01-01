@@ -23,268 +23,35 @@
 // `internal`: the System library's own building block, not user surface.
 internal struct CryptoOs {
 	internal func p256 = (int op, string key, string message, string signature, mv out string) {
-		#if META.arch != "js" {
-			#if META.platform == "macos" {
-				#raw("c", "file") {
-					__asm__(".linker_option \"-framework\", \"Security\"");
-					__asm__(".linker_option \"-framework\", \"CoreFoundation\"");
-					#include <stdlib.h>
-					#include <string.h>
-					extern const void *nomen_ec_CFDataCreate(const void *, const unsigned char *, long long) __asm__("_CFDataCreate");
-					extern long long nomen_ec_CFDataGetLength(const void *) __asm__("_CFDataGetLength");
-					extern const unsigned char *nomen_ec_CFDataGetBytePtr(const void *) __asm__("_CFDataGetBytePtr");
-					extern const void *nomen_ec_CFDictionaryCreate(const void *, const void **, const void **, long long,
-						const void *, const void *) __asm__("_CFDictionaryCreate");
-					extern void nomen_ec_CFRelease(const void *) __asm__("_CFRelease");
-					extern const char nomen_ec_kCFTypeDictionaryKeyCallBacks[] __asm__("_kCFTypeDictionaryKeyCallBacks");
-					extern const char nomen_ec_kCFTypeDictionaryValueCallBacks[] __asm__("_kCFTypeDictionaryValueCallBacks");
-					extern const void *const nomen_ec_kSecAttrKeyType __asm__("_kSecAttrKeyType");
-					extern const void *const nomen_ec_kSecAttrKeyTypeECSECPrimeRandom __asm__("_kSecAttrKeyTypeECSECPrimeRandom");
-					extern const void *const nomen_ec_kSecAttrKeyClass __asm__("_kSecAttrKeyClass");
-					extern const void *const nomen_ec_kSecAttrKeyClassPrivate __asm__("_kSecAttrKeyClassPrivate");
-					extern const void *const nomen_ec_kSecAttrKeyClassPublic __asm__("_kSecAttrKeyClassPublic");
-					extern const void *const nomen_ec_kSecKeyAlgorithmECDSASignatureMessageX962SHA256
-						__asm__("_kSecKeyAlgorithmECDSASignatureMessageX962SHA256");
-					extern const void *nomen_ec_SecKeyCreateWithData(const void *, const void *, void **) __asm__("_SecKeyCreateWithData");
-					extern const void *nomen_ec_SecKeyCreateSignature(const void *, const void *, const void *, void **)
-						__asm__("_SecKeyCreateSignature");
-					extern unsigned char nomen_ec_SecKeyVerifySignature(const void *, const void *, const void *, const void *, void **)
-						__asm__("_SecKeyVerifySignature");
-
-					// A SecKey from its X9.63 bytes: the point (public), or the
-					// point then the scalar (private).
-					static const void *nomen_ec_key(const char *bytes, long long len, int is_private) {
-						const void *data = nomen_ec_CFDataCreate(NULL, (const unsigned char *)bytes, len);
-						const void *keys[] = { nomen_ec_kSecAttrKeyType, nomen_ec_kSecAttrKeyClass };
-						const void *vals[] = { nomen_ec_kSecAttrKeyTypeECSECPrimeRandom,
-							is_private ? nomen_ec_kSecAttrKeyClassPrivate : nomen_ec_kSecAttrKeyClassPublic };
-						const void *attrs = nomen_ec_CFDictionaryCreate(NULL, keys, vals, 2,
-							nomen_ec_kCFTypeDictionaryKeyCallBacks, nomen_ec_kCFTypeDictionaryValueCallBacks);
-						const void *key = nomen_ec_SecKeyCreateWithData(data, attrs, NULL);
-						nomen_ec_CFRelease(attrs);
-						nomen_ec_CFRelease(data);
-						return key;
-					}
-
-					static char *nomen_ec_p256(int op, const char *point, long long point_len, const char *scalar, long long scalar_len,
-						const char *msg, long long msg_len, const char *sig, long long sig_len, long long *out_len) {
-						*out_len = 0;
-						char *out = NULL;
-						if (op == 2) {
-							out = malloc(1);
-							out[0] = '1';
-							*out_len = 1;
-							return out;
-						}
-						if (point_len != 65) return NULL;
-						const void *key = NULL;
-						if (op == 0) {
-							if (scalar_len != 32) return NULL;
-							char x963[97];
-							memcpy(x963, point, 65);
-							memcpy(x963 + 65, scalar, 32);
-							key = nomen_ec_key(x963, 97, 1);
-							memset(x963, 0, sizeof(x963));
-						} else {
-							key = nomen_ec_key(point, 65, 0);
-						}
-						if (!key) return NULL;
-						const void *data = nomen_ec_CFDataCreate(NULL, (const unsigned char *)msg, msg_len);
-						const void *alg = nomen_ec_kSecKeyAlgorithmECDSASignatureMessageX962SHA256;
-						if (op == 0) {
-							const void *der = nomen_ec_SecKeyCreateSignature(key, alg, data, NULL);
-							if (der) {
-								long long n = nomen_ec_CFDataGetLength(der);
-								out = malloc((size_t)n + 1);
-								memcpy(out, nomen_ec_CFDataGetBytePtr(der), (size_t)n);
-								*out_len = n;
-								nomen_ec_CFRelease(der);
-							}
-						} else {
-							const void *s = nomen_ec_CFDataCreate(NULL, (const unsigned char *)sig, sig_len);
-							if (nomen_ec_SecKeyVerifySignature(key, alg, data, s, NULL)) {
-								out = malloc(1);
-								out[0] = '1';
-								*out_len = 1;
-							}
-							nomen_ec_CFRelease(s);
-						}
-						nomen_ec_CFRelease(data);
-						nomen_ec_CFRelease(key);
-						return out;
-					}
-				}
-			} else {
-				#raw("c", "file") {
-					#include <dlfcn.h>
-					#include <stdlib.h>
-					#include <string.h>
-
-					// OpenSSL 1.1.1+/3.x libcrypto, loaded at run time.
-					static struct {
-						int loaded; // 0 untried, 1 ok, -1 unavailable
-						void *(*d2i_AutoPrivateKey)(void **, const unsigned char **, long long);
-						void *(*d2i_PUBKEY)(void **, const unsigned char **, long long);
-						void (*EVP_PKEY_free)(void *);
-						void *(*EVP_MD_CTX_new)(void);
-						void (*EVP_MD_CTX_free)(void *);
-						const void *(*EVP_sha256)(void);
-						int (*EVP_DigestSignInit)(void *, void **, const void *, void *, void *);
-						int (*EVP_DigestSign)(void *, unsigned char *, size_t *, const unsigned char *, size_t);
-						int (*EVP_DigestVerifyInit)(void *, void **, const void *, void *, void *);
-						int (*EVP_DigestVerify)(void *, const unsigned char *, size_t, const unsigned char *, size_t);
-					} nomen_ec_ossl;
-
-					static int nomen_ec_ossl_load(void) {
-						if (nomen_ec_ossl.loaded) return nomen_ec_ossl.loaded > 0;
-						const char *names[] = { getenv("NOMEN_LIBCRYPTO"), "libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so" };
-						void *lib = NULL;
-						for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]) && !lib; i++) {
-							if (names[i]) lib = dlopen(names[i], RTLD_NOW);
-						}
-						nomen_ec_ossl.loaded = -1;
-						if (!lib) return 0;
-						#define NOMEN_EC_SYM(name) if (!(*(void **)&nomen_ec_ossl.name = dlsym(lib, #name))) return 0;
-						NOMEN_EC_SYM(d2i_AutoPrivateKey)
-						NOMEN_EC_SYM(d2i_PUBKEY)
-						NOMEN_EC_SYM(EVP_PKEY_free)
-						NOMEN_EC_SYM(EVP_MD_CTX_new)
-						NOMEN_EC_SYM(EVP_MD_CTX_free)
-						NOMEN_EC_SYM(EVP_sha256)
-						NOMEN_EC_SYM(EVP_DigestSignInit)
-						NOMEN_EC_SYM(EVP_DigestSign)
-						NOMEN_EC_SYM(EVP_DigestVerifyInit)
-						NOMEN_EC_SYM(EVP_DigestVerify)
-						#undef NOMEN_EC_SYM
-						nomen_ec_ossl.loaded = 1;
-						return 1;
-					}
-
-					static char *nomen_ec_p256(int op, const char *point, long long point_len, const char *scalar, long long scalar_len,
-						const char *msg, long long msg_len, const char *sig, long long sig_len, long long *out_len) {
-						*out_len = 0;
-						char *out = NULL;
-						if (!nomen_ec_ossl_load()) return NULL;
-						if (op == 2) {
-							out = malloc(1);
-							out[0] = '1';
-							*out_len = 1;
-							return out;
-						}
-						if (point_len != 65) return NULL;
-						// The key as canonical DER: an ECPrivateKey (SEC1) with
-						// the curve and point, or a SubjectPublicKeyInfo.
-						static const unsigned char curve[] = { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
-						unsigned char der[121];
-						long long der_len = 0;
-						void *pkey = NULL;
-						const unsigned char *p = der;
-						if (op == 0) {
-							if (scalar_len != 32) return NULL;
-							static const unsigned char head[] = { 0x30, 0x77, 0x02, 0x01, 0x01, 0x04, 0x20 };
-							memcpy(der, head, 7);
-							memcpy(der + 7, scalar, 32);
-							der[39] = 0xa0;
-							der[40] = 0x0a;
-							memcpy(der + 41, curve, 10);
-							der[51] = 0xa1;
-							der[52] = 0x44;
-							der[53] = 0x03;
-							der[54] = 0x42;
-							der[55] = 0x00;
-							memcpy(der + 56, point, 65);
-							der_len = 121;
-							pkey = nomen_ec_ossl.d2i_AutoPrivateKey(NULL, &p, der_len);
-							memset(der, 0, sizeof(der));
-						} else {
-							static const unsigned char head[] = { 0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
-							memcpy(der, head, 13);
-							memcpy(der + 13, curve, 10);
-							der[23] = 0x03;
-							der[24] = 0x42;
-							der[25] = 0x00;
-							memcpy(der + 26, point, 65);
-							der_len = 91;
-							pkey = nomen_ec_ossl.d2i_PUBKEY(NULL, &p, der_len);
-						}
-						if (!pkey) return NULL;
-						void *ctx = nomen_ec_ossl.EVP_MD_CTX_new();
-						if (ctx && op == 0 && nomen_ec_ossl.EVP_DigestSignInit(ctx, NULL, nomen_ec_ossl.EVP_sha256(), NULL, pkey) == 1) {
-							size_t n = 0;
-							if (nomen_ec_ossl.EVP_DigestSign(ctx, NULL, &n, (const unsigned char *)msg, (size_t)msg_len) == 1) {
-								out = malloc(n + 1);
-								if (nomen_ec_ossl.EVP_DigestSign(ctx, (unsigned char *)out, &n, (const unsigned char *)msg, (size_t)msg_len) == 1) {
-									*out_len = (long long)n;
-								} else {
-									free(out);
-									out = NULL;
-								}
-							}
-						}
-						if (ctx && op == 1 && nomen_ec_ossl.EVP_DigestVerifyInit(ctx, NULL, nomen_ec_ossl.EVP_sha256(), NULL, pkey) == 1) {
-							if (nomen_ec_ossl.EVP_DigestVerify(ctx, (const unsigned char *)sig, (size_t)sig_len,
-									(const unsigned char *)msg, (size_t)msg_len) == 1) {
-								out = malloc(1);
-								out[0] = '1';
-								*out_len = 1;
-							}
-						}
-						if (ctx) nomen_ec_ossl.EVP_MD_CTX_free(ctx);
-						nomen_ec_ossl.EVP_PKEY_free(pkey);
-						return out;
-					}
-				}
-			}
-			#raw("c") {
-				long long n = 0;
-				long long point_len = key.len < 65 ? key.len : 65;
-				char *buf = nomen_ec_p256((int)op, key.ptr, point_len, key.ptr + point_len, key.len - point_len,
-					message.ptr, message.len, signature.ptr, signature.len, &n);
-				if (!buf) {
-					buf = malloc(1);
-					n = 0;
-				}
-				return (nomen_string){ buf, n };
-			}
-		}
+		const to = fast_malloc(16)
+		fast_c_CryptoOs_p256(
+			op,
+			key,
+			key.length,
+			message,
+			message.length,
+			signature,
+			signature.length,
+			to,
+		)
+		return fast_take_text(to)
 	}
 	internal func random = (int n, mv out string) {
-		#if META.arch != "js" {
-			#if META.platform == "macos" {
-				#raw("c", "file") {
-					#include <stdlib.h>
-					#include <string.h>
-					static int nomen_random_fill(char *buf, long long n) {
-						arc4random_buf(buf, (size_t)n);
-						return 1;
-					}
-				}
-			} else {
-				#raw("c", "file") {
-					#include <stdlib.h>
-					#include <string.h>
-					// glibc 2.25+ and musl: getrandom underneath, at most
-					// 256 bytes a call. Declared here so no header choice
-					// matters.
-					extern int getentropy(void *, size_t);
-					static int nomen_random_fill(char *buf, long long n) {
-						for (long long done = 0; done < n; done += 256) {
-							long long chunk = n - done < 256 ? n - done : 256;
-							if (getentropy(buf + done, (size_t)chunk) != 0) return 0;
-						}
-						return 1;
-					}
-				}
-			}
-			#raw("c") {
-				long long count = n > 0 ? n : 0;
-				char *buf = malloc((size_t)count + 1);
-				if (!nomen_random_fill(buf, count)) {
-					memset(buf, 0, (size_t)count);
-					count = 0;
-				}
-				return (nomen_string){ buf, count };
-			}
+		if n <= 0 {
+			return ""
 		}
+		const made = fast_malloc(n + 1)
+		// (At most 256 bytes at a time. Every C library has this one.)
+		var size = n
+		var at = 0
+		while at < size {
+			const part = if size - at < 256 -> size - at else -> 256
+			if getentropy(made + at as uint64, part) != 0 {
+				size = 0
+			}
+			at += 256
+		}
+		(made as ptr uint8)[size] = 0
+		return asm_text(made, size)
 	}
 }

@@ -24,42 +24,11 @@ pub struct float32: Stringable {
 	 * The float32 whose IEEE 754 binary32 bit pattern is `bits`. The inverse of `to_bits`.
 	 **/
 	pub func from_bits = (uint32 bits, out float32) {
-		#if META.arch == "c" {
-			#raw {
-				float x;
-				unsigned int b = (unsigned int)bits;
-				memcpy(&x, &b, sizeof(x));
-				return x;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// A float32 travels as its value widened to a double, in x0.
-				fmov s0, w0
-				fcvt d0, s0
-				fmov x0, d0
-			}
-		}
+		return fast_float32_of(bits)
 	}
 
 	internal func bits_of = (float32 x, out uint32) {
-		#if META.arch == "c" {
-			#raw {
-				// A float32 travels as its value widened to a double.
-				float narrow = (float)x;
-				unsigned int bits;
-				memcpy(&bits, &narrow, sizeof(bits));
-				return bits;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// A float32 travels as its value widened to a double, in x0.
-				fmov d0, x0
-				fcvt s0, d0
-				fmov w0, s0
-			}
-		}
+		return fast_float32_bits(x)
 	}
 
 	/**

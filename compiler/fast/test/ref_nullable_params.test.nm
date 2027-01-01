@@ -170,7 +170,7 @@ pub func test_ref_string_fields_and_passed_on = (ref Tester tester) {
 		"k1
 		"none
 		"k2
-	"")
+		"")
 }
 
 pub func test_ref_t_of_methods_function_values_and_lambdas = (ref Tester t) {
@@ -259,7 +259,7 @@ pub func test_ref_box_holding_strings = (ref Tester t) {
 		"m4
 		"true
 		"false
-	"")
+		"")
 }
 
 pub func test_ref_trait = (ref Tester t) {
@@ -354,7 +354,7 @@ pub func test_ref_t_of_constructors_enums_generics_and_loops = (ref Tester t) {
 		"2.5
 		"true false 5 1.5
 		"2
-	"")
+		"")
 }
 
 pub func test_swap_a_t_that_owns_strings = (ref Tester tester) {

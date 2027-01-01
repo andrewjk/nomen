@@ -341,9 +341,9 @@ pub func test_int_and_string_copies_are_independent_of_the_source = (ref Tester 
 		t.set(1, "zz")
 	}
 	Console.write_line("\{s.at_or(1, "?").length} " + t.at_or(
-		1,
-		"?",
-	) + " \{t.at_or(0, "?").char_code_at_or(1, -1)}")
+			1,
+			"?",
+		) + " \{t.at_or(0, "?").char_code_at_or(1, -1)}")
 	const Array<int> e = Array.with(1, 0)
 	const empty = e.copy()
 	Console.write_line("\{empty.length}")
@@ -383,9 +383,12 @@ pub func test_a_struct_s_synthesized_copy_copies_its_array_t_fields = (ref Teste
 			b.scores.set(0, 7)
 		}
 		Console.write_line(a.names.at_or(
-			0,
-			"?",
-		) + b.names.at_or(0, "?") + " \{a.scores.at_or(0, 0)} \{b.scores.at_or(0, 0)} \{b.scores.length} " + b.label)
+				0,
+				"?",
+			) + b.names.at_or(
+				0,
+				"?",
+			) + " \{a.scores.at_or(0, 0)} \{b.scores.at_or(0, 0)} \{b.scores.length} " + b.label)
 	}
 	main()
 	t.expect_output("xy 1 7 2 r\n")

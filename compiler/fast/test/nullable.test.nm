@@ -1998,7 +1998,7 @@ pub func test_bool_int_fields_distinguish_false_0_from_null = (ref Tester t) {
 		"p=true 7
 		"local false
 		"local cleared
-	"")
+		"")
 }
 
 pub func test_nullable_scalar_params_and_returns_round_trip_null = (ref Tester t) {
@@ -2031,7 +2031,7 @@ pub func test_nullable_scalar_params_and_returns_round_trip_null = (ref Tester t
 		"is_set(5)=true is_set(null)=false
 		"find null
 		"or_default(null)=42
-	"")
+		"")
 }
 
 pub func test_nullable_scalar_method_params_and_returns = (ref Tester t) {
@@ -2085,7 +2085,7 @@ pub func test_non_null_literal_initializers_read_back_non_null = (ref Tester t) 
 		"g=7
 		"g cleared
 		"b false
-	"")
+		"")
 }
 
 pub func test_no_initializer_and_null_globals_stay_null = (ref Tester t) {
@@ -2151,7 +2151,7 @@ pub func test_simple_enum_null_non_null_round_trip = (ref Tester t) {
 		"borrowed green
 		"paint(.blue)=true paint(null)=false
 		"fallback blue
-	"")
+		"")
 }
 
 pub func test_bitset_null_non_null_round_trip = (ref Tester t) {

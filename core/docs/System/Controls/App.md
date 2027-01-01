@@ -62,19 +62,19 @@ controls inside a `Scrollable`, convert them with `content_click` before hit-tes
 **Members:**
 
 - `var click = 0` — The mouse button pressed this frame: 0 none, 1 left, 2 right.
-- `var int click_x = -1` — The click's x in the window's content area (-1 when there was no click).
-- `var int click_y = -1` — The click's y in the window's content area, from the top (-1 when there was no click).
+- `var click_x = -1` — The click's x in the window's content area (-1 when there was no click).
+- `var click_y = -1` — The click's y in the window's content area, from the top (-1 when there was no click).
 - `var mouse_button = 0` — The mouse button pressed this frame: 1 left, 2 right, 3 middle, 4 and up for extra buttons, 0 for none.
 - `var mouse_click_count = 0` — The click count: 2 for a double-click, 3 for a triple-click.
 - `var mouse_modifiers = 0` — The modifier keys held at the mouse-down: Command `0x100000`, Option `0x80000`, Control `0x40000`, Shift `0x20000`.
 - `var scroll_dx = 0` — How far the user scrolled right this frame (negative for left).
 - `var scroll_dy = 0` — How far the user scrolled up (away) this frame (negative for down).
-- `var int key_code = -1` — The hardware key code of this frame's last key-down, or -1 if none. Space is 49, Return 36, the arrows 123–126, and the letters a–z 0–25. Typed text arrives through `on_input`, not here.
+- `var key_code = -1` — The hardware key code of this frame's last key-down, or -1 if none. Space is 49, Return 36, the arrows 123–126, and the letters a–z 0–25. Typed text arrives through `on_input`, not here.
 - `var key_modifiers = 0` — The modifier keys held at the key-down (the same bits as `mouse_modifiers`).
 - `var key_repeat = false` — Whether the key-down is an auto-repeat from a held key.
-- `var int key_up_code = -1` — The hardware key code of this frame's last key-up, or -1 if none.
-- `var int mouse_x = -1` — The pointer's x, if it moved this frame (-1 if it didn't).
-- `var int mouse_y = -1` — The pointer's y, if it moved this frame (-1 if it didn't).
+- `var key_up_code = -1` — The hardware key code of this frame's last key-up, or -1 if none.
+- `var mouse_x = -1` — The pointer's x, if it moved this frame (-1 if it didn't).
+- `var mouse_y = -1` — The pointer's y, if it moved this frame (-1 if it didn't).
 - `var dt = 0` — Milliseconds since the previous frame (0 on the first): the animation clock.
 - `var resized = false` — Whether the window's content area changed size since the last frame. Registered layout roots are already laid out again; lay out panes you manage yourself here.
 - `var width = 0` — The content area's width, when `resized`.

@@ -111,7 +111,7 @@ pub func test_an_update_s_arguments_are_read_after_the_body = (ref Tester t) {
 		"8 10 13 16
 		"a.w2.w5.w8
 		"12 12 
-	"")
+		"")
 }
 
 pub func test_a_for_loop_s_update_too = (ref Tester t) {

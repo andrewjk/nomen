@@ -188,5 +188,5 @@ pub func test_casts_division_modulo_and_comparison_of_narrowed_values = (ref Tes
 		"1 1000000000 2147483647
 		"411 432 203532432
 		"3000
-	"")
+		"")
 }

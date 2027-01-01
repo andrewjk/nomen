@@ -709,19 +709,7 @@ pub struct float: Stringable {
 	 * some are NaNs). The inverse of `to_bits`.
 	 **/
 	pub func from_bits = (uint64 bits, out float) {
-		#if META.arch == "c" {
-			#raw {
-				double x;
-				memcpy(&x, &bits, sizeof(x));
-				return x;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// The bits arrive in x0, and a float result leaves in x0.
-				mov x0, x0
-			}
-		}
+		return asm_float(bits)
 	}
 
 	/**
@@ -785,7 +773,13 @@ pub struct float: Stringable {
 	// multiplies against FLOAT_P10, as Go, Rust and Zig do). The rare inputs
 	// neither can decide (over 19 significant digits, a halfway case,
 	// subnormal or overflowing results) go to strtod on a copy of the text.
-	internal func parse_at = (view string s, int start, int len, ref int end, out float) {
+	internal func parse_at = (
+		view string s,
+		int start: start >= 0 && start <= len,
+		int len: len <= s.length,
+		ref int end: end >= start && end <= len,
+		out float
+	) {
 		var i = start
 		var negative = false
 		if i < len {
@@ -1016,67 +1010,19 @@ pub struct float: Stringable {
 	// fast_float's parse_eight_digits: one load, a digit test over all 8
 	// bytes, and three multiplies that pair the digits up 2, 4, then 8 wide.
 	internal func eight_digits = (view string s, int at, out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				unsigned long long v;
-				memcpy(&v, (const unsigned char *)s.ptr + at, 8);
-				if (((v + 0x4646464646464646ULL) | (v - 0x3030303030303030ULL)) & 0x8080808080808080ULL) {
-					return ~0ULL;
-				}
-				v -= 0x3030303030303030ULL;
-				v = v * 10 + (v >> 8);
-				v = (((v & 0x000000FF000000FFULL) * 0x000F424000000064ULL) +
-					(((v >> 16) & 0x000000FF000000FFULL) * 0x0000271000000001ULL)) >> 32;
-				return v;
-			}
+		var v = ((((s as ptr uint8) as uint64) + at as uint64) as ptr uint64)[0]
+		if (((v + 0x4646464646464646 as uint64) | (v - 0x3030303030303030 as uint64)) & ((0x80808080 as uint64) << 32 | 0x80808080 as uint64)) != 0 {
+			return 18446744073709551615 as uint64
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// s = (x0 ptr, x1 len), at = x2.
-				ldr x3, [x0, x2]
-				movz x4, #0x4646
-				movk x4, #0x4646, lsl #16
-				movk x4, #0x4646, lsl #32
-				movk x4, #0x4646, lsl #48
-				mov x5, #0x3030303030303030
-				add x4, x3, x4
-				sub x3, x3, x5
-				orr x4, x4, x3
-				mov x0, #-1
-				tst x4, #0x8080808080808080
-				b.ne .Lfed_done
-				// x3 = the digit values; pair them: v * 10 + (v >> 8).
-				mov x4, #10
-				lsr x5, x3, #8
-				madd x3, x3, x4, x5
-				movz x4, #0x64
-				movk x4, #0x4240, lsl #32
-				movk x4, #0xF, lsl #48        // 100 + (10^6 << 32)
-				and x5, x3, #0x000000FF000000FF
-				mul x5, x5, x4
-				movz x4, #0x1
-				movk x4, #0x2710, lsl #32     // 1 + (10^4 << 32)
-				lsr x3, x3, #16
-				and x3, x3, #0x000000FF000000FF
-				madd x5, x3, x4, x5
-				lsr x0, x5, #32
-				.Lfed_done:
-			}
-		}
+		v = v - 0x3030303030303030 as uint64
+		v = v * 10 + (v >> 8)
+		v = (((v & 0x000000FF000000FF as uint64) * 0x000F424000000064 as uint64) + (((v >> 16) & 0x000000FF000000FF as uint64) * 0x0000271000000001 as uint64)) >> 32
+		return v
 	}
 
 	// The number of leading zero bits in v (v > 0).
 	internal func leading_zeros = (uint64 v, out int) {
-		#if META.arch == "c" {
-			#raw {
-				return __builtin_clzll((unsigned long long)v);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				clz x0, x0
-			}
-		}
+		return asm_clz(v)
 	}
 
 	// C's `strtod` over the bytes of `s` up to their NUL terminator.
@@ -1085,19 +1031,7 @@ pub struct float: Stringable {
 	}
 
 	internal func bits_of = (float x, out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				unsigned long long bits;
-				memcpy(&bits, &x, sizeof(bits));
-				return bits;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// A float argument arrives in x0 as its bits already.
-				mov x0, x0
-			}
-		}
+		return asm_bits(x)
 	}
 
 	// Round-to-odd of the 190-bit product g * cp, scaled down to 64 bits
@@ -1113,17 +1047,7 @@ pub struct float: Stringable {
 
 	// The high 64 bits of the 128-bit product a * b.
 	internal func mul_hi = (uint64 a, uint64 b, out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				unsigned __int128 product = (unsigned __int128)(unsigned long long)a * (unsigned long long)b;
-				return (unsigned long long)(product >> 64);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				umulh x0, x0, x1
-			}
-		}
+		return asm_umulh(a, b)
 	}
 
 	// An 8-digit part x (x < 10^8) as its decimal digits, one per byte, most

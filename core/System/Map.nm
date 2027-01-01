@@ -42,7 +42,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	/**
 	 * The number of entries in the map.
 	 **/
-	readonly int length: length >= 0 = 0
+	readonly int length: length >= 0 && keys.cap <= values.cap && values.cap <= used.cap = 0
 	/**
 	 * The key slots of the hash table (internal storage; unused slots hold no key).
 	 **/
@@ -86,7 +86,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// needs) out of every insert's prologue.
 		// `new_cap` is annotated: a generic mono body is not re-checked, so an
 		// inferred `cap * 2` would reach the C backend untyped.
-		if self.length * 4 >= cap * 3 {
+		if self.length >= cap - cap / 4 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -104,7 +104,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if TK_TAKES_OWNERSHIP {
 			if self.used.load_u32(idx) != 0 {
 				self.keys.destroy_at(idx)
-				self.keys.store_take(idx, key)
+				self.keys.store_take(idx, mv key)
 			}
 		}
 		if self.used.load_u32(idx) == 0 {
@@ -116,18 +116,18 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			// copying store; strings keep the deep-copying store too (their
 			// pair arrives by value).
 			if TK_TAKES_OWNERSHIP {
-				self.keys.store_take(idx, key)
+				self.keys.store_take(idx, mv key)
 			} else {
-				self.keys.store(idx, key)
+				self.keys.store(idx, mv key)
 			}
 			if TV_TAKES_OWNERSHIP {
-				self.values.store_take(idx, value)
+				self.values.store_take(idx, mv value)
 			} else {
-				self.values.store(idx, value)
+				self.values.store(idx, mv value)
 			}
 			self.length += 1
 		} else {
-			self.values.replace(idx, value)
+			self.values.replace(idx, mv value)
 		}
 	}
 
@@ -163,7 +163,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			// find_slot's probe, inlined: a hit returns from inside the loop,
 			// so the found slot's tag isn't loaded a second time to tell a
 			// hit from an empty slot.
-			if cap == 8 {
+			if cap <= 8 {
 				var i = (h as int) & (cap - 1)
 				var tag = self.used.load_u32(i)
 				while tag != 0 {
@@ -222,7 +222,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		var idx = -1
 		const cap = self.keys.cap
 		if cap > 0 {
-			if cap == 8 {
+			if cap <= 8 {
 				var i = (h as int) & (cap - 1)
 				var tag = self.used.load_u32(i)
 				while tag != 0 {
@@ -275,11 +275,17 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	// key's hash tag and `probed` the empty slot `add` found for it (-1 when
 	// the table was unallocated); the slot is probed again only when the
 	// table is allocated or grows here.
-	internal func add_insert = (ref self { keys, used, values }, mv TK key, TV amount, uint32 h, int probed) {
+	internal func add_insert = (
+		ref self { keys, used, values },
+		mv TK key,
+		TV amount,
+		uint32 h,
+		int probed: probed < self.keys.cap
+	) {
 		var int cap = self.keys.cap
 		var idx = probed
 		// The first insert allocates through rehash, as in `set`.
-		if self.length * 4 >= cap * 3 {
+		if self.length >= cap - cap / 4 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -293,9 +299,9 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		self.used.store_u32(idx, h)
 		if TK_TAKES_OWNERSHIP {
-			self.keys.store_take(idx, key)
+			self.keys.store_take(idx, mv key)
 		} else {
-			self.keys.store(idx, key)
+			self.keys.store(idx, mv key)
 		}
 		self.values.store(idx, amount)
 		self.length += 1
@@ -317,7 +323,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	internal func set_slot_ptr = (ref self { keys, used, values }, TK key, out ptr TV) {
 		var int cap = self.keys.cap
 		// The first insert allocates through rehash, as in `set`.
-		if self.length * 4 >= cap * 3 {
+		if self.length >= cap - cap / 4 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -351,7 +357,12 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	 * g.push(1)
 	 * ```
 	 **/
-	pub func get_or_insert = (ref self { keys, used, values }, mv TK key, func (out TV) make, ref out TV) {
+	pub func get_or_insert = (
+		ref self { keys, used, values },
+		mv TK key,
+		func(out TV) make,
+		ref out TV
+	) {
 		// Hit fast path: see insert_ptr.
 		const cap = self.keys.cap
 		if cap > 0 {
@@ -370,7 +381,12 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	// The slot borrow for `get_or_insert`, as `get_ptr` is for `get_or_panic`:
 	// `ref v = m.get_or_insert(k, make)` lowers to this, so the binding is the
 	// stored value. INTERNAL, like every slot primitive.
-	internal func insert_ptr = (ref self { keys, used, values }, mv TK key, func (out TV) make, out ptr TV) {
+	internal func insert_ptr = (
+		ref self { keys, used, values },
+		mv TK key,
+		func(out TV) make,
+		out ptr TV
+	) {
 		// Hit fast path, as `get_ptr`: probe before insert_slot's allocation
 		// and load-factor checks, which only a miss needs.
 		const cap = self.keys.cap
@@ -388,10 +404,15 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	}
 
 	// Probe for `key`; on a miss store it and `make()`'s value. Returns the slot.
-	internal func insert_slot = (ref self { keys, used, values }, mv TK key, func (out TV) make, out int) {
+	internal func insert_slot = (
+		ref self { keys, used, values },
+		mv TK key,
+		func(out TV) make,
+		out int: out >= 0 && out < self.keys.cap
+	) {
 		var int cap = self.keys.cap
 		// The first insert allocates through rehash, as in `set`.
-		if self.length * 4 >= cap * 3 {
+		if self.length >= cap - cap / 4 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -404,13 +425,13 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if self.used.load_u32(idx) == 0 {
 			self.used.store_u32(idx, h)
 			if TK_TAKES_OWNERSHIP {
-				self.keys.store_take(idx, key)
+				self.keys.store_take(idx, mv key)
 			} else {
-				self.keys.store(idx, key)
+				self.keys.store(idx, mv key)
 			}
 			var value = make()
 			if TV_TAKES_OWNERSHIP {
-				self.values.store_take(idx, value)
+				self.values.store_take(idx, mv value)
 			} else {
 				self.values.store(idx, value)
 			}
@@ -440,7 +461,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap != 8 {
+		if cap > 8 {
 			const last = cap - 8
 			var g = (h as int) & last
 			while true {
@@ -482,7 +503,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap != 8 {
+		if cap > 8 {
 			const last = cap - 8
 			var g = (h as int) & last
 			while true {
@@ -566,7 +587,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap != 8 {
+		if cap > 8 {
 			const last = cap - 8
 			var g = (h as int) & last
 			while true {
@@ -615,7 +636,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// No tombstones, so lookups never slow down as entries come and go. An
 		// entry's home comes from its tag, which moves with it.
 		var gap = idx
-		if cap == 8 {
+		if cap <= 8 {
 			// Slot by slot: `k` scans ahead of the gap, and an entry moves back
 			// if the gap is on its way from its home. The rest stay put, but the
 			// scan goes on, since a later one may still belong behind the gap.
@@ -701,25 +722,20 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return dst
 		}
-		// A map whose keys or values can't be copied is never copied: the checker rejects the call.
-		if TK_COPY_SHARES {
-			panic("copy() would share the keys")
-		} else {
-			dst.keys = self.keys.copy()
-		}
-		if TV_COPY_SHARES {
-			panic("copy() would share the values")
-		} else {
-			// The copied values move into the keys' block, with the tags after them.
-			var values = self.values.copy()
-			dst.keys.data = realloc(dst.keys.data, cap * (TK_SIZE + TV_SIZE + 4))
-			dst.values.init_view(dst.keys.data + (cap * TK_SIZE) as uint64, cap)
-			dst.used.init_view(dst.values.data + (cap * TV_SIZE) as uint64, cap)
-			memcpy(dst.values.data, values.data, cap * TV_SIZE)
-			memcpy(dst.used.data, self.used.data, cap * 4)
-			free(values.data)
-			values.clear_view()
-		}
+		// The copied values move into the keys' block, with the tags after them.
+		var keys = self.keys.copy()
+		var values = self.values.copy()
+		const block = realloc(keys.data, cap * (TK_SIZE + TV_SIZE + 4))
+		keys.clear_view()
+		dst.keys.clear_view()
+		dst.values.clear_view()
+		dst.used.init_view(block + (cap * (TK_SIZE + TV_SIZE)) as uint64, cap)
+		dst.values.init_view(block + (cap * TK_SIZE) as uint64, cap)
+		dst.keys.init_view(block, cap)
+		memcpy(dst.values.data, values.data, cap * TV_SIZE)
+		memcpy(dst.used.data, self.used.data, cap * 4)
+		free(values.data)
+		values.clear_view()
 		dst.length = self.length
 		return dst
 	}
@@ -729,13 +745,8 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	 **/
 	pub func keys = (self, out List<TK>) {
 		var dst = List<TK>()
-		// Never called for an element that can't be copied: the checker rejects it.
-		if TK_COPY_SHARES {
-			panic("keys() would share the elements")
-		} else {
-			dst.items = self.keys.copy()
-			dst.pack(self.used)
-		}
+		dst.items = self.keys.copy()
+		dst.pack(self.used)
 		return dst
 	}
 
@@ -744,18 +755,16 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	 **/
 	pub func values = (self, out List<TV>) {
 		var dst = List<TV>()
-		// Never called for an element that can't be copied: the checker rejects it.
-		if TV_COPY_SHARES {
-			panic("values() would share the elements")
-		} else {
-			dst.items = self.values.copy()
-			dst.pack(self.used)
-		}
+		dst.items = self.values.copy()
+		dst.pack(self.used)
 		return dst
 	}
 
 	// The walk `for … of` takes (`SlotWalkable`): the first filled slot after `slot`.
-	internal func next_slot = (self, int slot, out int) {
+	internal func next_slot = (
+		self,
+		int slot: slot >= -1 && slot < self.keys.cap, out int: out > slot
+	) {
 		var i = slot + 1
 		while i < self.keys.cap; i += 1 {
 			if self.used.load_u32(i) != 0 {
@@ -766,7 +775,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	}
 
 	// The key in slot `slot`, which `next_slot` returned, and its address.
-	internal func key_at = (self, int slot, ref out TK) {
+	internal func key_at = (self, int slot: slot >= 0 && slot < self.keys.cap, ref out TK) {
 		return self.keys.load(slot)
 	}
 	internal func key_ptr = (self, int slot, out ptr TK) {
@@ -776,7 +785,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	}
 
 	// The value in slot `slot`, which `next_slot` returned, and its address.
-	internal func value_at = (self, int slot, ref out TV) {
+	internal func value_at = (self, int slot: slot >= 0 && slot < self.keys.cap, ref out TV) {
 		return self.values.load(slot)
 	}
 	internal func value_ptr = (self, int slot, out ptr TV) {
@@ -788,12 +797,18 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	/**
 	 * Internal: the slot holding `key`, or the empty slot where it would go.
 	 **/
-	internal func find_slot = (self, TK key, uint32 h, int cap, out int: out >= 0 && out < cap) {
+	internal func find_slot = (
+		self,
+		TK key,
+		uint32 h,
+		int cap: cap > 0 && cap <= self.keys.cap,
+		out int: out >= 0 && out < cap
+	) {
 		// `cap` is a power of two and at least 8, so `& last` gives the first
 		// slot of a group. One comparison looks at a group's 8 tags: a match
 		// still goes through `==`, and a group with an empty slot ends the
 		// walk, since an entry only moves on from a group that was full.
-		if cap != 8 {
+		if cap > 8 {
 			const last = cap - 8
 			var g = (h as int) & last
 			while true {
@@ -825,8 +840,13 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	}
 
 	// The empty slot where a key that isn't in the table yet goes.
-	internal func free_slot = (self, uint32 h, int cap, out int: out >= 0 && out < cap) {
-		if cap == 8 {
+	internal func free_slot = (
+		self,
+		uint32 h,
+		int cap: cap > 0 && cap <= self.keys.cap,
+		out int: out >= 0 && out < cap
+	) {
+		if cap <= 8 {
 			var i = (h as int) & (cap - 1)
 			while self.used.load_u32(i) != 0 {
 				i = (i + 1) & (cap - 1)
@@ -870,7 +890,14 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	// the other half of the Swiss-table trick; the old form re-inserted via
 	// `self.set(mv k, mv v)`, re-hashing every key and re-comparing keys on
 	// every probed slot.
-	internal func rehash = (ref self { keys, used, values }, int new_cap) {
+	internal func rehash = (
+		ref self { keys, used, values },
+		int new_cap,
+		out int: self.keys.cap = new_cap && self.keys.cap >= 8
+	) {
+		if new_cap < 8 || new_cap > 1152921504606846976 {
+			panic("Map: too many entries")
+		}
 		// The old block is only read from and freed, so its addresses are enough.
 		const old_keys = self.keys.data
 		const old_values = self.values.data
@@ -878,9 +905,12 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		const old_cap = self.keys.cap
 
 		// One zeroed block: the keys, the values, then the tags.
-		self.keys.init_view(calloc(new_cap, TK_SIZE + TV_SIZE + 4), new_cap)
-		self.values.init_view(self.keys.data + (new_cap * TK_SIZE) as uint64, new_cap)
-		self.used.init_view(self.keys.data + (new_cap * (TK_SIZE + TV_SIZE)) as uint64, new_cap)
+		const block = calloc(new_cap, TK_SIZE + TV_SIZE + 4)
+		self.keys.clear_view()
+		self.values.clear_view()
+		self.used.init_view(block + (new_cap * (TK_SIZE + TV_SIZE)) as uint64, new_cap)
+		self.values.init_view(block + (new_cap * TK_SIZE) as uint64, new_cap)
+		self.keys.init_view(block, new_cap)
 
 		// Each key and value moves as raw bytes: nothing is copied deeply, and no
 		// `#destroy` runs, since every one of them lives on in the new block.
@@ -895,5 +925,6 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			}
 		}
 		free(old_keys)
+		return new_cap
 	}
 }

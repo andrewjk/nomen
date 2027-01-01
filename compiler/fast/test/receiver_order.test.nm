@@ -117,7 +117,7 @@ pub func test_a_receiver_that_calls_runs_first = (ref Tester t) {
 		"1 2 10207
 		"1 2 3 10507
 		"1 0 1 w
-	"")
+		"")
 }
 
 pub func test_a_receiver_an_argument_writes_is_read_first = (ref Tester t) {
@@ -213,7 +213,7 @@ pub func test_a_receiver_an_argument_writes_is_read_first = (ref Tester t) {
 		"4 5 3 50307
 		"inner 3 307
 		"label 3 false bag
-	"")
+		"")
 }
 
 pub func test_receivers_in_every_position = (ref Tester tester) {
@@ -333,7 +333,7 @@ pub func test_receivers_in_every_position = (ref Tester tester) {
 		"3 4 30407
 		"5 6 0 8 9 w08w9
 		"1 8 9 w18w9
-	"1 2 ")
+		"1 2 ")
 }
 
 // The condition's receiver is rebuilt, and freed, on every check.
@@ -460,7 +460,7 @@ pub func test_a_receiver_in_a_loop_condition = (ref Tester t) {
 	main()
 	t.expect_output("0 1 1 1 2 1 0 1 1 1 2 1 3 1 4 1 5 1 6 1 7 1 8 1 9 1 0 1 1 1 2 1 2 4 3 4 4 4 0 1 1 4 2 4 3 4 4 4 0 1 1 1 2 1 2 4 3 4 4 4 2 -1 2
 		"0 1 1 1 u 1 u 1 
-	"")
+		"")
 }
 
 pub func test_a_box_receiver_in_a_loop_condition_is_freed_on_every_check = (ref Tester t) {

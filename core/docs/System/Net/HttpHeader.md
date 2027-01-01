@@ -4,11 +4,11 @@
 
 One header of an HTTP response — `Http.response_header_list` gives them all
 
-    for header of http.response_header_list() {
-    	if header.name.to_lowercase().starts_with("x-amz-meta-") {
-    		Console.write_line("\{header.name}: \{header.value}")
-    	}
-    }
+	for header of http.response_header_list() {
+		if header.name.to_lowercase().starts_with("x-amz-meta-") {
+			Console.write_line("\{header.name}: \{header.value}")
+		}
+	}
 
 **Members:**
 

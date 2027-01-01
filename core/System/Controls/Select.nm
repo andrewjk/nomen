@@ -18,52 +18,7 @@ pub mv struct Select: Control {
 	 * An empty pop-up menu button in `window`.
 	 **/
 	pub func #init = (self, Window window) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				id pop = ((id(*)(id, SEL, CGRect, BOOL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSPopUpButton"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:pullsDown:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 140, 26),
-					0);
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), pop);
-				// NSPopUpButton sends its action on USER selection only — arm it so
-				// on_select drains fire (programmatic selection stays silent).
-				extern void nomen_control_arm_selects(unsigned long long);
-				nomen_control_arm_selects((unsigned long long)pop);
-				self.handle = (uint64_t)pop;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				id pop = ((id(*)(id, SEL, CGRect, BOOL))objc_msgSend)(
-					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSPopUpButton"), sel_registerName("alloc")),
-					sel_registerName("initWithFrame:pullsDown:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 140, 26),
-					0);
-				id contentView = ((id(*)(id, SEL))objc_msgSend)(
-					(id)window->handle, sel_registerName("contentView"));
-				((void(*)(id, SEL, id))objc_msgSend)(
-					contentView, sel_registerName("addSubview:"), pop);
-				extern void nomen_control_arm_selects(unsigned long long) __asm__("nomen_control_arm_selects");
-				nomen_control_arm_selects((unsigned long long)pop);
-				self->handle = (uint64_t)pop;
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS — needs a picker or action sheet presentation (see
-				 * GUI_PLAN Tier 1 #9; defer the iOS block). */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS — needs a picker or action sheet presentation (see
-				 * GUI_PLAN Tier 1 #9; defer the iOS block). */
-			}
-		}
+		fast_gui_Select_init(asm_address(self), asm_address(window))
 	}
 
 	/**
@@ -71,148 +26,35 @@ pub mv struct Select: Control {
 	 * call this for you (`Control` conformance).
 	 **/
 	pub func set_frame = (ref self {}, int x, int y, int width, int height) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, CGRect))objc_msgSend)(
-					(id)self->handle, sel_registerName("setFrame:"),
-					((CGRect(*)(double, double, double, double))CGRectMake)((double)x, (double)y, (double)width, (double)height));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Select_set_frame(asm_address(self), x, y, width, height)
 	}
 
 	/**
 	 * Add a choice. The first one added starts selected.
 	 **/
 	pub func add_item = (self, string title) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("addItemWithTitle:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, id))objc_msgSend)(
-					(id)self->handle, sel_registerName("addItemWithTitle:"),
-					((id(*)(id, SEL, const char*))objc_msgSend)(
-						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Select_add_item(asm_address(self), title, title.length)
 	}
 
 	/**
 	 * Remove every choice.
 	 **/
 	pub func clear_items = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("removeAllItems"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("removeAllItems"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Select_clear_items(asm_address(self))
 	}
 
 	/**
 	 * Select choice `index`.
 	 **/
 	pub func select_index = (self, int index) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, long long))objc_msgSend)(
-					(id)self->handle, sel_registerName("selectItemAtIndex:"), (long long)index);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, long long))objc_msgSend)(
-					(id)self->handle, sel_registerName("selectItemAtIndex:"), (long long)index);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Select_select_index(asm_address(self), index)
 	}
 
 	/**
 	 * The selected choice's index, or -1 when nothing is selected.
 	 **/
 	pub func selected_index = (self, out int) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				return (int)((long long(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("indexOfSelectedItem"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				return (int)((long long(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("indexOfSelectedItem"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return -1;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return -1;
-			}
-		}
+		return fast_gui_Select_selected_index(asm_address(self))
 	}
 
 	/**
@@ -225,88 +67,21 @@ pub mv struct Select: Control {
 	// not for programmatic ones. The handler body reads the item through
 	// selected_index().
 	pub func take_select = (self, out bool) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				extern long long nomen_select_take(unsigned long long);
-				return (long long)nomen_select_take((unsigned long long)self->handle);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				extern long long nomen_select_take(unsigned long long);
-				return (long long)nomen_select_take((unsigned long long)self->handle);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return false;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return false;
-			}
-		}
+		return fast_gui_Select_take_select(asm_address(self)) != 0
 	}
 
 	/**
 	 * The number of choices.
 	 **/
 	pub func count = (self, out int) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				return (int)((long long(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("numberOfItems"));
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				return (int)((long long(*)(id, SEL))objc_msgSend)(
-					(id)self->handle, sel_registerName("numberOfItems"));
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-				return 0;
-			}
-		}
+		return fast_gui_Select_count(asm_address(self))
 	}
 
 	/**
 	 * Show or hide the control.
 	 **/
 	pub func set_hidden = (self, bool hidden) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				((void(*)(id, SEL, BOOL))objc_msgSend)(
-					(id)self->handle, sel_registerName("setHidden:"), hidden ? 1 : 0);
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Select_set_hidden(asm_address(self), (if hidden -> 1 else -> 0))
 	}
 
 	/**
@@ -342,33 +117,6 @@ pub mv struct Select: Control {
 	}
 
 	func #destroy = (self) {
-		#if META.arch == "c" && META.platform == "macos" {
-			#raw {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "macos" {
-			#raw("c") {
-				if (self->handle) {
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("removeFromSuperview"));
-					((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("release"));
-					self->handle = 0;
-				}
-			}
-		}
-		#if META.arch == "c" && META.platform == "ios" {
-			#raw {
-				/* TODO: iOS (see #init) */
-			}
-		}
-		#if META.arch == "aarch64" && META.platform == "ios" {
-			#raw("c") {
-				/* TODO: iOS (see #init) */
-			}
-		}
+		fast_gui_Select_destroy(asm_address(self))
 	}
 }

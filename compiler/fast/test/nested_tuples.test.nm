@@ -60,7 +60,7 @@ pub func test_nested_tuples_own_their_inner_strings = (ref Tester tester) {
 		"a8 b9
 		"a10 b10
 		"a11 b11
-	"")
+		"")
 }
 
 pub func test_a_channel_of_nested_tuples = (ref Tester t) {

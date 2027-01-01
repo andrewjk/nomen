@@ -110,7 +110,7 @@ pub func test_a_case_s_calls_wait_for_the_cases_before_it = (ref Tester t) {
 		"305
 		"<2><3>6 7 8
 		"<2><3>5 6 7
-	"")
+		"")
 }
 
 // aarch64 kept a variable in a register across a call it didn't know of: the
@@ -198,9 +198,9 @@ pub func test_a_branch_value_inside_a_branch_value = (ref Tester t) {
 	}
 	func d = (int n, out int) {
 		const s = switch { case n == 1 -> 1 case _ -> (switch { case same(
-			word(n),
-			"w2",
-		) -> 2 case _ -> 3 }) }
+						word(n),
+						"w2",
+					) -> 2 case _ -> 3 }) }
 		return s
 	}
 	func e = (int n, out string) {

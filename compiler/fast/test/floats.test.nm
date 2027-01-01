@@ -326,7 +326,7 @@ pub func test_float_text_and_json_round_trip_every_double_bit_for_bit = (ref Tes
 		"{\"r\":0.0025}
 		"{\"r\":null}
 		"round trips bad=0
-	"")
+		"")
 }
 
 pub func test_a_long_significand_and_a_long_exponent_still_cancel = (ref Tester t) {
@@ -360,7 +360,7 @@ pub func test_to_bits_and_from_bits_round_trip_on_every_float_type = (ref Tester
 		"4615626668101337088 true 7.5
 		"1065353216 1.5 3.0 3189768192
 		"4611686018427387904 2.0 inf
-	"")
+		"")
 }
 
 pub func test_float_parse_reads_decimal_text_like_strtod = (ref Tester t) {
@@ -378,7 +378,7 @@ pub func test_float_parse_reads_decimal_text_like_strtod = (ref Tester t) {
 	t.expect_output("1.5 -0.25 42.0 1000.0 0.025
 		"3.14 0.0 0.0 -inf nan
 		"true 3.5 0.1
-	"")
+		"")
 }
 
 pub func test_float_comparisons_in_switch_cases = (ref Tester t) {
@@ -485,5 +485,5 @@ pub func test_float_to_string_gives_the_shortest_round_trip_decimal = (ref Teste
 		"299792458.0
 		"123456.789
 		"0.1 5e-324
-	"")
+		"")
 }

@@ -10,10 +10,10 @@ pub func test_after_call_temps = (ref Tester t) {
 		var v = 1
 		for i of 0..3 {
 			v = (f2(
-				(switch { case i >= x -> 0 case _ -> x }),
-				v,
-				(i * x),
-			) ^ (switch { case (x != 3) || (i > 0) -> 1 case _ -> i }))
+					(switch { case i >= x -> 0 case _ -> x }),
+					v,
+					(i * x),
+				) ^ (switch { case (x != 3) || (i > 0) -> 1 case _ -> i }))
 		}
 		Console.write("\{v}\n")
 	}

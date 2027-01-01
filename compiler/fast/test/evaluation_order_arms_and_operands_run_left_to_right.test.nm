@@ -95,6 +95,6 @@ pub func test_arms_and_operands_run_left_to_right = (ref Tester tester) {
 		"s55 or true
 		"s62 s67 s72 s77 s82 while 4
 		"s10 global true
-	"")
-program()
+		"")
+	program()
 }

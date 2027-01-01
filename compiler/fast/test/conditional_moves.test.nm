@@ -457,7 +457,7 @@ pub func test_parameters_returned_by_some_paths = (ref Tester t) {
 		"y!
 		"s
 		"p
-	"")
+		"")
 }
 
 pub func test_nullable_moves_in_arms = (ref Tester t) {
@@ -553,7 +553,7 @@ pub func test_nullable_moves_by_a_map_a_parameter_and_a_loop = (ref Tester t) {
 		"0
 		"c
 		"false
-	"")
+		"")
 }
 
 pub func test_assigning_a_to_a_struct = (ref Tester t) {

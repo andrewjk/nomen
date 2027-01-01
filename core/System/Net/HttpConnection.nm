@@ -34,7 +34,7 @@ pub mv struct HttpConnection {
 	/**
 	 * The socket's file descriptor, or -1 when it is closed.
 	 **/
-	internal var int fd = -1
+	internal var fd = -1
 	/**
 	 * The TLS session (a handle) on a connection from an HTTPS server, or 0.
 	 **/
@@ -122,7 +122,7 @@ pub mv struct HttpConnection {
 	 * Receive up to `max` bytes, waiting until some arrive. Returns "" when the client has
 	 * closed the connection, or sent nothing for `timeout_ms`.
 	 **/
-	pub func recv = (ref self {pending}, int max, mv out string) {
+	pub func recv = (ref self { pending }, int max, mv out string) {
 		if self.pending.length > 0 {
 			const take = match self.pending.length > max && max > 0 {
 				case true -> max
@@ -181,7 +181,7 @@ pub mv struct HttpConnection {
 	 * `.cancelled` when the task reading it is asked to cancel. After a failure the
 	 * connection takes no more requests.
 	 **/
-	pub func read_request = (ref self {pending}, out HttpRequest ! HttpRequestError) {
+	pub func read_request = (ref self { pending }, out HttpRequest ! HttpRequestError) {
 		if self.closing || self.fd < 0 {
 			return .closed
 		}
@@ -400,7 +400,7 @@ pub mv struct HttpConnection {
 	 * Read once more into `pending`: 1 when bytes arrived, 0 when the client closed the
 	 * connection, -1 when `deadline` passed, -2 when the task was asked to cancel.
 	 **/
-	internal func fill = (ref self {pending}, int deadline, out int) {
+	internal func fill = (ref self { pending }, int deadline, out int) {
 		const chunk = self.recv_until(16384, deadline)
 		if chunk.length == 0 {
 			if Tcp.cancelled_now() {

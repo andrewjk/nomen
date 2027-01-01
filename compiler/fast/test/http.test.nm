@@ -176,7 +176,7 @@ pub func test_set_header_sends_custom_headers_and_a_caller_chosen_content_type =
 	main()
 	tester.expect_output("content-type: application/json;x-api-key: k2;authorization: bearer t;
 		"200 true false
-	"")
+		"")
 }
 
 pub func test_default_content_type_false_sends_a_body_without_a_content_type = (ref Tester t) {
@@ -306,7 +306,7 @@ pub func test_put_patch_delete_and_send_response_headers_chunked_bodies = (ref T
 		"200 PATCH /items/1 HTTP/1.1|{}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
 		"200 DELETE /items/1 HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
 		"200 OPTIONS / HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
-	"")
+		"")
 }
 
 // https on a refused port, and a plain-text server, fail with connect and tls
@@ -495,5 +495,5 @@ pub func test_what_a_url_s_parts_become_in_a_request = (ref Tester tester) {
 		"GET /x/?next=http://h/ HTTP/1.1;Host: 127.0.0.1:18191;
 		"GET / HTTP/1.1;Host: 127.0.0.1:18191;Authorization: Basic YW5uOnMgdA==;
 		"GET / HTTP/1.1;Host: 127.0.0.1:18191;Authorization: Bearer t;
-	"other other other other ")
+		"other other other other ")
 }

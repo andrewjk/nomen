@@ -59,7 +59,7 @@ pub mv struct Pagination {
 	 **/
 	// The up-call plumbing: the dispatch id the app enrolled (—1 = none)
 	// and whether a page change is waiting for the next tick.
-	internal var int page_change_id = -1
+	internal var page_change_id = -1
 	/**
 	 * Whether a page change is waiting to be reported (internal).
 	 **/

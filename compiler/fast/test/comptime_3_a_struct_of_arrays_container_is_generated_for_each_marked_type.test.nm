@@ -74,6 +74,6 @@ pub func test_a_struct_of_arrays_container_is_generated_for_each_marked_type = (
 		"-1
 		"7
 		"mimas
-	"")
-program()
+		"")
+	program()
 }

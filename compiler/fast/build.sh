@@ -21,11 +21,12 @@ make() { # COMPILER LIBRARY
 	(cd "$B" && "$1" "$2" ../src/main.nm --release -o nomenf.new) > "$B/log" 2>&1 || { grep -a -A8 "^Error\|panic\|rror:" "$B/log" | head -${LINES_SHOWN:-60}; exit 1; }
 }
 it=$(cd "$(dirname "$it")" && pwd)/$(basename "$it"); from=$(cd "$from" && pwd)
-make "$it" "$from/target" && mv "$B/nomenf.new" "$B/nomenf"
+dev/own.sh "$from/target" "$B/own" && make "$it" own && mv "$B/nomenf.new" "$B/nomenf"
 cp docs/NOMEN_AGENTS.md "$B/"
 ./library.sh > "$B/library.out" 2>&1 || { tail -12 "$B/library.out"; exit 1; }
-make ./nomenf target && mv "$B/nomenf.new" "$B/nomenf"
-make ./nomenf target
+dev/own.sh "$B/target" "$B/own" || exit 1
+make ./nomenf own && mv "$B/nomenf.new" "$B/nomenf"
+make ./nomenf own
 cmp "$B/nomenf" "$B/nomenf.new" || { echo "It doesn't make itself again exactly"; exit 1; }
 # (Kept for the next time.)
 rm -rf "$B/from.new"; mkdir "$B/from.new" && mv "$B/nomenf.new" "$B/from.new/nomenf" && cp -R "$B/target" "$B/from.new/target" &&

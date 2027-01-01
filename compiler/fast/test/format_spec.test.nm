@@ -93,7 +93,7 @@ pub func test_float_precision_integer_base_padding_and_plain_args_render = (ref 
 		"patp 12.5% 12.5%
 		"patn (9,876,543.00)
 		"patw [  1,234,567.89] [0]
-	"")
+		"")
 }
 
 // spec'd arguments lower to Format calls under an all-string helper
@@ -169,7 +169,7 @@ pub func test_spec_d_arguments_lower_to_format_calls_under_an_all_string = (ref 
 		"patp 12.5% 12.5%
 		"patn (9,876,543.00)
 		"patw [  1,234,567.89] [0]
-	"")
+		"")
 }
 
 pub func test_precision_requires_a_float = (ref Tester t) {

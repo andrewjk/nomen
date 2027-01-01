@@ -131,7 +131,7 @@ pub func test_vector_loops_with_ifs_match_one_element_at_a_time = (ref Tester t)
 		"-1206856.8130912655 1606042255.0 20098690206652
 		"-2720916.932872982 4818126789.0 140690831446710
 		"-6129870.846999402 14454380394.0 984835820127384
-	"")
+		"")
 }
 
 // Output tests build without `optimize`, which leaves most of these loops'
@@ -270,7 +270,7 @@ pub func test_vectorize_a_release_build_of_those_loops_has_no_errors = (ref Test
 		"-1206856.8130912655 1606042255.0 20098690206652
 		"-2720916.932872982 4818126789.0 140690831446710
 		"-6129870.846999402 14454380394.0 984835820127384
-	"")
+		"")
 }
 
 pub func test_totals_over_integers_match_one_element_at_a_time = (ref Tester t) {
@@ -348,7 +348,7 @@ pub func test_totals_over_integers_match_one_element_at_a_time = (ref Tester t) 
 		"-7 11 -11 15 12 87 154 -4
 		"-7 11 -11 15 12 89 152 -4
 		"-16 11 -11 -8 13 90 162 -4
-	"")
+		"")
 }
 
 pub func test_vectorize_a_release_build_of_the_totals_has_no_errors = (ref Tester t) {
@@ -430,7 +430,7 @@ pub func test_vectorize_a_release_build_of_the_totals_has_no_errors = (ref Teste
 		"-7 11 -11 15 12 87 154 -4
 		"-7 11 -11 15 12 89 152 -4
 		"-16 11 -11 -8 13 90 162 -4
-	"")
+		"")
 }
 
 pub func test_a_total_of_1_x_adds_the_low_bits = (ref Tester t) {

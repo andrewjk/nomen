@@ -108,7 +108,7 @@ pub func test_a_named_tuple_literal_variable_frees_only_owned_elements = (ref Te
 	main()
 	t.expect_output("hello world, a string long enough to be heap 5
 		"literal element 5
-	"")
+		"")
 }
 
 // A `const` binding owns the returned fields exactly like `var` — it

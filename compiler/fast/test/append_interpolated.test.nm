@@ -72,7 +72,7 @@ pub func test_writes_what_building_the_string_first_would = (ref Tester tester) 
 		"0 1\\ 	'Z' {braces} é
 		"[Go]     Go|Go    | 42   | 100% 42% 2a
 		"len 303 <5><five><5.5>
-	"held 3    3|33-70,1,2,")
+		"held 3    3|33-70,1,2,")
 }
 
 pub func test_goes_in_piece_by_piece = (ref Tester t) {

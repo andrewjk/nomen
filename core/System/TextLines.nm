@@ -25,11 +25,7 @@ pub struct TextLines: Iterable<view string> {
 		if start < 0 || start >= self.text.length {
 			panic("no more lines; check has_next first")
 		}
-		#if META.arch == "js" {
-			var end = self.text.index_of_from("\n", start)
-		} else {
-			var end = find_byte(self.text, '\n', start)
-		}
+		var end = find_byte(self.text, '\n', start)
 		if end < start || end > self.text.length {
 			end = self.text.length
 		}

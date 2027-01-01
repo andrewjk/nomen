@@ -59,7 +59,7 @@ pub func test_round_trips_limits_damage_and_truncation = (ref Tester t) {
 		"ok 2050 too_large too_large ok 4100 ok 2050
 		"truncated invalid invalid invalid invalid invalid
 		"true 1
-	"")
+		"")
 }
 
 pub func test_reads_what_zlib_writes = (ref Tester tester) {
@@ -96,7 +96,7 @@ pub func test_reads_what_zlib_writes = (ref Tester tester) {
 		"true
 		"named and more
 		"bad_checksum invalid
-	"")
+		"")
 }
 
 pub func test_reads_back_what_it_writes_whatever_the_data = (ref Tester tester) {

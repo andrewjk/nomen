@@ -28,6 +28,6 @@ pub func test_filelock_holds_a_path_once_and_file_set_mode_changes_its_mode = (r
 		"-rw-------
 		"true false true false
 		"true not found true
-	"")
-program()
+		"")
+	program()
 }

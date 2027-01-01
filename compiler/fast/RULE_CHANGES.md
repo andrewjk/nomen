@@ -33,10 +33,9 @@ changed back on its own; the ones that need a decision come first.
    - Changing a captured List or struct inside the closure is an error, as the change would be lost. What can't be copied
      (a Channel) moves in too; `.copy()` of the closure then has it together with the first, and the last one ends it.
 5. **The library is proven too, when it changes.** `library.sh` checks every function of the library with stand-in types
-   (0.15 s), and a compile then relies on that. What it can't show is listed with a reason in `library/unproven.txt`: 524
-   places in 143 functions, 385 of them in `Regex`, 29 in `SortedMap` and 27 in `BigInt`, where the checks would need to know what a list
-   holds. Anything new has to be shown or added to that list. `library/shown.txt` has the constraints that the current
-   compiler can't read yet.
+   (0.15 s), and a compile then relies on that. What it can't show is listed with a reason in `library/unproven.txt`: 523
+   places in 142 functions, 385 of them in `Regex`, 29 in `SortedMap` and 27 in `BigInt`, where the checks would need to know what a list
+   holds. Anything new has to be shown or added to that list.
 
 ## Stricter
 
@@ -173,8 +172,8 @@ changed back on its own; the ones that need a decision come first.
 ## Different
 
 - `Box<T>?` is one pointer, so `META.size_of` and `META.offset_of` give other numbers.
-- `META.arch` is `"aarch64"`, or `"c"` with `--arch c` and `"js"` with `--arch js`. `#raw` bodies in the library have a version in Nomen
-  instead (`library/bodies.nm`), for all of them. Programs can't use `#raw`.
+- `META.arch` is `"aarch64"`, or `"c"` with `--arch c` and `"js"` with `--arch js`. Nothing in the library is `#raw` any more, and
+  programs can't use it.
 - With `--arch js` a program is WebAssembly with JavaScript around it, and runs as a native one does: an `int` has 64
   bits, text is UTF-8, memory is freed when it isn't used any more, and tasks take turns (a loop that never waits stops
   the others). A program that waits for another task needs Node 25 or later. Sockets, TLS and terminals aren't there. A

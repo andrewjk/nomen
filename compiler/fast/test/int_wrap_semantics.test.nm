@@ -52,7 +52,7 @@ pub func test_overflowing_arithmetic_wraps = (ref Tester t) {
 		"neg8 -128
 		"add_u8 true
 		"mul16 24464
-	"")
+		"")
 }
 
 pub func test_signed_min_1_wraps_and_min_1_is_0 = (ref Tester t) {
@@ -125,7 +125,7 @@ pub func test_signed_min_1_wraps_and_min_1_is_0 = (ref Tester t) {
 		"div16 -32768
 		"div8 -128 -14
 		"neg_quot8 true
-	"")
+		"")
 }
 
 pub func test_mixed_signedness_operands = (ref Tester t) {
@@ -186,7 +186,7 @@ pub func test_mixed_signedness_operands = (ref Tester t) {
 		"lt_i64_u32 true
 		"shr_i32_u8 -16
 		"div_u32_lit 400000000
-	"")
+		"")
 }
 
 pub func test_shift_counts_are_taken_modulo_the_operand_width = (ref Tester t) {
@@ -238,7 +238,7 @@ pub func test_shift_counts_are_taken_modulo_the_operand_width = (ref Tester t) {
 		"shl_u8 144 12 1
 		"shr_i8 -8 -64
 		"lit 64 -1
-	"")
+		"")
 }
 
 pub func test_constants_fold_exactly_into_uint64_s_upper_half = (ref Tester t) {
@@ -440,7 +440,7 @@ pub func test_wrapping_and_min_1_at_o3 = (ref Tester t) {
 		"shl_u8 144 12 1
 		"shr_i8 -8 -64
 		"lit 64 -1
-	"")
+		"")
 }
 
 pub func test_wraps_before_a_right_shift = (ref Tester tester) {
@@ -470,5 +470,5 @@ pub func test_wraps_before_a_right_shift = (ref Tester tester) {
 		"0 268435455 32767 0
 		"132 4292935681
 		"591751374
-	"")
+		"")
 }

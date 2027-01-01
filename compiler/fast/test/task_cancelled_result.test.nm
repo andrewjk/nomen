@@ -193,7 +193,7 @@ pub func test_a_composed_task_error_re_tags_into_the_flattened_set = (ref Tester
 		"b
 		"5
 		"-1
-	"")
+		"")
 }
 
 pub func test_an_anonymous_error_set_stays_whole_inside_the_value = (ref Tester tester) {

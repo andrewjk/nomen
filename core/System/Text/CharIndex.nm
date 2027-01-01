@@ -55,7 +55,7 @@ pub mv struct CharIndex {
 		var pos = 0
 		var int len = source.length
 		var chars = 0
-		var int open_at = -1
+		var open_at = -1
 		var open_width = 0
 		var open_start = 0
 		var open_count = 0
@@ -76,16 +76,16 @@ pub mv struct CharIndex {
 					chars = chars + 1
 				}
 				case _ {
-				if open_at >= 0 {
-					self.runs.push(CharRun(open_at, open_start, open_width, open_count))
+					if open_at >= 0 {
+						self.runs.push(CharRun(open_at, open_start, open_width, open_count))
+					}
+					open_at = pos
+					open_start = chars
+					open_width = w
+					open_count = 1
+					pos = pos + w
+					chars = chars + 1
 				}
-				open_at = pos
-				open_start = chars
-				open_width = w
-				open_count = 1
-				pos = pos + w
-				chars = chars + 1
-			}
 			}
 		}
 		if open_at >= 0 {
@@ -158,7 +158,7 @@ pub mv struct CharIndex {
 	internal func rightmost_run = (self, int target, bool by_char, out int) {
 		var lo = 0
 		var int hi = self.runs.length - 1
-		var int found = -1
+		var found = -1
 		while lo <= hi {
 			var int mid = (lo + hi) / 2
 			var r = self.runs.at_or_panic(mid)

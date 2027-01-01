@@ -2184,7 +2184,7 @@ pub func test_middle_front_last_removals_round_trip_strings_mv_structs_ints = (r
 		"3
 		"5
 		"39 0
-	"")
+		"")
 }
 
 pub func test_the_aarch64_removal_lowers_to_the_bulk_memmove_memset_splice = (ref Tester tester) {
@@ -2251,7 +2251,7 @@ pub func test_the_aarch64_removal_lowers_to_the_bulk_memmove_memset_splice = (re
 		"3
 		"5
 		"39 0
-	"")
+		"")
 }
 
 pub func test_push_read_back_scope_exit = (ref Tester t) {
@@ -2286,7 +2286,7 @@ pub func test_push_read_back_scope_exit = (ref Tester t) {
 		"loaded name=href hp=true plen=2
 		"loaded2 name=href p0=http
 		"loaded3 name=class pattern-null=false
-	"")
+		"")
 }
 
 pub func test_copy_is_deep_the_copy_s_list_member_is_independent = (ref Tester t) {
