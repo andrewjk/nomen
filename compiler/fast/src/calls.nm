@@ -370,7 +370,7 @@ func choose = (int decl, int owner, int list, int first, bool has_object, out in
 		var inst = 0
 		if d_param_count.at(at) > 0 && list == 0 {
 			infers_quietly = true
-			inst = infer_call(first, at, owner, if has_object -> 0 else -> -1, first)
+			inst = infer_call(first, at, owner, if has_object -> 0 else -> -1, first, 0)
 			infers_quietly = false
 			if inst == 0 {
 				continue
@@ -390,7 +390,7 @@ func choose = (int decl, int owner, int list, int first, bool has_object, out in
 /** The arguments left when those that are types are taken out. **/
 var types_after = -1
 
-/** The types that are given to a function's `type T` parameters. **/
+/** The types that are given to a function's `type T` parameters, which come after those in its `<…>`. **/
 func take_types = (int n, int decl, int first, out int) {
 	var i = d_tok.at(decl) + 1
 	const end = value_of(d_tok.at(decl))
@@ -429,11 +429,6 @@ func take_types = (int n, int decl, int first, out int) {
 		i += 1
 	}
 	types_after = start
-	if fill_stack.length - base != d_param_count.at(decl) {
-		error_tok(n_tok.at(n), "This needs \{d_param_count.at(decl)} types")
-		fill_stack.cut(base)
-		return 0
-	}
 	return list_of(ref fill_stack, fill_stack.length - base)
 }
 
@@ -539,15 +534,26 @@ func zero_value = (int tok, int from, out int) {
 func call_decl = (int n, int decl, int owner, int types, int object, int from, out int) {
 	var inst = 0
 	var list = types
+	var given = 0
 	var first = from
 	if d_parent.at(decl) != 0 && (d_flags.at(decl) & DF_INTERNAL) != 0 {
 		note_access(n_tok.at(n), cx_file.at(cx), decl)
 	}
 	if (d_flags.at(decl) & DF_TYPES) != 0 {
-		list = take_types(n, decl, from)
+		const taken = take_types(n, decl, from)
 		first = types_after
-		if list == 0 {
+		if taken == 0 {
 			return n
+		}
+		const count = d_param_count.at(decl)
+		switch {
+			case lists.at(taken) == count -> list = taken
+			case types == 0 -> given = taken
+			case lists.at(types) + lists.at(taken) == count -> list = both_lists(types, taken)
+			case _ {
+				error_tok(n_tok.at(n), "This needs \{count} types")
+				return n
+			}
 		}
 	}
 	var is_checked = false
@@ -561,7 +567,7 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 			}
 		}
 		case d_param_count.at(decl) > 0 && list == 0 {
-			inst = infer_call(n, decl, owner, object, first)
+			inst = infer_call(n, decl, owner, object, first, given)
 			is_checked = true
 			if inst == 0 {
 				return n
@@ -710,14 +716,29 @@ func pattern_list = (int count, out int) {
 /** Whether it is no error if a function's type arguments can't be worked out. **/
 var infers_quietly = false
 
-/** Work out a function's type arguments from those of a call. **/
-func infer_call = (int n, int decl, int owner, int object, int first, out int) {
+/** One list of types after another. **/
+func both_lists = (int a, int b, out int) {
+	const start = fill_stack.length
+	var i = 0
+	while i < lists.at(a); i += 1 {
+		fill_stack.push(lists.at(a + 1 + i))
+	}
+	i = 0
+	while i < lists.at(b); i += 1 {
+		fill_stack.push(lists.at(b + 1 + i))
+	}
+	return list_of(ref fill_stack, fill_stack.length - start)
+}
+
+/** Work out a function's type arguments from those of a call. `given` has the last of them, if it isn't 0. **/
+func infer_call = (int n, int decl, int owner, int object, int first, int given, out int) {
 	const count = d_param_count.at(decl)
 	const pattern = inst_of(decl, owner, pattern_list(count))
 	const base = bound.length
 	var i = 0
 	while i < count; i += 1 {
-		bound.push(0)
+		const k = if given != 0 -> i - count + lists.at(given) else -> -1
+		bound.push(if k >= 0 -> lists.at(given + 1 + k) else -> 0)
 	}
 	const from = fi_params.at(pattern)
 	var at = if object >= 0 -> 1 else -> 0

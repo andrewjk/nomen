@@ -1,0 +1,5 @@
+import System
+mv struct C { pub var int[] a = [5, 6]
+	func cut = (ref self) { self.a = [] }
+	pub func #init = (ref self, int n) { self.cut() } }
+pub func main = () { const c = C(4) Console.write("\{c.a.at(1)}") }

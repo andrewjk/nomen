@@ -1915,6 +1915,9 @@ func change_given = (int n, int inst, int i, int first) {
 	const type_ = not_null(pl_type.at(place))
 	const from = kept_place.length
 	keep_other_rows(place)
+	if is_shared_place(place) {
+		keep_other_owners(place)
+	}
 	if fields != 0 {
 		// (What doesn't own anything may change without being in the set.)
 		var part = pl_child.at(place)
@@ -1970,6 +1973,55 @@ func keep_other_rows = (int place) {
 			if other != i {
 				keep_lengths(other)
 			}
+		}
+	}
+}
+
+func lies_within = (int part, int whole, out bool) {
+	var i = part
+	while i != 0 && i != whole {
+		i = pl_parent.at(i)
+	}
+	return i != 0
+}
+
+/** Two variables that each started with a value of their own have no row in common, and nor do two of their fields. **/
+func keep_other_owners = (int place) {
+	var root = place
+	while pl_parent.at(root) != 0 {
+		root = pl_parent.at(root)
+		if ty_kind.at(not_null(pl_type.at(root))) == TK_PTR {
+			return
+		}
+	}
+	if !owns_rows(pl_owner.at(root) - 1) {
+		return
+	}
+	var local = 0
+	while local < local_places.length; local += 1 {
+		const other = local_places.at(local)
+		if other != 0 && pl_child.at(other) != 0 && owns_rows(local) {
+			keep_rows(other, place)
+		}
+	}
+}
+
+func owns_rows = (int local, out bool) => local >= 0 && local < l_name.length && (l_flags.at(local) & (LF_OWN | LF_REF | LF_PARAM | LF_LENT)) == LF_OWN && !has_view(l_type.at(local))
+
+/** Keep what is known of the rows in a place, other than those in the array that `changed` is in. **/
+func keep_rows = (int place, int changed) {
+	const type_ = pl_type.at(place)
+	if is_array(type_) && lies_within(changed, place) {
+		return
+	}
+	var part = pl_child.at(place)
+	while part != 0; part = pl_next.at(part) {
+		if is_array(type_) {
+			keep_lengths(part)
+			continue
+		}
+		if ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0 && pl_name.at(part) > 0 {
+			keep_rows(part, changed)
 		}
 	}
 }
@@ -2236,8 +2288,11 @@ func go_call = (int n, out int) {
 			forget_globals(decl)
 		}
 		const sum = after_call(n, inst, first, from)
-		if how == C_INIT && is_ruled(n_type.at(n)) {
+		if how == C_INIT && (is_ruled(n_type.at(n)) || is_ours) {
 			make_place(n)
+		}
+		if how == C_INIT && is_ours {
+			know_starts(n, decl)
 		}
 		return sum
 	}
@@ -2270,6 +2325,41 @@ func go_call = (int n, out int) {
 		}
 	}
 	return if is_counted(n_type.at(n)) -> number_of(n_type.at(n)) else -> 0
+}
+
+/** What fields start with is still there if `#init` doesn't name them, and only uses `self` for its fields. **/
+func know_starts = (int n, int decl) {
+	const type_ = n_type.at(n)
+	const made = n_place.at(n)
+	if made == 0 || decl == 0 || ty_kind.at(type_) != TK_STRUCT {
+		return
+	}
+	const from = value_of(d_tok.at(decl)) + 1
+	const end = if kind_of(from) == T_FAT -> skip_to_decl(from + 1) else -> value_of(from)
+	var tok = from
+	while tok < end; tok += 1 {
+		if kind_of(tok) == T_NAME && value_of(tok) == K_self && (kind_of(tok + 1) != T_DOT || kind_of(tok + 3) == T_LPAREN) {
+			return
+		}
+	}
+	const first = ty_first.at(type_)
+	var i = 0
+	while i < ty_count.at(type_); i += 1 {
+		const start = args.at(n_a.at(n) + i)
+		if start >= 0 && is_array(f_type.at(first + i)) && !names_in(from, end, f_name.at(first + i)) {
+			put_value(part_place(made, f_name.at(first + i), f_type.at(first + i)), start)
+		}
+	}
+}
+
+func names_in = (int from, int end, int name, out bool) {
+	var i = from
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func gives_self = (int first, int count, out bool) {

@@ -96,6 +96,29 @@ const kernels = {};
 	}
 }
 
+// (What `Json` does for any kind of list is written out for each, so that it can be shown to be right.)
+{
+	const file = path.join(to, "System/Text/Json.nm");
+	let text = fs.readFileSync(file, "utf8");
+	for (const what of ["decode", "encode"]) {
+		const own = new RegExp(`^func json_${what}_items(_into)?<C> = [\\s\\S]*?\n\\}\n`, "m").exec(text);
+		text = text.replace(own[0], "");
+		for (const [name, type] of [
+			["list", "List"],
+			["stable", "StableList"],
+		]) {
+			const body = own[0]
+				.replace("_items", `_${name}`)
+				.replace("<C>", "<E>")
+				.replace("C list", `${type}<E> list`)
+				.replace(", type E)", ")");
+			const wrapper = new RegExp(`^func json_${what}_${name}(_into)?<E> = [\\s\\S]*?\n\\}\n`, "m");
+			text = text.replace(wrapper.exec(text)[0], body);
+		}
+	}
+	fs.writeFileSync(file, text);
+}
+
 const files = new Map();
 const read = (name) => {
 	if (!files.has(name))

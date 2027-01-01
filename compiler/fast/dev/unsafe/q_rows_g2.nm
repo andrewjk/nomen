@@ -1,0 +1,3 @@
+import System
+mv struct C { pub var string[][] a = [["x", "y"]] }
+pub func main = () { var c = C() ref r = c.a r.at(0) = [] Console.write("\{c.a.at(0).at(0)}") }

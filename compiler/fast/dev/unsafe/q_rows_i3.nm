@@ -1,0 +1,3 @@
+import System
+mv struct D { pub var string[][] w = [["a", "b"]] pub var int[][] g = [[1], [2, 3]] }
+pub func main = () { var d = D() d.w.at(0) = [] Console.write("\{d.g.at(1).at(0)}\{d.w.at(0).at(0)}") }

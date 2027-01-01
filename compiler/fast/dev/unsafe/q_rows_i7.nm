@@ -1,0 +1,3 @@
+import System
+mv struct E { pub var string[][] w = [["a", "b"]] }
+pub func main = () { var Array<E> d = [E(), E()] var i = 1 i = if d.length > 1 -> 1 else -> 0 d.at(i).w.at(0) = [] Console.write("\{d.at(1).w.at(0).at(1)}") }

@@ -1,0 +1,4 @@
+import System
+mv struct C { pub var string[][] a = [["x", "y"]] }
+func cut = (ref C c) { c.a = [[]] }
+pub func main = () { var c = C() var e = C() cut(ref e) c.a.at(0).set(0, "z") Console.write("\{e.a.at(0).at(0)}") }

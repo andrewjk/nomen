@@ -80,9 +80,26 @@ func field_attr = (int field, int name, out int) {
 	return if decl < fd_attr.length -> find_attr(fd_attr.at(decl), name) else -> 0
 }
 
-/** The name of a type alone, without its `?` or arguments. **/
+/** How many arrays are around what an array has in the end. **/
+func array_depth = (int type_, out int) {
+	var inner = type_
+	var depth = 0
+	while is_array(inner); depth += 1 {
+		inner = arg_of(inner, 0)
+	}
+	return depth
+}
+
+/** The name of a type alone, without its `?` or arguments. An array has the name of what it holds. **/
 func plain_name = (int type_, out string) {
-	const inner = not_null(type_)
+	var inner = not_null(type_)
+	while is_array(inner) {
+		inner = not_null(arg_of(inner, 0))
+		if count_args(inner) > 0 && !is_array(inner) {
+			// (`Array<List<int>>` isn't a `List`.)
+			return type_text(inner)
+		}
+	}
 	const kind = ty_kind.at(inner)
 	if kind == TK_STRUCT || kind == TK_ENUM {
 		return name_text(d_name.at(ty_a.at(inner))).copy()
@@ -102,12 +119,12 @@ func is_plain_scalar = (int type_, out bool) {
 
 func is_user_struct = (int type_, out bool) {
 	const inner = not_null(type_)
-	return ty_kind.at(inner) == TK_STRUCT && d_kind.at(ty_a.at(inner)) == D_STRUCT && !is_container(inner)
+	return ty_kind.at(inner) == TK_STRUCT && d_kind.at(ty_a.at(inner)) == D_STRUCT && !is_array(inner) && !is_container(inner)
 }
 
 func is_container = (int type_, out bool) {
 	const inner = not_null(type_)
-	return ty_kind.at(inner) == TK_VIEW || (ty_kind.at(inner) == TK_STRUCT && lists.at(ty_b.at(inner)) > 0 && (d_flags.at(ty_a.at(inner)) & DF_LIBRARY) != 0)
+	return ty_kind.at(inner) == TK_VIEW || (ty_kind.at(inner) == TK_STRUCT && !is_array(inner) && lists.at(ty_b.at(inner)) > 0 && (d_flags.at(ty_a.at(inner)) & DF_LIBRARY) != 0)
 }
 
 // Where a path from a binding leads.
@@ -190,6 +207,12 @@ func read_path = (int at, out int) {
 					case "is_struct" {
 						found(B_BOOL, if is_user_struct(type_) -> 1 else -> 0, 0)
 					}
+					case "is_array" {
+						found(B_BOOL, if is_array(type_) && f_size.at(b) < 0 -> 1 else -> 0, 0)
+					}
+					case "array_depth" {
+						found(B_INT, if f_size.at(b) < 0 -> array_depth(type_) else -> 0, 0)
+					}
 					case "is_constrained" {
 						found(B_BOOL, if is_constrained(b) -> 1 else -> 0, 0)
 					}
@@ -225,7 +248,7 @@ func read_path = (int at, out int) {
 					}
 				}
 				if r_kind != B_TOKEN && r_kind != B_NONE {
-					if r_kind >= B_GET || r_kind == B_BOOL {
+					if r_kind >= B_GET || r_kind == B_BOOL || r_kind == B_INT {
 						return i
 					}
 				}
@@ -893,6 +916,14 @@ func parse_meta = (out int) {
 		}
 		case "is_container" {
 			made = known_bool(at, is_container(type_))
+		}
+		case "is_array" {
+			made = known_bool(at, is_array(type_))
+		}
+		case "generic_name" {
+			p = end + 1
+			const inner = not_null(type_)
+			return text_node(node(N_STR, at, 0, 0, 0), if ty_kind.at(inner) == TK_STRUCT && count_args(inner) > 0 && !is_array(inner) -> name_text(d_name.at(ty_a.at(inner))) else -> "")
 		}
 		case "is_named_type" {
 			made = known_bool(at, ruled(type_) != 0)

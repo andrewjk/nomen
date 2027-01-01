@@ -496,7 +496,7 @@ var va_next = Vec()
 
 pub var last_version = 0
 var shared_version = 0
-var local_places = Vec()
+pub var local_places = Vec()
 var global_places = Vec()
 
 /** A struct's own rules aren't sure yet: its `#init` runs, or they are being checked. **/
