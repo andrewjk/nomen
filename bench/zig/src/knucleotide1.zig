@@ -73,7 +73,8 @@ fn readInput(io: std.Io, file_name: []const u8) ![]u8 {
 			w += 1;
 		}
 	}
-	return buf[0..w];
+	// Shrunk, because freeing needs the length that was allocated.
+	return gpa.realloc(buf, w);
 }
 
 const CodeContext = struct {
