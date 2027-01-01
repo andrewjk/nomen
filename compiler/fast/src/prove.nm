@@ -738,6 +738,7 @@ pub func check_proofs = (int inst, int body) {
 	gone_count += 1
 	start_proofs()
 	now_inst = inst
+	has_ending = false
 	returns_rule = true
 	const owner = fi_owner.at(inst)
 	const count = fi_count.at(inst)
@@ -2749,6 +2750,9 @@ func look = (int n) {
 	if n < 0 {
 		return
 	}
+	if can_end(n) {
+		calls_in.push(AT_END)
+	}
 	match n_kind.at(n) {
 		case N_NAME, N_FIELD {
 			const place = old_place(n)
@@ -3240,6 +3244,13 @@ func go_loop = (int n, int condition, int body, int each) {
 	look(condition)
 	look(body)
 	look(each)
+	if can_end(n) {
+		calls_in.push(AT_END)
+	}
+	var ends = false
+	for k of calls..calls_in.length {
+		ends = ends || calls_in.at(k) == AT_END
+	}
 	note_globals(calls)
 	note_parts(base)
 	const all_elements = changes_elements || changes_shared(base)
@@ -3299,6 +3310,7 @@ func go_loop = (int n, int condition, int body, int each) {
 				undo_to(before)
 			}
 			take_as(condition, true)
+			let_go()
 		}
 		if is_going {
 			var _ = value_of_node(body)
@@ -3366,6 +3378,11 @@ func go_loop = (int n, int condition, int body, int each) {
 	}
 	is_going = true
 	join_ways(ref ways_out, outs)
+	if ends {
+		// (A `break` ends what the block has too.)
+		has_ending = true
+		let_go()
+	}
 	loop_start = was_start
 	is_first_turn = was_first
 	if !was_first {
@@ -3595,9 +3612,38 @@ func start_name = (int local, bool is_shared_) {
 // ---- The walk
 
 func value_of_list = (int first) {
+	const was_ending = has_ending
+	var ends = false
 	var i = first
 	while i >= 0; i = n_next.at(i) {
+		has_ending = false
 		var _ = value_of_node(i)
+		let_go()
+		ends = ends || has_ending
+	}
+	has_ending = ends
+	let_go()
+	has_ending = ends || was_ending
+}
+
+/** Whether a value with a `#destroy` was made or moved in this statement, or in the block that it is: it can end with that. **/
+var has_ending = false
+
+/** Whether a value with a `#destroy` can end at this node, or after it. **/
+func can_end = (int n, out bool) {
+	return match n_kind.at(n) {
+		case N_DECL, N_MV, N_SWAP -> is_loud(n_type.at(n))
+		case N_ASSIGN -> n_a.at(n) >= 0 && is_loud(n_type.at(n_a.at(n)))
+		case N_FOR -> n_b.at(n) >= 0 && is_loud(n_type.at(n_b.at(n)))
+		case N_MATCH -> n_a.at(n) >= 0 && is_loud(n_type.at(n_a.at(n)))
+		case N_CALL -> is_loud(n_type.at(n)) || n_c.at(n) > 0 && n_x.at(n) != C_ASM && args.at(n_b.at(n)) >= 0 && is_loud(n_type.at(args.at(n_b.at(n))))
+		case _ -> false
+	}
+}
+
+func let_go = () {
+	if has_ending && is_going && !is_impossible {
+		forget_globals(AT_END)
 	}
 }
 
@@ -3789,10 +3835,12 @@ func go_if = (int n, out int) {
 	const from = facts_now()
 	const base = arms.length
 	take_as(condition, true)
+	let_go()
 	var _ = value_of_node(n_b.at(n))
 	end_arm(to, n_b.at(n))
 	end_way(ref arms, from)
 	take_as(condition, false)
+	let_go()
 	if n_c.at(n) >= 0 {
 		var _ = value_of_node(n_c.at(n))
 		end_arm(to, n_c.at(n))
@@ -3820,6 +3868,7 @@ func go_switch = (int n, out int) {
 		const from = facts_now()
 		if condition >= 0 {
 			take_as(condition, true)
+			let_go()
 		}
 		var _ = value_of_node(n_b.at(i))
 		end_arm(to, n_b.at(i))
@@ -3830,6 +3879,7 @@ func go_switch = (int n, out int) {
 		is_going = true
 		if condition >= 0 {
 			take_as(condition, false)
+			let_go()
 		}
 	}
 	if !has_else && !is_impossible {
@@ -3955,6 +4005,7 @@ func go_match = (int n, out int) {
 		if n_c.at(i) >= 0 {
 			var _ = value_of_node(n_c.at(i))
 			take_as(n_c.at(i), true)
+			let_go()
 		}
 		var _ = value_of_node(n_b.at(i))
 		end_arm(to, n_b.at(i))
@@ -4089,6 +4140,10 @@ func value_of_node = (int n, out int) {
 		return 0
 	}
 	const sum = go_node(n)
+	if can_end(n) {
+		has_ending = true
+		let_go()
+	}
 	n_sum.fill_to(n + 1)
 	n_sum.set(n, sum)
 	if any_ruled && is_going && !is_impossible {
