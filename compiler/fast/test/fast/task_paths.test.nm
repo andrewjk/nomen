@@ -1,0 +1,350 @@
+import System
+import System::Test
+
+pub func test_lent_to_a_task_arms = (ref Tester t) {
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func run = () {
+		var names = List<int>()
+		const yes = names.length == 0
+		async {
+			if yes { Thread(add(ref names, 2)).start() } else { Thread(add(ref names, 3)).start() }
+		}
+		Console.write_line("\{names.length}")
+	}
+	run()
+	t.expect_output("1\n")
+}
+
+pub func test_lent_to_a_task_arm_changes = (ref Tester t) {
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func run = () {
+		var names = List<int>()
+		const yes = names.length == 0
+		async {
+			if yes { Thread(add(ref names, 2)).start() } else { names.push(3) }
+		}
+		Console.write_line("\{names.length}")
+	}
+	run()
+	t.expect_output("1\n")
+}
+
+pub func test_lent_to_a_task_not_after_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var names = List<int>()
+		"	const yes = names.length == 0
+		"	async {
+		"		if yes { Thread(add(ref names, 2)).start() }
+		"		names.push(3)
+		"	}
+		"	Console.write_line(\"\\{names.length}\")
+		"}",
+		"borrowed_until_async",
+		9,
+	)
+}
+
+pub func test_lent_to_a_task_fields = (ref Tester t) {
+	mv struct Pair {
+		mv List<int> a
+		mv List<int> b
+	}
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func run = () {
+		var pair = Pair(List<int>(), List<int>())
+		async {
+			Thread(add(ref pair.a, 1)).start()
+			Thread(add(ref pair.b, 1)).start()
+		}
+		Console.write_line("\{pair.a.length + pair.b.length}")
+	}
+	run()
+	t.expect_output("2\n")
+}
+
+pub func test_lent_to_a_task_not_same_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv List<int> a
+		"	mv List<int> b
+		"}
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var pair = Pair(List<int>(), List<int>())
+		"	async {
+		"		Thread(add(ref pair.a, 1)).start()
+		"		Thread(add(ref pair.a, 1)).start()
+		"	}
+		"	Console.write_line(\"\\{pair.a.length + pair.b.length}\")
+		"}",
+		"borrowed_until_async",
+		12,
+	)
+}
+
+pub func test_lent_to_a_task_not_whole_after = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv List<int> a
+		"	mv List<int> b
+		"	func size = (self, out int) => self.a.length
+		"}
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var pair = Pair(List<int>(), List<int>())
+		"	async {
+		"		Thread(add(ref pair.a, 1)).start()
+		"		Console.write_line(\"\\{pair.size()}\")
+		"	}
+		"}",
+		"borrowed_until_async",
+		13,
+	)
+}
+
+pub func test_lent_to_a_task_not_replaced = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv List<int> a
+		"	mv List<int> b
+		"}
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var pair = Pair(List<int>(), List<int>())
+		"	async {
+		"		Thread(add(ref pair.a, 1)).start()
+		"		pair = Pair(List<int>(), List<int>())
+		"	}
+		"	Console.write_line(\"\\{pair.a.length}\")
+		"}",
+		"borrowed_until_async",
+		10,
+	)
+}
+
+pub func test_lent_to_a_task_not_replaced_field = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"mv struct Pair {
+		"	mv List<int> a
+		"	mv List<int> b
+		"}
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var pair = Pair(List<int>(), List<int>())
+		"	async {
+		"		Thread(add(ref pair.a, 1)).start()
+		"		pair.a = List<int>()
+		"	}
+		"	Console.write_line(\"\\{pair.a.length}\")
+		"}",
+		"borrowed_until_async",
+		12,
+	)
+}
+
+pub func test_lent_to_a_task_not_replaced_used = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var a = List<int>()
+		"	async {
+		"		Thread(add(ref a, 1)).start()
+		"		a = List<int>()
+		"		a.push(1)
+		"	}
+		"	Console.write_line(\"\\{a.length}\")
+		"}",
+		"borrowed_until_async",
+		9,
+	)
+}
+
+pub func test_lent_to_a_task_breaks = (ref Tester t) {
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func run = () {
+		var names = List<int>()
+		async {
+			for i of 0..3 {
+				if i == names.length {
+					Thread(add(ref names, 2)).start()
+					break
+				}
+				names.push(1)
+			}
+		}
+		Console.write_line("\{names.length}")
+	}
+	run()
+	t.expect_output("1\n")
+}
+
+pub func test_lent_to_a_task_not_loops = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var names = List<int>()
+		"	async {
+		"		for i of 0..3 {
+		"			names.push(1)
+		"			if i == 1 {
+		"				Thread(add(ref names, 2)).start()
+		"			}
+		"		}
+		"	}
+		"	Console.write_line(\"\\{names.length}\")
+		"}",
+		"borrowed_until_async",
+		8,
+	)
+}
+
+pub func test_lent_to_a_task_not_loops_twice = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var names = List<int>()
+		"	async {
+		"		for i of 0..3 {
+		"			Thread(add(ref names, i)).start()
+		"		}
+		"	}
+		"	Console.write_line(\"\\{names.length}\")
+		"}",
+		"borrowed_until_async",
+		8,
+	)
+}
+
+pub func test_lent_to_a_task_leaves_async = (ref Tester t) {
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func run = () {
+		var names = List<int>()
+		while names.length < 5 {
+			async {
+				Thread(add(ref names, 2)).start()
+				break
+			}
+		}
+		names.push(1)
+		async {
+			if names.length == 9 { Thread(add(ref names, 2)).start() } else { names.push(1) }
+		}
+		Console.write_line("\{names.length}")
+	}
+	run()
+	t.expect_output("3\n")
+}
+
+pub func test_lent_to_a_task_returns = (ref Tester t) {
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func run = () {
+		var names = List<int>()
+		const yes = names.length == 1
+		async {
+			if yes {
+				Thread(add(ref names, 2)).start()
+				return
+			}
+			Thread(add(ref names, 2)).start()
+		}
+		Console.write_line("\{names.length}")
+	}
+	run()
+	t.expect_output("1\n")
+}
+
+pub func test_lent_to_a_task_not_view_in_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func show = (List<int> xs) { Console.write_line(\"\\{xs.length}\") }
+		"pub func main = () {
+		"	var names = List<int>()
+		"	const yes = names.length == 0
+		"	async {
+		"		if yes { Thread(show(names)).start() } else { names.push(1) }
+		"		names.push(3)
+		"	}
+		"}",
+		"borrowed_until_async",
+		7,
+	)
+}
+
+pub func test_lent_to_a_task_nested = (ref Tester t) {
+	func add = (ref List<int> xs, int n) { xs.push(n) }
+	func run = () {
+		var a = List<int>()
+		var b = List<int>()
+		async {
+			Thread(add(ref a, 1)).start()
+			async {
+				Thread(add(ref b, 1)).start()
+			}
+			b.push(1)
+		}
+		Console.write_line("\{a.length + b.length}")
+	}
+	run()
+	t.expect_output("3\n")
+}
+
+pub func test_lent_to_a_task_not_nested = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var a = List<int>()
+		"	var b = List<int>()
+		"	async {
+		"		Thread(add(ref a, 1)).start()
+		"		async {
+		"			Thread(add(ref b, 1)).start()
+		"			a.push(1)
+		"		}
+		"	}
+		"	Console.write_line(\"\\{a.length + b.length}\")
+		"}",
+		"borrowed_until_async",
+		11,
+	)
+}
+
+pub func test_lent_to_a_task_not_nested_arm = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"
+		"func add = (ref List<int> xs, int n) { xs.push(n) }
+		"pub func main = () {
+		"	var a = List<int>()
+		"	async {
+		"		Thread(add(ref a, 1)).start()
+		"		async {
+		"			a = List<int>()
+		"		}
+		"	}
+		"	Console.write_line(\"\\{a.length}\")
+		"}",
+		"borrowed_until_async",
+		6,
+	)
+}

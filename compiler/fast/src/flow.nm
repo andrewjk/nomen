@@ -15,6 +15,8 @@ const V_DOUBT = 32
 const V_NULL = 8
 /** It has something that has to be finished (`finish.nm`). **/
 const V_OPEN = 16
+/** For what stands for tasks: one was started on the way here. For a variable's place among `lent_out`: one has it. **/
+const V_TASK = 64
 /** Added to a field's name in `mf_field`, for whether it may be null. **/
 const NULL_MARK = 268435456
 
@@ -694,16 +696,27 @@ func shows_old = (int type_, out bool) {
 	return has_view(type_) || inner == TY_STRING || is_array(inner) || is_box(inner) || ty_kind.at(inner) == TK_FUNC
 }
 
+/** Whether a place stands for the tasks of an `async` block. **/
+func stands_for_tasks = (int at, out bool) {
+	const owner = if at < l_name.length -> 0 else -> mf_local.at(at - l_name.length)
+	return owner <= 0 - TASK_BASE && owner > 0 - LENT_BASE
+}
+
 func change = (int local, int field, bool is_inside) {
 	var i = first_loan.at(local)
 	while i != 0; i = e_other.at(i) {
 		if (field == 0 || e_field.at(i) == 0 || e_field.at(i) == field) && !(is_inside && e_loop.at(i) == 1) {
 			const by = e_from.at(i)
+			const is_task_ = stands_for_tasks(by)
+			if is_task_ && (now_.at(by) & V_TASK) == 0 {
+				// (Only on other ways through here is a task started.)
+				continue
+			}
 			if only_small && (by >= l_type.length || l_word.at(by) == K_ref || (l_flags.at(by) & LF_READ) == 0 && !is_box(not_null(l_type.at(by))) && !shows_old(l_type.at(by))) {
 				continue
 			}
 			set_bits(by, now_.at(by) | stale_bit)
-			if by == task_mark {
+			if is_task_ {
 				stale_name = if local < l_name.length -> l_name.at(local) else -> d_name.at(0 - (1 << 28) - mf_local.at(local - l_name.length))
 			}
 		}
@@ -1436,16 +1449,16 @@ func use_local = (int n, int field) {
 	if weak_marks.length > 0 && shows_weak(local) {
 		weak_use = n_tok.at(n)
 	}
-	if lent_out.length > 0 {
-		var k = 0
-		while k < lent_out.length; k += 1 {
-			if lent_out.at(k) == local {
-				report(
-					n_tok.at(n),
-					"borrowed_until_async", "'\{name_text(name)}' was given to a task with 'ref': nothing else can use it until this 'async' block ends",
-				)
-				lent_out.set(k, -1)
-			}
+	var k = 0
+	while k < lent_out.length; k += 1 {
+		const at = lent_out.at(k)
+		const part = mf_field.at(at - l_name.length)
+		if mf_local.at(at - l_name.length) == 0 - LENT_BASE - local && (field == 0 || part == 0 || part == field) && (now_.at(at) & V_TASK) != 0 {
+			report(
+				n_tok.at(n),
+				"borrowed_until_async", "'\{name_text(name)}' was given to a task with 'ref': nothing else can use it until this 'async' block ends",
+			)
+			set_bits(at, 0)
 		}
 	}
 	if (bits & (V_MOVED | V_UNSET | V_STALE | V_DOUBT)) != 0 {
@@ -1673,7 +1686,7 @@ func check_refilled = (int n) {
 	}
 	i = 0
 	while i < mf_local.length; i += 1 {
-		if (l_flags.at(mf_local.at(i)) & LF_REF) != 0 && (now_.at(l_name.length + i) & V_MOVED) != 0 {
+		if mf_local.at(i) >= 0 && (l_flags.at(mf_local.at(i)) & LF_REF) != 0 && (now_.at(l_name.length + i) & V_MOVED) != 0 {
 			report(
 				n_tok.at(n),
 				"lent_value_moved", "'\{name_text(l_name.at(mf_local.at(i)))}.\{name_text(mf_field.at(i))}' was moved away, but whoever lent it still needs it: give it a new value first, or use 'mv … swap …'",
@@ -2273,8 +2286,20 @@ var task_mark = -1
 /** How many variables were declared when that block started, and how many blocks there were so far. **/
 var task_level = -1
 var task_count = 0
-/** Variables that a task has by `ref`. **/
+/** Variables, or fields of them, that a task has by `ref`: places in `now_`, as it may only be so on some ways. **/
 var lent_out = Vec()
+const LENT_BASE = 1 << 26
+const TASK_BASE = 1 << 25
+
+/** The field of a variable that `a.b`, or a part of that, is in: or 0. **/
+func field_within = (int n, out int) {
+	var i = n
+	var field = 0
+	while n_kind.at(i) == N_FIELD; i = n_a.at(i) {
+		field = n_b.at(i)
+	}
+	return if n_kind.at(i) == N_NAME -> field else -> 0
+}
 /** Variables that tasks share: they can be used, but not replaced. **/
 var shared_out = Vec()
 var in_spawn = false
@@ -2298,11 +2323,18 @@ func walk_async = (int n) {
 	const was_lent = lent_out.length
 	const was_shared = shared_out.length
 	task_count += 1
-	task_mark = field_mark(-1 - n, task_count)
+	task_mark = field_mark(0 - TASK_BASE - n, task_count)
 	const was_tok = task_tok
 	task_tok = n_tok.at(n)
 	first_edge.fill_to(now_.length)
 	set_bits(task_mark, 0)
+	var old = 0
+	while old < mf_local.length; old += 1 {
+		// (What was left with a `break` has ended.)
+		if mf_local.at(old) <= 0 - LENT_BASE && mf_local.at(old) > 0 - WEAK_BASE && !lent_out.has(l_name.length + old) {
+			set_bits(l_name.length + old, 0)
+		}
+	}
 	task_level = declared_here.length
 	const was_held = async_held
 	async_held = held.length
@@ -2375,6 +2407,7 @@ func walk_spawn = (int n) {
 	const list = if by_value -> ty_a.at(n_type.at(n_a.at(inner))) else -> 0
 	const params = if by_value -> 0 else -> fi_params.at(n_d.at(inner))
 	var i = 0
+	var starts = false
 	if uses_weak && !is_trusted() {
 		spawns_any = true
 	}
@@ -2402,13 +2435,21 @@ func walk_spawn = (int n) {
 		const base = lender.length
 		find_lenders(arg)
 		borrow_from(task_mark, base, 0)
+		starts = true
 		const local = base_of(arg)
 		if how == BY_REF && local >= 0 && !is_shared(type_) {
-			lent_out.push(local)
+			const at = field_mark(0 - LENT_BASE - local, field_within(arg))
+			if !lent_out.has(at) {
+				lent_out.push(at)
+			}
+			set_bits(at, V_TASK)
 		}
 		if how == BY_REF && local >= 0 && is_shared(type_) {
 			shared_out.push(local)
 		}
+	}
+	if starts {
+		set_bits(task_mark, now_.at(task_mark) | V_TASK)
 	}
 }
 
