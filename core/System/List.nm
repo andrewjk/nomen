@@ -127,7 +127,12 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	 * list is alive and not modified.
 	 **/
 	// Delegates to the backing Buffer's #arch slice primitive — no #arch code here.
-	pub func slice = (self, int start: start >= 0, int end: end >= start, out view T) {
+	pub func slice = (
+		self,
+		int start: start >= 0,
+		int end: end >= start && end <= self.length,
+		out view T
+	) {
 		return self.items.slice(start, end)
 	}
 

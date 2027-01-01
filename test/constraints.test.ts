@@ -727,6 +727,27 @@ func probe = (string text, int start, int end, out string) {
 			const parsed = parse(input, get_library(core), undefined, { allow_internal: true });
 			expect(parsed.errors).toEqual([]);
 		});
+
+		// The view's storage ends at the list's length: an `end` past it would
+		// read memory that isn't the list's.
+		test("List.slice needs an end within the list", () => {
+			const program = (guard: string): string => `
+import System
+func probe = (List<int> list, int end, out int) {
+    ${guard}
+    view part = list.slice(0, end)
+    return part.length
+}
+`;
+			const errors = (guard: string): string[] =>
+				parse(program(guard), get_library(core), undefined, {
+					allow_internal: true,
+				}).errors.map((e) => e.message);
+			expect(errors("if end < 0 || end > list.length { return 0 }")).toEqual([]);
+			const unguarded = errors("if end < 0 { return 0 }");
+			expect(unguarded).toHaveLength(1);
+			expect(unguarded[0]).toContain("end");
+		});
 	});
 
 	describe("alias-through-arithmetic", () => {

@@ -51,7 +51,7 @@ mv struct Bag {
 pub func main = (Init init) {
 	var bag = Bag(List<int>())
 	bag.items.push(7)
-	bag.grow(bag.items.slice(0, 1))
+	bag.grow(bag.items.slice(0, 0))
 }
 `),
 		).toEqual(["mutable_parameter_aliasing"]);
@@ -209,7 +209,7 @@ mv struct Bag {
 func f = () {
 	var bag = Bag(List<int>(), List<int>())
 	bag.items.push(7)
-	bag.note(bag.items.slice(0, 1))
+	bag.note(bag.items.slice(0, 0))
 }
 `),
 		).toEqual([]);

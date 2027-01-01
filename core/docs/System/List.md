@@ -13,7 +13,7 @@ A growable, ordered list of values (`push`/`pop`/`at`)
 - `func at_or = (self, int i, T fallback, ref out T)` — The element at index `i`, or `fallback` when `i` is out of range.
 - `func at_or_panic = (self, int i, ref out T)` — The element at index `i`. Panics with "index out of range" when `i` is outside `[0, length)`.
 - `func at_or_null = (self, int i, ref out T?)` — The element at index `i`, or `null` when `i` is out of range (`xs.at_or_null(i) ?? fallback`).
-- `func slice = (self, int start: start >= 0, int end: end >= start, out view T)` — A borrowed view of the elements in `[start, end)`. The view is only valid while the list is alive and not modified.
+- `func slice = (self, int start: start >= 0, int end: end >= start && end <= self.length, out view T)` — A borrowed view of the elements in `[start, end)`. The view is only valid while the list is alive and not modified.
 - `func set = (ref self { items }, int i: i >= 0 && i < self.length, mv T value, out: self.length += 0)` — Replace the element at index `i` with `value`. The index must be provably within `[0, length)`; use `set_or_panic` otherwise.
 - `func set_or_panic = (ref self { items }, int i, mv T value, out: self.length += 0)` — Replace the element at index `i` with `value`. Panics with "index out of range" when `i` is outside `[0, length)`.
 - `func contains = (self, T value, out bool)` — Whether the list holds an element equal (`==`) to `value`. The element type must define `==` (built-ins, enums, and structs with `#op_eq` or `Equatable`).
