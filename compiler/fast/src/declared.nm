@@ -13,6 +13,7 @@ pub func check_declared = (int decl) {
 	switch {
 		case kind == D_STRUCT || kind == D_ENUM || kind == D_TRAIT {
 			check_type_words(decl)
+			check_enumerable(decl)
 		}
 		case kind == D_FUNC {
 			check_func_words(decl)
@@ -266,6 +267,21 @@ func check_test_words = (int decl) {
 		open_,
 		"test_function_signature", "'\{name}' won't run as a test, because \{if why == "" -> "it isn't 'pub'" else -> why}: write 'pub func \{name} = (ref Tester t)', or \{if is_pub -> "leave out the 'pub'" else -> "give it another name"} if it only helps",
 	)
+}
+
+/** A loop goes over something Enumerable up to what bounds the index of its `at`. **/
+func check_enumerable = (int decl) {
+	const wanted = find_in(NS_SYSTEM, name_of("Enumerable"))
+	if d_kind.at(decl) != D_STRUCT || wanted == 0 || !has_trait_named(decl, wanted) {
+		return
+	}
+	const at = find_in(TYPE_SCOPE + decl, K_at)
+	if at != 0 && at_bound(at) == 0 {
+		error_tok(
+			d_tok.at(at),
+			"enumerable_at_unbounded", "A loop over '\{name_text(d_name.at(decl))}' has to know where to end: bound the index of 'at' by a field and nothing else, as in '(self, int i: i >= 0 && i < self.count, ref out T)'",
+		)
+	}
 }
 
 func check_func_words = (int decl) {

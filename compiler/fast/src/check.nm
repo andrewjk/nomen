@@ -1019,13 +1019,31 @@ func check_loop = (int n, int value, int type_, int word) {
 	}
 }
 
+/** Declare the names of a loop that goes over nothing, so that they aren't wrong too. **/
+func bind_unknown = (int n, int word) {
+	var name = n_a.at(n)
+	while name >= 0; name = n_next.at(name) {
+		n_d.set(name, add_local(n_a.at(name), 0, word, 0))
+		note_variable(n_tok.at(name), n_d.at(name), word)
+	}
+}
+
+/** The fields after the `self` at `from`, of a hidden variable. **/
+func fields_from = (int tok, int holder, int from, out int) {
+	var made = local_node(tok, holder)
+	var i = from + 1
+	while kind_of(i) == T_DOT && kind_of(i + 1) == T_NAME; i += 2 {
+		made = node(N_FIELD, tok, made, value_of(i + 1), 0)
+	}
+	return made
+}
+
 func check_for_items = (int n, int type_, int word) {
 	const tok = n_tok.at(n)
 	const name = n_a.at(n)
 	const kind = ty_kind.at(type_)
 	if type_ == 0 {
-		n_d.set(name, add_local(n_a.at(name), 0, word, 0))
-		note_variable(n_tok.at(name), n_d.at(name), word)
+		bind_unknown(n, word)
 		return
 	}
 	if kind == TK_VIEW || is_array(type_) || type_ == TY_STRING || type_ == TY_TEXT {
@@ -1116,8 +1134,37 @@ func check_for_items = (int n, int type_, int word) {
 		}
 		return
 	}
+	const is_own = !is_trusted() && kind == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) == 0
+	const has_next = find_method(type_, name_of("next")) != 0
+	if is_own && !is_trait(type_) && (has_next || find_method(type_, K_at) != 0) {
+		const trait_ = if has_next && find_method(
+			type_,
+			K_at,
+		) == 0 -> "Iterable" else -> "Enumerable"
+		const wanted = find_in(NS_SYSTEM, name_of(trait_))
+		if wanted != 0 && !has_trait_named(ty_a.at(type_), wanted) {
+			error_node(
+				n_b.at(n),
+				"for_not_iterable", "Can't go over a \{type_text(type_)}, which doesn't say that it is \{trait_}",
+			)
+			bind_unknown(n, word)
+			return
+		}
+	}
+	if word == K_ref && !is_trusted() && (is_own || (has_next && find_method(type_, K_at) == 0)) {
+		error_node(
+			n_b.at(n),
+			"ref_iteration_not_available", "What a \{type_text(type_)} gives can't be changed in place, so this can't be a 'ref' loop",
+		)
+		bind_unknown(n, word)
+		return
+	}
 	const counted = length_of(type_)
-	if find_method(type_, K_at) != 0 && counted != 0 {
+	const bounded = if is_own && find_method(
+		type_,
+		K_at,
+	) != 0 -> at_bound(find_method(type_, K_at)) else -> 0
+	if find_method(type_, K_at) != 0 && (if is_own -> bounded else -> counted) != 0 {
 		n_v.set(n, OVER_ITEMS)
 		const at = add_local(0, TY_INT, K_var, 0)
 		const item = check(
@@ -1131,7 +1178,7 @@ func check_for_items = (int n, int type_, int word) {
 		)
 		n_next.set(n_b.at(n), item)
 		const length = check(
-			if find_field(
+			if bounded != 0 -> fields_from(tok, holder, bounded) else -> if find_field(
 				type_,
 				counted,
 			) != 0 -> node(
@@ -1164,6 +1211,7 @@ func check_for_items = (int n, int type_, int word) {
 		return
 	}
 	error_node(n_b.at(n), "for_not_iterable", "Can't go over a \{type_text(type_)}")
+	bind_unknown(n, word)
 }
 
 /** A name of a loop or pattern: it has its value, so without `ref` or `var` it can't get another. **/
