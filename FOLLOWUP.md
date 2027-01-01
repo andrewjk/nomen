@@ -1306,3 +1306,29 @@ func same = (Array<int> a, out Array<int>) => a
 `const g = h.xs` of an `Array<int>` field is accepted too, and `var g = h.xs` then `g.set(0, 4)` changes `h.xs`. Binding a
 variable (`const b = a`) is refused properly; `return`, an expression body, a constructor argument and a field read need the
 same check.
+
+### An index into an array inside an array isn't checked
+
+Found by comparing with the fast compiler (2027-01-01). The current compiler accepts both, and they read past the end:
+
+```
+var g = [[1, 2], [3]]
+Console.write("\{g.at(1).at(2)}")     // prints whatever is there
+g.set(0, [1])
+Console.write("\{g.at(0).at(1)}")
+```
+
+So does `make().at(1).at(7)` for a `func make = (out int[][])`. Only the outer index is looked at.
+
+### A `switch` that may run no arm counts as setting a variable
+
+Also from the comparison. `x` is read without a value when no case holds (it printed 4294967297):
+
+```
+var int x
+const b = 5
+switch { case b < 3 { x = 1 } case b > 7 { x = 2 } }
+Console.write("\{x}")
+```
+
+`test/uninitialized_class.test.ts`, case 5 relies on it with `b == true` and `b == false`, which do cover everything.
