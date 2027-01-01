@@ -179,7 +179,8 @@ It needs the port first (`compiler/tools/dev/build.sh`).
   `MODE=--c` goes through C, with the results in `build/c.txt`, `MODE=--js` writes JavaScript, with the results in
   `build/js.txt` (`js_diff.sh` shows what differs), and `PART=0/8` takes every eighth program.
   `MODE=--audit` makes it list what leaks in `build/audit.txt`, and `leaks.py` says where that was allocated.
-- `all.sh`: make the library and the compiler, and format its sources. `codes.py [-v]`: the error codes
+- `all.sh`: make the library and the compiler, and format its sources. `catalog.py [OUT.json]`: every error with its texts, for
+  the site's errors page. `codes.py [-v]`: the error codes
 - `linux.py [filter]`: the programs of `suite.sh`, in a Lima machine named `nomen-linux` (start it first, and stop it
   after). `MODE=--release` and `PART=1/4` are for it too. `linux_self.sh` has the compiler make itself there, and
   `where.py` says in which function a program there crashed.
