@@ -1,0 +1,400 @@
+import System
+
+// Warnings about a `.copy()` that is only read, from something that doesn't change before its last use: that could be
+// read itself. Done for each function with a `.copy()` in it, once it is checked. Whatever isn't known here counts as a
+// reason for the copy.
+
+/** The nodes of a function in the order they are come to: each, the one it is in, and where what is in it ends. **/
+var e_node = Vec()
+var e_in = Vec()
+var e_end = Vec()
+/** Whether there is something in it that isn't known here. **/
+var is_unclear = false
+/** Whether the function being checked has a `.copy()`. **/
+var any_copy = false
+
+/** What a copy is made from. **/
+var from_root = -1
+var from_part = false
+var from_item = false
+
+pub func start_copies = () {
+	any_copy = false
+}
+
+func is_copy = (int n, out bool) {
+	if n_kind.at(n) != N_CALL || n_c.at(n) != 1 || n_x.at(n) != C_COPY && n_x.at(n) != C_FUNC {
+		return false
+	}
+	const open_ = n_tok.at(n)
+	if kind_of(open_) != T_LPAREN || kind_of(open_ - 1) != T_NAME || value_of(open_ - 1) != K_copy {
+		return false
+	}
+	return n_x.at(n) == C_COPY || (d_flags.at(fi_decl.at(n_d.at(n))) & DF_LIBRARY) != 0
+}
+
+/** A `.copy()` was checked. **/
+pub func note_copy = () {
+	any_copy = true
+}
+
+func add_all = (int first, int in_) {
+	var i = first
+	while i >= 0; i = n_next.at(i) {
+		add_entry(i, in_)
+	}
+}
+
+func add_entry = (int n, int in_) {
+	if n < 0 || is_unclear {
+		return
+	}
+	const at = e_node.length
+	e_node.push(n)
+	e_in.push(in_)
+	e_end.push(0)
+	match n_kind.at(n) {
+		case N_INT, N_FLOAT, N_CHAR, N_BOOL, N_NULL, N_STR, N_NAME, N_DOT_CASE, N_BREAK, N_CONTINUE, N_P_ANY {}
+		case N_INTERP, N_ARRAY, N_SWITCH, N_BLOCK {
+			add_all(n_a.at(n), at)
+		}
+		case N_CALL {
+			if n_x.at(n) == C_VALUE {
+				add_entry(n_a.at(n), at)
+			}
+			var i = 0
+			while i < n_c.at(n); i += 1 {
+				add_entry(args.at(n_b.at(n) + i), at)
+			}
+		}
+		case N_FIELD, N_NULL_FIELD, N_NOT, N_NEG, N_CAST, N_TRY, N_MV, N_AS, N_IN, N_RETURN, N_PANIC, N_ZEROS, N_ASYNC, N_DECL, N_PART {
+			add_entry(n_a.at(n), at)
+		}
+		case N_INDEX, N_BINARY, N_AND, N_OR, N_ELSE, N_ELSE_ERR, N_RANGE, N_SWAP {
+			add_entry(n_a.at(n), at)
+			add_entry(n_b.at(n), at)
+		}
+		case N_ASSIGN {
+			add_entry(n_b.at(n), at)
+			add_entry(n_a.at(n), at)
+		}
+		case N_LAMBDA, N_UNPACK {
+			add_entry(n_b.at(n), at)
+		}
+		case N_IF, N_WHILE {
+			add_entry(n_a.at(n), at)
+			add_entry(n_b.at(n), at)
+			add_entry(n_c.at(n), at)
+		}
+		case N_FOR {
+			add_entry(n_b.at(n), at)
+			add_entry(n_c.at(n), at)
+		}
+		case N_CASE {
+			if in_ >= 0 && n_kind.at(e_node.at(in_)) == N_SWITCH {
+				add_entry(n_a.at(n), at)
+			} else {
+				add_entry(n_c.at(n), at)
+			}
+			add_entry(n_b.at(n), at)
+		}
+		case N_MATCH {
+			add_entry(n_a.at(n), at)
+			add_all(n_b.at(n), at)
+		}
+		case _ {
+			is_unclear = true
+		}
+	}
+	e_end.set(at, e_node.length)
+}
+
+func is_plain = (int type_, out bool) => is_scalar(bare(type_)) && !owns(type_)
+
+/** Find what a copy is made from: false if that isn't something that could be read instead. **/
+func find_source = (int what, out bool) {
+	from_root = -1
+	from_part = false
+	from_item = false
+	var i = what
+	while true {
+		const type_ = n_type.at(i)
+		if is_nullable(type_) || type_ == TY_TEXT || ty_kind.at(type_) == TK_VIEW {
+			return false
+		}
+		match n_kind.at(i) {
+			case N_STR {
+				return true
+			}
+			case N_FIELD {
+				from_part = true
+				i = n_a.at(i)
+			}
+			case N_IN {
+				i = n_a.at(i)
+			}
+			case N_AS {
+				if n_x.at(i) != AS_SAME {
+					return false
+				}
+				i = n_a.at(i)
+			}
+			case N_CALL {
+				if n_x.at(i) != C_FUNC || fi_lends.at(n_d.at(i)) == 0 || n_c.at(i) == 0 || p_how.at(fi_params.at(n_d.at(i))) != 0 {
+					return false
+				}
+				i = args.at(n_b.at(i))
+				if !from_part {
+					from_item = !is_array(n_type.at(i))
+				}
+				from_part = true
+			}
+			case N_NAME {
+				if n_x.at(i) != R_LOCAL {
+					return false
+				}
+				from_root = n_d.at(i)
+				const flags = l_flags.at(from_root)
+				const word = l_word.at(from_root)
+				// (Two `ref`s could be of the same value.)
+				return word != K_ref && word != K_view && l_name.at(from_root) != 0 && ((flags & LF_PARAM) == 0 || (flags & (LF_REF | LF_REST)) == 0 || l_name.at(from_root) == K_self)
+			}
+			case _ {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+func is_mention_of = (int e, int local, out bool) => n_kind.at(e_node.at(e)) == N_NAME && n_x.at(e_node.at(e)) == R_LOCAL && n_d.at(e_node.at(e)) == local
+
+func is_in = (int e, int kind, out bool) {
+	var i = e_in.at(e)
+	while i >= 0; i = e_in.at(i) {
+		if n_kind.at(e_node.at(i)) == kind {
+			return true
+		}
+	}
+	return false
+}
+
+/** How a call takes what is at `e`, or -1 if that isn't known. **/
+func taken_as = (int call, int e, out int) {
+	if n_x.at(call) != C_FUNC && n_x.at(call) != C_TRAIT {
+		return -1
+	}
+	const inst = n_d.at(call)
+	var i = 0
+	while i < n_c.at(call) && i < fi_count.at(inst); i += 1 {
+		if args.at(n_b.at(call) + i) == e_node.at(e) {
+			return p_how.at(fi_params.at(inst) + i)
+		}
+	}
+	return -1
+}
+
+/** Whether a number in something is set where it is, or lent with `ref`. **/
+func changes_place = (int e, out bool) {
+	const in_ = e_in.at(e)
+	if in_ < 0 {
+		return false
+	}
+	const outer = e_node.at(in_)
+	return match n_kind.at(outer) {
+		case N_ASSIGN, N_SWAP -> n_a.at(outer) == e_node.at(e)
+		case N_CALL -> taken_as(outer, e) != 0
+		case N_MV -> true
+		case _ -> false
+	}
+}
+
+/** Whether what is around a mention only reads it. Of a copy (`is_kept`), what is taken from it can't be kept either. **/
+func only_reads = (int from, bool is_kept, out bool) {
+	var e = from
+	while e_in.at(e) >= 0 {
+		const inner = e_node.at(e)
+		const in_ = e_in.at(e)
+		const outer = e_node.at(in_)
+		match n_kind.at(outer) {
+			case N_FIELD, N_INDEX {
+				if n_a.at(outer) != inner {
+					return true
+				}
+				if is_plain(n_type.at(outer)) {
+					return !changes_place(in_)
+				}
+			}
+			case N_IN {}
+			case N_AS {
+				if n_x.at(outer) == AS_NUMBER {
+					return true
+				}
+				if n_x.at(outer) != AS_SAME && n_x.at(outer) != AS_KNOWN && n_x.at(outer) != AS_INSIDE {
+					return false
+				}
+			}
+			case N_CALL {
+				if n_x.at(outer) == C_COPY {
+					return true
+				}
+				if taken_as(outer, e) != 0 || e_in.at(in_) >= 0 && n_kind.at(e_node.at(e_in.at(in_))) == N_CALL && n_x.at(e_node.at(e_in.at(in_))) == C_SPAWN {
+					return false
+				}
+				const type_ = n_type.at(outer)
+				if holds_task(type_) {
+					return false
+				}
+				if is_plain(type_) || type_ == TY_VOID || type_ == TY_STRING && fi_lends.at(n_d.at(outer)) == 0 {
+					return true
+				}
+			}
+			case N_PART, N_NOT, N_NEG, N_AND, N_OR, N_RANGE, N_WHILE, N_CAST {
+				return true
+			}
+			case N_BINARY {
+				return is_plain(n_type.at(outer)) || n_type.at(outer) == TY_STRING
+			}
+			case N_FOR {
+				return n_x.at(outer) == 0
+			}
+			case N_IF, N_CASE, N_SWITCH {
+				return n_kind.at(outer) != N_SWITCH && n_a.at(outer) == inner
+			}
+			case N_MATCH {
+				return !is_kept
+			}
+			case N_BLOCK {
+				return n_kind.at(inner) != N_NAME
+			}
+			case N_DECL {
+				return is_plain(n_type.at(outer)) || !is_kept && n_type.at(outer) == TY_STRING && n_x.at(outer) != K_mv && n_x.at(outer) != K_ref
+			}
+			case _ {
+				return false
+			}
+		}
+		e = in_
+	}
+	return true
+}
+
+/** Where what a mention is part of is over: its statement, or the loop that it is in and the copy isn't. **/
+func over_at = (int e, int around, out int) {
+	var i = e
+	var end = e_end.at(e)
+	var is_part = true
+	while e_in.at(i) >= 0 && e_in.at(i) != around {
+		i = e_in.at(i)
+		const kind = n_kind.at(e_node.at(i))
+		is_part = is_part && kind != N_BLOCK
+		if is_part || kind == N_WHILE || kind == N_FOR {
+			end = e_end.at(i)
+		}
+	}
+	return end
+}
+
+/** Whether the function has a `ref` into a variable, or keeps it in a lambda. **/
+func has_others = (int local, out bool) {
+	var e = 0
+	while e < e_node.length; e += 1 {
+		const n = e_node.at(e)
+		if n_kind.at(n) == N_DECL && n_x.at(n) == K_ref && n_a.at(n) >= 0 && root_local(n_a.at(n)) == local || is_mention_of(e, local) && is_in(e, N_LAMBDA) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func look_at_copies = (int body) {
+	if !any_copy || is_trusted() {
+		return
+	}
+	e_node.cut(0)
+	e_in.cut(0)
+	e_end.cut(0)
+	is_unclear = false
+	add_entry(body, -1)
+	var e = 0
+	while !is_unclear && e < e_node.length; e += 1 {
+		if is_copy(e_node.at(e)) {
+			look_at_copy(e)
+		}
+	}
+}
+
+func look_at_copy = (int e) {
+	const n = e_node.at(e)
+	const type_ = n_type.at(n)
+	if type_ <= 0 || is_plain(type_) || is_nullable(type_) || !find_source(args.at(n_b.at(n))) {
+		return
+	}
+	const in_ = e_in.at(e)
+	const decl = if in_ >= 0 && n_kind.at(e_node.at(in_)) == N_DECL -> e_node.at(in_) else -> -1
+	var last = over_at(e, -1)
+	const block = if in_ >= 0 -> e_in.at(in_) else -> -1
+	if decl >= 0 {
+		if n_x.at(decl) != K_const && n_x.at(decl) != K_var || n_d.at(decl) < 0 {
+			return
+		}
+		var any = false
+		last = 0
+		var i = e_end.at(e)
+		while i < e_node.length; i += 1 {
+			if is_mention_of(i, n_d.at(decl)) {
+				if is_in(i, N_LAMBDA) || !only_reads(i, true) {
+					return
+				}
+				any = true
+				const over = over_at(i, block)
+				last = if over > last -> over else -> last
+			}
+		}
+		if !any {
+			return
+		}
+	} else {
+		if is_in(e, N_LAMBDA) || !only_reads(e, true) {
+			return
+		}
+		last = e_end.at(whole_of(e))
+	}
+	if from_root >= 0 {
+		if has_others(from_root) {
+			return
+		}
+		var is_read_later = false
+		// (The rest of its call may change it, before it or after.)
+		var i = if decl >= 0 -> e_end.at(e) else -> whole_of(e)
+		while i < e_node.length; i += 1 {
+			if is_mention_of(i, from_root) && (i < e || i >= e_end.at(e)) {
+				is_read_later = true
+				if i < last && !only_reads(i, false) {
+					return
+				}
+			}
+		}
+		// (Of a variable's last use, no copy is made.)
+		if decl >= 0 && !from_part && !is_read_later && (l_flags.at(from_root) & LF_PARAM) == 0 && !is_in(e, N_FOR) && !is_in(e, N_WHILE) {
+			return
+		}
+	}
+	const what = if from_root >= 0 -> ", and '\{name_text(l_name.at(from_root))}' doesn't change while it's in use" else -> ""
+	const instead = switch {
+		case decl < 0 || from_root < 0 -> "drop the '.copy()'"
+		case from_item -> "borrow it: 'ref \{name_text(n_b.at(decl))} = …' without the '.copy()'"
+		case from_part -> "read it in place"
+		case _ -> "read '\{name_text(l_name.at(from_root))}' itself"
+	}
+	warn(n_tok.at(n) - 1, "needless_copy", "This copy is only read\{what} — \{instead}")
+}
+
+/** The statement that something is in. **/
+func whole_of = (int e, out int) {
+	var i = e
+	while e_in.at(i) >= 0 && n_kind.at(e_node.at(e_in.at(i))) != N_BLOCK {
+		i = e_in.at(i)
+	}
+	return i
+}

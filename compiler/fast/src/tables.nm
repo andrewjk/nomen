@@ -63,7 +63,7 @@ pub mv struct Vec {
 		if to > self.cap {
 			self.grow(to)
 		}
-		const cleared = memset(self.data + (self.length * 4) as uint64, 0, (to - self.length) * 4)
+		var _ = memset(self.data + (self.length * 4) as uint64, 0, (to - self.length) * 4)
 		self.length = to
 	}
 
@@ -122,7 +122,7 @@ pub mv struct Wide {
 		if to > self.cap {
 			self.grow(to)
 		}
-		const cleared = memset(self.data + (self.length * 8) as uint64, 0, (to - self.length) * 8)
+		var _ = memset(self.data + (self.length * 8) as uint64, 0, (to - self.length) * 8)
 		self.length = to
 	}
 
@@ -213,7 +213,7 @@ pub mv struct Bytes {
 
 	pub func push_block = (ref self {}, uint64 from, int count) {
 		self.room(count)
-		const done = memcpy(self.data + self.length as uint64, from, count)
+		var _ = memcpy(self.data + self.length as uint64, from, count)
 		self.length += count
 	}
 

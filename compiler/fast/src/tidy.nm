@@ -946,7 +946,7 @@ func join_shift = (int i, int op, int n, int m) {
 		return
 	}
 	if op != SUB && n >= FIRST_V && !is_const_reg(n) {
-		const done = try_join(i, op, m, n)
+		var _ = try_join(i, op, m, n)
 	}
 }
 

@@ -1,0 +1,694 @@
+import System
+
+// Warnings: what is allowed, but probably isn't what was meant. What is found while the functions are parsed and checked
+// is kept with the token of each name that is declared; the rest is read from the tokens at the end, only if there are
+// no errors.
+
+/** A variable's or a parameter's name, where it is declared. **/
+const W_DECL = 1
+const W_VALUE = 2
+const W_VAR = 4
+const W_VIEW = 8
+const W_REF = 16
+/** A name from a loop, a pattern, or a value that is taken apart. **/
+const W_PART = 32
+/** The `(` of a lambda. **/
+const W_LAMBDA = 64
+const W_PARAM = 128
+/** It is assigned to. **/
+const W_SET = 256
+/** It, or something in it, is changed in any other way. **/
+pub const W_CHANGED = 512
+/** What is changed could be shown somewhere else: a text, a list. **/
+const W_HEAP = 1024
+/** The `(` of a call, and whether a task makes it. **/
+const W_CALL = 2048
+const W_TASK = 4096
+/** The `{` of a block that holds a lock. **/
+const W_WITH = 8192
+/** A name that a loop gives, or a global where it is changed. **/
+const W_LOOP = 16384
+const W_GLOBAL = 32768
+
+/** For each token of the program: what was seen of it, and another token: where a declaration starts, or a lambda ends. **/
+var w_flags = Vec()
+var w_other = Vec()
+
+pub func mark_tok = (int tok, int flags, int other) {
+	w_flags.fill_to(tok + 1)
+	w_other.fill_to(tok + 1)
+	w_flags.set(tok, w_flags.at(tok) | flags)
+	if other != 0 {
+		w_other.set(tok, other)
+	}
+}
+
+func marks_of = (int tok, out int) => if tok < w_flags.length -> w_flags.at(tok) else -> 0
+
+/** A declaration was read, from `from` on. **/
+pub func note_declared = (int tok, int from, int word, bool has_value) {
+	if is_trusted() {
+		return
+	}
+	const kind = match word {
+		case K_var -> W_VAR
+		case K_view -> W_VIEW
+		case K_ref -> W_REF
+		case _ -> 0
+	}
+	mark_tok(tok, W_DECL | kind | (if has_value -> W_VALUE else -> 0), from)
+}
+
+pub func note_part = (int tok) {
+	if !is_trusted() {
+		mark_tok(tok, W_DECL | W_PART, 0)
+	}
+}
+
+/** A name that a loop over a range gives: how often it goes round is all that may be asked for. **/
+pub func note_loop_name = (int tok) {
+	if !is_trusted() {
+		mark_tok(tok, W_DECL | W_LOOP, 0)
+	}
+}
+
+pub func note_lambda = (int from, int to) {
+	if !is_trusted() {
+		mark_tok(from, W_LAMBDA, to)
+	}
+}
+
+pub func note_lambda_param = (int tok, int how) {
+	if !is_trusted() {
+		mark_tok(tok, W_DECL | W_PARAM | (if how != 0 -> W_REF else -> 0), 0)
+	}
+}
+
+/** What comes after a token, a list of types or what is between brackets. (A `<` in a constraint starts no list.) **/
+pub func past_part = (int i, out int) {
+	const end = if kind_of(i) == T_LT -> angle_end(i) else -> -1
+	return if end > i -> end else -> skip_one(i)
+}
+
+/** The name of a function's parameter that starts at `from`, or 0 for what it returns. **/
+func param_tok = (int from, int end, out int) {
+	var name = 0
+	var i = from
+	while i < end && kind_of(i) != T_COMMA && kind_of(i) != T_SET && kind_of(i) != T_COLON && kind_of(i) != T_LBRACE {
+		if kind_of(i) == T_NAME {
+			if value_of(i) == K_out {
+				// (Which is the last, with the errors after it.)
+				return -1
+			}
+			name = i
+		}
+		i = past_part(i)
+	}
+	return name
+}
+
+func next_param = (int from, int end, out int) {
+	var i = from
+	while i < end && kind_of(i) != T_COMMA {
+		i = past_part(i)
+	}
+	return i + 1
+}
+
+/** Give the parameters of the function that is checked the tokens of their names. **/
+pub func note_param_toks = (int decl) {
+	if is_trusted() || d_kind.at(decl) != D_FUNC {
+		return
+	}
+	const end = value_of(d_tok.at(decl))
+	var i = d_tok.at(decl) + 1
+	var local = 0
+	while i < end && local < l_name.length {
+		const tok = param_tok(i, end)
+		if tok > 0 {
+			l_at.set(local, tok)
+			local += 1
+		}
+		i = next_param(i, end)
+	}
+}
+
+/** What is changed, as a node: it is a part of some variable. `keeps` says that nothing in it that can be shown elsewhere changes. **/
+pub func mark_change = (int n, bool is_set_, bool keeps) {
+	if is_trusted() {
+		return
+	}
+	var i = n
+	var field = -1
+	// Whether what is changed takes care of tasks that do so together.
+	var is_shared = false
+	while true {
+		is_shared = is_shared || takes_turns(n_type.at(i))
+		switch {
+			case n_kind.at(i) == N_FIELD {
+				field = i
+				i = n_a.at(i)
+			}
+			case n_kind.at(i) == N_INDEX || n_kind.at(i) == N_AS || n_kind.at(i) == N_IN || n_kind.at(i) == N_MV {
+				i = n_a.at(i)
+			}
+			case n_kind.at(i) == N_CALL && (n_x.at(i) == C_FUNC || n_x.at(i) == C_TRAIT) && fi_lends.at(n_d.at(i)) != 0 && n_c.at(i) > 0 && args.at(n_b.at(i)) >= 0 {
+				i = args.at(n_b.at(i))
+			}
+			case _ {
+				break
+			}
+		}
+	}
+	if n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL && !is_shared {
+		mark_tok(n_tok.at(i), W_GLOBAL, n_d.at(i))
+	}
+	if n_kind.at(i) != N_NAME || n_x.at(i) != R_LOCAL {
+		return
+	}
+	const heap = if !keeps && (field < 0 || can_displace(n_type.at(field))) -> W_HEAP else -> 0
+	note_local_change(n_d.at(i), (if is_set_ -> W_SET else -> W_CHANGED) | heap)
+}
+
+func note_local_change = (int local, int flags) {
+	var i = local
+	while i >= 0 {
+		if l_at.at(i) != 0 {
+			mark_tok(l_at.at(i), flags, 0)
+		}
+		// (What a `ref` names changes too.)
+		i = l_from.at(i) - 1
+	}
+}
+
+/** Variables that start as a copy of something: each, and the name of what that is in. **/
+var copied_to = Vec()
+var copied_from = Vec()
+
+pub func note_copied = (int tok, int root) {
+	if root < 0 {
+		mark_tok(tok, W_CHANGED, 0)
+		return
+	}
+	if l_at.at(root) != 0 {
+		copied_to.push(tok)
+		copied_from.push(l_at.at(root))
+	}
+}
+
+/** A `const` would show what is there rather than have its own, so where that changes it has to be a `var`. **/
+func settle_copies = () {
+	var i = 0
+	while i < copied_to.length; i += 1 {
+		if (marks_of(copied_from.at(i)) & (W_SET | W_CHANGED)) != 0 {
+			mark_tok(copied_to.at(i), W_CHANGED, 0)
+		}
+	}
+}
+
+/** The variable that a place is in, or -1. **/
+pub func root_local = (int n, out int) {
+	var i = n
+	while i >= 0 {
+		match n_kind.at(i) {
+			case N_FIELD, N_INDEX, N_AS, N_IN {
+				i = n_a.at(i)
+			}
+			case N_CALL {
+				if (n_x.at(i) != C_FUNC && n_x.at(i) != C_TRAIT) || fi_lends.at(n_d.at(i)) == 0 || n_c.at(i) == 0 {
+					return -1
+				}
+				i = args.at(n_b.at(i))
+			}
+			case N_NAME {
+				return if n_x.at(i) == R_LOCAL -> n_d.at(i) else -> -1
+			}
+			case _ {
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
+// What was found.
+
+var found_at = Vec()
+var found_code = List<string>()
+var found_text = List<string>()
+
+func warn = (int tok, string code, string message) {
+	found_at.push(start_of(tok))
+	found_code.push(code.copy())
+	found_text.push(message.copy())
+}
+
+/** For each name: the last stretch of tokens that it is in. **/
+var in_stretch = Vec()
+var which_stretch = 0
+
+/** Whether the name at a token is the value of something, or what is called: not a field, a label, or where it is declared. **/
+func is_mention = (int i, out bool) {
+	const before = kind_of(i - 1)
+	if before == T_DOT || before == T_QDOT || (marks_of(i) & W_DECL) != 0 {
+		return false
+	}
+	return !(kind_of(i + 1) == T_SET && (before == T_LPAREN || before == T_COMMA))
+}
+
+func note_mentions = (int from, int to) {
+	which_stretch += 1
+	var i = from
+	while i < to; i += 1 {
+		if kind_of(i) == T_NAME && is_mention(i) {
+			in_stretch.fill_to(value_of(i) + 1)
+			in_stretch.set(value_of(i), which_stretch)
+		}
+	}
+}
+
+/** The same, but not what is only assigned to. **/
+pub func note_reads = (int from, int to) {
+	which_stretch += 1
+	var i = from
+	while i < to; i += 1 {
+		if kind_of(i) == T_NAME && kind_of(i + 1) != T_SET && is_mention(i) {
+			in_stretch.fill_to(value_of(i) + 1)
+			in_stretch.set(value_of(i), which_stretch)
+		}
+	}
+}
+
+func is_mentioned = (int name, out bool) => name < in_stretch.length && in_stretch.at(name) == which_stretch
+
+func is_discard = (int name, out bool) => byte_at_name(name) == 95
+
+func byte_at_name = (int name, out int) {
+	const text = name_text(name)
+	return if text.length == 0 -> 95 else -> text.at(0) as int
+}
+
+/** The functions inside the one that is gone over, to go over next: where each starts and ends. **/
+var inner_from = Vec()
+var inner_to = Vec()
+
+/** Look at the names that a function declares: its parameters have been gone over. **/
+func go_over_body = (int from, int to) {
+	var i = from
+	while i < to {
+		const marks = marks_of(i)
+		if (marks & W_LAMBDA) != 0 {
+			inner_from.push(i)
+			inner_to.push(w_other.at(i))
+			i = w_other.at(i)
+			continue
+		}
+		if (marks & W_DECL) != 0 {
+			look_at_name(i, marks)
+		}
+		// (A function in this one is gone over by itself.)
+		const is_inner = kind_of(i) == T_NAME && value_of(i) == K_func && kind_of(i + 1) == T_NAME && kind_of(i + 2) == T_SET && kind_of(i + 3) == T_LPAREN
+		i = if is_inner && kind_of(value_of(i + 3) + 1) == T_LBRACE -> value_of(value_of(i + 3) + 1) else -> i + 1
+	}
+}
+
+func look_at_name = (int tok, int marks) {
+	const name = value_of(tok)
+	if (marks & (W_PARAM | W_LOOP)) != 0 || is_discard(name) {
+		return
+	}
+	const text = name_text(name).copy()
+	if !is_mentioned(name) {
+		warn(tok, "value_never_used", "Value '\{text}' is never used")
+	}
+	if (marks & W_PART) != 0 {
+		return
+	}
+	if (marks & (W_SET | W_CHANGED)) != 0 || (marks & W_VALUE) == 0 {
+		return
+	}
+	if (marks & W_VIEW) != 0 || value_of(w_other.at(tok) + 1) == K_view {
+		if value_of(w_other.at(tok)) == K_var {
+			warn(tok, "view_never_repointed", "View '\{text}' is never re-pointed, consider dropping 'var' (use 'view \{text} = ...')")
+		}
+		return
+	}
+	if (marks & W_VAR) != 0 {
+		warn(tok, "variable_never_changed", "Variable '\{text}' is never changed, consider using const")
+	}
+}
+
+/** Look at every declaration with a type, those of fields too. **/
+func look_at_types = () {
+	var file = 0
+	while file < file_first.length; file += 1 {
+		if is_library_ns(file_ns.at(file)) {
+			continue
+		}
+		var i = file_first.at(file)
+		while kind_of(i) != T_EOF; i += 1 {
+			if kind_of(i) == T_NAME && (value_of(i) == K_var || value_of(i) == K_const || value_of(i) == K_mv) && kind_of(i + 1) == T_NAME && kind_of(i - 1) != T_DOT {
+				look_at_type(i + 1, file)
+			}
+		}
+	}
+}
+
+/** `const Point p = Point(2, 3)`, and `var int x = 5`: the type says nothing new. **/
+func look_at_type = (int at, int file) {
+	const tok = if kind_of(at + 1) == T_LT -> angle_end(at + 1) else -> at + 1
+	if tok <= at || kind_of(tok) != T_NAME || kind_of(tok + 1) != T_SET {
+		return
+	}
+	const word = value_of(at)
+	if word == K_view || word == K_ref || word == K_mv || word == K_func {
+		return
+	}
+	const value = tok + 2
+	const count = tok - at
+	var same = false
+	const number = if kind_of(value) == T_MINUS -> value + 1 else -> value
+	if count == 1 && (begins(number + 1) || kind_of(number + 1) == T_SEMI || kind_of(number + 1) == T_RBRACE || kind_of(number + 1) == T_NAME) {
+		const kind = kind_of(number)
+		same = match name_text(word) {
+			case "int" -> kind == T_INT
+			case "float" -> kind == T_FLOAT
+			case "string" -> kind == T_STR
+			case "char" -> kind == T_CHAR
+			case "bool" -> kind == T_NAME && (value_of(value) == K_true || value_of(value) == K_false)
+			case _ -> false
+		}
+	}
+	if kind_of(value) == T_NAME && kind_of(value + count) == T_LPAREN && is_same_text(at, value, count) {
+		// (Only if that makes one, and is all of the value.)
+		const after = value_of(value + count) + 1
+		// (One that is declared in a function isn't found from here, but a function of that name would be.)
+		const decl = find_name(file, word)
+		same = (decl <= 0 || d_kind.at(decl) == D_STRUCT) && (begins(after) || kind_of(after) == T_SEMI || kind_of(after) == T_RBRACE)
+	}
+	if same {
+		const type_ = text_between(start_of(at), start_of(tok)).trim().to_string()
+		const text = name_text(value_of(tok)).copy()
+		warn(at, "type_annotation_redundant", "Type annotation on '\{text}' is redundant — '\{type_}' is already inferred; run 'nomen format' to drop it")
+	}
+}
+
+func is_same_text = (int a, int b, int count, out bool) {
+	var i = 0
+	while i < count; i += 1 {
+		if toks.at(a + i) != toks.at(b + i) {
+			return false
+		}
+	}
+	return true
+}
+
+func mark_params = (int decl) {
+	const end = value_of(d_tok.at(decl))
+	var i = d_tok.at(decl) + 1
+	while i < end {
+		const tok = param_tok(i, end)
+		if tok < 0 {
+			return
+		}
+		if tok > 0 {
+			mark_tok(tok, W_DECL | W_PARAM, 0)
+		}
+		i = next_param(i, end)
+	}
+}
+
+func look_at_params = (int decl) {
+	const open_ = d_tok.at(decl)
+	const end = value_of(open_)
+	var i = open_ + 1
+	while i < end {
+		const tok = param_tok(i, end)
+		const from = i
+		i = next_param(i, end)
+		if tok < 0 {
+			break
+		}
+		if tok == 0 {
+			continue
+		}
+		const name = value_of(tok)
+		const word = if from == tok -> 0 else -> value_of(from)
+		const marks = marks_of(tok)
+		if name == K_self {
+			if word == K_ref {
+				look_at_self(decl, from, tok, marks)
+			}
+			continue
+		}
+		if is_discard(name) || kind_of(from) == T_DOTS || word == K_mv {
+			continue
+		}
+		const text = name_text(name).copy()
+		if word == K_ref {
+			if (marks & (W_SET | W_CHANGED)) == 0 && is_mentioned(name) && is_own_choice(decl) {
+				warn(tok, "ref_parameter_never_written", "Ref parameter '\{text}' is only read — drop 'ref' here and where it is passed")
+			}
+			if is_mentioned(name) {
+				continue
+			}
+		}
+		if d_name.at(decl) != K_main && !is_mentioned(name) && (word != K_ref || is_own_choice(decl)) {
+			warn(tok, "parameter_never_used", "Parameter '\{text}' is never used")
+		}
+	}
+}
+
+/** Whether a function could take something else: no trait asks for it as it is, it isn't used as a value, and it lends nothing. **/
+func is_own_choice = (int decl, out bool) {
+	const end = value_of(d_tok.at(decl))
+	var i = d_tok.at(decl) + 1
+	while i < end; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == K_out && kind_of(i - 1) == T_NAME && value_of(i - 1) == K_ref {
+			return false
+		}
+	}
+	const parent = d_parent.at(decl)
+	if parent != 0 && (d_trait_count.at(parent) > 0 || d_kind.at(parent) == D_TRAIT) {
+		return false
+	}
+	const name = d_name.at(decl)
+	i = file_first.at(d_file.at(decl))
+	while kind_of(i) != T_EOF; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == name && kind_of(i + 1) != T_LPAREN && kind_of(i + 1) != T_SET && kind_of(i + 1) != T_LT {
+			return false
+		}
+	}
+	return true
+}
+
+/** Mark the names of a struct's fields, which aren't mentions of anything. **/
+func mark_fields = (int decl) {
+	var i = d_first.at(decl)
+	const end = i + d_count.at(decl)
+	while i < end; i += 1 {
+		if fd_type.at(i) > 0 {
+			var k = fd_type.at(i)
+			const last = k + 64
+			while k < last && kind_of(k) != T_EOF && !(kind_of(k) == T_NAME && value_of(k) == fd_name.at(i) && kind_of(k - 1) != T_DOT); k += 1 {}
+			if k < last && kind_of(k) != T_EOF {
+				mark_tok(k, W_DECL | W_PARAM, 0)
+			}
+		}
+	}
+}
+
+/** Whether a trait has the method, and says `ref self` there too. **/
+func is_asked_for = (int decl, out bool) {
+	const parent = d_parent.at(decl)
+	var i = 0
+	while parent != 0 && i < d_trait_count.at(parent); i += 1 {
+		const trait_ = trait_at(parent, trait_toks.at(d_traits.at(parent) + i))
+		if trait_ == 0 {
+			continue
+		}
+		const own = find_in(TYPE_SCOPE + trait_, d_name.at(decl))
+		if own != 0 && kind_of(d_tok.at(own) + 1) == T_NAME && value_of(d_tok.at(own) + 1) == K_ref {
+			return true
+		}
+	}
+	return false
+}
+
+func look_at_self = (int decl, int from, int tok, int marks) {
+	const has_set = kind_of(tok + 1) == T_LBRACE
+	if has_set && value_of(tok + 1) != tok + 2 {
+		return
+	}
+	if (marks & (W_SET | W_CHANGED)) == 0 {
+		if is_asked_for(decl) {
+			return
+		}
+		warn(from, "receiver_never_mutated", "Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'")
+		return
+	}
+	if has_set || (marks & W_HEAP) != 0 || kind_of(d_tok.at(decl) - 2) == T_HASH {
+		return
+	}
+	const parent = d_parent.at(decl)
+	if parent == 0 || d_param_count.at(parent) == 0 && (d_flags.at(parent) & DF_MV) == 0 && !any_displaces(declared_type(parent, 0)) {
+		return
+	}
+	warn(from, "receiver_needs_empty_field_set", "Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive")
+}
+
+/** The name that a function is declared with. **/
+pub func name_tok = (int decl, out int) {
+	var i = d_tok.at(decl) - 2
+	var depth_ = 0
+	while i > 1 && (depth_ > 0 || kind_of(i) == T_GT); i -= 1 {
+		depth_ += if kind_of(i) == T_GT -> 1 else -> if kind_of(i) == T_LT -> -1 else -> 0
+	}
+	return i
+}
+
+/** Where a function starts, with the words before its name. **/
+func first_word = (int decl, out int) {
+	var i = name_tok(decl)
+	while i > 1 && kind_of(i - 1) == T_NAME && value_of(i - 1) != K_self && is_func_word(value_of(i - 1)) {
+		i -= 1
+	}
+	return i
+}
+
+func is_func_word = (int name, out bool) => name == K_func || name == K_pub || name == K_internal || name == K_unsafe || name == K_inline
+
+func says_pub = (int decl, out bool) {
+	var i = first_word(decl)
+	while kind_of(i) == T_NAME && is_func_word(value_of(i)); i += 1 {
+		if value_of(i) == K_pub {
+			return true
+		}
+	}
+	return false
+}
+
+func look_at_use = (int decl) {
+	const parent = d_parent.at(decl)
+	const name = d_name.at(decl)
+	if name == K_main || is_discard(name) || kind_of(d_tok.at(decl) - 2) == T_HASH || d_param_count.at(decl) > 0 || says_pub(decl) {
+		return
+	}
+	if parent != 0 && (d_trait_count.at(parent) > 0 || d_kind.at(parent) == D_TRAIT) || is_mentioned(name) {
+		return
+	}
+	const kind = if parent != 0 -> "Method" else -> "Function"
+	warn(first_word(decl), "unused_function", "\{kind} '\{name_text(name)}' is never called")
+}
+
+/** Note every name that the program says anywhere, but where its functions are declared. **/
+func note_all_mentions = () {
+	which_stretch += 1
+	var ends = Vec()
+	ends.fill_to(toks.length)
+	var file = 0
+	while file < file_first.length; file += 1 {
+		if is_library_ns(file_ns.at(file)) {
+			var end = file_first.at(file)
+			while end < toks.length && kind_of(end) != T_EOF; end += 1 {}
+			ends.set(file_first.at(file), end)
+		}
+	}
+	var i = 0
+	while i < toks.length; i += 1 {
+		if ends.at(i) != 0 {
+			i = ends.at(i)
+			continue
+		}
+		if kind_of(i) == T_NAME && !(kind_of(i - 1) == T_NAME && value_of(i - 1) == K_func && kind_of(i + 1) == T_SET) {
+			in_stretch.fill_to(value_of(i) + 1)
+			in_stretch.set(value_of(i), which_stretch)
+		}
+	}
+}
+
+/** Say what was found, from the top of the program down. **/
+pub func give_warnings = () {
+	settle_copies()
+	var decl = 1
+	while decl < d_kind.length; decl += 1 {
+		if d_kind.at(decl) == D_STRUCT && (d_flags.at(decl) & DF_LIBRARY) == 0 {
+			mark_fields(decl)
+		}
+	}
+	decl = 1
+	while decl < d_kind.length; decl += 1 {
+		if d_kind.at(decl) != D_FUNC || (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) != 0 {
+			continue
+		}
+		const open_ = d_tok.at(decl)
+		const body = value_of(open_) + 1
+		if kind_of(body) != T_LBRACE && kind_of(body) != T_FAT {
+			continue
+		}
+		const end = end_of_body(decl)
+		mark_params(decl)
+		note_mentions(open_, end)
+		look_at_params(decl)
+		go_over_body(body, end)
+		while inner_from.length > 0 {
+			const from = inner_from.pop()
+			const to = inner_to.pop()
+			note_mentions(from, to)
+			var i = from + 1
+			while i < value_of(from); i += 1 {
+				const marks = marks_of(i)
+				if (marks & W_PARAM) != 0 && (marks & W_REF) == 0 && !is_discard(value_of(i)) && !is_mentioned(value_of(i)) {
+					warn(i, "parameter_never_used", "Parameter '\{name_text(value_of(i))}' is never used")
+				}
+			}
+			go_over_body(value_of(from) + 1, to)
+		}
+	}
+	look_at_loops()
+	look_at_races()
+	look_at_types()
+	look_at_locks()
+	note_all_mentions()
+	decl = 1
+	while decl < d_kind.length; decl += 1 {
+		if d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0 {
+			look_at_use(decl)
+			look_at_bounds(decl)
+		}
+	}
+	say_found()
+}
+
+func say_found = () {
+	var order = Vec()
+	var i = 0
+	while i < found_at.length; i += 1 {
+		var at = order.length
+		order.push(i)
+		while at > 0 && found_at.at(order.at(at - 1)) > found_at.at(i); at -= 1 {
+			order.set(at, order.at(at - 1))
+		}
+		order.set(at, i)
+	}
+	i = 0
+	while i < order.length; i += 1 {
+		const which = order.at(i)
+		// (A lambda's names, or those of each version of a generic function, can come by more than once.)
+		if i > 0 && was_said(order, i) {
+			continue
+		}
+		say_warning(found_at.at(which), found_code.at_or_panic(which), found_text.at_or_panic(which))
+	}
+}
+
+func was_said = (Vec order, int i, out bool) {
+	const which = order.at(i)
+	var k = i - 1
+	while k >= 0 && found_at.at(order.at(k)) == found_at.at(which); k -= 1 {
+		if found_text.at_or_panic(order.at(k)) == found_text.at_or_panic(which) {
+			return true
+		}
+	}
+	return false
+}

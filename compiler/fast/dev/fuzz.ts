@@ -39,8 +39,10 @@ set_checker((units: Unit[]): Verdict[] => {
 		}
 		const bad = new Set<number>();
 		const at = [
-			...run.stdout.matchAll(/^Unproven .*?:(\d+):\d+ /gm),
-			...run.stdout.matchAll(/^ File: .*?:(\d+):\d+$/gm),
+			...run.stdout
+				.replace(/^Warning: .*\n File: .*$/gm, "")
+				.matchAll(/^Unproven .*?:(\d+):\d+ /gm),
+			...run.stdout.replace(/^Warning: .*\n File: .*$/gm, "").matchAll(/^ File: .*?:(\d+):\d+$/gm),
 		];
 		for (const [, line] of at) {
 			const i = lines.findIndex(([a, b]) => Number(line) >= a && Number(line) <= b);

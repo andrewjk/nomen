@@ -35,6 +35,8 @@ def one(path):
         return f'rejected {n}' if c == 1 else f'compiler-crash {n}'
     if c == 1:
         said = [l for l in open(x + '.log', errors='replace') if l.startswith('Error')]
+        if not said:
+            return f'compiler-crash {n} {c}'
         return f'refused {n} {said[0].strip() if said else ""}'
     if c != 0:
         return f'compiler-crash {n} {c}'

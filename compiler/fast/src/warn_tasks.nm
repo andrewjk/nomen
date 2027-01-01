@@ -1,0 +1,676 @@
+import System
+
+// Warnings about tasks: loops that can't be cancelled, and waiting while a lock is held. Each call that is checked is
+// kept with its `(`, and the rest is found from the tokens at the end.
+
+var call_inst = Vec()
+/** The `{` of each block that holds a lock. **/
+var with_at = Vec()
+/** The functions and lambdas that tasks run: a declaration, or 0 - the `(` of a lambda. **/
+var task_runs = Vec()
+
+pub func keep_call = (int n, int inst) {
+	if is_trusted() || cx_list.at(cx) != 0 || cx_func_list.at(cx) != 0 {
+		return
+	}
+	const open_ = n_tok.at(n)
+	if kind_of(open_) == T_LPAREN && (marks_of(open_) & W_CALL) == 0 {
+		call_inst.push(inst)
+		mark_tok(open_, W_CALL, call_inst.length)
+		const decl = fi_decl.at(inst)
+		if (d_flags.at(decl) & DF_LIBRARY) != 0 && name_text(d_name.at(decl)) == "result_uint64" {
+			warn(open_ - 1, "deprecated_method", "'result_uint64' is deprecated — use 'result()', which returns the task's own type")
+		}
+	}
+}
+
+pub func note_with = (int open_, int lock) {
+	if !is_trusted() && (marks_of(open_) & W_WITH) == 0 {
+		mark_tok(open_, W_WITH, lock)
+		with_at.push(open_)
+	}
+}
+
+/** A task makes this call. **/
+pub func note_task = (int n, int call) {
+	if is_trusted() {
+		return
+	}
+	const before = task_runs.length
+	mark_tok(n_tok.at(call), W_TASK, 0)
+	switch {
+		case n_x.at(call) == C_FUNC {
+			task_runs.push(fi_decl.at(n_d.at(call)))
+		}
+		case n_x.at(call) == C_VALUE && n_kind.at(n_a.at(call)) == N_LAMBDA {
+			task_runs.push(0 - n_tok.at(n_a.at(call)))
+		}
+		case _ {}
+	}
+	if task_runs.length > before {
+		task_at.push(n_tok.at(n) - 1)
+		task_what.push(task_runs.at(before))
+	}
+}
+
+/** Whether a result can say that the task was cancelled. **/
+func says_cancelled = (int type_, out bool) => type_ > 0 && is_result(type_) && can_be_cancelled(error_of(type_), 0)
+
+func can_be_cancelled = (int type_, int deep, out bool) {
+	const kind = ty_kind.at(type_)
+	if (kind != TK_ENUM && kind != TK_NAMED) || deep > 4 {
+		return false
+	}
+	lay_out(type_)
+	var i = ty_first.at(type_)
+	const end = i + ty_count.at(type_)
+	while i < end; i += 1 {
+		if name_text(c_name.at(i)) == "cancelled" || c_count.at(i) > 0 && can_be_cancelled(f_type.at(c_first.at(i)), deep + 1) {
+			return true
+		}
+	}
+	return false
+}
+
+/** Where the expression starts whose last part is before a token. **/
+func start_of_chain = (int end, out int) {
+	var i = end - 1
+	while i > 1 {
+		const kind = kind_of(i)
+		if kind == T_RPAREN || kind == T_RBRACK {
+			var depth_ = 1
+			while depth_ > 0 && i > 1 {
+				i -= 1
+				const inner = kind_of(i)
+				depth_ += if inner == T_RPAREN || inner == T_RBRACK -> 1 else -> if inner == T_LPAREN || inner == T_LBRACK -> -1 else -> 0
+			}
+			if kind_of(i - 1) != T_NAME && kind_of(i - 1) != T_GT && kind_of(i - 1) != T_RPAREN && kind_of(i - 1) != T_RBRACK {
+				return i
+			}
+			i -= 1
+			continue
+		}
+		if kind_of(i - 1) != T_DOT && kind_of(i - 1) != T_QDOT && kind_of(i - 1) != T_PATH {
+			return i
+		}
+		i -= 2
+	}
+	return i
+}
+
+/** Whether what a call gives is looked at, so that a failure can end the loop that it is in. **/
+func is_acted_on = (int open_, out bool) {
+	const after = value_of(open_) + 1
+	if kind_of(after) == T_BANG {
+		return true
+	}
+	if kind_of(after) == T_BANGS {
+		const end = if kind_of(after + 1) == T_LBRACE -> value_of(after + 1) else -> after + 2
+		var i = after + 1
+		while i < end; i += 1 {
+			if kind_of(i) == T_NAME && (value_of(i) == K_break || value_of(i) == K_return || value_of(i) == K_panic) {
+				return true
+			}
+		}
+		return false
+	}
+	const start = start_of_chain(open_)
+	if kind_of(start - 1) != T_SET || kind_of(start - 2) != T_NAME {
+		return true
+	}
+	return value_of(start - 2) != K_underscore && is_mentioned(value_of(start - 2))
+}
+
+/** The functions that check whether they are cancelled, by declaration. **/
+var checks_self = Vec()
+
+func is_check = (int open_, out bool) {
+	const marks = marks_of(open_)
+	if (marks & W_CALL) == 0 || (marks & W_TASK) != 0 {
+		return false
+	}
+	const inst = call_inst.at(w_other.at(open_) - 1)
+	const decl = fi_decl.at(inst)
+	return (checks_self.at(decl) != 0 || name_text(d_name.at(decl)) == "current_cancelled" || says_cancelled(fi_result.at(inst))) && is_acted_on(open_)
+}
+
+/** Whether anything between two tokens checks; lambdas run later. **/
+func has_check = (int from, int to, out bool) {
+	var i = from
+	while i < to {
+		if (marks_of(i) & W_LAMBDA) != 0 {
+			i = w_other.at(i)
+			continue
+		}
+		if is_check(i) {
+			return true
+		}
+		i += 1
+	}
+	return false
+}
+
+/** Where a function's body ends, or 0 if it has none. **/
+pub func end_of_body = (int decl, out int) {
+	const body = value_of(d_tok.at(decl)) + 1
+	return match kind_of(body) {
+		case T_LBRACE -> value_of(body)
+		case T_FAT -> skip_to_decl(body + 1)
+		case _ -> 0
+	}
+}
+
+func is_own = (int decl, out bool) => d_kind.at(decl) == D_FUNC && (d_flags.at(decl) & (DF_LIBRARY | DF_FOREIGN)) == 0
+
+pub func look_at_loops = () {
+	if task_runs.length == 0 {
+		return
+	}
+	checks_self.fill_to(d_kind.length)
+	var more = true
+	while more {
+		more = false
+		var decl = 1
+		while decl < d_kind.length; decl += 1 {
+			if !is_own(decl) || checks_self.at(decl) != 0 || end_of_body(decl) == 0 {
+				continue
+			}
+			note_reads(value_of(d_tok.at(decl)) + 1, end_of_body(decl))
+			if has_check(value_of(d_tok.at(decl)) + 1, end_of_body(decl)) {
+				checks_self.set(decl, 1)
+				more = true
+			}
+		}
+	}
+	var reached = Vec()
+	reached.fill_to(d_kind.length)
+	var i = 0
+	while i < task_runs.length; i += 1 {
+		const what = task_runs.at(i)
+		if what < 0 {
+			loops_in(0 - what, value_of(0 - what) + 1, w_other.at(0 - what))
+			continue
+		}
+		if what == 0 || reached.at(what) != 0 || !is_own(what) || end_of_body(what) == 0 {
+			continue
+		}
+		reached.set(what, 1)
+		loops_in(d_tok.at(what), value_of(d_tok.at(what)) + 1, end_of_body(what))
+	}
+}
+
+/** Look at the loops of one function that a task runs, and note what it calls. **/
+func loops_in = (int whole, int from, int to) {
+	note_reads(whole, to)
+	var i = from
+	var quiet_to = 0
+	while i < to {
+		const marks = marks_of(i)
+		if (marks & W_LAMBDA) != 0 {
+			i = w_other.at(i)
+			continue
+		}
+		if (marks & W_CALL) != 0 && (marks & W_TASK) == 0 {
+			task_runs.push(fi_decl.at(call_inst.at(w_other.at(i) - 1)))
+		}
+		if kind_of(i) == T_NAME && value_of(i) == K_while && kind_of(i - 1) != T_DOT && i >= quiet_to {
+			var body = i + 1
+			while body < to && kind_of(body) != T_LBRACE && kind_of(body) != T_SEMI {
+				body = skip_one(body)
+			}
+			// (One that counts ends by itself.)
+			if kind_of(body) == T_LBRACE && !has_check(i, value_of(body)) {
+				say_loop(i, value_of(body))
+				quiet_to = value_of(body)
+			}
+		}
+		i += 1
+	}
+}
+
+func say_loop = (int from, int to) {
+	var i = from
+	var sleep = ""
+	while i < to && sleep == "" {
+		if (marks_of(i) & W_LAMBDA) != 0 {
+			i = w_other.at(i)
+			continue
+		}
+		if (marks_of(i) & W_CALL) != 0 {
+			const inst = call_inst.at(w_other.at(i) - 1)
+			const decl = fi_decl.at(inst)
+			const name = name_text(d_name.at(decl))
+			if (name == "sleep_ms" || name == "sleep" && is_time(d_parent.at(decl))) && !says_cancelled(fi_result.at(inst)) {
+				sleep = name.copy()
+			}
+		}
+		i += 1
+	}
+	if sleep == "" {
+		warn(from, "loop_ignores_cancellation", "This loop runs in a task but never checks for cancellation — add `Task.check_cancelled()!` (or poll `Task.current_cancelled()`)")
+		return
+	}
+	const instead = if sleep == "sleep" -> "Task.sleep(length)!" else -> "Task.sleep_ms(ms)!"
+	warn(from, "loop_ignores_cancellation", "This loop runs in a task but never checks for cancellation — its `Time.\{sleep}` returns early once the task is cancelled; use `\{instead}`")
+}
+
+func is_time = (int decl, out bool) => decl != 0 && (d_flags.at(decl) & DF_LIBRARY) != 0 && name_text(d_name.at(decl)) == "Time"
+
+/** Whether a call waits for something: its name as it is said, or nothing. **/
+func waiting_name = (int inst, out string) {
+	const decl = fi_decl.at(inst)
+	const owner = d_parent.at(decl)
+	if owner == 0 || (d_flags.at(decl) & DF_LIBRARY) == 0 {
+		return ""
+	}
+	const name = name_text(d_name.at(decl))
+	const of_ = name_text(d_name.at(owner))
+	if (of_ == "Time" || of_ == "Task") && (name == "sleep" || name == "sleep_ms") {
+		return "\{of_}.\{name}"
+	}
+	const waits = match of_ {
+		case "Channel" -> name == "receive" || name == "receive_for"
+		case "ChannelSet" -> name == "wait" || name == "wait_for"
+		case "Task" -> name == "result" || name == "wait"
+		case _ -> false
+	}
+	return if waits -> name.copy() else -> ""
+}
+
+pub func look_at_locks = () {
+	var k = 0
+	while k < with_at.length; k += 1 {
+		const from = with_at.at(k)
+		const lock = w_other.at(from)
+		var i = from + 1
+		while i < value_of(from) {
+			const marks = marks_of(i)
+			if (marks & W_LAMBDA) != 0 {
+				i = w_other.at(i)
+				continue
+			}
+			// (In another lock's block it is said of that one.)
+			if (marks & W_WITH) != 0 {
+				i = value_of(i)
+				continue
+			}
+			if (marks & W_CALL) != 0 {
+				const name = waiting_name(call_inst.at(w_other.at(i) - 1))
+				if name != "" {
+					const what = text_between(start_of(lock + 1), start_of(value_of(lock))).trim().to_string()
+					warn(start_of_chain(i), "waits_while_locked", "'\{name}' waits while '\{what}' is locked — every other task that needs the lock waits too; copy what you need out and wait after the 'with' block")
+				}
+			}
+			i += 1
+		}
+	}
+}
+
+// ---- A borrow that is given back as a copy
+
+/** What the function being checked returns: the first call that lends, and whether all of it could be lent. **/
+var lent_call = 0
+var gives_new = false
+
+pub func start_returns = () {
+	lent_call = 0
+	gives_new = false
+}
+
+/** Whether a function can give this without anything having to own it. **/
+func is_lendable = (int n, out bool) {
+	if is_scalar(bare(n_type.at(n))) && !owns(n_type.at(n)) {
+		return true
+	}
+	match n_kind.at(n) {
+		case N_STR, N_NULL, N_INT, N_FLOAT, N_BOOL, N_CHAR {
+			return true
+		}
+		case N_NAME {
+			if n_x.at(n) != R_LOCAL {
+				return false
+			}
+			const flags = l_flags.at(n_d.at(n))
+			return if (flags & LF_PARAM) != 0 -> (flags & LF_TAKEN) == 0 else -> (flags & LF_OWN) == 0 && l_word.at(n_d.at(n)) != K_mv
+		}
+		case N_FIELD, N_INDEX, N_AS, N_IN {
+			return is_lendable(n_a.at(n))
+		}
+		case N_CALL {
+			if n_x.at(n) != C_FUNC && n_x.at(n) != C_TRAIT || fi_lends.at(n_d.at(n)) == 0 {
+				return false
+			}
+			var i = 0
+			while i < n_c.at(n); i += 1 {
+				const arg = args.at(n_b.at(n) + i)
+				if arg >= 0 && !is_lendable(arg) {
+					return false
+				}
+			}
+			return true
+		}
+		case _ {
+			return false
+		}
+	}
+}
+
+pub func note_return = (int value) {
+	if is_trusted() || gives_new {
+		return
+	}
+	if !is_lendable(value) {
+		gives_new = true
+		return
+	}
+	if lent_call == 0 && n_kind.at(value) == N_CALL && !is_scalar(not_null(n_type.at(value))) {
+		lent_call = start_of_chain(n_tok.at(value))
+	}
+}
+
+pub func end_returns = (int inst) {
+	if lent_call == 0 || gives_new || is_trusted() || fi_lends.at(inst) != 0 {
+		return
+	}
+	const result = fi_result.at(inst)
+	const name = name_text(d_name.at(fi_decl.at(inst))).copy()
+	// (A text that is given back is often meant to be the caller's.)
+	if is_scalar(not_null(result)) || not_null(result) == TY_STRING || result == TY_TEXT || ty_kind.at(result) == TK_VIEW || kind_of(d_tok.at(fi_decl.at(inst)) - 2) == T_HASH {
+		return
+	}
+	warn(lent_call, "missing_ref_out", "'\{name}' returns a borrowed element as a copy --> declare 'ref out \{type_text(result)}' to lend it instead")
+}
+
+// ---- Tasks that change the same global
+
+/** Each task that is started: its `Thread`, and what it runs as in `task_runs`. **/
+var task_at = Vec()
+var task_what = Vec()
+
+/** Whether a value of this type takes care of tasks that change it together. **/
+pub func takes_turns = (int type_, out bool) {
+	const inner = bare(not_null(type_))
+	if inner <= 0 || ty_kind.at(inner) != TK_STRUCT || (d_flags.at(ty_a.at(inner)) & DF_LIBRARY) == 0 {
+		return false
+	}
+	return match name_text(d_name.at(ty_a.at(inner))) {
+		case "Locked", "Atomic", "Channel", "ChannelSet", "Mutex", "Nursery" -> true
+		case _ -> false
+	}
+}
+
+/** The global that is changed at a token, with the fields that lead to what is: `state.items`. **/
+func global_path = (int tok, out string) {
+	var path = name_text(value_of(tok)).copy()
+	var i = tok + 1
+	while kind_of(i) == T_DOT && kind_of(i + 1) == T_NAME && kind_of(i + 2) != T_LPAREN; i += 2 {
+		path = "\{path}.\{name_text(value_of(i + 1))}"
+	}
+	return path
+}
+
+/** What a task changes with no lock held. **/
+func changes_of = (int what, mv out List<string>) {
+	var out_ = List<string>()
+	var left = Vec()
+	var seen = Vec()
+	left.push(what)
+	while left.length > 0 {
+		const next = left.pop()
+		if next == 0 || seen.has(next) || next > 0 && (!is_own(next) || end_of_body(next) == 0) {
+			continue
+		}
+		seen.push(next)
+		var i = if next < 0 -> value_of(0 - next) + 1 else -> value_of(d_tok.at(next)) + 1
+		const end = if next < 0 -> w_other.at(0 - next) else -> end_of_body(next)
+		while i < end {
+			const marks = marks_of(i)
+			if (marks & W_LAMBDA) != 0 {
+				i = w_other.at(i)
+				continue
+			}
+			if (marks & W_WITH) != 0 {
+				i = value_of(i)
+				continue
+			}
+			if (marks & W_CALL) != 0 && is_lock(i, "lock") {
+				// (As if it were a `with`.)
+				while i < end && !((marks_of(i) & W_CALL) != 0 && is_lock(i, "unlock")); i += 1 {}
+				continue
+			}
+			if (marks & W_CALL) != 0 && (marks & W_TASK) == 0 {
+				left.push(fi_decl.at(call_inst.at(w_other.at(i) - 1)))
+			}
+			if (marks & W_GLOBAL) != 0 {
+				out_.push(global_path(i))
+			}
+			i += 1
+		}
+	}
+	return out_
+}
+
+func is_lock = (int open_, string name, out bool) {
+	const decl = fi_decl.at(call_inst.at(w_other.at(open_) - 1))
+	return (d_flags.at(decl) & DF_LIBRARY) != 0 && name_text(d_name.at(decl)) == name && d_parent.at(decl) != 0 && name_text(d_name.at(d_parent.at(decl))) == "Mutex"
+}
+
+func are_same_place = (string a, string b, out bool) => a == b || a.starts_with("\{b}.") || b.starts_with("\{a}.")
+
+/** The `{` around a token, or 0. **/
+func block_around = (int tok, out int) {
+	var i = tok - 1
+	while i > 0 {
+		if kind_of(i) == T_EOF {
+			return 0
+		}
+		if kind_of(i) == T_LBRACE && value_of(i) > tok {
+			return i
+		}
+		i -= 1
+	}
+	return 0
+}
+
+/** The word that the statement with this block starts with. **/
+func block_word = (int open_, out int) {
+	var i = open_ - 1
+	while i > 0 && !begins(i) && !(kind_of(i) == T_NAME && value_of(i) == K_else) {
+		i -= 1
+	}
+	return if kind_of(i) == T_NAME -> value_of(i) else -> 0
+}
+
+/** The block that waits for a task: that of its `async`, or 0 - that of its function if nothing does. 0 if it is waited for at once. **/
+func waited_by = (int tok, out int) {
+	var after = value_of(tok + 1) + 1
+	var is_let_go = false
+	while kind_of(after) == T_DOT && kind_of(after + 1) == T_NAME && kind_of(after + 2) == T_LPAREN; after = value_of(after + 2) + 1 {
+		const name = name_text(value_of(after + 1))
+		if name == "result" || name == "wait" {
+			return 0
+		}
+		is_let_go = is_let_go || name == "detach"
+	}
+	var block = block_around(tok)
+	while block > 0 {
+		const word = block_word(block)
+		if word == K_async && !is_let_go {
+			return block
+		}
+		const around = block_around(block)
+		if around == 0 || kind_of(block - 1) == T_RPAREN && word != K_if && word != K_while && word != K_for && word != K_with && word != K_switch && word != K_match && word != K_case {
+			return if is_let_go -> 0 - block else -> 0
+		}
+		block = around
+	}
+	return 0
+}
+
+/** Whether a task's own variable is waited for between two tokens. **/
+func is_waited = (int tok, int to, out bool) {
+	const start = start_of_statement(tok)
+	if kind_of(start) != T_NAME || kind_of(start + 1) != T_NAME || kind_of(start + 2) != T_SET {
+		return false
+	}
+	const name = value_of(start + 1)
+	var i = value_of(tok + 1)
+	while i < to; i += 1 {
+		if kind_of(i) == T_NAME && value_of(i) == name && kind_of(i + 1) == T_DOT && kind_of(i + 2) == T_NAME {
+			const word = name_text(value_of(i + 2))
+			if word == "result" || word == "wait" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func start_of_statement = (int tok, out int) {
+	var i = tok
+	while i > 1 && !begins(i); i -= 1 {}
+	return i
+}
+
+/** Whether only one of two tokens is ever come to: they are in two arms. **/
+func are_either = (int a, int b, out bool) {
+	var one = block_around(a)
+	while one > 0 && value_of(one) < b {
+		const around = block_around(one)
+		if around == 0 || value_of(around) > b {
+			break
+		}
+		one = around
+	}
+	var two = block_around(b)
+	while two > 0 && two > a {
+		const around = block_around(two)
+		if around < a {
+			break
+		}
+		two = around
+	}
+	if one == 0 || two == 0 || value_of(one) > b || two < a {
+		return false
+	}
+	return two == value_of(one) + 2 && value_of(two - 1) == K_else || block_word(one) == K_case && block_word(two) == K_case && block_around(one) == block_around(two)
+}
+
+pub func look_at_races = () {
+	if task_at.length == 0 {
+		return
+	}
+	var changed = List<List<string>>()
+	var waits = Vec()
+	var i = 0
+	while i < task_at.length; i += 1 {
+		changed.push(changes_of(task_what.at(i)))
+		waits.push(waited_by(task_at.at(i)))
+	}
+	i = 0
+	while i < task_at.length; i += 1 {
+		const by = waits.at(i)
+		if by == 0 {
+			continue
+		}
+		const tok = task_at.at(i)
+		var path = ""
+		var k = 0
+		while k < task_at.length && path == ""; k += 1 {
+			if waits.at(k) == by && task_at.at(k) < tok && !is_waited(task_at.at(k), tok) && !are_either(task_at.at(k), tok) {
+				path = shared_place(changed.at_or_panic(i), changed.at_or_panic(k))
+			}
+		}
+		if path != "" {
+			warn(tok, "task_race", "another task writes the global '\{path}' at the same time as this one --> return the result instead, or share it through a Locked<T>, Atomic or Channel")
+			continue
+		}
+		if changed.at_or_panic(i).length > 0 && is_repeated(tok, if by < 0 -> 0 - by else -> by) {
+			warn(tok, "task_race", "each pass of this loop starts a task that writes the global '\{changed.at_or_panic(i).at_or_panic(0)}', and they run at the same time --> return the result instead, or share it through a Locked<T>, Atomic or Channel")
+		}
+	}
+}
+
+func shared_place = (List<string> mine, List<string> theirs, out string) {
+	for a of mine {
+		for b of theirs {
+			if are_same_place(a, b) {
+				return a.copy()
+			}
+		}
+	}
+	return ""
+}
+
+/** Whether a loop inside a block starts the task again before it is done. **/
+func is_repeated = (int tok, int whole, out bool) {
+	var block = block_around(tok)
+	while block > whole {
+		const word = block_word(block)
+		if (word == K_while || word == K_for) && !is_waited(tok, value_of(block)) {
+			return true
+		}
+		block = block_around(block)
+	}
+	return false
+}
+
+// ---- A generic function that puts values in order without saying so
+
+pub func look_at_bounds = (int decl) {
+	const count = d_param_count.at(decl)
+	if count == 0 || !says_pub(decl) || end_of_body(decl) == 0 {
+		return
+	}
+	var i = 0
+	while i < count; i += 1 {
+		if d_params.at(decl) + i < param_bound.length && param_bound.at(d_params.at(decl) + i) > 0 {
+			return
+		}
+	}
+	i = 0
+	while i < count; i += 1 {
+		const param = param_names.at(d_params.at(decl) + i)
+		const at = ordered_at(decl, param)
+		if at > 0 {
+			warn(at, "generic_needs_bound", "'\{name_text(d_name.at(decl))}' orders '\{name_text(param)}' values, but its signature doesn't say so — declare '\{name_text(param)}: Comparable'")
+		}
+	}
+}
+
+/** Where a function compares two values of one of its types: a parameter, or something from a list of them. **/
+func ordered_at = (int decl, int param, out int) {
+	const open_ = d_tok.at(decl)
+	var i = value_of(open_) + 1
+	while i < end_of_body(decl); i += 1 {
+		const op = kind_of(i)
+		if op != T_LT && op != T_GT && op != T_LE && op != T_GE || kind_of(i + 1) == T_GT {
+			continue
+		}
+		const start = start_of_chain(i)
+		if kind_of(start) == T_NAME && is_of_type(open_, value_of(start), param, start + 1 < i) {
+			return start
+		}
+	}
+	return 0
+}
+
+/** Whether a parameter has this type, or, for what is taken from it, is made of it. **/
+func is_of_type = (int open_, int name, int param, bool is_part_, out bool) {
+	const end = value_of(open_)
+	var i = open_ + 1
+	while i < end {
+		const tok = param_tok(i, end)
+		if tok < 0 {
+			return false
+		}
+		if tok > 0 && value_of(tok) == name {
+			if !is_part_ {
+				return kind_of(tok - 1) == T_NAME && value_of(tok - 1) == param
+			}
+			return kind_of(tok - 1) == T_GT && value_of(tok - 2) == param || kind_of(tok - 1) == T_RBRACK && value_of(tok - 3) == param
+		}
+		i = next_param(i, end)
+	}
+	return false
+}

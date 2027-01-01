@@ -160,7 +160,7 @@ pub func init_types = () {
 	lists.push(0)
 	var i = 0
 	while i <= FIRST_MADE; i += 1 {
-		const made = push_type(i, 0, 0)
+		var _ = push_type(i, 0, 0)
 		const size = switch {
 			case i == TY_BOOL || i == TY_CHAR || i == TY_INT8 || i == TY_UINT8 -> 1
 			case i == TY_INT16 || i == TY_UINT16 -> 2
@@ -173,7 +173,7 @@ pub func init_types = () {
 		ty_align.set(i, if size > 8 -> 8 else -> (if size == 0 -> 1 else -> size))
 		ty_owns.set(i, if i == TY_STRING -> 1 else -> 0)
 	}
-	const zero = add_context(0, 0, 0, 0, 0, 0)
+	var _ = add_context(0, 0, 0, 0, 0, 0)
 	f_name.push(0)
 	f_type.push(0)
 	f_offset.push(0)
@@ -448,7 +448,7 @@ pub func size_of = (int type_, out int) {
 }
 
 pub func align_of = (int type_, out int: out > 0) {
-	const size = size_of(type_)
+	var _ = size_of(type_)
 	const align = ty_align.at(type_)
 	if align > 0 {
 		return align
@@ -695,10 +695,10 @@ func lay_out_trait = (int type_) {
 	while i < d_count.at(decl); i += 1 {
 		cx = inner
 		p = fd_type.at(from + i)
-		if p < 0 {
+		if p < 0 && fd_value.at(from + i) < 0 {
 			continue
 		}
-		const made = parse_type()
+		const made = if p < 0 -> type_of_value(fd_value.at(from + i)) else -> parse_type()
 		type_stack.push(from + i)
 		type_stack.push(made)
 	}
@@ -764,6 +764,8 @@ func lay_out_struct = (int type_) {
 			f_dims.set(first + i, dims_before(p))
 		} else {
 			made = type_of_value(fd_value.at(from + i))
+			f_size.fill_to(first + i + 1)
+			f_size.set(first + i, if is_array(made) -> -1 else -> 0)
 			if (fd_flags.at(from + i) & DF_VIEW) != 0 {
 				made = if is_array(made) -> type_of(TK_VIEW, arg_of(made, 0), 0) else -> if made == TY_STRING -> TY_TEXT else -> made
 			}

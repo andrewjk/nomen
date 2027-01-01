@@ -106,7 +106,7 @@ func check_looser = (int mine, int theirs, int trait_) {
 	const values = pl_parent.length
 	var i = 0
 	while i < fi_count.at(mine); i += 1 {
-		const made = new_root(p_type.at(fi_params.at(mine) + i), false)
+		var _ = new_root(p_type.at(fi_params.at(mine) + i), false)
 	}
 	const result = new_root(fi_result.at(mine), false)
 	const sum = if is_counted(result_value(fi_result.at(mine))) -> number_of(result_value(fi_result.at(mine))) else -> 0
@@ -146,7 +146,7 @@ pub func check_stricter = (int mine, int theirs, int trait_) {
 	const values = pl_parent.length
 	var i = 0
 	while i < count; i += 1 {
-		const made = new_root(p_type.at(from + i), false)
+		var _ = new_root(p_type.at(from + i), false)
 	}
 	const had = start_env()
 	i = 0
@@ -233,7 +233,7 @@ pub func check_defaults = (int type_) {
 		// (Those are new nodes.)
 		n_sum.fill_to(n_kind.length)
 		n_place.fill_to(n_kind.length)
-		const sum = value_of_node(value)
+		var _ = value_of_node(value)
 		const place = part_place(object, f_name.at(from + i), f_type.at(from + i))
 		put_value(place, value)
 	}
@@ -620,7 +620,7 @@ pub func check_global_proofs = (int decl, int value) {
 	var dims = 0
 	if fd_type.at(d_first.at(decl)) >= 0 {
 		p = fd_type.at(d_first.at(decl))
-		const said = parse_type()
+		var _ = parse_type()
 		dims = dims_before(p)
 	}
 	if !goes_over_all && rule <= 0 && !has_size(dims) && !needs_proof(0) {
@@ -659,7 +659,6 @@ pub func check_proofs = (int inst, int body) {
 	now_inst = inst
 	returns_rule = true
 	const owner = fi_owner.at(inst)
-	const params = fi_params.at(inst)
 	const count = fi_count.at(inst)
 	var i = 0
 	while i < count; i += 1 {
@@ -698,7 +697,7 @@ pub func check_proofs = (int inst, int body) {
 	steady_place.cut(0)
 	steady_was.cut(0)
 	note_steady(inst)
-	const nothing = value_of_node(body)
+	var _ = value_of_node(body)
 	if is_going {
 		check_leaving(n_tok.at(body))
 	}
@@ -949,8 +948,8 @@ func join_ways = (ref Vec list, int base) {
 	if places > 5 && places <= 30 {
 		know_equal(count, places)
 	}
-	guess_joined(ref list, base, places)
-	keep_what_holds(ref list, base, places)
+	guess_joined(list, base, places)
+	keep_what_holds(list, base, places)
 	list.cut(base)
 	cut_ways(first_path)
 }
@@ -996,7 +995,7 @@ func know_equal = (int count, int places) {
 }
 
 /** Put facts on `may_hold` that could be so on every path. **/
-func guess_joined = (ref Vec list, int base, int places) {
+func guess_joined = (Vec list, int base, int places) {
 	may_hold.cut(0)
 	may_from.cut(0)
 	const count = list.length - base
@@ -1085,7 +1084,7 @@ func guess_joined = (ref Vec list, int base, int places) {
 }
 
 /** Know those of `may_hold` that are so on every path. **/
-func keep_what_holds = (ref Vec list, int base, int places) {
+func keep_what_holds = (Vec list, int base, int places) {
 	const from = facts_now()
 	const count = list.length - base
 	var i = 0
@@ -1425,7 +1424,7 @@ func copy_known = (int from, int to) {
 	}
 	const type_ = not_null(pl_type.at(from))
 	if has_length(type_) || (ty_kind.at(type_) == TK_STRUCT && (d_flags.at(ty_a.at(type_)) & DF_LIBRARY) != 0 && find_field(type_, K_length) != 0) {
-		const length = read_number(part_place(from, K_length, TY_INT))
+		var _ = read_number(part_place(from, K_length, TY_INT))
 	}
 	var i = pl_child.at(from)
 	while i != 0; i = pl_next.at(i) {
@@ -1652,7 +1651,7 @@ func is_there = (int n, out bool) => n_kind.at(n) == N_AS && n_x.at(n) == AS_SOM
 // ---- Rules that have to hold
 
 /** What can change an `int[2][2]` has to leave its rows as long as they are. **/
-func check_rows = (int n, int inst, int first, int k) {
+func check_rows = (int inst, int first, int k) {
 	const arg = args.at(first + k)
 	const place = value_place(arg)
 	const inner = if place == 0 || pl_dims.at(place) == 0 -> 0 else -> inner_dims(pl_dims.at(place))
@@ -1688,7 +1687,7 @@ func check_given = (int n, int inst, int first, int from) {
 	k = 0
 	while k < count; k += 1 {
 		if p_how.at(params + k) == BY_REF && args.at(first + k) >= 0 && is_array(n_type.at(args.at(first + k))) {
-			check_rows(n, inst, first, k)
+			check_rows(inst, first, k)
 		}
 	}
 	var has_any = false
@@ -1699,7 +1698,7 @@ func check_given = (int n, int inst, int first, int from) {
 	if !has_any {
 		return
 	}
-	const had = name_args(n, inst, first)
+	const had = name_args(inst, first)
 	i = from
 	while i < count; i += 1 {
 		const rule = rule_of_param(inst, i)
@@ -1718,7 +1717,7 @@ func check_given = (int n, int inst, int first, int from) {
 	end_env(had)
 }
 
-func name_args = (int n, int inst, int first, out int) {
+func name_args = (int inst, int first, out int) {
 	const had = start_env()
 	const params = fi_params.at(inst)
 	var i = 0
@@ -1903,7 +1902,7 @@ var kept_place = Vec()
 var kept_sum = Vec()
 
 /** What a call may change of an argument it has by `ref`. **/
-func change_given = (int n, int inst, int i, int first) {
+func change_given = (int inst, int i, int first) {
 	const arg = args.at(first + i)
 	const place = value_place(arg)
 	if place == 0 {
@@ -2093,7 +2092,7 @@ func after_call = (int n, int inst, int first, int from, out int) {
 	const needs_names = effects > 0 || rule > 0 || (has_ref && has_ref_rule(inst))
 	var had = 0
 	if needs_names {
-		had = name_args(n, inst, first)
+		had = name_args(inst, first)
 	}
 	i = 0
 	while i < effects; i += 1 {
@@ -2114,7 +2113,7 @@ func after_call = (int n, int inst, int first, int from, out int) {
 		i = from
 		while i < count; i += 1 {
 			if p_how.at(params + i) == BY_REF && args.at(first + i) >= 0 {
-				change_given(n, inst, i, first)
+				change_given(inst, i, first)
 			}
 		}
 	}
@@ -2251,12 +2250,12 @@ func go_call = (int n, out int) {
 		return value_of_node(args.at(first))
 	}
 	if how == C_VALUE {
-		const callee = value_of_node(n_a.at(n))
+		var _ = value_of_node(n_a.at(n))
 	}
 	if how == C_INIT {
 		var i = 0
 		while i < ty_count.at(n_type.at(n)); i += 1 {
-			const given = value_of_node(args.at(n_a.at(n) + i))
+			var _ = value_of_node(args.at(n_a.at(n) + i))
 		}
 	}
 	const inst = if how == C_FUNC || how == C_TRAIT || how == C_INIT -> n_d.at(n) else -> 0
@@ -2265,7 +2264,7 @@ func go_call = (int n, out int) {
 	while i < count; i += 1 {
 		const arg = args.at(first + i)
 		if arg >= 0 {
-			const given = value_of_node(arg)
+			var _ = value_of_node(arg)
 			const function = given_function(arg)
 			if function != AT_NONE {
 				forget_globals(function)
@@ -2302,7 +2301,7 @@ func go_call = (int n, out int) {
 		i = 0
 		while i < count; i += 1 {
 			if lists.at(list + 4 + i * 2) == BY_REF {
-				change_given(n, 0, i, first)
+				change_given(0, i, first)
 				const place = value_place(args.at(first + i))
 				if place != 0 {
 					check_around(place, n_tok.at(args.at(first + i)))
@@ -2517,7 +2516,7 @@ func look = (int n) {
 		case N_NAME, N_FIELD {
 			const place = old_place(n)
 			if place != 0 && is_counted(n_type.at(n)) {
-				const number = read_number(place)
+				var _ = read_number(place)
 			}
 			if n_kind.at(n) == N_FIELD && place == 0 {
 				look(n_a.at(n))
@@ -2710,7 +2709,7 @@ func look_call = (int n) {
 		}
 		const place = old_place(arg)
 		if place == 0 {
-			const root = old_root(arg)
+			var _ = old_root(arg)
 			continue
 		}
 		touch_length(place)
@@ -2731,7 +2730,7 @@ func touch_length = (int place) {
 	}
 	const type_ = not_null(pl_type.at(place))
 	if has_length(type_) || (ty_kind.at(type_) == TK_STRUCT && find_field(type_, K_length) != 0) {
-		const number = read_number(part_place(place, K_length, TY_INT))
+		var _ = read_number(part_place(place, K_length, TY_INT))
 	}
 }
 
@@ -3045,7 +3044,7 @@ func go_loop = (int n, int condition, int body, int each) {
 			}
 		}
 		if condition >= 0 {
-			const now_sum = value_of_node(condition)
+			var _ = value_of_node(condition)
 			if !is_endless && is_going {
 				const before = facts_now()
 				take_as(condition, false)
@@ -3057,12 +3056,12 @@ func go_loop = (int n, int condition, int body, int each) {
 			take_as(condition, true)
 		}
 		if is_going {
-			const nothing = value_of_node(body)
+			var _ = value_of_node(body)
 		}
 		end_way(ref ways_on, head)
 		join_ways(ref ways_on, ons)
 		if is_going && each >= 0 {
-			const nothing = value_of_node(each)
+			var _ = value_of_node(each)
 		}
 		is_first_turn = was_first
 		var is_done = true
@@ -3100,7 +3099,7 @@ func go_loop = (int n, int condition, int body, int each) {
 		is_broken = was_broken
 		wrong_tok.cut(errors)
 		while wrong_text.length > errors {
-			const gone = wrong_text.pop()
+			var _ = wrong_text.pop()
 		}
 		cut_list(ref ways_out, outs)
 		turn += 1
@@ -3341,7 +3340,7 @@ func start_name = (int local, bool is_shared_) {
 func value_of_list = (int first) {
 	var i = first
 	while i >= 0; i = n_next.at(i) {
-		const nothing = value_of_node(i)
+		var _ = value_of_node(i)
 	}
 }
 
@@ -3351,7 +3350,7 @@ func go_decl = (int n) {
 	const type_ = n_type.at(n)
 	const word = n_x.at(n)
 	if value >= 0 {
-		const nothing = value_of_node(value)
+		var _ = value_of_node(value)
 		if !is_going {
 			return
 		}
@@ -3394,7 +3393,7 @@ func go_assign = (int n) {
 	const left = n_a.at(n)
 	const right = n_b.at(n)
 	if n_d.at(n) == -1 {
-		const nothing = value_of_node(right)
+		var _ = value_of_node(right)
 		return
 	}
 	const op = n_x.at(n)
@@ -3409,7 +3408,7 @@ func go_assign = (int n) {
 	const place = value_place(left)
 	if op != 0 {
 		if op == T_SLASH || op == T_PERCENT {
-			check_divisor(n, right, n_type.at(left))
+			check_divisor(right, n_type.at(left))
 		}
 		if op != T_PLUS && op != T_MINUS || is_counted(n_type.at(left)) {
 			if place != 0 {
@@ -3455,7 +3454,7 @@ func is_effect = (int place, out bool) {
 	return is_one
 }
 
-func check_divisor = (int n, int by, int type_) {
+func check_divisor = (int by, int type_) {
 	if !is_whole(not_null(type_)) || n_kind.at(by) == N_INT && n_v.at(by) != 0 {
 		return
 	}
@@ -3498,23 +3497,23 @@ func go_if = (int n, out int) {
 	const to = arms_place(n)
 	if n_kind.at(condition) == N_BOOL {
 		const arm = if n_v.at(condition) == 1 -> n_b.at(n) else -> n_c.at(n)
-		const nothing = value_of_node(arm)
+		var _ = value_of_node(arm)
 		end_arm(to, arm)
 		return arms_sum(n, to)
 	}
-	const nothing = value_of_node(condition)
+	var _ = value_of_node(condition)
 	if !is_going {
 		return 0
 	}
 	const from = facts_now()
 	const base = arms.length
 	take_as(condition, true)
-	const one = value_of_node(n_b.at(n))
+	var _ = value_of_node(n_b.at(n))
 	end_arm(to, n_b.at(n))
 	end_way(ref arms, from)
 	take_as(condition, false)
 	if n_c.at(n) >= 0 {
-		const two = value_of_node(n_c.at(n))
+		var _ = value_of_node(n_c.at(n))
 		end_arm(to, n_c.at(n))
 	}
 	end_way(ref arms, from)
@@ -3534,14 +3533,14 @@ func go_switch = (int n, out int) {
 			if n_kind.at(condition) == N_BOOL && n_v.at(condition) == 0 {
 				continue
 			}
-			const nothing = value_of_node(condition)
+			var _ = value_of_node(condition)
 		}
 		has_else = condition < 0 || n_kind.at(condition) == N_BOOL
 		const from = facts_now()
 		if condition >= 0 {
 			take_as(condition, true)
 		}
-		const nothing = value_of_node(n_b.at(i))
+		var _ = value_of_node(n_b.at(i))
 		end_arm(to, n_b.at(i))
 		if is_going && !is_impossible {
 			arms.push(keep_way(start))
@@ -3591,7 +3590,7 @@ func go_pattern = (int n) {
 				start_name(n_d.at(n), !matches_new)
 				return
 			}
-			const nothing = value_of_node(n_a.at(n))
+			var _ = value_of_node(n_a.at(n))
 		}
 		case _ {}
 	}
@@ -3673,10 +3672,10 @@ func go_match = (int n, out int) {
 			take_pattern(sum, n_a.at(i))
 		}
 		if n_c.at(i) >= 0 {
-			const nothing = value_of_node(n_c.at(i))
+			var _ = value_of_node(n_c.at(i))
 			take_as(n_c.at(i), true)
 		}
-		const nothing = value_of_node(n_b.at(i))
+		var _ = value_of_node(n_b.at(i))
 		end_arm(to, n_b.at(i))
 		if is_going && !is_impossible {
 			arms.push(keep_way(start))
@@ -3709,7 +3708,7 @@ func go_second = (int n, out int) {
 	const from = facts_now()
 	if kind == N_AND || kind == N_OR {
 		take_as(n_a.at(n), kind == N_AND)
-		const two = value_of_node(n_b.at(n))
+		var _ = value_of_node(n_b.at(n))
 		if !is_going || is_impossible || !changes_places(from) {
 			undo_to(from)
 			is_going = true
@@ -3727,7 +3726,7 @@ func go_second = (int n, out int) {
 		put_either(to, n_a.at(n), one)
 	}
 	end_way(ref arms, from)
-	const two = value_of_node(n_b.at(n))
+	var _ = value_of_node(n_b.at(n))
 	end_arm(to, n_b.at(n))
 	end_way(ref arms, from)
 	join_ways(ref arms, base)
@@ -3795,7 +3794,7 @@ func go_lambda = (int n) {
 	calls_in.cut(calls)
 	ch_base = was_base
 	ch_compare_base = was_compare
-	const nothing = value_of_node(n_b.at(n))
+	var _ = value_of_node(n_b.at(n))
 	undo_to(from)
 	is_going = was_going
 	returns_rule = was_rule
@@ -3868,7 +3867,7 @@ func go_node = (int n, out int) {
 			return read_number(place_at(n))
 		}
 		case N_FIELD {
-			const nothing = value_of_node(n_a.at(n))
+			var _ = value_of_node(n_a.at(n))
 			if !is_counted(type_) || !is_going {
 				return 0
 			}
@@ -3908,7 +3907,7 @@ func go_node = (int n, out int) {
 		}
 		case N_SWAP {
 			const place = value_place(n_a.at(n))
-			const new_sum = value_of_node(n_b.at(n))
+			var _ = value_of_node(n_b.at(n))
 			const old = value_of_node(n_a.at(n))
 			if !is_going || place == 0 {
 				return old
@@ -3946,9 +3945,9 @@ func go_node = (int n, out int) {
 			return if sum == 0 && is_counted(type_) -> number_of(type_) else -> sum
 		}
 		case N_ASYNC {
-			const nothing = value_of_node(n_a.at(n))
+			var _ = value_of_node(n_a.at(n))
 			if n_b.at(n) >= 0 {
-				const more = value_of_node(n_b.at(n))
+				var _ = value_of_node(n_b.at(n))
 			}
 			if !is_trusted() {
 				// (The tasks it waited for may have changed any of them.)
@@ -3957,11 +3956,11 @@ func go_node = (int n, out int) {
 			return if is_counted(type_) -> number_of(type_) else -> 0
 		}
 		case N_NOT {
-			const nothing = value_of_node(n_a.at(n))
+			var _ = value_of_node(n_a.at(n))
 			return number_of(TY_BOOL)
 		}
 		case N_ZEROS {
-			const nothing = value_of_node(n_a.at(n))
+			var _ = value_of_node(n_a.at(n))
 			return 0
 		}
 		case N_NEG {
@@ -3989,12 +3988,12 @@ func go_node = (int n, out int) {
 				return number_of(TY_BOOL)
 			}
 			if op == T_SLASH || op == T_PERCENT {
-				check_divisor(n, n_b.at(n), type_)
+				check_divisor(n_b.at(n), type_)
 			}
 			return do_math(op, a, b, type_)
 		}
 		case N_INDEX {
-			const nothing = value_of_node(n_a.at(n))
+			var _ = value_of_node(n_a.at(n))
 			const at = value_of_node(n_b.at(n))
 			if is_going {
 				check_index(n, at)
@@ -4007,7 +4006,7 @@ func go_node = (int n, out int) {
 			return go_second(n)
 		}
 		case N_NULL_FIELD {
-			const nothing = value_of_node(n_a.at(n))
+			var _ = value_of_node(n_a.at(n))
 			const base = arms.length
 			const from = facts_now()
 			start_name(n_d.at(n), true)
@@ -4044,10 +4043,10 @@ func go_node = (int n, out int) {
 		case N_FOR {
 			const over = n_b.at(n)
 			if n_kind.at(over) == N_RANGE {
-				const low = value_of_node(n_a.at(over))
-				const high = value_of_node(n_b.at(over))
+				var _ = value_of_node(n_a.at(over))
+				var _ = value_of_node(n_b.at(over))
 			} else {
-				const nothing = value_of_node(over)
+				var _ = value_of_node(over)
 			}
 			if is_going {
 				go_loop(n, -1, n_c.at(n), n_next.at(n_c.at(n)))
@@ -4056,7 +4055,7 @@ func go_node = (int n, out int) {
 		}
 		case N_RETURN {
 			if n_a.at(n) >= 0 {
-				const nothing = value_of_node(n_a.at(n))
+				var _ = value_of_node(n_a.at(n))
 			}
 			if is_going && !is_impossible {
 				check_result(n)
@@ -4075,29 +4074,29 @@ func go_node = (int n, out int) {
 			return 0
 		}
 		case N_PANIC {
-			const nothing = value_of_node(n_a.at(n))
+			var _ = value_of_node(n_a.at(n))
 			is_going = false
 			return 0
 		}
 		case N_INTERP, N_ARRAY {
 			var i = n_a.at(n)
 			while i >= 0; i = n_next.at(i) {
-				const nothing = value_of_node(n_a.at(i))
+				var _ = value_of_node(n_a.at(i))
 			}
 			n_place.fill_to(n + 1)
 			n_place.set(n, 0)
 			return 0
 		}
 		case N_SPREAD {
-			const nothing = value_of_node(n_b.at(n))
+			var _ = value_of_node(n_b.at(n))
 			var i = n_a.at(n)
 			while i >= 0; i = n_next.at(i) {
-				const more = value_of_node(n_a.at(i))
+				var _ = value_of_node(n_a.at(i))
 			}
 			return 0
 		}
 		case N_UNPACK {
-			const nothing = value_of_node(n_b.at(n))
+			var _ = value_of_node(n_b.at(n))
 			if !is_going {
 				return 0
 			}

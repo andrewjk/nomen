@@ -217,7 +217,7 @@ func lift_loop = (int top_, int end) {
 					is_sure = false
 				}
 			} else {
-				if lift_one(i, i, is_sure) {
+				if lift_one(i, is_sure) {
 					is_up.set(i, 1)
 				}
 			}
@@ -262,7 +262,7 @@ func lift_list = (int first, int at, bool is_sure, out int) {
 	var k = first
 	while k != 0 {
 		const next = up_next.at(k - 1)
-		if !lift_one(k - 1, at, is_sure) {
+		if !lift_one(k - 1, is_sure) {
 			if last == 0 {
 				stays = k
 			} else {
@@ -279,7 +279,7 @@ func lift_list = (int first, int at, bool is_sure, out int) {
 /** Whether a register keeps its value for the whole loop. **/
 inline func is_steady_reg = (int reg, out bool) => reg < 0 || reg == 31 || (reg >= FIRST_V && set_in.at(reg - FIRST_V) != up_loop)
 
-func lift_one = (int i, int at, bool is_sure, out bool) {
+func lift_one = (int i, bool is_sure, out bool) {
 	const how = i_how.at(i)
 	const d = i_d.at(i)
 	const n = same_up(i_n.at(i))
@@ -717,7 +717,7 @@ func look_at_start = (int top_, int end) {
 	var kind = 0
 	const first_kept = kp_load.length
 	if is_straight(at, end) {
-		if conditions == 1 && can_be_pairs(top_, at, end, reg) {
+		if conditions == 1 && can_be_pairs(at, end, reg) {
 			kind = TU_PAIRS
 		} else {
 			if count_places(at, end) > 0 {
@@ -921,7 +921,7 @@ var pr_reg = Vec()
 func pair_kind = (int reg, out int) => if reg >= FIRST_V && reg - FIRST_V < pr_kind.length -> pr_kind.at(reg - FIRST_V) else -> 0
 
 /** Whether each turn only works on item `count` of lists, and on floats that it makes from them. **/
-func can_be_pairs = (int top_, int from, int end, int count, out bool) {
+func can_be_pairs = (int from, int end, int count, out bool) {
 	pr_kind.cut(0)
 	pr_kind.fill_to(v_float.length)
 	var made = 0
@@ -1075,10 +1075,10 @@ func add_all_turns = (int t, int turns) {
 		if (i_how.at(i) & IS_GONE) != 0 {
 			continue
 		}
-		add_both(i_n.at(i), from, end)
-		add_both(i_m.at(i), from, end)
+		add_both(i_n.at(i))
+		add_both(i_m.at(i))
 		if (i_how.at(i) & D_DEF) == 0 {
-			add_both(i_d.at(i), from, end)
+			add_both(i_d.at(i))
 		}
 	}
 	var turn = 0
@@ -1166,10 +1166,10 @@ func add_pairs = (int t) {
 		if (i_how.at(i) & IS_GONE) != 0 {
 			continue
 		}
-		add_both(i_n.at(i), from, end)
-		add_both(i_m.at(i), from, end)
+		add_both(i_n.at(i))
+		add_both(i_m.at(i))
 		if (i_how.at(i) & D_DEF) == 0 {
-			add_both(i_d.at(i), from, end)
+			add_both(i_d.at(i))
 		}
 	}
 	const again = new_label()
@@ -1215,7 +1215,7 @@ func add_pairs = (int t) {
 /** Labels of loops that are added. **/
 var pr_labels = Vec()
 
-func add_both = (int reg, int from, int end) {
+func add_both = (int reg) {
 	if reg < FIRST_V || !is_float_reg(reg) || pair_kind(reg) != 0 || pr_reg.at(reg - FIRST_V) != 0 {
 		return
 	}
@@ -1324,7 +1324,6 @@ func put_turned = () {
 	pr_labels.cut(0)
 	var next_pairs = 0
 	var keeps = -1
-	var keeps_in = 0
 	var fix = 0
 	var i = 0
 	while i < count; i += 1 {
@@ -1332,7 +1331,7 @@ func put_turned = () {
 		if next_pairs < tu_top.length && tu_top.at(next_pairs) == i {
 			if tu_kind.at(next_pairs) == TU_PAIRS {
 				// (Which are pairs was only noted for the last that was looked at.)
-				const again = can_be_pairs(i, tu_body.at(next_pairs), tu_end.at(next_pairs), tu_reg.at(next_pairs))
+				const again = can_be_pairs(tu_body.at(next_pairs), tu_end.at(next_pairs), tu_reg.at(next_pairs))
 				if again {
 					const turns = all_turns(next_pairs)
 					if turns > 0 {

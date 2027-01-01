@@ -734,7 +734,7 @@ func clean_up = () {
 			tidy_code()
 			drop_unused()
 			// (This leaves out what the last one dropped, too.)
-			const more = thread_jumps()
+			var _ = thread_jumps()
 		}
 		drop_unused()
 	}
@@ -827,7 +827,7 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 		write_ins(i)
 	}
 	i_pos.push(code.length)
-	place_all(start)
+	place_all()
 	return start
 }
 
@@ -1023,7 +1023,7 @@ func write_move = (int to, int from) {
 }
 
 /** Labels, calls and the like are at places in the function: make those places in all of the code. **/
-func place_all = (int start) {
+func place_all = () {
 	var i = 0
 	while i < out_at.length; i += 1 {
 		const at = out_at.at(i)

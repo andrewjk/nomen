@@ -290,7 +290,7 @@ func note_working = () {
 		if does {
 			settle_global(decl)
 			if g_state.at(decl) == 3 {
-				const place = global_place(decl)
+				var _ = global_place(decl)
 			}
 		}
 	}
@@ -393,7 +393,7 @@ func check_names = (int decl) {
 	clear_nodes()
 	clear_locals()
 	if d_kind.at(decl) != D_FUNC {
-		const size = size_of(if d_kind.at(decl) == D_TRAIT -> type_of(TK_STRUCT, decl, stand_ins(decl)) else -> declared_type(decl, stand_ins(decl)))
+		var _ = size_of(if d_kind.at(decl) == D_TRAIT -> type_of(TK_STRUCT, decl, stand_ins(decl)) else -> declared_type(decl, stand_ins(decl)))
 		return
 	}
 	const owner = switch {
@@ -404,7 +404,7 @@ func check_names = (int decl) {
 	const queued = queue.length
 	const inst = inst_of(decl, owner, stand_ins(decl))
 	if fi_queued.at(inst) == 0 && value_of(d_tok.at(decl)) >= 0 {
-		const body = check_body(inst)
+		var _ = check_body(inst)
 	}
 	// (What that uses isn't what the program does.)
 	while queue.length > queued {
@@ -531,6 +531,7 @@ func compile = (string path) {
 	if uses_runtime() {
 		bind_foreign(rt_main_done)
 	}
+	give_warnings()
 	const start = push_inst(0, 0, G_START)
 	write_start(start, main_, init, in_order, g_inst)
 	const checked = now()

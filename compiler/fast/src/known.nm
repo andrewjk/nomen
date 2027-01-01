@@ -213,7 +213,7 @@ pub func read_rule_of_self = (int tok, int type_, out int) {
 	keeps_locals = false
 	rule_object = -1
 	const had = start_scope()
-	const itself = add_local(K_self, type_, K_const, 0)
+	var _ = add_local(K_self, type_, K_const, 0)
 	const read = read_condition(tok)
 	forget(had)
 	scope_hidden = was_hidden
@@ -252,7 +252,7 @@ func name_params = (int inst, out int) {
 	const from = fi_params.at(inst)
 	var i = 0
 	while i < fi_count.at(inst); i += 1 {
-		const made = add_local(p_name.at(from + i), p_type.at(from + i), K_const, 0)
+		var _ = add_local(p_name.at(from + i), p_type.at(from + i), K_const, 0)
 	}
 	return had
 }
@@ -331,7 +331,7 @@ func rule_of_global = (int decl, out int) {
 			scope_hidden = l_name.length
 			keeps_locals = false
 			const had = start_scope()
-			const itself = add_local(d_name.at(decl), g_type.at(decl), K_const, 0)
+			var _ = add_local(d_name.at(decl), g_type.at(decl), K_const, 0)
 			const was_cx = cx
 			cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
 			read = read_condition(rule)
@@ -376,7 +376,7 @@ func read_out = (int inst) {
 	const had = name_params(inst)
 	const result_ = result_value(fi_result.at(inst))
 	if result_ != TY_VOID {
-		const made = add_local(K_out, result_, K_const, 0)
+		var _ = add_local(K_out, result_, K_const, 0)
 	}
 	const was_cx = cx
 	const was_p = p
@@ -536,7 +536,7 @@ pub func clear_known = () {
 	env_sum.cut(0)
 	env_place.cut(0)
 	env_from = 0
-	const none = push_place(0, 0, 0)
+	var _ = push_place(0, 0, 0)
 	va_version.push(0)
 	va_sum.push(0)
 	va_next.push(0)
@@ -591,7 +591,7 @@ pub func place_of_global = (int decl, out int) {
 		const was_p = p
 		cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
 		p = at
-		const type_ = parse_type()
+		var _ = parse_type()
 		set_dims(made, dims_before(p), cx)
 		cx = was_cx
 		p = was_p
@@ -665,7 +665,7 @@ pub func part_place = (int parent, int name, int type_, out int) {
 			const was_p = p
 			cx = type_context(owner)
 			p = fd_type.at(f_decl.at(field))
-			const inner = parse_type()
+			var _ = parse_type()
 			set_dims(made, dims_before(p), cx)
 			cx = was_cx
 			p = was_p

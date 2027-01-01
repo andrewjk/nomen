@@ -44,7 +44,6 @@ func simple_fault = (int from, int end, int type_, out string) {
 			return "a width has to follow"
 		}
 	}
-	const digits = i
 	var width = 0
 	while i < end && is_digit_byte(byte_at(i)); i += 1 {
 		width = (width * 10 + byte_at(i) - 48) & 0xFFFFFF

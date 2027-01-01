@@ -65,6 +65,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 			// (Tasks share an Atomic, so what has one as a part needn't be there to change.)
 			if ty_kind.at(fi_result.at(inst)) != TK_PTR && !(n_kind.at(object) == N_FIELD && is_shared(n_type.at(object))) {
 				check_can_change(object)
+				mark_change(object, false, n_kind.at(object) == N_NAME && p_fields.at(fi_params.at(inst)) != 0 && value_of(p_fields.at(fi_params.at(inst))) == p_fields.at(fi_params.at(inst)) + 1)
 			}
 		}
 		at = 1
@@ -143,6 +144,7 @@ func bind_args = (int n, int inst, int object, int first, bool is_checked) {
 		if p_how.at(from + place) == BY_REF && n_c.at(arg) == BY_REF && value >= 0 {
 			check_same_place(value, type_, fi_decl.at(inst), p_name.at(from + place))
 			check_can_change(value)
+			mark_change(value, false, false)
 			check_not_part(value)
 			if !is_trusted() && (n_kind.at(value) == N_INT || n_kind.at(value) == N_FLOAT || n_kind.at(value) == N_BOOL || n_kind.at(value) == N_STR) {
 				error_node(n_a.at(arg), "This is a const: it can't be changed, so it can't be given with 'ref'")
@@ -391,7 +393,7 @@ func choose = (int decl, int owner, int list, int first, bool has_object, out in
 var types_after = -1
 
 /** The types that are given to a function's `type T` parameters, which come after those in its `<…>`. **/
-func take_types = (int n, int decl, int first, out int) {
+func take_types = (int decl, int first, out int) {
 	var i = d_tok.at(decl) + 1
 	const end = value_of(d_tok.at(decl))
 	const base = fill_stack.length
@@ -540,7 +542,7 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 		note_access(n_tok.at(n), cx_file.at(cx), decl)
 	}
 	if (d_flags.at(decl) & DF_TYPES) != 0 {
-		const taken = take_types(n, decl, from)
+		const taken = take_types(decl, from)
 		first = types_after
 		if taken == 0 {
 			return n
@@ -592,11 +594,12 @@ func call_decl = (int n, int decl, int owner, int types, int object, int from, o
 func finish_call = (int n, int inst, int owner, int decl, int object, int first, bool is_checked, out int) {
 	if owner != 0 && is_trait(owner) && object >= 0 {
 		bind_args(n, inst, object, first, is_checked)
+		keep_call(n, inst)
 		check_open(n_tok.at(n), ty_a.at(owner), decl)
 		n_x.set(n, C_TRAIT)
 		n_a.set(n, method_slot(ty_a.at(owner), decl))
 		n_d.set(n, inst)
-		const nothing = set_type(n, if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst))
+		var _ = set_type(n, if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst))
 		return n
 	}
 	if fi_queued.at(inst) == 0 {
@@ -606,10 +609,11 @@ func finish_call = (int n, int inst, int owner, int decl, int object, int first,
 		note_asked(inst, n_tok.at(n))
 	}
 	bind_args(n, inst, object, first, is_checked)
+	keep_call(n, inst)
 	need(inst)
 	n_x.set(n, C_FUNC)
 	n_d.set(n, inst)
-	const nothing = set_type(n, if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst))
+	var _ = set_type(n, if full_at(fi_full, inst) != 0 -> fi_full.at(inst) else -> fi_result.at(inst))
 	return n
 }
 
@@ -705,7 +709,6 @@ var fill_stack = Vec()
 
 /** Placeholders for `count` type parameters. **/
 func pattern_list = (int count, out int) {
-	const start = fill_stack.length
 	var i = 0
 	while i < count; i += 1 {
 		fill_stack.push(type_of(TK_PARAM, i, 0))
@@ -896,7 +899,7 @@ func infer_make = (int n, int decl, int first, out int) {
 		if init != 0 {
 			const inst = inst_of(init, pattern, 0)
 			const last = fi_count.at(inst) - 1
-			var place = fi_params.at(inst) + (if at + 1 > last -> last else -> at + 1)
+			const place = fi_params.at(inst) + (if at + 1 > last -> last else -> at + 1)
 			want = p_type.at(place)
 			if p_how.at(place) == BY_REST {
 				want = arg_of(want, 0)
@@ -1090,6 +1093,7 @@ func call_value = (int n, int callee, int first, out int) {
 			}
 			if how == BY_REF && n_c.at(arg) == BY_REF {
 				check_can_change(value)
+				mark_change(value, false, false)
 				check_not_part(value)
 			}
 			if (n_kind.at(value) == N_NAME || n_kind.at(value) == N_FIELD) && n_type.at(value) != 0 {
@@ -1219,6 +1223,7 @@ func check_spawn = (int n, int decl, int type_, int first, out int) {
 	if n_x.at(inner) == C_FUNC && (d_flags.at(fi_decl.at(n_d.at(inner))) & DF_FOREIGN) != 0 {
 		error_tok(n_tok.at(n), "A foreign function can't be called by a task: call it in a function of your own")
 	}
+	note_task(n, inner)
 	n_x.set(n, C_SPAWN)
 	n_d.set(n, if d_name.at(decl) == K_Coroutine -> 1 else -> 0)
 	n_b.set(n, args.length)
@@ -1305,6 +1310,9 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 			return n
 		}
 		return call_decl(n, decl, method_owner(type_), list, -1, first)
+	}
+	if name == K_copy && first < 0 {
+		note_copy()
 	}
 	if name == K_copy && first < 0 && is_nullable(n_type.at(object)) {
 		// (Null is copied too.)

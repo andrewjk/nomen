@@ -67,6 +67,8 @@ Time against the current compiler's C through `clang -O2` (best of 3; more than 
   tasks aren't looked for.)
 - 726 programs written to break it (`dev/unsafe.sh`): it rejects 724. Of the other two, one keeps what it
   reads, and one is two tasks changing one global.
+- Warnings: 8,409 over those programs match the current compiler's. Following 7,235 of the suggestions (in 2,982
+  programs) leaves every program compiling, and those that lose a `.copy()` print the same.
 - 161 small programs that once went wrong (`dev/right.sh`): all print what they should.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
@@ -97,4 +99,6 @@ In `dev/`:
   `compiler/tools/dev/test_programs.mjs` makes the programs. `worse.sh` lists what broke since `suite.keep`.
 - `bench.sh try`, `speed.sh`: output and speed of the programs in `bench/`
 - `unsafe.sh`: the unsafe programs. `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
+- `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see
+  that it still compiles
 - `unproven.sh`: what it can't prove in programs that have to compile

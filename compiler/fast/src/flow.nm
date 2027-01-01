@@ -511,7 +511,7 @@ func add_edge = (int from, int field, int to, int is_loop) {
 func keep_lenders = (int base, string to) {
 	while lender.length > base {
 		const from = lender.pop()
-		const field = lender_field.pop()
+		var _ = lender_field.pop()
 		if is_weak_mark(from) {
 			report(borrow_tok, "\{to} would keep a borrow of what a WeakHandle gave, which can be gone before it")
 		}
@@ -2551,7 +2551,7 @@ func global_of = (int n, out int) {
 	return if n_kind.at(i) == N_NAME && n_x.at(i) == R_GLOBAL -> n_d.at(i) else -> 0
 }
 
-func check_global_apart = (int n, int inst, int at) {
+func check_global_apart = (int n, int at) {
 	const first = n_b.at(n)
 	const global = global_of(args.at(first + at))
 	if global == 0 {
@@ -2576,7 +2576,7 @@ func check_apart = (int n, int inst, int at, int effects) {
 	// (A function of the library that reads what it is called on as an argument too, like `x.add(x)`, is made for it.)
 	const is_made_for = inst != 0 && at == 0 && (d_flags.at(fi_decl.at(inst)) & DF_LIBRARY) != 0 && p_name.at(fi_params.at(inst)) == K_self
 	if inst != 0 && root < 0 && !is_made_for {
-		check_global_apart(n, inst, at)
+		check_global_apart(n, at)
 	}
 	if root < 0 || inst == 0 || l_word.at(root) == K_ref || leaves_places(inst) {
 		return
@@ -2838,10 +2838,16 @@ func walk_match = (int n) {
 	join_paths(count)
 }
 
+const CONST_TEST = 1 << 40
+
 /** What a condition says of one bool variable: that * 2, + 1 if it has to be true. -1 if it is anything else. **/
 func bool_test = (int n, out int) {
 	const kind = n_kind.at(n)
 	if kind == N_NAME {
+		if n_x.at(n) == R_CONST && n_type.at(n) == TY_BOOL {
+			// (Known: of one that is true and one that isn't, the first is always taken.)
+			return CONST_TEST + (if n_v.at(n) != 0 -> 1 else -> 0)
+		}
 		return if n_x.at(n) == R_LOCAL && n_type.at(n) == TY_BOOL -> n_d.at(n) * 2 + 1 else -> -1
 	}
 	if kind == N_IN || kind == N_NOT {
@@ -2956,7 +2962,7 @@ func walk_return = (int n) {
 			check_shown(n)
 			while lender.length > base {
 				const local = lender.pop()
-				const field = lender_field.pop()
+				var _ = lender_field.pop()
 				if is_weak_mark(local) {
 					report(n_tok.at(n), "This would return a borrow of what a WeakHandle gave, which can be gone after it: return a copy")
 				}

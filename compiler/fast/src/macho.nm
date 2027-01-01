@@ -347,7 +347,7 @@ pub func write_program = (string path, int entry) {
 	file.push_block(link.address(), link.length)
 	// Which program this is: a hash of its code.
 	const hash = Memory.block(32)
-	const done = CC_SHA256(code.address(), code_size, hash)
+	var _ = CC_SHA256(code.address(), code_size, hash)
 	i = 0
 	while i < 16; i += 1 {
 		file.set(uuid_at + i, Memory.load8(hash, i))
@@ -386,13 +386,13 @@ pub func write_program = (string path, int entry) {
 	while i < pages; i += 1 {
 		const from = i * 4096
 		const size = if from + 4096 > sign_from -> sign_from - from else -> 4096
-		const made = CC_SHA256(file.address() + from as uint64, size, hash)
+		var _ = CC_SHA256(file.address() + from as uint64, size, hash)
 		file.push_block(hash, 32)
 	}
 	file.zeros(sign_from + sign_size - file.length)
 
 	// (A new file: the system remembers the signature of one it has run.)
-	const gone = unlink(path)
+	var _ = unlink(path)
 	const fd = creat(path, 493)
 	if fd < 0 {
 		error_plain("Can't write \{path}")
@@ -407,7 +407,7 @@ pub func write_program = (string path, int entry) {
 		}
 		at += wrote
 	}
-	const closed = close(fd as int)
+	var _ = close(fd as int)
 }
 
 func shown_name = (int inst, out string) {

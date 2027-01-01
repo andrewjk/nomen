@@ -125,7 +125,7 @@ func note_changer = (int inst, int which) {
 	}
 }
 
-func note_users = (ref Vec from, ref Vec to) {
+func note_users = (Vec from, Vec to) {
 	const count = fi_decl.length
 	users_first.fill_to(count)
 	changer_for.fill_to(count)
@@ -166,7 +166,7 @@ pub func answer_asked = (ref Vec from, ref Vec to) {
 	if as_inst.length == 0 {
 		return
 	}
-	note_users(ref from, ref to)
+	note_users(from, to)
 	is_taken.fill_to(fi_decl.length)
 	var use = 0
 	while use < use_what.length; use += 1 {
@@ -184,7 +184,7 @@ pub func answer_asked = (ref Vec from, ref Vec to) {
 		}
 		const global = as_global.at(at)
 		const field = as_field.at(at)
-		const by_closure = find_changers(global, field, at + 1, ref from)
+		const by_closure = find_changers(global, field, at + 1, from)
 		// (Others may ask about the same.)
 		var i = at
 		while i < as_inst.length; i += 1 {
@@ -202,7 +202,7 @@ pub func answer_asked = (ref Vec from, ref Vec to) {
 }
 
 /** Find all functions that change a part of a global, or call what does. Gives whether a closure can be one. **/
-func find_changers = (int global, int field, int which, ref Vec from, out bool) {
+func find_changers = (int global, int field, int which, Vec from, out bool) {
 	changers.cut(0)
 	var by_closure = false
 	var i = 0

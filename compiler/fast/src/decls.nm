@@ -195,8 +195,8 @@ pub func init_decls = () {
 	d_next.push(0)
 	d_traits.push(0)
 	d_trait_count.push(0)
-	const root = add_ns(-1, 0, "")
-	const system = add_ns(-1, K_System, library_folder + "/System")
+	var _ = add_ns(-1, 0, "")
+	var _ = add_ns(-1, K_System, library_folder + "/System")
 	fd_name.push(0)
 	fd_type.push(-1)
 	fd_value.push(-1)
@@ -253,7 +253,7 @@ func starts_beside = (int i, out bool) {
 		return false
 	}
 	const name = value_of(i)
-	return name == K_var || name == K_const || name == K_pub || name == K_internal || name == K_readonly || (name == K_func && kind_of(i + 1) == T_NAME) || (name == K_mv && kind_of(i + 1) == T_NAME && kind_of(i + 2) == T_NAME)
+	return name == K_var || name == K_const || name == K_pub || name == K_internal || name == K_readonly || (name == K_func && kind_of(i + 1) == T_NAME) || (name == K_mv && kind_of(i + 1) == T_NAME && (kind_of(i + 2) == T_NAME || kind_of(i + 2) == T_SET || kind_of(i + 2) == T_LT))
 }
 
 /** `<T, U: Trait>` at `i`: note its names on `decl`. Gives the token after it. **/
@@ -320,7 +320,7 @@ func scan_type_params = (int open_, int decl) {
 
 func scan_func = (int at, int scope, int file, int flags, int parent, out int) {
 	var i = at
-	var name = value_of(i)
+	const name = value_of(i)
 	if kind_of(i) != T_NAME && kind_of(i) != T_HASH {
 		error_tok(i, "Expected a function's name")
 		return skip_to_decl(i + 1)
@@ -367,7 +367,7 @@ func expression_end = (int at, out int) {
 	const was_quiet = is_quiet
 	is_quiet = true
 	p = at
-	const made = parse_expression()
+	var _ = parse_expression()
 	const end = p
 	is_quiet = was_quiet
 	p = was_p
@@ -792,7 +792,7 @@ func scan_file = (int from, int to, int scope, int file, bool is_one = false, ou
 		if kind == T_HASH && (value_of(i) == K_if || value_of(i) == K_switch) {
 			const body = chosen_part(i)
 			if body >= 0 {
-				const end = scan_file(body + 1, value_of(body), scope, file)
+				var _ = scan_file(body + 1, value_of(body), scope, file)
 			}
 			i = after_choice(i)
 			continue
@@ -942,7 +942,6 @@ func has_main = (int from, out bool) {
 
 func load_file = (string path, int ns, bool is_entry) {
 	const had = toks.length
-	const text_had = text.length
 	const file = file_ns.length
 	const first = add_file(path)
 	if ns == NS_ROOT && !is_entry && has_main(first) {
@@ -950,14 +949,14 @@ func load_file = (string path, int ns, bool is_entry) {
 		toks.cut(had)
 		tok_pos.cut(had)
 		file_starts.cut(file)
-		const gone = file_paths.pop()
+		var _ = file_paths.pop()
 		return
 	}
 	file_ns.push(ns)
 	file_first.push(first)
 	file_imports.push(imports.length)
 	file_import_count.push(0)
-	const end = scan_file(first, toks.length, ns, file)
+	var _ = scan_file(first, toks.length, ns, file)
 }
 
 func load_folder = (int ns, string entry) {

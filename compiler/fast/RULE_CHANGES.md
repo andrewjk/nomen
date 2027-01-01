@@ -135,7 +135,6 @@ changed back on its own; the ones that need a decision come first.
 - An `out view` may come from a plain parameter. The result then borrows from that argument.
 - A nullable string or array read from something that then changes is a copy, not an error.
 - Text given to a task is copied, so it doesn't have to outlive the `async` block.
-- Warnings aren't given (unused variables, `var` that never changes, redundant types).
 
 ## Different
 
@@ -148,10 +147,25 @@ changed back on its own; the ones that need a decision come first.
 - A global that nothing uses isn't evaluated if its value only makes something of the library (`List<int>()`).
 - Memory that globals have isn't freed at exit. A `#destroy` of the program's own is run, from the top global down.
 
+### Warnings
+
+All 16 kinds are given, with the same words and codes. They go by the variable rather than its name, and are read from the
+source, so:
+
+- A name that is used or changed in another function, or in another block, no longer hides one that isn't.
+- Fields of a struct declared inside a function aren't reported as unused variables.
+- Functions inside a function that are never called are reported, as are types that say nothing new for a `Map`, an `Arena`,
+  `0xFF`, `-7` and every other constructor whose type is written out.
+- The names of `[a, b]` are each pointed at, and aren't told to be `const`.
+- `b = a swap c` counts as a change to `a`, and a change through a `ref`, a `Box` or a `case` name counts for what it is in.
+- A `ref self` that a trait asks for, and a number of turns (`for i of 0..n`) that isn't used, are left alone.
+- A parameter that is `ref` and not used at all is "never used" rather than "only read".
+- A function that gives back a `string` from a list isn't told to lend it.
+
 ## Not there yet
 
 - C code in a program, and anything but macOS on arm64. The C and JavaScript targets stay with the current
   compiler.
-- Debug information, the audit build, and warnings.
+- Debug information, and the audit build.
 - `#handle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
 - Two tasks changing one global at once isn't an error. The current compiler accepts it too.

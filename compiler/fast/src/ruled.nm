@@ -96,7 +96,7 @@ pub func rule_named = (int type_, out int) {
 		const was_p = p
 		cx = add_context(d_file.at(decl), 0, 0, 0, 0, 0)
 		p = d_tok.at(decl)
-		const nothing = parse_type()
+		var _ = parse_type()
 		var read = read_rule_of_self(p + 1, ty_b.at(type_))
 		cx = was_cx
 		p = was_p
@@ -485,7 +485,7 @@ pub func put_named_rule = (int type_, int value, int at, ref Vec opened) {
 	}
 	const was_p = p
 	p = d_tok.at(ty_a.at(type_))
-	const nothing = parse_type()
+	var _ = parse_type()
 	const rule = p + 1
 	p = was_p
 	put_token(T_ANDS, 0, at)

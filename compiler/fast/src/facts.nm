@@ -81,12 +81,12 @@ pub func clear_facts = () {
 	un_was.cut(0)
 	is_impossible = false
 	is_always = false
-	const none = fixed_sum(0)
+	var _ = fixed_sum(0)
 	in_fact.push(0)
 	in_next.push(0)
 	al_sum.push(0)
 	al_next.push(0)
-	const nothing = unknown(LEAST, MOST)
+	var _ = unknown(LEAST, MOST)
 }
 
 // ---- Sums

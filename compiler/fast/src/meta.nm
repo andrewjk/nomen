@@ -367,7 +367,6 @@ func put_splice = (int from, int end) {
 
 /** Copy the tokens from `from` up to `to`, with the binding's parts put in. **/
 func copy_tokens = (int from, int to) {
-	var i = from
 	var opened = Vec()
 	copy_with(from, to, ref opened)
 }
@@ -583,7 +582,7 @@ func literal_text = (int n, out string) {
 	return string_text(n_tok.at(n))
 }
 
-func add_fields = (int type_, int tok) {
+func add_fields = (int type_) {
 	const inner = not_null(type_)
 	if ty_kind.at(inner) == TK_RULED {
 		lay_out(inner)
@@ -625,7 +624,7 @@ func add_cases = (int type_, int tok) {
 func read_items = (int at, out int) {
 	const was_p = p
 	b_name = value_of(at + 1)
-	var i = at + 3
+	const i = at + 3
 	var body = i
 	while kind_of(body) != T_LBRACE && kind_of(body) != T_EOF {
 		body = skip_one(body)
@@ -647,7 +646,7 @@ func read_items = (int at, out int) {
 			const which = name_text(value_of(p + 2)).copy()
 			switch {
 				case which == "fields" {
-					add_fields(type_, i)
+					add_fields(type_)
 				}
 				case which == "cases" {
 					add_cases(type_, i)
@@ -844,7 +843,7 @@ pub func finish_all_loops = () {
 			copy_tokens(body + 1, value_of(body))
 			toks.push(T_EOF)
 			tok_pos.push(tok_pos.at(tok))
-			const end = scan_file(start, toks.length - 1, scope, file)
+			var _ = scan_file(start, toks.length - 1, scope, file)
 		}
 		items.cut(base)
 	}
@@ -937,7 +936,7 @@ func parse_meta = (out int) {
 				}
 				case "field_count" {
 					const base = items.length
-					add_fields(type_, at)
+					add_fields(type_)
 					const count = (items.length - base) / 3
 					items.cut(base)
 					return known_int(at, count)

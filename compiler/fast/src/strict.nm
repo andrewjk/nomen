@@ -134,7 +134,7 @@ func is_made = (int decl, out bool) {
 pub func check_type_decl = (int decl) {
 	const type_ = declared_type(decl, 0)
 	cx = type_context(type_)
-	const size = size_of(type_)
+	var _ = size_of(type_)
 	const is_struct = d_kind.at(decl) == D_STRUCT
 	const says_mv = (d_flags.at(decl) & DF_MV) != 0
 	if is_struct {
@@ -197,7 +197,7 @@ func check_field_defaults = (int type_) {
 		const at = ty_first.at(type_) + i
 		const value = if f_decl.at(at) > 0 -> fd_value.at(f_decl.at(at)) else -> -1
 		if value >= 0 {
-			const made = check_as(default_node(value, type_context(type_), field_type(at)), field_type(at))
+			var _ = check_as(default_node(value, type_context(type_), field_type(at)), field_type(at))
 		}
 	}
 }

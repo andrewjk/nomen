@@ -5,9 +5,9 @@ import System
 
 /** Instructions of functions, seven numbers for each, and what goes with them. **/
 pub mv struct Pool {
-	pub mv Vec ins = Vec()
-	pub mv Vec rest = Vec()
-	pub mv Vec head = Vec()
+	pub mv ins = Vec()
+	pub mv rest = Vec()
+	pub mv head = Vec()
 }
 
 /** Functions that wait for the ones they call, the last first. **/
@@ -391,7 +391,7 @@ func join_self = (int inst) {
 	if has_spots {
 		const h = pending.head.length
 		save_code(ref pending, inst)
-		const same = weave(h)
+		var _ = weave(h)
 	}
 }
 

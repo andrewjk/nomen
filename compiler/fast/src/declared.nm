@@ -272,7 +272,7 @@ pub func check_param_defaults = (int inst) {
 			error_tok(d_tok.at(fi_decl.at(inst)), "'\{name_text(p_name.at(at))}' is a \{type_text(p_type.at(at))}, which is copied: leave out the 'mv'")
 		}
 		if p_value.at(at) >= 0 && p_type.at(at) > 0 {
-			const made = check_as(default_node(p_value.at(at), fi_cx.at(inst), p_type.at(at)), p_type.at(at))
+			var _ = check_as(default_node(p_value.at(at), fi_cx.at(inst), p_type.at(at)), p_type.at(at))
 		}
 	}
 }

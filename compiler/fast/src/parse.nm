@@ -750,6 +750,7 @@ func parse_lambda = (out int) {
 			if !(at_kind(T_NAME) && (kind_of(p + 1) == T_COMMA || p + 1 == end)) {
 				type_ = parse_type()
 			}
+			note_lambda_param(p, how)
 			const param = node(N_PARAM, param_at, parse_name(), 0, type_)
 			n_x.set(param, how)
 			if last < 0 {
@@ -773,6 +774,7 @@ func parse_lambda = (out int) {
 		body = parse_block()
 	}
 	lambda_depth -= 1
+	note_lambda(at, p)
 	const made = node(N_LAMBDA, at, first, body, result)
 	n_x.set(made, mode)
 	return made
@@ -1045,10 +1047,12 @@ func parse_declaration = (out int) {
 					how = 1
 					p += 1
 				}
+				n_tok.set(name, p)
 				n_b.set(name, n_a.at(name))
 				n_a.set(name, parse_name())
 			}
 			n_x.set(name, how)
+			note_part(n_tok.at(name))
 			if last < 0 {
 				first = name
 			} else {
@@ -1100,6 +1104,7 @@ func parse_declaration = (out int) {
 		value = node(N_ZEROS, size_at, parse_expression(), 0, 0)
 		p = was_p
 	}
+	note_declared(name_at_, at, word, value >= 0)
 	const made = node(N_DECL, name_at_, value, name, type_)
 	n_v.set(made, rule)
 	n_x.set(made, word)
@@ -1120,6 +1125,7 @@ func parse_for = (out int) {
 		p += 1
 		var last = -1
 		while p < end {
+			note_part(p)
 			const name = node(N_PARAM, p, parse_name(), 0, 0)
 			if last < 0 {
 				first = name
@@ -1133,6 +1139,7 @@ func parse_for = (out int) {
 		}
 		p = end + 1
 	} else {
+		note_part(p)
 		first = node(N_PARAM, p, parse_name(), 0, 0)
 	}
 	if at_word(K_of) {
@@ -1144,6 +1151,9 @@ func parse_for = (out int) {
 		note_in_memory(value_of(p))
 	}
 	const list = parse_expression()
+	if n_kind.at(list) == N_RANGE && first >= 0 {
+		note_loop_name(n_tok.at(first))
+	}
 	const made = node(N_FOR, at, first, list, 0)
 	var step = -1
 	if at_kind(T_SEMI) {
@@ -1192,7 +1202,7 @@ func parse_statement = (out int) {
 			while kind_of(end) != T_RBRACE && kind_of(end) != T_EOF {
 				end = skip_one(end)
 			}
-			const file = local_scope(block_start, end, cx_file.at(cx))
+			var _ = local_scope(block_start, end, cx_file.at(cx))
 			after = after_local(p)
 		}
 		enter_local(p)
@@ -1316,6 +1326,7 @@ func parse_with = (out int) {
 		n_next.set(hold, last)
 		p = after
 	}
+	note_with(p, lock)
 	n_next.set(last, parse_block())
 	return node(N_BLOCK, at, hold, 0, 0)
 }

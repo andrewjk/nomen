@@ -90,6 +90,9 @@ pub const LF_FIXED = 1024
 pub const LF_SIZED = 8192
 /** A function that has something of its own with it: there is only one of it, which is moved. **/
 pub const LF_CLOSURE = 16384
+/** The token of its name, and for a `ref` the variable that it is a part of + 1: for warnings. **/
+pub var l_at = Vec()
+pub var l_from = Vec()
 /** What the name meant before, for when its scope ends. **/
 var l_before = Vec()
 /** Its value, if it keeps one that is known. **/
@@ -150,6 +153,8 @@ func cut_locals = (int count) {
 	l_count.cut(count)
 	l_rule.cut(count)
 	l_full.cut(count)
+	l_at.cut(count)
+	l_from.cut(count)
 	cut_local_rules(count)
 }
 
@@ -178,6 +183,8 @@ pub func add_local = (int name, int type_, int word, int flags, out int) {
 	l_known.push(0)
 	l_value.push(0)
 	l_count.push(0)
+	l_at.push(0)
+	l_from.push(0)
 	l_rule.push(0)
 	l_full.push(if ruled(type_) != 0 -> type_ else -> 0)
 	if name != K_underscore && name != 0 {
@@ -215,8 +222,6 @@ func wrap = (int n, int how, int type_, out int) {
 	n_type.set(made, type_)
 	return made
 }
-
-func bits_of = (int type_, out int) => if type_ == TY_BOOL -> 1 else -> size_of(type_) * 8
 
 /** Whether every value of one number type is one of another. **/
 func fits_type = (int from, int to, out bool) {
@@ -689,6 +694,16 @@ func check_decl = (int n) {
 	check_not_here(n_tok.at(n), n_b.at(n))
 	const local = add_local(n_b.at(n), if ruled(declared_full) != 0 -> declared_full else -> type_, word, if word == K_view && !says_var(n_tok.at(n)) -> LF_CONST else -> 0)
 	n_d.set(n, local)
+	l_at.set(local, n_tok.at(n))
+	// (A Box that is taken from something is the one that is there.)
+	if (word == K_ref || is_box(type_)) && n_a.at(n) >= 0 {
+		l_from.set(local, root_local(n_a.at(n)) + 1)
+	} else {
+		// (A `const` would show what is there rather than have its own.)
+		if !is_trusted() && word == K_var && n_a.at(n) >= 0 && !is_new(n_a.at(n)) && n_kind.at(n_a.at(n)) != N_STR && owns(type_) {
+			note_copied(n_tok.at(n), root_local(n_a.at(n)))
+		}
+	}
 	note_sized(local, n_tok.at(n), declared != 0, n_a.at(n))
 	if is_whole_ {
 		l_flags.set(local, l_flags.at(local) | LF_WHOLE)
@@ -896,6 +911,7 @@ func check_loop = (int n, int value, int type_, int word) {
 		}
 		case _ {
 			check_can_change(value)
+			mark_change(value, false, false)
 		}
 	}
 }
@@ -928,7 +944,7 @@ func check_for_items = (int n, int type_, int word) {
 	if slot != 0 {
 		n_v.set(n, OVER_SLOTS)
 		const at = add_local(0, TY_INT, K_var, 0)
-		const seen = add_local(0, TY_INT, K_var, 0)
+		var _ = add_local(0, TY_INT, K_var, 0)
 		const step = check(method_call(tok, local_node(tok, holder), name_of("next_slot"), node(N_ARG, tok, local_node(tok, at), 0, 0)), 0)
 		n_next.set(n_b.at(n), step)
 		const end = check(node(N_FIELD, tok, local_node(tok, holder), K_length, 0), 0)
@@ -1292,14 +1308,13 @@ func check_pattern = (int n, int type_) {
 					check_inner_pattern(n_b.at(i), field_type(field))
 				} else {
 					n_d.set(i, add_local(n_a.at(i), field_type(field), K_const, if match_is_fixed -> LF_CONST else -> 0))
+					l_from.set(n_d.at(i), match_root)
 				}
 			}
 		}
 		case _ {}
 	}
 }
-
-func is_constant = (int decl, out bool) => decl != 0 && d_kind.at(decl) == D_GLOBAL
 
 /** Inside another pattern, a bare name is a new variable. **/
 func check_inner_pattern = (int n, int type_) {
@@ -1309,6 +1324,7 @@ func check_inner_pattern = (int n, int type_) {
 			n_x.set(n, 1)
 			n_type.set(n, bare(type_))
 			n_d.set(n, add_local(n_a.at(value), type_, K_const, if match_is_fixed && !(is_scalar(bare(type_)) && !owns(bare(type_))) -> LF_CONST else -> 0))
+			l_from.set(n_d.at(n), match_root)
 			return
 		}
 	}
@@ -1326,6 +1342,8 @@ func is_lent_element = (int n, out bool) {
 
 /** Whether what is matched can't be changed: then its parts can't be either. **/
 var match_is_fixed = false
+/** The variable that what is matched is in, + 1. **/
+var match_root = 0
 
 /** Whether a value is, or is in, a `const` or a parameter that is only lent. **/
 func is_fixed_place = (int n, out bool) {
@@ -1354,6 +1372,7 @@ func check_match = (int n, int want, bool is_value) {
 	n_a.set(n, subject)
 	const type_ = n_type.at(subject)
 	// (An element is matched as a copy.)
+	const root = root_local(subject) + 1
 	const is_lent = is_fixed_place(subject) || !is_trusted() && is_lent_element(subject)
 	var made = want
 	var i = n_b.at(n)
@@ -1361,12 +1380,13 @@ func check_match = (int n, int want, bool is_value) {
 		const had = in_scope.length
 		const locals = l_name.length
 		var pattern = n_a.at(i)
-		var count = 0
+		const count = 0
 		while pattern >= 0; pattern = n_next.at(pattern) {
 			if count == 1 {
 				end_scope(had)
 			}
 			match_is_fixed = is_lent
+			match_root = root
 			check_pattern(pattern, type_)
 			match_is_fixed = false
 		}
@@ -1728,6 +1748,9 @@ pub func check = (int n, int wanted, out int) {
 					return set_type(n, TY_NEVER)
 				}
 				check_not_copied(value, false)
+				if depth == 0 {
+					note_return(value)
+				}
 				if depth == 0 && !infers_return && !is_trusted() && now_checked > 0 && fi_lends.at(now_checked) != 0 && is_new(value) && owns(n_type.at(value)) && !is_nullable(returns) {
 					error_node(value, "This is a new value, and 'ref out' gives one that something else keeps: declare the result with 'out'")
 				}
@@ -1987,7 +2010,7 @@ func check_type_fact = (int n, int name, out bool) {
 			return false
 		}
 	}
-	const made = make_bool(n, value)
+	var _ = make_bool(n, value)
 	return true
 }
 
@@ -2661,7 +2684,6 @@ func check_tuple = (int n, int type_, out int) {
 	lay_out(type_)
 	var field = ty_first.at(type_)
 	const end = field + ty_count.at(type_)
-	const from = args.length
 	var i = n_a.at(n)
 	// (Its parts can hold calls, with arguments of their own.)
 	while i >= 0; i = n_next.at(i) {
@@ -2793,6 +2815,7 @@ func check_settable = (int n) {
 	}
 	is_assigned = true
 	check_can_change(n)
+	mark_change(n, true, false)
 	is_assigned = false
 }
 
@@ -2994,6 +3017,9 @@ func check_binary = (int n, int want, out int) {
 	}
 	if a == 0 || b == 0 {
 		return set_type(n, if compares -> TY_BOOL else -> 0)
+	}
+	if n_kind.at(left) == N_BOOL && n_kind.at(right) == N_BOOL && (op == T_EQ || op == T_NE) {
+		return make_bool(n, (n_v.at(left) == n_v.at(right)) == (op == T_EQ))
 	}
 	if is_box(a) && b != TY_NULL {
 		left = coerce(left, arg_of(a, 0))
@@ -3247,7 +3273,7 @@ func check_lambda = (int n, int wanted, out int) {
 		at += 2
 	}
 	returns = if n_c.at(n) != 0 -> n_c.at(n) else -> (if known -> lists.at(list + 1) else -> TY_NONE)
-	var lends = if known -> lists.at(list + 2) else -> n_x.at(n)
+	const lends = if known -> lists.at(list + 2) else -> n_x.at(n)
 	infers_return = returns == TY_NONE
 	if own_name != 0 && own_lambda == n && !infers_return {
 		func_stack.set(base, returns)
@@ -3331,7 +3357,7 @@ pub func check_body = (int inst, out int) {
 	var i = 0
 	while i < fi_count.at(inst) && !is_trusted(); i += 1 {
 		// (Whether each constraint is one that can be checked, also if nothing calls this.)
-		const read = rule_of_param(inst, i)
+		var _ = rule_of_param(inst, i)
 	}
 	i = 0
 	while i < fi_count.at(inst); i += 1 {
@@ -3344,6 +3370,11 @@ pub func check_body = (int inst, out int) {
 		}
 	}
 	in_init = d_name.at(decl) == K_init && d_parent.at(decl) != 0
+	note_param_toks(decl)
+	start_returns()
+	start_copies()
 	check_statement(body)
+	end_returns(inst)
+	look_at_copies(body)
 	return body
 }

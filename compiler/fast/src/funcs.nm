@@ -42,7 +42,7 @@ pub var p_fields = Vec()
 pub var queue = Vec()
 
 pub func init_funcs = () {
-	const zero = push_inst(0, 0, 0)
+	var _ = push_inst(0, 0, 0)
 }
 
 func push_inst = (int decl, int owner, int list, out int) {

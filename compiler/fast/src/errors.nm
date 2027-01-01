@@ -101,3 +101,17 @@ pub func position_text = (int tok, out string) {
 	while byte_at(line_end) != 10 && byte_at(line_end) != 0; line_end += 1 {}
 	return "\{file_paths.at_or_panic(file)}:\{line}:\{at - line_start + 1} | \{text_between(line_start, line_end)}"
 }
+
+/** Say what probably isn't what was meant. **/
+pub func say_warning = (int at, string code, string message) {
+	const file = file_of(at)
+	const from = file_starts.at(file)
+	var line_start = at
+	while line_start > from && byte_at(line_start - 1) != 10; line_start -= 1 {}
+	var line_end = at
+	while byte_at(line_end) != 10 && byte_at(line_end) != 0; line_end += 1 {}
+	Console.write_line("Warning: \{message}")
+	Console.write_line(" File: \{file_paths.at_or_panic(file)}:\{line_of(at)}:\{at - line_start + 1}")
+	Console.write_line("  | \{text_between(line_start, line_end)}")
+	Console.write_line(" See: https://nomenlang.dev/errors#\{code}")
+}

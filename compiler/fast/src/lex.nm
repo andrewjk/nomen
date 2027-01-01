@@ -345,7 +345,7 @@ pub func init_names = () {
 	name_hash.push(0)
 	consts.push(0)
 	for word of NAMES.split(" ") {
-		const id = name_of(word.to_string())
+		var _ = name_of(word.to_string())
 	}
 	if name_start.length != K_start + 1 {
 		panic("the names and their numbers differ")
@@ -728,7 +728,7 @@ func lex_symbol = (int c, int i, out int) {
 		}
 		case c == 125 {
 			if open.length > 0 && open.top() == OPEN_PART {
-				const part = open.pop()
+				var _ = open.pop()
 				return lex_string(i + 1, i, false)
 			}
 			close_bracket(T_RBRACE, i)
