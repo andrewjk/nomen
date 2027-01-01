@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // runtime.mts: compile the task runtime and library/runtime.c into one file that the fast compiler links programs
-// with. Usage: tsx runtime.mts <to> [--native] [--gui] [--audit] [--c] [--linux]. With --native it has the library's functions that are
-// written in C too, with --gui the controls, and with --audit it counts what is allocated, for it and for the program (src/audit_runtime.c).
+// with. Usage: tsx runtime.mts <to> [--native] [--gui] [--audit] [--c [--x64]] [--linux]. With --native it has the library's functions that are
+// written in C too, with --gui the controls, and with --audit it counts what is allocated, for it and for the program (audit.c).
 //
 // The file: "NRT1", then 32-bit numbers: the sizes of code, data, zeros, imports (count), exports (count),
 // places to fill in (count) and names (bytes); then the code, the data, the places (4 numbers each: where it is,
@@ -11,7 +11,6 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { FIBER_HEADER, POOL_HEADER, WEAK_HEADER } from "../../../src/build_c/build_spawn_node.ts";
 import read_elf from "./elf.mts";
 import controls from "./gui.mjs";
 import natives from "./native.mjs";
@@ -22,19 +21,19 @@ const with_audit = process.argv.includes("--audit");
 // For programs made through C (src/cwrite.nm): only an object for them to be linked with.
 const for_c = process.argv.includes("--c");
 const for_linux = process.argv.includes("--linux");
+// (Programs for x64 are always made through C.)
+const for_x64 = process.argv.includes("--x64");
 // (For Linux it takes something that has that system's headers.)
 const [cc, ...cc_flags] = for_linux
-	? (process.env.NOMEN_CC ?? "zig cc -target aarch64-linux-gnu.2.36 -fno-sanitize=all").split(" ")
-	: ["clang"];
+	? (process.env.NOMEN_CC ??
+			`zig cc -target ${for_x64 ? "x86_64" : "aarch64"}-linux-gnu.2.36 -fno-sanitize=all`
+		).split(" ")
+	: ["clang", "-arch", for_x64 ? "x86_64" : "arm64", "-mmacosx-version-min=13.0"];
 const here = path.dirname(new URL(import.meta.url).pathname);
-const base = (POOL_HEADER + FIBER_HEADER + WEAK_HEADER)
-	.replace(/^static (?!inline)/gm, "")
-	// (Structs have no word for their traits here.)
-	.replace(/^\s*void \*_vt;\n/gm, "");
 // (The programs here have no literals that are freed: the linker isn't there to say where those are.)
 const audit = with_audit
 	? `#define FAST_AUDIT 1
-${fs.readFileSync(path.join(here, "../../../src/audit_runtime.c"), "utf8").replaceAll("#define AUDIT_LIT_BOUNDS 1", "")}
+${fs.readFileSync(path.join(here, "audit.c"), "utf8").replaceAll("#define AUDIT_LIT_BOUNDS 1", "")}
 #define malloc(size) nomen_malloc_wrap(size)
 #define calloc(count, size) nomen_calloc_wrap(count, size)
 #define realloc(at, size) nomen_realloc_wrap(at, size)
@@ -62,14 +61,14 @@ extern int __cxa_atexit(void (*)(void *), void *, void *);
 #define abort() (fflush(0), (abort)())
 #endif
 ${audit}
-${base}
+${fs.readFileSync(path.join(here, "tasks.c"), "utf8")}
 ${fs.readFileSync(path.join(here, "runtime.c"), "utf8")}
 ${with_native ? natives(path.join(here, "../../../core"), for_linux ? "linux" : "macos").c : ""}
 ${with_gui ? controls(path.join(here, "../../../core"), "") : ""}`;
 const file = `${to}.${with_gui ? "m" : "c"}`;
 fs.writeFileSync(file, source);
 if (for_c) {
-	execFileSync(cc, [...cc_flags, "-O2", "-c", "-w", file, "-o", to], { stdio: "inherit" });
+	execFileSync(cc, [...cc_flags, "-O2", "-g0", "-c", "-w", file, "-o", to], { stdio: "inherit" });
 	process.exit(0);
 }
 execFileSync(
@@ -79,7 +78,7 @@ execFileSync(
 		...`-O2 -c -w -femulated-tls -fno-stack-protector -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables ${
 			for_linux
 				? "-fPIC -fno-plt -fno-jump-tables -fno-merge-constants -ffixed-x18"
-				: "-arch arm64 -mmacosx-version-min=13.0 -fno-objc-msgsend-selector-stubs"
+				: "-fno-objc-msgsend-selector-stubs"
 		}`.split(" "),
 		file,
 		"-o",

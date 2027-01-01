@@ -12,6 +12,23 @@ import System
 	pub const on_linux = false
 }
 
+foreign func uname = (uint64 to, out int32)
+
+var host_found = 0
+
+/** Whether this computer is an x64 one, and not arm64. **/
+pub func on_x64 = (out bool) {
+	if host_found == 0 {
+		// (Five texts, each in a place of this size. The last one is the kind of computer.)
+		const size = if on_linux -> 65 else -> 256
+		var to = Bytes()
+		to.zeros(size * 6)
+		var _ = uname(to.address())
+		host_found = if to.at(size * 4) == 120 -> 2 else -> 1
+	}
+	return host_found == 2
+}
+
 /** Whether the program is for Linux. **/
 pub var for_linux = on_linux
 

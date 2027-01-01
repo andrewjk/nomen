@@ -1,5 +1,5 @@
 // What the fast compiler's programs call for tasks, channels and such, added to the task runtime in
-// `src/build_c/build_spawn_node.ts`. `runtime.mts` compiles both, once, into a file that programs are linked with.
+// `tasks.c`. `runtime.mts` compiles both, once, into a file that programs are linked with.
 
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -458,7 +458,7 @@ long long fast_weak_is_live(u64 at, u64 gen) {
 	return is;
 }
 
-// ---- What `--audit` counts (src/audit_runtime.c)
+// ---- What `--audit` counts (audit.c)
 
 #if defined(FAST_AUDIT)
 long long fast_audit_size(void *at) {

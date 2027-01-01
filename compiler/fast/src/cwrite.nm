@@ -895,7 +895,7 @@ func write_c_foreign = (int inst, string name) {
 		}
 		case _ {
 			const own_name = if for_linux -> linux_name(name) else -> name.copy()
-			cw_foreign.push_text("extern \{gives} c\{inst}(\{takes}) NAMED(\{cw_quoted(own_name)});\n")
+			cw_foreign.push_text("extern \{gives} c\{inst}(\{takes}) NAMED(\{cw_quoted(own_name)}\{if CW_INODES.contains(" \{name} ") -> " INODE64" else -> ""});\n")
 		}
 	}
 	const back = match result {
@@ -911,6 +911,8 @@ func write_c_foreign = (int inst, string name) {
 pub var cw_uses_runtime = false
 
 // ---- All of it
+
+const CW_INODES = " stat lstat fstat fstatat opendir fdopendir readdir readdir_r rewinddir telldir seekdir scandir alphasort statfs fstatfs glob ftw nftw "
 
 const CW_START = "#include <stdint.h>
 	"#include <stdlib.h>
@@ -933,6 +935,12 @@ const CW_START = "#include <stdint.h>
 	"#define STR_(x) #x
 	"#define STR(x) STR_(x)
 	"#define NAMED(x) __asm__(STR(__USER_LABEL_PREFIX__) x)
+	"// (Those with this at the end of their names have 64 bits for a file's number, as all have on arm64.)
+	"#if defined(__APPLE__) && defined(__x86_64__)
+	"#define INODE64 \"$INODE64\"
+	"#else
+	"#define INODE64
+	"#endif
 	"#define SET(at, x) (*(u64a*)(at)=(x))
 	"static inline double D(u64 b) { double x; memcpy(&x, &b, 8); return x; }
 	"static inline float S(u64 b) { uint32_t w = (uint32_t)b; float x; memcpy(&x, &w, 4); return x; }
@@ -1077,7 +1085,19 @@ func c_compiler = (out string) {
 	return switch {
 		case own != "" -> own.copy()
 		case for_linux && !on_linux -> "clang --target=aarch64-linux-gnu"
+		// (Under Rosetta it would make code for the other kind.)
+		case !for_linux && on_x64() -> "clang -arch x86_64"
 		case _ -> "clang"
+	}
+}
+
+/** Whether that is for x64. **/
+func makes_x64 = (out bool) {
+	const all = c_compiler()
+	return switch {
+		case all.contains("x86_64") -> true
+		case all.contains("aarch64") || all.contains("arm64") -> false
+		case _ -> on_x64()
 	}
 }
 
@@ -1102,7 +1122,7 @@ pub func compile_c = (string path, int entry) {
 	var _ = close(fd as int)
 	var line = "\{c_compiler()} \{if for_release -> "-O2" else -> "-O1"}\{if for_debug -> " -g" else -> ""} -w -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off -fno-math-errno \{shell_word(source)} -o \{shell_word(path)}"
 	if cw_uses_runtime {
-		line += " \{shell_word("\{library_folder}/\{if for_linux -> "linux_" else -> ""}\{runtime_kind()}_c.o")}"
+		line += " \{shell_word("\{library_folder}/\{if for_linux -> "linux_" else -> ""}\{if makes_x64() -> "x64_" else -> ""}\{runtime_kind()}_c.o")}"
 		for name of runtime_frameworks() {
 			line += " -framework \{name}"
 		}

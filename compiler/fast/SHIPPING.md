@@ -32,10 +32,12 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 
 ### 1. Every system
 
-- [ ] Find out why the compiler made for x64 reads file names wrongly
-- [ ] The library's objects for x64: macOS and Linux (`library.sh`)
-- [ ] `--arch c` by default on x64, and a clear error for `--arch aarch64` where it can't run
-- [ ] A script that makes the four binaries on this computer, and the suite run with the x64 ones (Rosetta, and Linux)
+- [x] Find out why the compiler made for x64 reads file names wrongly (`readdir` has another name there)
+- [x] The library's objects for x64: macOS and Linux (`library.sh`)
+- [x] `--arch c` by default on x64, and a clear error for `--arch aarch64` where it can't run
+- [x] A script that makes the four binaries on this computer (`dev/release.sh`)
+- [ ] The tests with the x64 ones. On macOS 9,193 of 9,243 passed before coroutines had code of their own for x64. Since then
+      untried: Rosetta is stuck on this computer until it restarts, and the Linux machine has no emulator
 
 ### 2. What is missing
 
@@ -65,7 +67,7 @@ only it uses. Stage 7 is the switch. Each stage ends with the checks in the READ
 
 ### 6. Standing by itself
 
-- [ ] The library's scripts stop reading `src/`: the task runtime and the audit runtime are files of their own
+- [x] The library's scripts stop reading `src/`: the task runtime and the audit runtime are files of their own
 - [ ] It is built by an earlier version of itself: the released one, or its own C for a system that has none
 - [ ] The tests of the tree-sitter grammar, the extension and the site run without `src/`
 
