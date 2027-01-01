@@ -213,7 +213,11 @@ func tester_name = (int decl, out int) {
 	if d_kind.at(decl) != D_FUNC || d_file.at(decl) != 0 || d_parent.at(decl) != 0 || (d_flags.at(decl) & DF_PUB) == 0 {
 		return 0
 	}
-	const open = d_tok.at(decl)
+	return tester_of(d_tok.at(decl))
+}
+
+/** The name in `(ref Tester t)`, or 0 for other parameters. **/
+pub func tester_of = (int open, out int) {
 	if kind_of(open) != T_LPAREN {
 		return 0
 	}
@@ -345,7 +349,7 @@ func harness = (out string) {
 	for it of all_test_funcs_3 {
 		if it.target != 0 {
 			const name = name_text(it.name)
-			made.append("\tt.has_failed = false\n\tt.bench_pending = false\n\t\{name}(ref t)\n\tif t.bench_pending {\n\t\tbench_loop_\{name}(ref t)\n\t}\n")
+			made.append("\tt.has_failed = false\n\tt.bench_pending = false\n\t\{name}(ref t)\n\tif t.bench_pending {\n\t\ttimes_\{name}(ref t)\n\t}\n")
 		}
 	}
 	made.append("\tif skipped > 0 {\n\t\tskipped = 0\n\t}\n}\n")
@@ -354,7 +358,7 @@ func harness = (out string) {
 
 func bench_loop = (string name, string target, int samples, out string) {
 	var made = StringBuilder()
-	made.append("func bench_loop_\{name} = (ref Tester t) {\n")
+	made.append("func times_\{name} = (ref Tester t) {\n")
 	made.append("\tfor _ of 0..8 {\n")
 	made.append("\t\t\{target}()\n")
 	made.append("\t}\n")

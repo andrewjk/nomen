@@ -219,11 +219,8 @@ func check_test_words = (int decl) {
 	var params = 0
 	var has_out = false
 	var has_tester = false
-	var is_plain = false
 	var i = open_ + 1
 	while i < end; i += 1 {
-		const from = i
-		const is_ref = kind_of(i) == T_NAME && value_of(i) == K_ref
 		const is_out_ = kind_of(i) == T_NAME && (value_of(i) == K_out || kind_of(i + 1) == T_NAME && value_of(i + 1) == K_out)
 		var tester = false
 		while i < end && kind_of(i) != T_COMMA {
@@ -235,10 +232,7 @@ func check_test_words = (int decl) {
 			continue
 		}
 		params += 1
-		if tester {
-			has_tester = true
-			is_plain = is_ref && i - from == 3
-		}
+		has_tester = has_tester || tester
 	}
 	if d_parent.at(decl) != 0 {
 		if says_pub(decl) && is_named && has_tester {
@@ -255,7 +249,7 @@ func check_test_words = (int decl) {
 	const why = switch {
 		case !has_tester -> "it doesn't take a Tester"
 		case params > 1 -> "it takes more than a Tester"
-		case !is_plain -> "its Tester isn't a plain 'ref Tester'"
+		case params == 1 && !has_out && tester_of(open_) == 0 -> "its Tester isn't a plain 'ref Tester'"
 		case d_param_count.at(decl) > 0 -> "it is generic"
 		case has_out -> "it gives something back"
 		case _ -> ""
