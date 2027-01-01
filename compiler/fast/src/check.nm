@@ -2432,6 +2432,16 @@ func check_name = (int n, int want, out int) {
 		if (cx_decl.at(cx) != 0 || cx_func.at(cx) != 0) && check_type_fact(n, name) {
 			return n
 		}
+		if is_outside(fi_decl.at(now_checked), name) {
+			if !told_outside.has(now_checked) {
+				told_outside.push(now_checked)
+				handler_error(
+					n_tok.at(n),
+					"handler closures see `self` and the dispatch `win` — copy what you need into fields",
+				)
+			}
+			return n
+		}
 		is_about_name = true
 		error_node(
 			n,
@@ -3163,7 +3173,7 @@ func check_assign = (int n, out int) {
 	right = coerce(right, if any_ruled -> node_type_of_name(left) else -> n_type.at(left))
 	makes_text = false
 	n_b.set(n, right)
-	if n_kind.at(left) == N_NAME && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
+	if n_kind.at(left) == N_NAME && n_type.at(left) != 0 && n_x.at(left) != R_LOCAL && n_x.at(left) != R_GLOBAL {
 		error_node(left, "cannot_assign_value", "This can't be assigned to")
 	}
 	return n

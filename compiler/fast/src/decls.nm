@@ -1164,6 +1164,7 @@ pub func load_program = (string path) {
 /** Do what had to wait until every type was read. **/
 pub func finish_decls = () {
 	finish_all_loops()
+	find_handlers()
 	derive_enums()
 	add_trait_fields()
 	while extends_done < extends.length {

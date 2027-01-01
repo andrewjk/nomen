@@ -425,6 +425,14 @@ func parse_postfix = (int from, out int) {
 	var left = from
 	while true {
 		const at = p
+		const other = if kind_of(p) == T_DOT -> instead_of(p + 1) else -> 0
+		if other != 0 {
+			const end = value_of(p + 2)
+			p = other
+			left = if other < 0 -> node(N_BLOCK, at, -1, 0, 0) else -> parse_expression()
+			p = end + 1
+			continue
+		}
 		match kind_of(p) {
 			case T_DOT {
 				p += 1

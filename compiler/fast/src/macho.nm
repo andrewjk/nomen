@@ -21,6 +21,17 @@ func push_name = (ref Bytes to, string name, int size) {
 	to.zeros(size - (to.length - from))
 }
 
+func push_library = (ref Bytes to, string name) {
+	const room = up(name.length + 1, 8)
+	to.push32(12)
+	to.push32(24 + room)
+	to.push32(24)
+	to.push32(2)
+	to.push32(0x00010000)
+	to.push32(0x00010000)
+	push_name(ref to, name, room)
+}
+
 func up = (int n, int to: to > 0, out int) => (n + to - 1) / to * to
 
 func segment = (
@@ -183,7 +194,7 @@ pub func write_program = (string path, int entry) {
 	var link = Bytes()
 	var i = 0
 	// (From the system's library, or from whichever has it.)
-	link.push(if rt_is_native -> 0x3E else -> 0x11)
+	link.push(if runtime_frameworks().length > 0 -> 0x3E else -> 0x11)
 	link.push(0x51)
 	link.push(0x72)
 	uleb(ref link, 0)
@@ -382,7 +393,8 @@ pub func write_program = (string path, int entry) {
 	head.push32(24)
 	head.push32(1)
 	head.push32(0x000D0000)
-	head.push32(0x000E0000)
+	// (As what is made with the newest tools: how windows look depends on it.)
+	head.push32(0x001B0000)
 	head.push32(0)
 	count += 1
 	// LC_MAIN
@@ -400,17 +412,13 @@ pub func write_program = (string path, int entry) {
 	head.push32(0x00010000)
 	push_name(ref head, "/usr/lib/libSystem.B.dylib", 32)
 	count += 1
-	if rt_is_native {
-		for name of ["Network", "Security", "CoreFoundation"] {
-			head.push32(12)
-			head.push32(104)
-			head.push32(24)
-			head.push32(2)
-			head.push32(0x00010000)
-			head.push32(0x00010000)
-			push_name(ref head, "/System/Library/Frameworks/\{name}.framework/\{name}", 80)
-			count += 1
-		}
+	for name of runtime_frameworks() {
+		push_library(ref head, "/System/Library/Frameworks/\{name}.framework/\{name}")
+		count += 1
+	}
+	if runtime_frameworks().length > 3 {
+		push_library(ref head, "/usr/lib/libobjc.A.dylib")
+		count += 1
 	}
 	// LC_CODE_SIGNATURE
 	head.push32(29)

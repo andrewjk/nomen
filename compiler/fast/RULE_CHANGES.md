@@ -136,6 +136,9 @@ changed back on its own; the ones that need a decision come first.
 - A nullable string or array read from something that then changes is a copy, not an error.
 - Text given to a task is copied, so it doesn't have to outlive the `async` block.
 
+- A control can hand the app to one of its own functions while it is a part of that app: `self.pager.tick(ref self, ref win)`.
+  In return, a function that was lent an app and passes it on knows nothing more about what it was lent after that.
+
 ## Different
 
 - `Box<T>?` is one pointer, so `META.size_of` and `META.offset_of` give other numbers.
@@ -191,11 +194,10 @@ source, so:
 
 ## Not there yet
 
-- C code in a program, and anything but macOS on arm64. The C and JavaScript targets stay with the current
-  compiler.
+- C code in a program, and anything but macOS on arm64. The JavaScript target stays with the current compiler.
 - The errors have the codes of the current compiler where there is one. The 41 others are in `new_codes.txt`, and have no
   page on the site yet.
 - Debug information for what's made with `--release`.
 - In a debugger, an array in a struct shows its length and where its items are, not the items.
-- `#handle` and the UI library. A `const` lambda that calls itself has to say what it gives (`out int`).
+- A `const` lambda that calls itself has to say what it gives (`out int`).
 - Two tasks changing one global at once isn't an error. The current compiler accepts it too.

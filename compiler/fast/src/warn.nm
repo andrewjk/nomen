@@ -566,7 +566,7 @@ func is_asked_for = (int decl, out bool) {
 
 func look_at_self = (int decl, int from, int tok, int marks) {
 	const has_set = kind_of(tok + 1) == T_LBRACE
-	if has_set && value_of(tok + 1) != tok + 2 {
+	if has_set && value_of(tok + 1) != tok + 2 || handles_event(decl) {
 		return
 	}
 	if (marks & (W_SET | W_CHANGED)) == 0 {

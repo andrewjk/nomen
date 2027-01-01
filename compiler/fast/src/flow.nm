@@ -2701,6 +2701,15 @@ func walk_call = (int n) {
 		borrow_tok = n_tok.at(n)
 		keep_lenders(base, "This")
 	}
+	if calls_app(n, flow_inst) {
+		i = 0
+		while i < fi_count.at(flow_inst); i += 1 {
+			if is_lent(i, flow_inst) {
+				change(i, 0, false)
+				forget_nulls(i, 0)
+			}
+		}
+	}
 	i = from
 	while i < count; i += 1 {
 		const arg = args.at(first + i)
@@ -2831,6 +2840,10 @@ func check_apart = (int n, int inst, int at, int effects) {
 			plain = n_a.at(plain)
 		}
 		if n_kind.at(plain) == N_NAME && !has_view(n_type.at(arg)) && is_made_for && p_how.at(params + k) != BY_REF {
+			continue
+		}
+		if k == 0 && p_how.at(params) == BY_REF && is_app_type(p_type.at(params + at)) && is_field_path(plain) || at == 0 && is_app_type(p_type.at(params + k)) && is_field_path(args.at(first)) {
+			// (A control that tells the app it is in what happened: see `calls_app`.)
 			continue
 		}
 		const base = lender.length

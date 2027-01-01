@@ -1606,6 +1606,11 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 			n_a.set(callee, object)
 			return call_on_value(n, check(callee, 0), first)
 		}
+		const why = why_no_event(type_, name, fi_decl.at(now_checked))
+		if why != "" {
+			handler_error(n_tok.at(callee), why)
+			return n
+		}
 		is_about_name = ty_kind.at(type_) == TK_STRUCT || ty_kind.at(type_) == TK_ENUM
 		error_tok(
 			n_tok.at(callee),
@@ -1613,6 +1618,10 @@ func check_method_call = (int n, int callee, int first, int want, out int) {
 			"\{type_text(type_)} has no method '\{name_text(name)}'",
 		)
 		return n
+	}
+	while is_static(decl) && d_next.at(decl) != 0 {
+		// (One of the same name may be for a value.)
+		decl = d_next.at(decl)
 	}
 	if is_static(decl) {
 		error_tok(

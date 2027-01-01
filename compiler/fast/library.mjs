@@ -4,12 +4,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import controls from "./library/gui.mjs";
 import natives from "./library/native.mjs";
 const [from, to] = process.argv.slice(2);
 const here = path.dirname(new URL(import.meta.url).pathname);
 fs.rmSync(to, { recursive: true, force: true });
 fs.cpSync(from, to, { recursive: true });
 const native = natives(from);
+controls(from, to);
 fs.writeFileSync(
 	path.join(to, "System/Fast.nm"),
 	`${fs.readFileSync(path.join(here, "library/Fast.nm"), "utf8")}\n${native.foreign}`,

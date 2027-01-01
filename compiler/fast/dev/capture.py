@@ -10,7 +10,7 @@ for line in open('t/capture.jsonl'):
     r = json.loads(line)
     o = r['options'] or {}
     if o.get('arch') not in (None, 'c', 'aarch64') or o.get('platform') not in (None, 'macos') or o.get('allow_user_raw') or r['source'] in seen: continue
-    if '#raw' in r['source'] or 'System::Controls' in r['source'] or 'func main' not in r['source']: continue
+    if '#raw' in r['source'] or 'func main' not in r['source']: continue
     seen.add(r['source'])
     r['k'] = len(rows); rows.append(r)
 def run(r):

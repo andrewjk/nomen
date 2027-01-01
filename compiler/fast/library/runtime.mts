@@ -1,6 +1,6 @@
 // runtime.mts: compile the task runtime and library/runtime.c into one file that the fast compiler links programs
-// with. Usage: tsx runtime.mts <to> [--native] [--audit] [--c]. With --native it has the library's functions that are written in
-// C too, and with --audit it counts what is allocated, for it and for the program (src/audit_runtime.c).
+// with. Usage: tsx runtime.mts <to> [--native] [--gui] [--audit] [--c]. With --native it has the library's functions that are
+// written in C too, with --gui the controls, and with --audit it counts what is allocated, for it and for the program (src/audit_runtime.c).
 //
 // The file: "NRT1", then 32-bit numbers: the sizes of code, data, zeros, imports (count), exports (count),
 // places to fill in (count) and names (bytes); then the code, the data, the places (4 numbers each: where it is,
@@ -11,9 +11,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { FIBER_HEADER, POOL_HEADER, WEAK_HEADER } from "../../../src/build_c/build_spawn_node.ts";
+import controls from "./gui.mjs";
 import natives from "./native.mjs";
 const to = process.argv[2];
 const with_native = process.argv.includes("--native");
+const with_gui = process.argv.includes("--gui");
 const with_audit = process.argv.includes("--audit");
 // For programs made through C (src/cwrite.nm): only an object for them to be linked with.
 const for_c = process.argv.includes("--c");
@@ -44,17 +46,19 @@ typedef struct { char *ptr; long long len; } nomen_string;
 ${audit}
 ${base}
 ${fs.readFileSync(path.join(here, "runtime.c"), "utf8")}
-${with_native ? natives(path.join(here, "../../../core")).c : ""}`;
-fs.writeFileSync(`${to}.c`, source);
+${with_native ? natives(path.join(here, "../../../core")).c : ""}
+${with_gui ? controls(path.join(here, "../../../core"), "") : ""}`;
+const file = `${to}.${with_gui ? "m" : "c"}`;
+fs.writeFileSync(file, source);
 if (for_c) {
-	execFileSync("clang", ["-O2", "-c", "-w", `${to}.c`, "-o", to], { stdio: "inherit" });
+	execFileSync("clang", ["-O2", "-c", "-w", file, "-o", to], { stdio: "inherit" });
 	process.exit(0);
 }
 execFileSync(
 	"clang",
-	"-O2 -arch arm64 -c -w -femulated-tls -fno-stack-protector -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables -mmacosx-version-min=13.0"
+	"-O2 -arch arm64 -c -w -femulated-tls -fno-stack-protector -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables -mmacosx-version-min=13.0 -fno-objc-msgsend-selector-stubs"
 		.split(" ")
-		.concat([`${to}.c`, "-o", `${to}.o`]),
+		.concat([file, "-o", `${to}.o`]),
 	{ stdio: "inherit" },
 );
 
@@ -73,6 +77,7 @@ enum Part {
 	bound,
 }
 interface Section {
+	name: string;
 	from: number;
 	size: number;
 	file: number;
@@ -94,6 +99,7 @@ for (let i = 0; i < word(16); i++) {
 			const kind = word(s + 64) & 255;
 			const [name, segment] = [text_at(s, 16), text_at(s + 16, 16)];
 			const section: Section = {
+				name,
 				from: long(s + 32),
 				size: long(s + 40),
 				file: word(s + 48),
@@ -148,6 +154,12 @@ const symbol = (n: number): [Part, number] => {
 		return [s.part!, s.place + long(symbols + n * 16 + 8) - s.from];
 	}
 	const name = name_of(n).slice(1);
+	// (As the linker has it: where a section starts or ends.)
+	const edge = /^ection\$(start|end)\$\w+\$(\w+)$/.exec(name);
+	if (edge) {
+		const s = sections.find((it) => it.name === edge[2])!;
+		return [s.part!, s.place + (edge[1] === "end" ? s.size : 0)];
+	}
 	if (!imports.includes(name)) imports.push(name);
 	return [Part.bound, imports.indexOf(name)];
 };

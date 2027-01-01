@@ -301,6 +301,8 @@ pub func refresh_text = () {
 	text_at = text.address()
 }
 
+pub func name_count = (out int) => name_start.length
+
 /** A name that need not be in the source. **/
 pub func name_of = (string word, out int) {
 	const from = text.length

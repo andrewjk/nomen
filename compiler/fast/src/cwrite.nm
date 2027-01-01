@@ -1078,7 +1078,13 @@ pub func compile_c = (string path, int entry) {
 	var _ = close(fd as int)
 	var line = "clang \{if for_release -> "-O2" else -> "-O1"}\{if for_debug -> " -g" else -> ""} -w -fno-strict-aliasing -fno-strict-overflow -ffp-contract=off -fno-math-errno \{shell_word(source)} -o \{shell_word(path)}"
 	if cw_uses_runtime {
-		line += " \{shell_word("\{library_folder}/\{if for_audit -> "audit" else -> "native"}_c.o")} -framework Network -framework Security -framework CoreFoundation"
+		line += " \{shell_word("\{library_folder}/\{runtime_kind()}_c.o")}"
+		for name of runtime_frameworks() {
+			line += " -framework \{name}"
+		}
+		if runtime_frameworks().length > 3 {
+			line += " -lobjc"
+		}
 	}
 	if run_here(line) != 0 {
 		error_plain("internal_backend_error", "internal: clang doesn't take \{source}")

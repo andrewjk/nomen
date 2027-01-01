@@ -229,11 +229,58 @@ pub func write_table = (int inst) {
 	}
 }
 
+/** For each type: whether it can be copied (1) or not (2). **/
+var can_copies = Vec()
+
 /** Whether nothing in a type says that it can't be copied. **/
-func can_copy = (
-	int type_,
-	out bool
-) => ty_kind.at(type_) != TK_STRUCT || destroyer(type_) == 0 || find_method(type_, K_copy) != 0
+func can_copy = (int type_, out bool) {
+	if type_ <= 0 || !owns(type_) {
+		return true
+	}
+	can_copies.fill_to(type_ + 1)
+	if can_copies.at(type_) != 0 {
+		return can_copies.at(type_) == 1
+	}
+	// (What it is, should it be inside itself.)
+	can_copies.set(type_, 1)
+	const kind = ty_kind.at(type_)
+	var can = true
+	switch {
+		case kind == TK_NULLABLE {
+			can = can_copy(ty_a.at(type_))
+		}
+		case kind == TK_STRUCT && (is_trait(type_) || destroyer(type_) != 0 || is_box(type_) || is_array(type_)) {
+			can = is_trait(type_) || is_box(type_) || is_array(type_) || find_method(
+				type_,
+				K_copy,
+			) != 0
+			var i = 0
+			while i < count_args(type_); i += 1 {
+				can = can && can_copy(bare_arg(type_, i))
+			}
+		}
+		case kind == TK_STRUCT || kind == TK_TUPLE {
+			lay_out(type_)
+			var i = 0
+			while i < ty_count.at(type_); i += 1 {
+				can = can && can_copy(f_type.at(ty_first.at(type_) + i))
+			}
+		}
+		case kind == TK_ENUM || kind == TK_NAMED {
+			lay_out(type_)
+			var i = ty_first.at(type_)
+			const end = i + ty_count.at(type_)
+			while i < end; i += 1 {
+				var k = 0
+				while k < c_count.at(i); k += 1 {
+					can = can && can_copy(f_type.at(c_first.at(i) + k))
+				}
+			}
+		}
+	}
+	can_copies.set(type_, if can -> 1 else -> 2)
+	return can
+}
 
 pub func write_thunk = (int inst) {
 	begin_function()

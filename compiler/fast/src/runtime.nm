@@ -4,13 +4,14 @@ import System::IO
 // The runtime for tasks, channels and such: compiled once with the library (library/runtime.mts), and put in the
 // programs that use it.
 
-// There are two of these files: one more has what the library does in C for TLS and such, for the programs that need it.
+// There are three of these files: one also has what the library does in C for TLS and such, and one has that and the
+// controls. A program gets the smallest that has what it needs.
 
 /** The file it is in; empty if there is none. **/
 var rt_file = Bytes()
 var rt_was_read = false
-/** Whether it is the one with everything. **/
-pub var rt_is_native = false
+/** Which one it is: the last has the controls. **/
+var rt_level = 0
 /** What is called in it: the names. **/
 var rt_names = List<string>()
 /** Where the runtime's code is among the words of the program's, or -1 if it isn't used. **/
@@ -52,21 +53,11 @@ func read_runtime = (string name) {
 /** Whether the runtime has a function: then make the code that goes to it. **/
 func bind_runtime = (int inst, string name, out bool) {
 	if !rt_was_read {
-		// (The one that counts what is allocated has everything.)
-		rt_is_native = for_audit
-		read_runtime(if for_audit -> "audit.bin" else -> "runtime.bin")
+		// (The one that counts what is allocated has what the second has.)
+		rt_level = if for_audit -> 1 else -> 0
+		read_runtime(runtime_name())
 	}
-	var place = runtime_place(name)
-	if place < 0 && !rt_is_native {
-		rt_is_native = true
-		read_runtime("native.bin")
-		var i = 0
-		for had of rt_names {
-			rt_calls.set(i * 2 + 1, runtime_place(had))
-			i += 1
-		}
-		place = runtime_place(name)
-	}
+	const place = find_runtime(name)
 	if place < 0 {
 		return false
 	}
@@ -81,9 +72,54 @@ func bind_runtime = (int inst, string name, out bool) {
 /** Whether it has a function, for a program that is made through C. **/
 func has_runtime = (string name, out bool) {
 	if !rt_was_read {
-		read_runtime(if for_audit -> "audit.bin" else -> "native.bin")
+		rt_level = 1
+		read_runtime(runtime_name())
 	}
-	return runtime_place(name) >= 0
+	return find_runtime(name) >= 0
+}
+
+/** The file it is in, without what comes after the dot. **/
+func runtime_kind = (out string) => match rt_level {
+	case 0 -> "runtime"
+	case 1 -> if for_audit -> "audit" else -> "native"
+	case _ -> if for_audit -> "audit_gui" else -> "gui"
+}
+
+func runtime_name = (out string) => "\{runtime_kind()}.bin"
+
+/** Where a function is in the runtime's code, or -1. This may go on to a larger one, which has it. **/
+func find_runtime = (string name, out int) {
+	var place = runtime_place(name)
+	const was = rt_level
+	while place < 0 && rt_level < 2 {
+		rt_level += 1
+		read_runtime(runtime_name())
+		place = runtime_place(name)
+	}
+	if rt_level != was {
+		var i = 0
+		for had of rt_names {
+			rt_calls.set(i * 2 + 1, runtime_place(had))
+			i += 1
+		}
+	}
+	return place
+}
+
+/** The system's libraries that it needs. **/
+pub func runtime_frameworks = (out List<string>) {
+	var all = List<string>()
+	if rt_level > 0 {
+		for name of ["Network", "Security", "CoreFoundation"] {
+			all.push(name.copy())
+		}
+	}
+	if rt_level > 1 {
+		for name of ["CoreGraphics", "Foundation", "AppKit"] {
+			all.push(name.copy())
+		}
+	}
+	return all
 }
 
 /** Where a function is in the runtime's code, or -1. **/

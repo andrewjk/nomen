@@ -102,8 +102,10 @@ are written could be a list's length as far as `clang` can tell, so it reads tha
   the same for 1,040 and another for 361.
 - The 4,394 test programs that run, made with `--audit` (`MODE=--audit dev/suite.sh`): none leaks, and none frees
   something twice.
-- Through C (`MODE=--c dev/suite.sh`): the same results for all but 5 of the 7,073 test programs. In 4 of them tasks race, and one
+- Through C (`MODE=--c dev/suite.sh`): the same results for all but 6 of the 7,073 test programs. In 5 of them tasks race, and one
   waits for a loop that never ends, which `clang` ends. The compiler built that way writes the same programs, byte for byte.
+- The UI library (`dev/gui.mjs`): the 37 programs in `test/gui` print what they should, by default, with `--release`, with
+  `--audit` and through C. Of 67 checks there of what the compiler says of a program, 66 get the same answer.
 - `dev/fuzz.sh`: a minute at a time, about 37,000 functions with guarded reads each: no wrong proof.
 
 ## How it works
@@ -116,6 +118,10 @@ are written could be a list's length as far as `clang` can tell, so it reads tha
 For `--arch c` (`src/cwrite.nm`) the second step stops before registers are given out. The same instructions are written as
 C, one statement each, so what is checked, copied and freed is the same for both targets. The passes that make a
 function faster are left out, and `clang` does that. The library's runtime is an object that `library.sh` makes.
+
+The library's C (TLS, public keys and everything the controls do) is compiled once, by `library.sh`. A program that uses
+controls gets that code copied in, and the system loads AppKit for it. `.on_click(…)` and the like (`src/handlers.nm`) are
+rewritten as tokens before anything is checked: a field and a method for each, and a `handle_events` that calls them.
 
 The language server starts a process for each version of a file that is asked about. It checks the program, keeps what every
 name is, and answers until the file changes. `check --fix` checks in processes of their own too.
@@ -143,6 +149,8 @@ In `dev/`:
   `MODE=--c` goes through C, with the results in `build/c.txt`, and `PART=0/8` takes every eighth program.
   `MODE=--audit` makes it list what leaks in `build/audit.txt`, and `leaks.py` says where that was allocated.
 - `all.sh`: make the library and the compiler, and format its sources. `codes.py [-v]`: the error codes
+- `gui.mjs [--c] [--release] [--audit] [filter]`: the tests of the controls, without showing windows in the Dock.
+  `reach.py FUNCTION GLOBAL`: how a function of the compiler comes to change a global
 - `bench.sh try`, `speed.sh`: output and speed of the programs in `bench/`
 - `unsafe.sh`: the unsafe programs. `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
 - `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see

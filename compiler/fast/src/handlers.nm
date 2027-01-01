@@ -1,0 +1,712 @@
+import System
+
+// `self.button.on_click(func () { … })`: what the controls of a program do when something happens (docs/HANDLERS.md).
+//
+// None of these are calls. Before any function is looked at, each becomes a number that the type it is in keeps: which of
+// its methods to call, where a closure has become a method. The type also gets a `handle_events` that asks each of those
+// controls whether something happened, and calls that method. `Window.run` calls it, once a frame, for the app, and it
+// goes on to what is in the app's fields.
+
+/** The names that start with `on_`. **/
+var hd_names = Vec()
+var hd_named = 0
+/** The functions that were looked through. **/
+var hd_done = 1
+/** For each place that isn't a call: the token of the name, and where what is there instead starts. **/
+var hd_site = Vec()
+var hd_start = Vec()
+/** What each control of each type that has any is asked: the type, whether it is for `run_handler`, and the place. **/
+var hd_host = Vec()
+var hd_key = List<string>()
+/** What its methods are called with, and which those are. **/
+var hd_arms = List<string>()
+var hd_methods = List<string>()
+var hd_count = Vec()
+var hd_from = Vec()
+/** What is passed on to an app's own fields that report events: the app, and the call. **/
+var hd_tick_host = Vec()
+var hd_ticks = List<string>()
+/** The functions that were closures, and those that they were in. **/
+var hd_lifted = Vec()
+/** Types with fields that are of types: from, to, whether it is a list, and the field's name. **/
+var hd_edges = Vec()
+var hd_seen = Vec()
+var hd_trait = 0
+
+func is_on_name = (int name, out bool) {
+	while hd_named < name_count(); hd_named += 1 {
+		const word = name_text(hd_named)
+		if word.length > 3 && word.starts_with("on_") {
+			hd_names.fill_to(hd_named + 1)
+			hd_names.set(hd_named, 1)
+		}
+	}
+	return name < hd_names.length && hd_names.at(name) == 1
+}
+
+/** What is there instead of the call whose name is at a token: where that starts, -1 after an error, or 0. **/
+pub func instead_of = (int tok, out int) {
+	if hd_site.length == 0 || !is_on_name(value_of(tok)) {
+		return 0
+	}
+	var i = 0
+	while i < hd_site.length; i += 1 {
+		if hd_site.at(i) == tok {
+			return hd_start.at(i)
+		}
+	}
+	return 0
+}
+
+/** Find all of them. **/
+pub func find_handlers = () {
+	const ns = find_ns(NS_SYSTEM, name_of("Controls"))
+	hd_trait = if ns >= 0 -> find_in(ns, name_of("App")) else -> 0
+	if hd_trait == 0 {
+		return
+	}
+	// (Those in functions come later.)
+	while hd_done < d_kind.length; hd_done += 1 {
+		const decl = hd_done
+		const host = d_parent.at(decl)
+		if d_kind.at(decl) != D_FUNC || host == 0 || d_kind.at(host) != D_STRUCT || d_param_count.at(host) > 0 {
+			continue
+		}
+		var i = value_of(d_tok.at(decl)) + 1
+		if kind_of(i) != T_LBRACE {
+			continue
+		}
+		const end = value_of(i)
+		while i < end; i += 1 {
+			if kind_of(i) == T_NAME && kind_of(i - 1) == T_DOT && kind_of(i + 1) == T_LPAREN && is_on_name(value_of(i)) {
+				if add_handler(decl, host, i) {
+					i = value_of(i + 1)
+				}
+			}
+		}
+	}
+	if hd_host.length > 0 || hd_ticks.length > 0 {
+		finish_handlers()
+	}
+	hd_seen.cut(0)
+	hd_edges.cut(0)
+}
+
+/** Make tokens that count as being at another one. **/
+func tokens_at = (string source, int file, int tok, out int) {
+	const first = add_source(source, file)
+	var i = first
+	while i < toks.length; i += 1 {
+		tok_pos.set(i, start_of(tok) * 2 + (tok_pos.at(i) & 1))
+	}
+	return first
+}
+
+/** Give a type a method, written out. **/
+func give_method = (string source, int host, int tok) {
+	const first = tokens_at(source, d_file.at(host), tok)
+	scan_members(first, toks.length - 1, host, d_file.at(host), true)
+}
+
+/** Give a type a field that is a number. **/
+func give_number = (string name, int host, int tok) {
+	const first = d_first.at(host)
+	const count = d_count.at(host)
+	if first + count != fd_name.length {
+		d_first.set(host, fd_name.length)
+		var i = 0
+		while i < count; i += 1 {
+			copy_field(first + i)
+		}
+	}
+	const from = tokens_at("int \{name} = 0", d_file.at(host), tok)
+	var _ = scan_slot(from, 0)
+	d_count.set(host, count + 1)
+	// (Should anything have asked how large it is.)
+	const type_ = declared_type(host, 0)
+	ty_first.set(type_, -1)
+	ty_size.set(type_, -1)
+}
+
+/** The type of a field, by its name, or 0. **/
+func type_of_field = (int host, int name, out int) {
+	var i = d_first.at(host)
+	const end = i + d_count.at(host)
+	while i < end && fd_name.at(i) != name; i += 1 {}
+	return if i == end -> 0 else -> type_of_slot(host, i)
+}
+
+func type_of_slot = (int host, int i, out int) {
+	const was_cx = cx
+	const was_p = p
+	cx = type_context(declared_type(host, 0))
+	var made = 0
+	if fd_type.at(i) >= 0 {
+		p = fd_type.at(i)
+		made = parse_type()
+	} else {
+		if fd_value.at(i) >= 0 {
+			made = type_of_value(fd_value.at(i))
+		}
+	}
+	cx = was_cx
+	p = was_p
+	return if (fd_flags.at(i) & (DF_REF | DF_VIEW)) != 0 -> 0 else -> bare(made)
+}
+
+/** The struct that a type is, if it is one on its own: not in a list or a Box, and without types of its own. **/
+func plain_struct = (int type_, out int) {
+	if type_ <= 0 || ty_kind.at(type_) != TK_STRUCT || is_box(type_) || is_array(type_) || ty_b.at(type_) != 0 {
+		return 0
+	}
+	const decl = ty_a.at(type_)
+	return if d_kind.at(decl) == D_STRUCT && d_param_count.at(decl) == 0 -> decl else -> 0
+}
+
+/** Where a path like `self.a.b` that ends before a token starts. **/
+func path_start = (int end, out int) {
+	var i = end - 1
+	while i > 1 && kind_of(i) == T_NAME && kind_of(i - 1) == T_DOT && kind_of(i - 2) == T_NAME; i -= 2 {}
+	return if kind_of(i) == T_NAME && kind_of(i - 1) != T_DOT && kind_of(i - 1) != T_QDOT -> i else -> -1
+}
+
+/** `self.a.b` from a token up to another, without the `self`. **/
+func path_text = (int from, int end, out string) {
+	var made = StringBuilder()
+	var i = from + 2
+	while i < end; i += 2 {
+		if i > from + 2 {
+			made.append(".")
+		}
+		made.append("\{name_text(value_of(i))}")
+	}
+	return made.to_string()
+}
+
+/** Where a method makes a local a field's value, `self.a = mv local`: where the path of the field starts, or -1. **/
+func moved_to = (int decl, int local, out int) {
+	var i = value_of(d_tok.at(decl)) + 1
+	const end = value_of(i)
+	while i < end; i += 1 {
+		if kind_of(i) != T_SET {
+			continue
+		}
+		var at = i + 1
+		if kind_of(at) == T_NAME && value_of(at) == K_mv {
+			at += 1
+		}
+		if kind_of(at) != T_NAME || value_of(at) != local || !(begins(at + 1) || at + 1 == end || kind_of(at + 1) == T_RBRACE) {
+			continue
+		}
+		const from = path_start(i)
+		if from >= 0 && value_of(from) == K_self && from < i - 1 {
+			return from
+		}
+	}
+	return -1
+}
+
+/** Whether a method can be one that is called when something happens: `(ref self, ref Window win)`. **/
+func can_handle = (int decl, out bool) {
+	const open_ = d_tok.at(decl)
+	const end = value_of(open_)
+	if value_of(open_ + 1) != K_ref || value_of(open_ + 2) != K_self {
+		return false
+	}
+	var i = open_ + 3
+	if kind_of(i) == T_LBRACE {
+		i = value_of(i) + 1
+	}
+	return kind_of(i) == T_COMMA && value_of(i + 1) == K_ref && value_of(end - 2) == name_of("Window") && kind_of(end - 1) == T_NAME && i + 1 < end - 2
+}
+
+/** Whether a control has events of this kind for something else to give numbers to: `(ref self, int id)`. **/
+func takes_number = (int decl, out bool) {
+	const open_ = d_tok.at(decl)
+	const end = value_of(open_)
+	return d_kind.at(decl) == D_FUNC && has_self(open_ + 1) && kind_of(end - 1) == T_NAME && value_of(end - 2) == K_int && kind_of(end - 3) == T_COMMA
+}
+
+func handler_error = (int tok, string message) {
+	error_tok(tok, "invalid_event_handler", message)
+	hd_site.push(tok)
+	hd_start.push(-1)
+}
+
+/** A place where one is given, unless it is a call of something else. **/
+func add_handler = (int decl, int host, int tok, out bool) {
+	const event = name_text(value_of(tok)).copy()
+	const from = path_start(tok - 1)
+	if from < 0 {
+		return false
+	}
+	// What it is for: in a field, or about to be.
+	var path = from
+	var path_end = tok - 1
+	if value_of(from) != K_self {
+		if from != tok - 2 {
+			return false
+		}
+		path = moved_to(decl, value_of(from))
+		if path < 0 {
+			return false
+		}
+		path_end = path + 1
+		while kind_of(path_end) == T_DOT; path_end += 2 {}
+	}
+	if path_end == path + 1 {
+		return false
+	}
+	var owner = host
+	var type_ = 0
+	var i = path + 2
+	while i < path_end; i += 2 {
+		if owner == 0 {
+			return false
+		}
+		type_ = type_of_field(owner, value_of(i))
+		owner = plain_struct(type_)
+	}
+	if owner == 0 {
+		return false
+	}
+	const own = find_method(type_, value_of(tok))
+	const is_up = own != 0 && takes_number(own)
+	if own != 0 && !is_up {
+		return false
+	}
+	const drain = "take_\{event.substring(3, event.length)}"
+	const type_name = name_text(d_name.at(host)).copy()
+	if own == 0 && find_method(type_, name_of(drain)) == 0 {
+		handler_error(
+			tok,
+			"'\{name_text(d_name.at(owner))}' doesn't emit \{event} events (no \{drain} drain)",
+		)
+		return true
+	}
+	// What to do.
+	const arg = tok + 2
+	const end = value_of(tok + 1)
+	const is_null = value_of(arg) == K_null && arg + 1 == end && !is_up
+	const is_method = value_of(arg) == K_self && kind_of(arg + 1) == T_DOT && kind_of(arg + 2) == T_NAME && arg + 3 == end
+	const is_closure = kind_of(arg) == T_NAME && value_of(arg) == K_func && kind_of(arg + 1) == T_LPAREN
+	if !is_null && !is_method && !is_closure {
+		handler_error(
+			tok,
+			".\{event} takes one handler — a method (.\{event}(self.<method>))\{if is_up -> " or a closure" else -> ", a closure, or null"}",
+		)
+		return true
+	}
+	if is_closure && value_of(arg + 1) != arg + 2 {
+		handler_error(
+			tok,
+			"handler closures take no parameters — the body sees `self` and the dispatch `win`",
+		)
+		return true
+	}
+	const is_app = trait_named(host, hd_trait)
+	if is_up && !is_app {
+		handler_error(
+			tok,
+			"up-call handlers dispatch through the app's run_handler — register .\{event} from the app, not from '\{type_name}'",
+		)
+		return true
+	}
+	if !is_app && (d_flags.at(host) & DF_LIBRARY) == 0 && !is_in_app(host) {
+		handler_error(
+			tok,
+			"handlers dispatch from the run root — '\{type_name}' is not owned by the app",
+		)
+		return true
+	}
+	const pump = if is_up -> "run_handler" else -> "handle_events"
+	if find_in(TYPE_SCOPE + host, name_of(pump)) != 0 {
+		handler_error(
+			tok,
+			"'\{type_name}' already declares \{pump} — the .\{event} desugar synthesizes it (the name is reserved on \{if is_up -> "the app" else -> "handler hosts"})",
+		)
+		return true
+	}
+	var method = ""
+	if is_method {
+		const name = value_of(arg + 2)
+		const one = find_in(TYPE_SCOPE + host, name)
+		method = name_text(name).copy()
+		if one == 0 || d_kind.at(one) != D_FUNC {
+			handler_error(
+				tok,
+				if type_of_field(
+					host,
+					name,
+				) != 0 -> ".\{event}(self.\{method}) names a field — the handler is a method of '\{type_name}' (or a closure)" else -> "'\{type_name}' has no method '\{method}'",
+			)
+			return true
+		}
+		if !can_handle(one) {
+			handler_error(
+				tok,
+				"'\{type_name}.\{method}' can't handle \{event} — a handler method takes (ref self, ref Window win)",
+			)
+			return true
+		}
+	}
+	if is_closure {
+		method = "\{event}_\{hd_lifted.length / 2 + 1}__"
+		lift_closure(method, decl, host, arg)
+	}
+	const where = path_text(path, path_end)
+	const flat = where.replace_all(".", "_")
+	if is_up {
+		const id = arm_of(host, "run_handler", "", tok)
+		const number = add_method_to(id, method, true)
+		hd_site.push(tok)
+		hd_start.push(tokens_at("self.\{where}.\{event}(\{number})", d_file.at(host), tok))
+		const tick = "self.\{where}.tick(ref self, ref win)\n"
+		var has = find_method(type_, name_of("tick")) == 0
+		i = 0
+		while i < hd_ticks.length; i += 1 {
+			has = has || hd_tick_host.at(i) == host && hd_ticks.at_or_panic(i) == tick
+		}
+		if !has {
+			hd_tick_host.push(host)
+			hd_ticks.push(tick.copy())
+		}
+		return true
+	}
+	const slot = "\{event}_\{flat}"
+	const was = hd_host.length
+	const id = arm_of(host, slot, "self.\{where}.\{drain}()", tok)
+	if was != hd_host.length {
+		give_number("\{slot}__slot", host, tok)
+		give_method(
+			"func \{slot}__set = (ref self {}, int k) {\nself.\{slot}__slot = k\n}\n",
+			host,
+			tok,
+		)
+	}
+	const number = if is_null -> 0 else -> add_method_to(id, method, false)
+	hd_site.push(tok)
+	hd_start.push(tokens_at("self.\{slot}__set(\{number})", d_file.at(host), tok))
+	return true
+}
+
+/** Which of `hd_host` is for this. **/
+func arm_of = (int host, string key, string asks, int tok, out int) {
+	var i = 0
+	while i < hd_host.length; i += 1 {
+		if hd_host.at(i) == host && hd_key.at_or_panic(i) == key {
+			return i
+		}
+	}
+	hd_host.push(host)
+	hd_key.push(key.copy())
+	hd_arms.push(asks.copy())
+	hd_methods.push("")
+	hd_count.push(0)
+	hd_from.push(tok)
+	return hd_host.length - 1
+}
+
+/** The number of a method among those of an arm. Those with `is_new` get one each time. **/
+func add_method_to = (int arm, string method, bool is_new, out int) {
+	const had = hd_methods.at_or_panic(arm).copy()
+	if !is_new {
+		var n = 1
+		for one of had.split(" ") {
+			if one == method {
+				return n
+			}
+			n += 1
+		}
+	}
+	hd_methods.set_or_panic(arm, if had == "" -> method.copy() else -> "\{had} \{method}")
+	hd_count.set(arm, hd_count.at(arm) + 1)
+	return hd_count.at(arm)
+}
+
+/** Make a method of a closure. What is in it stays where it is, for errors and for a debugger. **/
+func lift_closure = (string name, int decl, int host, int arg) {
+	const file = d_file.at(host)
+	const first = tokens_at("func \{name} = (ref self, ref Window win)", file, arg)
+	var end = toks.length
+	while end > first && kind_of(end - 1) == T_EOF; end -= 1 {}
+	toks.cut(end)
+	tok_pos.cut(end)
+	const body = value_of(arg + 1) + 1
+	const was = value_of(arg - 1)
+	const count = d_kind.length
+	if kind_of(body) == T_LBRACE {
+		copy_tokens(body, value_of(body) + 1)
+	} else {
+		// (`=> value`: what comes of it isn't used.)
+		const open_ = toks.length
+		put_token(T_LBRACE, 0, body)
+		copy_tokens(body + 1, was)
+		toks.set(open_, T_LBRACE | (toks.length << 6))
+		put_token(T_RBRACE, open_, was)
+	}
+	const last = toks.length
+	var i = 0
+	while i < 5; i += 1 {
+		put_token(T_EOF, toks.length, was)
+	}
+	scan_members(first, last, host, file, true)
+	if d_kind.length > count {
+		hd_lifted.push(d_kind.length - 1)
+		hd_lifted.push(decl)
+	}
+}
+
+/** Those where that was said. **/
+pub var told_outside = Vec()
+
+/** Whether a function was a closure for an event, in a function that has a local or a parameter of this name. **/
+pub func is_outside = (int decl, int name, out bool) {
+	var i = 0
+	while i < hd_lifted.length; i += 2 {
+		if hd_lifted.at(i) == decl {
+			const was = hd_lifted.at(i + 1)
+			var at = d_tok.at(was)
+			const end = value_of(value_of(at) + 1)
+			while at < end; at += 1 {
+				if kind_of(at) == T_NAME && value_of(at) == name && kind_of(at - 1) == T_NAME && kind_of(at + 1) != T_DOT {
+					return true
+				}
+			}
+			return is_outside(was, name)
+		}
+	}
+	return false
+}
+
+/** Whether a call is given the app that a function was lent: that may have what else the function was lent in its fields. **/
+pub func calls_app = (int n, int inst, out bool) {
+	if hd_trait == 0 || (n_x.at(n) != C_FUNC && n_x.at(n) != C_TRAIT) {
+		return false
+	}
+	var i = 0
+	while i < n_c.at(n); i += 1 {
+		var arg = args.at(n_b.at(n) + i)
+		while arg >= 0 && n_kind.at(arg) == N_AS {
+			arg = n_a.at(arg)
+		}
+		if arg >= 0 && n_kind.at(arg) == N_NAME && n_x.at(arg) == R_LOCAL && is_lent_app(
+			n_d.at(arg),
+			inst,
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func is_lent = (
+	int local,
+	int inst,
+	out bool
+) => local < fi_count.at(inst) && p_how.at(fi_params.at(inst) + local) == BY_REF
+
+func is_lent_app = (
+	int local,
+	int inst,
+	out bool
+) => is_lent(local, inst) && is_app_type(l_type.at(local))
+
+pub func is_app_type = (
+	int type_,
+	out bool
+) => hd_trait != 0 && type_ > 0 && ty_kind.at(bare(type_)) == TK_STRUCT && ty_a.at(bare(type_)) == hd_trait
+
+/** Whether an argument is a field of something, or of a field of it, rather than what one refers to. **/
+pub func is_field_path = (int n, out bool) {
+	var i = n
+	while n_kind.at(i) == N_FIELD {
+		i = n_a.at(i)
+		if is_box(not_null(n_type.at(i))) {
+			return false
+		}
+	}
+	return i != n && n_kind.at(i) == N_NAME
+}
+
+/** Methods that are called when something happens have to take what they are given. **/
+pub func handles_event = (int decl, out bool) {
+	if hd_host.length == 0 && hd_ticks.length == 0 {
+		return false
+	}
+	const host = d_parent.at(decl)
+	const name = name_text(d_name.at(decl)).copy()
+	var i = 0
+	while i < hd_host.length; i += 1 {
+		if hd_host.at(i) == host && " \{hd_methods.at_or_panic(i)} ".contains(" \{name} ") {
+			return true
+		}
+	}
+	return name == "handle_events" || name == "run_handler"
+}
+
+/** Why a control here has no such event, if it would have one elsewhere. **/
+pub func why_no_event = (int type_, int name, int decl, out string) {
+	if hd_trait == 0 || !is_on_name(name) {
+		return ""
+	}
+	const event = name_text(name).copy()
+	const drain = "take_\{event.substring(3, event.length)}"
+	if find_method(type_, name_of(drain)) == 0 {
+		return "'\{type_text(type_)}' doesn't emit \{event} events (no \{drain} drain)"
+	}
+	const host = if decl > 0 -> d_parent.at(decl) else -> 0
+	if host == 0 || d_kind.at(host) != D_STRUCT {
+		return ".\{event} registers a handler on the enclosing struct — it cannot appear outside one"
+	}
+	return ".\{event} needs the control in a field of '\{name_text(d_name.at(host))}' — register on self.<field>, or on a local this method moves into one (self.<field> = mv <local>)"
+}
+
+func trait_named = (int decl, int trait_, out bool) {
+	var i = 0
+	while i < d_trait_count.at(decl); i += 1 {
+		if trait_at(decl, trait_toks.at(d_traits.at(decl) + i)) == trait_ {
+			return true
+		}
+	}
+	return false
+}
+
+/** Whether an app has one of these in its fields, or theirs. **/
+func is_in_app = (int host, out bool) {
+	if hd_seen.length == 0 {
+		hd_seen.push(0)
+		var decl = 1
+		while decl < d_kind.length; decl += 1 {
+			if d_kind.at(decl) == D_STRUCT && d_trait_count.at(decl) > 0 && trait_named(
+				decl,
+				hd_trait,
+			) {
+				follow_fields(decl)
+			}
+		}
+	}
+	return hd_seen.has(host)
+}
+
+func follow_fields = (int decl) {
+	if hd_seen.has(decl) {
+		return
+	}
+	hd_seen.push(decl)
+	var i = 0
+	while i < d_count.at(decl); i += 1 {
+		const field = d_first.at(decl) + i
+		const type_ = type_of_slot(decl, field)
+		var to = plain_struct(type_)
+		const is_list = to == 0 && type_ > 0 && ty_kind.at(type_) == TK_STRUCT && !is_box(type_) && !is_array(type_) && count_args(type_) == 1 && has_trait(
+			type_,
+			"Indexable",
+		) && has_trait(type_, "SlotBorrowable")
+		if is_list {
+			to = plain_struct(arg_of(type_, 0))
+		}
+		if to != 0 {
+			hd_edges.push(decl)
+			hd_edges.push(to)
+			hd_edges.push(if is_list -> 1 else -> 0)
+			hd_edges.push(fd_name.at(field))
+			follow_fields(to)
+		}
+	}
+}
+
+/** Write the methods that ask the controls. **/
+func finish_handlers = () {
+	var _ = is_in_app(0)
+	// Which types have something to ask, or have one that does in a field.
+	var reaches = Vec()
+	reaches.fill_to(d_kind.length + 1)
+	var h = 0
+	while h < hd_host.length; h += 1 {
+		reaches.set(hd_host.at(h), 1)
+	}
+	var changed = true
+	while changed {
+		changed = false
+		var i = 0
+		while i < hd_edges.length; i += 4 {
+			if reaches.at(hd_edges.at(i + 1)) == 1 && reaches.at(hd_edges.at(i)) == 0 {
+				reaches.set(hd_edges.at(i), 1)
+				changed = true
+			}
+		}
+	}
+	h = 0
+	while h < hd_tick_host.length; h += 1 {
+		reaches.set(hd_tick_host.at(h), 1)
+	}
+	var host = 1
+	const end = d_kind.length
+	while host < end; host += 1 {
+		if reaches.at(host) == 1 {
+			write_events(host, ref reaches)
+		}
+	}
+}
+
+func write_events = (int host, ref Vec reaches) {
+	var made = StringBuilder()
+	var ups = StringBuilder()
+	var tok = d_at.at(host)
+	// First what is in its fields, then its own.
+	var i = 0
+	while i < hd_edges.length; i += 4 {
+		if hd_edges.at(i) != host || reaches.at(hd_edges.at(i + 1)) == 0 {
+			continue
+		}
+		const name = name_text(hd_edges.at(i + 3))
+		made.append(
+			if hd_edges.at(i + 2) == 0 -> "self.\{name}.handle_events(ref win)\n" else -> "var i\{i} = 0\nwhile i\{i} < self.\{name}.length; i\{i} += 1 {\nref row\{i} = self.\{name}.at(i\{i})\nrow\{i}.handle_events(ref win)\n}\n",
+		)
+	}
+	i = 0
+	while i < hd_host.length; i += 1 {
+		if hd_host.at(i) != host {
+			continue
+		}
+		tok = hd_from.at(i)
+		const key = hd_key.at_or_panic(i).copy()
+		const is_up = key == "run_handler"
+		const which = if is_up -> "id" else -> "self.\{key}__slot"
+		var calls_made = StringBuilder()
+		var n = 1
+		for method of hd_methods.at_or_panic(i).copy().split(" ") {
+			if method != "" {
+				calls_made.append("if \{which} == \{n} {\nself.\{method}(ref win)\n}\n")
+			}
+			n += 1
+		}
+		const all = calls_made.to_string()
+		if is_up {
+			ups.append(all)
+		} else {
+			made.append(
+				"if \{which} != 0 {\nif \{hd_arms.at_or_panic(i)} {\n\{all}}\n}\n",
+			)
+		}
+	}
+	i = 0
+	while i < hd_ticks.length; i += 1 {
+		if hd_tick_host.at(i) == host {
+			made.append("\{hd_ticks.at_or_panic(i)}")
+		}
+	}
+	const asks = made.to_string()
+	if asks != "" && find_in(TYPE_SCOPE + host, name_of("handle_events")) == 0 {
+		give_method("pub func handle_events = (ref self, ref Window win) {\n\{asks}}\n", host, tok)
+	}
+	const calls = ups.to_string()
+	if calls != "" {
+		give_method(
+			"pub func run_handler = (ref self, int id, ref Window win) {\n\{calls}}\n",
+			host,
+			tok,
+		)
+	}
+}

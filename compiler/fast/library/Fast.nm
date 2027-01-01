@@ -40,6 +40,7 @@ pub func fast_environ = (out uint64) => (_NSGetEnviron() as ptr uint64)[0]
 pub func fast_is_static = (uint64 address, out bool) => asm_static(address)
 
 pub func fast_malloc = (int bytes, out uint64) => malloc(bytes)
+pub func fast_free = (uint64 address) { free(address) }
 pub func fast_realloc = (uint64 address, int bytes, out uint64) => realloc(address, bytes)
 pub func fast_memcpy = (uint64 dst, uint64 src, int bytes, out uint64) => memcpy(dst, src, bytes)
 pub func fast_memcmp = (uint64 a, uint64 b, int bytes, out int32) => memcmp(a, b, bytes)

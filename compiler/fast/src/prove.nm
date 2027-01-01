@@ -2504,6 +2504,14 @@ func go_call = (int n, out int) {
 		if is_ours || is_waiting(decl) {
 			forget_globals(decl)
 		}
+		if calls_app(n, now_inst) {
+			i = 0
+			while i < fi_count.at(now_inst); i += 1 {
+				if is_lent(i, now_inst) {
+					forget_value(local_place(i))
+				}
+			}
+		}
 		const sum = after_call(n, inst, first, from)
 		if how == C_INIT && (is_ruled(n_type.at(n)) || is_ours) {
 			make_place(n)
@@ -2772,6 +2780,14 @@ func look = (int n) {
 		}
 		case N_CALL {
 			look_call(n)
+			if calls_app(n, now_inst) {
+				var i = 0
+				while i < fi_count.at(now_inst); i += 1 {
+					if is_lent(i, now_inst) {
+						note_change(local_place(i), CH_SET)
+					}
+				}
+			}
 		}
 		case N_BINARY {
 			look(n_a.at(n))
