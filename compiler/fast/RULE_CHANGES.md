@@ -65,6 +65,8 @@ changed back on its own; the ones that need a decision come first.
   element, a payload or an enum are errors.
 - `ref q = p` of a `const` can't be used to change it.
 - A `Box` that is replaced ends what was borrowed from it, also through another name.
+- A name that a pattern or `[a, b] = …` gives for a struct ends when what it is in is replaced, also if it owns nothing, and
+  a number can't be set through a `ref` once its list has changed. The current compiler copies such structs.
 - The rules on a struct's fields are checked again after anything that may change one of them, also through a `ref` name.
   A constraint on a `ref` parameter is checked at each change of it, unless `out:` says that the function changes what it is
   about; then that is what is known after a call.

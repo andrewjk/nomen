@@ -789,6 +789,25 @@ pub func has_view = (int type_, out bool) {
 }
 
 /** Whether a value can point at something another variable has. **/
+/** Whether setting a value of a type that owns nothing can leave something else where a part of it was. **/
+func has_cases = (int type_, out bool) {
+	if is_scalar(type_) {
+		return false
+	}
+	const kind = ty_kind.at(type_)
+	if kind == TK_STRUCT && !is_trait(type_) || kind == TK_TUPLE {
+		lay_out(type_)
+		var i = ty_first.at(type_)
+		while i < ty_first.at(type_) + ty_count.at(type_); i += 1 {
+			if has_cases(f_type.at(i)) {
+				return true
+			}
+		}
+		return false
+	}
+	return kind == TK_ENUM || kind == TK_NULLABLE
+}
+
 func can_borrow = (int type_, out bool) => type_ > 0 && (owns(type_) || has_view(type_))
 
 func push_lender = (int local, int field) {
@@ -2166,8 +2185,12 @@ func walk_assign = (int n) {
 				"borrowed_until_async", "'\{name_text(l_name.at(local))}' is used by a task until this 'async' block ends: it can't be replaced before that",
 			)
 		}
-		if owns(type_) {
+		if owns(type_) || has_cases(type_) {
 			change(local, 0, false)
+		}
+		if l_word.at(local) == K_ref && !is_box(not_null(type_)) && (now_.at(local) & (V_STALE | V_DOUBT)) != 0 {
+			// (This sets what it names, and that may be gone.)
+			use_local(left, 0)
 		}
 		const may = may_be_null(right)
 		const is_open = opens && must_end(type_)
@@ -2226,7 +2249,7 @@ func walk_assign = (int n) {
 			"value_not_finished", "What is here may still have to be finished, so it can't be replaced: use 'mv … swap …'",
 		)
 	}
-	if owns(type_) {
+	if owns(type_) || has_cases(type_) {
 		change_place(left, 0)
 	} else {
 		note_plain_set(left)
@@ -2809,6 +2832,9 @@ func walk_call = (int n) {
 			continue
 		}
 		if !can_borrow(n_type.at(arg)) {
+			if has_cases(n_type.at(arg)) {
+				change_place(arg, effects)
+			}
 			continue
 		}
 		check_apart(n, inst, i, effects)
@@ -2987,13 +3013,13 @@ func walk_patterns = (int first, int base) {
 	}
 }
 
-/** A name for part of what is on `lender` above `base`. **/
+/** A name for part of what is on `lender` above `base`. It is that part itself, unless that is a number. **/
 func bind = (int local, int base) {
 	if local >= l_name.length {
 		return
 	}
 	declare(local)
-	if can_borrow(l_type.at(local)) {
+	if can_borrow(l_type.at(local)) || !is_scalar(l_type.at(local)) {
 		const end = lender.length
 		var i = base
 		while i < end; i += 1 {
@@ -3503,7 +3529,7 @@ func walk_node = (int n) {
 			walk(n_b.at(n))
 			walk(n_a.at(n))
 			weak_change(n_a.at(n))
-			if owns(n_type.at(n_a.at(n))) {
+			if owns(n_type.at(n_a.at(n))) || has_cases(n_type.at(n_a.at(n))) {
 				change_place(n_a.at(n), 0)
 			} else {
 				note_plain_set(n_a.at(n))

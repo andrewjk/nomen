@@ -634,8 +634,9 @@ pub func test_the_matched_variable_can_be_replaced_once_the_payload_is_done = (r
 		}
 		match p {
 			case .pt(w) {
+				const x = w.x
 				p = Pick.none
-				Console.write("\{w.x} ")
+				Console.write("\{x} ")
 			}
 			case _ -> Console.write("-")
 		}

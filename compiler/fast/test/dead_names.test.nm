@@ -1,0 +1,115 @@
+import System
+import System::Test
+
+pub func test_a_case_name_for_a_struct_without_memory_ends_when_its_owner_is_replaced = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"mv struct Tab {
+		"	var visits = 0
+		"}
+		"mv enum Pane {
+		"	case tab(Tab tab)
+		"	case text(string s)
+		"}
+		"pub func main = () {
+		"	var next = Pane.tab(Tab())
+		"	match next {
+		"		case .tab(tab) {
+		"			next = Pane.text(\"abc\".copy())
+		"			tab.visits = 99999999
+		"		}
+		"		case _ {}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+	)
+}
+
+pub func test_a_case_name_in_a_plain_enum_ends_when_that_is_set = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct P {
+		"	var int a
+		"}
+		"enum F {
+		"	case p(P p)
+		"	case q(float a)
+		"}
+		"pub func main = () {
+		"	var f = F.p(P(1))
+		"	match f {
+		"		case .p(p) {
+		"			f = F.q(1.0)
+		"			Console.write(\"\\{p.a}\")
+		"		}
+		"		case _ {}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+	)
+}
+
+pub func test_a_case_name_in_a_field_ends_when_a_call_may_set_that = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct P {
+		"	var int a
+		"}
+		"enum F {
+		"	case p(P p)
+		"	case q(float a)
+		"}
+		"struct W {
+		"	var F f
+		"}
+		"func turn = (ref W w) {
+		"	w.f = F.q(1.0)
+		"}
+		"pub func main = () {
+		"	var w = W(F.p(P(1)))
+		"	match w.f {
+		"		case .p(p) {
+		"			turn(ref w)
+		"			Console.write(\"\\{p.a}\")
+		"		}
+		"		case _ {}
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+	)
+}
+
+pub func test_names_for_an_element_s_parts_end_when_the_list_changes = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"struct P {
+		"	var int a
+		"}
+		"pub func main = () {
+		"	var ps = List<[P, int]>()
+		"	ps.push([P(1), 3])
+		"	if ps.length > 0 {
+		"		const [a, b] = ps.at(0)
+		"		ps.push([P(7), 9])
+		"		Console.write(\"\\{a.a}\")
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+	)
+}
+
+pub func test_a_number_isn_t_set_through_a_ref_once_its_list_has_changed = (ref Tester t) {
+	t.expect_error(
+		"import System
+		"pub func main = () {
+		"	var xs = List<int>()
+		"	xs.push(1)
+		"	if xs.length > 0 {
+		"		ref x = xs.at(0)
+		"		xs.push(2)
+		"		x = 4
+		"	}
+		"}",
+		"borrow_invalidated_mutation",
+	)
+}
