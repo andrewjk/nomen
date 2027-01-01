@@ -480,9 +480,9 @@ which fields are left.
 
 ## Linux: what has been run, and what hasn't
 
-The language's tests ran on Debian 13 arm64 with `compiler/dev/linux_tests.sh` (2027-01-01). x86_64 has only been built. Nothing runs
-either by itself. The atomics need an ARMv8.1 CPU (not a Cortex-A53 or A72, as in a Raspberry Pi 4). The library is built for glibc:
-fibers call `swapcontext`, which musl doesn't have.
+All the language's tests ran on Debian 13 arm64 (`compiler/dev/linux_tests.sh`, 2027-01-02). On x64 only six programs of `bench/` did,
+linked with musl. Nothing runs either by itself. On arm64 the atomics need an ARMv8.1 CPU (not a Cortex-A53 or A72, as in a Raspberry
+Pi 4).
 
 ## A global changed by another task: what the wait rule misses
 
