@@ -2308,3 +2308,28 @@ pub func test_a_case_mono_name_collision_with_a_declared_type_is_rejected = (ref
 	main()
 	t.expect_output("ok")
 }
+
+enum Perhaps<T>: Stringable, Hashable {
+	case none
+	case some(T value)
+
+	func has = (self, out bool) => match self {
+		case .none -> false
+		case .some(_) -> true
+	}
+}
+
+enum Duo<A, B>: Stringable, Equatable {
+	case both(A a, B b)
+}
+
+pub func test_a_generic_enum_has_methods_and_derives_others = (ref Tester t) {
+	const a = Perhaps<int>.some(4)
+	t.equal(a.to_string(), "Perhaps.some(value=4)")
+	t.equal("\{Perhaps<string>.some("x")} \{Perhaps<int>.none}", "Perhaps.some(value=x) Perhaps.none")
+	t.expect(a.has() && !Perhaps<int>.none.has(), "its own methods")
+	t.expect(a.hash() == Perhaps<int>.some(4).hash() && a.hash() != Perhaps<int>.some(5).hash(), "hash")
+	const both = Duo<int, string>.both(1, "x")
+	t.equal(both.to_string(), "Duo.both(a=1, b=x)")
+	t.expect(both == .both(1, "x") && both != .both(1, "y"), "the data is compared")
+}

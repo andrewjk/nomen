@@ -2068,7 +2068,7 @@ func check_leaving = (int tok) {
 		if !is_met {
 			say_wrong(
 				tok,
-				"length_effect_not_met", "Length effect not met: '\{text_between(start_of(effects_.at(at + 3)), start_of(effects_.at(at + 3) + 5))}' isn't so on every path",
+				"length_effect_not_met", "Length effect not met: '\{text_between(start_of(effects_.at(at + 3)), start_of(effects_.at(at + 3) + 5)).trim()}' isn't so on every path",
 			)
 		}
 	}

@@ -308,10 +308,11 @@ pub func derive_enums = () {
 	const end = d_kind.length
 	while derived_to < end; derived_to += 1 {
 		const decl = derived_to
-		if d_kind.at(decl) != D_ENUM || d_trait_count.at(decl) == 0 || d_param_count.at(decl) > 0 {
+		if d_kind.at(decl) != D_ENUM || d_trait_count.at(decl) == 0 {
 			continue
 		}
-		const type_ = declared_type(decl, 0)
+		const count = d_param_count.at(decl)
+		const type_ = declared_type(decl, if count > 0 -> pattern_list(count) else -> 0)
 		const name = name_text(d_name.at(decl)).copy()
 		if has_trait(type_, "Stringable") && find_in(TYPE_SCOPE + decl, K_to_string) == 0 {
 			lay_out(type_)
