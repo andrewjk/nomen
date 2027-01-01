@@ -7,6 +7,8 @@ pub const N_FLOAT = 2
 pub const N_CHAR = 3
 pub const N_BOOL = 4
 pub const N_NULL = 5
+/** In place of a value that should be there. **/
+pub const NOTHING_THERE = 1
 /** A string without interpolation: its token. **/
 pub const N_STR = 6
 /** a = the first part. **/
@@ -569,7 +571,7 @@ func parse_primary = (out int) {
 		case _ {
 			error_tok(p, "expected_token", "Expected a value")
 			p += 1
-			return node(N_NULL, at, 0, 0, 0)
+			return node(N_NULL, at, NOTHING_THERE, 0, 0)
 		}
 	}
 }

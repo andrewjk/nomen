@@ -1807,6 +1807,10 @@ pub func check = (int n, int wanted, out int) {
 			return set_type(n, TY_BOOL)
 		}
 		case N_NULL {
+			if n_a.at(n) == NOTHING_THERE {
+				// (Which was said already.)
+				return n
+			}
 			return set_type(n, if is_nullable(want) -> want else -> TY_NULL)
 		}
 		case N_STR {
@@ -2875,6 +2879,10 @@ func check_field = (int n, int want, out int) {
 		type_,
 		name,
 	) else -> 0
+	if field == 0 && name == 0 && error_count > 0 {
+		// (No name is there, which was said already.)
+		return n
+	}
 	if field == 0 {
 		is_about_name = ty_kind.at(type_) == TK_STRUCT
 		error_node(n, "field_not_found", "\{type_text(type_)} has no field '\{name_text(name)}'")
