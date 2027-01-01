@@ -143,22 +143,23 @@ func cw_find_kinds = () {
 				if is_memory(word) && n >= 0 && n < F0 {
 					bases = bases | (1 << n)
 				}
-				// (The last two: an item, from where the items are.)
+				// (The last two: an item, from where the items are. For WebAssembly this has to be right: a place has 32 bits there.)
 				if is_memory(word) && cw_learn(
 					n,
 					CK_PLACE,
-				) || (word & 0xFFFF03FF) == 0x8B000000 && (word & 0xFC00) != 0 && cw_learn(
-					d,
-					CK_PLACE,
-				) || word == 0x9B000000 && cw_learn(d, CK_PLACE) {
+				) || !for_js && ((word & 0xFFFF03FF) == 0x8B000000 && (word & 0xFC00) != 0 && cw_learn(
+						d,
+						CK_PLACE,
+					) || word == 0x9B000000 && cw_learn(d, CK_PLACE)) {
 					is_changed = true
 				}
 			}
-			if word == 0x9B000000 && cw_learn(i_a.at(i), CK_PLACE) {
+			if word == 0x9B000000 && !for_js && cw_learn(i_a.at(i), CK_PLACE) {
 				is_changed = true
 			}
 			if (how & IS_MOVE) != 0 || word == C_ADD || (word & 0xBF800000) == 0x91000000 || (word & 0xBFFF03FF) == 0x8B000000 {
-				const is_place = (n == SP && (how & IS_MOVE) == 0) || cw_kind_of(n) == CK_PLACE
+				// (31 is the frame only for some of these: for a move, or to add a register to, it is 0.)
+				const is_place = (n == SP && (how & IS_MOVE) == 0 && (word & 0xBFFF03FF) != 0x8B000000) || cw_kind_of(n) == CK_PLACE
 				if (is_place && cw_learn(
 						d,
 						CK_PLACE,
@@ -764,12 +765,20 @@ func cw_given = (
 
 /** Start the table of a type for a trait, or of what a closure took with it. **/
 pub func start_c_table = (int inst) {
+	if for_js {
+		start_wasm_table(inst)
+		return
+	}
 	cw_mask.fill_to(fi_decl.length)
 	cw_mask.set(inst, -1)
 	cw_tables.push_text("static const u64 t\{inst}[]={")
 }
 
 pub func put_c_entry = (int inst) {
+	if for_js {
+		put_wasm_entry(inst)
+		return
+	}
 	if inst == 0 {
 		cw_tables.push_text("0,")
 		return
@@ -779,6 +788,10 @@ pub func put_c_entry = (int inst) {
 }
 
 pub func put_c_number = (int value) {
+	if for_js {
+		put_wasm_number(value)
+		return
+	}
 	cw_tables.push_text("(u64)\{value}ll,")
 }
 

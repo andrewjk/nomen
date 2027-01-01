@@ -104,6 +104,9 @@ are written could be a list's length as far as `clang` can tell, so it reads tha
   something twice.
 - Through C (`MODE=--c dev/suite.sh`): the same results for all but 6 of the 7,073 test programs. In 5 of them tasks race, and one
   waits for a loop that never ends, which `clang` ends. The compiler built that way writes the same programs, byte for byte.
+- As JavaScript (`MODE=--js dev/suite.sh`): 4,358 of the 4,379 programs that run print the same. The others use sockets or a
+  terminal, stop a process or a loop that doesn't wait, or ask for `META.arch`. The compiler made that way writes the same
+  programs, byte for byte: itself in 1.2 s. In a browser, tasks and sleeping work too.
 - Linux on arm64 (`dev/linux.py`, in a virtual machine): 4,374 of 4,379 programs print what they should, by default and
   with `--release`. Four print the system's name, the home folder or a last digit of `cbrt`, and one writes to a literal
   in glibc's `dirname`. The compiler makes itself there, byte for byte what it makes on macOS, in 0.42 s. Left out: the
@@ -122,6 +125,13 @@ are written could be a list's length as far as `clang` can tell, so it reads tha
 For `--arch c` (`src/cwrite.nm`) the second step stops before registers are given out. The same instructions are written as
 C, one statement each, so what is checked, copied and freed is the same for both targets. The passes that make a
 function faster are left out, and `clang` does that. The library's runtime is an object that `library.sh` makes.
+
+For `--arch js` (`src/wasm.nm`) the same instructions become WebAssembly, in one `.mjs` file with what it needs around it. So
+whole numbers, text, memory and what is freed are the same as in a native program. `library/runtime_js.c` has the memory,
+files as C has them, and tasks, and `library.sh` compiles it with `zig` (without `zig` there is no JavaScript target).
+`library/runtime_js.mjs` has what only JavaScript can do. Tasks take turns, and one that waits is suspended, which needs
+WebAssembly with Promise Integration: Node 25 or later, or a recent browser. In a page, the module's `ended` is a promise of
+the exit code, and `globalThis.__nomen_write(fd, bytes)` gets what is printed, if it is there.
 
 The library's C (TLS, public keys and everything the controls do) is compiled once, by `library.sh`. A program that uses
 controls gets that code copied in, and the system loads AppKit for it. `.on_click(…)` and the like (`src/handlers.nm`) are
@@ -142,7 +152,7 @@ It needs the port first (`compiler/tools/dev/build.sh`).
 - `dev/library.py`: what of the library can't be shown to be right, against `library/unproven.txt` (`library.sh` runs it);
   `dev/shown.py edit`, change `build/shown`, then `dev/shown.py save`: give the library constraints of its own
 - `build/nomenf target x.nm -o x`: compile a program. `--release` takes about 4 times as long and makes faster
-  programs, without debug information. `--c` goes through C (and with `--names` leaves it there, in `x.c`). `--no-debug` only leaves that out. `--times` shows where the time goes, and `--names` keeps names for crash reports.
+  programs, without debug information. `--c` goes through C (and with `--names` leaves it there, in `x.c`). `--js` writes JavaScript. `--no-debug` only leaves that out. `--times` shows where the time goes, and `--names` keeps names for crash reports.
 
 In `dev/`:
 
@@ -150,7 +160,8 @@ In `dev/`:
 - `port.sh`: compile the port. `pcmp.sh LIST [aarch64]`: does that port write the same code?
 - `suite.sh [filter]`: the test programs. `truth.sh` first writes what the current compiler makes of them.
   `compiler/tools/dev/test_programs.mjs` makes the programs. `worse.sh` lists what broke since `suite.keep`.
-  `MODE=--c` goes through C, with the results in `build/c.txt`, and `PART=0/8` takes every eighth program.
+  `MODE=--c` goes through C, with the results in `build/c.txt`, `MODE=--js` writes JavaScript, with the results in
+  `build/js.txt` (`js_diff.sh` shows what differs), and `PART=0/8` takes every eighth program.
   `MODE=--audit` makes it list what leaks in `build/audit.txt`, and `leaks.py` says where that was allocated.
 - `all.sh`: make the library and the compiler, and format its sources. `codes.py [-v]`: the error codes
 - `linux.py [filter]`: the programs of `suite.sh`, in a Lima machine named `nomen-linux` (start it first, and stop it
@@ -158,7 +169,8 @@ In `dev/`:
   `where.py` says in which function a program there crashed.
 - `gui.mjs [--c] [--release] [--audit] [filter]`: the tests of the controls, without showing windows in the Dock.
   `reach.py FUNCTION GLOBAL`: how a function of the compiler comes to change a global
-- `bench.sh try`, `speed.sh`: output and speed of the programs in `bench/`
+- `bench.sh try`, `speed.sh`, `js_bench.sh`: output and speed of the programs in `bench/`
+- `quick.sh`: build the compiler with the last one that worked (`build/nomenf.ok`), in a second
 - `unsafe.sh`: the unsafe programs. `guard.py LIST`: programs under guard malloc. `fuzz.sh`: made-up guarded reads
 - `warned.py truth|cmp`: the warnings, against the current compiler's. `advice.py`: follow every warning in every program, and see
   that it still compiles

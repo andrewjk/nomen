@@ -49,6 +49,8 @@ func print_help = () {
 "  --in, -i <path>        Input file or folder
 "  --out, -o <path>       Output file
 "  --config, -c <path>    A JSON file of settings
+"  --arch, -a <arch>      What to make: aarch64 (the default), c (through C), or js (JavaScript with WebAssembly)
+"  --platform, -p <name>  What to make it for: macos or linux (default: this one)
 "  --watch, -w            Start again when a file changes
 "  --filter, -f <regex>   Only run test files whose path in the project matches
 "  --lib, -l <path>       Folder of the System library
@@ -119,9 +121,11 @@ func read_arguments = (Init init) {
 				cmd_jobs = int.parse(value)
 			}
 			case "--arch", "-a" {
-				for_c = value == "c"
+				for_js = value == "js"
+				// (What is made for JavaScript starts as what C is made from.)
+				for_c = value == "c" || for_js
 				if value != "aarch64" && !for_c {
-					stop_with("This compiler doesn't make programs for '\{value}' yet, only for aarch64 and c")
+					stop_with("Unknown target: '\{value}'. It can be aarch64, c or js")
 				}
 			}
 			case "--platform", "-p" {
@@ -369,12 +373,15 @@ func run_program_command = () {
 	}
 	const from = Time.now_ns() as int
 	only_checks = cmd == "check"
+	if for_js && for_audit {
+		stop_with("--audit isn't for --arch js: use it with the other targets")
+	}
 	for_debug = cmd == "debug" || (cmd_debug ?? !for_release)
 	if cmd_fixes {
 		fix_program(input, cmd_json)
 	}
 	open_project(input)
-	const made = if cmd_out != "" -> cmd_out.copy() else -> "\{build_folder(input)}/\{Path.stem(input)}"
+	const made = if cmd_out != "" -> cmd_out.copy() else -> "\{build_folder(input)}/\{Path.stem(input)}\{if for_js -> ".mjs" else -> ""}"
 	if !only_checks {
 		var _ = Directory.create_all(folder_of(made))
 	}
@@ -399,7 +406,10 @@ func run_program_command = () {
 		return
 	}
 	var line = shell_word(if made.contains("/") -> made else -> "./\{made}")
-	if cmd == "debug" {
+	if for_js {
+		line = "\{shell_word(Env.get("NODE") ?? "node")} \{if cmd == "debug" -> "--inspect-brk " else -> ""}\{line}"
+	}
+	if cmd == "debug" && !for_js {
 		const debugger = Env.get("NOMEN_DEBUGGER") ?? "lldb"
 		line = "\{debugger} \{if Path.file_name(debugger).starts_with("gdb") -> "--args" else -> "--"} \{line}"
 	}
@@ -443,6 +453,9 @@ func watch_program = (string input) {
 	}
 	if cmd_lib != "" {
 		line += " --lib \{shell_word(cmd_lib)}"
+	}
+	if for_c {
+		line += if for_js -> " --arch js" else -> " --arch c"
 	}
 	if for_release {
 		line += " --release"

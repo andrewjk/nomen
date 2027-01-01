@@ -33,7 +33,13 @@ if { command -v zig > /dev/null || [ -n "$NOMEN_CC" ]; } && { [ ! -s $L ] || [ b
 		npx tsx library/runtime.mts "$PWD/$L" --linux --native --audit || exit 1
 	npx tsx library/runtime.mts "$PWD/build/linux_native_c.o" --linux --native --c && npx tsx library/runtime.mts "$PWD/build/linux_audit_c.o" --linux --native --audit --c || exit 1
 fi
+# For JavaScript, if there is something to compile C to WebAssembly with.
+mkdir -p build/js
+if command -v zig > /dev/null && { [ ! -s build/js/js_names.txt ] || [ -n "$(find library/runtime_js.c library/runtime_js.mjs library/js.sh library/js.mjs -newer build/js/js_names.txt -print -quit)" ]; }; then
+	library/js.sh "$PWD/build/js" || exit 1
+fi
 node library.mjs ../../core build/target && cp build/{runtime,native,audit,gui,audit_gui}.bin build/{native,audit,gui,audit_gui}_c.o build/target/ || exit 1
 [ ! -s $L ] || cp build/linux_*.bin build/linux_*_c.o build/target/
+[ ! -s build/js/js_names.txt ] || cp build/js/js_names.txt build/js/js_runtime.mjs build/target/
 # What is different from last time has to be shown to be right (or be in library/unproven.txt).
 [ ! -x build/nomenf ] || dev/library.py > build/library.log || { cat build/library.log; exit 1; }

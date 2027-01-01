@@ -907,7 +907,7 @@ func parse_meta = (out int) {
 	p += 3
 	match what {
 		case "arch" {
-			return text_node(node(N_STR, at, 0, 0, 0), "fast")
+			return text_node(node(N_STR, at, 0, 0, 0), target_name())
 		}
 		case "platform", "os" {
 			return text_node(node(N_STR, at, 0, 0, 0), if for_linux -> "linux" else -> "macos")

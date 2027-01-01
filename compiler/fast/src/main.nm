@@ -580,7 +580,10 @@ func compile = (string path) {
 	const start = push_inst(0, 0, G_START)
 	write_start(start, main_, init, in_order, g_inst)
 	const checked = now()
-	if error_count == 0 && for_c {
+	if error_count == 0 && for_js {
+		write_js(path, start)
+	}
+	if error_count == 0 && for_c && !for_js {
 		compile_c(path, start)
 	}
 	if error_count == 0 && !for_c {
@@ -610,6 +613,11 @@ func counted_name = (string name, out string) {
 
 func bind_foreign = (int inst) {
 	const name = counted_name(name_text(d_name.at(fi_decl.at(inst))))
+	if for_js {
+		write_wasm_foreign(inst, name)
+		fi_code.set(inst, 0)
+		return
+	}
 	if for_c {
 		write_c_foreign(inst, name)
 		fi_code.set(inst, 0)
@@ -644,6 +652,10 @@ pub func compile_program = (string source, string to) {
 
 /** Read it. **/
 pub func start_program = (string source) {
+	if for_js {
+		// (What the library asks of the system is what macOS has: runtime_js.mjs does it.)
+		for_linux = false
+	}
 	init_names()
 	init_decls()
 	init_types()
@@ -707,6 +719,10 @@ pub func main = (Init init) {
 			}
 			case "--c" {
 				for_c = true
+			}
+			case "--js" {
+				for_c = true
+				for_js = true
 			}
 			case "--linux" {
 				for_linux = true

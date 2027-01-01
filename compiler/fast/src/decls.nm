@@ -870,7 +870,7 @@ func is_true_here = (int from, int end, out bool) {
 		if kind_of(i) == T_NAME && value_of(i) == K_META {
 			const what = value_of(i + 2)
 			const wanted = string_text(i + 4)
-			const has = if what == K_arch -> (if for_c && !is_library_ns(file_ns.at(file_of(start_of(i)))) -> "c" else -> "aarch64") else -> (if for_linux -> "linux" else -> "macos")
+			const has = if what == K_arch -> (if is_library_ns(file_ns.at(file_of(start_of(i)))) -> "aarch64" else -> target_name()) else -> (if for_linux -> "linux" else -> "macos")
 			one = (wanted == has) == (kind_of(i + 3) == T_EQ)
 			i += 5
 		} else {
@@ -1472,4 +1472,11 @@ func declared_code = (int decl, out string) => switch {
 	case d_kind.at(decl) == D_TRAIT -> "trait_already_declared"
 	case d_kind.at(decl) == D_TYPE -> "named_type_already_declared"
 	case _ -> "variable_already_declared"
+}
+
+/** What `META.arch` is for the program. (The library is the same for all of them.) **/
+func target_name = (out string) => switch {
+	case for_js -> "js"
+	case for_c -> "c"
+	case _ -> "aarch64"
 }

@@ -142,8 +142,12 @@ changed back on its own; the ones that need a decision come first.
 ## Different
 
 - `Box<T>?` is one pointer, so `META.size_of` and `META.offset_of` give other numbers.
-- `META.arch` is `"aarch64"`, or `"c"` with `--arch c`. `#raw` bodies in the library have a version in Nomen instead
-  (`library/bodies.nm`), for both. Programs can't use `#raw`.
+- `META.arch` is `"aarch64"`, or `"c"` with `--arch c` and `"js"` with `--arch js`. `#raw` bodies in the library have a version in Nomen
+  instead (`library/bodies.nm`), for all of them. Programs can't use `#raw`.
+- With `--arch js` a program is WebAssembly with JavaScript around it, and runs as a native one does: an `int` has 64
+  bits, text is UTF-8, memory is freed when it isn't used any more, and tasks take turns (a loop that never waits stops
+  the others). A program that waits for another task needs Node 25 or later. Sockets, TLS and terminals aren't there. A
+  process runs when its output or exit code is first needed, with what was written to it until then, as now.
 - `--arch` is `aarch64` if it isn't given. Through C, dividing by 0 and -1 and making a whole number of a float that is too
   big give what an arm64 processor gives.
 - Type names in messages and `META` are written `List<int>`, not `List_int`.
@@ -179,7 +183,7 @@ source, so:
 - `docs --in` a path that isn't there is an error. The handle types made for `#handle` aren't listed.
 - `check --fix` makes the changes that move something last. One is undone if it leads to an error about the name it moves.
   "Insert 'mv'" and "Leave out the 'mv'" are offered for calls too.
-- `--trace`, `--fast-math`, other targets and other platforms are refused.
+- `--trace`, `--fast-math`, `--audit` with `--arch js` and other platforms are refused.
 
 ### In an editor
 
@@ -195,7 +199,8 @@ source, so:
 ## Not there yet
 
 - C code in a program (`#raw("c")`), and anything but macOS and Linux on arm64.
-- The JavaScript target stays with the current compiler.
+- Source maps for JavaScript. The playground on the site uses the current compiler.
+- A function that runs once, with a long loop in it, is only optimised by Node with `node --no-liftoff`.
 - The errors have the codes of the current compiler where there is one. The 41 others are in `new_codes.txt`, and have no
   page on the site yet.
 - Debug information for what's made with `--release`.

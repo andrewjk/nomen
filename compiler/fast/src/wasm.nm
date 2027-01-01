@@ -1,0 +1,1886 @@
+import System
+import System::IO
+
+// The program for `--arch js`: WebAssembly, in a JavaScript module that Node or a browser runs.
+//
+// Each function is a list of simple instructions on registers of its own (regs.nm), as it is for C (cwrite.nm). Here a
+// register is a local of WebAssembly, the frame is part of a stack in its memory, and a jump leaves a block or goes
+// round a loop. A pointer has 64 bits for the program, of which the memory takes 32.
+//
+// A function takes the registers that `wm_mask` says, and gives two numbers. What is called by its address takes them
+// all, so there is another function for that, which is in the table of the module. Memory, strings, tasks and the
+// like are in library/runtime_js.c, and what only JavaScript can do is in library/runtime_js.mjs.
+
+/** Whether the program is made through WebAssembly. (`for_c` is set too: up to here it is the same.) **/
+pub var for_js = false
+
+/** Where the program's data starts: what is below is for library/runtime_js.c, and its stack. **/
+const WM_DATA = 5242880
+/** Where its functions start in the table. **/
+const WM_TABLE = 1024
+
+// Types of locals.
+const W_I32 = 0x7F
+const W_I64 = 0x7E
+const W_F32 = 0x7D
+const W_F64 = 0x7C
+const W_V128 = 0x7B
+
+/** The function in hand. **/
+var wb = Bytes()
+/** All of them, each with what its locals are before it. **/
+var wm_code = Bytes()
+/** For each function: where it is in `wm_code` + 1, and how long it is; -1 for a table. **/
+var wm_from = Vec()
+var wm_size = Vec()
+/** For each: 1 if something has its address. **/
+var wm_taken = Vec()
+/** What is only known at the end: where (in `wb`, and then in `wm_code`), what kind, and of what. **/
+var wm_fix = Vec()
+var wm_own_fix = Vec()
+const WF_CALL = 1
+const WF_HELPER = 2
+const WF_CODE = 3
+const WF_ZERO = 4
+const WF_TEXT = 5
+const WF_LENGTH = 6
+/** The tables, and where in them the address of a function goes. **/
+var wm_tables = Bytes()
+var wm_table_at = Vec()
+var wm_entries = Vec()
+/** C functions: where each is among the imports. **/
+var wm_imports = Bytes()
+var wm_import_count = 0
+var wm_import_names = List<string>()
+/** The types of functions: as bytes, and where each starts. **/
+var wm_types = List<string>()
+/** The local of each register, + 1, and the types of those after the parameters. **/
+var wm_local = Vec()
+var wm_kinds = Vec()
+var wm_params = 0
+/** What each register is always: 1 if it is a number, which is then in `wm_number`. **/
+var wm_const = Vec()
+var wm_number = Wide()
+var wm_uses = Vec()
+var wm_defs = Vec()
+/** Where the last thing that was written is, if it is setting a local, and which register that is for. **/
+var wm_last_at = -1
+var wm_last_reg = -1
+/** What was compared last: whole numbers or floats, and where they are. **/
+var wm_flag_kind = 0
+var wm_flag_a = -1
+var wm_flag_b = -1
+var wm_flag_number = 0
+const WC_WHOLE = 1
+const WC_NUMBER = 2
+const WC_DOUBLE = 3
+const WC_SINGLE = 4
+/** They are in locals of their own. **/
+const WC_KEPT = 5
+const WC_KEPT_FLOAT = 6
+
+// Registers of its own, after those with a meaning.
+const WR_FRAME = 50
+const WR_WIDE = 51
+const WR_A = 52
+const WR_B = 53
+const WR_FA = 54
+const WR_FB = 55
+
+/** What a function that is called by its address takes: x0 to x9, and x15. **/
+const WM_ALL = 0x83FF
+
+func wm_leb = (ref Bytes to, int value) {
+	var rest = value
+	while rest >= 128 {
+		to.push((rest & 127) | 128)
+		rest = rest >> 7
+	}
+	to.push(rest)
+}
+
+func wm_signed = (ref Bytes to, int value) {
+	var rest = value
+	while rest < -64 || rest > 63 {
+		to.push((rest & 127) | 128)
+		rest = rest >> 7
+	}
+	to.push(rest & 127)
+}
+
+/** A number in five bytes, whatever it is, to fill in later. **/
+func wm_five = (ref Bytes to, int at, int value) {
+	var rest = value
+	var i = 0
+	while i < 5; i += 1 {
+		to.set(at + i, (rest & 127) | (if i < 4 -> 128 else -> 0))
+		rest = rest >> 7
+	}
+}
+
+func wm_later = (int kind, int value) {
+	wm_own_fix.push(wb.length)
+	wm_own_fix.push(kind)
+	wm_own_fix.push(value)
+	wb.zeros(5)
+}
+
+func wm_name = (ref Bytes to, string name) {
+	wm_leb(ref to, name.length)
+	to.push_text(name)
+}
+
+/** The number of a type: of a function that takes and gives these. **/
+func wm_type = (string takes, string gives, out int) {
+	const text = "\{takes}>\{gives}"
+	var i = 0
+	for had of wm_types {
+		if had == text {
+			return i
+		}
+		i += 1
+	}
+	wm_types.push(mv text)
+	return i
+}
+
+/** Which registers a function takes. **/
+func wm_mask = (int inst, out int) {
+	const list = fi_list.at(inst)
+	if list < 0 || list == G_LAMBDA {
+		return WM_ALL
+	}
+	if fi_decl.at(inst) == 0 {
+		return 0x103
+	}
+	const count = fi_count.at(inst)
+	const has_place = !is_scalar(fi_result.at(inst)) && !(fi_lends.at(inst) != 0 && !is_nullable(fi_result.at(inst)))
+	return (if count > 8 -> 0x2FF else -> (1 << count) - 1) | (if has_place -> 0x100 else -> 0)
+}
+
+func wm_count = (int mask, out int) {
+	var count = 0
+	var i = 0
+	while i < 16; i += 1 {
+		count += (mask >> i) & 1
+	}
+	return count
+}
+
+func wm_repeat = (string what, int count, out string) {
+	var text = ""
+	var i = 0
+	while i < count; i += 1 {
+		text += what
+	}
+	return text
+}
+
+// ---- Registers
+
+/** What type the local of a register has. **/
+func wm_kind = (int reg, out int) {
+	if reg < FIRST_V {
+		return match reg {
+			case WR_FRAME -> W_I32
+			case WR_WIDE -> W_V128
+			case WR_FA, WR_FB -> W_F64
+			case _ -> W_I64
+		}
+	}
+	return match cw_kinds.at(reg - FIRST_V) {
+		case CK_DOUBLE -> W_F64
+		case CK_FLOAT -> W_F32
+		case CK_PLACE -> W_I32
+		case _ -> W_I64
+	}
+}
+
+func wm_index = (int reg, out int) {
+	if wm_local.at(reg) == 0 {
+		wm_kinds.push(wm_kind(reg))
+		wm_local.set(reg, wm_params + wm_kinds.length)
+	}
+	return wm_local.at(reg) - 1
+}
+
+/** Turn what is on top from one type to another, with the same bits. **/
+func wm_turn = (int from, int to) {
+	if from == to {
+		return
+	}
+	if from == W_F64 {
+		wb.push(0xBD)
+		if to != W_I64 {
+			wm_turn(W_I64, to)
+		}
+		return
+	}
+	if from == W_F32 {
+		wb.push(0xBC)
+		wm_turn(W_I32, to)
+		return
+	}
+	match to {
+		case W_I64 -> wb.push(0xAD)
+		case W_I32 -> wb.push(0xA7)
+		case W_F64 {
+			if from == W_I32 {
+				wb.push(0xAD)
+			}
+			wb.push(0xBF)
+		}
+		case _ {
+			if from == W_I64 {
+				wb.push(0xA7)
+			}
+			wb.push(0xBE)
+		}
+	}
+}
+
+/** A number on top, as a type that has these bits. **/
+func wm_push_number = (int value, int type_) {
+	wm_last_at = -1
+	match type_ {
+		case W_I64 {
+			wb.push(0x42)
+			wm_signed(ref wb, value)
+		}
+		case W_I32 {
+			wb.push(0x41)
+			wm_signed(ref wb, (value << 32) >> 32)
+		}
+		case W_F64 {
+			wb.push(0x44)
+			wb.push64(value)
+		}
+		case _ {
+			wb.push(0x43)
+			wb.push32(value & 0xFFFFFFFF)
+		}
+	}
+}
+
+/** Put what a register has on top, as this type. **/
+func wm_push = (int reg, int type_) {
+	if reg == ZR || reg == X17 + 1 {
+		wm_push_number(0, type_)
+		return
+	}
+	if reg >= FIRST_V && wm_const.at(reg - FIRST_V) == 1 {
+		wm_push_number(wm_number.at(reg - FIRST_V), type_)
+		return
+	}
+	const index = wm_index(reg)
+	if wm_last_reg == reg && wm_last_at >= 0 {
+		// It was just set.
+		if reg >= FIRST_V && wm_uses.at(reg - FIRST_V) == 1 && wm_defs.at(reg - FIRST_V) == 1 {
+			wb.cut(wm_last_at)
+		} else {
+			wb.set(wm_last_at, 0x22)
+		}
+		wm_last_at = -1
+		wm_turn(wm_kind(reg), type_)
+		return
+	}
+	wm_last_at = -1
+	wb.push(0x20)
+	wm_leb(ref wb, index)
+	wm_turn(wm_kind(reg), type_)
+}
+
+/** Give a register what is on top, which has this type. **/
+func wm_give = (int reg, int type_) {
+	if reg == ZR {
+		wb.push(0x1A)
+		return
+	}
+	wm_turn(type_, wm_kind(reg))
+	const index = wm_index(reg)
+	wm_last_at = wb.length
+	wm_last_reg = reg
+	wb.push(0x21)
+	wm_leb(ref wb, index)
+}
+
+/** (Something was written, or it is another place: what was set before can't be taken back.) **/
+func wm_settle = () {
+	wm_last_at = -1
+}
+
+func wm_op = (int code_) {
+	wm_last_at = -1
+	wb.push(code_)
+}
+
+/** `op d, n, m`, all of one type. **/
+func wm_three = (int i, int code_, int type_) {
+	wm_push(i_n.at(i), type_)
+	wm_push(i_m.at(i), type_)
+	wm_op(code_)
+	wm_give(i_d.at(i), type_)
+}
+
+/** `op d, n`. **/
+func wm_two = (int i, int code_, int from, int to) {
+	wm_push(i_n.at(i), from)
+	wm_op(code_)
+	wm_give(i_d.at(i), to)
+}
+
+/** Put an address on top, as far as it isn't in what this gives: what the load or store adds. **/
+func wm_place = (int reg, int off, out int) {
+	wm_push(if reg == SP -> WR_FRAME else -> reg, W_I32)
+	if off < 0 {
+		wm_push_number(off, W_I32)
+		wm_op(0x6A)
+		return 0
+	}
+	return off
+}
+
+func wm_access = (int code_, int off) {
+	wm_op(code_)
+	wb.push(0)
+	wm_leb(ref wb, off)
+}
+
+func wm_vector = (int code_) {
+	wm_op(0xFD)
+	wm_leb(ref wb, code_)
+}
+
+// ---- Comparing
+
+/** Put 1 or 0 on top: whether `condition` held when they were compared. **/
+func wm_condition = (int condition) {
+	// (More than one may look at it.)
+	wm_settle()
+	if wm_flag_kind == WC_DOUBLE || wm_flag_kind == WC_SINGLE || wm_flag_kind == WC_KEPT_FLOAT {
+		const single = wm_flag_kind == WC_SINGLE
+		const type_ = if single -> W_F32 else -> W_F64
+		const kept = wm_flag_kind == WC_KEPT_FLOAT
+		wm_push(if kept -> WR_FA else -> wm_flag_a, type_)
+		wm_push(if kept -> WR_FB else -> wm_flag_b, type_)
+		const less = if single -> 0x5B else -> 0x61
+		const code_ = match condition {
+			case EQ, NE -> 0
+			case MI, PL -> 2
+			case GT, LE -> 3
+			case LS, HI -> 4
+			case _ -> 5
+		}
+		wm_op(if code_ == 0 -> less else -> less + code_)
+		if condition == NE || condition == PL || condition == HI || condition == LE || condition == LT {
+			wm_op(0x45)
+		}
+		return
+	}
+	match wm_flag_kind {
+		case WC_KEPT {
+			wm_push(WR_A, W_I64)
+			wm_push(WR_B, W_I64)
+		}
+		case WC_NUMBER {
+			if wm_flag_number == 0 && (condition == EQ || condition == NE) {
+				wm_push(wm_flag_a, W_I64)
+				wm_op(0x50)
+				if condition == NE {
+					wm_op(0x45)
+				}
+				return
+			}
+			wm_push(wm_flag_a, W_I64)
+			wm_push_number(wm_flag_number, W_I64)
+			wm_settle()
+		}
+		case _ {
+			wm_push(wm_flag_a, W_I64)
+			wm_push(wm_flag_b, W_I64)
+		}
+	}
+	if condition == MI || condition == PL {
+		wm_op(0x7D)
+		wm_push_number(0, W_I64)
+		wm_op(if condition == MI -> 0x53 else -> 0x59)
+		return
+	}
+	wm_op(match condition {
+			case EQ -> 0x51
+			case NE -> 0x52
+			case LT -> 0x53
+			case LO -> 0x54
+			case GT -> 0x55
+			case HI -> 0x56
+			case LE -> 0x57
+			case LS -> 0x58
+			case GE -> 0x59
+			case _ -> 0x5A
+		})
+}
+
+/** Whether an instruction looks at what was compared. **/
+func wm_looks = (int i, out bool) {
+	const how = i_how.at(i)
+	const word = i_word.at(i) & 0xFFFFFFFF
+	if (how & IS_BRANCH) != 0 {
+		return (word & 0x7F000000) == 0x54000000
+	}
+	if (how & (IS_NUMBER | IS_PAIR | IS_CALL | IS_MOVE | IS_END)) != 0 {
+		return false
+	}
+	return (word & 0xFFF00FF0) == 0xFA400000 || (word & 0xFFFF0FE0) == 0x9A9F07E0 || (word & 0xFFFF0FFF) == 0x9A800000
+}
+
+func wm_compares = (int i, out bool) {
+	if (i_how.at(i) & (IS_BRANCH | IS_NUMBER | IS_PAIR | IS_CALL | IS_MOVE | IS_END)) != 0 {
+		return false
+	}
+	const word = i_word.at(i) & 0xFFFFFFFF
+	return word == 0xEB00001F || word == 0x1E602000 || word == 0x1E202000 || (word & 0xFFC003FF) == 0xF100001F || (word & 0xFFC003FF) == 0xB100001F || (word & 0xFFF00FF0) == 0xFA400000
+}
+
+/** Whether what is compared at `at` is still there, unchanged, wherever it is looked at. **/
+func wm_stays = (int at, int a, int b, ref Bytes marks, out bool) {
+	var is_changed = false
+	var i = at + 1
+	while i < i_word.length; i += 1 {
+		if marks.at(i) != 0 {
+			is_changed = true
+		}
+		if wm_looks(i) {
+			if is_changed {
+				return false
+			}
+		}
+		if wm_compares(i) || (i_how.at(i) & IS_END) != 0 {
+			return true
+		}
+		if (i_how.at(i) & D_DEF) != 0 && (i_d.at(i) == a || i_d.at(i) == b) {
+			is_changed = true
+		}
+		if (i_how.at(i) & IS_CALL) != 0 && (a < FIRST_V || (b >= 0 && b < FIRST_V)) {
+			is_changed = true
+		}
+	}
+	return true
+}
+
+func wm_compare = (int i, int kind, int number, ref Bytes marks) {
+	const a = i_n.at(i)
+	const b = i_m.at(i)
+	wm_flag_kind = kind
+	wm_flag_a = a
+	wm_flag_b = b
+	wm_flag_number = number
+	if wm_stays(i, a, b, ref marks) {
+		return
+	}
+	if kind == WC_DOUBLE || kind == WC_SINGLE {
+		const type_ = if kind == WC_SINGLE -> W_F32 else -> W_F64
+		wm_push(a, type_)
+		if kind == WC_SINGLE {
+			wm_op(0xBB)
+		}
+		wm_give(WR_FA, W_F64)
+		wm_settle()
+		wm_push(b, type_)
+		if kind == WC_SINGLE {
+			wm_op(0xBB)
+		}
+		wm_give(WR_FB, W_F64)
+		wm_settle()
+		wm_flag_kind = WC_KEPT_FLOAT
+		return
+	}
+	wm_push(a, W_I64)
+	wm_give(WR_A, W_I64)
+	wm_settle()
+	if kind == WC_NUMBER {
+		wm_push_number(number, W_I64)
+	} else {
+		wm_push(b, W_I64)
+	}
+	wm_give(WR_B, W_I64)
+	wm_settle()
+	wm_flag_kind = WC_KEPT
+}
+
+// ---- Instructions
+
+/** A load or a store: whether it is one. **/
+func wm_memory = (int i, int word, out bool) {
+	if !is_memory(word) {
+		return false
+	}
+	const is_float_ = (word & 0x04000000) != 0
+	const way = (word >> 22) & 3
+	const is_wide = is_float_ && way > 1
+	const size = if is_wide -> 4 else -> word >> 30
+	const off = if (word & 0x3B000000) == 0x39000000 -> ((word >> 10) & 4095) << size else -> (((word >> 12) & 511) << 55) >> 55
+	const d = i_d.at(i)
+	const more = wm_place(i_n.at(i), off)
+	if is_wide {
+		if way == 2 {
+			wm_push(WR_WIDE, W_V128)
+			wm_op(0xFD)
+			wb.push(11)
+		} else {
+			wm_op(0xFD)
+			wb.push(0)
+		}
+		wb.push(0)
+		wm_leb(ref wb, more)
+		if way != 2 {
+			wm_give(WR_WIDE, W_V128)
+		}
+		return true
+	}
+	const kind = if d == ZR -> W_I64 else -> wm_kind(d)
+	if way == 0 {
+		switch {
+			case size == 3 && kind == W_F64 {
+				wm_push(d, W_F64)
+				wm_access(0x39, more)
+			}
+			case size == 2 && kind == W_F32 {
+				wm_push(d, W_F32)
+				wm_access(0x38, more)
+			}
+			case size == 2 && kind == W_I32 {
+				wm_push(d, W_I32)
+				wm_access(0x36, more)
+			}
+			case _ {
+				wm_push(d, W_I64)
+				wm_access(match size {
+						case 0 -> 0x3C
+						case 1 -> 0x3D
+						case 2 -> 0x3E
+						case _ -> 0x37
+					}, more)
+			}
+		}
+		return true
+	}
+	if size == 3 && kind == W_F64 {
+		wm_access(0x2B, more)
+		wm_give(d, W_F64)
+		return true
+	}
+	if size == 2 && kind == W_F32 {
+		wm_access(0x2A, more)
+		wm_give(d, W_F32)
+		return true
+	}
+	if kind == W_I32 && size >= 2 {
+		// (An address: its upper half is zero.)
+		wm_access(0x28, more)
+		wm_give(d, W_I32)
+		return true
+	}
+	const signed = way == 2 && !is_float_
+	wm_access(match size {
+			case 0 -> if signed -> 0x30 else -> 0x31
+			case 1 -> if signed -> 0x32 else -> 0x33
+			case 2 -> if signed -> 0x34 else -> 0x35
+			case _ -> 0x29
+		}, more)
+	wm_give(d, W_I64)
+	return true
+}
+
+/** Part of a number, or a number moved up: SBFM and UBFM. **/
+func wm_bits = (int i, int word) {
+	const from = (word >> 16) & 63
+	const last = (word >> 10) & 63
+	const signed = (word & 0xFF800000) == 0x93000000
+	wm_push(i_n.at(i), W_I64)
+	switch {
+		case signed && from == 0 && last == 7 -> wm_op(0xC2)
+		case signed && from == 0 && last == 15 -> wm_op(0xC3)
+		case signed && from == 0 && last == 31 -> wm_op(0xC4)
+		case !signed && from == 0 && last < 63 {
+			wm_push_number((1 << (last + 1)) - 1, W_I64)
+			wm_op(0x83)
+		}
+		case _ {
+			if last != 63 {
+				wm_push_number(63 - last, W_I64)
+				wm_op(0x86)
+			}
+			const back = if signed || last >= from -> 63 - last + from else -> from - last - 1
+			if back != 0 {
+				wm_push_number(back, W_I64)
+				wm_op(if signed -> 0x87 else -> 0x88)
+			}
+		}
+	}
+	wm_give(i_d.at(i), W_I64)
+}
+
+/** Add a number to a register, or to where the frame is. **/
+func wm_add = (int d, int n, int by) {
+	const is_place_ = n == SP || wm_kind(n) == W_I32
+	const type_ = if is_place_ -> W_I32 else -> W_I64
+	wm_push(if n == SP -> WR_FRAME else -> n, type_)
+	if by != 0 {
+		wm_push_number(by, type_)
+		wm_op(if is_place_ -> 0x6A else -> 0x7C)
+	}
+	wm_give(d, type_)
+}
+
+func wm_is_known = (int reg, out bool) => reg >= FIRST_V && wm_const.at(reg - FIRST_V) == 1
+
+func wm_helper = (int which) {
+	wm_op(0x10)
+	wm_later(WF_HELPER, which)
+	wm_helped.fill_to(9)
+	wm_helped.set(which, 1)
+}
+
+/** Which helpers the program needs. **/
+var wm_helped = Vec()
+
+/** Divide: as `i_more` of C_DIVIDE says. **/
+func wm_divide = (int i, int how) {
+	const by = i_m.at(i)
+	const is_short = (how & 4) != 0
+	const signed = (how & 1) != 0
+	const known = wm_is_known(by)
+	const value = if !known -> 0 else -> (if is_short -> (wm_number.at(by - FIRST_V) << 32) >> 32 else -> wm_number.at(by - FIRST_V))
+	if value == 0 || value == -1 {
+		wm_push(i_n.at(i), W_I64)
+		wm_push(by, W_I64)
+		wm_helper(how & 7)
+		wm_give(i_d.at(i), W_I64)
+		return
+	}
+	const type_ = if is_short -> W_I32 else -> W_I64
+	wm_push(i_n.at(i), type_)
+	wm_push_number(value, type_)
+	wm_op((if is_short -> 0x6D else -> 0x7F) + (if signed -> 0 else -> 1) + (how & 2))
+	if is_short && signed {
+		wm_op(0xAC)
+		wm_give(i_d.at(i), W_I64)
+		return
+	}
+	wm_give(i_d.at(i), type_)
+}
+
+func wm_runtime = (string name, string takes, string gives) {
+	wm_op(0x10)
+	wm_later(WF_CALL, 0 - wm_import("r", name, takes, gives) - 1)
+}
+
+/** Where a function of JavaScript or of the runtime is among the imports. **/
+func wm_import = (string from, string name, string takes, string gives, out int) {
+	var i = 0
+	for had of wm_import_names {
+		if had == name {
+			return i
+		}
+		i += 1
+	}
+	wm_import_names.push(name.copy())
+	wm_name(ref wm_imports, from)
+	wm_name(ref wm_imports, name)
+	wm_imports.push(0)
+	wm_leb(ref wm_imports, wm_type(takes, gives))
+	wm_import_count += 1
+	return i
+}
+
+func wm_to_whole = (int i, int from, bool signed) {
+	// (As arm64 does: what doesn't fit is the nearest that does, and NaN is 0.)
+	wm_push(i_n.at(i), from)
+	wm_op(0xFC)
+	wb.push((if from == W_F32 -> 4 else -> 6) + (if signed -> 0 else -> 1))
+	wm_give(i_d.at(i), W_I64)
+}
+
+func wm_plain = (int i, int word, ref Bytes marks) {
+	const d = i_d.at(i)
+	const n = i_n.at(i)
+	const m = i_m.at(i)
+	if word == C_ADD || (word & 0xFF800000) == 0x91000000 || (word & 0xFF800000) == 0xD1000000 {
+		const by = (word >> 10) & 4095
+		wm_add(
+			d,
+			n,
+			if word == C_ADD -> i_more.at(i) else -> (if (word & 0x40000000) != 0 -> 0 - by else -> by),
+		)
+		return
+	}
+	if (word & 0xFFC00000) == 0xD3400000 || (word & 0xFFC00000) == 0x93400000 {
+		wm_bits(i, word)
+		return
+	}
+	if (word & 0xFFE01FFF) == 0x1E601000 {
+		// A float in eight bits.
+		const short = (word >> 13) & 255
+		const high = if (short & 64) != 0 -> 0xFF else -> 0x100
+		wm_push_number(((short >> 7) << 63) | (high << 54) | ((short & 63) << 48), W_F64)
+		wm_give(d, W_F64)
+		return
+	}
+	if (word & 0xFFC003FF) == 0xF100001F {
+		wm_compare(i, WC_NUMBER, (word >> 10) & 4095, ref marks)
+		return
+	}
+	if (word & 0xFFC003FF) == 0xB100001F {
+		wm_compare(i, WC_NUMBER, 0 - ((word >> 10) & 4095), ref marks)
+		return
+	}
+	if (word & 0xFFF00FF0) == 0xFA400000 {
+		// Compare these too if the last condition held, and else set what is asked for.
+		wm_condition((word >> 12) & 15)
+		wm_op(0x04)
+		wb.push(0x40)
+		wm_push(n, W_I64)
+		wm_give(WR_A, W_I64)
+		wm_settle()
+		wm_push(m, W_I64)
+		wm_give(WR_B, W_I64)
+		wm_op(0x05)
+		wm_push_number(if (word & 2) != 0 -> 1 else -> 0, W_I64)
+		wm_give(WR_A, W_I64)
+		wm_push_number(if (word & 2) != 0 -> 0 else -> 1, W_I64)
+		wm_give(WR_B, W_I64)
+		wm_op(0x0B)
+		wm_flag_kind = WC_KEPT
+		return
+	}
+	if (word & 0xFFFF0FE0) == 0x9A9F07E0 {
+		wm_condition(((word >> 12) & 15) ^ 1)
+		wm_give(d, W_I32)
+		return
+	}
+	if (word & 0xFFFF0FFF) == 0x9A800000 {
+		const type_ = if d == ZR -> W_I64 else -> wm_kind(d)
+		wm_push(n, type_)
+		wm_push(m, type_)
+		wm_condition((word >> 12) & 15)
+		wm_op(0x1B)
+		wm_give(d, type_)
+		return
+	}
+	if (word & 0xFFFF03FF) == 0x8B000000 || word == 0x9B000000 {
+		// Add, with one of the two moved up or multiplied: often to an address.
+		const base = if word == 0x9B000000 -> i_a.at(i) else -> n
+		const type_ = if base != ZR && wm_kind(base) == W_I32 -> W_I32 else -> W_I64
+		const up = (word >> 10) & 63
+		const has_base = base != ZR
+		if has_base {
+			wm_push(base, type_)
+		}
+		if word == 0x9B000000 {
+			wm_push(n, type_)
+			wm_push(m, type_)
+			wm_op(if type_ == W_I32 -> 0x6C else -> 0x7E)
+		} else {
+			wm_push(m, type_)
+			if up > 0 {
+				wm_push_number(up, type_)
+				wm_op(if type_ == W_I32 -> 0x74 else -> 0x86)
+			}
+		}
+		if has_base {
+			wm_op(if type_ == W_I32 -> 0x6A else -> 0x7C)
+		}
+		wm_give(d, type_)
+		return
+	}
+	match word {
+		case 0xEB00001F -> wm_compare(i, WC_WHOLE, 0, ref marks)
+		case 0x1E602000 -> wm_compare(i, WC_DOUBLE, 0, ref marks)
+		case 0x1E202000 -> wm_compare(i, WC_SINGLE, 0, ref marks)
+		case 0x6F00E410 {
+			wm_vector(12)
+			wb.push64(0)
+			wb.push64(0)
+			wm_give(WR_WIDE, W_V128)
+		}
+		case 0x2F00E400 {
+			wm_push_number(0, W_F64)
+			wm_give(d, W_F64)
+		}
+		case C_KERNEL {
+			var k = 0
+			while k < 5; k += 1 {
+				wm_push(k, W_I64)
+			}
+			wm_runtime("kernel_\{name_text(d_name.at(fi_decl.at(written_inst)))}", "jjjjj", "j")
+			wm_give(0, W_I64)
+		}
+		case 0xD4200020 -> wm_op(0x00)
+		case 0x9B007C00 -> wm_three(i, 0x7E, W_I64)
+		case 0x9B008000 {
+			wm_push(i_a.at(i), W_I64)
+			wm_push(n, W_I64)
+			wm_push(m, W_I64)
+			wm_op(0x7E)
+			wm_op(0x7D)
+			wm_give(d, W_I64)
+		}
+		case 0x9B407C00, 0x9BC07C00 {
+			wm_push(n, W_I64)
+			wm_push(m, W_I64)
+			wm_runtime(if word == 0x9BC07C00 -> "fast_high" else -> "fast_signed_high", "jj", "j")
+			wm_give(d, W_I64)
+		}
+		case C_DIVIDE -> wm_divide(i, i_more.at(i))
+		case 0x9AC00C00 -> wm_divide(i, 1)
+		case 0x9AC00800 -> wm_divide(i, 0)
+		case 0x8A000000 -> wm_three(i, 0x83, W_I64)
+		case 0xAA000000 -> wm_three(i, 0x84, W_I64)
+		case 0xCA000000 -> wm_three(i, 0x85, W_I64)
+		case 0x9AC02000 -> wm_three(i, 0x86, W_I64)
+		case 0x9AC02400 -> wm_three(i, 0x88, W_I64)
+		case 0x9AC02800 -> wm_three(i, 0x87, W_I64)
+		case 0xD2400000, 0x9200C000 {
+			wm_push(n, W_I64)
+			wm_push_number(if word == 0xD2400000 -> 1 else -> 0x0101010101010101, W_I64)
+			wm_op(if word == 0xD2400000 -> 0x85 else -> 0x83)
+			wm_give(d, W_I64)
+		}
+		case 0xDAC01000 -> wm_two(i, 0x79, W_I64, W_I64)
+		case C_CTZ -> wm_two(i, 0x7A, W_I64, W_I64)
+		case C_MATCH {
+			wm_settle()
+			// A 1 in the byte of each of the eight numbers that is this one.
+			var half = 0
+			while half < 2; half += 1 {
+				wm_push(n, W_I32)
+				wm_vector(0)
+				wb.push(0)
+				wb.push(half * 16)
+				wm_push(m, W_I32)
+				wm_vector(17)
+				wm_vector(55)
+			}
+			wm_vector(133)
+			wm_give(WR_WIDE, W_V128)
+			wm_push(WR_WIDE, W_V128)
+			wm_push(WR_WIDE, W_V128)
+			wm_vector(101)
+			wm_vector(29)
+			wb.push(0)
+			wm_push_number(0x0101010101010101, W_I64)
+			wm_op(0x83)
+			wm_give(d, W_I64)
+		}
+		case 0x1E602800 -> wm_three(i, 0xA0, W_F64)
+		case 0x1E603800 -> wm_three(i, 0xA1, W_F64)
+		case 0x1E600800 -> wm_three(i, 0xA2, W_F64)
+		case 0x1E601800 -> wm_three(i, 0xA3, W_F64)
+		case 0x1E202800 -> wm_three(i, 0x92, W_F32)
+		case 0x1E203800 -> wm_three(i, 0x93, W_F32)
+		case 0x1E200800 -> wm_three(i, 0x94, W_F32)
+		case 0x1E201800 -> wm_three(i, 0x95, W_F32)
+		case 0x1E624000 -> wm_two(i, 0xB6, W_F64, W_F32)
+		case 0x1E22C000 -> wm_two(i, 0xBB, W_F32, W_F64)
+		case 0x9E220000 -> wm_two(i, 0xB4, W_I64, W_F32)
+		case 0x9E230000 -> wm_two(i, 0xB5, W_I64, W_F32)
+		case 0x9E620000 -> wm_two(i, 0xB9, W_I64, W_F64)
+		case 0x9E630000 -> wm_two(i, 0xBA, W_I64, W_F64)
+		case 0x9E380000 -> wm_to_whole(i, W_F32, true)
+		case 0x9E390000 -> wm_to_whole(i, W_F32, false)
+		case 0x9E780000 -> wm_to_whole(i, W_F64, true)
+		case 0x9E790000 -> wm_to_whole(i, W_F64, false)
+		case 0x1E25C000 -> wm_two(i, 0x8F, W_F32, W_F32)
+		case 0x1E65C000 -> wm_two(i, 0x9D, W_F64, W_F64)
+		case 0x1F408000, 0x1F008000 {
+			const single = word == 0x1F008000
+			const type_ = if single -> W_F32 else -> W_F64
+			wm_push(n, type_)
+			wm_op(if single -> 0x8C else -> 0x9A)
+			wm_push(m, type_)
+			wm_push(i_a.at(i), type_)
+			wm_runtime(
+				if single -> "fast_fmaf" else -> "fast_fma",
+				if single -> "fff" else -> "ddd",
+				if single -> "f" else -> "d",
+			)
+			wm_give(d, type_)
+		}
+		case 0x1E214000 -> wm_two(i, 0x8C, W_F32, W_F32)
+		case 0x1E614000 -> wm_two(i, 0x9A, W_F64, W_F64)
+		case 0x1E61C000 -> wm_two(i, 0x9F, W_F64, W_F64)
+		case 0xF8E00000 {
+			// Add to what is in memory, and give what was there. (Tasks take turns here.)
+			wm_settle()
+			wm_push(n, W_I32)
+			wm_push(n, W_I32)
+			wm_access(0x29, 0)
+			wm_give(WR_A, W_I64)
+			wm_push(WR_A, W_I64)
+			wm_push(m, W_I64)
+			wm_op(0x7C)
+			wm_access(0x37, 0)
+			wm_push(WR_A, W_I64)
+			wm_give(d, W_I64)
+		}
+		case _ {
+			if (word & 0xFFFF03FF) == 0xCB000000 {
+				wm_push(n, W_I64)
+				wm_push(m, W_I64)
+				if ((word >> 10) & 63) > 0 {
+					wm_push_number((word >> 10) & 63, W_I64)
+					wm_op(0x86)
+				}
+				wm_op(0x7D)
+				wm_give(d, W_I64)
+				return
+			}
+			error_plain(
+				"internal_backend_error",
+				"internal: no WebAssembly for instruction \{word} in \{fn_name}",
+			)
+		}
+	}
+}
+
+// ---- Blocks and loops
+
+/** What is open: where it ends, and where a jump to it goes (for a loop, where it starts). **/
+var wm_open_end = Vec()
+var wm_open_to = Vec()
+/** All of them, in the order that they end: from where, to where, and whether it is a loop. **/
+var ws_from = Vec()
+var ws_to = Vec()
+var ws_loop = Vec()
+/** Which of them aren't inside another yet. **/
+var ws_out = Vec()
+/** For each instruction: the last that starts there, + 1, and for each what else does. **/
+var ws_first = Vec()
+var ws_next = Vec()
+
+/** Find the blocks and loops that the jumps of the function need. **/
+func wm_find_blocks = (int count) {
+	ws_from.cut(0)
+	ws_to.cut(0)
+	ws_loop.cut(0)
+	ws_out.cut(0)
+	ws_first.cut(0)
+	ws_first.fill_to(count + 2)
+	ws_next.cut(0)
+	// For each place: the first jump to it from before it, + 1, and the last from after it, + 1.
+	var ahead = Vec()
+	ahead.fill_to(count + 2)
+	var back = Vec()
+	back.fill_to(count + 2)
+	var i = 0
+	while i < fix_at.length; i += 1 {
+		const at = fix_at.at(i)
+		const to = lab_pos.at(fix_label.at(i))
+		if to <= at {
+			if back.at(to) < at + 1 {
+				back.set(to, at + 1)
+			}
+		} else {
+			if ahead.at(to) == 0 {
+				ahead.set(to, at + 1)
+			}
+		}
+	}
+	// (Loops that only touch stay two: so this is with where each one's last jump is, not with what is after it.)
+	var last_jump = Vec()
+	last_jump.fill_to(count + 2)
+	i = 0
+	while i < count; i += 1 {
+		if back.at(i) > 0 {
+			last_jump.set(i, back.at(i) - 1)
+		}
+	}
+	stretch_loops(ref last_jump)
+	i = 0
+	while i < count; i += 1 {
+		if back.at(i) > 0 {
+			back.set(i, last_jump.at(i) + 1)
+		}
+	}
+	// Loops in the order that they end: for each end, the last of them that starts.
+	var ends = Vec()
+	ends.fill_to(count + 2)
+	var more = Vec()
+	more.fill_to(count + 2)
+	i = 0
+	while i < count; i += 1 {
+		const end = back.at(i)
+		if end > 0 {
+			more.set(i, ends.at(end))
+			ends.set(end, i + 1)
+		}
+	}
+	i = 1
+	while i <= count; i += 1 {
+		var start = ends.at(i) - 1
+		while start >= 0; start = more.at(start) - 1 {
+			wm_add_block(start, i, true)
+		}
+		if ahead.at(i) > 0 {
+			wm_add_block(ahead.at(i) - 1, i, false)
+		}
+	}
+	// (Of those that start at the same place, the last one added is around the others.)
+	i = 0
+	while i < ws_from.length; i += 1 {
+		ws_next.push(ws_first.at(ws_from.at(i)))
+		ws_first.set(ws_from.at(i), i + 1)
+	}
+}
+
+func wm_add_block = (int from, int to, bool is_loop) {
+	var start = from
+	while ws_out.length > 0 {
+		const last = ws_out.top()
+		if ws_to.at(last) <= start {
+			break
+		}
+		if ws_from.at(last) < start {
+			if is_loop {
+				error_plain("internal_backend_error", "internal: a jump into a loop in \{fn_name}")
+			}
+			start = ws_from.at(last)
+		}
+		const _ = ws_out.pop()
+	}
+	ws_from.push(start)
+	ws_to.push(to)
+	ws_loop.push(if is_loop -> 1 else -> 0)
+	ws_out.push(ws_from.length - 1)
+}
+
+/** End what ends at `i`, and start what starts there. **/
+func wm_turn_page = (int i) {
+	while wm_open_end.length > 0 && wm_open_end.top() == i {
+		const _ = wm_open_end.pop()
+		const _ = wm_open_to.pop()
+		wm_op(0x0B)
+	}
+	var k = ws_first.at(i) - 1
+	while k >= 0; k = ws_next.at(k) - 1 {
+		const loops = ws_loop.at(k) == 1
+		wm_op(if loops -> 0x03 else -> 0x02)
+		wb.push(0x40)
+		wm_open_end.push(ws_to.at(k))
+		wm_open_to.push(if loops -> ws_from.at(k) else -> 0 - ws_to.at(k))
+	}
+}
+
+/** How many blocks out a jump from `at` to `to` goes. **/
+func wm_depth = (int at, int to, out int) {
+	const want = if to <= at -> to else -> 0 - to
+	var i = wm_open_to.length - 1
+	while i >= 0; i -= 1 {
+		if wm_open_to.at(i) == want {
+			return wm_open_to.length - 1 - i
+		}
+	}
+	error_plain("internal_backend_error", "internal: no block for a jump in \{fn_name}")
+	return 0
+}
+
+// ---- Functions
+
+/** Find what each register is, and how much it is used. **/
+func wm_count_uses = () {
+	const regs = v_float.length
+	wm_const.cut(0)
+	wm_const.fill_to(regs)
+	wm_number.cut(0)
+	wm_number.fill_to(regs)
+	wm_uses.cut(0)
+	wm_uses.fill_to(regs)
+	wm_defs.cut(0)
+	wm_defs.fill_to(regs)
+	var next_ref = first_ref
+	var i = 0
+	while i < i_word.length; i += 1 {
+		const how = i_how.at(i)
+		const d = i_d.at(i) - FIRST_V
+		if i_n.at(i) >= FIRST_V {
+			wm_uses.set(i_n.at(i) - FIRST_V, wm_uses.at(i_n.at(i) - FIRST_V) + 1)
+		}
+		if i_m.at(i) >= FIRST_V {
+			wm_uses.set(i_m.at(i) - FIRST_V, wm_uses.at(i_m.at(i) - FIRST_V) + 1)
+		}
+		if i_a.at(i) >= FIRST_V {
+			wm_uses.set(i_a.at(i) - FIRST_V, wm_uses.at(i_a.at(i) - FIRST_V) + 1)
+		}
+		if d >= 0 && (how & D_USE) != 0 {
+			wm_uses.set(d, wm_uses.at(d) + 1)
+		}
+		if d >= 0 && (how & D_DEF) != 0 {
+			wm_defs.set(d, wm_defs.at(d) + 1)
+			if (how & IS_NUMBER) != 0 {
+				wm_const.set(d, 1)
+				wm_number.set(d, (i_more.at(i) << 32) | (i_word.at(i) & 0xFFFFFFFF))
+			}
+			if (how & IS_PAIR) != 0 && ref_kind.at(next_ref) == REF_FLOAT {
+				wm_const.set(d, 1)
+				wm_number.set(d, wm_literal(ref_value.at(next_ref)))
+			}
+		}
+		if (how & IS_PAIR) != 0 {
+			next_ref += 1
+		}
+	}
+	i = 0
+	while i < regs; i += 1 {
+		if wm_defs.at(i) != 1 {
+			wm_const.set(i, 0)
+		}
+	}
+}
+
+func wm_literal = (int at, out int) {
+	var bits = 0
+	var i = 7
+	while i >= 0; i -= 1 {
+		bits = (bits << 8) | literals.at(at + i)
+	}
+	return bits
+}
+
+/** Put the frame back. **/
+func wm_leave = (int size) {
+	if size > 0 {
+		wm_push(WR_FRAME, W_I32)
+		wm_push_number(size, W_I32)
+		wm_op(0x6A)
+		wm_op(0x24)
+		wb.push(0)
+	}
+}
+
+func wm_pass_all = (int mask) {
+	var k = 0
+	while k < 16; k += 1 {
+		if ((mask >> k) & 1) == 1 {
+			wm_push(k, W_I64)
+		}
+	}
+}
+
+func wm_take_results = () {
+	wm_give(1, W_I64)
+	wm_give(0, W_I64)
+	wm_settle()
+}
+
+/** Write the function in hand. **/
+pub func write_wasm = (int frame_size, int inst) {
+	wm_from.fill_to(fi_decl.length)
+	wm_size.fill_to(fi_decl.length)
+	if wm_from.at(inst) != 0 {
+		// (What frees a type can be asked for again.)
+		forget_code()
+		return
+	}
+	const count = i_word.length
+	cw_find_kinds()
+	wm_count_uses()
+	wm_find_blocks(count)
+	wb.cut(0)
+	wm_own_fix.cut(0)
+	wm_settle()
+	wm_open_end.cut(0)
+	wm_open_to.cut(0)
+	wm_kinds.cut(0)
+	wm_local.cut(0)
+	wm_local.fill_to(FIRST_V + v_float.length)
+	wm_params = 0
+	const mask = wm_mask(inst)
+	var i = 0
+	while i < 16; i += 1 {
+		if ((mask >> i) & 1) == 1 {
+			wm_params += 1
+			wm_local.set(i, wm_params)
+		}
+	}
+	var marks = Bytes()
+	marks.zeros(count + 2)
+	i = 0
+	while i < fix_label.length; i += 1 {
+		const at = lab_pos.at(fix_label.at(i))
+		if at >= 0 {
+			marks.set(at, 1)
+		}
+	}
+	const size = round_up(frame_size, 16)
+	if size > 0 {
+		wb.push(0x23)
+		wb.push(0)
+		wm_push_number(size, W_I32)
+		wb.push(0x6B)
+		wm_give(WR_FRAME, W_I32)
+		wm_push(WR_FRAME, W_I32)
+		wm_op(0x24)
+		wb.push(0)
+	}
+	var fix = 0
+	var next_call = first_call
+	var next_ref = first_ref
+	i = 0
+	while i < count; i += 1 {
+		if marks.at(i) != 0 {
+			wm_settle()
+		}
+		wm_turn_page(i)
+		const how = i_how.at(i)
+		const word = i_word.at(i) & 0xFFFFFFFF
+		const d = i_d.at(i)
+		switch {
+			case (how & IS_END) != 0 {
+				wm_settle()
+				wm_leave(size)
+				wm_push(0, W_I64)
+				wm_push(1, W_I64)
+				wm_op(0x0F)
+			}
+			case (how & IS_MOVE) != 0 {
+				const type_ = if d == ZR -> W_I64 else -> wm_kind(d)
+				wm_push(i_n.at(i), type_)
+				wm_give(d, type_)
+			}
+			case (how & IS_NUMBER) != 0 {
+				if !wm_is_known(d) {
+					const type_ = if d == ZR -> W_I64 else -> wm_kind(d)
+					wm_push_number((i_more.at(i) << 32) | word, type_)
+					wm_give(d, type_)
+				}
+			}
+			case (how & IS_BRANCH) != 0 {
+				const to = lab_pos.at(fix_label.at(fix))
+				fix += 1
+				const top_ = word & 0x7F000000
+				var is_sure = false
+				switch {
+					case (word & 0x7C000000) == 0x14000000 {
+						is_sure = true
+					}
+					case top_ == 0x54000000 {
+						wm_condition(word & 15)
+					}
+					case _ {
+						const is_short = wm_kind(d) == W_I32
+						wm_push(d, if is_short -> W_I32 else -> W_I64)
+						if top_ == 0x34000000 {
+							wm_op(if is_short -> 0x45 else -> 0x50)
+						} else {
+							if !is_short {
+								wm_op(0x50)
+								wm_op(0x45)
+							}
+						}
+					}
+				}
+				wm_op(if is_sure -> 0x0C else -> 0x0D)
+				wm_leb(ref wb, wm_depth(i, to))
+			}
+			case (how & IS_CALL) != 0 {
+				wm_settle()
+				if word == 0xD63F0000 {
+					wm_pass_all(WM_ALL)
+					wm_push(i_n.at(i), W_I32)
+					wm_op(0x11)
+					wm_leb(ref wb, wm_any())
+					wb.push(0)
+				} else {
+					const to = call_to.at(next_call)
+					next_call += 1
+					wm_pass_all(wm_mask(to))
+					wm_op(0x10)
+					wm_later(WF_CALL, to)
+				}
+				wm_take_results()
+			}
+			case (how & IS_PAIR) != 0 {
+				wm_address(d, ref_kind.at(next_ref), ref_value.at(next_ref))
+				next_ref += 1
+			}
+			case word == 0xD61F0000 {
+				// (On to another function, with what this one was given.)
+				wm_settle()
+				wm_leave(size)
+				wm_pass_all(WM_ALL)
+				wm_push(X16, W_I32)
+				wm_op(0x11)
+				wm_leb(ref wb, wm_any())
+				wb.push(0)
+				wm_op(0x0F)
+			}
+			case wm_memory(i, word) {}
+			case _ {
+				wm_plain(i, word, ref marks)
+			}
+		}
+	}
+	wm_turn_page(count)
+	wm_op(0x00)
+	wm_op(0x0B)
+	wm_keep(inst)
+	forget_code()
+}
+
+/** The type of what is called by its address. **/
+func wm_any = (out int) => wm_type("jjjjjjjjjjj", "jj")
+
+/** Put the function in hand with the others, after what its locals are. **/
+func wm_keep = (int inst) {
+	const from = wm_code.length
+	var groups = 0
+	var i = 0
+	while i < wm_kinds.length; i += 1 {
+		if i == 0 || wm_kinds.at(i) != wm_kinds.at(i - 1) {
+			groups += 1
+		}
+	}
+	wm_leb(ref wm_code, groups)
+	i = 0
+	while i < wm_kinds.length {
+		var end = i
+		while end < wm_kinds.length && wm_kinds.at(end) == wm_kinds.at(i); end += 1 {}
+		wm_leb(ref wm_code, end - i)
+		wm_code.push(wm_kinds.at(i))
+		i = end
+	}
+	const start = wm_code.length
+	wm_code.push_block(wb.address(), wb.length)
+	i = 0
+	while i < wm_own_fix.length; i += 3 {
+		wm_fix.push(start + wm_own_fix.at(i))
+		wm_fix.push(wm_own_fix.at(i + 1))
+		wm_fix.push(wm_own_fix.at(i + 2))
+	}
+	wm_from.fill_to(fi_decl.length)
+	wm_size.fill_to(fi_decl.length)
+	wm_from.set(inst, from + 1)
+	wm_size.set(inst, wm_code.length - from)
+}
+
+/** Give a register an address in one of the parts of the program. **/
+func wm_address = (int d, int kind, int value) {
+	if kind == REF_FLOAT {
+		if !wm_is_known(d) {
+			wm_push_number(wm_literal(value), W_F64)
+			wm_give(d, W_F64)
+		}
+		return
+	}
+	if kind == REF_NONE {
+		wm_push_number(0, W_I64)
+		wm_give(d, W_I64)
+		return
+	}
+	wm_settle()
+	wb.push(0x42)
+	if kind == REF_CODE {
+		wm_take(value)
+	}
+	wm_later(match kind {
+			case REF_TEXT -> WF_TEXT
+			case REF_ZERO -> WF_ZERO
+			case REF_CODE -> WF_CODE
+			case _ -> WF_LENGTH
+		}, value)
+	wm_give(d, W_I64)
+}
+
+func wm_take = (int inst) {
+	wm_taken.fill_to(fi_decl.length)
+	wm_taken.set(inst, 1)
+}
+
+// ---- Tables
+
+pub func start_wasm_table = (int inst) {
+	wm_from.fill_to(fi_decl.length)
+	wm_from.set(inst, -1)
+	wm_table_at.fill_to(fi_decl.length)
+	wm_table_at.set(inst, wm_tables.length)
+}
+
+pub func put_wasm_entry = (int inst) {
+	if inst != 0 {
+		wm_take(inst)
+		wm_entries.push(wm_tables.length)
+		wm_entries.push(inst)
+	}
+	wm_tables.push64(0)
+}
+
+pub func put_wasm_number = (int value) {
+	wm_tables.push64(value)
+}
+
+// ---- Functions of C
+
+/** What library/runtime_js.c has (`c`), and library/runtime_js.mjs (`j`, or `J` if what it gives can be large): " c:name …". **/
+var wm_known = ""
+
+func wm_file = (string name, out string) {
+	return match File.read_all("\{library_folder}/\{name}") {
+		case .ok(text) -> text
+		case .fail(_) {
+			error_plain("cannot_read_file", "Can't read \{library_folder}/\{name}")
+			return ""
+		}
+	}
+}
+
+func wm_has = (string name, out string) {
+	if wm_known == "" {
+		wm_known = " \{wm_file("js_names.txt")}"
+	}
+	return switch {
+		case wm_known.contains(" c:\{name} ") -> "c"
+		case wm_known.contains(" t:\{name} ") -> "t"
+		case wm_known.contains(" j:\{name} ") -> "j"
+		case wm_known.contains(" J:\{name} ") -> "J"
+		case _ -> ""
+	}
+}
+
+func wm_letter = (int type_, out string) => match type_ {
+	case TY_FLOAT -> "d"
+	case TY_FLOAT32 -> "f"
+	case _ -> "j"
+}
+
+/** Make the function that calls one of C or JavaScript. **/
+pub func write_wasm_foreign = (int inst, string name) {
+	const params = fi_params.at(inst)
+	const count = fi_count.at(inst)
+	const result = fi_result.at(inst)
+	var from = wm_has(name)
+	if from == "t" {
+		// (It is for tasks: then the end of main looks for what still runs.)
+		cw_uses_runtime = true
+		from = "c"
+	}
+	var takes = ""
+	wb.cut(0)
+	wm_own_fix.cut(0)
+	wm_kinds.cut(0)
+	wm_settle()
+	const own = match name {
+		case "sqrt", "fabs" -> 0x9F
+		case "floor" -> 0x9C
+		case "ceil" -> 0x9B
+		case "trunc" -> 0x9D
+		case _ -> 0
+	}
+	const in_place = name == "memcpy" || name == "memmove" || name == "memset"
+	var i = 0
+	while i < count; i += 1 {
+		const type_ = p_type.at(params + i)
+		wb.push(0x20)
+		wb.push(i)
+		switch {
+			case type_ == TY_FLOAT || type_ == TY_FLOAT32 {
+				wm_turn(W_I64, if type_ == TY_FLOAT -> W_F64 else -> W_F32)
+				takes += wm_letter(type_)
+			}
+			case from == "c" || in_place || from == "" {
+				takes += "j"
+			}
+			case _ {
+				// (JavaScript would get a BigInt.)
+				wb.push(0xB9)
+				takes += "d"
+			}
+		}
+	}
+	const is_whole = result != TY_VOID && result != TY_FLOAT && result != TY_FLOAT32
+	const gives = switch {
+		case result == TY_VOID -> ""
+		case from == "j" && is_whole -> "d"
+		case _ -> wm_letter(result)
+	}
+	switch {
+		case own != 0 {
+			wb.push(if name == "fabs" -> 0x99 else -> own)
+		}
+		case from == "" {
+			// Something this can't do.
+			i = 0
+			while i < count; i += 1 {
+				wb.push(0x1A)
+			}
+			while literals.length % 8 != 0 {
+				literals.push(0)
+			}
+			const place = literals.length
+			literals.push_text(name)
+			literals.push(0)
+			wb.push(0x42)
+			wm_later(WF_TEXT, place)
+			wm_runtime("fast_missing", "j", "")
+			if gives != "" {
+				wm_push_number(
+					0,
+					if gives == "d" -> W_F64 else -> (if gives == "f" -> W_F32 else -> W_I64),
+				)
+			}
+		}
+		case _ {
+			wb.push(0x10)
+			wm_later(
+				WF_CALL,
+				0 - wm_import(if from == "c" -> "r" else -> "j", name, takes, gives) - 1,
+			)
+		}
+	}
+	match gives {
+		case "" -> wm_push_number(0, W_I64)
+		case "f" -> wm_turn(W_F32, W_I64)
+		case "d" {
+			if is_whole {
+				wb.push(0xFC)
+				wb.push(6)
+			} else {
+				wm_turn(W_F64, W_I64)
+			}
+		}
+		case _ {}
+	}
+	wm_push_number(0, W_I64)
+	wb.push(0x0B)
+	wm_keep(inst)
+}
+
+// ---- All of it
+
+/** Division that gives what arm64 does when there is nothing to divide by, or the result doesn't fit. **/
+func wm_write_helper = (ref Bytes all, int how) {
+	const signed = (how & 1) != 0
+	const rest = (how & 2) != 0
+	const is_short = (how & 4) != 0
+	wb.cut(0)
+	wb.push(0)
+	const type_ = if is_short -> W_I32 else -> W_I64
+	wm_arg(1, type_)
+	wb.push(if is_short -> 0x45 else -> 0x50)
+	wb.push(0x04)
+	wb.push(W_I64)
+	if rest {
+		wm_arg(0, W_I64)
+	} else {
+		wm_push_number(0, W_I64)
+	}
+	wb.push(0x05)
+	if signed {
+		wm_arg(1, type_)
+		wm_push_number(-1, type_)
+		wb.push(if is_short -> 0x46 else -> 0x51)
+		wb.push(0x04)
+		wb.push(W_I64)
+		wm_push_number(0, W_I64)
+		if !rest {
+			wm_arg(0, W_I64)
+			wb.push(0x7D)
+		}
+		wb.push(0x05)
+	}
+	wm_arg(0, type_)
+	wm_arg(1, type_)
+	wb.push((if is_short -> 0x6D else -> 0x7F) + (if signed -> 0 else -> 1) + (how & 2))
+	if is_short {
+		wb.push(if signed -> 0xAC else -> 0xAD)
+	}
+	if signed {
+		wb.push(0x0B)
+	}
+	wb.push(0x0B)
+	wb.push(0x0B)
+	wm_leb(ref all, wb.length)
+	all.push_block(wb.address(), wb.length)
+}
+
+func wm_arg = (int which, int type_) {
+	wb.push(0x20)
+	wb.push(which)
+	wm_turn(W_I64, type_)
+}
+
+func wm_section = (ref Bytes all, int kind, ref Bytes part) {
+	all.push(kind)
+	wm_leb(ref all, part.length)
+	all.push_block(part.address(), part.length)
+	part.cut(0)
+}
+
+func wm_put_types = (ref Bytes to, string letters) {
+	wm_leb(ref to, letters.length)
+	var i = 0
+	while i < letters.length; i += 1 {
+		to.push(match letters.at_or(i, 'j') {
+				case 'j' -> W_I64
+				case 'd' -> W_F64
+				case 'f' -> W_F32
+				case _ -> W_I32
+			})
+	}
+}
+
+/** The module: `entry` is the function that starts the program. **/
+func wasm_module = (int entry, out Bytes) {
+	wm_from.fill_to(fi_decl.length)
+	wm_taken.fill_to(fi_decl.length)
+	wm_helped.fill_to(9)
+	while (literals.length + wm_tables.length) % 8 != 0 {
+		literals.push(0)
+	}
+	const tables_at = WM_DATA + literals.length
+	const zeros_at = round_up(tables_at + wm_tables.length, 16)
+	// Which function each is: the imports, what divides, the program's own, and those for the table.
+	var index = Vec()
+	index.fill_to(fi_decl.length)
+	var place = Vec()
+	place.fill_to(fi_decl.length)
+	var next = wm_import_count
+	var helpers = Vec()
+	helpers.fill_to(9)
+	var i = 0
+	while i < 8; i += 1 {
+		if wm_helped.at(i) != 0 {
+			helpers.set(i, next)
+			next += 1
+		}
+	}
+	i = 1
+	while i < fi_decl.length; i += 1 {
+		if wm_from.at(i) > 0 {
+			index.set(i, next)
+			next += 1
+		}
+	}
+	var in_table = Vec()
+	i = 1
+	while i < fi_decl.length; i += 1 {
+		if wm_from.at(i) > 0 && wm_taken.at(i) != 0 {
+			place.set(i, WM_TABLE + in_table.length)
+			in_table.push(i)
+		}
+	}
+	i = 0
+	while i < wm_fix.length; i += 3 {
+		const value = wm_fix.at(i + 2)
+		wm_five(ref wm_code, wm_fix.at(i), match wm_fix.at(i + 1) {
+				case WF_CALL -> if value < 0 -> 0 - value - 1 else -> index.at(value)
+				case WF_HELPER -> helpers.at(value)
+				case WF_CODE -> if wm_from.at(value) < 0 -> tables_at + wm_table_at.at(value) else -> place.at(value)
+				case WF_ZERO -> zeros_at + value
+				case WF_TEXT -> WM_DATA + value
+				case _ -> literals.length
+			})
+	}
+	i = 0
+	while i < wm_entries.length; i += 2 {
+		const inst = wm_entries.at(i + 1)
+		wm_tables.set64(
+			wm_entries.at(i),
+			if wm_from.at(inst) < 0 -> tables_at + wm_table_at.at(inst) else -> place.at(inst),
+		)
+	}
+	const any = wm_any()
+	const helper_type = wm_type("jj", "j")
+	const main_type = wm_type("ii", "i")
+	// The functions, in that order.
+	var kinds = Bytes()
+	var codes = Bytes()
+	var total = 1
+	i = 0
+	while i < 8; i += 1 {
+		if helpers.at(i) != 0 {
+			wm_leb(ref kinds, helper_type)
+			wm_write_helper(ref codes, i)
+			total += 1
+		}
+	}
+	i = 1
+	while i < fi_decl.length; i += 1 {
+		if wm_from.at(i) > 0 {
+			wm_leb(ref kinds, wm_type(wm_repeat("j", wm_count(wm_mask(i))), "jj"))
+			wm_leb(ref codes, wm_size.at(i))
+			codes.push_block(wm_code.address() + (wm_from.at(i) - 1) as uint64, wm_size.at(i))
+			total += 1
+		}
+	}
+	// What is called by its address, as it takes more than it may need.
+	var elements = Bytes()
+	i = 0
+	while i < in_table.length; i += 1 {
+		const inst = in_table.at(i)
+		const mask = wm_mask(inst)
+		if mask == WM_ALL {
+			wm_leb(ref elements, index.at(inst))
+			continue
+		}
+		wm_leb(ref elements, next)
+		next += 1
+		total += 1
+		wm_leb(ref kinds, any)
+		wb.cut(0)
+		wb.push(0)
+		var k = 0
+		var arg = 0
+		while k < 16; k += 1 {
+			if ((mask >> k) & 1) == 1 {
+				wb.push(0x20)
+				wb.push(arg)
+			}
+			arg += (WM_ALL >> k) & 1
+		}
+		wb.push(0x10)
+		wm_leb(ref wb, index.at(inst))
+		wb.push(0x0B)
+		wm_leb(ref codes, wb.length)
+		codes.push_block(wb.address(), wb.length)
+	}
+	// The start: what it is given is where the program's arguments are.
+	wm_leb(ref kinds, main_type)
+	wb.cut(0)
+	wb.push(0)
+	wb.push(0x20)
+	wb.push(0)
+	wb.push(0xAD)
+	wb.push(0x20)
+	wb.push(1)
+	wb.push(0xAD)
+	wb.push(0x42)
+	wb.push(0)
+	wb.push(0x10)
+	wm_leb(ref wb, index.at(entry))
+	wb.push(0x1A)
+	wb.push(0xA7)
+	wb.push(0x0B)
+	wm_leb(ref codes, wb.length)
+	codes.push_block(wb.address(), wb.length)
+	var all = Bytes()
+	all.push32(0x6D736100)
+	all.push32(1)
+	var part = Bytes()
+	wm_leb(ref part, wm_types.length)
+	for text of wm_types {
+		const middle = text.index_of(">")
+		part.push(0x60)
+		wm_put_types(ref part, text.substring(0, middle))
+		wm_put_types(ref part, text.substring(middle + 1, text.length))
+	}
+	wm_section(ref all, 1, ref part)
+	wm_leb(ref part, wm_import_count + 3)
+	part.push_block(wm_imports.address(), wm_imports.length)
+	wm_name(ref part, "r")
+	wm_name(ref part, "memory")
+	part.push(2)
+	part.push(0)
+	part.push(0)
+	wm_name(ref part, "r")
+	wm_name(ref part, "table")
+	part.push(1)
+	part.push(0x70)
+	part.push(0)
+	wm_leb(ref part, WM_TABLE + in_table.length)
+	wm_name(ref part, "r")
+	wm_name(ref part, "stack")
+	part.push(3)
+	part.push(W_I32)
+	part.push(1)
+	wm_section(ref all, 2, ref part)
+	wm_leb(ref part, total)
+	part.push_block(kinds.address(), kinds.length)
+	wm_section(ref all, 3, ref part)
+	wm_leb(ref part, 1)
+	wm_name(ref part, "main")
+	part.push(0)
+	wm_leb(ref part, next)
+	wm_section(ref all, 7, ref part)
+	if in_table.length > 0 {
+		wm_leb(ref part, 1)
+		part.push(0)
+		part.push(0x41)
+		wm_signed(ref part, WM_TABLE)
+		part.push(0x0B)
+		wm_leb(ref part, in_table.length)
+		part.push_block(elements.address(), elements.length)
+		wm_section(ref all, 9, ref part)
+	}
+	wm_leb(ref part, total)
+	part.push_block(codes.address(), codes.length)
+	wm_section(ref all, 10, ref part)
+	wm_leb(ref part, 1)
+	part.push(0)
+	part.push(0x41)
+	wm_signed(ref part, WM_DATA)
+	part.push(0x0B)
+	wm_leb(ref part, literals.length + wm_tables.length)
+	part.push_block(literals.address(), literals.length)
+	part.push_block(wm_tables.address(), wm_tables.length)
+	wm_section(ref all, 11, ref part)
+	if for_debug || shows_names {
+		// Names, for when something goes wrong.
+		wm_name(ref part, "name")
+		var names = Bytes()
+		var named = 0
+		i = 1
+		while i < fi_decl.length; i += 1 {
+			if wm_from.at(i) > 0 {
+				wm_leb(ref names, index.at(i))
+				wm_name(ref names, shown_name(i))
+				named += 1
+			}
+		}
+		var head = Bytes()
+		wm_leb(ref head, named)
+		part.push(1)
+		wm_leb(ref part, head.length + names.length)
+		part.push_block(head.address(), head.length)
+		part.push_block(names.address(), names.length)
+		wm_section(ref all, 0, ref part)
+	}
+	wm_heap = round_up(zeros_at + zeros_length, 16)
+	wm_table_size = WM_TABLE + in_table.length
+	return all
+}
+
+var wm_heap = 0
+var wm_table_size = 0
+
+const WM_DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+/** Bytes as base64. **/
+func wm_base64 = (ref Bytes to, ref Bytes from) {
+	var digits = Bytes()
+	digits.push_text(WM_DIGITS)
+	var i = 0
+	to.room(from.length * 4 / 3 + 4)
+	while i < from.length; i += 3 {
+		const left = from.length - i
+		const bits = (from.at(i) << 16) | (if left > 1 -> from.at(i + 1) << 8 else -> 0) | (if left > 2 -> from.at(i + 2) else -> 0)
+		to.push(digits.at(bits >> 18))
+		to.push(digits.at((bits >> 12) & 63))
+		to.push(if left > 1 -> digits.at((bits >> 6) & 63) else -> 61)
+		to.push(if left > 2 -> digits.at(bits & 63) else -> 61)
+	}
+}
+
+/** Write the program as a JavaScript module. **/
+pub func write_js = (string path, int entry) {
+	const host = wm_file("js_runtime.mjs")
+	var module_ = wasm_module(entry)
+	if error_count > 0 {
+		return
+	}
+	var all = Bytes()
+	all.push_text("// Made by the Nomen compiler.\nconst PROGRAM = \"")
+	wm_base64(ref all, ref module_)
+	all.push_text("\";\nconst HEAP = \{wm_heap}, TABLE = \{wm_table_size}, TASKS = \{uses_runtime()};\n")
+	all.push_text(host)
+	save_program(ref all, path)
+}
