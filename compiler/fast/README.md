@@ -20,6 +20,9 @@ Apple M2, 16 GB, measured 2027-01-01. The program is the port of the current com
 By default a program can be stepped through in a debugger. Its own functions are then written line by line, without the
 passes that make them faster, which is why that takes less time.
 
+With `--release --debug` the code is as fast as with `--release`, and a debugger or profiler sees which line each part is
+from, also where one function was put into another. It can't show variables then.
+
 It uses one core. Go 1.26.3 building its own compiler from nothing (880,000 lines) takes 35.4 s on one core and
 11.5 s on all eight. Per line on one core, that is about 25,000 lines a second for Go and 380,000 here. The two
 aren't doing the same work: Go caches packages, so a small edit costs it about 0.1 s. This compiler has no cache and
@@ -61,7 +64,7 @@ are written could be a list's length as far as `clang` can tell, so it reads tha
 
 ### The tests
 
-`build/nomenf test --in test` runs 9,705 tests in about 20 seconds, where the current compiler's took 13 minutes. They are
+`build/nomenf test --in test` runs 9,723 tests in about 20 seconds, where the current compiler's took 13 minutes. They are
 the programs in the tests of the current compiler, with what each has to print or which error it has to have. `--arch c`
 takes 55 seconds (6 files ask for `META.arch`) and `--arch js` 80 (17 files need threads, sockets, TLS or a small stack).
 

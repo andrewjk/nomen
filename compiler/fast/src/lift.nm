@@ -446,6 +446,7 @@ func put_one = (int i) {
 func put_list = (int first) {
 	var k = first
 	while k != 0; k = up_next.at(k - 1) {
+		carry_last()
 		put_one(k - 1)
 	}
 }
@@ -461,6 +462,7 @@ func copy_back = (ref Vec from, ref Vec to) {
 
 func put_in_order = () {
 	const count = i_word.length
+	lines_apart()
 	up_new.cut(0)
 	up_new.fill_to(count + 1)
 	up_start.cut(0)
@@ -472,6 +474,7 @@ func put_in_order = () {
 		put_list(before_at.at(i))
 		up_body.push(up_word.length)
 		if is_up.at(i) == 0 && (i_how.at(i) & IS_GONE) == 0 {
+			carry_line(i)
 			put_one(i)
 		}
 		if after_at.at(i) != 0 {
@@ -525,6 +528,7 @@ func put_in_order = () {
 		ref_at.set(i, up_new.at(ref_at.at(i)))
 	}
 	copy_back(ref up_word, ref i_word)
+	lines_together()
 	copy_back(ref up_how, ref i_how)
 	copy_back(ref up_d, ref i_d)
 	copy_back(ref up_n, ref i_n)
@@ -1276,6 +1280,7 @@ var up_fix_at = Vec()
 var up_fix_label = Vec()
 
 func add_new = (int word, int how, int d, int n, int m) {
+	carry_last()
 	up_word.push(word)
 	up_how.push(how)
 	up_d.push(d)
@@ -1301,6 +1306,7 @@ func late_reg = (out int) {
 }
 
 func copy_one = (int i) {
+	carry_line(i)
 	up_word.push(i_word.at(i))
 	up_how.push(i_how.at(i))
 	up_d.push(i_d.at(i))
@@ -1361,6 +1367,7 @@ func put_turned = () {
 		tu_at.set(tu_body.at(t), t + 1)
 		tu_at.set(tu_end.at(t), t + 1)
 	}
+	lines_apart()
 	up_new.cut(0)
 	up_fix_at.cut(0)
 	up_fix_label.cut(0)
@@ -1513,6 +1520,7 @@ func put_turned = () {
 		}
 	}
 	copy_back(ref up_word, ref i_word)
+	lines_together()
 	copy_back(ref up_how, ref i_how)
 	copy_back(ref up_d, ref i_d)
 	copy_back(ref up_n, ref i_n)

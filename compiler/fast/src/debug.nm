@@ -8,6 +8,9 @@ import System
 
 /** Whether to write it down. **/
 pub var for_debug = true
+/** Only say which line the code is from, and write it as fast as without (`--release --debug`): variables don't stay in one place then. **/
+pub inline func only_lines = (out bool) => for_release
+
 /** Whether the function that is being written is one of the program's own, in such a build. **/
 pub var is_shown = false
 
@@ -17,6 +20,10 @@ pub var starts_with = Vec()
 // The function in hand: from which instruction on it is at which token.
 var ln_at = Vec()
 var ln_tok = Vec()
+
+/** The same for functions that were put into it, with 0 where one ends. **/
+var in_at = Vec()
+var in_tok = Vec()
 
 /** Its variables, LV_SIZE numbers for each. **/
 var lv = Vec()
@@ -41,6 +48,8 @@ var sh_vars = Vec()
 func start_shown = () {
 	ln_at.cut(0)
 	ln_tok.cut(0)
+	in_at.cut(0)
+	in_tok.cut(0)
 	lv.cut(0)
 }
 
@@ -69,6 +78,61 @@ pub func mark_line = (int tok) {
 	ln_tok.push(tok)
 }
 
+// ---- When a function is written anew, in another order
+
+/** The token of each instruction, and of each that has been written again. **/
+var tok_of = Vec()
+var up_tok = Vec()
+
+func lines_apart = () {
+	tok_of.cut(0)
+	up_tok.cut(0)
+	if ln_at.length == 0 {
+		return
+	}
+	var tok = 0
+	var k = 0
+	var i = 0
+	while i < i_word.length; i += 1 {
+		while k < ln_at.length && ln_at.at(k) <= i; k += 1 {
+			tok = ln_tok.at(k)
+		}
+		tok_of.push(tok)
+	}
+}
+
+/** Instruction `i` is written again. **/
+func carry_line = (int i) {
+	if tok_of.length > 0 {
+		up_tok.push(tok_of.at(i))
+	}
+}
+
+/** What is written now is part of what was written last. **/
+func carry_last = () {
+	if tok_of.length > 0 {
+		up_tok.push(if up_tok.length > 0 -> up_tok.top() else -> 0)
+	}
+}
+
+func lines_together = () {
+	if tok_of.length == 0 {
+		return
+	}
+	ln_at.cut(0)
+	ln_tok.cut(0)
+	var last = 0
+	var i = 0
+	while i < up_tok.length; i += 1 {
+		const tok = up_tok.at(i)
+		if tok != last {
+			ln_at.push(i)
+			ln_tok.push(tok)
+			last = tok
+		}
+	}
+}
+
 pub func mark_statement = (int n) {
 	if is_shown {
 		const at = n_tok.at(n)
@@ -80,7 +144,7 @@ pub func mark_statement = (int n) {
 
 /** A variable has its place. **/
 func show_local = (int local, int kind, int at) {
-	if !is_shown || l_name.at(local) <= 0 || l_name.at(local) == K_underscore {
+	if !is_shown || only_lines() || l_name.at(local) <= 0 || l_name.at(local) == K_underscore {
 		return
 	}
 	const is_param = (l_flags.at(local) & LF_PARAM) != 0 && ln_at.length == 0
@@ -120,11 +184,28 @@ func put_shown_away = (ref Vec to) {
 }
 
 func take_shown = (Vec from, int at, int lines, int count, Vec new_at) {
+	// (What was put in here has lines of its own.)
+	var k_in = 0
+	var tok = 0
 	var i = at
-	while i < at + lines * 2; i += 2 {
-		ln_at.push(new_at.at(from.at(i)))
-		ln_tok.push(from.at(i + 1))
+	while i < at + lines * 2 || k_in < in_at.length {
+		const next = if i < at + lines * 2 -> new_at.at(from.at(i)) else -> MOST
+		if k_in < in_at.length && in_at.at(k_in) < next {
+			const own = in_tok.at(k_in)
+			if own > 0 || tok > 0 {
+				ln_at.push(in_at.at(k_in))
+				ln_tok.push(if own > 0 -> own else -> tok)
+			}
+			k_in += 1
+			continue
+		}
+		tok = from.at(i + 1)
+		ln_at.push(next)
+		ln_tok.push(tok)
+		i += 2
 	}
+	in_at.cut(0)
+	in_tok.cut(0)
 	const end = i + count
 	while i < end; i += LV_SIZE {
 		var k = 0

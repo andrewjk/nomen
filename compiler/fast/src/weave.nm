@@ -183,7 +183,7 @@ func save_code = (ref Pool pool, int inst) {
 /** Whether the function in hand can be put into others, and is worth it. **/
 func can_keep = (int inst, out bool) {
 	const count = i_word.length
-	if ln_at.length > 0 || count > most_kept() || frame_most > 0 || cold.length > 16 || fi_decl.at(inst) == 0 || !is_small_decl(fi_decl.at(inst)) {
+	if ln_at.length > 0 && !only_lines() || count > most_kept() || frame_most > 0 || cold.length > 16 || fi_decl.at(inst) == 0 || !is_small_decl(fi_decl.at(inst)) {
 		return false
 	}
 	var i = 0
@@ -351,6 +351,19 @@ func copy_kept = (int h, int regs, int labels) {
 		cold.push(own_token(kept.rest.at(r + 2)))
 		r += 3
 	}
+	const lines_ = kept.head.at(h + HD_LINES)
+	if lines_ > 0 {
+		i = 0
+		while i < lines_; i += 1 {
+			// (The jump at its end was taken off.)
+			const to = at + kept.rest.at(r)
+			in_at.push(if to > here() -> here() else -> to)
+			in_tok.push(kept.rest.at(r + 1))
+			r += 2
+		}
+		in_at.push(here())
+		in_tok.push(0)
+	}
 }
 
 inline func moved_reg = (int reg, int by, out int) => if reg >= FIRST_V -> reg + by else -> reg
@@ -371,6 +384,7 @@ pub func take_kept = (int inst) {
 	}
 	put_ins(0, D_DEF | IS_MOVE, base + 8, X8, -1)
 	copy_kept(h, 0, 0)
+	take_shown(kept.rest, 0, 0, 0, new_at)
 	if (is_scalar(fn_result) && fn_result != TY_VOID) || (fn_lends && !is_nullable(fn_result)) {
 		put_ins(0, D_DEF | IS_MOVE, 0, base + 9, -1)
 	}

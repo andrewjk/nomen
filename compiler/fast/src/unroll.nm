@@ -213,6 +213,7 @@ func unroll_one = (out bool) {
 	}
 	const labels = lab_pos.length
 	var new_refs = Vec()
+	lines_apart()
 	up_new.cut(0)
 	up_fix_at.cut(0)
 	up_fix_label.cut(0)
@@ -270,6 +271,7 @@ func unroll_one = (out bool) {
 		ref_value.push(new_refs.at(i + 2))
 	}
 	copy_back(ref up_word, ref i_word)
+	lines_together()
 	copy_back(ref up_how, ref i_how)
 	copy_back(ref up_d, ref i_d)
 	copy_back(ref up_n, ref i_n)
@@ -343,6 +345,7 @@ func write_turn = (int turn, int first_fix, int labels, ref Vec new_refs) {
 			lab_uses.set(own, 1)
 		}
 		copy_ref(i, ref new_refs)
+		carry_line(i)
 		up_word.push(i_word.at(i))
 		up_how.push(i_how.at(i))
 		up_d.push(now_reg(i_d.at(i)))

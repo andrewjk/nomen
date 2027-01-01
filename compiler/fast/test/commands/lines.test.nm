@@ -1,0 +1,37 @@
+import System
+import System::Test
+
+// Which line each instruction is from, for a debugger: also where the code is made as fast as it can be.
+
+/** The lines of the program that are in the table, each once. **/
+func lines_in = (string program, out string) => "dwarfdump --debug-line \{program} | awk '/^0x/ { print $2 }' | sort -nu | tr '\\n' ' '"
+
+pub func test_lines = (ref Tester t) {
+	const it = Workplace.make()
+	it.file("main.nm",
+		"import System
+		"
+		"func add = (int a, int b, out int) {
+		"\tif a > 100000 {
+		"\t\tpanic(\"too much\")
+		"\t}
+		"\treturn a + b
+		"}
+		"
+		"pub func main = () {
+		"\tvar sum = 0
+		"\tfor i of 0..200 {
+		"\t\tsum = add(sum, i)
+		"\t}
+		"\tConsole.write_line(\"\\{sum}\")
+		"\tconst list = [1, 2, 3, 4]
+		"\tfor i of 0..4 {
+		"\t\tsum -= list.at(i)
+		"\t}
+		"\tConsole.write_line(\"\\{sum}\")
+		"}\n")
+	it.gives(ref t, "build --in main.nm --debug", 0, "Built build/main in TIME")
+	it.shell(ref t, lines_in("build/main"), 0, "3 4 5 7 8 10 11 12 13 15 16 17 18 20 21")
+	it.gives(ref t, "build --in main.nm --release --debug", 0, "Built build/main in TIME")
+	it.shell(ref t, lines_in("build/main"), 0, "3 4 5 7 8 10 11 12 13 15 16 17 18 20 21")
+}

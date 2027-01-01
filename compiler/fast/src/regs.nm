@@ -763,7 +763,7 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 		write_c(frame_size, written_inst)
 		return 0
 	}
-	const is_plain = ln_at.length > 0
+	const is_plain = ln_at.length > 0 && !only_lines()
 	if is_plain {
 		// (So that each line has its own instructions, and each variable its place.)
 		count_defs()
@@ -831,7 +831,7 @@ pub func finish_code = (int exit, int frame_size, bool has_calls, out int) {
 	}
 	i_pos.push(code.length)
 	end_frame(start)
-	if is_plain {
+	if ln_at.length > 0 {
 		note_shown(written_inst, start)
 	}
 	place_all()
@@ -889,7 +889,7 @@ func write_branch = (int i) {
 			return
 		}
 		// (In a build for debugging, each turn goes through the line of the condition.)
-		if to <= i && ln_at.length == 0 && write_top(i, to) {
+		if to <= i && (ln_at.length == 0 || only_lines()) && write_top(i, to) {
 			return
 		}
 	}
