@@ -1417,3 +1417,15 @@ should look at a task that is done itself, as `fast_task_free` in `compiler/fast
 
 With `var xs = [1, 2]` and `func bump = (ref int n, out int)`, the program is accepted and ends with SIGSEGV on aarch64.
 The same on a plain `int` works, and on a `List` it is an error.
+
+## `return if … -> "" else -> text` gives back freed memory
+
+```nomen
+func cut = (string s, out string) {
+	const text = s.substring(0, 20)
+	return if s.length > 60 -> "" else -> text
+}
+```
+
+`text` is freed when the function ends, although it is what is returned: garbage through C, and SIGTRAP on aarch64. The
+checker accepts it. Returning it from an ordinary `if` is right.

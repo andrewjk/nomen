@@ -244,7 +244,10 @@ pub func bundled = (string name, out string) {
 		return "\{beside}\{name}"
 	}
 	const above = "\{folder_above(beside)}\{name}"
-	return if File.exists(above) || Directory.exists(above) -> above else -> ""
+	if File.exists(above) || Directory.exists(above) {
+		return above
+	}
+	return ""
 }
 
 pub func run_command = (Init init) {

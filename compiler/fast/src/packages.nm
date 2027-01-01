@@ -94,7 +94,10 @@ func plain_package_folder = (string folder, out string) {
 	while made.ends_with("/") && made.length > 1 {
 		made = made.substring(0, made.length - 1)
 	}
-	return if made == "." -> "" else -> made
+	if made == "." {
+		return ""
+	}
+	return made
 }
 
 func package_key = (
